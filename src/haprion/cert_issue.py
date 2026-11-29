@@ -217,16 +217,6 @@ class IssueResult:
             "interface": self.request.interface,
             "exportable": self.request.exportable,
             "retired": dict(self.retired) if self.retired is not None else None,
-            #
-            # The BMC it was issued for (pass Å): an exportable certificate's
-            # one receiver is always one (`build_request`). The worker and the
-            # command install it there next.
-            #
-            "bmc": (
-                self.request.receivers[0]
-                if self.request.exportable and len(self.request.receivers) == 1
-                else None
-            ),
         }
 
 

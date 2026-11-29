@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -21,7 +20,7 @@ from haprion import exit_codes, ui_interface
 from haprion.cert_inventory import IMPORT_STORE, LETSENCRYPT_LIVE
 from haprion.cert_issue import Certbot, IssueError, IssueResult, issue, renew, run_certbot
 from haprion.cert_publish import DEFAULT_LOCK_PATH, Deployer, Installer
-from haprion.cli import bmc_helper, cert_job
+from haprion.cli import cert_job
 from haprion.cli.caller import help_asked
 from haprion.cli.cert_publish import default_deployer
 from haprion.config import DEFAULT_POLICY_PATH, ConfigError, load_policy, load_runtime_config
@@ -223,7 +222,6 @@ def main(
     live: Path = LETSENCRYPT_LIVE,
     store: Path = IMPORT_STORE,
     lock_path: Path = DEFAULT_LOCK_PATH,
-    bmc_install: Callable[[str], dict[str, Any]] | None = None,
 ) -> int:
     argv = sys.argv[1:] if argv is None else argv
     writer: TextIO = output_stream or sys.stdout
@@ -339,47 +337,17 @@ def main(
     except IssueError as exc:
         return refuse(exc.code, str(exc), exc.exit_code, exc.details)
 
-    #
-    # Issued for a BMC: installed there at once, as the web's job does (pass Å).
-    #
-    def installed(bmc: str) -> dict[str, Any]:
-        side = bmc_helper.root_side(policy_path, require_secure=require_secure)
-        return bmc_helper.perform_install({"id": bmc, "by": "issue"}, side)
-
-    return _answer(
-        result,
-        request_id,
-        json_mode=json_mode,
-        writer=writer,
-        errors=errors,
-        bmc_install=bmc_install or installed,
-    )
+    return _answer(result, request_id, json_mode=json_mode, writer=writer, errors=errors)
 
 
 def _answer(
-    result: IssueResult,
-    request_id: str,
-    *,
-    json_mode: bool,
-    writer: TextIO,
-    errors: TextIO,
-    bmc_install: Callable[[str], dict[str, Any]] | None = None,
+    result: IssueResult, request_id: str, *, json_mode: bool, writer: TextIO, errors: TextIO
 ) -> int:
     document, exit_code = result_envelope(result, request_id=request_id)
-    if bmc_install is not None:
-        document = bmc_helper.install_after_issue(document, bmc_install)
     if json_mode:
         write_document(writer, document, exit_code)
     else:
         _summary(result, writer)
-        installed = (document.get("result") or {}).get("bmc_install")
-        if isinstance(installed, dict):
-            writer.write(
-                f"Installed on {document['result']['bmc']}.\n"
-                if installed.get("outcome") == "done"
-                else f"WARNING: not installed on {document['result']['bmc']}: "
-                f"{installed.get('message')}\n"
-            )
         if exit_code:
             errors.write(
                 "ERROR: the certificate was issued and registered but not fully published\n"

@@ -225,9 +225,14 @@ class AddingABmc(BmcPageTestCase):
         self.assertIn("bmc 01 is not a name or address.", page)
         self.assertEqual(self.asked, [])
 
-    def test_save_writes_what_was_confirmed_with_its_certificate_and_starts_the_install(
+    def test_save_writes_what_was_confirmed_with_its_certificate_and_queues_nothing(
         self,
     ) -> None:
+        """Pass Å: the registry it writes starts the BMC pass, which installs it.
+
+        A job queued here as well would race the pass for the install lock.
+        """
+
         answer = self.save(self.writing_client())
 
         self.assertEqual(answer.status_code, 303)
@@ -244,10 +249,7 @@ class AddingABmc(BmcPageTestCase):
             ("save", NEW, DEVICE, SERVED, b"x" * 64),
         )
         self.assertIn("bmc_target_saved", self.audit)
-        self.assertEqual(
-            [(job["operation"], job["payload"]) for job in self.queued],
-            [("bmc_install", {"id": NEW, "certificate": DEVICE, "by": "save"})],
-        )
+        self.assertEqual(self.queued, [])
 
     def test_save_without_a_certificate_saves_the_bmc_and_installs_nothing(self) -> None:
         answer = self.save(self.writing_client(), certificate="")
@@ -273,13 +275,6 @@ class AddingABmc(BmcPageTestCase):
         answer = self.save(client, certificate="nowhere.example")
         self.assertIn("Choose the certificate the BMC carries.", answer.text)
         self.assertEqual((self.asked, self.queued), ([], []))
-
-    def test_a_save_behind_another_certificate_job_is_saved_and_says_so(self) -> None:
-        with mock.patch("haprion_ui.db.queue_job", side_effect=db.CertificateBusy()):
-            answer = self.save(self.writing_client())
-
-        self.assertIn("The BMC was saved, but its install was not started", answer.text)
-        self.assertIn("bmc_target_saved", self.audit)
 
     def test_a_reader_is_refused_and_nothing_is_asked(self) -> None:
         client = self.writing_client(role="reader")

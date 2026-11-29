@@ -343,7 +343,19 @@ render_example() {
         -e "s|COLLECTOR_USER|${COLLECTOR_USER}|g" \
         -e "s|DUMP_DIR|${DUMP_DIR}|g" \
         -e "s|@POLICY_PATHS@|${policy_paths:-}|g" \
+        -e "s|@REGISTRY@|${registry_path:-}|g" \
         "$1"
+}
+
+#
+# The runtime policy's certificate registry (certificate_registry), or nothing
+# when it names none: the file whose every rewrite starts the BMC sweep
+# (haprion-bmc-sweep.path, pass Å).
+#
+policy_certificate_registry() {
+    "${1:-${UI_ROOT}/current/venv/bin/python}" -I -c 'from haprion.config import load_policy
+policy = load_policy()
+print(policy.certificate_registry or "")'
 }
 
 #

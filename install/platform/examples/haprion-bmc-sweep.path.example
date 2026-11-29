@@ -1,0 +1,14 @@
+[Unit]
+Description=Run the Haprion BMC certificates pass when the certificate registry changes
+# A certificate issued or imported for a BMC, or chosen for one, is written to
+# the registry; the pass then installs it within seconds rather than at the
+# next quarter hour. Every way in - the web's job, the terminal, Save
+# certificate - goes through this one install (pass Å). The pass's own writes
+# (the pin after an install) start one more pass, which finds nothing to do.
+
+[Path]
+PathChanged=@REGISTRY@
+Unit=haprion-bmc-sweep.service
+
+[Install]
+WantedBy=paths.target

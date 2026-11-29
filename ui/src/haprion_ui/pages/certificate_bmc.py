@@ -6,7 +6,9 @@ certificate there after every renewal and checks what the BMC serves. The web
 has no network of its own: every question to the BMC goes through root over
 `bmc.sock` (`haprion.bmc_socket`), and the account is sealed here, in the
 request that typed it, against the installation's public key - only root opens
-it. *Install now* is a `bmc_install` job, as the install a save starts is.
+it. *Install now* is a `bmc_install` job; every other install is the BMC
+pass's, which a save, a chosen certificate or an issued one starts by writing
+the registry (`haprion-bmc-sweep.path`, pass Å).
 """
 
 from __future__ import annotations
@@ -350,18 +352,13 @@ def build_router(config: Config) -> APIRouter:
         key_id: str = Form(default="", max_length=128),
         ciphertext_base64: str = Form(default="", max_length=8192),
         confirmed: str = Form(default="", max_length=8),
-        idempotency_key: str = Form(default="", max_length=64),
         csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
     ) -> Response:
-        """Register or change the confirmed BMC through root, then start its install as a job."""
+        """Register or change the confirmed BMC through root; the pass installs what it carries."""
 
         session = _gate(request, csrf_token)
         if not isinstance(session, AuthenticatedSession):
             return session
-        try:
-            key = UUID(idempotency_key)
-        except ValueError:
-            return PlainTextResponse("A request key is required", status_code=400)
         registry = _registry(request)
         row = _row(registry, address.strip().lower())
         try:
@@ -436,25 +433,13 @@ def build_router(config: Config) -> APIRouter:
                 "user": saved.get("username"),
             },
         )
-        if not chosen:
-            #
-            # Nothing to install yet: the BMC waits for its certificate.
-            #
-            return RedirectResponse(page_of(bmc_id), status_code=303)
         #
-        # Saved: the install the save starts. A certificate job already
-        # running holds it back, and the timer installs it within its interval
-        # instead (B536): the BMC is saved either way, and the page says so.
+        # Saved. With a certificate chosen, the registry just written starts
+        # the BMC pass (haprion-bmc-sweep.path), which installs it within
+        # seconds: one install for every way a BMC gets its certificate (pass
+        # Å). A job queued here as well would race the pass for the install
+        # lock and be turned away as busy.
         #
-        refusal = _queue_install(request, session, bmc_id, chosen, "save", key)
-        if refusal is not None:
-            return refusal_page(
-                request,
-                config,
-                f"The BMC was saved, but its install was not started: {refusal} "
-                "It installs automatically within 15 minutes, or use Install now.",
-                back=page_of(bmc_id),
-            )
         return RedirectResponse(page_of(bmc_id), status_code=303)
 
     # - the certificate it carries ----------------------------------------------------
@@ -466,7 +451,7 @@ def build_router(config: Config) -> APIRouter:
         certificate: str = Form(default="", max_length=253),
         csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
     ) -> Response:
-        """Another certificate, without the account; the timer installs it within its interval."""
+        """Another certificate, without the account; the pass the registry starts installs it."""
 
         session = _gate(request, csrf_token)
         if not isinstance(session, AuthenticatedSession):

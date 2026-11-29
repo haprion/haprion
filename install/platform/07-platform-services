@@ -368,6 +368,19 @@ done
 systemctl daemon-reload
 systemctl enable --quiet --now haprion-bmc-sweep.timer
 log "  enabled  haprion-bmc-sweep.timer (every 15 minutes)"
+#
+# And whenever the certificate registry is written (pass Å): a certificate
+# issued for a BMC, or chosen for one, is installed within seconds.
+#
+registry_path="$(policy_certificate_registry)" \
+    || die "cannot read the runtime policy's certificate registry"
+if [[ -n "$registry_path" ]]; then
+    install_file /etc/systemd/system/haprion-bmc-sweep.path root:root 644 \
+        "$(render_example examples/haprion-bmc-sweep.path.example)"
+    systemctl daemon-reload
+    systemctl enable --quiet --now haprion-bmc-sweep.path
+    log "  enabled  haprion-bmc-sweep.path (when ${registry_path} changes)"
+fi
 
 step "Starting"
 #

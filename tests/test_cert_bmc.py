@@ -70,7 +70,9 @@ class TheCommand(HelperCase):
         result = assert_contract("haprion-bmc", json_out)["result"]
         self.assertEqual((result["carried"], result["username"]), (False, USER))
 
-    def test_save_takes_the_fingerprint_as_shown_and_installs_as_the_page_does(self) -> None:
+    def test_save_takes_the_fingerprint_as_shown_and_leaves_the_install_to_the_pass(self) -> None:
+        """Pass Å: the registry it writes starts the BMC pass, as after the page's save."""
+
         self.cert_bmc("remove", LOCAL)
         colons = ":".join(self.old[index : index + 2] for index in range(0, 64, 2)).upper()
 
@@ -80,13 +82,14 @@ class TheCommand(HelperCase):
 
         self.assertEqual(code, 0, out + _err)
         result = assert_contract("haprion-bmc", out)["result"]
-        self.assertEqual((result["install"]["outcome"], result["install"]["by"]), ("done", "save"))
+        self.assertNotIn("install", result)
         self.assertEqual(result["certificate"], DEVICE)
         target = self.registry().bmcs[LOCAL]
         #
-        # Pinned to what it serves now: the certificate just installed.
+        # Pinned to what it serves now, the certificate confirmed; nothing uploaded.
         #
-        self.assertEqual((target.fingerprint_sha256, target.username), (self.current, USER))
+        self.assertEqual((target.fingerprint_sha256, target.username), (self.old, USER))
+        self.assertEqual(self.uploads(), 0)
 
         code, out, _err = self.cert_bmc("install", LOCAL, "--json")
 
@@ -125,7 +128,7 @@ class TheCommand(HelperCase):
         self.assertEqual(self.registry().certificate_of(LOCAL), before)
 
         code, out, _err = self.cert_bmc(
-            "save", LOCAL, *self.where(), "--sha256", self.current, "--none"
+            "save", LOCAL, *self.where(), "--sha256", self.old, "--none"
         )
 
         self.assertEqual(code, 0, out + _err)
@@ -144,28 +147,6 @@ class TheCommand(HelperCase):
         self.assertIn(f"carries {DEVICE}", out)
         self.assertEqual(self.registry().certificate_of(LOCAL), DEVICE)
         self.assertEqual(self.bmc.requests, [])
-
-    def test_a_save_whose_install_failed_says_the_bmc_stands(self) -> None:
-        self.cert_bmc("remove", LOCAL)
-        self.bmc.upload_answer = (
-            400,
-            {
-                "error": {
-                    "@Message.ExtendedInfo": [{"Message": "SSL certificate validation failed."}]
-                }
-            },
-        )
-
-        code, out, _err = self.cert_bmc(
-            "save", LOCAL, *self.where(), "--sha256", self.old, "--certificate", DEVICE, "--json"
-        )
-
-        self.assertNotEqual(code, 0)
-        document = assert_contract("haprion-bmc", out)
-        self.assertEqual(document["error"]["code"], "bmc_refused")
-        self.assertIn("saved", document["error"]["message"])
-        self.assertEqual(document["error"]["details"]["saved"]["fingerprint_sha256"], self.old)
-        self.assertIn(LOCAL, self.registry().bmcs)
 
     def test_each_answer_is_the_helpers_document(self) -> None:
         code, out, _err = self.cert_bmc("check", LOCAL, *self.where(), "--json")

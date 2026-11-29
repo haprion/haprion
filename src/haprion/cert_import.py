@@ -162,16 +162,9 @@ class ImportResult:
     # import, so a certificate that is not the interface's reads as before.
     #
     retired: Mapping[str, Any] | None = None
-    #
-    # The BMC the certificate was imported for, when the import named one
-    # (pass Å): the worker installs it there next. Absent from every other answer.
-    #
-    bmc: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         extra: dict[str, Any] = {}
-        if self.bmc is not None:
-            extra["bmc"] = self.bmc
         if self.interface:
             extra["interface"] = True
         if self.exportable:
@@ -1094,7 +1087,6 @@ def import_certificate(
         interface=marked,
         exportable=exportable,
         retired=retired,
-        bmc=bmc,
     )
 
 

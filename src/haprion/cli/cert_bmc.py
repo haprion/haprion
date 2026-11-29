@@ -14,14 +14,16 @@ prompt, or piped. `check` signs in and says what the BMC serves; compare its
 SHA-256 with the BMC's own web page, then `save` with it. Without `--user`,
 `check` asks a saved BMC with the account kept for it, as the page's *Check*
 does, and only while it serves a certificate the manager trusts. `save` registers the
-BMC (or changes it), keeps the account and installs the certificate it carries
-- an exportable one - at once, as the page's *Save and install* does: the BMC restarts and is away
-for about two minutes. Without `--certificate` a saved BMC keeps the certificate it carries, and a
-new one carries none yet, as the page's *Save* without one: nothing is sent to it, and its
-certificate is chosen later (pass Å). `--none` saves it carrying none. `assign` chooses another certificate, or none, without
-the password. `install` installs it again now. `remove` takes the BMC and its
-account away; the BMC keeps the certificate it serves. `--json` answers with
-the helper's document; `save`'s carries the install under `install`.
+BMC (or changes it) and keeps the account. The registry it writes starts the BMC
+pass (haprion-bmc-sweep.path), which installs the certificate the BMC carries -
+an exportable one - within seconds, as after the page's *Save and install*: the
+BMC restarts and is away for about two minutes (pass Å). Without `--certificate`
+a saved BMC keeps the certificate it carries, and a new one carries none yet,
+as the page's *Save* without one: nothing is sent to it. `--none` saves it
+carrying none. `assign` chooses another certificate, or none, without the
+password. `install` installs it now, and waits for it. `remove` takes the BMC
+and its account away; the BMC keeps the certificate it serves. `--json` answers
+with the helper's document.
 """
 
 from __future__ import annotations
@@ -63,7 +65,7 @@ def _parser() -> argparse.ArgumentParser:
     actions = parser.add_subparsers(dest="action", required=True)
     check = actions.add_parser("check", help="sign in and say what the BMC serves; nothing changes")
     save = actions.add_parser(
-        "save", help="register the BMC you checked, with the SHA-256 it serves, and install"
+        "save", help="register the BMC you checked, with the SHA-256 it serves"
     )
     assign = actions.add_parser("assign", help="choose the certificate the BMC carries, or none")
     install = actions.add_parser("install", help="install the certificate on the BMC now")
@@ -145,8 +147,8 @@ def _text(action: str, result: dict[str, Any], out: TextIO, user: str) -> None:
         )
     elif action == "save":
         out.write(
-            f"Saved the BMC {result['id']}, carrying {result['certificate']}, and installed it: "
-            f"{result['install'].get('message') or 'done'}\n"
+            f"Saved the BMC {result['id']}, carrying {result['certificate']}. Its check installs "
+            "it within seconds, and the BMC restarts: haprion-cert-list shows when.\n"
         )
     elif action == "assign":
         carried = result.get("certificate")
@@ -298,24 +300,6 @@ def main(
         return refuse(f"bmc_{exc.code}", str(exc), exit_codes.REFUSED)
     except ConfigError as exc:
         return refuse(config_error_code(exc.exit_code), str(exc), exc.exit_code)
-    if action == "save" and result.get("certificate"):
-        #
-        # Installed at once, as the page's save starts its job: the target is
-        # saved whatever the install says, and a failed install says so. A BMC
-        # saved without a certificate has nothing to install yet.
-        #
-        try:
-            attempt = bmc_helper.perform_install({"id": arguments.id, "by": "save"}, side)
-        except (TargetError, BmcError) as exc:
-            code = exc.code if isinstance(exc, TargetError) else f"bmc_{exc.code}"
-            exit_code = exc.exit_code if isinstance(exc, TargetError) else exit_codes.REFUSED
-            return refuse(
-                code,
-                f"saved the BMC {arguments.id}, but the install failed: {exc}",
-                exit_code,
-                {"saved": result},
-            )
-        result = {**result, "install": attempt}
     if arguments.json:
         return write_document(
             out,

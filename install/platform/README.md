@@ -498,8 +498,8 @@ confirms that certificate - keeps the sealed account in `/etc/haprion/bmc-accoun
 writes the target into the certificate registry. The worker's way to install on it is
 `haprion-bmc-install-helper.socket` (`/run/haprion/bmc-install.sock`, group
 `_haprion-worker`) and `haprion-bmc-install-helper@.service`; the
-`haprion-bmc-sweep.timer` asks every BMC every 15 minutes and installs where one serves
-anything but the current certificate. A BMC that does not answer is no fault. The CLI
+`haprion-bmc-sweep.timer` asks every BMC every 15 minutes, and `haprion-bmc-sweep.path` whenever the
+certificate registry is written, and installs where one serves anything but the current certificate. A BMC that does not answer is no fault. The CLI
 release must carry `haprion-bmc-helper`, `haprion-bmc-install-helper` and
 `haprion-bmc-sweep`.
 

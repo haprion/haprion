@@ -31,7 +31,6 @@ import base64
 import binascii
 import json
 import sys
-from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
@@ -66,7 +65,7 @@ PARAMETERS = frozenset(
 )
 INSTALL_PARAMETERS = frozenset({"id", "by"})
 ACTIONS = ("check", "save", "assign", "remove")
-INSTALLED_BY = ("install_now", "save", "issue")
+INSTALLED_BY = ("install_now", "save")
 
 
 def build_install_request(request_id: str, *, receiver_id: str, by: str) -> str:
@@ -374,42 +373,6 @@ def perform_install(parameters: dict[str, Any], root: Root) -> dict[str, Any]:
             f"bmc_{attempt.code or 'failed'}", attempt.message or "the install failed"
         )
     return {"id": receiver_id, **asdict(attempt)}
-
-
-def install_after_issue(
-    document: dict[str, Any], install: Callable[[str], dict[str, Any]]
-) -> dict[str, Any]:
-    """A terminal's issue that went to a BMC, installed there at once, as the web's job does (pass Å).
-
-    `haprion-cert-issue` and `haprion-cert-scep` answer with `bmc` when the
-    certificate went to one (review 26-11-29, Å02: the web's job installed it,
-    the command left it to the timer). The issue stands whatever the install
-    says: its answer goes under `bmc_install`, and one that did not finish is
-    the warning `bmc_install_not_done`, as on the job. Called from the
-    commands, not from the engine the worker's helpers share: those run in the
-    worker's sandbox, with no network and no root key.
-    """
-
-    result = document.get("result")
-    if document.get("outcome") != "done" or not isinstance(result, dict):
-        return document
-    bmc = result.get("bmc")
-    if not isinstance(bmc, str) or not bmc:
-        return document
-    try:
-        result["bmc_install"] = {"outcome": "done", **install(bmc)}
-    except (TargetError, BmcError, HelperProtocolError, ConfigError, KeyFileError) as exc:
-        code = getattr(exc, "code", "failed")
-        result["bmc_install"] = {"outcome": "failed", "code": str(code), "message": str(exc)}
-        document["warnings"] = [
-            *(document.get("warnings") or ()),
-            {
-                "code": "bmc_install_not_done",
-                "message": f"the certificate is issued, but installing it on {bmc} failed: {exc}; "
-                f"once the cause is fixed, run haprion-cert-bmc install {bmc}",
-            },
-        ]
-    return document
 
 
 def _run(

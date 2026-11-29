@@ -418,6 +418,9 @@ class TheListsAreTheSteps(unittest.TestCase):
         ("07-platform-services", '"/etc/systemd/system/haprion-bmc-sweep.${kind}"'): (
             "ALWAYS_TIMERS=(haprion-blocklist-refresh haprion-bmc-sweep)"
         ),
+        ("07-platform-services", "/etc/systemd/system/haprion-bmc-sweep.path"): (
+            "examples/haprion-bmc-sweep.path.example"
+        ),
         ("13-platform-traffic-collector", '"/etc/systemd/system/${UNIT}.${kind}"'): (
             "haprion-traffic-collector"
         ),

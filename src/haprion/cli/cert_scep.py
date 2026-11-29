@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -17,7 +17,7 @@ from haprion.cert_request_state import (
     HELD_BY_MATERIAL,
     id_holder,
 )
-from haprion.cli import arguments, bmc_helper, cert_job
+from haprion.cli import arguments, cert_job
 from haprion.cli.cert_import import result_envelope
 from haprion.cli.cert_publish import default_deployer
 from haprion.config import (
@@ -398,7 +398,6 @@ def main(
     live: Path = LETSENCRYPT_LIVE,
     store: Path = IMPORT_STORE,
     lock_path: Path = DEFAULT_LOCK_PATH,
-    bmc_install: Callable[[str], dict[str, Any]] | None = None,
 ) -> int:
     writer = output_stream or sys.stdout
     errors = error_stream or sys.stderr
@@ -502,27 +501,10 @@ def main(
             )
     except ScepRefusal as exc:
         return refuse(exc.code, str(exc), exc.exit_code)
-
-    #
-    # Issued for a BMC: installed there at once, as the web's job does (pass Å).
-    #
-    def installed(bmc: str) -> dict[str, Any]:
-        side = bmc_helper.root_side(policy_path, require_secure=require_secure)
-        return bmc_helper.perform_install({"id": bmc, "by": "issue"}, side)
-
-    doc = bmc_helper.install_after_issue(doc, bmc_install or installed)
     if args.json:
         write_document(writer, doc, exit_code)
     else:
         writer.write(f"{args.id}: {doc['result']['state']}\n")
-        bmc_answer = (doc.get("result") or {}).get("bmc_install")
-        if isinstance(bmc_answer, dict):
-            writer.write(
-                f"Installed on {doc['result']['bmc']}.\n"
-                if bmc_answer.get("outcome") == "done"
-                else f"WARNING: not installed on {doc['result']['bmc']}: "
-                f"{bmc_answer.get('message')}\n"
-            )
         if exit_code:
             errors.write(
                 "ERROR: issued and imported, but publication or deployment did not finish\n"

@@ -87,7 +87,7 @@ MAX_FILE = 16384
 # Who started an install, for the record and the row: the timer, *Install now*
 # in the interface or the command, or the save that added the target.
 #
-BY = ("timer", "install_now", "save", "issue")
+BY = ("timer", "install_now", "save")
 
 
 class TargetError(Exception):

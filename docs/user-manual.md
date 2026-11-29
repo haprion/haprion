@@ -3207,26 +3207,27 @@ The manager signs in and shows:
 Compare the fingerprint with the one your browser shows for the BMC's web page, in its certificate
 viewer. This is how you know the manager is talking to your BMC and not to something in between. If it
 matches, tick the box and press *Save*. Nothing is sent to the BMC yet. With a certificate chosen the
-button is *Save and install*: the BMC restarts and is away for about two minutes, and meanwhile the
-certificate's row says *Installing*. The BMC's page opens and fills in within a few seconds.
+button is *Save and install*: the BMC's check runs within seconds and installs it, and the BMC restarts
+and is away for about two minutes. The BMC's page opens and fills in within a few seconds.
 
 **Requesting its certificate.** On the BMC's page, press *Request its certificate*. *New certificate*
 opens with the BMC ticked among the targets and its name as the domain. Choose DNS-01, HTTP-01 or NDES
 and press *Request the certificate*. Ticking a BMC greys the other targets and CSR: the certificate goes
 to the BMC alone, and its key has to go with it. A BMC that already carries a certificate cannot be
-ticked; choose another one on its page instead. Once the certificate is issued, the same job installs it
-on the BMC, and the BMC restarts. If the install does not finish, the certificate is still issued: the job
-says so, the BMC's row says why, and *Install now* tries again.
+ticked; choose another one on its page instead. Once the certificate is issued, the BMC's check runs
+within seconds and installs it, and the BMC restarts. Meanwhile its row says *Waiting for the BMC*. If the
+install fails, the certificate is still issued: the BMC's row says why, and *Install now* tries again.
 
-**After that, it runs by itself.** A timer asks every BMC every 15 minutes what it serves. When the
-certificate has been renewed, the next check installs it. The BMC's row under *Receivers* and the
+**After that, it runs by itself.** The check asks every BMC what it serves, every 15 minutes and
+whenever the certificate registry changes: a certificate issued for a BMC, or chosen for it, is installed
+within seconds. When the certificate has been renewed, the next check installs it. The BMC's row under *Receivers* and the
 certificate's row say how it stands:
 
 | State | Meaning |
 |---|---|
 | *Installed* | The BMC serves this certificate. If it is switched off, the row says when it last answered. |
 | *Waiting for the BMC* | The certificate is not installed yet, and nothing has failed. The BMC is off, or cannot be reached. It is installed the first time the BMC answers. |
-| *Installing* | An install is running. |
+| *Installing* | *Install now* is running. |
 | *Install failed* | The BMC answered but did not take the certificate. The BMC's own words are on the row. |
 | *BMC not readable* | The BMC answered, but what it serves could not be read, for example because it speaks no TLS 1.2. It clears when the BMC is read again. |
 | *Untrusted BMC* | The BMC serves a certificate nobody confirmed. Nothing is sent to it. |
@@ -3248,8 +3249,7 @@ upload, and whether it serves the certificate it carries. Nothing is changed. A 
 certificate the manager does not trust is sent nothing, as for an install.
 
 **Changing or removing it.** Press *Settings* on the BMC's row under *Receivers*. *Save certificate* chooses another
-certificate for it, without the account; the timer installs it within 15 minutes, or press *Install
-now*. *Change…* takes a new account or port. You type the password again, and the BMC is checked and
+certificate for it, without the account; the check installs it within seconds. *Change…* takes a new account or port. You type the password again, and the BMC is checked and
 confirmed as when it was added. To move it to a new address, remove it and add it again. *Remove…*
 stops the installs. The BMC keeps the certificate it serves, and the account is removed from the
 manager.
@@ -3258,8 +3258,9 @@ manager.
 installation's public key ([The DNS profile key pair](#the-dns-profile-key-pair)), and is never shown
 again. Only root can decrypt it. The web reaches the BMC through `haprion-bmc-helper` on
 `/run/haprion/bmc.sock`, because the web service itself has no network. The worker installs through
-`haprion-bmc-install-helper` on `/run/haprion/bmc-install.sock`, and `haprion-bmc-sweep.timer` runs the
-15-minute check. Each account is a root-only file in `/etc/haprion/bmc-accounts`. The timer keeps what
+`haprion-bmc-install-helper` on `/run/haprion/bmc-install.sock` for *Install now*. The check is
+`haprion-bmc-sweep.service`, run every 15 minutes by `haprion-bmc-sweep.timer` and whenever the
+registry is written by `haprion-bmc-sweep.path`; every other install is the check's. Each account is a root-only file in `/etc/haprion/bmc-accounts`. The timer keeps what
 it saw in `/var/lib/haprion/bmc/state.json`.
 
 **From the command line.** The same steps, as root. The password is read from standard input: typed at a
@@ -3276,19 +3277,19 @@ sudo haprion-cert-bmc remove <bmc>
 
 `<bmc>` is the BMC's name or address. `check` without `--user` checks a saved BMC with its saved
 account, as *Check* on its page does. `save` takes the fingerprint `check` printed, with or without
-colons, and installs at once as the page does. Without `--certificate` a saved BMC keeps the certificate
+colons; the check then installs within seconds, as after the page's save. Without `--certificate` a saved BMC keeps the certificate
 it carries, so typing the account again changes nothing else; a new BMC carries none yet, and nothing is
 sent to it. `--none` saves it carrying none. A certificate for a BMC is requested with the BMC as its one
 receiver: `sudo haprion-cert-issue --domain <bmc> --method dns-01 --exportable --receiver <bmc>`, or
-`haprion-cert-scep` with `--exportable --receiver <bmc>` over NDES. Either installs it on the BMC at once,
-as the page's job does. `assign` chooses another certificate, or none with
+`haprion-cert-scep` with `--exportable --receiver <bmc>` over NDES. The check installs it within seconds, as
+after the page's request. `assign` chooses another certificate, or none with
 `--none`, and asks for no password. Add `--port` for a BMC that is not on 443, and `--json` for a
 script.
 
 **When something is wrong.** The row and *Needs attention* carry the BMC's own words. Behind them:
 
 ```bash
-journalctl -u haprion-bmc-sweep.service              # the 15-minute check and its installs
+journalctl -u haprion-bmc-sweep.service              # the check and its installs
 journalctl -u 'haprion-bmc-helper@*'                 # Check, Save and Remove from the web
 journalctl -u 'haprion-bmc-install-helper@*'         # Install now, and the install after Save
 ```

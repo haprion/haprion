@@ -30,7 +30,6 @@ STARTED_BY = {
     "timer": "automatically",
     "install_now": "by Install now",
     "save": "when the BMC was saved",
-    "issue": "when its certificate was issued",
 }
 
 

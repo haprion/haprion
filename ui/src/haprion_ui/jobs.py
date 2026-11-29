@@ -833,18 +833,10 @@ def ran(job: Job) -> bool:
 # The warnings the worker adds to a job's result, about the job rather than
 # about what its helper found: ended on an answer its helper gave before
 # (`answer_kept`), and a removed profile, blocklist or path list whose row was
-# kept (`profile_row_changed`, `blocklist_row_changed`, `path_list_row_changed`), and an
-# install on a BMC after the certificate for it was issued that did not finish
-# (`bmc_install_not_done`, pass Å).
+# kept (`profile_row_changed`, `blocklist_row_changed`, `path_list_row_changed`).
 #
 WORKER_WARNINGS = frozenset(
-    {
-        "answer_kept",
-        "profile_row_changed",
-        "blocklist_row_changed",
-        "path_list_row_changed",
-        "bmc_install_not_done",
-    }
+    {"answer_kept", "profile_row_changed", "blocklist_row_changed", "path_list_row_changed"}
 )
 WARNED_WHEN_DONE = frozenset(
     {"deploy", "cert_deploy", "backup_run", "revert", "blocklist_apply", "path_list_apply"}

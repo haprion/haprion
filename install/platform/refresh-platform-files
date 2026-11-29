@@ -90,7 +90,8 @@ restore() {
             mv -f -- "${path}.restoring" "$path"
             log "  restored ${path}"
         else
-            if [[ "$path" == *.socket || "$kind" == timer && "$path" == *.timer ]]; then
+            if [[ "$path" == *.socket || "$kind" == timer && "$path" == *.timer \
+                || "$kind" == timer && "$path" == *.path ]]; then
                 systemctl disable --quiet --now "${path##*/}" || true
             fi
             rm -f -- "$path"
@@ -104,7 +105,7 @@ restore() {
         if [[ -n "$saved" && "$kind" == socket && "$path" == *.socket ]]; then
             sockets+=("${path##*/}")
         fi
-        if [[ -n "$saved" && "$kind" == timer && "$path" == *.timer ]]; then
+        if [[ -n "$saved" && "$kind" == timer && ( "$path" == *.timer || "$path" == *.path ) ]]; then
             timers+=("${path##*/}")
         fi
     done < <(tail -n +"$((from + 1))" "$(manifest)" | tac)
@@ -237,6 +238,16 @@ for name in "${TIMERS[@]}" "${ALWAYS_TIMERS[@]}"; do
             "$(render_example "examples/${name}.${kind}.example")"
     done
 done
+#
+# The BMC pass also runs when the certificate registry is written (pass Å);
+# an update installs that unit as step 07 does, where the policy names one.
+#
+registry_path="$(policy_certificate_registry "$release_python")" \
+    || die "cannot read the runtime policy's certificate registry"
+if [[ -n "$registry_path" ]]; then
+    put timer "${SYSTEMD_DIR}/haprion-bmc-sweep.path" 644 \
+        "$(render_example examples/haprion-bmc-sweep.path.example)"
+fi
 
 if [[ -e "$NGINX_SITE" ]]; then
     step "The nginx site"
@@ -292,7 +303,7 @@ for entry in "${changed[@]}"; do
     path="${entry#*:}"
     case "$kind" in
         socket) reload=1; [[ "$path" == *.socket ]] && sockets+=("${path##*/}") ;;
-        timer) reload=1; [[ "$path" == *.timer ]] && timers+=("${path##*/}") ;;
+        timer) reload=1; [[ "$path" == *.timer || "$path" == *.path ]] && timers+=("${path##*/}") ;;
         unit) reload=1 ;;
         site) site=1 ;;
     esac

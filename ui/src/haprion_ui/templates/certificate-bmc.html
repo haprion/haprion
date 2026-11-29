@@ -40,7 +40,6 @@
   </form>
   <form method="post" action="/certificates/receivers/bmc/save" class="preview-form" autocomplete="off">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
     {% if checked and sealed %}
     <input type="hidden" name="address" value="{{ checked.address }}">
     <input type="hidden" name="port" value="{{ checked.port }}">
@@ -60,7 +59,7 @@
     </div>
     {% endif %}
     <div class="editor-actions editor-submit">
-      <p class="table-note">{% if values.certificate %}Saving installs the certificate now: the BMC restarts and is away for about two minutes.{% else %}Saved without a certificate, the BMC waits for one; nothing is sent to it yet.{% endif %}</p>
+      <p class="table-note">{% if values.certificate %}Saving installs the certificate within seconds: the BMC restarts and is away for about two minutes.{% else %}Saved without a certificate, the BMC waits for one; nothing is sent to it yet.{% endif %}</p>
       <div class="form-buttons"><a class="secondary-button" href="{{ back }}">Cancel</a><button class="secondary-button deploy-button" type="submit"{% if not (checked and sealed) or checked.may_upload is false %} disabled{% endif %}>{{ 'Save and install' if values.certificate else 'Save' }}</button></div>
     </div>
   </form>

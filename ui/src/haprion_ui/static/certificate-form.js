@@ -150,7 +150,7 @@
     const csrText = csr && csr.closest("label").querySelector("[data-bmc-csr]");
     const csrWords = csrText ? csrText.textContent : "";
     const note = document.querySelector("[data-bmc-note]");
-    const submitNotes = Array.from(document.querySelectorAll("[data-bmc-submit]"));
+    const submitNotes = Array.from(document.querySelectorAll("[data-bmc-submit], [data-bmc-hint]"));
     const setOff = (box, off) => {
       const row = box.closest(".target-row");
       box.disabled = off || offAtFirst.has(box);
@@ -176,7 +176,8 @@
       }
       if (note) note.hidden = chosen === null;
       submitNotes.forEach((line) => {
-        line.hidden = (line.dataset.bmcSubmit === "bmc") !== (chosen !== null);
+        const kind = line.dataset.bmcSubmit || line.dataset.bmcHint;
+        line.hidden = (kind === "bmc") !== (chosen !== null);
       });
     };
     if (csr && csr.disabled) csr.dataset.offAtFirst = "1";

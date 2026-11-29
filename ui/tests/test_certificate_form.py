@@ -1130,6 +1130,9 @@ class TheFormWithBmcs(CertificateFormRouteTestCase):
 
         self.assertIn('name="receiver" value="bmc-a.example.net" checked data-target-pick>', page)
         self.assertIn('name="domain" value="bmc-a.example.net"', page)
+        self.assertIn('<small data-bmc-hint="bmc">', page)
+        self.assertIn("One name, no wildcard, for a BMC.", page)
+        self.assertIn('data-bmc-hint="other" hidden', page)
         self.assertNotIn("data-bmc-note hidden", page)
         self.assertIn("Once issued it is installed on the BMC", page)
 

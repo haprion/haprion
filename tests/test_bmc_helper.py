@@ -210,6 +210,30 @@ class TheWebsHelper(HelperCase):
         self.assertEqual(self.registry().certificate_of(LOCAL), DEVICE)
         self.assertEqual(self.bmc.requests, [])
 
+    def test_assigning_the_certificate_it_carries_writes_nothing(self) -> None:
+        """26-11-29: the same choice rewrote the registry, started a pass and forgot the BMC's state."""
+
+        path = self.root / "certificates.yaml"
+        before = path.stat()
+        state = self.root / "state"
+        bmc_targets.write_state(
+            {
+                LOCAL: bmc_targets.TargetState(
+                    LOCAL, self.bmc.port, checked_at="2026-11-29T12:00:00Z"
+                )
+            },
+            state,
+        )
+
+        code, answer, _journal = self.ask(
+            "bmc", {"action": "assign", "id": LOCAL, "certificate": DEVICE}
+        )
+
+        self.assertEqual((code, answer["result"]), (0, {"id": LOCAL, "certificate": DEVICE}))
+        after = path.stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+        self.assertIn(LOCAL, bmc_targets.read_state(state))
+
     def test_a_fetching_receivers_name_or_an_unknown_bmc_is_refused(self) -> None:
         import yaml
 

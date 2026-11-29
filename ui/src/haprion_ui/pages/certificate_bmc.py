@@ -462,6 +462,8 @@ def build_router(config: Config) -> APIRouter:
             return refusal_page(request, config, f"{bmc_id} is not a BMC here.", back=BACK)
         try:
             chosen = _chosen(certificate, _choices(registry, bmc_id))
+            if chosen == row.certificate:
+                return RedirectResponse(page_of(bmc_id), status_code=303)
             try:
                 bmc_socket.ask("assign", bmc_id, certificate=chosen)
             except BmcAskError as refused:

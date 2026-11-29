@@ -69,9 +69,48 @@
     }
   };
 
+  //
+  // data-submit-when-changed: a form whose submit button stays greyed while
+  // every field holds what the page drew, or a required one is empty - saving
+  // it would change nothing (26-11-29, *Save certificate* on a BMC). The
+  // server answers an unchanged form with nothing done as well.
+  //
+  const wireChangeForms = () => {
+    document.querySelectorAll("form[data-submit-when-changed]").forEach((form) => {
+      const fields = Array.from(form.querySelectorAll("select[name], input[name]")).filter(
+        (field) => field.type !== "hidden",
+      );
+      const submit = form.querySelector('button[type="submit"]');
+      if (!submit || !fields.length) return;
+      //
+      // What the server drew, not what the browser put back on a return to
+      // the page: a restored choice is still a change.
+      //
+      const drawnValue = (field) => {
+        if (field instanceof HTMLSelectElement) {
+          const drawnOption = Array.from(field.options).find((option) => option.defaultSelected);
+          return drawnOption ? drawnOption.value : field.options.length ? field.options[0].value : "";
+        }
+        return field.defaultValue;
+      };
+      const drawn = fields.map(drawnValue);
+      const update = () => {
+        const changed = fields.some((field, index) => field.value !== drawn[index]);
+        const filled = fields.every((field) => !field.required || field.value !== "");
+        submit.disabled = !(changed && filled);
+      };
+      fields.forEach((field) => {
+        field.addEventListener("change", update);
+        field.addEventListener("input", update);
+      });
+      update();
+    });
+  };
+
   window.addEventListener("DOMContentLoaded", () => {
     putBack();
     place(document);
+    wireChangeForms();
     new MutationObserver((changes) => {
       changes.forEach((change) => {
         change.addedNodes.forEach((node) => {

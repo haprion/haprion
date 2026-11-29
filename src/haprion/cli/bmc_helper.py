@@ -211,6 +211,13 @@ def perform(parameters: dict[str, Any], root: Root) -> dict[str, Any]:
         if receiver_id not in registry.bmcs:
             raise TargetError("not_registered", f"{receiver_id} is not a BMC in the registry")
         chosen = _carries(parameters) if action == "assign" else None
+        if action == "assign" and registry.certificate_of(receiver_id) == chosen:
+            #
+            # The certificate it carries already: nothing is written, so the
+            # registry's path unit starts no pass and what is known of the BMC
+            # stays (26-11-29).
+            #
+            return {"id": receiver_id, "certificate": chosen}
         #
         # Not under an install: its last step writes the BMC it installed on
         # back into the registry, and would bring a removed one back.

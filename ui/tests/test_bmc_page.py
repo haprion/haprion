@@ -463,12 +463,22 @@ class ABmcCarryingACertificate(BmcPageTestCase):
             [("bmc_install", {"id": DEVICE, "certificate": DEVICE, "by": "install_now"})],
         )
 
-    def test_another_certificate_is_chosen_without_the_account(self) -> None:
+    def test_the_certificate_it_carries_is_saved_by_doing_nothing(self) -> None:
+        """26-11-29: *Save certificate* with the same choice rewrote the registry for nothing."""
+
         answer = self.send(self.writing_client(), f"{PAGE}/assign", certificate=DEVICE)
 
         self.assertEqual(answer.status_code, 303)
-        self.assertEqual(self.asked, [("assign", DEVICE, {"certificate": DEVICE})])
-        self.assertIn("bmc_assigned", self.audit)
+        self.assertEqual(self.asked, [])
+        self.assertNotIn("bmc_assigned", self.audit)
+
+    def test_save_certificate_is_greyed_until_another_is_chosen(self) -> None:
+        page = self.writing_client().get(PAGE).text
+
+        form = page[page.index(f'action="{PAGE}/assign"') :]
+        form = form[: form.index("</form>")]
+        self.assertIn("data-submit-when-changed", form)
+        self.assertIn('type="submit" disabled>Save certificate</button>', form)
 
     def test_change_types_the_account_again_from_the_saved_bmc(self) -> None:
         page = self.writing_client().get(f"{PAGE}?do=change").text
@@ -576,3 +586,10 @@ class ABmcWaitingForItsCertificate(BmcPageTestCase):
         self.assertIn("Carries no certificate", page)
         self.assertIn(f'href="/certificates/new?bmc={DEVICE}">Request its certificate</a>', page)
         self.assertNotIn(">Install now</button>", page)
+
+    def test_another_certificate_is_chosen_without_the_account(self) -> None:
+        answer = self.send(self.writing_client(), f"{PAGE}/assign", certificate=DEVICE)
+
+        self.assertEqual(answer.status_code, 303)
+        self.assertEqual(self.asked, [("assign", DEVICE, {"certificate": DEVICE})])
+        self.assertIn("bmc_assigned", self.audit)

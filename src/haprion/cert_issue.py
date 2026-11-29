@@ -370,7 +370,7 @@ def check_exportable(exportable: bool, *, wildcard: bool, targets: bool, interfa
         raise IssueError(
             "bad_input",
             "an exportable certificate has no targets and does not serve the interface; "
-            "name no cluster or receiver",
+            "name no cluster, and no receiver but the one BMC it is for",
         )
 
 

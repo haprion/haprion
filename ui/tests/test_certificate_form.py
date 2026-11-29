@@ -1136,6 +1136,19 @@ class TheFormWithBmcs(CertificateFormRouteTestCase):
         self.assertNotIn("data-bmc-note hidden", page)
         self.assertIn("Once issued it is installed on the BMC", page)
 
+    def test_a_bmc_that_carries_a_certificate_draws_no_bmc_notes(self) -> None:
+        """Review 26-11-29: `?bmc=` for one that carries a certificate drew them anyway."""
+
+        page = self.writing_client().get("/certificates/new?bmc=bmc-b.example.net").text
+
+        self.assertIn("data-bmc-note hidden", page)
+        self.assertIn('data-bmc-hint="other">', page)
+
+    def test_the_receiver_search_reaches_the_bmc_rows(self) -> None:
+        page = self.writing_client().get("/certificates/new").text
+
+        self.assertEqual(page.count(" data-bmc-option data-receiver-option>"), 2)
+
     def test_the_submission_queues_an_exportable_issue_for_the_bmc(self) -> None:
         answer = self.post(
             self.writing_client(),

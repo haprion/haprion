@@ -259,6 +259,17 @@ def make_request(
             f"unknown {labels.noun(len(unknown_clusters), 'cluster')}: "
             + ", ".join(unknown_clusters),
         )
+    bmcs = sorted(set(receivers) & set(runtime.registry.bmcs)) if runtime.registry else []
+    if bmcs:
+        #
+        # A BMC is registered, and still not a target a signing request may
+        # name: the key made here stays here (review 26-11-29, Å11).
+        #
+        raise RequestError(
+            "bad_input",
+            f"{bmcs[0]} is a BMC: a certificate for a BMC comes from ACME or NDES, not a CSR, "
+            "since its key goes with it",
+        )
     known_receivers = set(runtime.registry.receivers) if runtime.registry else set()
     unknown_receivers = sorted(set(receivers) - known_receivers)
     if unknown_receivers:

@@ -376,19 +376,23 @@ def certificate_takeouts(connection: Connection[Any]) -> dict[str, TakenOut]:
 
 
 def latest_bmc_change(connection: Connection[Any], bmc_id: str) -> AuditEvent | None:
-    """A BMC's newest save or removal from the web, or None (26-11-29, pass Å).
+    """A BMC's newest save or removal from the web in the last hour, or None (26-11-29, pass Å).
 
     The BMC page reads the poller's listing, which is taken some seconds after
     a save: the page right after Save draws the BMC from this row until then.
+    An hour is far past any poll, and keeps the question on the time index: a
+    page for a BMC never saved from the web reads that hour, not the whole
+    record (review 26-11-29, Å09).
     """
 
     with connection.cursor(row_factory=class_row(AuditEvent)) as cursor:
         cursor.execute(
             "select id, at, actor, action, cluster, request_id, detail "
             "  from audit_event "
-            " where action in ('bmc_target_saved', 'bmc_target_removed') "
+            " where at > now() - interval '1 hour' "
+            "   and action in ('bmc_target_saved', 'bmc_target_removed') "
             "   and detail->>'bmc' = %(bmc)s "
-            " order by id desc "
+            " order by at desc, id desc "
             " limit 1",
             {"bmc": bmc_id},
         )

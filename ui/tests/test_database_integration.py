@@ -946,15 +946,20 @@ class ARealDatabase(unittest.TestCase):
         """Pass Å (26-11-29): read by the web for the page right after Save; the newest wins."""
 
         with self.connect() as connection, connection.cursor() as cursor:
-            for actor, action, bmc in (
-                ("alice", "bmc_target_saved", "bmc-a.example.net"),
-                ("bob", "bmc_target_removed", "bmc-a.example.net"),
-                ("carol", "bmc_target_saved", "bmc-b.example.net"),
-                ("dave", "queue_job", "bmc-b.example.net"),
+            for actor, action, bmc, age in (
+                ("alice", "bmc_target_saved", "bmc-a.example.net", "0 seconds"),
+                ("bob", "bmc_target_removed", "bmc-a.example.net", "0 seconds"),
+                ("carol", "bmc_target_saved", "bmc-b.example.net", "0 seconds"),
+                ("dave", "queue_job", "bmc-b.example.net", "0 seconds"),
+                #
+                # Older than the hour the page asks about (review 26-11-29, Å09).
+                #
+                ("erin", "bmc_target_saved", "bmc-c.example.net", "2 hours"),
             ):
                 cursor.execute(
-                    "insert into audit_event (actor, action, detail) values (%s, %s, %s)",
-                    (actor, action, Jsonb({"bmc": bmc})),
+                    "insert into audit_event (at, actor, action, detail) "
+                    "values (now() - %s::interval, %s, %s, %s)",
+                    (age, actor, action, Jsonb({"bmc": bmc})),
                 )
             connection.commit()
         with psycopg.connect(f"{DSN} user={os.environ['HAPRION_UI_TEST_WEB_ROLE']}") as connection:

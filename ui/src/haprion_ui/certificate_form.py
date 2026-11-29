@@ -177,6 +177,12 @@ class IssueChoices:
     #
     bmcs: Mapping[str, str | None] = types.MappingProxyType({})
 
+    @property
+    def free_bmcs(self) -> tuple[str, ...]:
+        """The BMCs that carry no certificate: the ones a new certificate may go to."""
+
+        return tuple(bmc for bmc, carried in self.bmcs.items() if carried is None)
+
 
 def interface_id_for(manager: str, taken: Iterable[str]) -> str:
     """The ID a new interface certificate from NDES, a CSR or an import is given.

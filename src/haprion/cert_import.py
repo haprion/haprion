@@ -980,7 +980,7 @@ def import_certificate(
         raise ImportError_(
             "bad_input",
             "an exportable certificate has no targets and does not serve the interface; "
-            "name no cluster or receiver",
+            "name no cluster, and no receiver but the one BMC it is for",
         )
     if exportable and any(name.startswith("*.") for name in (facts.common_name or "", *facts.sans)):
         raise ImportError_("bad_input", "an exportable certificate names one host; no wildcard")

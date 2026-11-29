@@ -467,6 +467,25 @@ class TheRequestsTargetsAreJudgedBeforeTheStore(RequestFixture):
         self.assertNotIn("dev.example.net", self.registered())
 
 
+class ABmcIsNoTargetOfASigningRequest(RequestFixture):
+    def test_it_is_refused_as_a_bmc_not_as_an_unknown_receiver(self) -> None:
+        """Review 26-11-29, Å11: it said "unknown receiver" of a BMC that is registered."""
+
+        self.extra_receivers["bmc-a.example.net"] = {
+            "transport": "redfish",
+            "fingerprint_sha256": "ab" * 32,
+            "username": "admin",
+        }
+        self.policy_path = self.write_config(KEEPERS)
+        (self.root / "certificates.yaml").chmod(0o640)
+
+        with self.assertRaises(RequestError) as refused:
+            self.request(clusters=[], receivers=["bmc-a.example.net"])
+
+        self.assertIn("bmc-a.example.net is a BMC", str(refused.exception))
+        self.assertIn("not a CSR", str(refused.exception))
+
+
 class TheHelperAndTheCommand(RequestFixture):
     def helper(self, parameters: dict[str, Any]) -> tuple[int, dict[str, Any], str]:
         request = json.dumps(

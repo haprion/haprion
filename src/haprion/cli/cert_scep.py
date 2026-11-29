@@ -129,7 +129,7 @@ def enroll(
             raise ScepRefusal(
                 "bad_input",
                 "an exportable certificate has no targets and does not serve the interface; "
-                "name no cluster or receiver",
+                "name no cluster, and no receiver but the one BMC it is for",
                 exit_codes.REFUSED,
             )
         if exportable and any(name.startswith("*.") for name in domains):
@@ -210,7 +210,7 @@ def enroll(
             raise ScepRefusal(
                 "bad_input",
                 "an exportable certificate has no targets and does not serve the interface; "
-                "name no cluster or receiver",
+                "name no cluster, and no receiver but the one BMC it is for",
                 exit_codes.REFUSED,
             )
         existing = runtime.registry.certificates.get(certificate_id)

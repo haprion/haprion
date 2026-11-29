@@ -3268,7 +3268,7 @@ prompt, or piped. It is never an argument.
 ```bash
 sudo haprion-cert-bmc check <bmc> --user <user>
 sudo haprion-cert-bmc check <bmc>
-sudo haprion-cert-bmc save <bmc> --user <user> --sha256 <fingerprint> [--certificate <certificate>]
+sudo haprion-cert-bmc save <bmc> --user <user> --sha256 <fingerprint> [--certificate <certificate> | --none]
 sudo haprion-cert-bmc assign <bmc> --certificate <certificate>
 sudo haprion-cert-bmc install <bmc>
 sudo haprion-cert-bmc remove <bmc>
@@ -3276,11 +3276,12 @@ sudo haprion-cert-bmc remove <bmc>
 
 `<bmc>` is the BMC's name or address. `check` without `--user` checks a saved BMC with its saved
 account, as *Check* on its page does. `save` takes the fingerprint `check` printed, with or without
-colons, and installs at once as the page does. Without `--certificate` the BMC carries none yet and
-nothing is sent to it. A certificate for a BMC is requested with the BMC as its one receiver:
-`sudo haprion-cert-issue --domain <bmc> --method dns-01 --exportable --receiver <bmc>`, or
-`haprion-cert-scep` with `--exportable --receiver <bmc>` over NDES; the timer installs it within 15
-minutes. `assign` chooses another certificate, or none with
+colons, and installs at once as the page does. Without `--certificate` a saved BMC keeps the certificate
+it carries, so typing the account again changes nothing else; a new BMC carries none yet, and nothing is
+sent to it. `--none` saves it carrying none. A certificate for a BMC is requested with the BMC as its one
+receiver: `sudo haprion-cert-issue --domain <bmc> --method dns-01 --exportable --receiver <bmc>`, or
+`haprion-cert-scep` with `--exportable --receiver <bmc>` over NDES. Either installs it on the BMC at once,
+as the page's job does. `assign` chooses another certificate, or none with
 `--none`, and asks for no password. Add `--port` for a BMC that is not on 443, and `--json` for a
 script.
 

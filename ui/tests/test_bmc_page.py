@@ -12,6 +12,7 @@ import base64
 import json
 import tempfile
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -69,6 +70,7 @@ class BmcPageTestCase(CertificateFormRouteTestCase):
         self.public_path = Path(keys.name) / f"{self.public_key.key_id}.pub"
         self.public_path.write_text(render_public_key(self.public_key))
         self.asked: list[tuple[str, str, dict[str, Any]]] = []
+        self.change: db.AuditEvent | None = None
         self.answers: dict[str, Any] = {
             "check": CHECKED,
             "save": {
@@ -96,6 +98,7 @@ class BmcPageTestCase(CertificateFormRouteTestCase):
             mock.patch("haprion.bmc_socket.ask", side_effect=ask),
             mock.patch("haprion_ui.db.wake_poller"),
             mock.patch("haprion_ui.db.cluster_certificates", return_value=[listing]),
+            mock.patch("haprion_ui.db.latest_bmc_change", side_effect=lambda _c, _b: self.change),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -167,8 +170,14 @@ class AddingABmc(BmcPageTestCase):
         # A cluster's certificate is not offered: its key goes to no BMC (review 26-11-28).
         #
         self.assertNotIn('<option value="example.com">', page)
+        #
+        # The BMC first, its certificate later (pass Å): none is needed to save it.
+        #
+        self.assertIn('<option value="">None yet</option>', page)
+        self.assertNotIn('name="certificate" required', page)
+        self.assertIn("Saved without a certificate, the BMC waits for one", page)
         self.assertIn(">Check</button>", page)
-        self.assertRegex(page, r'type="submit" disabled>Save and install</button>')
+        self.assertRegex(page, r'type="submit" disabled>Save</button>')
         self.assertEqual(self.asked, [])
 
     def test_check_seals_the_account_for_the_bmc_and_shows_what_it_serves(self) -> None:
@@ -239,12 +248,27 @@ class AddingABmc(BmcPageTestCase):
             [("bmc_install", {"id": NEW, "certificate": DEVICE, "by": "save"})],
         )
 
-    def test_save_without_the_confirmation_or_a_certificate_asks_nothing(self) -> None:
+    def test_save_without_a_certificate_saves_the_bmc_and_installs_nothing(self) -> None:
+        answer = self.save(self.writing_client(), certificate="")
+
+        self.assertEqual(answer.status_code, 303)
+        self.assertEqual(answer.headers["location"], f"/certificates/receivers/bmc/{NEW}")
+        action, receiver_id, sent = self.asked[0]
+        self.assertEqual((action, receiver_id, sent["certificate"]), ("save", NEW, ""))
+        self.assertIn("bmc_target_saved", self.audit)
+        self.assertEqual(self.queued, [])
+
+    def test_a_check_without_a_certificate_offers_save_alone(self) -> None:
+        page = self.check(self.writing_client(), certificate="").text
+
+        self.assertIn('name="certificate" value=""', page)
+        self.assertRegex(page, r'deploy-button" type="submit">Save</button>')
+        self.assertIn("nothing is sent to it yet", page)
+
+    def test_save_without_the_confirmation_or_a_known_certificate_asks_nothing(self) -> None:
         client = self.writing_client()
         answer = self.save(client, confirmed="")
         self.assertIn("Confirm that the fingerprint", answer.text)
-        answer = self.save(client, certificate="")
-        self.assertIn("Choose the certificate the BMC carries.", answer.text)
         answer = self.save(client, certificate="nowhere.example")
         self.assertIn("Choose the certificate the BMC carries.", answer.text)
         self.assertEqual((self.asked, self.queued), ([], []))
@@ -266,6 +290,46 @@ class AddingABmc(BmcPageTestCase):
         page = self.writing_client().get("/certificates/receivers/bmc/bmc09.example.com").text
 
         self.assertIn("bmc09.example.com is not a BMC here.", page)
+
+    def saved_event(self, *, at: datetime, action: str = "bmc_target_saved") -> db.AuditEvent:
+        return db.AuditEvent(
+            id=7,
+            at=at,
+            actor="admin",
+            action=action,
+            cluster=None,
+            request_id=None,
+            detail={
+                "bmc": NEW,
+                "port": 443,
+                "certificate": None,
+                "fingerprint_sha256": SERVED,
+                "user": "admin",
+            },
+        )
+
+    def test_the_page_right_after_save_waits_for_the_reading(self) -> None:
+        self.change = self.saved_event(at=datetime.now(UTC) + timedelta(days=1))
+        answer = self.writing_client().get(f"/certificates/receivers/bmc/{NEW}")
+
+        self.assertEqual(answer.status_code, 200)
+        page = answer.text
+        self.assertNotIn("is not a BMC here", page)
+        self.assertIn("Saved · reading it in", page)
+        self.assertIn('<meta name="haproxy-live" content="3">', page)
+        self.assertIn("4F:4F:4F", page)
+        self.assertIn("Carries no certificate", page)
+        self.assertIn(f'href="/certificates/new?bmc={NEW}">Request its certificate</a>', page)
+
+    def test_a_reading_after_the_save_or_a_removal_ends_the_wait(self) -> None:
+        client = self.writing_client()
+        for change in (
+            self.saved_event(at=datetime(2000, 1, 1, tzinfo=UTC)),
+            self.saved_event(at=datetime.now(UTC) + timedelta(days=1), action="bmc_target_removed"),
+        ):
+            self.change = change
+            page = client.get(f"/certificates/receivers/bmc/{NEW}").text
+            self.assertIn(f"{NEW} is not a BMC here.", page)
 
     def test_the_certificates_bar_has_no_bmc_button_and_receivers_offers_add_a_bmc(self) -> None:
         client = self.writing_client()
@@ -474,4 +538,15 @@ class AnUntrustedBmc(BmcPageTestCase):
         page = self.writing_client().get(PAGE).text
 
         self.assertIn("Change…", page)
+        self.assertNotIn(">Install now</button>", page)
+
+
+class ABmcWaitingForItsCertificate(BmcPageTestCase):
+    bmcs = (bmc_record(certificate=None),)
+
+    def test_the_page_offers_to_request_its_certificate_and_no_install(self) -> None:
+        page = self.writing_client().get(PAGE).text
+
+        self.assertIn("Carries no certificate", page)
+        self.assertIn(f'href="/certificates/new?bmc={DEVICE}">Request its certificate</a>', page)
         self.assertNotIn(">Install now</button>", page)

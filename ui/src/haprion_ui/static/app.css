@@ -1214,7 +1214,7 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
  * BMC's answer inset under them, and the fingerprint on one line, as the BMC's own
  * web page shows it, to be compared there. */
 .bmc-card .bmc-fields { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: start; }
-.bmc-card .bmc-fields .field > button { align-self: stretch; }
+.bmc-card .bmc-fields .field > button { align-self: stretch; min-height: calc(1.5 * var(--font-size-ui) + 20px); }
 .bmc-card .bmc-carries .bmc-fields { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .bmc-card .bmc-answer { display: grid; gap: 12px; margin: 14px 20px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .bmc-card .bmc-details { padding: 18px 20px 4px; }
@@ -1225,6 +1225,7 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 .bmc-card .registry-detail-grid > .registry-detail-wide { grid-column: 1 / -1; }
 .bmc-card .bmc-fingerprint { white-space: nowrap; overflow-wrap: normal; }
 .bmc-card .removal-consequences { margin: 14px 20px 0; }
+.bmc-card .bmc-note { margin: 14px 20px 0; }
 .bmc-card .bmc-answer .warning-text { margin: 0; padding: 0; }
 .certificate-export-table td:nth-child(1) strong { overflow-wrap: anywhere; }
 .certificate-export-table td:nth-child(3) { text-align: right; }

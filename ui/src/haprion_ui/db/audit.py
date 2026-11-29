@@ -375,6 +375,26 @@ def certificate_takeouts(connection: Connection[Any]) -> dict[str, TakenOut]:
         }
 
 
+def latest_bmc_change(connection: Connection[Any], bmc_id: str) -> AuditEvent | None:
+    """A BMC's newest save or removal from the web, or None (26-11-29, pass Å).
+
+    The BMC page reads the poller's listing, which is taken some seconds after
+    a save: the page right after Save draws the BMC from this row until then.
+    """
+
+    with connection.cursor(row_factory=class_row(AuditEvent)) as cursor:
+        cursor.execute(
+            "select id, at, actor, action, cluster, request_id, detail "
+            "  from audit_event "
+            " where action in ('bmc_target_saved', 'bmc_target_removed') "
+            "   and detail->>'bmc' = %(bmc)s "
+            " order by id desc "
+            " limit 1",
+            {"bmc": bmc_id},
+        )
+        return cursor.fetchone()
+
+
 def server_state_events(
     connection: Connection[Any], *, cluster: str, object_name: str, limit: int = 200
 ) -> list[AuditEvent]:

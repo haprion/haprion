@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -35,6 +36,42 @@ from haprion_ui.views import read_dns_public_key, registry_overview
 
 Row = certificates.BmcReceiverRow
 BACK = "/certificates/receivers"
+
+
+@dataclass(frozen=True, slots=True)
+class JustSaved:
+    """A BMC saved from the web that the listing does not hold yet: what the save wrote."""
+
+    identifier: str
+    port: int
+    username: str
+    pinned: str
+    certificate: str | None
+
+
+def just_saved(
+    event: db.AuditEvent | None, bmc_id: str, read_at: datetime | None
+) -> JustSaved | None:
+    """The BMC as its save wrote it, while the newest reading is older than the save.
+
+    None when the newest change was a removal, or when a reading taken after
+    the save does not hold the BMC: then it is not here, whatever was saved.
+    """
+
+    if event is None or event.action != "bmc_target_saved" or "outcome" in event.detail:
+        return None
+    if read_at is not None and read_at >= event.at:
+        return None
+    detail = event.detail
+    port = detail.get("port")
+    certificate = detail.get("certificate")
+    return JustSaved(
+        identifier=bmc_id,
+        port=port if isinstance(port, int) else bmc_page.DEFAULT_PORT,
+        username=str(detail.get("user") or ""),
+        pinned=bmc_page.fingerprint(str(detail.get("fingerprint_sha256") or "")),
+        certificate=certificate if isinstance(certificate, str) and certificate else None,
+    )
 
 
 def is_bmc_id(value: str) -> bool:
@@ -96,10 +133,11 @@ def build_router(config: Config) -> APIRouter:
         checked: Checked | None = None,
         checked_at: str = "",
         sealed: tuple[str, str] | None = None,
+        saved: JustSaved | None = None,
         problem: str = "",
         status_code: int = 200,
     ) -> Response:
-        """`mode`: `form` (add, or change, and the answer to Check), `show` or `remove`."""
+        """`mode`: `form` (add, or change, and the answer to Check), `show`, `remove` or `saved`."""
 
         registry = registry if registry is not None else _registry(request)
         view = row.view if row is not None else None
@@ -130,6 +168,8 @@ def build_router(config: Config) -> APIRouter:
                 "checked_at": checked_at,
                 "served": bmc_page.fingerprint(checked.served_sha256) if checked else "",
                 "sealed": sealed,
+                "saved": saved,
+                "named": row.identifier if row is not None else (saved.identifier if saved else ""),
                 "public_key": read_dns_public_key(config),
                 "back": page_of(row.identifier) if row is not None else BACK,
                 "problem": problem[:600],
@@ -139,6 +179,17 @@ def build_router(config: Config) -> APIRouter:
             },
             status_code=status_code,
         )
+
+    def _just_saved(
+        request: Request, registry: certificates.RegistryView | None, bmc_id: str
+    ) -> JustSaved | None:
+        """The page right after Save, before the poller has read the BMC in (pass Å)."""
+
+        if config.demo_fixture or not is_bmc_id(bmc_id):
+            return None
+        with request.app.state.pool.connection() as connection:
+            event = db.latest_bmc_change(connection, bmc_id)
+        return just_saved(event, bmc_id, registry.observed_at if registry is not None else None)
 
     def _form_from(row: Row) -> dict[str, Any]:
         """Change…: the form filled in from the saved BMC; the password is typed again."""
@@ -163,6 +214,15 @@ def build_router(config: Config) -> APIRouter:
             raise BmcProblem("Choose the certificate the BMC carries.")
         return certificate
 
+    def _chosen_or_none(certificate: str, choices: tuple[str, ...]) -> str:
+        """Add a BMC: the certificate it carries, or "" for none yet (26-11-29, pass Å).
+
+        A BMC saved without one waits for it: it is chosen here later, or the
+        BMC is chosen as the target when its certificate is requested.
+        """
+
+        return _chosen(certificate, choices) if certificate else ""
+
     # - the pages -------------------------------------------------------------------
 
     @router.get("/certificates/receivers/bmc/new", response_class=HTMLResponse)
@@ -180,6 +240,9 @@ def build_router(config: Config) -> APIRouter:
         registry = _registry(request)
         row = _row(registry, bmc_id)
         if row is None:
+            waiting = _just_saved(request, registry, bmc_id)
+            if waiting is not None:
+                return _page(request, session, None, mode="saved", registry=registry, saved=waiting)
             return refusal_page(request, config, f"{bmc_id} is not a BMC here.", back=BACK)
         asked = request.query_params.get("do")
         if asked == "change":
@@ -294,7 +357,7 @@ def build_router(config: Config) -> APIRouter:
             bmc_id = bmc_page.address_of(address).lower()
             if not is_bmc_id(bmc_id):
                 raise BmcProblem(f"{bmc_id} is not a name or IPv4 address a receiver can have.")
-            chosen = _chosen(certificate, _choices(registry, bmc_id))
+            chosen = _chosen_or_none(certificate, _choices(registry, bmc_id))
             if confirmed != "yes":
                 raise BmcProblem(
                     "Confirm that the fingerprint is the one the BMC's own web page shows, "
@@ -331,7 +394,7 @@ def build_router(config: Config) -> APIRouter:
             detail = {
                 "bmc": bmc_id,
                 "port": target_port,
-                "certificate": chosen,
+                "certificate": chosen or None,
                 "fingerprint_sha256": fingerprint_sha256,
             }
             if refused.code == "unanswered":
@@ -356,11 +419,16 @@ def build_router(config: Config) -> APIRouter:
             {
                 "bmc": bmc_id,
                 "port": target_port,
-                "certificate": chosen,
+                "certificate": chosen or None,
                 "fingerprint_sha256": fingerprint_sha256,
                 "user": saved.get("username"),
             },
         )
+        if not chosen:
+            #
+            # Nothing to install yet: the BMC waits for its certificate.
+            #
+            return RedirectResponse(page_of(bmc_id), status_code=303)
         #
         # Saved: the install the save starts. A certificate job already
         # running holds it back, and the timer installs it within its interval

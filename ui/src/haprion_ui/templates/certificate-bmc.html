@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% from "_back.html" import back_button %}
-{% block title %}{{ row.identifier if row else 'Add a BMC' }} — Haprion{% endblock %}
+{% block title %}{{ named or 'Add a BMC' }} — Haprion{% endblock %}
+{% block head_extra %}{% if mode == 'saved' %}<meta name="haproxy-live" content="3">{% if request.method == 'GET' %}<noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}{% endif %}{% endblock %}
 {% block content %}
 {#
   A BMC receiver (B526, B536, B538). Check signs in through root with the
@@ -14,8 +15,8 @@
   changed without the account.
 #}
 <section class="page-heading">
-  <div class="heading-title">{{ back_button('/certificates/receivers', 'Receivers') }}<h1>{{ row.identifier if row else 'Add a BMC' }}</h1><p class="page-lede">A BMC Haprion installs a certificate on after every renewal, checking what the BMC then serves.</p></div>
-  <div class="heading-badges">{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
+  <div class="heading-title">{{ back_button('/certificates/receivers', 'Receivers') }}<h1>{{ named or 'Add a BMC' }}</h1><p class="page-lede">A BMC Haprion installs a certificate on after every renewal, checking what the BMC then serves.</p></div>
+  <div class="heading-badges">{% if mode == 'saved' %}<span class="status-badge status-badge-info"><span class="badge-spinner" aria-hidden="true"></span>Saved · reading it in</span>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>
 
 {% if problem %}
@@ -32,7 +33,7 @@
       <label><span class="field-title">Name or address</span><input name="address" value="{{ values.address }}" maxlength="63" spellcheck="false" required{% if row %} readonly{% endif %}><small>How the manager reaches the BMC's web interface, port {{ values.port }}.</small></label>
       <label><span class="field-title">Redfish user</span><input name="bmc_username" value="{{ values.bmc_username }}" maxlength="64" spellcheck="false" autocomplete="off" required></label>
       <label><span class="field-title">Password</span><input name="password" type="password" maxlength="256" autocomplete="new-password" required></label>
-      <label><span class="field-title">Certificate</span><select name="certificate" required><option value="">Choose…</option>{% for choice in choices %}<option value="{{ choice }}"{% if choice == values.certificate %} selected{% endif %}>{{ choice }}</option>{% endfor %}</select></label>
+      <label><span class="field-title">Certificate <span class="optional">optional</span></span><select name="certificate"><option value="">None yet</option>{% for choice in choices %}<option value="{{ choice }}"{% if choice == values.certificate %} selected{% endif %}>{{ choice }}</option>{% endfor %}</select><small>Or choose this BMC when you request its certificate.</small></label>
       <div class="field"><span class="field-title" aria-hidden="true">&nbsp;</span><button class="secondary-button" type="submit">Check</button></div>
     </div>
   </form>
@@ -58,10 +59,23 @@
     </div>
     {% endif %}
     <div class="editor-actions editor-submit">
-      <p class="table-note">Saving installs the certificate now: the BMC restarts and is away for about two minutes.</p>
-      <div class="form-buttons"><a class="secondary-button" href="{{ back }}">Cancel</a><button class="secondary-button deploy-button" type="submit"{% if not (checked and sealed) or checked.may_upload is false or not values.certificate %} disabled{% endif %}>Save and install</button></div>
+      <p class="table-note">{% if values.certificate %}Saving installs the certificate now: the BMC restarts and is away for about two minutes.{% else %}Saved without a certificate, the BMC waits for one; nothing is sent to it yet.{% endif %}</p>
+      <div class="form-buttons"><a class="secondary-button" href="{{ back }}">Cancel</a><button class="secondary-button deploy-button" type="submit"{% if not (checked and sealed) or checked.may_upload is false %} disabled{% endif %}>{{ 'Save and install' if values.certificate else 'Save' }}</button></div>
     </div>
   </form>
+{% elif mode == 'saved' %}
+  <div class="registry-detail-grid bmc-details">
+    <div><strong>Address</strong><span>{{ saved.identifier }}{% if saved.port != 443 %}, port {{ saved.port }}{% endif %}</span></div>
+    <div><strong>Redfish user</strong><span>{{ saved.username or '—' }}</span></div>
+    <div><strong>State</strong><span>{% if saved.certificate %}Installing {{ saved.certificate }}{% else %}<span class="optional">Carries no certificate</span>{% endif %}</span></div>
+    <div><strong>Last install</strong><span>None yet</span></div>
+    <div class="registry-detail-wide"><strong>Trusted SHA-256</strong><span class="certificate-fingerprint bmc-fingerprint">{{ saved.pinned }}</span></div>
+  </div>
+  <p class="table-note bmc-note">Saved. The rest of the page fills in within a few seconds, by itself.</p>
+  <div class="editor-actions editor-submit">
+    <p class="table-note"></p>
+    <div class="form-buttons"><a class="secondary-button" href="/certificates/receivers">Back to receivers</a>{% if not saved.certificate %}<a class="secondary-button deploy-button" href="/certificates/new?bmc={{ saved.identifier | urlencode }}">Request its certificate</a>{% endif %}</div>
+  </div>
 {% else %}
   <div class="registry-detail-grid bmc-details">
     <div><strong>Address</strong><span>{{ row.identifier }}{% if row.port != 443 %}, port {{ row.port }}{% endif %}</span></div>
@@ -103,7 +117,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
     <p class="table-note"></p>
-    <div class="form-buttons"><a class="secondary-button" href="/certificates/receivers">Back to receivers</a><a class="danger-button" href="{{ back }}?do=remove">Remove…</a><a class="secondary-button" href="{{ back }}?do=change">Change…</a><button class="secondary-button" type="submit" formaction="/certificates/receivers/bmc/{{ row.identifier }}/check">Check</button>{% if row.certificate and not (view and view.status == 'untrusted') %}<button class="secondary-button" type="submit">Install now</button>{% endif %}</div>
+    <div class="form-buttons"><a class="secondary-button" href="/certificates/receivers">Back to receivers</a><a class="danger-button" href="{{ back }}?do=remove">Remove…</a><a class="secondary-button" href="{{ back }}?do=change">Change…</a><button class="secondary-button" type="submit" formaction="/certificates/receivers/bmc/{{ row.identifier }}/check">Check</button>{% if row.certificate and not (view and view.status == 'untrusted') %}<button class="secondary-button" type="submit">Install now</button>{% endif %}{% if not row.certificate %}<a class="secondary-button deploy-button" href="/certificates/new?bmc={{ row.identifier | urlencode }}">Request its certificate</a>{% endif %}</div>
   </form>
   {% endif %}
 {% endif %}

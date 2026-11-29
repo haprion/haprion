@@ -942,6 +942,36 @@ class ARealDatabase(unittest.TestCase):
             {"bmc.example.com": ("bob", "b" * 64), "nas.example.com": ("carol", "c" * 64)},
         )  # fmt: skip
 
+    def test_the_newest_save_or_removal_of_a_bmc(self) -> None:
+        """Pass Å (26-11-29): read by the web for the page right after Save; the newest wins."""
+
+        with self.connect() as connection, connection.cursor() as cursor:
+            for actor, action, bmc in (
+                ("alice", "bmc_target_saved", "bmc-a.example.net"),
+                ("bob", "bmc_target_removed", "bmc-a.example.net"),
+                ("carol", "bmc_target_saved", "bmc-b.example.net"),
+                ("dave", "queue_job", "bmc-b.example.net"),
+            ):
+                cursor.execute(
+                    "insert into audit_event (actor, action, detail) values (%s, %s, %s)",
+                    (actor, action, Jsonb({"bmc": bmc})),
+                )
+            connection.commit()
+        with psycopg.connect(f"{DSN} user={os.environ['HAPRION_UI_TEST_WEB_ROLE']}") as connection:
+            newest = {
+                bmc: db.latest_bmc_change(connection, bmc)
+                for bmc in ("bmc-a.example.net", "bmc-b.example.net", "bmc-c.example.net")
+            }
+
+        self.assertEqual(
+            {bmc: (event.actor, event.action) if event else None for bmc, event in newest.items()},
+            {
+                "bmc-a.example.net": ("bob", "bmc_target_removed"),
+                "bmc-b.example.net": ("carol", "bmc_target_saved"),
+                "bmc-c.example.net": None,
+            },
+        )
+
     def test_retention_keeps_what_a_profile_s_state_is_read_from(self) -> None:
         """A profile in effect for months must not read "Not applied" after a week.
 

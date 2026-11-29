@@ -196,6 +196,16 @@ sudo apt install --allow-downgrades haprion-cli=<version> haprion-ui=<version>
 sudo apt upgrade
 ```
 
+An installation on Haprion 1.3.2 with a BMC under a certificate (the key `bmc` in that certificate's registry
+entry) is updated to 1.3.4 first. Its 15-minute sweep moves the BMC into the receivers, and later releases refuse
+the old form. Install 1.3.4, run the sweep once, then upgrade:
+
+```bash
+sudo apt install haprion-cli=<1.3.4 version> haprion-ui=<1.3.4 version>
+sudo systemctl start haprion-bmc-sweep.service
+sudo apt upgrade
+```
+
 Do not add the repository to unattended-upgrades. An update is something you choose the moment for.
 
 ### Removing

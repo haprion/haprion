@@ -44,7 +44,7 @@ class TheCommand(HelperCase):
         #
         # Review 26-11-27, BX08: the next command names the user just given.
         #
-        self.assertIn(f"--user {USER} --sha256 {self.old} --certificate <id>", out)
+        self.assertIn(f"--user {USER} --sha256 {self.old} [--certificate <id>]", out)
         self.assertNotIn(LOCAL, self.registry().bmcs)
 
     def test_check_without_a_user_asks_the_saved_bmc_with_its_kept_account(self) -> None:
@@ -93,6 +93,25 @@ class TheCommand(HelperCase):
         self.assertEqual(code, 0)
         result = assert_contract("haprion-bmc-install", out)["result"]
         self.assertEqual((result["outcome"], result["by"]), ("done", "install_now"))
+
+    def test_save_without_a_certificate_saves_the_bmc_and_sends_it_nothing(self) -> None:
+        """Pass Å (26-11-29): the page's Save without a certificate, in the terminal."""
+
+        self.cert_bmc("remove", LOCAL)
+        requests_before = len(self.bmc.requests)
+
+        code, out, _err = self.cert_bmc("save", LOCAL, *self.where(), "--sha256", self.old)
+
+        self.assertEqual(code, 0, out + _err)
+        self.assertIn("carries no certificate yet; nothing was sent to it", out)
+        self.assertIn(LOCAL, self.registry().bmcs)
+        self.assertIsNone(self.registry().certificate_of(LOCAL))
+        sent = [
+            path
+            for method, path, _headers, _body in self.bmc.requests[requests_before:]
+            if method == "POST" and ("Upload" in path or "Restart" in path)
+        ]
+        self.assertEqual(sent, [])
 
     def test_assign_chooses_another_certificate_or_none_without_the_password(self) -> None:
         code, out, _err = self.cert_bmc("assign", LOCAL, "--none", "--json", password="")

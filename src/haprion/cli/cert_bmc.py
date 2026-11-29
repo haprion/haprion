@@ -1,7 +1,7 @@
 """`haprion-cert-bmc` - a BMC receiver: a BMC the manager installs a certificate on.
 
     sudo haprion-cert-bmc check <bmc> [--user <user> [--port N]] [--json]
-    sudo haprion-cert-bmc save <bmc> --user <user> --sha256 <x> --certificate <id> [--port N] [--json]
+    sudo haprion-cert-bmc save <bmc> --user <user> --sha256 <x> [--certificate <id>] [--port N] [--json]
     sudo haprion-cert-bmc assign <bmc> (--certificate <id> | --none) [--json]
     sudo haprion-cert-bmc install <bmc> [--json]
     sudo haprion-cert-bmc remove <bmc> [--json]
@@ -15,7 +15,8 @@ SHA-256 with the BMC's own web page, then `save` with it. Without `--user`,
 does, and only while it serves a certificate the manager trusts. `save` registers the
 BMC (or changes it), keeps the account and installs the certificate it carries
 - an exportable one - at once, as the page's *Save and install* does: the BMC restarts and is away
-for about two minutes. `assign` chooses another certificate, or none, without
+for about two minutes. Without `--certificate` it carries none yet, as the page's *Save* without
+one: nothing is sent to it, and its certificate is chosen later (pass Å). `assign` chooses another certificate, or none, without
 the password. `install` installs it again now. `remove` takes the BMC and its
 account away; the BMC keeps the certificate it serves. `--json` answers with
 the helper's document; `save`'s carries the install under `install`.
@@ -77,7 +78,7 @@ def _parser() -> argparse.ArgumentParser:
     save.add_argument(
         "--sha256", required=True, help="the SHA-256 check showed, as its web page shows it"
     )
-    save.add_argument("--certificate", required=True, help="the certificate the BMC carries")
+    save.add_argument("--certificate", help="the certificate the BMC carries; without it, none yet")
     chosen = assign.add_mutually_exclusive_group(required=True)
     chosen.add_argument("--certificate", help="the certificate the BMC carries")
     chosen.add_argument("--none", action="store_true", help="the BMC carries no certificate")
@@ -129,7 +130,11 @@ def _text(action: str, result: dict[str, Any], out: TextIO, user: str) -> None:
             "Nothing was changed. Compare the SHA-256 with the BMC's own web page, then:\n"
             f"  sudo haprion-cert-bmc save {result['id']}"
             f"{'' if result['port'] == 443 else ' --port ' + str(result['port'])}"
-            f" --user {user} --sha256 {result['served_sha256']} --certificate <id>\n"
+            f" --user {user} --sha256 {result['served_sha256']} [--certificate <id>]\n"
+        )
+    elif action == "save" and not result.get("certificate"):
+        out.write(
+            f"Saved the BMC {result['id']}. It carries no certificate yet; nothing was sent to it.\n"
         )
     elif action == "save":
         out.write(
@@ -282,10 +287,11 @@ def main(
         return refuse(f"bmc_{exc.code}", str(exc), exit_codes.REFUSED)
     except ConfigError as exc:
         return refuse(config_error_code(exc.exit_code), str(exc), exc.exit_code)
-    if action == "save":
+    if action == "save" and result.get("certificate"):
         #
         # Installed at once, as the page's save starts its job: the target is
-        # saved whatever the install says, and a failed install says so.
+        # saved whatever the install says, and a failed install says so. A BMC
+        # saved without a certificate has nothing to install yet.
         #
         try:
             attempt = bmc_helper.perform_install({"id": arguments.id, "by": "save"}, side)

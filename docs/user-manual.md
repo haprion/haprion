@@ -2521,15 +2521,17 @@ haprion-cert-publish --certificate example.com   # one registered certificate on
   signed elsewhere. *Key type* takes the profile's place ([Importing a certificate](#importing-a-certificate)
   says how the signed certificate comes back).
 
-**Targets.** Under *Targets*, *Clusters and receivers* lists every cluster and every registered
-receiver, each with a box; tick at least one. While the **Certificates for other hosts** switch is off,
-the list is called *Clusters* and holds clusters only. A receiver also has a format: *PEM pair*, or
-*PKCS#12 + password*, which publishes a `.pfx` and a `.password` file. With the switch on, *Targets*
-also offers *Installed by hand*: a certificate with no targets, downloaded with its key
+**Targets.** Under *Targets*, *Clusters, receivers and BMCs* lists every cluster, every registered
+receiver and every BMC, each with a box; tick at least one. While the **Certificates for other hosts**
+switch is off, the list is called *Clusters* and holds clusters only. A receiver also has a format: *PEM
+pair*, or *PKCS#12 + password*, which publishes a `.pfx` and a `.password` file. A BMC is the one target
+that stands alone: ticking it greys the others and CSR, since its key goes with the certificate
+([Installing on a Supermicro BMC](#installing-on-a-supermicro-bmc)). With the switch on, *Targets* also
+offers *Installed by hand*: a certificate with no targets, downloaded with its key
 ([Certificates installed by hand](#certificates-installed-by-hand)).
 
-The form chooses among the receivers already registered. A new one is registered on the *Receivers*
-page ([Registering a receiver](#registering-a-receiver)). The form refuses a wildcard over HTTP-01
+The form chooses among the receivers and BMCs already registered. A new one is registered on the
+*Receivers* page ([Registering a receiver](#registering-a-receiver)). The form refuses a wildcard over HTTP-01
 before anything is queued, and a target it did not offer. What else HTTP-01 needs, the *HTTP-01* page included, is in
 [ACME configuration and challenge routing](#acme-configuration-and-challenge-routing).
 
@@ -3187,14 +3189,15 @@ certificate.
   a certificate or restart the BMC.
 - **Its HTTPS port open from the manager**, 443 unless the BMC uses another. A firewall in between is the
   usual reason a BMC cannot be reached. *Check* shows it at once.
-- **An external certificate for it**, made as under
-  [Certificates installed by hand](#certificates-installed-by-hand). Only an external certificate goes to a
-  BMC: its key may be taken out anyway, and a cluster's key never leaves the manager for a place the web
-  chose. A BMC carries one certificate, and a certificate has at most one BMC.
+- **A certificate for it**, which can come after the BMC. A certificate for a BMC goes to that BMC
+  alone, and its key goes with it. So it is an external certificate: its key may be taken out anyway, and
+  a cluster's key never leaves the manager for a place the web chose. A BMC carries one certificate, and a
+  certificate has at most one BMC.
 
 **Adding the BMC.** On *Certificates*, open *Receivers* and press *Add a BMC*. Enter the BMC's name or
-IPv4 address, the Redfish user and its password, choose the certificate, and press *Check*. The
-manager signs in and shows:
+IPv4 address, the Redfish user and its password, and press *Check*. *Certificate* is optional: leave it
+at *None yet* and request the certificate afterwards, or choose an external certificate you already have.
+The manager signs in and shows:
 
 - the firmware;
 - the certificate the BMC serves now, with its SHA-256 fingerprint;
@@ -3203,8 +3206,17 @@ manager signs in and shows:
 
 Compare the fingerprint with the one your browser shows for the BMC's web page, in its certificate
 viewer. This is how you know the manager is talking to your BMC and not to something in between. If it
-matches, tick the box and press *Save and install*. The BMC restarts and is away for about two minutes.
-Meanwhile the certificate's row says *Installing*.
+matches, tick the box and press *Save*. Nothing is sent to the BMC yet. With a certificate chosen the
+button is *Save and install*: the BMC restarts and is away for about two minutes, and meanwhile the
+certificate's row says *Installing*. The BMC's page opens and fills in within a few seconds.
+
+**Requesting its certificate.** On the BMC's page, press *Request its certificate*. *New certificate*
+opens with the BMC ticked among the targets and its name as the domain. Choose DNS-01, HTTP-01 or NDES
+and press *Request the certificate*. Ticking a BMC greys the other targets and CSR: the certificate goes
+to the BMC alone, and its key has to go with it. A BMC that already carries a certificate cannot be
+ticked; choose another one on its page instead. Once the certificate is issued, the same job installs it
+on the BMC, and the BMC restarts. If the install does not finish, the certificate is still issued: the job
+says so, the BMC's row says why, and *Install now* tries again.
 
 **After that, it runs by itself.** A timer asks every BMC every 15 minutes what it serves. When the
 certificate has been renewed, the next check installs it. The BMC's row under *Receivers* and the
@@ -3256,7 +3268,7 @@ prompt, or piped. It is never an argument.
 ```bash
 sudo haprion-cert-bmc check <bmc> --user <user>
 sudo haprion-cert-bmc check <bmc>
-sudo haprion-cert-bmc save <bmc> --user <user> --sha256 <fingerprint> --certificate <certificate>
+sudo haprion-cert-bmc save <bmc> --user <user> --sha256 <fingerprint> [--certificate <certificate>]
 sudo haprion-cert-bmc assign <bmc> --certificate <certificate>
 sudo haprion-cert-bmc install <bmc>
 sudo haprion-cert-bmc remove <bmc>
@@ -3264,7 +3276,11 @@ sudo haprion-cert-bmc remove <bmc>
 
 `<bmc>` is the BMC's name or address. `check` without `--user` checks a saved BMC with its saved
 account, as *Check* on its page does. `save` takes the fingerprint `check` printed, with or without
-colons, and installs at once as the page does. `assign` chooses another certificate, or none with
+colons, and installs at once as the page does. Without `--certificate` the BMC carries none yet and
+nothing is sent to it. A certificate for a BMC is requested with the BMC as its one receiver:
+`sudo haprion-cert-issue --domain <bmc> --method dns-01 --exportable --receiver <bmc>`, or
+`haprion-cert-scep` with `--exportable --receiver <bmc>` over NDES; the timer installs it within 15
+minutes. `assign` chooses another certificate, or none with
 `--none`, and asks for no password. Add `--port` for a BMC that is not on 443, and `--json` for a
 script.
 

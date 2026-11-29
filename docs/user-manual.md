@@ -2896,6 +2896,9 @@ sudo haprion-cert-import --id intranet.example --pkcs12 intranet.example.pfx --p
 - A certificate that has already expired is refused (`expired`).
 - An ID certbot has a lineage for (`already_exists`), an ID registered as `acme` (`not_import`), and an
   unknown cluster or receiver are refused too.
+- A BMC is refused as a target of a new import: its certificate is requested for it, exportable, on its
+  page. A file imported over an exportable certificate keeps it exportable, and keeps the BMC that
+  carries it.
 
 None of these refusals leaves anything behind.
 
@@ -3135,8 +3138,10 @@ From the command line, use `haprion-cert-issue --exportable` or `haprion-cert-sc
 no `--cluster` and no `--receiver`.
 
 The registry marks the entry `exportable: true`. The mark is set when the entry is made and never
-changes. An exportable entry can never be given a target: *Publish to…* refuses it. So a certificate
-HAProxy or a receiver carries is never one whose key can be downloaded. Renewal works as for every
+changes. An exportable entry goes to no cluster and no receiver that fetches: *Publish to…* refuses it.
+So a certificate HAProxy or a fetching receiver carries is never one whose key can be downloaded. The
+one target an exportable certificate can have is a single BMC, chosen when it is requested
+([Installing on a Supermicro BMC](#installing-on-a-supermicro-bmc)). Renewal works as for every
 other certificate from the same source - the renewal timer or the NDES renewal - and keeps the mark.
 Installing the renewed certificate on the device is up to you, except on a Supermicro BMC, where the
 manager can do it ([Installing on a Supermicro BMC](#installing-on-a-supermicro-bmc)).
@@ -3213,8 +3218,9 @@ and is away for about two minutes. The BMC's page opens and fills in within a fe
 **Requesting its certificate.** On the BMC's page, press *Request its certificate*. *New certificate*
 opens with the BMC ticked among the targets and its name as the domain. Choose DNS-01, HTTP-01 or NDES
 and press *Request the certificate*. Ticking a BMC greys the other targets and CSR: the certificate goes
-to the BMC alone, and its key has to go with it. A BMC that already carries a certificate cannot be
-ticked; choose another one on its page instead. Once the certificate is issued, the BMC's check runs
+to the BMC alone, and its key has to go with it. The certificate names that one host: a wildcard is
+refused, since its key would answer for every name under it. A BMC that already carries a certificate
+cannot be ticked; choose another one on its page instead. Once the certificate is issued, the BMC's check runs
 within seconds and installs it, and the BMC restarts. Meanwhile its row says *Installing*. If the install
 fails, the certificate is still issued: the BMC's row says why, and *Install now* tries again.
 

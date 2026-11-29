@@ -127,6 +127,26 @@ class TheSweep(TargetCase):
         )
         self.assertEqual(state.attempt.firmware, "X13SCL-IF 01.09.06")
 
+    def test_install_now_on_a_bmc_that_serves_the_certificate_sends_nothing(self) -> None:
+        """26-11-29: it uploaded the same certificate again, and answered before the restart."""
+
+        self.sweep()
+        uploads, last = self.uploads(), self.state().attempt
+
+        attempt = bmc_targets.install(
+            self.root_side(),
+            LOCAL,
+            by="install_now",
+            now=self.now,
+            installer=functools.partial(bmc_redfish.install, wait=0.0, interval=0.0),
+        )
+
+        self.assertEqual((attempt.outcome, attempt.seconds), ("done", 0.0))
+        self.assertIn("already serves this certificate; nothing was sent", attempt.message or "")
+        self.assertEqual(self.uploads(), uploads)
+        self.assertEqual(self.state().attempt, last)
+        self.assertIsNone(self.state().installing)
+
     def test_a_bmc_that_serves_the_current_certificate_is_left_alone(self) -> None:
         self.sweep()
         uploads = self.uploads()

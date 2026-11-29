@@ -398,8 +398,12 @@ class ABmcCarryingACertificate(BmcPageTestCase):
         self.assertIn("automatically · took 2 min 10 s", page)
         self.assertIn("Installed", page)
         self.assertIn(f'<option value="{DEVICE}" selected>{DEVICE}</option>', page)
-        for control in ("Remove…", "Change…", ">Install now</button>", "Save certificate"):
+        for control in ("Remove…", "Change…", "Save certificate"):
             self.assertIn(control, page)
+        #
+        # Installed: there is nothing to install (26-11-29).
+        #
+        self.assertNotIn(">Install now</button>", page)
         self.assertNotIn('name="password"', page)
 
     def test_check_asks_the_saved_bmc_with_its_kept_account_and_says_what_it_serves(
@@ -556,6 +560,11 @@ class AFailedInstallOnTheDashboard(BmcPageTestCase):
 
         self.assertIn(f'href="{PAGE}">BMC</a>', page)
         self.assertIn(f'action="{PAGE}/install"', page)
+
+    def test_the_bmc_page_offers_install_now_again(self) -> None:
+        page = self.writing_client().get(PAGE).text
+
+        self.assertIn(">Install now</button>", page)
 
     def test_a_reader_is_given_neither(self) -> None:
         page = self.writing_client(role="reader").get("/").text

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import io
 import json
 import uuid
@@ -351,6 +352,29 @@ class TheWorkersHelper(HelperCase):
         self.assertEqual(
             assert_contract("haprion-bmc-install", out.getvalue())["result"]["by"], "install_now"
         )
+
+    def test_an_install_with_nothing_to_send_answers_in_the_contract(self) -> None:
+        bmc_targets.sweep(
+            self.root_side(),
+            installer=functools.partial(bmc_redfish.install, wait=0.0, interval=0.0),
+        )
+        request = bmc_helper.build_install_request(
+            str(uuid.uuid4()), receiver_id=LOCAL, by="install_now"
+        )
+        out = io.StringIO()
+        code = bmc_helper.install_main(
+            [],
+            input_stream=io.BytesIO(request.encode()),
+            output_stream=out,
+            error_stream=io.StringIO(),
+            require_root=False,
+            require_secure=False,
+            root=self.root_side(),
+        )
+
+        self.assertEqual(code, 0)
+        result = assert_contract("haprion-bmc-install", out.getvalue())["result"]
+        self.assertIn("nothing was sent", result["message"])
 
     def test_only_install_now_asks(self) -> None:
         """The sweep is not asked, and a save no longer installs (pass Å)."""

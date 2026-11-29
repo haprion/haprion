@@ -3244,7 +3244,7 @@ row under *Receivers* and the certificate's row say how it stands:
 A BMC that does not answer is never an error, however long it is off. *Install failed*, *BMC not
 readable* and *Untrusted BMC* appear under *Needs attention*. A failed install is not tried again for the same
 certificate. Fix the cause, then press *Install now*, on the BMC page or on the row under *Needs
-attention*.
+attention*. A BMC that serves its certificate already is not offered *Install now*, and is sent nothing.
 
 **Which BMC the manager trusts.** It trusts the BMC only while it serves the certificate you confirmed,
 or one the manager installed itself. After each install it trusts the new certificate instead. A BMC

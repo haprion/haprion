@@ -572,6 +572,26 @@ def _install_locked(
         root.private_keys, key_id, ciphertext, receiver_id=receiver_id
     )
     started = now()
+    #
+    # A BMC that serves the certificate already has it: nothing is sent and
+    # it is not restarted (26-11-29: *Install now* on an installed BMC
+    # uploaded it again, and the restart came after the answer). What it
+    # served is noted; the last install stays as it was.
+    #
+    try:
+        serving = bmc_redfish.served(target.address, target.port).fingerprint_sha256
+    except BmcError:
+        serving = None
+    if serving == read.fingerprint:
+        _record(root, receiver_id, target, None, serving, now())
+        return Attempt(
+            fingerprint_sha256=read.fingerprint,
+            at=_iso(started),
+            by=by,
+            outcome="done",
+            message=f"{target.address} already serves this certificate; nothing was sent",
+            seconds=0.0,
+        )
     _mark_installing(root, receiver_id, Installing(read.fingerprint, since=_iso(started), by=by))
     try:
         installed = installer(

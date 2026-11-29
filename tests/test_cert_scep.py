@@ -339,6 +339,44 @@ class HelperBoundary(ScepFixture):
                 self.assertEqual(code, 65)
                 engine.assert_not_called()
 
+    def test_a_request_for_a_bmc_is_exportable_and_for_it_alone(self) -> None:
+        """Pass Å (26-11-29): asked before the CA is, as an issue asks it."""
+
+        registry_path = self.root / "certificates.yaml"
+        document = yaml.safe_load(registry_path.read_text())
+        document["receivers"]["bmc-a.example.net"] = {
+            "transport": "redfish",
+            "fingerprint_sha256": "ab" * 32,
+            "username": "admin",
+        }
+        registry_path.write_text(yaml.safe_dump(document))
+        asked = {
+            "id": "bmc-a.example.net",
+            "profile": "certserver1",
+            "domains": ["bmc-a.example.net"],
+            "receivers": ["bmc-a.example.net"],
+        }
+        for extra, said in (
+            ({}, "is exportable"),
+            ({"exportable": True, "clusters": ["alpha"]}, "has no targets"),
+        ):
+            with self.subTest(extra=extra), mock.patch.object(ndes, "enroll") as engine:
+                code, doc, _ = self.helper({**asked, **extra})
+                self.assertEqual(code, 65)
+                self.assertIn(said, doc["error"]["message"])
+                engine.assert_not_called()
+        directory = request_directory(self.ndes_policy.state_root, "bmc-a.example.net")
+        pending = ndes.Enrollment("pending", directory)
+        with mock.patch.object(ndes, "enroll") as engine:
+            directory.mkdir(mode=0o700)
+            engine.return_value.__enter__.return_value = pending
+            code, doc, errors = self.helper({**asked, "exportable": True})
+        #
+        # Asked of the CA, which has not answered yet: the request was taken.
+        #
+        self.assertEqual(code, exit_codes.PARTIAL, (doc, errors))
+        engine.assert_called_once()
+
     def test_a_format_waits_beside_the_request_and_is_registered_on_resume(self) -> None:
         """B159: the form chosen at the request survives the CA's wait."""
 

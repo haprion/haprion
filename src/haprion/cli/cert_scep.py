@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from haprion import cert_import, exit_codes, ndes, ndes_profiles, ui_interface
+from haprion import cert_import, cert_registry, exit_codes, ndes, ndes_profiles, ui_interface
 from haprion.cert_inventory import IMPORT_STORE, LETSENCRYPT_LIVE
 from haprion.cert_publish import DEFAULT_LOCK_PATH, Deployer, Installer, PublishError
 from haprion.cert_request_state import (
@@ -121,7 +121,11 @@ def enroll(
         if resume:
             interface = interface or request_is_interface(policy.ndes.state_root, certificate_id)
             exportable = exportable or request_is_exportable(policy.ndes.state_root, certificate_id)
-        if exportable and (clusters or receivers or interface):
+        #
+        # Its receivers are read against the registry below: one of them may be
+        # the BMC an exportable certificate goes to (pass Å).
+        #
+        if exportable and (clusters or interface):
             raise ScepRefusal(
                 "bad_input",
                 "an exportable certificate has no targets and does not serve the interface; "
@@ -163,7 +167,11 @@ def enroll(
             #
             named = [*clusters, *receivers]
             clusters = [name for name in clusters if name in runtime.clusters]
-            known = runtime.registry.receivers if runtime.registry is not None else {}
+            known = (
+                {*runtime.registry.receivers, *runtime.registry.bmcs}
+                if runtime.registry is not None
+                else set()
+            )
             receivers = [name for name in receivers if name in known]
             if named and not clusters and not receivers:
                 raise ScepRefusal(
@@ -177,11 +185,32 @@ def enroll(
         if any(name not in runtime.clusters for name in clusters):
             raise ScepRefusal("bad_input", "unknown target cluster", exit_codes.REFUSED)
         if runtime.registry is None or any(
-            name not in runtime.registry.receivers for name in receivers
+            name not in runtime.registry.receivers and name not in runtime.registry.bmcs
+            for name in receivers
         ):
             raise ScepRefusal(
                 "bad_input",
                 "certificate registry or target receiver is unavailable",
+                exit_codes.REFUSED,
+            )
+        try:
+            bmc = cert_registry.bmc_target(
+                runtime.registry,
+                certificate_id=certificate_id,
+                clusters=clusters,
+                receivers=receivers,
+                exportable=exportable,
+                interface=interface,
+            )
+        except cert_registry.BmcTargetRefused as refused:
+            raise ScepRefusal("bad_input", str(refused), exit_codes.REFUSED) from None
+        if bmc is not None and formats:
+            raise ScepRefusal("bad_input", f"the BMC {bmc} takes no format", exit_codes.REFUSED)
+        if exportable and receivers and bmc is None:
+            raise ScepRefusal(
+                "bad_input",
+                "an exportable certificate has no targets and does not serve the interface; "
+                "name no cluster or receiver",
                 exit_codes.REFUSED,
             )
         existing = runtime.registry.certificates.get(certificate_id)

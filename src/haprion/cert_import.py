@@ -879,7 +879,12 @@ def import_certificate(
             f"unknown {labels.noun(len(unknown_clusters), 'cluster')}: "
             + ", ".join(unknown_clusters),
         )
-    known_receivers = set(runtime.registry.receivers) if runtime.registry else set()
+    #
+    # A BMC is a receiver too (B538), named the same way (pass Å).
+    #
+    known_receivers = (
+        {*runtime.registry.receivers, *runtime.registry.bmcs} if runtime.registry else set()
+    )
     unknown_receivers = sorted(set(receivers) - known_receivers)
     if unknown_receivers:
         raise ImportError_(
@@ -926,9 +931,29 @@ def import_certificate(
     # never gains it here.
     #
     exportable = exportable or bool(existing is not None and existing.exportable)
+    #
+    # A BMC among them goes alone and only with an exportable certificate
+    # (B538, pass Å); the ones that fetch are the targets an exportable one
+    # has none of.
+    #
+    bmc: str | None = None
+    if runtime.registry is not None:
+        try:
+            bmc = cert_registry.bmc_target(
+                runtime.registry,
+                certificate_id=certificate_id,
+                clusters=clusters,
+                receivers=receivers,
+                exportable=exportable,
+                interface=interface,
+            )
+        except cert_registry.BmcTargetRefused as refused:
+            raise ImportError_("bad_input", str(refused)) from None
+    if bmc is not None and formats:
+        raise ImportError_("bad_input", f"the BMC {bmc} takes no format")
     if exportable and (
         clusters
-        or receivers
+        or (receivers and bmc is None)
         or interface
         or (existing is not None and (existing.clusters or existing.receivers))
     ):

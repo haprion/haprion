@@ -546,6 +546,68 @@ class TargetChange:
         }
 
 
+class BmcTargetRefused(ValueError):
+    """A request that names a BMC in a way the registry would not take (pass Å)."""
+
+
+def bmc_target(
+    registry: Registry,
+    *,
+    certificate_id: str,
+    clusters: Sequence[str],
+    receivers: Sequence[str],
+    exportable: bool,
+    interface: bool = False,
+) -> str | None:
+    """The BMC a new certificate's request names among its receivers, or None.
+
+    Checked before anything is issued, so a request the registry's reader
+    would refuse afterwards leaves no lineage or material behind (26-11-29,
+    pass Å). The reader's rules (B538): a certificate for a BMC goes to that
+    BMC alone and is exportable, since its key goes with it; a BMC serves one
+    certificate.
+    """
+
+    named = [receiver_id for receiver_id in receivers if receiver_id in registry.bmcs]
+    if not named:
+        return None
+    bmc = named[0]
+    if len(set(named)) > 1:
+        raise BmcTargetRefused("a certificate goes to one BMC")
+    own = registry.certificates.get(certificate_id)
+    if own is not None and own.bmc is not None and own.bmc.address != bmc:
+        raise BmcTargetRefused(
+            f"{certificate_id} goes to the BMC {own.bmc.address}; a certificate goes to one BMC"
+        )
+    if (
+        clusters
+        or interface
+        or any(receiver_id != bmc for receiver_id in receivers)
+        or (own is not None and (own.clusters or own.receivers or own.interface))
+    ):
+        raise BmcTargetRefused(
+            f"a certificate for the BMC {bmc} goes to that BMC alone: name no cluster or "
+            "other receiver"
+        )
+    if not exportable:
+        raise BmcTargetRefused(
+            f"a certificate for the BMC {bmc} is exportable, since its key goes with it; "
+            "ask for an exportable certificate"
+        )
+    carried = sorted(
+        entry.certificate_id
+        for entry in registry.certificates.values()
+        if entry.bmc is not None
+        and entry.bmc.address == bmc
+        and entry.certificate_id != certificate_id
+    )
+    if carried:
+        raise BmcTargetRefused(
+            f"the BMC {bmc} already carries {carried[0]}; a BMC serves one certificate"
+        )
+    return bmc
+
+
 def named_receivers(entry: Mapping[str, Any]) -> tuple[tuple[str, ...], dict[str, str]]:
     """The receiver IDs in a raw entry, and the formats stated beside them.
 

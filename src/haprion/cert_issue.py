@@ -249,9 +249,11 @@ def build_request(
     exportable: bool = False,
 ) -> IssueRequest:
     certificate_id, domains, wildcard = parse_domain(domain)
-    check_exportable(
-        exportable, wildcard=wildcard, targets=bool(clusters or receivers), interface=interface
-    )
+    #
+    # Its receivers are read against the registry below: one of them may be
+    # the BMC an exportable certificate goes to (pass Å).
+    #
+    check_exportable(exportable, wildcard=wildcard, targets=bool(clusters), interface=interface)
     if method not in METHODS:
         raise IssueError("bad_input", f"method must be one of: {', '.join(METHODS)}")
     if wildcard and method != "dns-01":
@@ -297,8 +299,32 @@ def build_request(
     for receiver_id in receivers:
         if not RECEIVER_ID.fullmatch(receiver_id):
             raise IssueError("bad_input", f"invalid receiver ID: {receiver_id!r}")
-        if receiver_id not in registry.receivers:
+        if receiver_id not in registry.receivers and receiver_id not in registry.bmcs:
             raise IssueError("bad_input", f"unregistered receiver: {receiver_id!r}")
+    #
+    # A BMC among the receivers (pass Å): the certificate goes to it alone and
+    # is exportable, so it is checked as exportable against the receivers that
+    # fetch, which must be none.
+    #
+    try:
+        bmc = cert_registry.bmc_target(
+            registry,
+            certificate_id=certificate_id,
+            clusters=clusters,
+            receivers=receivers,
+            exportable=exportable,
+            interface=interface,
+        )
+    except cert_registry.BmcTargetRefused as refused:
+        raise IssueError("bad_input", str(refused)) from None
+    if bmc is not None and formats:
+        raise IssueError("bad_input", f"the BMC {bmc} takes no format")
+    check_exportable(
+        exportable,
+        wildcard=wildcard,
+        targets=bool(clusters) or (bool(receivers) and bmc is None),
+        interface=interface,
+    )
     if certificate_id in registry.certificates:
         raise IssueError(
             "already_exists", f"certificate {certificate_id!r} is already in the registry"

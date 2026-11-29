@@ -488,6 +488,114 @@ class WhatReachesCertbot(IssueFixture):
         self.assertEqual(out, "")
 
 
+REDFISH = {"transport": "redfish", "fingerprint_sha256": "ab" * 32, "username": "admin"}
+
+
+class ACertificateForABmc(IssueFixture):
+    """Pass Å (26-11-29): the BMC is added first, its certificate requested for it after.
+
+    The reader's rules (B538) asked before certbot runs: to that BMC alone,
+    exportable, and a BMC serves one certificate.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.extra_receivers["bmc-a.example.net"] = dict(REDFISH)
+        self.extra_receivers["bmc-b.example.net"] = dict(REDFISH)
+        self.policy_path = self.policy_with_acme(
+            {
+                "example.net": {"source": {"kind": "acme"}, "clusters": ["alpha"]},
+                "bmc-b.example.net": {
+                    "source": {"kind": "acme"},
+                    "exportable": True,
+                    "receivers": ["bmc-b.example.net"],
+                },
+            }
+        )
+        self.runtime = load_runtime_config(
+            load_policy(self.policy_path, require_secure=False), require_secure=False
+        )
+
+    def request(self, **asked: Any) -> cert_issue.IssueRequest:
+        return cert_issue.build_request(
+            **{
+                "domain": "bmc-a.example.net",
+                "method": "dns-01",
+                "clusters": [],
+                "receivers": ["bmc-a.example.net"],
+                "runtime": self.runtime,
+                "exportable": True,
+                **asked,
+            }
+        )
+
+    def test_an_exportable_certificate_names_the_bmc_alone(self) -> None:
+        request = self.request()
+
+        self.assertEqual(request.receivers, ("bmc-a.example.net",))
+        self.assertTrue(request.exportable)
+
+    def test_what_the_registry_would_refuse_is_refused_before_certbot(self) -> None:
+        for asked, said in (
+            ({"exportable": False}, "is exportable, since its key goes with it"),
+            ({"clusters": ["alpha"]}, "an exportable certificate has no targets"),
+            ({"clusters": ["alpha"], "exportable": False}, "goes to that BMC alone"),
+            ({"receivers": ["bmc-a.example.net", "lb-01"]}, "goes to that BMC alone"),
+            ({"receivers": ["bmc-a.example.net", "bmc-b.example.net"]}, "to one BMC"),
+            ({"receivers": ["bmc-b.example.net"]}, "already carries bmc-b.example.net"),
+            ({"formats": {"bmc-a.example.net": "pkcs12"}}, "takes no format"),
+            ({"receivers": ["lb-01"]}, "an exportable certificate has no targets"),
+        ):
+            with self.subTest(asked=asked), self.assertRaises(IssueError) as refused:
+                self.request(**asked)
+            self.assertIn(said, str(refused.exception))
+
+    def test_the_issued_entry_goes_to_the_bmc_and_nowhere_else(self) -> None:
+        certbot = FakeCertbot(self.live)
+        code, out, err, deployed = self.run_issue(
+            self.policy_path,
+            "--domain",
+            "bmc-a.example.net",
+            "--method",
+            "dns-01",
+            "--receiver",
+            "bmc-a.example.net",
+            "--exportable",
+            "--json",
+            certbot=certbot,
+        )
+
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["outcome"], "done")
+        self.assertEqual(deployed, [])
+        entry = yaml.safe_load(self.registry_path.read_text())["certificates"]["bmc-a.example.net"]
+        self.assertEqual(entry["receivers"], ["bmc-a.example.net"])
+        self.assertIs(entry["exportable"], True)
+        registry = load_runtime_config(
+            load_policy(self.policy_path, require_secure=False), require_secure=False
+        ).registry
+        assert registry is not None
+        carried = registry.certificates["bmc-a.example.net"]
+        self.assertEqual((carried.receivers, carried.bmc), ((), registry.bmcs["bmc-a.example.net"]))
+
+    def test_a_refused_request_runs_no_certbot(self) -> None:
+        certbot = FakeCertbot(self.live)
+        code, _out, err, _deployed = self.run_issue(
+            self.policy_path,
+            "--domain",
+            "bmc-a.example.net",
+            "--method",
+            "dns-01",
+            "--receiver",
+            "bmc-a.example.net",
+            certbot=certbot,
+        )
+
+        self.assertNotEqual(code, 0)
+        self.assertIn("is exportable", err)
+        self.assertEqual(certbot.calls, [])
+
+
 class WhenCertbotFails(IssueFixture):
     def test_its_words_are_the_error_and_the_registry_is_untouched(self) -> None:
         policy_path = self.policy_with_acme(

@@ -190,6 +190,7 @@ class ImportFixture(Fixture):
             clusters=targets.get("clusters", ()),
             receivers=targets.get("receivers", ()),
             ndes_profile=targets.get("ndes_profile"),
+            exportable=targets.get("exportable", False),
             policy=policy,
             runtime=runtime,
             deployer=self.deploy,
@@ -202,6 +203,43 @@ class ImportFixture(Fixture):
     def registered(self) -> dict[str, Any]:
         document: dict[str, Any] = yaml.safe_load((self.root / "certificates.yaml").read_text())
         return dict(document["certificates"])
+
+
+class ImportedForABmc(ImportFixture):
+    """Pass Å (26-11-29): an import, and an NDES answer, may go to a BMC as an issue may."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        redfish = {"transport": "redfish", "fingerprint_sha256": "ab" * 32, "username": "admin"}
+        self.extra_receivers["bmc-a.example.net"] = dict(redfish)
+        self.policy_path = self.write_config(KEEPERS)
+        (self.root / "certificates.yaml").chmod(0o640)
+
+    def test_an_exportable_import_goes_to_the_bmc_alone(self) -> None:
+        self.run_import(
+            "bmc-a.example.net",
+            self.material(),
+            receivers=("bmc-a.example.net",),
+            exportable=True,
+        )
+
+        entry = self.registered()["bmc-a.example.net"]
+        self.assertEqual((entry["receivers"], entry["exportable"]), (["bmc-a.example.net"], True))
+        self.assertEqual(self.deployed, [])
+
+    def test_what_the_registry_would_refuse_leaves_nothing_behind(self) -> None:
+        for targets, said in (
+            ({"receivers": ("bmc-a.example.net",)}, "is exportable"),
+            (
+                {"receivers": ("bmc-a.example.net",), "clusters": ("alpha",), "exportable": False},
+                "goes to that BMC alone",
+            ),
+        ):
+            with self.subTest(targets=targets), self.assertRaises(ImportError_) as refused:
+                self.run_import("bmc-a.example.net", self.material(), **targets)
+            self.assertIn(said, str(refused.exception))
+        self.assertNotIn("bmc-a.example.net", self.registered())
+        self.assertFalse((self.store / "bmc-a.example.net").exists())
 
 
 class ReadingTheMaterial(ImportFixture):

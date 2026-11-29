@@ -198,7 +198,8 @@ sudo apt upgrade
 
 An installation on Haprion 1.3.2 with a BMC under a certificate (the key `bmc` in that certificate's registry
 entry) is updated to 1.3.4 first. Its 15-minute sweep moves the BMC into the receivers, and later releases refuse
-the old form. Install 1.3.4, run the sweep once, then upgrade:
+the old form: `sudo apt upgrade` straight from 1.3.2 stops before anything is changed and says so. Install 1.3.4,
+run the sweep once, then upgrade:
 
 ```bash
 sudo apt install haprion-cli=<1.3.4 version> haprion-ui=<1.3.4 version>

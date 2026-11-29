@@ -147,6 +147,37 @@ class TheTree(unittest.TestCase):
         self.assertIn("/usr/bin/haprion-node pull-keys || echo", postinst)
         self.assertIn("rm -rf /opt/haprion", (tree / "DEBIAN/postrm").read_text())
 
+    def test_the_preinst_refuses_a_registry_with_a_bmc_in_the_old_form(self) -> None:
+        """Review 26-11-29, Å08: found only after the upgrade, by every reader of the registry."""
+
+        registry = self.root / "certificates.yaml"
+        policy = self.root / "runtime-policy.yaml"
+        policy.write_text(f"schema_version: 1\ncertificate_registry: {registry}\n")
+        script = self.root / "preinst"
+        script.write_text(TOOL.PREINST.replace(TOOL.POLICY, str(policy)))
+        old = (
+            "schema_version: 1\nreceivers: {}\ncertificates:\n  bmc01.example.net:\n"
+            "    source:\n      kind: import\n    exportable: true\n    bmc:\n"
+            "      address: bmc01.example.net\n"
+        )
+        new = (
+            "schema_version: 1\nreceivers:\n  bmc01.example.net:\n    transport: redfish\n"
+            "certificates:\n  bmc01.example.net:\n    source:\n      kind: import\n"
+            "    exportable: true\n    receivers:\n    - bmc01.example.net\n"
+        )
+        for text, refused in ((old, True), (new, False)):
+            registry.write_text(text)
+            ran = subprocess.run(
+                ["/bin/sh", str(script), "upgrade", "1.3.2"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            with self.subTest(refused=refused):
+                self.assertEqual(ran.returncode, 1 if refused else 0, ran.stderr)
+                if refused:
+                    self.assertIn("Upgrade to 1.3.4 first", ran.stderr)
+
     def test_a_rule_visudo_refuses_stops_the_build(self) -> None:
         wheel = wheel_with(self.root, ["haprion-status"])
         node = self.root / "node.deb"

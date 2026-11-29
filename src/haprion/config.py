@@ -1678,12 +1678,14 @@ def load_registry(path: Path, *, require_secure: bool = True) -> Registry:
         bmc = bmcs[bmc_named[0]] if bmc_named else None
         if raw.get("bmc") is not None:
             #
-            # The form before B538, which 1.3.3 and 1.3.4 moved into the
-            # receivers on their first sweep; its reader is gone (pass Å).
+            # The form before B538, which 1.3.4's sweep moves into the
+            # receivers; its reader is gone (pass Å). The CLI package's
+            # preinst refuses an upgrade over it in the same words.
             #
             raise ConfigError(
-                f"{location}.bmc is the BMC in the form before Haprion 1.3.3. Upgrade "
-                "through 1.3.3 or 1.3.4 first: its sweep moves it into the receivers."
+                f"{location}.bmc is the BMC in the form before Haprion 1.3.3. Upgrade to "
+                "1.3.4 first and run its sweep once, which moves it into the receivers "
+                "(install.md, 'Updating')."
             )
         #
         # Only an exportable certificate goes to a BMC (B255, B536): the web

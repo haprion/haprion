@@ -519,7 +519,7 @@ class TheFormBeforeB538(TargetCase):
         self.assertIn(
             f"certificates.{DEVICE}.bmc is the BMC in the form before", str(refused.exception)
         )
-        self.assertIn("Upgrade through 1.3.3 or 1.3.4 first", str(refused.exception))
+        self.assertIn("Upgrade to 1.3.4 first", str(refused.exception))
         with self.assertRaises(ConfigError):
             self.sweep()
 

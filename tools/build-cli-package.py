@@ -111,6 +111,32 @@ keys were bound to its cluster; run  sudo haprion-node pull-keys" >&2
 fi
 """
 #
+# Before anything is replaced: a registry that still holds a BMC under a
+# certificate (`certificates.<id>.bmc`, the form before 1.3.3) is one this
+# release cannot read, and every reader of the registry - the listing, the
+# sweep, certbot's deploy hook - would fail after the upgrade. 1.3.4's sweep
+# moves it; the upgrade is refused until then, and the installed release stays
+# as it was (review 26-11-29, Å08). The registry is written by one writer, two
+# spaces to a level, so a certificate's own key is the only `bmc:` four spaces in.
+#
+PREINST = f"""\
+#!/bin/sh
+set -e
+if [ "$1" = upgrade ] || [ "$1" = install ]; then
+    registry=/etc/haprion/registry/certificates.yaml
+    if [ -f {POLICY} ]; then
+        named=$(sed -n 's/^certificate_registry:[[:space:]]*//p' {POLICY} | tr -d '\\042\\047')
+        [ -z "$named" ] || registry=$named
+    fi
+    if [ -f "$registry" ] && grep -qE '^    bmc:' "$registry"; then
+        echo "haprion-cli: $registry holds a BMC in the form before Haprion 1.3.3. Upgrade \
+to 1.3.4 first, run  sudo systemctl start haprion-bmc-sweep.service  once to move it into \
+the receivers, then upgrade again (install.md, 'Updating')." >&2
+        exit 1
+    fi
+fi
+"""
+#
 # The releases under /opt/haprion are the installer's, not dpkg's (model C);
 # purge is what removes them, and nothing else does.
 #
@@ -213,6 +239,7 @@ def assemble(
         0o644,
     )
     write(root, "DEBIAN/conffiles", f"/{SUDOERS}\n".encode(), 0o644)
+    write(root, "DEBIAN/preinst", PREINST.encode(), 0o755)
     write(root, "DEBIAN/postinst", POSTINST.encode(), 0o755)
     write(root, "DEBIAN/postrm", POSTRM.encode(), 0o755)
 

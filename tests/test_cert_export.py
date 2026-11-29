@@ -221,7 +221,7 @@ class ABmcReceiver(ExportableFixture):
         self.write_config({**KEEPERS, DEVICE: {**self.registered()[DEVICE], "bmc": BMC}})
         with self.assertRaises(ConfigError) as refused:
             self.registry()
-        self.assertIn("Upgrade through 1.3.3 or 1.3.4 first", str(refused.exception))
+        self.assertIn("Upgrade to 1.3.4 first", str(refused.exception))
 
     def test_a_renewal_keeps_the_bmc_in_its_receivers(self) -> None:
         self.make_exportable()

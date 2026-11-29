@@ -553,6 +553,20 @@ class AnUntrustedBmc(BmcPageTestCase):
         self.assertNotIn(">Install now</button>", page)
 
 
+class ABmcBeingInstalled(BmcPageTestCase):
+    entry = with_bmc("installing", served_sha256=PINNED)
+    bmcs = (bmc_record(),)
+
+    def test_the_page_says_installing_and_offers_no_second_install(self) -> None:
+        """Review 26-11-29, om-vända ÅR02: the sweep's install read as *Waiting for the BMC*."""
+
+        page = self.writing_client().get(PAGE).text
+
+        self.assertIn("Installing", page)
+        self.assertNotIn("Waiting for the BMC", page)
+        self.assertNotIn(">Install now</button>", page)
+
+
 class ABmcWaitingForItsCertificate(BmcPageTestCase):
     bmcs = (bmc_record(certificate=None),)
 

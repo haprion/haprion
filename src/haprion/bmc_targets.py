@@ -35,7 +35,7 @@ import os
 import stat
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from haprion import atomic_file, bmc_redfish, cert_registry, exit_codes
@@ -295,6 +295,15 @@ class Attempt:
 
 
 @dataclass(frozen=True, slots=True)
+class Installing:
+    """An install under way: of which certificate, since when, started by whom."""
+
+    fingerprint_sha256: str
+    since: str
+    by: str
+
+
+@dataclass(frozen=True, slots=True)
 class TargetState:
     """What is known of one BMC: when it was asked, when it answered, what it served."""
 
@@ -304,10 +313,32 @@ class TargetState:
     answered_at: str | None = None
     served_sha256: str | None = None
     attempt: Attempt | None = None
+    #
+    # Set while an install runs, so the row says *Installing* rather than
+    # *Waiting* for the minutes the BMC restarts (review 26-11-29, om-vända
+    # ÅR02). Written only while set: a state file without it reads as before.
+    #
+    installing: Installing | None = None
+
+
+#
+# An install is the upload (at most 180 s), the restart (at most 300 s) and a
+# few calls of at most 30 s each. A mark older than this is an install that
+# ended without clearing it - its process stopped - and is not said.
+#
+INSTALLING_LIFETIME = timedelta(minutes=15)
 
 
 def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _moment(text: str) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
 
 
 def read_state(directory: Path = STATE_DIRECTORY) -> dict[str, TargetState]:
@@ -325,8 +356,13 @@ def read_state(directory: Path = STATE_DIRECTORY) -> dict[str, TargetState]:
         found: dict[str, TargetState] = {}
         for key, raw in document["targets"].items():
             attempt = raw.get("attempt")
+            installing = raw.get("installing")
             found[_state_key(key)] = TargetState(
-                **{**raw, "attempt": Attempt(**attempt) if attempt else None}
+                **{
+                    **raw,
+                    "attempt": Attempt(**attempt) if attempt else None,
+                    "installing": Installing(**installing) if installing else None,
+                }
             )
         return found
     except (ValueError, KeyError, TypeError, AttributeError, TargetError):
@@ -339,11 +375,18 @@ def write_state(states: Mapping[str, TargetState], directory: Path = STATE_DIREC
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     document = {
         "schema_version": SCHEMA_VERSION,
-        "targets": {name: asdict(states[name]) for name in sorted(states)},
+        "targets": {name: _written(states[name]) for name in sorted(states)},
     }
     atomic_file.write(
         directory / STATE_FILE, (json.dumps(document, indent=2) + "\n").encode(), mode=0o600
     )
+
+
+def _written(state: TargetState) -> dict[str, object]:
+    fields = asdict(state)
+    if fields["installing"] is None:
+        del fields["installing"]
+    return fields
 
 
 @contextlib.contextmanager
@@ -371,7 +414,13 @@ def install_lock(directory: Path = STATE_DIRECTORY, *, wait: bool = True) -> Ite
         os.close(descriptor)
 
 
-def status(state: TargetState | None, *, current: str | None, pinned: str) -> str:
+def status(
+    state: TargetState | None,
+    *,
+    current: str | None,
+    pinned: str,
+    now: datetime | None = None,
+) -> str:
     """One word for the row, derived from the state and nothing else (B536).
 
     `installed` - it answered serving the current certificate. `waiting` - it
@@ -379,8 +428,19 @@ def status(state: TargetState | None, *, current: str | None, pinned: str) -> st
     firewall, or not reached yet; never a fault. `failed` - an install of the
     current certificate failed where the BMC answered. `untrusted` - it
     answered with a certificate nobody confirmed. `unknown` - never asked.
+    `installing` - an install of the current certificate is under way; only
+    for the row (`now` given), since the sweep decides under the install lock.
     """
 
+    if (
+        now is not None
+        and state is not None
+        and state.installing is not None
+        and state.installing.fingerprint_sha256 == current
+        and (since := _moment(state.installing.since)) is not None
+        and now - since < INSTALLING_LIFETIME
+    ):
+        return "installing"
     if state is None or state.checked_at is None:
         return "unknown"
     if state.served_sha256 is not None and state.served_sha256 == current:
@@ -467,8 +527,8 @@ def _install_when_still_waiting(
 ) -> None:
     """The sweep's install: decided again under the lock, from the state as it is then.
 
-    The sweep reads the BMC outside the lock; an install by a job (the one
-    after an issue, *Install now*, *Save and install*) may hold it meanwhile.
+    The sweep reads the BMC outside the lock; *Install now* may hold it
+    meanwhile.
     When that one has installed the certificate, or failed to, the sweep sends
     nothing: no second upload and restart, and a failure is not tried again
     for the same certificate (B536; review 26-11-29, Å04).
@@ -512,6 +572,7 @@ def _install_locked(
         root.private_keys, key_id, ciphertext, receiver_id=receiver_id
     )
     started = now()
+    _mark_installing(root, receiver_id, Installing(read.fingerprint, since=_iso(started), by=by))
     try:
         installed = installer(
             target.address,
@@ -535,8 +596,11 @@ def _install_locked(
             code=exc.code,
             message=str(exc),
         )
-        _record(root, receiver_id, target, attempt, None, now())
+        _record(root, receiver_id, target, attempt, None, now(), ends_install=True)
         return attempt
+    except BaseException:
+        _mark_installing(root, receiver_id, None)
+        raise
     attempt = Attempt(
         fingerprint_sha256=read.fingerprint,
         at=_iso(started),
@@ -553,15 +617,19 @@ def _install_locked(
     # The certificate the BMC serves is now the one to trust (B526): the
     # one confirmed when the target was added is not served any more.
     #
-    cert_registry.set_bmc_receiver(
-        root.registry_path,
-        receiver_id=receiver_id,
-        target=replace(target, fingerprint_sha256=read.fingerprint),
-        runtime=root.runtime,
-        require_secure=root.require_secure,
-        lock_path=root.lock_path,
-    )
-    _record(root, receiver_id, target, attempt, read.fingerprint, now())
+    try:
+        cert_registry.set_bmc_receiver(
+            root.registry_path,
+            receiver_id=receiver_id,
+            target=replace(target, fingerprint_sha256=read.fingerprint),
+            runtime=root.runtime,
+            require_secure=root.require_secure,
+            lock_path=root.lock_path,
+        )
+    except BaseException:
+        _mark_installing(root, receiver_id, None)
+        raise
+    _record(root, receiver_id, target, attempt, read.fingerprint, now(), ends_install=True)
     return attempt
 
 
@@ -590,9 +658,28 @@ def _record(
     attempt: Attempt | None,
     served: str | None,
     moment: datetime,
+    *,
+    ends_install: bool = False,
 ) -> None:
     with _state_lock(root.state):
-        _record_unlocked(root, receiver_id, target, attempt, served, moment)
+        _record_unlocked(
+            root, receiver_id, target, attempt, served, moment, ends_install=ends_install
+        )
+
+
+def _mark_installing(root: Root, receiver_id: str, mark: Installing | None) -> None:
+    """Say an install has begun, or (None) that one ended without its record."""
+
+    with _state_lock(root.state):
+        states = read_state(root.state)
+        before = states.get(receiver_id)
+        if before is None:
+            if mark is None:
+                return
+            target = _target(_registry(root), receiver_id)
+            before = TargetState(target.address, target.port)
+        states[receiver_id] = replace(before, installing=mark)
+        write_state(states, root.state)
 
 
 def _record_unlocked(
@@ -602,6 +689,8 @@ def _record_unlocked(
     attempt: Attempt | None,
     served: str | None,
     moment: datetime,
+    *,
+    ends_install: bool = False,
 ) -> None:
     states = read_state(root.state)
     before = states.get(receiver_id) or TargetState(target.address, target.port)
@@ -615,6 +704,11 @@ def _record_unlocked(
         answered_at=_iso(moment) if answered else before.answered_at,
         served_sha256=served if served is not None else before.served_sha256,
         attempt=attempt if attempt is not None else before.attempt,
+        #
+        # A reading by the sweep outside the install lock leaves the mark of
+        # an install running beside it.
+        #
+        installing=None if ends_install else before.installing,
     )
     write_state(states, root.state)
 
@@ -840,6 +934,8 @@ def forget(receiver_id: str, *, directory: Path = STATE_DIRECTORY) -> None:
 
 def row_state(
     states: Mapping[str, TargetState] | None,
+    *,
+    now: datetime | None = None,
 ) -> Callable[[str, str | None, str], dict[str, object]]:
     """What a BMC's row carries: the word and what it rests on (B536), by the BMC's ID.
 
@@ -850,7 +946,7 @@ def row_state(
     def state(receiver_id: str, current: str | None, pinned: str) -> dict[str, object]:
         known = (states or {}).get(receiver_id)
         return {
-            "status": status(known, current=current, pinned=pinned),
+            "status": status(known, current=current, pinned=pinned, now=now),
             "checked_at": known.checked_at if known else None,
             "answered_at": known.answered_at if known else None,
             "served_sha256": known.served_sha256 if known else None,

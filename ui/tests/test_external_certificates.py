@@ -306,6 +306,7 @@ class TheBmcRow(unittest.TestCase):
         }
         for entry, label, tone in (
             (with_bmc("installed"), "Installed", "healthy"),
+            (with_bmc("installing", served_sha256=PINNED), "Installing", "info"),
             (with_bmc("waiting", served_sha256=PINNED), "Waiting for the BMC", "info"),
             (
                 with_bmc("waiting", answered_at=None, served_sha256=None),

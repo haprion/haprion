@@ -642,7 +642,7 @@ def from_certificates(
                     install=f"{link}/install"
                     if on_bmc
                     and bmc is not None
-                    and bmc.status != "untrusted"
+                    and bmc.status not in {"untrusted", "installing"}
                     and not row.state_active
                     else "",
                 )

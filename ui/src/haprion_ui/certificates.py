@@ -168,7 +168,7 @@ def bmc_view(entry: Mapping[str, Any]) -> BmcView | None:
     )
 
 
-BMC_STATUSES = frozenset({"installed", "waiting", "failed", "untrusted", "unknown"})
+BMC_STATUSES = frozenset({"installed", "installing", "waiting", "failed", "untrusted", "unknown"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +249,8 @@ def bmc_state(view: BmcView) -> tuple[str, str, Tone]:
             "The BMC serves a certificate that was not confirmed; nothing was sent to it",
             "critical",
         )
+    if view.status == "installing":
+        return "Installing", "The certificate is being installed; the BMC restarts", "info"
     if view.status == "waiting":
         if view.answered_at is None:
             return "Waiting for the BMC", "Installs the first time the BMC answers", "info"

@@ -3227,7 +3227,7 @@ row under *Receivers* and the certificate's row say how it stands:
 |---|---|
 | *Installed* | The BMC serves this certificate. If it is switched off, the row says when it last answered. |
 | *Waiting for the BMC* | The certificate is not installed yet, and nothing has failed. The BMC is off, or cannot be reached. It is installed the first time the BMC answers. |
-| *Installing* | *Install now* is running. |
+| *Installing* | The certificate is being installed, by the check or by *Install now*, and the BMC restarts. *Install now* is not offered meanwhile. |
 | *Install failed* | The BMC answered but did not take the certificate. The BMC's own words are on the row. |
 | *BMC not readable* | The BMC answered, but what it serves could not be read, for example because it speaks no TLS 1.2. It clears when the BMC is read again. |
 | *Untrusted BMC* | The BMC serves a certificate nobody confirmed. Nothing is sent to it. |

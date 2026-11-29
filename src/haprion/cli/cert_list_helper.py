@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
@@ -124,7 +125,7 @@ def main(
                 ndes_configured=ndes_policy is not None,
                 clusters=frozenset(runtime.clusters),
                 ndes_renew_days=ndes_policy.renew_days if ndes_policy is not None else None,
-                bmc_state=bmc_targets.row_state(bmc_states),
+                bmc_state=bmc_targets.row_state(bmc_states, now=datetime.now(UTC)),
             )
         else:
             result = cert_list_result(

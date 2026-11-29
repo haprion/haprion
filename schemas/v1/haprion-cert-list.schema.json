@@ -180,8 +180,8 @@
             "fingerprint_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
             "username": { "description": "The Redfish account's user, for the page; the account itself is sealed in root's file.", "type": "string", "minLength": 1, "maxLength": 64 },
             "status": {
-              "description": "The timer's reading (B536): installed; waiting - not seen serving it and nothing failed (off, behind a firewall, not reached yet), never a fault; failed; untrusted - it serves a certificate nobody confirmed; unknown - never asked.",
-              "enum": ["installed", "waiting", "failed", "untrusted", "unknown"]
+              "description": "The timer's reading (B536): installed; installing - an install of this certificate is under way (the BMC restarts); waiting - not seen serving it and nothing failed (off, behind a firewall, not reached yet), never a fault; failed; untrusted - it serves a certificate nobody confirmed; unknown - never asked.",
+              "enum": ["installed", "installing", "waiting", "failed", "untrusted", "unknown"]
             },
             "checked_at": { "type": ["string", "null"], "maxLength": 32 },
             "answered_at": { "type": ["string", "null"], "maxLength": 32 },

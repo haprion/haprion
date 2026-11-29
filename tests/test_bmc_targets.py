@@ -488,6 +488,102 @@ class TheListing(TargetCase):
         self.assertEqual(self.listed(None)["status"], "unknown")
 
 
+class TheInstallUnderWay(TargetCase):
+    """Review 26-11-29, om-vända ÅR02: the row says *Installing* while the sweep installs."""
+
+    def listed_while_installing(self, by_install_now: bool = False) -> list[str]:
+        seen: list[str] = []
+
+        def looked_at_meanwhile(*args: Any, **options: Any) -> bmc_redfish.Installed:
+            state = self.state()
+            assert state.installing is not None
+            moment = datetime.fromisoformat(state.installing.since) + timedelta(minutes=1)
+            seen.append(
+                str(
+                    bmc_targets.row_state({LOCAL: state}, now=moment)(
+                        LOCAL, self.current, self.old
+                    )["status"]
+                )
+            )
+            seen.append(state.installing.by)
+            return bmc_redfish.install(*args, wait=0.0, interval=0.0, **options)
+
+        if by_install_now:
+            bmc_targets.install(
+                self.root_side(),
+                LOCAL,
+                by="install_now",
+                now=self.now,
+                installer=looked_at_meanwhile,
+            )
+        else:
+            bmc_targets.sweep(self.root_side(), now=self.now, installer=looked_at_meanwhile)
+        return seen
+
+    def test_the_sweeps_install_is_said_while_it_runs_and_cleared_after(self) -> None:
+        self.assertEqual(self.listed_while_installing(), ["installing", "timer"])
+        self.assertIsNone(self.state().installing)
+        written = json.loads((self.root / "state" / bmc_targets.STATE_FILE).read_text())
+        self.assertNotIn("installing", written["targets"][LOCAL])
+
+    def test_install_now_is_said_the_same_way(self) -> None:
+        self.assertEqual(
+            self.listed_while_installing(by_install_now=True), ["installing", "install_now"]
+        )
+        self.assertIsNone(self.state().installing)
+
+    def test_a_failed_install_clears_the_mark(self) -> None:
+        self.bmc.upload_answer = (
+            400,
+            {
+                "error": {
+                    "@Message.ExtendedInfo": [{"Message": "SSL certificate validation failed."}]
+                }
+            },
+        )
+        self.assertEqual(self.sweep(), {LOCAL: "failed"})
+        self.assertIsNone(self.state().installing)
+
+    def test_an_install_that_raises_clears_the_mark(self) -> None:
+        def broken(*_args: Any, **_options: Any) -> bmc_redfish.Installed:
+            raise RuntimeError("cut off")
+
+        with self.assertRaises(RuntimeError):
+            bmc_targets.install(
+                self.root_side(), LOCAL, by="install_now", now=self.now, installer=broken
+            )
+        self.assertIsNone(self.state().installing)
+
+    def test_a_mark_left_by_a_stopped_install_is_not_said_after_its_lifetime(self) -> None:
+        since = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+        state = bmc_targets.TargetState(
+            LOCAL,
+            self.bmc.port,
+            checked_at="2026-11-29T11:59:00Z",
+            served_sha256=self.old,
+            installing=bmc_targets.Installing(
+                self.current, since="2026-11-29T12:00:00Z", by="timer"
+            ),
+        )
+        said = functools.partial(bmc_targets.status, state, current=self.current, pinned=self.old)
+
+        self.assertEqual(said(now=since + timedelta(minutes=14)), "installing")
+        self.assertEqual(said(now=since + bmc_targets.INSTALLING_LIFETIME), "waiting")
+        self.assertEqual(said(), "waiting")
+        self.assertEqual(
+            bmc_targets.status(state, current="0" * 64, pinned=self.old, now=since), "waiting"
+        )
+
+    def test_a_reading_beside_a_running_install_keeps_its_mark(self) -> None:
+        mark = bmc_targets.Installing(self.current, since="2026-11-29T12:00:00Z", by="install_now")
+        bmc_targets._mark_installing(self.root_side(), LOCAL, mark)
+        target = load_registry(self.root / "certificates.yaml", require_secure=False).bmcs[LOCAL]
+
+        bmc_targets._record(self.root_side(), LOCAL, target, None, self.old, self.now())
+
+        self.assertEqual(self.state().installing, mark)
+
+
 class TheFormBeforeB538(TargetCase):
     """B538 moved a certificate's BMC into the receivers; pass Å took the reader of the old form away."""
 

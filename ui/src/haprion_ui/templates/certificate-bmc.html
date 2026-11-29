@@ -117,7 +117,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
     <p class="table-note"></p>
-    <div class="form-buttons"><a class="secondary-button" href="/certificates/receivers">Back to receivers</a><a class="danger-button" href="{{ back }}?do=remove">Remove…</a><a class="secondary-button" href="{{ back }}?do=change">Change…</a><button class="secondary-button" type="submit" formaction="/certificates/receivers/bmc/{{ row.identifier }}/check">Check</button>{% if row.certificate and not (view and view.status == 'untrusted') %}<button class="secondary-button" type="submit">Install now</button>{% endif %}{% if not row.certificate %}<a class="secondary-button deploy-button" href="/certificates/new?bmc={{ row.identifier | urlencode }}">Request its certificate</a>{% endif %}</div>
+    <div class="form-buttons"><a class="secondary-button" href="/certificates/receivers">Back to receivers</a><a class="danger-button" href="{{ back }}?do=remove">Remove…</a><a class="secondary-button" href="{{ back }}?do=change">Change…</a><button class="secondary-button" type="submit" formaction="/certificates/receivers/bmc/{{ row.identifier }}/check">Check</button>{% if row.certificate and not (view and view.status in ('untrusted', 'installing')) %}<button class="secondary-button" type="submit">Install now</button>{% endif %}{% if not row.certificate %}<a class="secondary-button deploy-button" href="/certificates/new?bmc={{ row.identifier | urlencode }}">Request its certificate</a>{% endif %}</div>
   </form>
   {% endif %}
 {% endif %}

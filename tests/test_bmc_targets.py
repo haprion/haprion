@@ -353,12 +353,20 @@ class TheSweep(TargetCase):
         self.assertEqual(self.settling(writes=10), bmc_targets.PASSES)
 
     def test_the_pin_an_install_moves_gives_one_more_pass_that_sends_nothing(self) -> None:
+        readings: list[str] = []
+
+        def asked(address: str, port: int) -> bmc_redfish.Served:
+            readings.append(address)
+            return bmc_redfish.served(address, port)
+
         said = bmc_targets.sweep_until_settled(
             self.root_side(),
             now=self.now,
+            reader=asked,
             installer=functools.partial(bmc_redfish.install, wait=0.0, interval=0.0),
         )
         self.assertEqual(said, {LOCAL: "installed"})
+        self.assertEqual(len(readings), 2)
         self.assertEqual(self.uploads(), 1)
         self.assertEqual(self.pinned(), self.current)
 
@@ -573,6 +581,16 @@ class TheInstallUnderWay(TargetCase):
         self.assertEqual(
             bmc_targets.status(state, current="0" * 64, pinned=self.old, now=since), "waiting"
         )
+
+    def test_a_mark_an_install_left_is_cleared_once_the_bmc_serves_the_certificate(self) -> None:
+        """Review 26-11-29, om-vända ÅS01: the install stopped after the BMC took it."""
+
+        self.sweep()
+        mark = bmc_targets.Installing(self.current, since="2026-11-29T12:00:00Z", by="install_now")
+        bmc_targets._mark_installing(self.root_side(), LOCAL, mark)
+
+        self.assertEqual(self.sweep(), {LOCAL: "installed"})
+        self.assertIsNone(self.state().installing)
 
     def test_a_reading_beside_a_running_install_keeps_its_mark(self) -> None:
         mark = bmc_targets.Installing(self.current, since="2026-11-29T12:00:00Z", by="install_now")

@@ -85,8 +85,8 @@ MAX_CIPHERTEXT = 4096
 MAX_FILE = 16384
 #
 # Who started an install, for the record and the row: the sweep (`timer`, also
-# when the registry's path unit starts it) or *Install now*. `save` is an
-# install 1.3.3 and 1.3.4 ran after a save; the state file may still say so.
+# when the registry's path unit starts it) or *Install now*. `save` is read in
+# an older record, where a save started the install; nothing starts one now.
 #
 BY = ("timer", "install_now", "save")
 
@@ -667,6 +667,21 @@ def _record(
         )
 
 
+def _clear_ended_mark(root: Root, receiver_id: str) -> None:
+    """A mark left by an install that was stopped after the BMC took the certificate.
+
+    Under the install lock no install runs, so a mark still there has ended;
+    without this the row would say *Installing* until the mark's lifetime is
+    out (review 26-11-29, om-vända ÅS01).
+    """
+
+    known = read_state(root.state).get(receiver_id)
+    if known is None or known.installing is None:
+        return
+    with install_lock(root.state, wait=True):
+        _mark_installing(root, receiver_id, None)
+
+
 def _mark_installing(root: Root, receiver_id: str, mark: Installing | None) -> None:
     """Say an install has begun, or (None) that one ended without its record."""
 
@@ -771,6 +786,8 @@ def sweep(
             continue
         _record(root, receiver_id, target, None, served, now())
         _clear_reading_fault(root, receiver_id)
+        if served == current:
+            _clear_ended_mark(root, receiver_id)
         if current is not None and served == current and target.fingerprint_sha256 != current:
             _trust_served(root, receiver_id, target, current)
         states = read_state(root.state)

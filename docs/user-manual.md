@@ -3215,8 +3215,8 @@ opens with the BMC ticked among the targets and its name as the domain. Choose D
 and press *Request the certificate*. Ticking a BMC greys the other targets and CSR: the certificate goes
 to the BMC alone, and its key has to go with it. A BMC that already carries a certificate cannot be
 ticked; choose another one on its page instead. Once the certificate is issued, the BMC's check runs
-within seconds and installs it, and the BMC restarts. Meanwhile its row says *Waiting for the BMC*. If the
-install fails, the certificate is still issued: the BMC's row says why, and *Install now* tries again.
+within seconds and installs it, and the BMC restarts. Meanwhile its row says *Installing*. If the install
+fails, the certificate is still issued: the BMC's row says why, and *Install now* tries again.
 
 **After that, it runs by itself.** The check asks every BMC what it serves, every 15 minutes and
 whenever the certificate registry changes: a certificate issued for a BMC, or chosen for it, is

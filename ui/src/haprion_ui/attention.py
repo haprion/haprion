@@ -220,9 +220,11 @@ class Attention:
 
 
 #
-# Every kind, and the page its row goes to - one list, so a kind cannot be
-# raised that the dashboard has no word for (26-10-12: the template held its
-# own copy, and a new kind would have failed the page).
+# Every kind, and its row's button: the page the row goes to, or what is done
+# there when the row leads straight to one difference to read and publish
+# (26-11-29: "Versions" did not say the change is shown). One list, so a kind
+# cannot be raised that the dashboard has no word for (26-10-12: the template
+# held its own copy, and a new kind would have failed the page).
 #
 #
 # A BMC receiver's own page (B538), where a failed install is tried again.
@@ -246,8 +248,8 @@ PAGES = {
     "host_name": "Dashboard",
     "traffic_stream": "Dashboard",
     "api_token": "Settings",
-    "regeneration": "Versions",
-    "handwritten": "Versions",
+    "regeneration": "Review changes",
+    "handwritten": "Review changes",
     "blocklist": "Settings",
 }
 KINDS = tuple(PAGES)

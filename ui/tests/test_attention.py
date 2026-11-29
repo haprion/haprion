@@ -1038,7 +1038,7 @@ class WhatPublishingAgainWouldChange(unittest.TestCase):
 
         self.assertEqual(
             (item.kind, item.severity, item.cluster, item.link, item.page),
-            ("regeneration", "warning", "alpha", "/history/alpha/regenerated", "Versions"),
+            ("regeneration", "warning", "alpha", "/history/alpha/regenerated", "Review changes"),
         )
         self.assertEqual(item.message, "Publish & deploy to apply the update")
 

@@ -70,7 +70,7 @@ class TheRow(LoginTestCase):
         self.assertEqual(item.kind, "handwritten")
         self.assertEqual(item.message, "Handwritten changes not published: core/haproxy.cfg")
         self.assertEqual(item.link, "/history/alpha/handwritten")
-        self.assertEqual(attention.PAGES["handwritten"], "Versions")
+        self.assertEqual(attention.PAGES["handwritten"], "Review changes")
 
     def test_a_draft_no_publish_can_take_is_a_row_too(self) -> None:
         (item,) = attention.from_handwritten([handwritten_row("refused")])

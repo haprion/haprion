@@ -171,7 +171,7 @@ attention* says *Publish & deploy to apply the update*, with the cause where one
 rule set 4.25.1 → 4.25.2*. That is a release whose generator writes something the nodes would do
 differently, or another WAF rule set. When only how the files read differs, such as the order of lines, no
 row asks for it, and the next publish takes it. Either way the cluster's card on the dashboard has an
-**Apply update** button beside **Deploy configuration**. Open it or the row's **Versions** button: the page lists the causes, the proxies
+**Apply update** button beside **Deploy configuration**. Open it or the row's **Review changes** button: the page lists the causes, the proxies
 that differ and the files, line by line. **Publish & deploy** there publishes only the regenerated
 configuration, with the country networks the published version carries, and deploys it. Nothing happens until you choose it, so the traffic is reloaded when you
 want it. If versions were saved after the published one, publishing carries them too, and the page says
@@ -186,7 +186,7 @@ For troubleshooting, `haprion-config-status -c <cluster> --diff` prints the same
 
 **Changes made by hand.** The files in a cluster's `core/` and `manual/` are edited at the terminal, with
 `sudoedit`. Until they are published, *Needs attention* says *Handwritten changes not published* and names
-the files. Its **Versions** button opens the page that shows the difference from the newest version, line by
+the files. Its **Review changes** button opens the page that shows the difference from the newest version, line by
 line. The comment is filled in with the file names; change it if you like. **Publish & deploy** publishes
 exactly those files and deploys them. If the files change after the page was opened, nothing is published
 and the page asks you to read it again. Only the files are published: saved changes stay saved, and the

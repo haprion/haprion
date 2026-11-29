@@ -113,6 +113,24 @@ class TheCommand(HelperCase):
         ]
         self.assertEqual(sent, [])
 
+    def test_the_account_typed_again_keeps_the_certificate_and_none_takes_it(self) -> None:
+        """Review 26-11-29, Å01: a save without --certificate took a saved BMC's away."""
+
+        before = self.registry().certificate_of(LOCAL)
+        self.assertIsNotNone(before)
+
+        code, out, _err = self.cert_bmc("save", LOCAL, *self.where(), "--sha256", self.old)
+
+        self.assertEqual(code, 0, out + _err)
+        self.assertEqual(self.registry().certificate_of(LOCAL), before)
+
+        code, out, _err = self.cert_bmc(
+            "save", LOCAL, *self.where(), "--sha256", self.current, "--none"
+        )
+
+        self.assertEqual(code, 0, out + _err)
+        self.assertIsNone(self.registry().certificate_of(LOCAL))
+
     def test_assign_chooses_another_certificate_or_none_without_the_password(self) -> None:
         code, out, _err = self.cert_bmc("assign", LOCAL, "--none", "--json", password="")
         self.assertEqual(code, 0, out + _err)

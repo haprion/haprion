@@ -31,6 +31,7 @@ import base64
 import binascii
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
@@ -259,7 +260,14 @@ def perform(parameters: dict[str, Any], root: Root) -> dict[str, Any]:
     #
     confirmed = _string(parameters, "fingerprint_sha256")
     target = _target(receiver_id, parameters, confirmed, username)
-    chosen = _carries(parameters)
+    #
+    # A save that names no certificate keeps what a saved BMC carries: the
+    # account typed again after a key change must not take its certificate
+    # away (review 26-11-29, Å01). Empty chooses none, as `assign` does.
+    #
+    carried: str | None | type[cert_registry.KEEP] = (
+        _carries(parameters) if "certificate" in parameters else cert_registry.KEEP
+    )
     #
     # Not under an install either, for the same reason as `remove`: an install
     # ending after the save would write its own target over the new one.
@@ -283,7 +291,7 @@ def perform(parameters: dict[str, Any], root: Root) -> dict[str, Any]:
             root.registry_path,
             receiver_id=receiver_id,
             target=target,
-            certificate_id=chosen,
+            certificate_id=carried,
             runtime=root.runtime,
             require_secure=root.require_secure,
             lock_path=root.lock_path,
@@ -295,7 +303,13 @@ def perform(parameters: dict[str, Any], root: Root) -> dict[str, Any]:
         "port": target.port,
         "fingerprint_sha256": target.fingerprint_sha256,
         "username": target.username,
-        "certificate": chosen,
+        "certificate": (
+            load_registry(root.registry_path, require_secure=root.require_secure).certificate_of(
+                receiver_id
+            )
+            if carried is cert_registry.KEEP
+            else carried
+        ),
     }
 
 
@@ -360,6 +374,42 @@ def perform_install(parameters: dict[str, Any], root: Root) -> dict[str, Any]:
             f"bmc_{attempt.code or 'failed'}", attempt.message or "the install failed"
         )
     return {"id": receiver_id, **asdict(attempt)}
+
+
+def install_after_issue(
+    document: dict[str, Any], install: Callable[[str], dict[str, Any]]
+) -> dict[str, Any]:
+    """A terminal's issue that went to a BMC, installed there at once, as the web's job does (pass Å).
+
+    `haprion-cert-issue` and `haprion-cert-scep` answer with `bmc` when the
+    certificate went to one (review 26-11-29, Å02: the web's job installed it,
+    the command left it to the timer). The issue stands whatever the install
+    says: its answer goes under `bmc_install`, and one that did not finish is
+    the warning `bmc_install_not_done`, as on the job. Called from the
+    commands, not from the engine the worker's helpers share: those run in the
+    worker's sandbox, with no network and no root key.
+    """
+
+    result = document.get("result")
+    if document.get("outcome") != "done" or not isinstance(result, dict):
+        return document
+    bmc = result.get("bmc")
+    if not isinstance(bmc, str) or not bmc:
+        return document
+    try:
+        result["bmc_install"] = {"outcome": "done", **install(bmc)}
+    except (TargetError, BmcError, HelperProtocolError, ConfigError, KeyFileError) as exc:
+        code = getattr(exc, "code", "failed")
+        result["bmc_install"] = {"outcome": "failed", "code": str(code), "message": str(exc)}
+        document["warnings"] = [
+            *(document.get("warnings") or ()),
+            {
+                "code": "bmc_install_not_done",
+                "message": f"the certificate is issued, but installing it on {bmc} failed: {exc}; "
+                f"once the cause is fixed, run haprion-cert-bmc install {bmc}",
+            },
+        ]
+    return document
 
 
 def _run(

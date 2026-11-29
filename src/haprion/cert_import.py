@@ -162,9 +162,16 @@ class ImportResult:
     # import, so a certificate that is not the interface's reads as before.
     #
     retired: Mapping[str, Any] | None = None
+    #
+    # The BMC the certificate was imported for, when the import named one
+    # (pass Å): the worker installs it there next. Absent from every other answer.
+    #
+    bmc: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         extra: dict[str, Any] = {}
+        if self.bmc is not None:
+            extra["bmc"] = self.bmc
         if self.interface:
             extra["interface"] = True
         if self.exportable:
@@ -910,6 +917,19 @@ def import_certificate(
     )
     interface = interface or cert_request_state.request_is_interface(store, certificate_id)
     #
+    # A target that has gone since the request was made is simply not one
+    # any more; the request may have waited months for its signature. Merged
+    # before the checks below, so a request's own targets are judged with the
+    # ones named now before the store is written (review 26-11-29, Å10).
+    #
+    kept_clusters = tuple(c for c in kept_clusters if c in runtime.clusters)
+    kept_receivers = tuple(r for r in kept_receivers if r in known_receivers)
+    kept_formats = {r: f for r, f in kept_formats.items() if r in kept_receivers}
+    if kept_clusters or kept_receivers:
+        clusters = [*kept_clusters, *(c for c in clusters if c not in kept_clusters)]
+        receivers = [*kept_receivers, *(r for r in receivers if r not in kept_receivers)]
+        formats = {**kept_formats, **(formats or {})}
+    #
     # The interface certificate has no targets: not the ones named now, and
     # not the ones an entry of the same ID already had (B188). Refused before
     # the store is written.
@@ -964,17 +984,6 @@ def import_certificate(
         )
     if exportable and any(name.startswith("*.") for name in (facts.common_name or "", *facts.sans)):
         raise ImportError_("bad_input", "an exportable certificate names one host; no wildcard")
-    #
-    # A target that has gone since the request was made is simply not one
-    # any more; the request may have waited months for its signature.
-    #
-    kept_clusters = tuple(c for c in kept_clusters if c in runtime.clusters)
-    kept_receivers = tuple(r for r in kept_receivers if r in known_receivers)
-    kept_formats = {r: f for r, f in kept_formats.items() if r in kept_receivers}
-    if kept_clusters or kept_receivers:
-        clusters = [*kept_clusters, *(c for c in clusters if c not in kept_clusters)]
-        receivers = [*kept_receivers, *(r for r in receivers if r not in kept_receivers)]
-        formats = {**kept_formats, **(formats or {})}
     #
     # Somewhere to go: the same rule the web holds an import to, and the issuance
     # in the engine. A certificate with no target and neither mark is served to
@@ -1085,6 +1094,7 @@ def import_certificate(
         interface=marked,
         exportable=exportable,
         retired=retired,
+        bmc=bmc,
     )
 
 

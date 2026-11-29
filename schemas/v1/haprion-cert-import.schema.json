@@ -31,6 +31,7 @@
         "replaced": { "type": "boolean" },
         "publish": { "$ref": "haprion-cert-publish.schema.json#/$defs/publish_result" },
         "interface": { "description": "Additive (B188): present and true when this certificate is the manager's own interface certificate.", "const": true },
+        "bmc": { "description": "Additive (pass Å): present when the certificate went to a BMC receiver, which it is installed on next.", "type": "string", "minLength": 1, "maxLength": 253 },
         "retired": { "$ref": "haprion-cert-publish.schema.json#/$defs/retired_interface" }
       },
       "additionalProperties": true

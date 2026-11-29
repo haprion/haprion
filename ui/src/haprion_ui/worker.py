@@ -1094,7 +1094,7 @@ def _conclude(
         if deployed is None:
             return
         state, outcome, result, exit_code, stderr = deployed
-    elif state == "done" and (bmc := _issued_for_bmc(job)) is not None:
+    elif state == "done" and (bmc := _issued_for_bmc(job, result)) is not None:
         installed = _bmc_install_after(job, cast(dict[str, Any], result), bmc, lease.ours, stopping)
         if installed is None:
             return
@@ -1155,21 +1155,19 @@ type Followed = tuple[str, str, dict[str, Any] | None, int | None, str]
 BMC_INSTALL_AFTER = UUID("8d2f5b61-3c4e-4a7b-9f10-6e2d1c8b7a35")
 
 
-def _issued_for_bmc(job: db.ClaimedJob) -> str | None:
-    """The BMC a new certificate was issued for, or None (pass Å).
+def _issued_for_bmc(job: db.ClaimedJob, answer: dict[str, Any] | None) -> str | None:
+    """The BMC a certificate was just issued for, from the engine's answer, or None (pass Å).
 
-    The engine lets an exportable certificate name one receiver, the BMC it is
-    for, and nothing else (B538): such a payload names it. A renewal, a
-    resumed enrollment and every other job name none here; the timer installs
-    what they bring within its interval (B536).
+    The answer names it under `bmc`, also for an NDES request resumed once the
+    CA approved it, whose payload names no target (review 26-11-29, Å05). A
+    renewal names none; the timer installs what it brings (B536).
     """
 
-    if job.operation not in ("cert_issue", "cert_scep"):
+    if job.operation not in ("cert_issue", "cert_scep") or not isinstance(answer, dict):
         return None
-    receivers = job.payload.get("receivers")
-    if job.payload.get("exportable") is not True or not isinstance(receivers, list):
-        return None
-    return receivers[0] if len(receivers) == 1 and isinstance(receivers[0], str) else None
+    result = answer.get("result")
+    bmc = result.get("bmc") if isinstance(result, dict) else None
+    return bmc if isinstance(bmc, str) and bmc else None
 
 
 def _bmc_install_after(
@@ -1188,7 +1186,8 @@ def _bmc_install_after(
     (B536); the timer tries again for a certificate it has not installed.
     """
 
-    certificate = issued.get("id") or job.payload.get("id") or job.payload.get("domain")
+    result = issued.get("result") if isinstance(issued.get("result"), dict) else {}
+    certificate = result.get("id") or result.get("certificate")
     followed = _run_after(
         job,
         "bmc_install",

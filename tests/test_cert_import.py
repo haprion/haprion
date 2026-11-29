@@ -216,12 +216,17 @@ class ImportedForABmc(ImportFixture):
         (self.root / "certificates.yaml").chmod(0o640)
 
     def test_an_exportable_import_goes_to_the_bmc_alone(self) -> None:
-        self.run_import(
+        result = self.run_import(
             "bmc-a.example.net",
             self.material(),
             receivers=("bmc-a.example.net",),
             exportable=True,
         )
+
+        #
+        # The answer names it, for the worker and the command to install it next (Å05).
+        #
+        self.assertEqual(result.as_dict()["bmc"], "bmc-a.example.net")
 
         entry = self.registered()["bmc-a.example.net"]
         self.assertEqual((entry["receivers"], entry["exportable"]), (["bmc-a.example.net"], True))

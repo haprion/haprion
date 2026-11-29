@@ -37,6 +37,7 @@ from haprion import (
     exit_codes,
     ui_interface,
 )
+from haprion.bmc_targets import TargetError
 from haprion.cert_issue import CertbotResult, IssueError, certbot_arguments, parse_domain
 from haprion.cli import cert_issue as command
 from haprion.cli import cert_issue_helper, cert_renew
@@ -577,6 +578,64 @@ class ACertificateForABmc(IssueFixture):
         assert registry is not None
         carried = registry.certificates["bmc-a.example.net"]
         self.assertEqual((carried.receivers, carried.bmc), ((), registry.bmcs["bmc-a.example.net"]))
+
+    def issue_at_the_terminal(self, install: Any) -> tuple[int, dict[str, Any]]:
+        out, err = io.StringIO(), io.StringIO()
+        code = command.main(
+            [
+                "--domain",
+                "bmc-a.example.net",
+                "--method",
+                "dns-01",
+                "--receiver",
+                "bmc-a.example.net",
+                "--exportable",
+                "--json",
+            ],
+            policy_path=self.policy_path,
+            output_stream=out,
+            error_stream=err,
+            require_secure=False,
+            require_root=False,
+            certbot=FakeCertbot(self.live),
+            deployer=lambda _cluster: 0,
+            live=self.live,
+            store=self.store,
+            lock_path=self.lock,
+            bmc_install=install,
+        )
+        return code, json.loads(out.getvalue())
+
+    def test_the_terminal_installs_on_the_bmc_as_the_web_job_does(self) -> None:
+        """Review 26-11-29, Å02: the command left it to the timer; the web's job did not."""
+
+        asked: list[str] = []
+
+        def install(bmc: str) -> dict[str, Any]:
+            asked.append(bmc)
+            return {"id": bmc, "by": "issue", "message": "served"}
+
+        code, document = self.issue_at_the_terminal(install)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(asked, ["bmc-a.example.net"])
+        self.assertEqual(document["result"]["bmc"], "bmc-a.example.net")
+        self.assertEqual(document["result"]["bmc_install"]["outcome"], "done")
+
+    def test_an_install_that_failed_leaves_the_issue_done_with_a_warning(self) -> None:
+        def install(bmc: str) -> dict[str, Any]:
+            raise TargetError("bmc_refused", "the BMC did not take it")
+
+        code, document = self.issue_at_the_terminal(install)
+
+        self.assertEqual((code, document["outcome"]), (0, "done"))
+        self.assertEqual(document["result"]["bmc_install"]["code"], "bmc_refused")
+        self.assertEqual(
+            [warning["code"] for warning in document["warnings"]], ["bmc_install_not_done"]
+        )
+        self.assertIn(
+            "haprion-cert-bmc install bmc-a.example.net", document["warnings"][0]["message"]
+        )
 
     def test_a_refused_request_runs_no_certbot(self) -> None:
         certbot = FakeCertbot(self.live)

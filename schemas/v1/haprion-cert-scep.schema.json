@@ -66,6 +66,8 @@
             "publish": { "$ref": "haprion-cert-publish.schema.json#/$defs/publish_result" },
             "interface": { "description": "Additive (B188): present and true when this certificate is the manager's own interface certificate.", "const": true },
             "exportable": { "description": "Additive (B255): present and true when this certificate is to be taken out and installed by hand.", "const": true },
+            "bmc": { "description": "Additive (pass Å): present when the certificate went to a BMC receiver, which it is installed on next.", "type": "string", "minLength": 1, "maxLength": 253 },
+            "bmc_install": { "description": "Additive (pass Å): the install on that BMC the command ran at once; `outcome` done with the install's answer, or failed with `code` and `message`.", "type": "object", "required": ["outcome"], "properties": { "outcome": { "enum": ["done", "failed"] } }, "additionalProperties": true },
             "retired": { "$ref": "haprion-cert-publish.schema.json#/$defs/retired_interface" }
           },
           "additionalProperties": false

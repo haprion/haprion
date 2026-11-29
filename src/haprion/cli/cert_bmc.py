@@ -1,7 +1,8 @@
 """`haprion-cert-bmc` - a BMC receiver: a BMC the manager installs a certificate on.
 
     sudo haprion-cert-bmc check <bmc> [--user <user> [--port N]] [--json]
-    sudo haprion-cert-bmc save <bmc> --user <user> --sha256 <x> [--certificate <id>] [--port N] [--json]
+    sudo haprion-cert-bmc save <bmc> --user <user> --sha256 <x>
+        [--certificate <id> | --none] [--port N] [--json]
     sudo haprion-cert-bmc assign <bmc> (--certificate <id> | --none) [--json]
     sudo haprion-cert-bmc install <bmc> [--json]
     sudo haprion-cert-bmc remove <bmc> [--json]
@@ -15,8 +16,9 @@ SHA-256 with the BMC's own web page, then `save` with it. Without `--user`,
 does, and only while it serves a certificate the manager trusts. `save` registers the
 BMC (or changes it), keeps the account and installs the certificate it carries
 - an exportable one - at once, as the page's *Save and install* does: the BMC restarts and is away
-for about two minutes. Without `--certificate` it carries none yet, as the page's *Save* without
-one: nothing is sent to it, and its certificate is chosen later (pass Å). `assign` chooses another certificate, or none, without
+for about two minutes. Without `--certificate` a saved BMC keeps the certificate it carries, and a
+new one carries none yet, as the page's *Save* without one: nothing is sent to it, and its
+certificate is chosen later (pass Å). `--none` saves it carrying none. `assign` chooses another certificate, or none, without
 the password. `install` installs it again now. `remove` takes the BMC and its
 account away; the BMC keeps the certificate it serves. `--json` answers with
 the helper's document; `save`'s carries the install under `install`.
@@ -78,7 +80,12 @@ def _parser() -> argparse.ArgumentParser:
     save.add_argument(
         "--sha256", required=True, help="the SHA-256 check showed, as its web page shows it"
     )
-    save.add_argument("--certificate", help="the certificate the BMC carries; without it, none yet")
+    carried = save.add_mutually_exclusive_group()
+    carried.add_argument(
+        "--certificate",
+        help="the certificate the BMC carries; without it, a saved BMC keeps its own",
+    )
+    carried.add_argument("--none", action="store_true", help="the BMC carries no certificate")
     chosen = assign.add_mutually_exclusive_group(required=True)
     chosen.add_argument("--certificate", help="the certificate the BMC carries")
     chosen.add_argument("--none", action="store_true", help="the BMC carries no certificate")
@@ -228,7 +235,11 @@ def main(
     certificate = getattr(arguments, "certificate", None)
     if certificate is not None and not CERTIFICATE_ID.fullmatch(certificate):
         return refuse("bad_input", f"{certificate} is not a certificate ID", exit_codes.USAGE)
-    if action in ("save", "assign"):
+    #
+    # `save` without either flag keeps what a saved BMC carries, and a new one
+    # carries none yet (review 26-11-29, Å01); `--none` takes it away.
+    #
+    if action == "assign" or (action == "save" and (certificate or arguments.none)):
         parameters["certificate"] = certificate or ""
     saved_account = action == "check" and arguments.user is None
     if saved_account and arguments.port is not None:

@@ -148,6 +148,7 @@ class RequestFixture(Fixture):
             clusters=targets.get("clusters", ()),
             receivers=targets.get("receivers", ()),
             formats=targets.get("formats"),
+            exportable=targets.get("exportable", False),
             policy=policy,
             runtime=runtime,
             deployer=self.deploy,
@@ -449,6 +450,21 @@ class TheRoundTrip(RequestFixture):
         self.assertEqual(store_layer.state, "removed", outcome)
         self.assertNotEqual(outcome.state, "refused")
         self.assertFalse((self.store / "shop.example.net").exists())
+
+
+class TheRequestsTargetsAreJudgedBeforeTheStore(RequestFixture):
+    """Review 26-11-29, Å10: the request's own targets joined the import after its checks."""
+
+    def test_an_exportable_answer_to_a_request_with_a_cluster_is_refused_unwritten(self) -> None:
+        made = self.request("dev.example.net", domains=["dev.example.net"], clusters=["alpha"])
+        signed = self.sign(made.csr_pem)
+
+        with self.assertRaises(cert_import.ImportError_) as refused:
+            self.import_signed("dev.example.net", signed, exportable=True)
+
+        self.assertIn("an exportable certificate has no targets", str(refused.exception))
+        self.assertTrue(cert_request_state.csr_is_pending(self.store, "dev.example.net"))
+        self.assertNotIn("dev.example.net", self.registered())
 
 
 class TheHelperAndTheCommand(RequestFixture):

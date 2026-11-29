@@ -1505,13 +1505,14 @@ class ACertificateIssuedForABmc(NodeChangeCase):
         calls = self.run_job(
             job,
             [
-                self.answered(job, id="bmc-a.example.net"),
+                self.answered(job, id="bmc-a.example.net", bmc="bmc-a.example.net"),
                 self.answered(install, id="bmc-a.example.net", outcome="done"),
             ],
         )
 
         self.assertEqual([call["operation"] for call in calls], ["cert_issue", "bmc_install"])
         self.assertEqual(calls[1]["parameters"], {"id": "bmc-a.example.net", "by": "issue"})
+        self.assertEqual(self.finished[0]["result"]["bmc_install"]["state"], "done")
         (finished,) = self.finished
         self.assertEqual(finished["state"], "done")
         self.assertEqual(finished["result"]["bmc_install"]["state"], "done")
@@ -1522,7 +1523,11 @@ class ACertificateIssuedForABmc(NodeChangeCase):
         install = replace(job, operation="bmc_install")
 
         self.run_job(
-            job, [self.answered(job, id="bmc-a.example.net"), self.answered(install, "failed")]
+            job,
+            [
+                self.answered(job, id="bmc-a.example.net", bmc="bmc-a.example.net"),
+                self.answered(install, "failed"),
+            ],
         )
 
         (finished,) = self.finished
@@ -1533,6 +1538,26 @@ class ACertificateIssuedForABmc(NodeChangeCase):
         self.assertIn(
             "installing it on bmc-a.example.net ended failed: synthetic", warning["message"]
         )
+
+    def test_a_resumed_ndes_request_is_installed_from_its_answer(self) -> None:
+        """Review 26-11-29, Å05: its payload names no target; the answer names the BMC."""
+
+        job = replace(
+            claimed(operation="cert_scep", payload={"id": "bmc-a.example.net", "resume": True}),
+            cluster=None,
+        )
+        install = replace(job, operation="bmc_install")
+
+        calls = self.run_job(
+            job,
+            [
+                self.answered(job, certificate="bmc-a.example.net", bmc="bmc-a.example.net"),
+                self.answered(install, id="bmc-a.example.net"),
+            ],
+        )
+
+        self.assertEqual([call["operation"] for call in calls], ["cert_scep", "bmc_install"])
+        self.assertEqual(self.finished[0]["state"], "done")
 
     def test_no_install_follows_anything_else(self) -> None:
         renewal = replace(

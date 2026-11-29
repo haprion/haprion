@@ -786,7 +786,7 @@ class ThePage(ReceiverRouteTestCase):
 
     def test_the_certificate_form_links_here_and_lists_receivers_one_per_row(self) -> None:
         page = self.writing_client().get("/certificates/new").text
-        self.assertIn('href="/certificates/receivers">Manage receivers</a>', page)
+        self.assertIn('href="/certificates/receivers">Manage receivers and BMCs</a>', page)
         self.assertEqual(
             self.writing_client(role="reader").get("/certificates/receivers/new").status_code,
             403,

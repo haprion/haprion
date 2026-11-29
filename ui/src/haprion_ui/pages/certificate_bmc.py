@@ -14,7 +14,7 @@ from __future__ import annotations
 import base64
 import binascii
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -50,17 +50,24 @@ class JustSaved:
 
 
 def just_saved(
-    event: db.AuditEvent | None, bmc_id: str, read_at: datetime | None
+    event: db.AuditEvent | None,
+    bmc_id: str,
+    read_at: datetime | None,
+    interval: timedelta = timedelta(0),
 ) -> JustSaved | None:
-    """The BMC as its save wrote it, while the newest reading is older than the save.
+    """The BMC as its save wrote it, until a reading asked after the save has come in.
 
-    None when the newest change was a removal, or when a reading taken after
-    the save does not hold the BMC: then it is not here, whatever was saved.
+    A reading is stamped when the poller writes it, not when it asked, so one
+    asked just before the save can be written just after it without the BMC
+    (review 26-11-29, Å03). The wait lasts until a reading written a poll
+    interval after the save, which was asked after it. None when the newest
+    change was a removal, or when such a reading does not hold the BMC: then
+    it is not here, whatever was saved.
     """
 
     if event is None or event.action != "bmc_target_saved" or "outcome" in event.detail:
         return None
-    if read_at is not None and read_at >= event.at:
+    if read_at is not None and read_at >= event.at + interval:
         return None
     detail = event.detail
     port = detail.get("port")
@@ -189,7 +196,12 @@ def build_router(config: Config) -> APIRouter:
             return None
         with request.app.state.pool.connection() as connection:
             event = db.latest_bmc_change(connection, bmc_id)
-        return just_saved(event, bmc_id, registry.observed_at if registry is not None else None)
+        return just_saved(
+            event,
+            bmc_id,
+            registry.observed_at if registry is not None else None,
+            timedelta(seconds=config.poller.interval_seconds),
+        )
 
     def _form_from(row: Row) -> dict[str, Any]:
         """Change…: the form filled in from the saved BMC; the password is typed again."""

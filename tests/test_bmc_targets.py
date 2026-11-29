@@ -8,14 +8,18 @@ exportable one is installed on it.
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import functools
 import json
 import os
 import stat
 import threading
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from haprion import bmc_redfish, bmc_targets, cert_registry, exit_codes
 from haprion.bmc_targets import Root, TargetError
@@ -144,6 +148,49 @@ class TheSweep(TargetCase):
         self.bmc.stop()
         self.assertEqual(self.sweep(), {LOCAL: "waiting"})
         self.assertIsNone(self.state().attempt)
+
+    def test_an_install_that_ended_while_the_sweep_waited_is_not_done_again(self) -> None:
+        """Review 26-11-29, Å04: the sweep decided outside the lock and uploaded a second time.
+
+        A job's install (after an issue, Install now) holds the lock when the
+        sweep has decided to install; it ends, failed here, before the sweep
+        gets the lock.
+        """
+
+        self.bmc.upload_answer = (
+            400,
+            {
+                "error": {
+                    "@Message.ExtendedInfo": [{"Message": "SSL certificate validation failed."}]
+                }
+            },
+        )
+        real_lock = bmc_targets.install_lock
+        held_by_a_job: list[bool] = []
+
+        @contextlib.contextmanager
+        def a_job_finishes_first(directory: Path, *, wait: bool = True) -> Iterator[None]:
+            if wait and not held_by_a_job:
+                held_by_a_job.append(True)
+                bmc_targets.install(
+                    self.root_side(),
+                    LOCAL,
+                    by="install_now",
+                    now=self.now,
+                    installer=functools.partial(bmc_redfish.install, wait=0.0, interval=0.0),
+                )
+            with real_lock(directory, wait=wait):
+                yield
+
+        with mock.patch.object(bmc_targets, "install_lock", a_job_finishes_first):
+            said = self.sweep()
+
+        self.assertEqual(held_by_a_job, [True])
+        self.assertEqual(said, {LOCAL: "failed"})
+        self.assertEqual(self.uploads(), 1)
+        state = self.state()
+        assert state.attempt is not None
+        self.assertEqual(state.attempt.by, "install_now")
 
     def test_a_failed_install_is_said_and_not_tried_again_until_asked(self) -> None:
         self.bmc.upload_answer = (

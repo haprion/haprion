@@ -21,6 +21,7 @@ from haprion.bmc_socket import BmcAskError
 from haprion.dns_profile_keys import generate, open_sealed, render_public_key
 
 from haprion_ui import auth, db
+from haprion_ui.pages import certificate_bmc
 from tests.test_certificate_form import KEY, CertificateFormRouteTestCase
 from tests.test_certificates import reading as certificate_reading
 from tests.test_certificates import registered, with_registry
@@ -320,6 +321,22 @@ class AddingABmc(BmcPageTestCase):
         self.assertIn("4F:4F:4F", page)
         self.assertIn("Carries no certificate", page)
         self.assertIn(f'href="/certificates/new?bmc={NEW}">Request its certificate</a>', page)
+
+    def test_a_reading_asked_before_the_save_and_written_after_it_keeps_the_wait(self) -> None:
+        """Review 26-11-29, Å03: stamped when written, it could end the wait without the BMC."""
+
+        saved_at = datetime.now(UTC) - timedelta(seconds=1)
+        written_after = saved_at + timedelta(seconds=1)
+        event = self.saved_event(at=saved_at)
+
+        self.assertIsNotNone(
+            certificate_bmc.just_saved(event, NEW, written_after, timedelta(seconds=20))
+        )
+        self.assertIsNone(
+            certificate_bmc.just_saved(
+                event, NEW, saved_at + timedelta(seconds=21), timedelta(seconds=20)
+            )
+        )
 
     def test_a_reading_after_the_save_or_a_removal_ends_the_wait(self) -> None:
         client = self.writing_client()

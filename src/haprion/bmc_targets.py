@@ -454,71 +454,114 @@ def install(
     if by not in BY:
         raise TargetError("bad_input", f"by is one of: {', '.join(BY)}")
     with install_lock(root.state, wait=by == "timer"):
+        return _install_locked(root, receiver_id, by=by, now=now, installer=installer)
+
+
+def _install_when_still_waiting(
+    root: Root,
+    receiver_id: str,
+    *,
+    now: Callable[[], datetime],
+    installer: Installer,
+) -> None:
+    """The sweep's install: decided again under the lock, from the state as it is then.
+
+    The sweep reads the BMC outside the lock; an install by a job (the one
+    after an issue, *Install now*, *Save and install*) may hold it meanwhile.
+    When that one has installed the certificate, or failed to, the sweep sends
+    nothing: no second upload and restart, and a failure is not tried again
+    for the same certificate (B536; review 26-11-29, Å04).
+    """
+
+    with install_lock(root.state, wait=True):
         registry = _registry(root)
         target = _target(registry, receiver_id)
-        certificate_id = _carried(registry, receiver_id)
-        try:
-            read = bmc_material(registry, certificate_id, live=root.live, store=root.store)
-        except ExportError as exc:
-            raise TargetError(exc.code, str(exc), exc.exit_code) from exc
-        key_id, ciphertext = read_account(
-            receiver_id, directory=root.accounts, require_secure=root.require_secure
+        current = carried_fingerprint(root, registry, receiver_id)
+        word = status(
+            read_state(root.state).get(receiver_id),
+            current=current,
+            pinned=target.fingerprint_sha256,
         )
-        username, password = open_account(
-            root.private_keys, key_id, ciphertext, receiver_id=receiver_id
+        if word != "waiting":
+            return
+        _install_locked(root, receiver_id, by="timer", now=now, installer=installer)
+
+
+def _install_locked(
+    root: Root,
+    receiver_id: str,
+    *,
+    by: str,
+    now: Callable[[], datetime],
+    installer: Installer,
+) -> Attempt:
+    """The install itself, under the install lock its caller holds."""
+
+    registry = _registry(root)
+    target = _target(registry, receiver_id)
+    certificate_id = _carried(registry, receiver_id)
+    try:
+        read = bmc_material(registry, certificate_id, live=root.live, store=root.store)
+    except ExportError as exc:
+        raise TargetError(exc.code, str(exc), exc.exit_code) from exc
+    key_id, ciphertext = read_account(
+        receiver_id, directory=root.accounts, require_secure=root.require_secure
+    )
+    username, password = open_account(
+        root.private_keys, key_id, ciphertext, receiver_id=receiver_id
+    )
+    started = now()
+    try:
+        installed = installer(
+            target.address,
+            target.port,
+            trusted={target.fingerprint_sha256, read.fingerprint},
+            username=username,
+            password=password,
+            fullchain=read.fullchain.decode("ascii"),
+            key_pem=read.privkey.decode("ascii"),
         )
-        started = now()
-        try:
-            installed = installer(
-                target.address,
-                target.port,
-                trusted={target.fingerprint_sha256, read.fingerprint},
-                username=username,
-                password=password,
-                fullchain=read.fullchain.decode("ascii"),
-                key_pem=read.privkey.decode("ascii"),
-            )
-        except BmcError as exc:
-            #
-            # Nothing answered before anything was sent: not a failure (B536),
-            # and the next sweep tries again.
-            #
-            attempt = Attempt(
-                fingerprint_sha256=read.fingerprint,
-                at=_iso(started),
-                by=by,
-                outcome="unreached" if exc.code == "unreachable" else "failed",
-                code=exc.code,
-                message=str(exc),
-            )
-            _record(root, receiver_id, target, attempt, None, now())
-            return attempt
+    except BmcError as exc:
+        #
+        # Nothing answered before anything was sent: not a failure (B536),
+        # and the next sweep tries again.
+        #
         attempt = Attempt(
             fingerprint_sha256=read.fingerprint,
             at=_iso(started),
             by=by,
-            outcome="done",
-            message=installed.upload_said,
-            seconds=round(installed.seconds, 1),
-            firmware=" ".join(
-                part for part in (installed.firmware.model, installed.firmware.version) if part
-            )
-            or None,
+            outcome="unreached" if exc.code == "unreachable" else "failed",
+            code=exc.code,
+            message=str(exc),
         )
-        #
-        # The certificate the BMC serves is now the one to trust (B526): the
-        # one confirmed when the target was added is not served any more.
-        #
-        cert_registry.set_bmc_receiver(
-            root.registry_path,
-            receiver_id=receiver_id,
-            target=replace(target, fingerprint_sha256=read.fingerprint),
-            runtime=root.runtime,
-            require_secure=root.require_secure,
-            lock_path=root.lock_path,
-        )
-        _record(root, receiver_id, target, attempt, read.fingerprint, now())
+        _record(root, receiver_id, target, attempt, None, now())
         return attempt
+    attempt = Attempt(
+        fingerprint_sha256=read.fingerprint,
+        at=_iso(started),
+        by=by,
+        outcome="done",
+        message=installed.upload_said,
+        seconds=round(installed.seconds, 1),
+        firmware=" ".join(
+            part for part in (installed.firmware.model, installed.firmware.version) if part
+        )
+        or None,
+    )
+    #
+    # The certificate the BMC serves is now the one to trust (B526): the
+    # one confirmed when the target was added is not served any more.
+    #
+    cert_registry.set_bmc_receiver(
+        root.registry_path,
+        receiver_id=receiver_id,
+        target=replace(target, fingerprint_sha256=read.fingerprint),
+        runtime=root.runtime,
+        require_secure=root.require_secure,
+        lock_path=root.lock_path,
+    )
+    _record(root, receiver_id, target, attempt, read.fingerprint, now())
+    return attempt
 
 
 @contextlib.contextmanager
@@ -644,7 +687,7 @@ def sweep(
         #
         if word == "waiting" and current is not None and served != current:
             try:
-                install(root, receiver_id, by="timer", now=now, installer=installer)
+                _install_when_still_waiting(root, receiver_id, now=now, installer=installer)
             except TargetError as exc:
                 #
                 # Removed, or given no certificate, since the registry was

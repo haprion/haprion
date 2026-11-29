@@ -3,8 +3,9 @@ Description=Run the Haprion BMC certificates pass when the certificate registry 
 # A certificate issued or imported for a BMC, or chosen for one, is written to
 # the registry; the pass then installs it within seconds rather than at the
 # next quarter hour. Every way in - the web's job, the terminal, Save
-# certificate - goes through this one install (pass Å). The pass's own writes
-# (the pin after an install) start one more pass, which finds nothing to do.
+# certificate - goes through this one install (pass Å). A change while the
+# pass runs starts no second one: systemd drops it, so the pass itself sweeps
+# again when the registry changed under it.
 
 [Path]
 PathChanged=@REGISTRY@

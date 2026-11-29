@@ -167,7 +167,7 @@
             that carries a certificate takes no other here.
           #}
           {% for name, carried in choices.bmcs | dictsort %}
-          {{ target_row('BMC', name, field='receiver', checked=name in form.receivers, transport='Redfish', note=('carries ' ~ carried) if carried else 'carries none yet', effect='One BMC per certificate' if carried else 'Installed at once; the BMC restarts', off='It carries ' ~ carried ~ '; a BMC serves one certificate' if carried else '', attrs='data-bmc-option data-receiver-option') }}
+          {{ target_row('BMC', name, field='receiver', checked=name in form.receivers, transport='Redfish', note=('carries ' ~ carried) if carried else 'carries none yet', effect='One BMC per certificate' if carried else 'Installed within seconds; the BMC restarts', off='It carries ' ~ carried ~ '; a BMC serves one certificate' if carried else '', attrs='data-bmc-option data-receiver-option') }}
           {% endfor %}
         </div>
         {% if choices.receivers | length > 8 %}<span class="optional receiver-no-results" data-receiver-empty hidden>No receivers match.</span>{% endif %}

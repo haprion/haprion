@@ -762,7 +762,7 @@ def _certificate_operation(
     if operation == "bmc_install":
         #
         # The certificate a BMC receiver carries installed on it now (B526,
-        # B536, B538): *Install now*, or the install that saving a BMC starts.
+        # B536, B538): *Install now*; every other install is the sweep's.
         # The BMC's ID and who asked go to the helper, which reads the
         # certificate from the registry; `certificate` is for the rows that
         # say the install runs, and is not sent. Over the worker's socket,

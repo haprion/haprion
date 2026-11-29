@@ -84,8 +84,9 @@ PASSWORD_MAX = 256
 MAX_CIPHERTEXT = 4096
 MAX_FILE = 16384
 #
-# Who started an install, for the record and the row: the timer, *Install now*
-# in the interface or the command, or the save that added the target.
+# Who started an install, for the record and the row: the sweep (`timer`, also
+# when the registry's path unit starts it) or *Install now*. `save` is an
+# install 1.3.3 and 1.3.4 ran after a save; the state file may still say so.
 #
 BY = ("timer", "install_now", "save")
 
@@ -724,6 +725,44 @@ def sweep(
                 pinned=_target(_registry(root), receiver_id).fingerprint_sha256,
             )
         said[receiver_id] = word
+    return said
+
+
+PASSES = 3
+
+
+def _registry_stamp(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        seen = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return (seen.st_dev, seen.st_ino, seen.st_mtime_ns, seen.st_size)
+
+
+def sweep_until_settled(
+    root: Root,
+    *,
+    passes: int = PASSES,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    reader: Reader = lambda address, port: bmc_redfish.served(address, port),
+    installer: Installer = bmc_redfish.install,
+) -> dict[str, str]:
+    """Sweep again while the registry changed during the pass, at most `passes` times.
+
+    The path unit starts the pass when the registry is written, but systemd
+    drops a change that lands while the pass still runs (a oneshot service is
+    `activating` throughout; measured 26-11-29 on systemd 259). A certificate
+    issued for one BMC while another installs would then wait for the timer.
+    The pass's own writes - the pin after an install - give one more pass that
+    finds nothing to do (review 26-11-29, om-vända ÅR01).
+    """
+
+    said: dict[str, str] = {}
+    for _ in range(passes):
+        before = _registry_stamp(root.registry_path)
+        said = sweep(root, now=now, reader=reader, installer=installer)
+        if _registry_stamp(root.registry_path) == before:
+            break
     return said
 
 

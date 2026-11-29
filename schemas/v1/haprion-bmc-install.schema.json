@@ -66,8 +66,7 @@
         "by": {
           "enum": [
             "timer",
-            "install_now",
-            "save"
+            "install_now"
           ]
         },
         "outcome": {

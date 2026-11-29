@@ -309,7 +309,9 @@ class TheWorkersHelper(HelperCase):
         self.assertEqual(self.bmc.requests, [])
 
     def test_the_request_the_worker_builds_is_the_one_the_helper_takes(self) -> None:
-        request = bmc_helper.build_install_request(str(uuid.uuid4()), receiver_id=LOCAL, by="save")
+        request = bmc_helper.build_install_request(
+            str(uuid.uuid4()), receiver_id=LOCAL, by="install_now"
+        )
         out = io.StringIO()
         code = bmc_helper.install_main(
             [],
@@ -323,13 +325,17 @@ class TheWorkersHelper(HelperCase):
 
         self.assertEqual(code, 0)
         self.assertEqual(
-            assert_contract("haprion-bmc-install", out.getvalue())["result"]["by"], "save"
+            assert_contract("haprion-bmc-install", out.getvalue())["result"]["by"], "install_now"
         )
 
-    def test_the_timer_is_the_only_installer_that_is_not_asked(self) -> None:
-        code, answer, _journal = self.ask("bmc_install", {"id": LOCAL, "by": "timer"})
-        self.assertNotEqual(code, 0)
-        self.assertEqual(answer["error"]["code"], "bad_input")
+    def test_only_install_now_asks(self) -> None:
+        """The sweep is not asked, and a save no longer installs (pass Å)."""
+
+        for by in ("timer", "save"):
+            with self.subTest(by=by):
+                code, answer, _journal = self.ask("bmc_install", {"id": LOCAL, "by": by})
+                self.assertNotEqual(code, 0)
+                self.assertEqual(answer["error"]["code"], "bad_input")
 
 
 class TheWebsClient(HelperCase):

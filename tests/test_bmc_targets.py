@@ -325,6 +325,43 @@ class TheSweep(TargetCase):
         self.assertNotIn(LOCAL, said)
         self.assertEqual(self.uploads(), 0)
 
+    def settling(self, *, writes: int) -> int:
+        """Passes over a settled BMC whose registry is written on the first `writes` readings."""
+
+        self.sweep()
+        readings: list[str] = []
+
+        def asked(address: str, port: int) -> bmc_redfish.Served:
+            readings.append(address)
+            if len(readings) <= writes:
+                self.set_target(self.current)
+            return bmc_redfish.served(address, port)
+
+        said = bmc_targets.sweep_until_settled(self.root_side(), now=self.now, reader=asked)
+        self.assertEqual(said, {LOCAL: "installed"})
+        return len(readings)
+
+    def test_a_registry_unchanged_by_the_pass_is_swept_once(self) -> None:
+        self.assertEqual(self.settling(writes=0), 1)
+
+    def test_a_registry_written_during_the_pass_is_swept_again(self) -> None:
+        """Review 26-11-29, om-vända ÅR01: systemd drops a change while the pass runs."""
+
+        self.assertEqual(self.settling(writes=1), 2)
+
+    def test_a_registry_that_keeps_changing_is_swept_at_most_three_times(self) -> None:
+        self.assertEqual(self.settling(writes=10), bmc_targets.PASSES)
+
+    def test_the_pin_an_install_moves_gives_one_more_pass_that_sends_nothing(self) -> None:
+        said = bmc_targets.sweep_until_settled(
+            self.root_side(),
+            now=self.now,
+            installer=functools.partial(bmc_redfish.install, wait=0.0, interval=0.0),
+        )
+        self.assertEqual(said, {LOCAL: "installed"})
+        self.assertEqual(self.uploads(), 1)
+        self.assertEqual(self.pinned(), self.current)
+
     def test_the_state_file_is_read_and_written_one_writer_at_a_time(self) -> None:
         """The timer's reading outside the install lock and a job's attempt inside it."""
 

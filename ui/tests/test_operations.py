@@ -988,7 +988,7 @@ class TheReceiverHelperIsNotReachedThroughSudo(unittest.TestCase):
 
 
 class InstallingOnABmc(unittest.TestCase):
-    """B526, B536: *Install now* and a save's install go over the worker's socket."""
+    """B526, B536: *Install now* goes over the worker's socket; every other install is the sweep's."""
 
     def prepared(self, **payload: object) -> operations.Prepared:
         return operations.prepare(
@@ -996,18 +996,16 @@ class InstallingOnABmc(unittest.TestCase):
         )
 
     def test_the_certificate_and_who_asked_go_to_the_socket(self) -> None:
-        for by in ("install_now", "save"):
-            with self.subTest(by=by):
-                prepared = self.prepared(id="bmc-01.example.net", by=by)
+        prepared = self.prepared(id="bmc-01.example.net", by="install_now")
 
-                self.assertEqual(prepared.argv, operations.BMC_CLIENT)
-                self.assertEqual(prepared.argv[1:], ("-m", "haprion.cli.bmc_install_ask"))
-                request = json.loads(prepared.request)
-                self.assertEqual(
-                    (request["operation"], request["cluster"], request["parameters"]),
-                    ("bmc_install", None, {"id": "bmc-01.example.net", "by": by}),
-                )
-                self.assertEqual(prepared.timeout_seconds, operations.BMC_TIMEOUT_SECONDS)
+        self.assertEqual(prepared.argv, operations.BMC_CLIENT)
+        self.assertEqual(prepared.argv[1:], ("-m", "haprion.cli.bmc_install_ask"))
+        request = json.loads(prepared.request)
+        self.assertEqual(
+            (request["operation"], request["cluster"], request["parameters"]),
+            ("bmc_install", None, {"id": "bmc-01.example.net", "by": "install_now"}),
+        )
+        self.assertEqual(prepared.timeout_seconds, operations.BMC_TIMEOUT_SECONDS)
 
     def test_anything_else_is_refused(self) -> None:
         for payload in (
@@ -1015,6 +1013,7 @@ class InstallingOnABmc(unittest.TestCase):
             {"id": "Not An ID", "by": "install_now"},
             {"id": "bmc-01.example.net"},
             {"id": "bmc-01.example.net", "by": "timer"},
+            {"id": "bmc-01.example.net", "by": "save"},
             {"id": "bmc-01.example.net", "by": "install_now", "address": "192.0.2.10"},
         ):
             with self.subTest(payload=payload), self.assertRaises(operations.BadPayload):

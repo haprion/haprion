@@ -3219,9 +3219,9 @@ within seconds and installs it, and the BMC restarts. Meanwhile its row says *Wa
 install fails, the certificate is still issued: the BMC's row says why, and *Install now* tries again.
 
 **After that, it runs by itself.** The check asks every BMC what it serves, every 15 minutes and
-whenever the certificate registry changes: a certificate issued for a BMC, or chosen for it, is installed
-within seconds. When the certificate has been renewed, the next check installs it. The BMC's row under *Receivers* and the
-certificate's row say how it stands:
+whenever the certificate registry changes: a certificate issued for a BMC, or chosen for it, is
+installed within seconds. When the certificate has been renewed, the next check installs it. The BMC's
+row under *Receivers* and the certificate's row say how it stands:
 
 | State | Meaning |
 |---|---|
@@ -3231,7 +3231,7 @@ certificate's row say how it stands:
 | *Install failed* | The BMC answered but did not take the certificate. The BMC's own words are on the row. |
 | *BMC not readable* | The BMC answered, but what it serves could not be read, for example because it speaks no TLS 1.2. It clears when the BMC is read again. |
 | *Untrusted BMC* | The BMC serves a certificate nobody confirmed. Nothing is sent to it. |
-| *Not checked yet* | The timer has not asked the BMC yet. |
+| *Not checked yet* | The check has not asked the BMC yet. |
 
 A BMC that does not answer is never an error, however long it is off. *Install failed*, *BMC not
 readable* and *Untrusted BMC* appear under *Needs attention*. A failed install is not tried again for the same
@@ -3248,8 +3248,9 @@ in with the saved account and shows the firmware, the certificate the BMC serves
 upload, and whether it serves the certificate it carries. Nothing is changed. A BMC that serves a
 certificate the manager does not trust is sent nothing, as for an install.
 
-**Changing or removing it.** Press *Settings* on the BMC's row under *Receivers*. *Save certificate* chooses another
-certificate for it, without the account; the check installs it within seconds. *Change…* takes a new account or port. You type the password again, and the BMC is checked and
+**Changing or removing it.** Press *Settings* on the BMC's row under *Receivers*. *Save certificate*
+chooses another certificate for it, without the account; the check installs it within seconds.
+*Change…* takes a new account or port. You type the password again, and the BMC is checked and
 confirmed as when it was added. To move it to a new address, remove it and add it again. *Remove…*
 stops the installs. The BMC keeps the certificate it serves, and the account is removed from the
 manager.
@@ -3260,8 +3261,9 @@ again. Only root can decrypt it. The web reaches the BMC through `haprion-bmc-he
 `/run/haprion/bmc.sock`, because the web service itself has no network. The worker installs through
 `haprion-bmc-install-helper` on `/run/haprion/bmc-install.sock` for *Install now*. The check is
 `haprion-bmc-sweep.service`, run every 15 minutes by `haprion-bmc-sweep.timer` and whenever the
-registry is written by `haprion-bmc-sweep.path`; every other install is the check's. Each account is a root-only file in `/etc/haprion/bmc-accounts`. The timer keeps what
-it saw in `/var/lib/haprion/bmc/state.json`.
+registry is written by `haprion-bmc-sweep.path`; every other install is the check's. A registry
+written while the check runs is checked again before it ends. Each account is a root-only file in
+`/etc/haprion/bmc-accounts`. The check keeps what it saw in `/var/lib/haprion/bmc/state.json`.
 
 **From the command line.** The same steps, as root. The password is read from standard input: typed at a
 prompt, or piped. It is never an argument.
@@ -3277,13 +3279,14 @@ sudo haprion-cert-bmc remove <bmc>
 
 `<bmc>` is the BMC's name or address. `check` without `--user` checks a saved BMC with its saved
 account, as *Check* on its page does. `save` takes the fingerprint `check` printed, with or without
-colons; the check then installs within seconds, as after the page's save. Without `--certificate` a saved BMC keeps the certificate
-it carries, so typing the account again changes nothing else; a new BMC carries none yet, and nothing is
-sent to it. `--none` saves it carrying none. A certificate for a BMC is requested with the BMC as its one
-receiver: `sudo haprion-cert-issue --domain <bmc> --method dns-01 --exportable --receiver <bmc>`, or
-`haprion-cert-scep` with `--exportable --receiver <bmc>` over NDES. The check installs it within seconds, as
-after the page's request. `assign` chooses another certificate, or none with
-`--none`, and asks for no password. Add `--port` for a BMC that is not on 443, and `--json` for a
+colons; the check then installs within seconds, as after the page's save. Without `--certificate` a
+saved BMC keeps the certificate it carries, so typing the account again changes nothing else; a new BMC
+carries none yet, and nothing is sent to it. `--none` saves it carrying none. A certificate for a BMC is
+requested with the BMC as its one receiver:
+`sudo haprion-cert-issue --domain <bmc> --method dns-01 --exportable --receiver <bmc>`, or
+`haprion-cert-scep` with `--exportable --receiver <bmc>` over NDES. The check installs it within
+seconds, as after the page's request. `assign` chooses another certificate, or none with `--none`, and
+asks for no password. Add `--port` for a BMC that is not on 443, and `--json` for a
 script.
 
 **When something is wrong.** The row and *Needs attention* carry the BMC's own words. Behind them:
@@ -3291,7 +3294,7 @@ script.
 ```bash
 journalctl -u haprion-bmc-sweep.service              # the check and its installs
 journalctl -u 'haprion-bmc-helper@*'                 # Check, Save and Remove from the web
-journalctl -u 'haprion-bmc-install-helper@*'         # Install now, and the install after Save
+journalctl -u 'haprion-bmc-install-helper@*'         # Install now
 ```
 
 ### Registering a receiver

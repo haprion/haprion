@@ -65,7 +65,11 @@ PARAMETERS = frozenset(
 )
 INSTALL_PARAMETERS = frozenset({"id", "by"})
 ACTIONS = ("check", "save", "assign", "remove")
-INSTALLED_BY = ("install_now", "save")
+#
+# Who may ask for an install over the socket: *Install now*. Every other install
+# is the sweep's, which the registry's path unit starts (pass Å).
+#
+INSTALLED_BY = ("install_now",)
 
 
 def build_install_request(request_id: str, *, receiver_id: str, by: str) -> str:

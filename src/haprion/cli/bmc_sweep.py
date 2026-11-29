@@ -4,7 +4,8 @@ usage: sudo haprion-bmc-sweep
 
 
 Asks every BMC the registry names what it serves, and installs the current
-certificate where one answers with anything else (`bmc_targets.sweep`). A BMC
+certificate where one answers with anything else (`bmc_targets.sweep`); a
+registry written during the pass is swept again (`sweep_until_settled`). A BMC
 that does not answer is no fault: the pass notes when it asked and exits 0.
 What each BMC did is in the state file the poller reads; one line per BMC goes
 to the journal. Non-zero only when the pass could not run at all.
@@ -41,7 +42,7 @@ def main(
         errors.write("usage: haprion-bmc-sweep (no arguments)\n")
         return exit_codes.USAGE
     try:
-        said = bmc_targets.sweep(root_side(policy_path))
+        said = bmc_targets.sweep_until_settled(root_side(policy_path))
     except (TargetError, ConfigError, RegistryError) as exc:
         errors.write(f"ERROR: {exc}\n")
         return getattr(exc, "exit_code", exit_codes.CONFIG)

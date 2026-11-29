@@ -657,6 +657,18 @@ class TheListsAreTheSteps(unittest.TestCase):
                     self.assertIn((token, variable), rendered)
         self.assertGreater(found, 5)
 
+    def test_no_step_calls_render_example(self) -> None:
+        """26-11-29, 1.3.5's install test: step 07 rendered the path unit through it.
+
+        `render_example` reads every account and `DUMP_DIR`, which only
+        `refresh-platform-files` sets all of; a step under `set -u` that has not
+        set one gets an empty file. A step fills in its own tokens with `sed`.
+        """
+
+        for step in sorted(PLATFORM.glob("[01][0-9]-platform-*")):
+            with self.subTest(step=step.name):
+                self.assertNotIn("render_example", step.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

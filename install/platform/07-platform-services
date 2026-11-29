@@ -376,7 +376,7 @@ registry_path="$(policy_certificate_registry)" \
     || die "cannot read the runtime policy's certificate registry"
 if [[ -n "$registry_path" ]]; then
     install_file /etc/systemd/system/haprion-bmc-sweep.path root:root 644 \
-        "$(render_example examples/haprion-bmc-sweep.path.example)"
+        "$(sed -e "s|@REGISTRY@|${registry_path}|" examples/haprion-bmc-sweep.path.example)"
     systemctl daemon-reload
     systemctl enable --quiet --now haprion-bmc-sweep.path
     log "  enabled  haprion-bmc-sweep.path (when ${registry_path} changes)"

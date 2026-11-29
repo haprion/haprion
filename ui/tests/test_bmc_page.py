@@ -158,7 +158,7 @@ class AddingABmc(BmcPageTestCase):
     ) -> None:
         page = self.writing_client().get("/certificates/receivers/bmc/new").text
 
-        self.assertIn("Add a BMC", page)
+        self.assertIn("Add a Supermicro BMC", page)
         for field in (
             'name="address"',
             'name="bmc_username"',
@@ -217,6 +217,20 @@ class AddingABmc(BmcPageTestCase):
         self.assertIn(f"{NEW} did not answer on port 443", page)
         self.assertIn("blocks port 443", page)
         self.assertIn(f'value="{NEW}"', page)
+        self.assertNotIn(SECRET, page)
+
+    def test_another_makers_bmc_is_said_to_be_supermicros_only(self) -> None:
+        """B541, 26-11-29."""
+
+        self.answers["check"] = BmcAskError(
+            "bmc_unsupported", f"{NEW} is a BMC made by Dell; certificates are installed on ..."
+        )
+        page = self.check(self.writing_client()).text
+
+        self.assertIn(
+            f"{NEW} is not a Supermicro BMC; certificates are installed on Supermicro&#39;s BMCs only.",
+            page,
+        )
         self.assertNotIn(SECRET, page)
 
     def test_an_address_that_is_none_is_said_and_nothing_is_asked(self) -> None:
@@ -347,7 +361,7 @@ class AddingABmc(BmcPageTestCase):
         client = self.writing_client()
         self.assertNotIn("BMC…</button>", client.get("/certificates?view=registry").text)
         page = client.get("/certificates/receivers").text
-        self.assertIn('href="/certificates/receivers/bmc/new">Add a BMC</a>', page)
+        self.assertIn('href="/certificates/receivers/bmc/new">Add a Supermicro BMC</a>', page)
         self.assertIn("No BMC is added.", page)
 
 

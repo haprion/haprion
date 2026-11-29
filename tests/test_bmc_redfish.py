@@ -78,6 +78,7 @@ class FakeBmc:
         self.drop_upload = False
         self.drop_reset = False
         self.may_upload: bool | None = True
+        self.vendor: dict[str, Any] = {"Vendor": "Supermicro", "RedfishVersion": "1.22.2"}
         self.away_after_reset = 0
         self.away = 0
         self.reset_body: dict[str, Any] | None = None
@@ -156,6 +157,13 @@ class FakeBmc:
 
             def do_GET(self) -> None:
                 bmc.requests.append(("GET", self.path, dict(self.headers), b""))
+                #
+                # The service root answers without a session, as X13 01.09.06
+                # does (26-11-29).
+                #
+                if self.path == bmc_redfish.SERVICE_ROOT:
+                    self._answer(200, bmc.vendor)
+                    return
                 if not self._authorised():
                     return
                 if self.path == bmc_redfish.MANAGERS:
@@ -405,6 +413,39 @@ class Trust(BmcCase):
             self.install(password=WRONG)
         self.assertEqual(failed.exception.code, "login_refused")
         self.assertEqual(self.bmc.uploaded, {})
+
+
+class TheMaker(BmcCase):
+    """B541, 26-11-29: the install is Supermicro's own action; another maker's BMC is sent nothing."""
+
+    def sessions_opened(self) -> list[str]:
+        return [path for method, path, *_ in self.bmc.requests if method == "POST"]
+
+    def test_another_makers_bmc_is_refused_before_the_account_is_sent(self) -> None:
+        self.bmc.vendor = {"Vendor": "Dell", "RedfishVersion": "1.17.0"}
+        for attempt in (
+            lambda: self.install(),
+            lambda: bmc_redfish.check("127.0.0.1", self.bmc.port, username=USER, password=PASSWORD),
+        ):
+            with self.subTest(attempt=attempt), self.assertRaises(BmcError) as failed:
+                attempt()
+            self.assertEqual(failed.exception.code, "unsupported")
+            self.assertIn("made by Dell", str(failed.exception))
+        self.assertEqual(self.sessions_opened(), [])
+        self.assertEqual(self.bmc.uploaded, {})
+
+    def test_a_root_that_names_no_maker_is_refused(self) -> None:
+        self.bmc.vendor = {"RedfishVersion": "1.0.0"}
+        with self.assertRaises(BmcError) as failed:
+            bmc_redfish.check("127.0.0.1", self.bmc.port, username=USER, password=PASSWORD)
+        self.assertEqual(failed.exception.code, "unsupported")
+        self.assertIn("not said to be Supermicro's", str(failed.exception))
+        self.assertEqual(self.sessions_opened(), [])
+
+    def test_a_supermicro_root_known_by_its_oem_block_is_taken(self) -> None:
+        self.bmc.vendor = {"RedfishVersion": "1.0.0", "Oem": {"Supermicro": {}}}
+        checked = bmc_redfish.check("127.0.0.1", self.bmc.port, username=USER, password=PASSWORD)
+        self.assertEqual(checked.served.fingerprint_sha256, self.old)
 
 
 class Reading(BmcCase):

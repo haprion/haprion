@@ -3181,7 +3181,9 @@ the manager does not sign an uploaded request - see [What it does not do](#what-
 A BMC's certificate is easy to forget. It is renewed on the manager, and the BMC goes on serving the old
 one until somebody uploads the new one by hand. For a Supermicro BMC the manager can do that itself: it
 installs the certificate after every renewal and checks what the BMC then serves. It uses Supermicro's
-own upload over Redfish, the BMC's management API.
+own upload over Redfish, the BMC's management API. That upload needs no licence: Supermicro's DCMS
+licence, which Redfish's standard certificate service on the BMC asks for, is not needed. *Check* refuses
+a BMC from another maker before the account is sent.
 
 A BMC is a receiver, listed under *Receivers* beside the hosts that fetch. The difference is the
 direction: a receiver fetches from the manager, and the manager installs on a BMC. A BMC carries one
@@ -6256,6 +6258,11 @@ These gaps are not on the way to being filled. Each one is either impossible wit
 the manager does not own, or left out because the alternative is better done elsewhere. The details are
 in the section linked.
 
+- **Certificates are installed on Supermicro's BMCs only.** Other makers' BMCs - Dell's iDRAC, HPE's iLO,
+  Lenovo's XClarity - take a certificate through Redfish's standard certificate service, mostly for a key
+  the BMC made itself, and none of them could be tried here. *Check* refuses such a BMC
+  ([Installing on a Supermicro BMC](#installing-on-a-supermicro-bmc)). Its certificate can still be made on
+  the manager and installed by hand ([Certificates installed by hand](#certificates-installed-by-hand)).
 - **A deny rule or a path limit takes a path, never a pattern.** A regular expression in front of every
   request is easy to get wrong and hard to read back. A route, a rule and a limit say *prefix* or *exact*
   instead ([Access rules](#access-rules), [Path limits](#path-limits)).

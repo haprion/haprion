@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% from "_back.html" import back_button %}
 {% from "_busy.html" import busy_badge %}
-{% block title %}{{ named or 'Add a BMC' }} — Haprion{% endblock %}
+{% block title %}{{ named or 'Add a Supermicro BMC' }} — Haprion{% endblock %}
 {% block head_extra %}{% if mode == 'saved' %}<meta name="haproxy-live" content="3">{% if request.method == 'GET' %}<noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}{% endif %}{% endblock %}
 {% block content %}
 {#
@@ -16,7 +16,7 @@
   changed without the account.
 #}
 <section class="page-heading">
-  <div class="heading-title">{{ back_button('/certificates/receivers', 'Receivers') }}<h1>{{ named or 'Add a BMC' }}</h1><p class="page-lede">A BMC Haprion installs a certificate on after every renewal, checking what the BMC then serves.</p></div>
+  <div class="heading-title">{{ back_button('/certificates/receivers', 'Receivers') }}<h1>{{ named or 'Add a Supermicro BMC' }}</h1><p class="page-lede">A Supermicro BMC Haprion installs a certificate on after every renewal, checking what the BMC then serves.</p></div>
   <div class="heading-badges">{% if mode == 'saved' %}{{ busy_badge({'tone': 'info', 'working': true, 'label': 'Saved · reading it in'}) }}{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>
 

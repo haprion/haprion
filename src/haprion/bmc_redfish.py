@@ -43,6 +43,7 @@ from typing import Any
 
 from haprion.certificates import CERTIFICATE_BLOCK, CertificateError
 
+SERVICE_ROOT = "/redfish/v1"
 SESSIONS = "/redfish/v1/SessionService/Sessions"
 MANAGERS = "/redfish/v1/Managers"
 ACCOUNTS = "/redfish/v1/AccountService/Accounts"
@@ -229,6 +230,7 @@ class Session:
         self._location: str | None = None
 
     def __enter__(self) -> Session:
+        self._made_by_supermicro()
         status, headers, body = self._call(
             "POST",
             SESSIONS,
@@ -247,6 +249,41 @@ class Session:
         self._token = token
         self._location = headers.get("location")
         return self
+
+    def _made_by_supermicro(self) -> None:
+        """The service root says who made the BMC; only Supermicro's is sent the account.
+
+        The install is Supermicro's own action. Redfish's standard one
+        (`CertificateService.ReplaceCertificate`) is behind Supermicro's DCMS
+        licence, measured 26-11-29, and other makers' cannot be tried here
+        (B541). The root answers without an account, over the pinned
+        connection, before anything is sent.
+        """
+
+        status, _headers, body = self._call(
+            "GET", SERVICE_ROOT, None, {"Accept": "application/json"}, authenticated=False
+        )
+        try:
+            document = json.loads(body) if status == 200 else None
+        except ValueError:
+            document = None
+        if not isinstance(document, dict):
+            raise BmcError(
+                "bad_answer", f"{self.address} answered {SERVICE_ROOT} with HTTP {status}"
+            )
+        vendor = document.get("Vendor")
+        oem = document.get("Oem")
+        if vendor == "Supermicro" or (isinstance(oem, dict) and "Supermicro" in oem):
+            return
+        maker = (
+            f"made by {vendor}"
+            if isinstance(vendor, str) and vendor
+            else "not said to be Supermicro's"
+        )
+        raise BmcError(
+            "unsupported",
+            f"{self.address} is a BMC {maker}; certificates are installed on Supermicro's BMCs only",
+        )
 
     def __exit__(self, *_exc: object) -> None:
         if self._token is None:

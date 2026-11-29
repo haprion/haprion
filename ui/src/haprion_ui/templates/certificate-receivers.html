@@ -14,7 +14,7 @@
 #}
 <section class="page-heading">
   <div class="heading-title">{{ back_button('/certificates', 'Certificates') }}<h1>Receivers</h1><p class="page-lede">Hosts outside the clusters that fetch certificates from this manager, each with its own account, directory and key.</p></div>
-  <div class="heading-badges">{% if can_change and registry_present %}<a class="secondary-button" href="/certificates/receivers/new">Register a receiver</a>{% if feature_on('cert_receivers') %}<a class="secondary-button" href="/certificates/receivers/bmc/new">Add a BMC</a>{% endif %}{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
+  <div class="heading-badges">{% if can_change and registry_present %}<a class="secondary-button" href="/certificates/receivers/new">Register a receiver</a>{% if feature_on('cert_receivers') %}<a class="secondary-button" href="/certificates/receivers/bmc/new">Add a Supermicro BMC</a>{% endif %}{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>
 
 {% if problem %}

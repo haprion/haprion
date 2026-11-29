@@ -202,6 +202,8 @@ def refusal(code: str, message: str, *, address: str, port: int, asked: str) -> 
             f"{address} serves a certificate the manager does not trust, so it was sent nothing. "
             "If it was replaced on purpose, confirm it again with Change…."
         )
+    if code == "bmc_unsupported":
+        return f"{address} is not a Supermicro BMC; certificates are installed on Supermicro's BMCs only."
     if code == "expected_target_changed":
         return "The BMC now serves another certificate than the one shown. Check it again."
     if code == "unanswered":

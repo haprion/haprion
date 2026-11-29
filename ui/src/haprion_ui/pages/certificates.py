@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -60,6 +61,16 @@ from haprion_ui.views import (
     registry_overview,
     zip_response,
 )
+
+
+def _names_a_host(value: str) -> bool:
+    """A BMC's ID that is a name a certificate can be for, not an address."""
+
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return bool(CERTIFICATE_ID.fullmatch(value))
+    return False
 
 
 def build_router(config: Config) -> APIRouter:
@@ -165,6 +176,18 @@ def build_router(config: Config) -> APIRouter:
             ndes_profile=query.get("ndes_profile", "")[:255],
             key_type=query.get("key_type", "")[:255],
         )
+        #
+        # From a BMC's page, Request its certificate (pass Å): the BMC ticked,
+        # and its name as the certificate's when it is a name. Only drawn
+        # into the fields; the submission is judged like any other.
+        #
+        bmc = query.get("bmc", "")[:253]
+        if bmc and features.is_on(features.CERT_RECEIVERS):
+            typed = replace(
+                typed,
+                receivers=(bmc,),
+                domain=typed.domain or (bmc if _names_a_host(bmc) else ""),
+            )
         if request.query_params.get("for") == "external" and features.is_on(
             features.CERT_RECEIVERS
         ):

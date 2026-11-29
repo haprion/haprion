@@ -233,10 +233,12 @@ def _targets(
         raise BadPayload("the interface certificate has no targets")
     #
     # Nor has an exportable one (B255): its key may be downloaded, so nothing
-    # this installation serves is ever given it.
+    # this installation serves is ever given it. One receiver it may name, the
+    # BMC it is for (B538, pass Å); the helper reads the registry and refuses
+    # one that is not a BMC.
     #
-    if exportable and (lists[0] or lists[1] or interface):
-        raise BadPayload("an exportable certificate has no targets")
+    if exportable and (lists[0] or len(lists[1]) > 1 or interface):
+        raise BadPayload("an exportable certificate has no targets, or the one BMC it is for")
     if not interface and not exportable and not lists[0] and not lists[1]:
         raise BadPayload("at least one target (cluster or receiver) is required")
     return lists[0], lists[1]

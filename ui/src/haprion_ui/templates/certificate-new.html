@@ -35,7 +35,7 @@
   question it answers - where the certificate goes.
 #}
 {% macro kind_switch() %}{% if feature_on('cert_receivers') %}<div class="method-choices certificate-kind" role="radiogroup" aria-label="Kind of certificate">
-  <label class="check"><input type="radio" name="certificate_kind" value="published" data-kind-href="/certificates/new"{% if not form.exportable %} checked{% endif %}> <span><span class="method-name">Clusters and receivers</span> <span class="optional">— published and renewed from here</span></span></label>
+  <label class="check"><input type="radio" name="certificate_kind" value="published" data-kind-href="/certificates/new"{% if not form.exportable %} checked{% endif %}> <span><span class="method-name">Clusters, receivers and BMCs</span> <span class="optional">— published and renewed from here</span></span></label>
   <label class="check"><input type="radio" name="certificate_kind" value="external" data-kind-href="/certificates/new?for=external"{% if form.exportable %} checked{% endif %}> <span><span class="method-name">Installed by hand</span> <span class="optional">— exported with its key</span></span></label>
 </div>{% endif %}{% endmacro %}
 
@@ -76,7 +76,7 @@
             row, signed elsewhere, and the certificate uploaded back.
           #}
           {# Greyed for an external certificate, not removed, so the page keeps its shape: its key must stay here to be exported. #}
-          <label class="check"><input type="radio" name="method" value="csr"{% if method == 'csr' and not form.exportable %} checked{% endif %}{% if form.exportable %} disabled{% endif %}> <span><span class="method-name">CSR</span> <span class="optional">— any CA; key made here, signed elsewhere</span></span></label>
+          <label class="check"><input type="radio" name="method" value="csr"{% if method == 'csr' and not form.exportable %} checked{% endif %}{% if form.exportable %} disabled{% endif %}> <span><span class="method-name">CSR</span> <span class="optional" data-bmc-csr="— not for a BMC: the key has to go with it">— any CA; key made here, signed elsewhere</span></span></label>
         </div>
       </div>
       {#
@@ -139,7 +139,7 @@
     <header class="cluster-header certificate-targets-header"><div class="cluster-identity"><div class="section-title"><h3>Targets</h3><p>Where the certificate is published. At least one.</p></div></div>{{ kind_switch() }}</header>
     <div class="form-grid certificate-target-stack">
       <div class="field">
-        <div class="receiver-heading"><span class="field-title">{% if feature_on('cert_receivers') %}Clusters and receivers{% else %}Clusters{% endif %}</span>{% if choices.receivers %}<span class="optional" data-receiver-count aria-live="polite">{{ form.receivers | length }} selected</span>{% endif %}</div>
+        <div class="receiver-heading"><span class="field-title">{% if feature_on('cert_receivers') %}Clusters, receivers and BMCs{% else %}Clusters{% endif %}</span>{% if choices.receivers %}<span class="optional" data-receiver-count aria-live="polite">{{ form.receivers | length }} selected</span>{% endif %}</div>
         {#
           One list, one row per target (2026-09-19). Clusters first: they are
           what this manager runs, and the common case. A receiver is chosen,
@@ -149,25 +149,35 @@
           a missing one is made. The format select's value carries the
           receiver in it, so the page needs no script to pair them.
         #}
-        <small>{% if feature_on('cert_receivers') %}A cluster's nodes pull the certificate and reload; a receiver is a host outside the clusters that fetches on its own. <a href="/certificates/receivers">Manage receivers</a>. PKCS#12 publishes a <code>.pfx</code> and a <code>.password</code> file.{% else %}A cluster's nodes pull the certificate and reload.{% endif %}</small>
+        <small>{% if feature_on('cert_receivers') %}A cluster's nodes pull the certificate and reload; a receiver fetches on its own; a BMC has it installed over Redfish. <a href="/certificates/receivers">Manage receivers and BMCs</a>. PKCS#12 publishes a <code>.pfx</code> and a <code>.password</code> file.{% else %}A cluster's nodes pull the certificate and reload.{% endif %}</small>
         {% if choices.receivers | length > 8 %}<label class="receiver-search" data-receiver-search hidden><span class="visually-hidden">Search receivers</span><input type="search" placeholder="Search receivers…" autocomplete="off" spellcheck="false"></label>{% endif %}
         <div class="target-list{% if choices.receivers | length > 8 %} receiver-options-many{% endif %}" data-receiver-options>
           {% for name in choices.clusters %}
-          {{ target_row('cluster', name, checked=name in form.clusters, effect='Nodes pull it and reload HAProxy') }}
+          {{ target_row('cluster', name, checked=name in form.clusters, effect='Nodes pull it and reload HAProxy', apart=choices.bmcs | length > 0) }}
           {% else %}
           <span class="warning-text">No cluster is configured.</span>
           {% endfor %}
           {% for name in choices.receivers %}
-          {{ target_row('receiver', name, checked=name in form.receivers, transport=choices.receiver_transports.get(name, ''), format_value=form.format_of(name), show_format=True, effect='Fetches on its own schedule', attrs='data-receiver-option') }}
+          {{ target_row('receiver', name, checked=name in form.receivers, transport=choices.receiver_transports.get(name, ''), format_value=form.format_of(name), show_format=True, effect='Fetches on its own schedule', attrs='data-receiver-option', apart=choices.bmcs | length > 0) }}
           {% else %}
           {% if feature_on('cert_receivers') %}<span class="optional">No receiver is registered. <a href="/certificates/receivers/new">Register one</a>.</span>{% endif %}
+          {% endfor %}
+          {#
+            The BMCs (pass Å): a certificate for one goes to it alone, and one
+            that carries a certificate takes no other here.
+          #}
+          {% for name, carried in choices.bmcs | dictsort %}
+          {{ target_row('BMC', name, field='receiver', checked=name in form.receivers, transport='Redfish', note=('carries ' ~ carried) if carried else 'carries none yet', effect='One BMC per certificate' if carried else 'Installed at once; the BMC restarts', off='It carries ' ~ carried ~ '; a BMC serves one certificate' if carried else '', attrs='data-bmc-option') }}
           {% endfor %}
         </div>
         {% if choices.receivers | length > 8 %}<span class="optional receiver-no-results" data-receiver-empty hidden>No receivers match.</span>{% endif %}
       </div>
     </div>
+    {% set for_bmc = form.receivers | select('in', choices.bmcs) | list | length > 0 %}
+    {% if choices.bmcs %}<p class="table-note certificate-kind-note" data-bmc-note{% if not for_bmc %} hidden{% endif %}>A certificate for a BMC goes to that BMC alone: its key goes with it.</p>{% endif %}
     <div class="editor-actions editor-submit">
-      <p class="table-note">The job takes a minute or two. The certificate's row shows it being requested, and the CA's own words if it fails. A CSR is ready in seconds; download it from the row.</p>
+      <p class="table-note" data-bmc-submit="other"{% if for_bmc %} hidden{% endif %}>The job takes a minute or two. The certificate's row shows it being requested, and the CA's own words if it fails. A CSR is ready in seconds; download it from the row.</p>
+      {% if choices.bmcs %}<p class="table-note" data-bmc-submit="bmc"{% if not for_bmc %} hidden{% endif %}>The job takes a minute or two. Once issued it is installed on the BMC, which is away for about two minutes.</p>{% endif %}
       <div class="form-buttons"><a class="secondary-button" href="/certificates?view=registry">Cancel</a><button type="submit" class="secondary-button deploy-button"{% if certificate_job %} disabled{% endif %}>Request the certificate</button></div>
     </div>
   </section>

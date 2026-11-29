@@ -1094,6 +1094,11 @@ def _conclude(
         if deployed is None:
             return
         state, outcome, result, exit_code, stderr = deployed
+    elif state == "done" and (bmc := _issued_for_bmc(job)) is not None:
+        installed = _bmc_install_after(job, cast(dict[str, Any], result), bmc, lease.ours, stopping)
+        if installed is None:
+            return
+        result = installed
     elif state == "done" and job.operation == "cluster_node":
         version = _node_change_deploys(job, result)
         if version is not None:
@@ -1141,6 +1146,87 @@ DEPLOY_AFTER = UUID("4f6c1d2e-8b7a-4c3d-9e1f-2a5b6c7d8e9f")
 CERT_DEPLOY_AFTER = UUID("8d2a7c41-3e5b-4f69-a0c8-1b7e9d2f4a63")
 
 type Followed = tuple[str, str, dict[str, Any] | None, int | None, str]
+
+
+#
+# The install that follows a certificate issued for a BMC (pass Å), as the
+# deploy follows a publish: derived from the job's ID like the others.
+#
+BMC_INSTALL_AFTER = UUID("8d2f5b61-3c4e-4a7b-9f10-6e2d1c8b7a35")
+
+
+def _issued_for_bmc(job: db.ClaimedJob) -> str | None:
+    """The BMC a new certificate was issued for, or None (pass Å).
+
+    The engine lets an exportable certificate name one receiver, the BMC it is
+    for, and nothing else (B538): such a payload names it. A renewal, a
+    resumed enrollment and every other job name none here; the timer installs
+    what they bring within its interval (B536).
+    """
+
+    if job.operation not in ("cert_issue", "cert_scep"):
+        return None
+    receivers = job.payload.get("receivers")
+    if job.payload.get("exportable") is not True or not isinstance(receivers, list):
+        return None
+    return receivers[0] if len(receivers) == 1 and isinstance(receivers[0], str) else None
+
+
+def _bmc_install_after(
+    job: db.ClaimedJob,
+    issued: dict[str, Any],
+    bmc: str,
+    still_ours: Callable[[], bool],
+    stopping: Callable[[], bool],
+) -> dict[str, Any] | None:
+    """Install the certificate just issued on its BMC, in the issuing job (pass Å).
+
+    The issue stands whatever the install does: the job ends done with the
+    install's answer under `bmc_install`, and a warning when it did not
+    finish. A failed install is the BMC's own, said on its page and in Needs
+    attention from the timer's record, as one the timer started would be
+    (B536); the timer tries again for a certificate it has not installed.
+    """
+
+    certificate = issued.get("id") or job.payload.get("id") or job.payload.get("domain")
+    followed = _run_after(
+        job,
+        "bmc_install",
+        {
+            "id": bmc,
+            **({"certificate": certificate} if isinstance(certificate, str) else {}),
+            "by": "issue",
+        },
+        BMC_INSTALL_AFTER,
+        still_ours,
+        stopping,
+    )
+    if followed is None:
+        return None
+    state, outcome, answer, _exit_code, stderr = followed
+    error = (answer or {}).get("error")
+    ended = {
+        **issued,
+        "bmc_install": {
+            "state": state,
+            "outcome": outcome,
+            **({"result": answer["result"]} if answer and "result" in answer else {}),
+            **({"error": error} if isinstance(error, dict) else {}),
+        },
+    }
+    if state == "done":
+        return ended
+    said = ""
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        said = f": {error['message']}"
+    elif stderr:
+        said = f": {diagnostics.safe_excerpt(stderr, limit_bytes=300)}"
+    return _with_warning(
+        ended,
+        "bmc_install_not_done",
+        f"the certificate is issued, but installing it on {bmc} ended {outcome}{said}; "
+        "the BMC's page says more, and Install now tries again",
+    )
 
 
 def _run_after(

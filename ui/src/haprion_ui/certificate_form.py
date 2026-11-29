@@ -171,6 +171,11 @@ class IssueChoices:
     # may replace one of these, and nothing else.
     #
     authorities: tuple[str, ...] = ()
+    #
+    # The BMCs (B538), each with the certificate it carries or None (pass Å):
+    # one that carries none may be the target of a new certificate.
+    #
+    bmcs: Mapping[str, str | None] = types.MappingProxyType({})
 
 
 def interface_id_for(manager: str, taken: Iterable[str]) -> str:
@@ -313,7 +318,16 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
             raise FormProblem("The chosen DNS profile is not in effect.")
     elif form.dns_profile:
         raise FormProblem("A DNS profile belongs to DNS-01 only.")
-    if form.exportable:
+    #
+    # A BMC among the targets (pass Å): the certificate goes to it alone and
+    # is exportable, since its key goes with it (B538). Said here in the
+    # engine's terms, before the CA is asked.
+    #
+    bmc = _bmc_of(form, choices, wildcard=wildcard)
+    fetching = tuple(receiver for receiver in form.receivers if receiver != bmc)
+    if bmc is not None:
+        pass
+    elif form.exportable:
         #
         # B255: one host, no targets, and a CA the manager talks to - the key
         # is made here and handed out, so a signing request's own key stays
@@ -337,13 +351,14 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
     unknown_clusters = _unknown(form.clusters, choices.clusters)
     if unknown_clusters:
         raise FormProblem("One of the chosen clusters is not a cluster this manager has.")
-    unknown_receivers = _unknown(form.receivers, choices.receivers)
+    unknown_receivers = _unknown(fetching, choices.receivers)
     if unknown_receivers:
         raise FormProblem(
             "One of the chosen receivers is not registered. A receiver is registered "
             "on the manager, not from this form."
         )
-    formats = formats_from_fields(form.formats, form.receivers)
+    formats = formats_from_fields(form.formats, fetching)
+    exportable = form.exportable or bmc is not None
     if form.method == CSR_METHOD:
         name, names, _ = parse_domain(form.domain)
         request: dict[str, Any] = {
@@ -371,7 +386,7 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
         }
         if formats:
             enrollment["formats"] = formats
-        if form.exportable:
+        if exportable:
             enrollment["exportable"] = True
         return enrollment
     payload: dict[str, Any] = {
@@ -384,9 +399,38 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
         payload["dns_profile"] = form.dns_profile
     if formats:
         payload["formats"] = formats
-    if form.exportable:
+    if exportable:
         payload["exportable"] = True
     return payload
+
+
+def _bmc_of(form: IssueForm, choices: IssueChoices, *, wildcard: bool) -> str | None:
+    """The BMC the form's targets name, or None; a problem when it may not have this one."""
+
+    named = [receiver for receiver in form.receivers if receiver in choices.bmcs]
+    if not named:
+        return None
+    if len(named) > 1:
+        raise FormProblem("A certificate goes to one BMC.")
+    bmc = named[0]
+    if form.clusters or len(form.receivers) > 1:
+        raise FormProblem(
+            f"A certificate for {bmc} goes to that BMC alone: its key goes with it. "
+            "Untick the other targets."
+        )
+    carried = choices.bmcs[bmc]
+    if carried:
+        raise FormProblem(
+            f"{bmc} already carries {carried}; a BMC serves one certificate. Choose another "
+            "on the BMC's page."
+        )
+    if wildcard:
+        raise FormProblem("A certificate for a BMC names one host; no wildcard.")
+    if form.method == CSR_METHOD:
+        raise FormProblem(
+            "A certificate for a BMC comes from ACME or NDES, not a CSR: its key goes with it."
+        )
+    return bmc
 
 
 #
@@ -417,7 +461,11 @@ def form_from_payload(operation: str, payload: Mapping[str, Any]) -> IssueForm |
         for receiver, form in (formats.items() if isinstance(formats, Mapping) else ())
         if isinstance(receiver, str) and isinstance(form, str)
     )
-    exportable = payload.get("exportable") is True
+    #
+    # A certificate for a BMC is exportable because of where it goes (pass Å);
+    # its form is the one with targets, with the BMC ticked.
+    #
+    exportable = payload.get("exportable") is True and not receivers
     if operation == "cert_issue":
         domain, method = payload.get("domain"), payload.get("method")
         if not isinstance(domain, str) or not isinstance(method, str):

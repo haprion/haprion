@@ -106,9 +106,15 @@ def certificate_choices(request: Request, config: Config) -> certificate_form.Is
         for row in read_source(request, config, SETTINGS_SOURCE)[1]
         if row.outcome == "done" and isinstance(row.result, Mapping)
     )
+    bmcs = (
+        {row.identifier: row.certificate for row in overview.registry.bmc_rows}
+        if overview.registry is not None and features.is_on(features.CERT_RECEIVERS)
+        else {}
+    )
     return certificate_form.IssueChoices(
         clusters=tuple(clusters),
         receivers=offered,
+        bmcs=bmcs,
         dns_profiles=usable_profiles,
         profiles_required=profiles_required,
         ndes_profiles=usable_ndes,

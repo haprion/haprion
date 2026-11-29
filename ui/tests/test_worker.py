@@ -1470,6 +1470,89 @@ class NodeChangeAndDeploy(NodeChangeCase):
                 self.assertEqual(self.finished[0]["result"]["operation"], "cluster_node")
 
 
+class ACertificateIssuedForABmc(NodeChangeCase):
+    """Pass Å (26-11-29): the install follows the issue in its job, and the issue stands."""
+
+    def issue_job(self, **payload: Any) -> db.ClaimedJob:
+        fields: dict[str, Any] = {
+            "domain": "bmc-a.example.net",
+            "method": "dns-01",
+            "clusters": [],
+            "receivers": ["bmc-a.example.net"],
+            "exportable": True,
+        }
+        fields.update(payload)
+        return replace(claimed(operation="cert_issue", payload=fields), cluster=None)
+
+    @staticmethod
+    def answered(job: db.ClaimedJob, outcome: str = "done", **result: Any) -> Any:
+        def answer_for(request: dict[str, Any]) -> execution.Completed:
+            document = {
+                **result_document(job, outcome),
+                "operation": request["operation"],
+                "request_id": request["request_id"],
+            }
+            if outcome == "done":
+                document["result"] = result
+            return completed(stdout=json.dumps(document), exit_code=0 if outcome == "done" else 1)
+
+        return answer_for
+
+    def test_the_install_follows_and_the_job_ends_done_with_it(self) -> None:
+        job = self.issue_job()
+        install = replace(job, operation="bmc_install")
+
+        calls = self.run_job(
+            job,
+            [
+                self.answered(job, id="bmc-a.example.net"),
+                self.answered(install, id="bmc-a.example.net", outcome="done"),
+            ],
+        )
+
+        self.assertEqual([call["operation"] for call in calls], ["cert_issue", "bmc_install"])
+        self.assertEqual(calls[1]["parameters"], {"id": "bmc-a.example.net", "by": "issue"})
+        (finished,) = self.finished
+        self.assertEqual(finished["state"], "done")
+        self.assertEqual(finished["result"]["bmc_install"]["state"], "done")
+        self.assertEqual(finished["result"]["result"]["id"], "bmc-a.example.net")
+
+    def test_an_install_that_failed_leaves_the_issue_done_and_says_so(self) -> None:
+        job = self.issue_job()
+        install = replace(job, operation="bmc_install")
+
+        self.run_job(
+            job, [self.answered(job, id="bmc-a.example.net"), self.answered(install, "failed")]
+        )
+
+        (finished,) = self.finished
+        self.assertEqual(finished["state"], "done")
+        self.assertEqual(finished["result"]["bmc_install"]["outcome"], "failed")
+        (warning,) = finished["result"]["warnings"]
+        self.assertEqual(warning["code"], "bmc_install_not_done")
+        self.assertIn(
+            "installing it on bmc-a.example.net ended failed: synthetic", warning["message"]
+        )
+
+    def test_no_install_follows_anything_else(self) -> None:
+        renewal = replace(
+            claimed(operation="cert_issue", payload={"domain": "bmc-a.example.net", "renew": True}),
+            cluster=None,
+        )
+        for job in (
+            self.issue_job(exportable=False, receivers=["lb-01"]),
+            self.issue_job(receivers=[]),
+            renewal,
+        ):
+            with self.subTest(payload=job.payload):
+                self.finished.clear()
+
+                calls = self.run_job(job, [self.answered(job, id="x.example.net")])
+
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn("bmc_install", self.finished[0]["result"])
+
+
 class ARequestThatRanAfterTheDump(NodeChangeCase):
     """Review 26-10-29, R02: a job a restored database still had queued had run since.
 

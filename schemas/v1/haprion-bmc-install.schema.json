@@ -67,7 +67,8 @@
           "enum": [
             "timer",
             "install_now",
-            "save"
+            "save",
+            "issue"
           ]
         },
         "outcome": {

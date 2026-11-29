@@ -275,7 +275,7 @@ class TheFormPage(CertificateFormRouteTestCase):
         # page says so where the boxes are.
         #
         self.assertNotIn('name="receiver" type="text"', page)
-        self.assertIn('<a href="/certificates/receivers">Manage receivers</a>', page)
+        self.assertIn('<a href="/certificates/receivers">Manage receivers and BMCs</a>', page)
         # The format select beside the box, PEM selected until chosen otherwise.
         self.assertIn(
             '<select name="format" class="receiver-format" aria-label="Format for lb-01.example.net">'
@@ -1015,3 +1015,135 @@ class AFailedRequestFillsTheFormBackIn(unittest.TestCase):
         ):
             with self.subTest(operation=operation, payload=payload):
                 self.assertIsNone(certificate_form.form_from_payload(operation, payload))
+
+
+BMC_CHOICES = replace(
+    CHOICES, bmcs={"bmc-a.example.net": None, "bmc-b.example.net": "bmc-b.example.net"}
+)
+
+
+class ACertificateForABmc(unittest.TestCase):
+    """Pass Å (26-11-29): a BMC among the targets; its certificate goes to it alone."""
+
+    def payload(self, **overrides: Any) -> dict[str, Any]:
+        fields: dict[str, Any] = {
+            "domain": "bmc-a.example.net",
+            "clusters": (),
+            "receivers": ("bmc-a.example.net",),
+            **overrides,
+        }
+        return certificate_form.payload_from_form(form(**fields), BMC_CHOICES)
+
+    def problem(self, **overrides: Any) -> str:
+        with self.assertRaises(certificate_form.FormProblem) as refused:
+            self.payload(**overrides)
+        return str(refused.exception)
+
+    def test_the_payload_is_exportable_and_names_the_bmc_alone(self) -> None:
+        self.assertEqual(
+            self.payload(),
+            {
+                "domain": "bmc-a.example.net",
+                "method": "dns-01",
+                "clusters": [],
+                "receivers": ["bmc-a.example.net"],
+                "exportable": True,
+            },
+        )
+
+    def test_ndes_carries_the_mark_too(self) -> None:
+        choices = replace(BMC_CHOICES, ndes_profiles=("certserver1",))
+        payload = certificate_form.payload_from_form(
+            form(
+                domain="bmc-a.example.net",
+                method="ndes",
+                ndes_profile="certserver1",
+                clusters=(),
+                receivers=("bmc-a.example.net",),
+            ),
+            choices,
+        )
+        self.assertEqual(
+            (payload["receivers"], payload["exportable"]), (["bmc-a.example.net"], True)
+        )
+
+    def test_what_it_cannot_have_is_said_before_the_ca_is_asked(self) -> None:
+        for overrides, said in (
+            ({"clusters": ("alpha",)}, "goes to that BMC alone"),
+            ({"receivers": ("bmc-a.example.net", "lb-01.example.net")}, "goes to that BMC alone"),
+            ({"receivers": ("bmc-a.example.net", "bmc-b.example.net")}, "to one BMC"),
+            ({"receivers": ("bmc-b.example.net",)}, "already carries bmc-b.example.net"),
+            ({"domain": "*.example.com"}, "no wildcard"),
+            ({"method": "csr"}, "not a CSR"),
+        ):
+            with self.subTest(overrides=overrides):
+                self.assertIn(said, self.problem(**overrides))
+
+    def test_request_again_fills_in_the_form_with_targets(self) -> None:
+        refilled = certificate_form.form_from_payload("cert_issue", self.payload())
+
+        if refilled is None:
+            self.fail("the payload gave no form")
+        self.assertEqual(refilled.receivers, ("bmc-a.example.net",))
+        self.assertFalse(refilled.exportable)
+
+
+class TheFormWithBmcs(CertificateFormRouteTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        listing = with_registry(
+            certificate_reading(),
+            registered(fingerprint="a" * 64),
+            receivers=("lb-01.example.net",),
+        )
+        listing.result["registry"]["bmc_records"] = [
+            {
+                "id": "bmc-a.example.net",
+                "port": 443,
+                "username": "admin",
+                "fingerprint_sha256": "ab" * 32,
+                "certificate": None,
+            },
+            {
+                "id": "bmc-b.example.net",
+                "port": 443,
+                "username": "admin",
+                "fingerprint_sha256": "cd" * 32,
+                "certificate": "example.com",
+            },
+        ]
+        patch = mock.patch("haprion_ui.db.cluster_certificates", return_value=[listing])
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_each_bmc_is_a_row_and_one_that_carries_a_certificate_is_off(self) -> None:
+        page = self.writing_client().get("/certificates/new").text
+
+        self.assertIn('name="receiver" value="bmc-a.example.net" data-target-pick>', page)
+        self.assertIn('BMC · Redfish <span class="optional">· carries none yet</span>', page)
+        self.assertIn('name="receiver" value="bmc-b.example.net" disabled data-target-pick>', page)
+        self.assertIn('title="It carries example.com; a BMC serves one certificate"', page)
+        self.assertIn("data-bmc-note hidden", page)
+
+    def test_request_its_certificate_ticks_the_bmc_and_names_it(self) -> None:
+        page = self.writing_client().get("/certificates/new?bmc=bmc-a.example.net").text
+
+        self.assertIn('name="receiver" value="bmc-a.example.net" checked data-target-pick>', page)
+        self.assertIn('name="domain" value="bmc-a.example.net"', page)
+        self.assertNotIn("data-bmc-note hidden", page)
+        self.assertIn("Once issued it is installed on the BMC", page)
+
+    def test_the_submission_queues_an_exportable_issue_for_the_bmc(self) -> None:
+        answer = self.post(
+            self.writing_client(),
+            domain="bmc-a.example.net",
+            cluster=[],
+            receiver=["bmc-a.example.net"],
+        )
+
+        self.assertEqual(answer.status_code, 303, answer.text[-400:])
+        (job,) = self.queued
+        self.assertEqual(
+            (job["operation"], job["payload"]["receivers"], job["payload"]["exportable"]),
+            ("cert_issue", ["bmc-a.example.net"], True),
+        )

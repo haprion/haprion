@@ -133,7 +133,59 @@
     apply();
   };
 
+  //
+  // A BMC among the targets (pass Å): its certificate goes to it alone and
+  // its key goes with it, so ticking one greys every other target and the CSR
+  // choice, and the notes say why. Untick it and they come back. A disabled
+  // box is not submitted; the server judges the targets either way.
+  //
+  const bmcAlone = () => {
+    const bmcs = Array.from(document.querySelectorAll("[data-bmc-option] input[type='checkbox']"));
+    if (!bmcs.length) return;
+    const list = bmcs[0].closest("[data-receiver-options]");
+    const boxes = Array.from(list.querySelectorAll("input[type='checkbox'][data-target-pick]"));
+    const others = boxes.filter((box) => !bmcs.includes(box));
+    const offAtFirst = new Set(boxes.filter((box) => box.disabled));
+    const csr = document.querySelector("input[name='method'][value='csr']");
+    const csrText = csr && csr.closest("label").querySelector("[data-bmc-csr]");
+    const csrWords = csrText ? csrText.textContent : "";
+    const note = document.querySelector("[data-bmc-note]");
+    const submitNotes = Array.from(document.querySelectorAll("[data-bmc-submit]"));
+    const setOff = (box, off) => {
+      const row = box.closest(".target-row");
+      box.disabled = off || offAtFirst.has(box);
+      if (off) box.checked = false;
+      row.classList.toggle("target-off", box.disabled);
+      const apart = row.querySelector("[data-bmc-apart]");
+      if (apart) apart.hidden = !off;
+    };
+    const apply = () => {
+      const chosen = bmcs.find((box) => box.checked) || null;
+      others.forEach((box) => setOff(box, chosen !== null));
+      bmcs.forEach((box) => setOff(box, chosen !== null && box !== chosen));
+      if (csr) {
+        csr.disabled = chosen !== null || csr.dataset.offAtFirst === "1";
+        if (csr.disabled && csr.checked) {
+          const first = document.querySelector("input[name='method']:not(:disabled)");
+          if (first) {
+            first.checked = true;
+            first.dispatchEvent(new Event("change"));
+          }
+        }
+        if (csrText) csrText.textContent = chosen ? csrText.dataset.bmcCsr : csrWords;
+      }
+      if (note) note.hidden = chosen === null;
+      submitNotes.forEach((line) => {
+        line.hidden = (line.dataset.bmcSubmit === "bmc") !== (chosen !== null);
+      });
+    };
+    if (csr && csr.disabled) csr.dataset.offAtFirst = "1";
+    bmcs.forEach((box) => box.addEventListener("change", apply));
+    apply();
+  };
+
   window.addEventListener("DOMContentLoaded", wire);
+  window.addEventListener("DOMContentLoaded", bmcAlone);
   window.addEventListener("DOMContentLoaded", carryForm);
   window.addEventListener("DOMContentLoaded", carryImport);
 })();

@@ -1709,6 +1709,7 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .target-list .receiver-format { width: 100%; font-size: 0.86rem; padding: 2px 6px; }
 .target-list .target-row:has(input:not(:checked)) .receiver-format { opacity: 0.45; }
 .target-list .target-held { color: var(--muted); }
+.target-list .target-off { opacity: 0.45; cursor: not-allowed; }
 .target-list .target-held .target-effect { color: var(--healthy-text); }
 /* Kept for the retarget page's confirm script and older tests: no layout of its own. */
 .retarget-choices { flex-direction: column; align-items: flex-start; gap: 0; }

@@ -307,7 +307,7 @@ def build_request(
     # fetch, which must be none.
     #
     try:
-        bmc = cert_registry.bmc_target(
+        bmc = cert_registry.requested_bmc(
             registry,
             certificate_id=certificate_id,
             clusters=clusters,

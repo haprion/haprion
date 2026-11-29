@@ -19,7 +19,7 @@ from typing import Any
 
 from haprion import bmc_redfish, bmc_targets, cert_registry, exit_codes
 from haprion.bmc_targets import Root, TargetError
-from haprion.config import BmcTarget, load_registry
+from haprion.config import BmcTarget, ConfigError, load_registry
 from haprion.dns_profile_keys import generate, seal
 from tests.test_bmc_redfish import PASSWORD, USER, FakeBmc, make_pair
 from tests.test_cert_export import DEVICE, ExportableFixture
@@ -404,8 +404,8 @@ class TheListing(TargetCase):
         self.assertEqual(self.listed(None)["status"], "unknown")
 
 
-class TheMigration(TargetCase):
-    """B538: what was kept per certificate before is moved to the BMC receiver by the sweep."""
+class TheFormBeforeB538(TargetCase):
+    """B538 moved a certificate's BMC into the receivers; pass Å took the reader of the old form away."""
 
     def as_before_b538(self) -> None:
         """The registry, the account file and the state as 1.3.2 left them, keyed by DEVICE."""
@@ -462,40 +462,19 @@ class TheMigration(TargetCase):
             self.root / "state",
         )
 
-    def test_the_sweep_moves_the_registry_the_account_and_the_state_then_installs(self) -> None:
+    def test_the_form_before_b538_is_refused_and_names_the_way_up(self) -> None:
+        """Pass Å (26-11-29): 1.3.3 and 1.3.4 moved it; their reader of it is gone."""
+
         self.as_before_b538()
-        self.assertEqual(
-            load_registry(self.root / "certificates.yaml", require_secure=False).legacy_bmcs,
-            (DEVICE,),
-        )
 
-        self.assertEqual(self.sweep(), {LOCAL: "installed"})
-
-        document = cert_registry.read_document(self.root / "certificates.yaml")
-        self.assertNotIn("bmc", document["certificates"][DEVICE])
-        self.assertEqual(document["receivers"][LOCAL]["transport"], "redfish")
-        accounts = self.root / "accounts"
-        self.assertFalse((accounts / f"{DEVICE}.json").exists())
-        self.assertTrue((accounts / f"{LOCAL}.json").exists())
-        states = bmc_targets.read_state(self.root / "state")
-        self.assertEqual(set(states), {LOCAL})
-        self.assertEqual(self.pinned(), self.current)
-
-    def test_moving_it_twice_changes_nothing_the_second_time(self) -> None:
-        self.as_before_b538()
-        bmc_targets.migrate(self.root_side())
-        before = (
-            (self.root / "certificates.yaml").read_text(),
-            (self.root / "accounts" / f"{LOCAL}.json").read_text(),
-            (self.root / "state" / bmc_targets.STATE_FILE).read_text(),
+        with self.assertRaises(ConfigError) as refused:
+            load_registry(self.root / "certificates.yaml", require_secure=False)
+        self.assertIn(
+            f"certificates.{DEVICE}.bmc is the BMC in the form before", str(refused.exception)
         )
-        bmc_targets.migrate(self.root_side())
-        after = (
-            (self.root / "certificates.yaml").read_text(),
-            (self.root / "accounts" / f"{LOCAL}.json").read_text(),
-            (self.root / "state" / bmc_targets.STATE_FILE).read_text(),
-        )
-        self.assertEqual(before, after)
+        self.assertIn("Upgrade through 1.3.3 or 1.3.4 first", str(refused.exception))
+        with self.assertRaises(ConfigError):
+            self.sweep()
 
     def test_a_bmc_that_carries_no_certificate_is_passed_over(self) -> None:
         _policy, runtime = self.runtime()

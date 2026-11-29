@@ -668,12 +668,6 @@ class Registry:
     # certificate names one or not.
     #
     bmcs: Mapping[str, BmcTarget] = types.MappingProxyType({})
-    #
-    # Certificates whose BMC is still in the form before B538
-    # (`certificates.<id>.bmc`): read as a BMC receiver, and written in the new
-    # form by the next writer of the registry.
-    #
-    legacy_bmcs: tuple[str, ...] = ()
 
     def certificate_of(self, bmc_id: str) -> str | None:
         """The certificate a BMC receiver carries, or None."""
@@ -1570,7 +1564,6 @@ def load_registry(path: Path, *, require_secure: bool = True) -> Registry:
 
     receivers: dict[str, Receiver] = {}
     bmcs: dict[str, BmcTarget] = {}
-    legacy: list[str] = []
     for receiver_id, raw_value in _mapping(data.get("receivers", {}), "receivers").items():
         if not RECEIVER_ID.fullmatch(receiver_id):
             raise ConfigError(f"invalid receiver ID in certificate registry: {receiver_id!r}")
@@ -1683,21 +1676,15 @@ def load_registry(path: Path, *, require_secure: bool = True) -> Registry:
                 "the interface"
             )
         bmc = bmcs[bmc_named[0]] if bmc_named else None
-        old = bmc_target(raw.get("bmc"), f"{location}.bmc")
-        if old is not None:
+        if raw.get("bmc") is not None:
             #
-            # The form before B538: read as the BMC receiver it now is, by
-            # its address, until a writer puts it there.
+            # The form before B538, which 1.3.3 and 1.3.4 moved into the
+            # receivers on their first sweep; its reader is gone (pass Å).
             #
-            if bmc is not None:
-                raise ConfigError(f"{location} names a BMC twice: in receivers and in bmc")
-            if old.address in receivers or bmcs.get(old.address, old) != old:
-                raise ConfigError(
-                    f"{location}.bmc: receivers already registers {old.address} otherwise"
-                )
-            bmcs[old.address] = old
-            legacy.append(certificate_id)
-            bmc = old
+            raise ConfigError(
+                f"{location}.bmc is the BMC in the form before Haprion 1.3.3. Upgrade "
+                "through 1.3.3 or 1.3.4 first: its sweep moves it into the receivers."
+            )
         #
         # Only an exportable certificate goes to a BMC (B255, B536): the web
         # registers a BMC, so a BMC is a place it chooses where a key goes, and
@@ -1746,7 +1733,6 @@ def load_registry(path: Path, *, require_secure: bool = True) -> Registry:
         receivers=receivers,
         certificates=certificates,
         bmcs=types.MappingProxyType(bmcs),
-        legacy_bmcs=tuple(legacy),
     )
 
 

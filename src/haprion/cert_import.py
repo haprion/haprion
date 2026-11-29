@@ -939,7 +939,7 @@ def import_certificate(
     bmc: str | None = None
     if runtime.registry is not None:
         try:
-            bmc = cert_registry.bmc_target(
+            bmc = cert_registry.requested_bmc(
                 runtime.registry,
                 certificate_id=certificate_id,
                 clusters=clusters,

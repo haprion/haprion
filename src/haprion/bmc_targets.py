@@ -584,7 +584,6 @@ def sweep(
 ) -> dict[str, str]:
     """Ask every BMC what it serves and install where it needs it; the status of each, by BMC."""
 
-    migrate(root)
     registry = _registry(root)
     said: dict[str, str] = {}
     states = read_state(root.state)
@@ -683,47 +682,6 @@ def sweep(
             )
         said[receiver_id] = word
     return said
-
-
-def migrate(root: Root) -> None:
-    """What was kept per certificate before B538, moved to its BMC receiver; once, and safe to repeat.
-
-    The registry's own half moves with the first write of it (`settled_bmcs`);
-    this writes it if nothing else has. The account file and the state's entry
-    are renamed from the certificate's ID to the BMC's, when the two differ.
-    The box itself stays as it was sealed: it opens for the BMC at its address.
-    """
-
-    registry = _registry(root)
-    for receiver_id in registry.bmcs:
-        certificate_id = registry.certificate_of(receiver_id)
-        if certificate_id is None or certificate_id == receiver_id:
-            continue
-        old = root.accounts / f"{certificate_id}.json"
-        if old.exists() and not (root.accounts / f"{receiver_id}.json").exists():
-            key_id, box = _account_file(old, require_secure=root.require_secure)
-            write_account(receiver_id, key_id, box, directory=root.accounts)
-            old.unlink()
-        with _state_lock(root.state):
-            states = read_state(root.state)
-            if certificate_id in states and receiver_id not in states:
-                states[receiver_id] = states.pop(certificate_id)
-                write_state(states, root.state)
-    if registry.legacy_bmcs:
-        receiver_id = next(
-            entry.bmc.address
-            for entry in registry.certificates.values()
-            if entry.certificate_id in registry.legacy_bmcs and entry.bmc is not None
-        )
-        with install_lock(root.state):
-            cert_registry.set_bmc_receiver(
-                root.registry_path,
-                receiver_id=receiver_id,
-                target=registry.bmcs[receiver_id],
-                runtime=root.runtime,
-                require_secure=root.require_secure,
-                lock_path=root.lock_path,
-            )
 
 
 def _clear_reading_fault(root: Root, receiver_id: str) -> None:

@@ -194,7 +194,7 @@ def enroll(
                 exit_codes.REFUSED,
             )
         try:
-            bmc = cert_registry.bmc_target(
+            bmc = cert_registry.requested_bmc(
                 runtime.registry,
                 certificate_id=certificate_id,
                 clusters=clusters,

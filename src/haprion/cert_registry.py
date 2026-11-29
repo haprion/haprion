@@ -133,14 +133,13 @@ def render(
 ) -> str:
     """The registry file as `write` puts it on disk, for a caller changing it with other files."""
 
-    settled_receivers, settled_certificates = settled_bmcs(
-        (document.get("receivers") or {}) if receivers is None else receivers, certificates
-    )
     return HEADER + yaml.safe_dump(
         {
             "schema_version": 1,
-            "receivers": settled_receivers,
-            "certificates": settled_certificates,
+            "receivers": dict(
+                (document.get("receivers") or {}) if receivers is None else receivers
+            ),
+            "certificates": dict(certificates),
         },
         sort_keys=False,
         allow_unicode=True,
@@ -156,54 +155,6 @@ def bmc_entry(target: BmcTarget) -> dict[str, Any]:
         "fingerprint_sha256": target.fingerprint_sha256,
         "username": target.username,
     }
-
-
-def _redfish_fields(old: Mapping[str, Any]) -> dict[str, Any]:
-    """The receiver block's fields of a BMC read in the form before B538."""
-
-    fields = {"transport": BMC_TRANSPORT}
-    fields.update(
-        {key: old[key] for key in ("port", "fingerprint_sha256", "username") if key in old}
-    )
-    return fields
-
-
-def settled_bmcs(
-    receivers: Mapping[str, Any], certificates: Mapping[str, Any]
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Both halves with every BMC in the form B538 gave it, whatever form it was read in.
-
-    Before B538 a certificate held its BMC under `bmc`. Every writer of the
-    registry passes through here, so the first write after the update moves it
-    to the receiver block, named by its address, and into the certificate's
-    receivers - with nothing else changed.
-    """
-
-    settled_receivers = dict(receivers)
-    settled_certificates: dict[str, Any] = {}
-    for certificate_id, raw in certificates.items():
-        old = raw.get("bmc") if isinstance(raw, Mapping) else None
-        if not isinstance(old, Mapping):
-            settled_certificates[certificate_id] = raw
-            continue
-        address = str(old.get("address"))
-        taken = settled_receivers.get(address)
-        if taken is not None and (
-            not isinstance(taken, Mapping) or taken.get("transport") != BMC_TRANSPORT
-        ):
-            #
-            # A receiver that fetches has the name already: left as it was read,
-            # which the reader refuses, rather than written over.
-            #
-            settled_certificates[certificate_id] = raw
-            continue
-        settled_receivers[address] = _redfish_fields(old)
-        without = {key: value for key, value in raw.items() if key != "bmc"}
-        elements = list(without.get("receivers") or ())
-        if address not in named_receivers(without)[0]:
-            elements.append(address)
-        settled_certificates[certificate_id] = written_entry(without, receivers=elements)
-    return settled_receivers, settled_certificates
 
 
 def write(
@@ -404,9 +355,8 @@ def set_bmc_receiver(
 
     with nullcontext() if lock_held else locked(lock_path):
         document = read_document(path)
-        receivers, certificates = settled_bmcs(
-            document.get("receivers") or {}, document.get("certificates") or {}
-        )
+        receivers = dict(document.get("receivers") or {})
+        certificates = dict(document.get("certificates") or {})
         if target is not None and target.address != receiver_id:
             raise RegistryError(
                 "bad_input",
@@ -550,7 +500,7 @@ class BmcTargetRefused(ValueError):
     """A request that names a BMC in a way the registry would not take (pass Å)."""
 
 
-def bmc_target(
+def requested_bmc(
     registry: Registry,
     *,
     certificate_id: str,

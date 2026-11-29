@@ -142,7 +142,6 @@ class ABmcReceiver(ExportableFixture):
         )
         self.assertNotIn("bmc01.example", registry.receivers)
         self.assertEqual(registry.certificate_of("bmc01.example"), DEVICE)
-        self.assertEqual(registry.legacy_bmcs, ())
         self.write(
             {"source": {"kind": "import"}, "exportable": True, "receivers": ["bmc01.example"]},
             bmc01_example={**REDFISH, "port": 8443},
@@ -214,56 +213,15 @@ class ABmcReceiver(ExportableFixture):
                 with self.assertRaisesRegex(ConfigError, said):
                     self.registry()
 
-    def test_the_form_before_b538_is_read_and_the_next_write_puts_it_among_the_receivers(
-        self,
-    ) -> None:
+    def test_the_form_before_b538_is_refused_and_names_the_way_up(self) -> None:
+        """Pass Å (26-11-29): 1.3.3 and 1.3.4 moved it into the receivers; read no longer."""
+
         self.make_exportable()
         self.extra_receivers = {}
         self.write_config({**KEEPERS, DEVICE: {**self.registered()[DEVICE], "bmc": BMC}})
-        registry = self.registry()
-        self.assertEqual(registry.legacy_bmcs, (DEVICE,))
-        self.assertEqual(registry.certificate_of("bmc01.example"), DEVICE)
-        policy, runtime = self.runtime()
-        #
-        # A renewal is an import: the first write of any kind settles it.
-        #
-        import_certificate(
-            certificate_id=DEVICE,
-            material=self.device_material(),
-            clusters=(),
-            receivers=(),
-            policy=policy,
-            runtime=runtime,
-            deployer=self.deploy,
-            live=self.live,
-            store=self.store,
-            lock_path=self.lock,
-            require_secure=False,
-        )
-        document = cert_registry.read_document(self.root / "certificates.yaml")
-        self.assertNotIn("bmc", document["certificates"][DEVICE])
-        self.assertEqual(document["certificates"][DEVICE]["receivers"], ["bmc01.example"])
-        self.assertEqual(document["receivers"]["bmc01.example"], REDFISH)
-        registry = self.registry()
-        self.assertEqual(registry.legacy_bmcs, ())
-        self.assertEqual(registry.certificate_of("bmc01.example"), DEVICE)
-        exported = export(registry, DEVICE, "pem-key", live=self.live, store=self.store)
-        self.assertEqual(exported.content, self.device.leaf_key.read_bytes())
-
-    def test_an_old_form_bmc_never_writes_over_a_receiver_that_fetches(self) -> None:
-        receivers = {"lb-01": {"path": "/srv/x", "owner": "svc-app"}}
-        certificates = {
-            DEVICE: {
-                "source": {"kind": "import"},
-                "exportable": True,
-                "bmc": {**BMC, "address": "lb-01"},
-            }
-        }
-        settled_receivers, settled_certificates = cert_registry.settled_bmcs(
-            receivers, certificates
-        )
-        self.assertEqual(settled_receivers, receivers)
-        self.assertEqual(settled_certificates, certificates)
+        with self.assertRaises(ConfigError) as refused:
+            self.registry()
+        self.assertIn("Upgrade through 1.3.3 or 1.3.4 first", str(refused.exception))
 
     def test_a_renewal_keeps_the_bmc_in_its_receivers(self) -> None:
         self.make_exportable()

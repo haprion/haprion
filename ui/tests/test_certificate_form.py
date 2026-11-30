@@ -984,6 +984,21 @@ class CheckingHttpOnTheForm(CertificateFormRouteTestCase):
         )
         self.assertIn(">www.example.com</textarea>", response.text)
 
+    def test_more_names_than_a_certificate_covers_is_the_forms_sentence_not_the_helpers(
+        self,
+    ) -> None:
+        names = "\n".join(f"n{number}.example.com" for number in range(32))
+        with mock.patch("haprion.http01_check_socket.ask") as ask:
+            response = self.check(self.writing_client(), names=names)
+
+        ask.assert_not_called()
+        self.assertEqual(
+            self.answer_of(response.text),
+            "A certificate covers at most 32 names, the domain's included.",
+        )
+        self.assertNotIn("parameters.names", response.text)
+        self.assertIn("status-critical", response.text)
+
     def test_a_check_error_is_drawn_as_its_sentence(self) -> None:
         error = CheckError("unavailable", "the HTTP-01 check helper is not running")
         with mock.patch("haprion.http01_check_socket.ask", side_effect=error):

@@ -275,7 +275,7 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
     form = normalise(form)
     if not form.domain:
         raise FormProblem("A domain name is required.")
-    name, domains, wildcard = _names_of(form)
+    name, domains, wildcard = names_of(form)
     if form.interface:
         return _interface_payload(form, choices, name, domains)
     if name in choices.waiting:
@@ -422,7 +422,7 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
     return payload
 
 
-def _names_of(form: IssueForm) -> tuple[str, tuple[str, ...], bool]:
+def names_of(form: IssueForm) -> tuple[str, tuple[str, ...], bool]:
     """The engine's reading of the domain and the further names, or a problem naming the field."""
 
     try:

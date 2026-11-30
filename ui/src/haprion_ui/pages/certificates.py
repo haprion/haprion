@@ -370,9 +370,15 @@ def build_router(config: Config) -> APIRouter:
         # Every name the certificate is to cover (pass Ä): the CA asks for
         # each of them, the domain's and the SAN box's.
         #
+        # Read as the issuing form reads them, so a count or a name it would
+        # refuse is its own sentence here, not the helper's.
+        #
         try:
-            answers = http01_answer.of_checks(http01_check_socket.ask((form.domain, *form.names)))
-        except CheckError as error:
+            covered = (
+                certificate_form.names_of(form)[1] if form.domain else (form.domain, *form.names)
+            )
+            answers = http01_answer.of_checks(http01_check_socket.ask(covered))
+        except (CheckError, certificate_form.FormProblem) as error:
             answers = (http01_answer.of_error(error),)
         return _certificate_form_page(request, config, form, http01=answers)
 

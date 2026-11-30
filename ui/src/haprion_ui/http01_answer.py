@@ -15,6 +15,8 @@ from dataclasses import dataclass
 
 from haprion.http01_check import Check, CheckError, answer_lines
 
+from haprion_ui.certificate_form import FormProblem
+
 
 @dataclass(frozen=True)
 class Answer:
@@ -76,5 +78,5 @@ def of_checks(checks: Sequence[Check]) -> tuple[Answer, ...]:
     )
 
 
-def of_error(error: CheckError) -> Answer:
+def of_error(error: CheckError | FormProblem) -> Answer:
     return Answer("critical", ((str(error), False),))

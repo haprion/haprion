@@ -7,12 +7,16 @@
   "ok": true,
   "outcome": "done",
   "result": {
-    "name": "app.example.com",
-    "answer": "other",
-    "address": "192.0.2.80",
-    "status": 404,
-    "problem": null,
-    "body": "<html>"
+    "checks": [
+      {
+        "name": "app.example.com",
+        "answer": "other",
+        "address": "192.0.2.80",
+        "status": 404,
+        "problem": null,
+        "body": "<html>"
+      }
+    ]
   },
   "error": null
 }

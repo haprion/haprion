@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "operation": "http01_check",
+  "cluster": null,
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "warnings": [],
+  "ok": true,
+  "outcome": "done",
+  "result": {
+    "checks": [
+      {
+        "name": "app.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "www.example.com",
+        "answer": "silent",
+        "address": "192.0.2.81",
+        "status": null,
+        "problem": "did not answer in time"
+      },
+      {
+        "name": "api.example.com",
+        "answer": "unresolved",
+        "address": null,
+        "status": null,
+        "problem": "the lookup did not finish in time"
+      }
+    ]
+  },
+  "error": null
+}

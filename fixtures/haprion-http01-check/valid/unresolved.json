@@ -7,11 +7,15 @@
   "ok": true,
   "outcome": "done",
   "result": {
-    "name": "app.example.com",
-    "answer": "unresolved",
-    "address": null,
-    "status": null,
-    "problem": null
+    "checks": [
+      {
+        "name": "app.example.com",
+        "answer": "unresolved",
+        "address": null,
+        "status": null,
+        "problem": null
+      }
+    ]
   },
   "error": null
 }

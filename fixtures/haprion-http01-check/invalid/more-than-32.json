@@ -1,0 +1,245 @@
+{
+  "schema_version": 1,
+  "operation": "http01_check",
+  "cluster": null,
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "warnings": [],
+  "ok": true,
+  "outcome": "done",
+  "result": {
+    "checks": [
+      {
+        "name": "n0.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n1.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n2.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n3.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n4.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n5.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n6.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n7.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n8.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n9.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n10.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n11.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n12.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n13.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n14.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n15.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n16.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n17.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n18.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n19.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n20.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n21.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n22.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n23.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n24.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n25.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n26.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n27.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n28.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n29.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n30.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n31.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      },
+      {
+        "name": "n32.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      }
+    ]
+  },
+  "error": null
+}

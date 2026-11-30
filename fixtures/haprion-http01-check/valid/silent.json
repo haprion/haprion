@@ -7,11 +7,15 @@
   "ok": true,
   "outcome": "done",
   "result": {
-    "name": "app.example.com",
-    "answer": "silent",
-    "address": "192.0.2.80",
-    "status": null,
-    "problem": "port 80 refused the connection"
+    "checks": [
+      {
+        "name": "app.example.com",
+        "answer": "silent",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": "port 80 refused the connection"
+      }
+    ]
   },
   "error": null
 }

@@ -7,11 +7,15 @@
   "ok": true,
   "outcome": "done",
   "result": {
-    "name": "app.example.com",
-    "answer": "reached",
-    "address": "192.0.2.80",
-    "status": null,
-    "problem": null
+    "checks": [
+      {
+        "name": "app.example.com",
+        "answer": "reached",
+        "address": "192.0.2.80",
+        "status": null,
+        "problem": null
+      }
+    ]
   },
   "error": null
 }

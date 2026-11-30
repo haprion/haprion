@@ -1235,18 +1235,28 @@ def check_http01_check_semantics(document: dict[str, object], path: Path) -> Non
         raise AssertionError(f"{path}: a {document['outcome']} http01_check carries a result")
     if not isinstance(result, dict):
         return
-    answer = result["answer"]
-    shape = (result["address"] is not None, result["status"] is not None)
-    expected = {
-        "reached": (True, False),
-        "other": (True, True),
-        "silent": (True, False),
-        "unresolved": (False, False),
-    }[answer]
-    if shape != expected:
-        raise AssertionError(f"{path}: a {answer} answer with the wrong address or status")
-    if answer != "other" and (result["problem"] is not None) != (answer == "silent"):
-        raise AssertionError(f"{path}: a {answer} answer with the wrong problem")
+    #
+    # One answer per name, each name once (pass Ä). An unresolved name has a
+    # problem only when its lookup failed or did not finish in time.
+    #
+    names = [checked["name"] for checked in result["checks"]]
+    if len(names) != len(set(names)):
+        raise AssertionError(f"{path}: a name answered twice")
+    for checked in result["checks"]:
+        answer = checked["answer"]
+        shape = (checked["address"] is not None, checked["status"] is not None)
+        expected = {
+            "reached": (True, False),
+            "other": (True, True),
+            "silent": (True, False),
+            "unresolved": (False, False),
+        }[answer]
+        if shape != expected:
+            raise AssertionError(f"{path}: a {answer} answer with the wrong address or status")
+        if answer == "reached" and checked["problem"] is not None:
+            raise AssertionError(f"{path}: a reached answer with a problem")
+        if answer == "silent" and checked["problem"] is None:
+            raise AssertionError(f"{path}: a silent answer without its problem")
 
 
 def check_list_files_semantics(document: dict[str, object], path: Path) -> None:
@@ -1883,7 +1893,8 @@ def make_semantically_invalid(document: dict[str, object]) -> dict[str, object]:
         if result is None:
             invalid["outcome"] = "done"
         else:
-            result["address"] = None if result["answer"] != "unresolved" else "192.0.2.80"
+            first = result["checks"][0]
+            first["address"] = None if first["answer"] != "unresolved" else "192.0.2.80"
     elif operation == "probe":
         for node in result["nodes"]:
             node["reachable"] = invalid["outcome"] == "failed"

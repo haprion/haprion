@@ -7,11 +7,15 @@
   "ok": true,
   "outcome": "done",
   "result": {
-    "name": "app.example.com",
-    "answer": "other",
-    "address": "192.0.2.80",
-    "status": 301,
-    "problem": "redirected to https://app.example.com/, where port 443 refused the connection"
+    "checks": [
+      {
+        "name": "app.example.com",
+        "answer": "other",
+        "address": "192.0.2.80",
+        "status": 301,
+        "problem": "redirected to https://app.example.com/, where port 443 refused the connection"
+      }
+    ]
   },
   "error": null
 }

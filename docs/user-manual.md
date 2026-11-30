@@ -6271,6 +6271,10 @@ in the section linked.
   the BMC made itself, and none of them could be tried here. *Check* refuses such a BMC
   ([Installing on a Supermicro BMC](#installing-on-a-supermicro-bmc)). Its certificate can still be made on
   the manager and installed by hand ([Certificates installed by hand](#certificates-installed-by-hand)).
+- **A certificate's names are fixed when it is made.** A renewal asks for the same names again. To cover
+  another name, request a new certificate that names them all, with another name as its *Domain*. Then send it
+  where the old one goes with *Publish to…*, take the old one off its targets and delete it
+  ([Issuing a certificate](#issuing-a-certificate)).
 - **A deny rule or a path limit takes a path, never a pattern.** A regular expression in front of every
   request is easy to get wrong and hard to read back. A route, a rule and a limit say *prefix* or *exact*
   instead ([Access rules](#access-rules), [Path limits](#path-limits)).

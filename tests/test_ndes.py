@@ -507,3 +507,13 @@ class WaitingForTheCa(unittest.TestCase):
         ):
             ndes.wait_for_ca(mock.Mock(), Path("/nowhere"), timeout=5)
         self.assertTrue(caught.exception.discard)
+
+
+class NamesAreReadAsEveryReaderReadsThem(unittest.TestCase):
+    """Review 26-11-30, ÄR04: `Example.com.` is `example.com` to NDES as to the form."""
+
+    def test_lowercase_and_no_trailing_dot(self) -> None:
+        self.assertEqual(
+            ndes.names(["Example.com.", "*.Example.com", "example.com"]),
+            ("example.com", "*.example.com"),
+        )

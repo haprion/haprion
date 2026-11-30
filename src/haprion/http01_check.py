@@ -46,8 +46,10 @@ import secrets
 import signal
 import socket
 import ssl
+import sys
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -56,7 +58,7 @@ from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
 from haprion import exit_codes
-from haprion.config import CERTIFICATE_ID, HOSTNAME, MAX_CERTIFICATE_NAMES
+from haprion.config import CERTIFICATE_ID, HOSTNAME, MAX_CERTIFICATE_NAMES, normal_dns_name
 from haprion.digits import is_digits
 
 type Answer = Literal["reached", "other", "silent", "unresolved"]
@@ -165,14 +167,9 @@ class Check:
 def parse_name(text: str) -> str:
     """The one name HTTP-01 can prove, or CheckError with the reason."""
 
-    name = text.strip().lower()
+    name = normal_dns_name(text)
     if not name:
         raise CheckError("bad_input", "write the name the certificate is for, then check it")
-    #
-    # A fully qualified name ends in a dot; the form has always dropped it, so
-    # the command does too and both ways in judge the same text.
-    #
-    name = name.rstrip(".")
     if name.startswith("*."):
         raise CheckError("bad_input", "HTTP-01 does not prove a wildcard; a wildcard needs DNS-01")
     if (
@@ -453,7 +450,7 @@ def check_all(
         if not outcome.finished:
             problem = "the lookup did not finish in time"
         elif outcome.error is not None:
-            problem = f"the lookup failed: {type(outcome.error).__name__}"
+            problem = "the lookup itself failed"
         answers.append(None if outcome.value else Check(name, "unresolved", None, None, problem))
     reachable = [index for index, answer in enumerate(answers) if answer is None]
     if not reachable:
@@ -482,7 +479,6 @@ def check_all(
                     for index in reachable
                 ],
                 give_up,
-                inline_single=True,
             )
         finally:
             #
@@ -496,8 +492,9 @@ def check_all(
         if walk.value is not None:
             answers[index] = walk.value
         elif walk.finished:
-            said = f"the check failed: {type(walk.error).__name__}"
-            answers[index] = Check(parsed[index], "silent", address, None, said)
+            answers[index] = Check(
+                parsed[index], "silent", address, None, "the check itself failed"
+            )
         else:
             answers[index] = Check(parsed[index], "silent", address, None, "did not answer in time")
     return tuple(answer for answer in answers if answer is not None)
@@ -524,39 +521,43 @@ def _place(webroot: Path, token: str, content: bytes) -> _Placed:
         ) from error
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class _Outcome[T]:
-    """What one piece of work gave by the deadline: its value, its error, or neither (not finished)."""
+    """What one piece of work gave by the deadline: its value, its error, or neither (not finished).
+
+    Made whole and put in its place in one assignment by the thread that did
+    the work, so the waiting thread reads it once and never half of it
+    (review 26-11-30, ÄR01, ÄR02).
+    """
 
     value: T | None = None
     error: Exception | None = None
     finished: bool = False
 
 
-def _side_by_side[T](
-    work: Sequence[Callable[[], T]], give_up: float, *, inline_single: bool = False
-) -> list[_Outcome[T]]:
+def _side_by_side[T](work: Sequence[Callable[[], T]], give_up: float) -> list[_Outcome[T]]:
     """Each piece of work in a thread of its own, the outcomes in the work's order.
 
     Every piece is judged alone: one that raises, or has not finished when
     `give_up` (a `time.monotonic` reading) comes, costs only its own answer.
     Daemon threads, so a SIGTERM in the waiting thread is not held up by a
-    fetch that drips, and a piece left behind goes with the process. With
-    `inline_single` one piece runs here, as `check` always has.
+    fetch that drips, and a piece left behind goes with the process. One
+    piece alone runs in a thread too, so it keeps the same deadline (ÄR03).
     """
 
     outcomes: list[_Outcome[T]] = [_Outcome() for _ in work]
 
     def run(index: int) -> None:
         try:
-            outcomes[index].value = work[index]()
+            outcomes[index] = _Outcome(value=work[index](), finished=True)
         except Exception as error:  # noqa: BLE001 - this piece's answer, not the check's
-            outcomes[index].error = error
-        outcomes[index].finished = True
+            #
+            # The answer says the check failed and no more; why is for whoever
+            # reads the helper's journal or the terminal (review 26-11-30, K02).
+            #
+            traceback.print_exc(file=sys.stderr)
+            outcomes[index] = _Outcome(error=error, finished=True)
 
-    if inline_single and len(work) == 1:
-        run(0)
-        return outcomes
     threads = [
         threading.Thread(target=run, args=(index,), daemon=True, name=f"http01-check-{index}")
         for index in range(len(work))
@@ -565,7 +566,11 @@ def _side_by_side[T](
         thread.start()
     for thread in threads:
         thread.join(max(0.0, give_up - time.monotonic()))
-    return outcomes
+    #
+    # A copy: a piece that finishes from here on changes nothing the caller
+    # has already been given.
+    #
+    return list(outcomes)
 
 
 def _walk(

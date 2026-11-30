@@ -10,6 +10,7 @@ import io
 import json
 import os
 import signal
+import sys
 import tempfile
 import threading
 import time
@@ -218,9 +219,10 @@ class TheCheck(Scenario):
         def fetch(_url: str, _timeout: float) -> Reply:
             raise RuntimeError("a bug")
 
-        found = http01_check.check(NAME, self.webroot, fetch=fetch, resolve=resolved)
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            found = http01_check.check(NAME, self.webroot, fetch=fetch, resolve=resolved)
         self.assertEqual(found.answer, "silent")
-        self.assertEqual(found.problem, "the check failed: RuntimeError")
+        self.assertEqual(found.problem, "the check itself failed")
         self.assertEqual(self.left(), [])
 
     def test_the_file_is_removed_when_systemd_stops_the_helper(self) -> None:
@@ -356,9 +358,10 @@ class EachNameOnItsOwn(Scenario):
                 raise RuntimeError("boom")
             return served(url, timeout)
 
-        checks = http01_check.check_all(
-            ["bad.example.com", NAME], self.webroot, fetch=fetch, resolve=resolved
-        )
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            checks = http01_check.check_all(
+                ["bad.example.com", NAME], self.webroot, fetch=fetch, resolve=resolved
+            )
         self.assertEqual(
             checks,
             (
@@ -367,7 +370,7 @@ class EachNameOnItsOwn(Scenario):
                     "silent",
                     ADDRESS,
                     None,
-                    "the check failed: RuntimeError",
+                    "the check itself failed",
                 ),
                 Check(NAME, "reached", ADDRESS, None, None),
             ),
@@ -384,14 +387,52 @@ class EachNameOnItsOwn(Scenario):
                 return http01_check.fetch(url, timeout)
             return served(url, timeout)
 
-        checks = http01_check.check_all(
-            ["bad.example.com", NAME], self.webroot, fetch=fetch, resolve=resolved
-        )
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            checks = http01_check.check_all(
+                ["bad.example.com", NAME], self.webroot, fetch=fetch, resolve=resolved
+            )
         self.assertEqual(
             [(checked.answer, checked.problem) for checked in checks],
             [("other", "redirected to an address that is not one"), ("reached", None)],
         )
         self.assertEqual(self.left(), [])
+
+    def test_one_name_alone_keeps_the_deadline_too(self) -> None:
+        """Review 26-11-30, ÄR03: one name ran in the waiting thread, with no bound on a fetch that drips."""
+
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def fetch(_url: str, _timeout: float) -> Reply:
+            release.wait(10)
+            return Reply(404, b"", None, ADDRESS)
+
+        started = time.monotonic()
+        with mock.patch.object(http01_check, "TOTAL_SECONDS", 0.5):
+            found = http01_check.check(NAME, self.webroot, fetch=fetch, resolve=resolved)
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual((found.answer, found.problem), ("silent", "did not answer in time"))
+        self.assertEqual(self.left(), [])
+
+    def test_an_outcome_is_made_whole_and_never_changed(self) -> None:
+        """Review 26-11-30, ÄR01, ÄR02: a thread finishing as the waiting one read it gave half an answer."""
+
+        outcomes = http01_check._side_by_side([lambda: 1, lambda: 2], time.monotonic() + 5)
+        self.assertEqual([outcome.value for outcome in outcomes], [1, 2])
+        with self.assertRaises(AttributeError):
+            outcomes[0].value = 3  # type: ignore[misc]
+
+    def test_why_a_check_failed_is_on_stderr_and_not_in_the_answer(self) -> None:
+        """Review 26-11-30, K02: the answer was the exception's type name."""
+
+        def fetch(url: str, _timeout: float) -> Reply:
+            raise RuntimeError("a bug in the check")
+
+        errors = io.StringIO()
+        with mock.patch.object(sys, "stderr", errors):
+            found = http01_check.check(NAME, self.webroot, fetch=fetch, resolve=resolved)
+        self.assertEqual(found.problem, "the check itself failed")
+        self.assertIn("RuntimeError: a bug in the check", errors.getvalue())
 
     def test_a_lookup_that_outlasts_the_check_is_that_names_answer_alone(self) -> None:
         release = threading.Event()

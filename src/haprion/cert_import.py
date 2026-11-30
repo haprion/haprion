@@ -938,7 +938,7 @@ def import_certificate(
             "import it under an ID no other certificate uses",
         )
     #
-    # Exportable (B255): no targets, now or before, and one host - its key
+    # Exportable (B255): no targets, now or before, and no wildcard name - its key
     # leaves the manager, and a wildcard's answers for every name under it.
     # An entry that already carries the mark keeps it; one that does not
     # never gains it here.

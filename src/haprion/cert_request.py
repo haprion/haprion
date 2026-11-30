@@ -73,6 +73,7 @@ from haprion.config import (
     RECEIVER_FORMATS,
     PathPolicy,
     RuntimeConfig,
+    normal_dns_name,
 )
 
 OPERATION = "cert_request"
@@ -121,9 +122,10 @@ def names(values: Sequence[str]) -> tuple[str, ...]:
     if not values or len(values) > MAX_DOMAINS:
         raise RequestError("bad_input", f"specify between one and {MAX_DOMAINS} DNS names")
     checked: list[str] = []
-    for value in values:
-        if not isinstance(value, str):
+    for given in values:
+        if not isinstance(given, str):
             raise RequestError("bad_input", "invalid DNS name")
+        value = normal_dns_name(given)
         bare = value[2:] if value.startswith("*.") else value
         if not HOSTNAME.fullmatch(bare):
             raise RequestError("bad_input", "invalid DNS name")

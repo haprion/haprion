@@ -705,3 +705,13 @@ class TheStateModuleAgreesWithTheInventory(unittest.TestCase):
         self.assertEqual(
             cert_request_state.request_targets(Path("/nonexistent"), "a.example"), ((), (), {})
         )
+
+
+class NamesAreReadAsEveryReaderReadsThem(unittest.TestCase):
+    """Review 26-11-30, ÄR04: `Example.com.` is `example.com` to a signing request as to the form."""
+
+    def test_lowercase_and_no_trailing_dot(self) -> None:
+        self.assertEqual(
+            cert_request.names(["Example.com.", "*.Example.com", "example.com"]),
+            ("example.com", "*.example.com"),
+        )

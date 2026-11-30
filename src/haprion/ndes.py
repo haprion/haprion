@@ -31,6 +31,7 @@ from haprion.config import (
     SYSTEM_TRUST,
     NdesPolicy,
     NdesServer,
+    normal_dns_name,
 )
 from haprion.dns_profiles import ProfileError
 from haprion.ndes_profiles import OpenedProfile, check_challenge, check_endpoint, secure_directory
@@ -79,7 +80,10 @@ def names(values: Sequence[str]) -> tuple[str, ...]:
     if not values or len(values) > MAX_CERTIFICATE_NAMES:
         raise NdesError("bad_input", f"specify between one and {MAX_CERTIFICATE_NAMES} DNS names")
     checked = []
-    for value in values:
+    for given in values:
+        if not isinstance(given, str):
+            raise NdesError("bad_input", "invalid DNS name")
+        value = normal_dns_name(given)
         bare = value[2:] if value.startswith("*.") else value
         if not HOSTNAME.fullmatch(bare):
             raise NdesError("bad_input", "invalid DNS name")

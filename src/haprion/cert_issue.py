@@ -83,6 +83,7 @@ from haprion.config import (
     RegisteredCertificate,
     RuntimeConfig,
     load_runtime_config,
+    normal_dns_name,
 )
 
 CERTBOT = "/usr/bin/certbot"
@@ -235,7 +236,7 @@ class IssueResult:
 def parse_domain(text: str) -> tuple[str, tuple[str, ...], bool]:
     """The certificate ID and the names the certificate must cover."""
 
-    text = text.strip().lower().rstrip(".")
+    text = normal_dns_name(text)
     wildcard = text.startswith("*.")
     name = text[2:] if wildcard else text
     if not HOSTNAME.fullmatch(name) or not CERTIFICATE_ID.fullmatch(name):
@@ -264,7 +265,7 @@ def parse_names(domain: str, names: Sequence[str] = ()) -> tuple[str, tuple[str,
         #
         # Read as the form reads it: lowercase, no trailing dot.
         #
-        name = given.strip().lower().rstrip(".") if isinstance(given, str) else given
+        name = normal_dns_name(given) if isinstance(given, str) else given
         if not isinstance(name, str) or not is_dns_name(name):
             raise IssueError("bad_input", f"not a domain name: {given!r}")
         if name not in domains:

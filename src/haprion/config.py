@@ -84,6 +84,18 @@ MAX_NODES = 8
 # check, so a certificate one of them takes is one all of them take.
 #
 MAX_CERTIFICATE_NAMES = 32
+
+
+def normal_dns_name(text: str) -> str:
+    """A DNS name as every reader of one takes it: trimmed, lowercase, no trailing dot.
+
+    `Example.com.` is the name `example.com`; the form, the commands and the
+    helpers read it alike (review 26-11-30, Ä06, ÄR04).
+    """
+
+    return text.strip().lower().rstrip(".")
+
+
 CERTIFICATE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,254}$")
 
 

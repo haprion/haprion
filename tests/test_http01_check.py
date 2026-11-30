@@ -12,6 +12,7 @@ import os
 import signal
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 from collections.abc import Iterator
@@ -217,8 +218,9 @@ class TheCheck(Scenario):
         def fetch(_url: str, _timeout: float) -> Reply:
             raise RuntimeError("a bug")
 
-        with self.assertRaises(RuntimeError):
-            http01_check.check(NAME, self.webroot, fetch=fetch, resolve=resolved)
+        found = http01_check.check(NAME, self.webroot, fetch=fetch, resolve=resolved)
+        self.assertEqual(found.answer, "silent")
+        self.assertEqual(found.problem, "the check failed: RuntimeError")
         self.assertEqual(self.left(), [])
 
     def test_the_file_is_removed_when_systemd_stops_the_helper(self) -> None:
@@ -341,6 +343,136 @@ class SeveralNamesAtOnce(Scenario):
         self.assertEqual(
             reached.sentence(), f"{reached.sentence(where_from=False)} {http01_check.WHERE}"
         )
+
+
+class EachNameOnItsOwn(Scenario):
+    """Pass Ä review (26-11-30): one name's trouble costs its own answer and no other."""
+
+    def test_a_check_that_fails_unexpectedly_is_that_names_answer_alone(self) -> None:
+        served = Webroot(self.webroot)
+
+        def fetch(url: str, timeout: float) -> Reply:
+            if "bad.example.com" in url:
+                raise RuntimeError("boom")
+            return served(url, timeout)
+
+        checks = http01_check.check_all(
+            ["bad.example.com", NAME], self.webroot, fetch=fetch, resolve=resolved
+        )
+        self.assertEqual(
+            checks,
+            (
+                Check(
+                    "bad.example.com",
+                    "silent",
+                    ADDRESS,
+                    None,
+                    "the check failed: RuntimeError",
+                ),
+                Check(NAME, "reached", ADDRESS, None, None),
+            ),
+        )
+        self.assertEqual(self.left(), [])
+
+    def test_a_redirect_to_a_name_that_cannot_be_encoded_is_another_service(self) -> None:
+        served = Webroot(self.webroot)
+
+        def fetch(url: str, timeout: float) -> Reply:
+            if "bad.example.com" in url:
+                return Reply(302, b"", "http://a..example.com/x", ADDRESS)
+            if "a..example.com" in url:
+                return http01_check.fetch(url, timeout)
+            return served(url, timeout)
+
+        checks = http01_check.check_all(
+            ["bad.example.com", NAME], self.webroot, fetch=fetch, resolve=resolved
+        )
+        self.assertEqual(
+            [(checked.answer, checked.problem) for checked in checks],
+            [("other", "redirected to an address that is not one"), ("reached", None)],
+        )
+        self.assertEqual(self.left(), [])
+
+    def test_a_lookup_that_outlasts_the_check_is_that_names_answer_alone(self) -> None:
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def resolve(name: str) -> list[str]:
+            if name == "slow.example.com":
+                release.wait(10)
+                return []
+            return [ADDRESS]
+
+        started = time.monotonic()
+        with (
+            mock.patch.object(http01_check, "TOTAL_SECONDS", 2.0),
+            mock.patch.object(http01_check, "LOOKUP_SECONDS", 0.3),
+        ):
+            checks = http01_check.check_all(
+                ["slow.example.com", NAME],
+                self.webroot,
+                fetch=Webroot(self.webroot),
+                resolve=resolve,
+            )
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(
+            checks,
+            (
+                Check(
+                    "slow.example.com",
+                    "unresolved",
+                    None,
+                    None,
+                    "the lookup did not finish in time",
+                ),
+                Check(NAME, "reached", ADDRESS, None, None),
+            ),
+        )
+        self.assertEqual(self.left(), [])
+
+    def test_a_fetch_that_outlasts_the_check_is_silent_and_the_file_is_gone(self) -> None:
+        release = threading.Event()
+        self.addCleanup(release.set)
+        served = Webroot(self.webroot)
+
+        def fetch(url: str, timeout: float) -> Reply:
+            if "slow.example.com" in url:
+                release.wait(10)
+            return served(url, timeout)
+
+        with mock.patch.object(http01_check, "TOTAL_SECONDS", 0.5):
+            checks = http01_check.check_all(
+                ["slow.example.com", NAME], self.webroot, fetch=fetch, resolve=resolved
+            )
+        self.assertEqual(
+            checks,
+            (
+                Check("slow.example.com", "silent", ADDRESS, None, "did not answer in time"),
+                Check(NAME, "reached", ADDRESS, None, None),
+            ),
+        )
+        self.assertEqual(self.left(), [])
+
+    def test_a_lookup_that_gave_a_reason_says_it(self) -> None:
+        said = Check("x.example.com", "unresolved", None, None, "the lookup did not finish in time")
+        self.assertEqual(
+            said.sentence(),
+            "x.example.com does not resolve from this manager: the lookup did not finish in time.",
+        )
+
+    def test_the_lines_are_one_rule_for_the_terminal_and_the_page(self) -> None:
+        reached = Check(NAME, "reached", ADDRESS, None, None)
+        gone = Check("gone.example.com", "unresolved", None, None, None)
+        self.assertEqual(http01_check.answer_lines([reached]), ((reached, reached.sentence()),))
+        self.assertEqual(
+            http01_check.answer_lines([reached, gone]),
+            (
+                (reached, reached.sentence(where_from=False)),
+                (gone, gone.sentence(where_from=False)),
+                (None, http01_check.WHERE),
+            ),
+        )
+        self.assertEqual(http01_check.answer_lines([gone, gone])[-1][0], gone)
 
 
 class TheRedirects(Scenario):

@@ -52,7 +52,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
 from haprion import exit_codes
@@ -74,6 +74,11 @@ PORTS = {"http": 80, "https": 443}
 #
 CONNECT_SECONDS = 10.0
 TOTAL_SECONDS = 25.0
+#
+# The part of it the lookups may take, so a name whose resolver does not
+# answer costs its own answer and leaves the others time to be fetched.
+#
+LOOKUP_SECONDS = 10.0
 MAX_NAMES = MAX_CERTIFICATE_NAMES
 WHERE = "Checked from this manager, not from the internet."
 #
@@ -116,7 +121,7 @@ class Check:
     status: int | None
     """The HTTP status the other service answered with (`other` only)."""
     problem: str | None
-    """Why nothing answered (`silent`), or where a redirect led nowhere (`other`)."""
+    """Why nothing answered (`silent`), where a redirect led nowhere (`other`), or why a lookup gave no answer (`unresolved`)."""
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -152,6 +157,8 @@ class Check:
             return f"Another service answers: {self.name} is {self.address}, which answered {said}. {where}"
         if self.answer == "silent":
             return f"Nothing answers: {self.name} is {self.address}, and {self.problem}. {where}"
+        if self.problem is not None:
+            return f"{self.name} does not resolve from this manager: {self.problem}."
         return f"{self.name} does not resolve from this manager."
 
 
@@ -393,6 +400,24 @@ def parse_names(texts: Sequence[str]) -> tuple[str, ...]:
     return names
 
 
+def answer_lines(checks: Sequence[Check]) -> tuple[tuple[Check | None, str], ...]:
+    """The answer as the terminal and the page both say it: each line with the check it is about.
+
+    One name is its sentence whole. Several are a line each, without where
+    they were checked from, and that once below them (no check) when any name
+    was fetched at all.
+    """
+
+    if len(checks) == 1:
+        return ((checks[0], checks[0].sentence()),)
+    lines: list[tuple[Check | None, str]] = [
+        (check, check.sentence(where_from=False)) for check in checks
+    ]
+    if any(check.answer != "unresolved" for check in checks):
+        lines.append((None, WHERE))
+    return tuple(lines)
+
+
 def check_all(
     names: Sequence[str],
     webroot: Path,
@@ -410,11 +435,26 @@ def check_all(
     """
 
     parsed = parse_names(names)
-    found = _side_by_side([functools.partial(resolve, name) for name in parsed])
-    answers: list[Check | None] = [
-        None if addresses else Check(name, "unresolved", None, None, None)
-        for name, addresses in zip(parsed, found, strict=True)
-    ]
+    #
+    # One bound for the whole check, the lookups in it: `deadline` in the
+    # caller's clock for the walks, `give_up` on the real one for the waiting.
+    # The lookups are held to `LOOKUP_SECONDS` of it.
+    #
+    deadline = clock() + TOTAL_SECONDS
+    give_up = time.monotonic() + TOTAL_SECONDS
+    looked_up = _side_by_side(
+        [functools.partial(resolve, name) for name in parsed],
+        min(give_up, time.monotonic() + LOOKUP_SECONDS),
+    )
+    found = [outcome.value or [] for outcome in looked_up]
+    answers: list[Check | None] = []
+    for name, outcome in zip(parsed, looked_up, strict=True):
+        problem = None
+        if not outcome.finished:
+            problem = "the lookup did not finish in time"
+        elif outcome.error is not None:
+            problem = f"the lookup failed: {type(outcome.error).__name__}"
+        answers.append(None if outcome.value else Check(name, "unresolved", None, None, problem))
     reachable = [index for index, answer in enumerate(answers) if answer is None]
     if not reachable:
         return tuple(answer for answer in answers if answer is not None)
@@ -437,9 +477,12 @@ def check_all(
                         *files[index],
                         fetch=fetch,
                         clock=clock,
+                        deadline=deadline,
                     )
                     for index in reachable
-                ]
+                ],
+                give_up,
+                inline_single=True,
             )
         finally:
             #
@@ -448,8 +491,15 @@ def check_all(
             #
             for file in reversed(placed):
                 file.remove()
-    for index, answer in zip(reachable, walked, strict=True):
-        answers[index] = answer
+    for index, walk in zip(reachable, walked, strict=True):
+        address = found[index][0]
+        if walk.value is not None:
+            answers[index] = walk.value
+        elif walk.finished:
+            said = f"the check failed: {type(walk.error).__name__}"
+            answers[index] = Check(parsed[index], "silent", address, None, said)
+        else:
+            answers[index] = Check(parsed[index], "silent", address, None, "did not answer in time")
     return tuple(answer for answer in answers if answer is not None)
 
 
@@ -474,26 +524,39 @@ def _place(webroot: Path, token: str, content: bytes) -> _Placed:
         ) from error
 
 
-def _side_by_side[T](work: Sequence[Callable[[], T]]) -> list[T]:
-    """Each piece of work in a thread of its own, the answers in the work's order.
+@dataclass(slots=True)
+class _Outcome[T]:
+    """What one piece of work gave by the deadline: its value, its error, or neither (not finished)."""
 
-    One piece alone runs here, as `check` always has. Daemon threads, so a
-    SIGTERM in the waiting thread is not held up by a fetch that drips: the
-    files are removed and the process goes, the fetch with it. A failure in
-    one is raised here once all have ended.
+    value: T | None = None
+    error: Exception | None = None
+    finished: bool = False
+
+
+def _side_by_side[T](
+    work: Sequence[Callable[[], T]], give_up: float, *, inline_single: bool = False
+) -> list[_Outcome[T]]:
+    """Each piece of work in a thread of its own, the outcomes in the work's order.
+
+    Every piece is judged alone: one that raises, or has not finished when
+    `give_up` (a `time.monotonic` reading) comes, costs only its own answer.
+    Daemon threads, so a SIGTERM in the waiting thread is not held up by a
+    fetch that drips, and a piece left behind goes with the process. With
+    `inline_single` one piece runs here, as `check` always has.
     """
 
-    if len(work) == 1:
-        return [work[0]()]
-    results: list[T | None] = [None] * len(work)
-    failures: list[BaseException] = []
+    outcomes: list[_Outcome[T]] = [_Outcome() for _ in work]
 
     def run(index: int) -> None:
         try:
-            results[index] = work[index]()
-        except BaseException as error:  # noqa: BLE001 - raised in the waiting thread below
-            failures.append(error)
+            outcomes[index].value = work[index]()
+        except Exception as error:  # noqa: BLE001 - this piece's answer, not the check's
+            outcomes[index].error = error
+        outcomes[index].finished = True
 
+    if inline_single and len(work) == 1:
+        run(0)
+        return outcomes
     threads = [
         threading.Thread(target=run, args=(index,), daemon=True, name=f"http01-check-{index}")
         for index in range(len(work))
@@ -501,10 +564,8 @@ def _side_by_side[T](work: Sequence[Callable[[], T]]) -> list[T]:
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join()
-    if failures:
-        raise failures[0]
-    return cast("list[T]", results)
+        thread.join(max(0.0, give_up - time.monotonic()))
+    return outcomes
 
 
 def _walk(
@@ -515,8 +576,8 @@ def _walk(
     *,
     fetch: Fetch,
     clock: Callable[[], float],
+    deadline: float,
 ) -> Check:
-    deadline = clock() + TOTAL_SECONDS
     url = f"http://{name}/{CHALLENGE_PATH}/{token}"
     address = first
     status: int | None = None
@@ -528,8 +589,23 @@ def _walk(
             if left <= 0:
                 raise TimeoutError
             reply = fetch(url, min(CONNECT_SECONDS, left))
-        except (OSError, http.client.HTTPException) as error:
-            reason = _reason(error, port)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            #
+            # A ValueError (a UnicodeError among them) is a redirect to a name
+            # the connection cannot even encode, such as an empty label.
+            #
+            if isinstance(error, ValueError):
+                if hop > 0:
+                    return Check(
+                        name,
+                        "other",
+                        address,
+                        status,
+                        "redirected to an address that is not one",
+                    )
+                reason = f"port {port} could not be reached ({type(error).__name__})"
+            else:
+                reason = _reason(error, port)
             if hop == 0:
                 return Check(name, "silent", address, None, reason)
             #

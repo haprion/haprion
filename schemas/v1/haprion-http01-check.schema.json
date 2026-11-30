@@ -45,7 +45,7 @@
           "oneOf": [{ "type": "integer", "minimum": 100, "maximum": 599 }, { "type": "null" }]
         },
         "problem": {
-          "description": "Why nothing answered (silent), or where a redirect led nowhere (other).",
+          "description": "Why nothing answered (silent), where a redirect led nowhere (other), or why a lookup gave no answer (unresolved).",
           "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 1024 }, { "type": "null" }]
         }
       },

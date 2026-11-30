@@ -99,17 +99,8 @@ def main(
             exit_codes.OK,
         )
     checks = [http01_check.Check(**checked) for checked in result["checks"]]
-    #
-    # One name is its sentence whole, as before pass Ä; several are a line
-    # each, and where they were checked from once below them.
-    #
-    if len(checks) == 1:
-        out.write(checks[0].sentence() + "\n")
-        return exit_codes.OK
-    for checked in checks:
-        out.write(checked.sentence(where_from=False) + "\n")
-    if any(checked.answer != "unresolved" for checked in checks):
-        out.write(http01_check.WHERE + "\n")
+    for _, line in http01_check.answer_lines(checks):
+        out.write(line + "\n")
     return exit_codes.OK
 
 

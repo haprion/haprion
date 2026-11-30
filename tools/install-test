@@ -1054,7 +1054,10 @@ class Run:
         answer given, the policy has `/var/www/acme`, step 07 has opened it for
         the units and step 05 has the interface's own site serve the challenge
         path on port 80 - for any name, which is what a cluster's rule sends
-        on. Two names come back with the file, and it is gone after each.
+        on. One name, then two in one request, come back with the file, and it
+        is gone after each. The two are fetched side by side in threads of the
+        helper (pass Ä), so this is where its unit's sandbox is seen to allow
+        them.
         """
 
         webroot = "/var/www/acme"
@@ -1077,9 +1080,9 @@ class Run:
                 "s.sendall(sys.stdin.buffer.read()); s.shutdown(socket.SHUT_WR); "
                 "print(s.makefile().read())"
             )
-            for name, expected in (
-                ("http01.example.com", "reached"),
-                ("other.example.com", "reached"),
+            for names in (
+                ["http01.example.com"],
+                ["http01.example.com", "other.example.com"],
             ):
                 request = json.dumps(
                     {
@@ -1087,7 +1090,7 @@ class Run:
                         "operation": "http01_check",
                         "cluster": None,
                         "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
-                        "parameters": {"name": name},
+                        "parameters": {"names": names},
                     }
                 )
                 _, answer = self.on(
@@ -1096,19 +1099,24 @@ class Run:
                     stdin=request + "\n",
                 )
                 try:
-                    result = json.loads(answer)["result"] or {}
+                    checks = json.loads(answer)["result"]["checks"]
+                    answered = [(checked["name"], checked["answer"]) for checked in checks]
                 except (ValueError, KeyError, TypeError):
-                    result = {}
-                if result.get("answer") != expected:
+                    answered = []
+                if answered != [(name, "reached") for name in names]:
                     raise Failed(
-                        f"the web's socket did not answer {expected} for {name}:\n{answer}"
+                        f"the web's socket did not answer reached for {', '.join(names)}:\n{answer}"
                     )
                 _, left = self.on("mgr", f"find {webroot} -mindepth 1 -type f")
                 if left.strip():
                     raise Failed(f"the check left a file in the webroot:\n{left}")
-            _, said = self.on("mgr", "haprion-http01-check http01.example.com")
-            if not said.startswith("Reached: a test file in the webroot came back"):
-                raise Failed(f"haprion-http01-check did not say the file came back:\n{said}")
+            _, said = self.on("mgr", "haprion-http01-check http01.example.com other.example.com")
+            lines = said.splitlines()
+            if len(lines) != 3 or not all(
+                line.startswith("Reached: a test file in the webroot came back")
+                for line in lines[:2]
+            ):
+                raise Failed(f"haprion-http01-check did not say both files came back:\n{said}")
         finally:
             self.on(
                 "mgr",

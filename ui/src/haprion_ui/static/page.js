@@ -73,7 +73,9 @@
   // data-submit-when-changed: a form whose submit button stays greyed while
   // every field holds what the page drew, or a required one is empty - saving
   // it would change nothing (26-11-29, *Save certificate* on a BMC). The
-  // server answers an unchanged form with nothing done as well.
+  // button is drawn live and greyed here once the page has loaded, so without
+  // script it posts as it always did; the server answers an unchanged form
+  // with nothing done.
   //
   const wireChangeForms = () => {
     document.querySelectorAll("form[data-submit-when-changed]").forEach((form) => {

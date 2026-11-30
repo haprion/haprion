@@ -2,8 +2,8 @@
 
 Runs as root. The command line carries a domain, its further names, a method
 and target names; everything certbot is told beyond that is fixed in the
-engine or read from the runtime policy. The clusters named are rolled out at the end, with the
-same `haprion-cert-deploy` the certbot hook uses.
+engine or read from the runtime policy. The clusters named are rolled out at
+the end, with the same `haprion-cert-deploy` the certbot hook uses.
 
 The result carries how long it took, in two numbers: certbot alone, and the
 whole run. Phase 11 lives or dies on the second one being under five minutes.
@@ -47,7 +47,8 @@ USAGE = (
     "                        name without the asterisk.\n"
     "  --san <name>          A further name the certificate covers, a wildcard\n"
     "                        (DNS-01) or not. May be repeated; at most 32 names\n"
-    "                        in all, the domain's included.\n"
+    "                        in all, the domain's included, and a wildcard\n"
+    "                        domain counts as two (*.example.com and example.com).\n"
     "  --method dns-01       DNS challenge through the credential file named by\n"
     "                        acme.dns_cloudflare_credentials in the runtime policy.\n"
     "  --dns-profile <id>    Materialized provider profile for DNS-01. Omit only\n"

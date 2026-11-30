@@ -110,7 +110,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="form-grid bmc-fields">
       <label><span class="field-title">Certificate</span><select name="certificate" required><option value="">Choose…</option>{% for choice in choices %}<option value="{{ choice }}"{% if choice == row.certificate %} selected{% endif %}>{{ choice }}</option>{% endfor %}</select></label>
-      <div class="field"><span class="field-title" aria-hidden="true">&nbsp;</span><button class="secondary-button" type="submit" disabled>Save certificate</button></div>
+      <div class="field"><span class="field-title" aria-hidden="true">&nbsp;</span><button class="secondary-button" type="submit">Save certificate</button></div>
     </div>
   </form>
   <form method="post" action="/certificates/receivers/bmc/{{ row.identifier }}/install" class="editor-actions editor-submit">

@@ -22,7 +22,7 @@ ORIGIN = "http://page-js.test"
 FORM = """<!doctype html><html><head><script defer src="/page.js"></script></head><body>
 <form data-submit-when-changed>
   <select name="certificate" required>{options}</select>
-  <button type="submit" disabled>Save certificate</button>
+  <button type="submit">Save certificate</button>
 </form>
 </body></html>"""
 

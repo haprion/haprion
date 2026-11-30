@@ -4,9 +4,9 @@ Phase 11's gate is stated in minutes: a form, a button, and a usable
 certificate on the chosen targets in under five. This is the form. What it
 collects is exactly what `haprion-cert-issue` accepts - a domain, the further
 names it covers (pass Ä), a challenge method, and targets the registry already
-knows - and nothing it collects is
-trusted further than the queue: the helper checks every field again against
-the runtime policy, which the interface cannot read.
+knows - and nothing it collects is trusted further than the queue: the helper
+checks every field again against the runtime policy, which the interface
+cannot read.
 
 One implementation of the domain rule, not two. The name typed here becomes a
 certbot lineage, a file under the distribution root and a registry key, and
@@ -231,6 +231,13 @@ def normalise(form: IssueForm) -> IssueForm:
     )
 
 
+#
+# The most a names box takes: the most names, a name's bytes each. The page
+# stops the typing at it and the server refuses a longer post.
+#
+NAMES_FIELD_BYTES = MAX_NAMES * 256
+
+
 def names_from_text(text: str) -> tuple[str, ...]:
     """The *Subject alternative names (SAN)* box as lines: one name per line, as the page asks.
 
@@ -441,7 +448,8 @@ def names_of(form: IssueForm) -> tuple[str, tuple[str, ...], bool]:
         return parse_names(form.domain, form.names)
     except IssueError as problem:
         raise FormProblem(
-            f"A certificate covers at most {MAX_NAMES} names, the domain's included."
+            f"A certificate covers at most {MAX_NAMES} names, the domain's included"
+            " (a wildcard domain counts as two: *.example.com and example.com)."
         ) from problem
 
 

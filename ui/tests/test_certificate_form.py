@@ -994,10 +994,17 @@ class CheckingHttpOnTheForm(CertificateFormRouteTestCase):
         ask.assert_not_called()
         self.assertEqual(
             self.answer_of(response.text),
-            "A certificate covers at most 32 names, the domain's included.",
+            "A certificate covers at most 32 names, the domain's included"
+            " (a wildcard domain counts as two: *.example.com and example.com).",
         )
         self.assertNotIn("parameters.names", response.text)
         self.assertIn("status-critical", response.text)
+
+    def test_the_names_box_stops_the_typing_where_the_server_refuses(self) -> None:
+        with mock.patch("haprion.http01_check_socket.ask", return_value=(CHECKS["reached"],)):
+            response = self.check(self.writing_client())
+
+        self.assertIn(f'name="names" rows="4" maxlength="{32 * 256}"', response.text)
 
     def test_a_check_error_is_drawn_as_its_sentence(self) -> None:
         error = CheckError("unavailable", "the HTTP-01 check helper is not running")

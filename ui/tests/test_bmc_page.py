@@ -490,13 +490,13 @@ class ABmcCarryingACertificate(BmcPageTestCase):
         self.assertEqual(self.asked, [])
         self.assertNotIn("bmc_assigned", self.audit)
 
-    def test_save_certificate_is_greyed_until_another_is_chosen(self) -> None:
+    def test_save_certificate_is_drawn_live_and_greyed_by_the_script(self) -> None:
         page = self.writing_client().get(PAGE).text
 
         form = page[page.index(f'action="{PAGE}/assign"') :]
         form = form[: form.index("</form>")]
         self.assertIn("data-submit-when-changed", form)
-        self.assertIn('type="submit" disabled>Save certificate</button>', form)
+        self.assertIn('type="submit">Save certificate</button>', form)
 
     def test_change_types_the_account_again_from_the_saved_bmc(self) -> None:
         page = self.writing_client().get(f"{PAGE}?do=change").text

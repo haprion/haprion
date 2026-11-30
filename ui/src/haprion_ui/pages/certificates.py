@@ -66,7 +66,7 @@ from haprion_ui.views import (
 # The *Subject alternative names (SAN)* box (pass Ä): room for the most names
 # a certificate covers at their longest, with a line break each.
 #
-NAMES_FIELD_BYTES = 32 * 256
+NAMES_FIELD_BYTES = certificate_form.NAMES_FIELD_BYTES
 
 
 def _names_a_host(value: str) -> bool:
@@ -199,8 +199,9 @@ def build_router(config: Config) -> APIRouter:
             features.CERT_RECEIVERS
         ):
             #
-            # A certificate to take out and install by hand (B255): one name,
-            # no targets, its key downloaded from the row.
+            # A certificate to take out and install by hand (B255): no wildcard
+            # name, no target but the one BMC it is for, its key downloaded
+            # from the row.
             #
             # No CSR here: the key must stay with the manager to be exported.
             method = certificate_form.EMPTY_FORM.method if typed.method == "csr" else typed.method
@@ -1037,6 +1038,7 @@ def build_router(config: Config) -> APIRouter:
                 "form": certificate_form.normalise(form),
                 "choices": choices,
                 "key_types": certificate_form.KEY_TYPE_LABELS,
+                "names_max_length": NAMES_FIELD_BYTES,
                 "problem": problem,
                 "http01_answers": http01,
                 "certificate_job": jobs.certificate_in_flight(

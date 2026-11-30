@@ -6,8 +6,8 @@ the boundary: a bounded request in, one envelope out, and no way to name a
 file, a directory, an account or a certbot flag.
 
 What the caller may decide: a domain, its further names, a challenge method,
-and targets that the registry already knows. Everything certbot is told beyond that is fixed in the
-engine or read from the runtime policy.
+and targets that the registry already knows. Everything certbot is told beyond
+that is fixed in the engine or read from the runtime policy.
 """
 
 from __future__ import annotations

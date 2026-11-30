@@ -2222,3 +2222,40 @@ class AnAcknowledgementHoldsWhatItWasGivenFor(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+
+
+def evidence_subjects(through: str | None = None) -> dict[str, str]:
+    """The subject field per operation in the newest `job_attention_evidence`, up to a revision."""
+
+    newest: dict[str, str] = {}
+    for path in sorted(MIGRATIONS.glob("[0-9]*.py")):
+        if through is not None and path.name[:4] > through:
+            break
+        text = path.read_text()
+        start = text.find("FUNCTION public.job_attention_evidence()")
+        if start < 0:
+            continue
+        body = text[start : text.index("end as named", start)]
+        newest = dict(re.findall(r"when '(\w+)' then payload->'(\w+)'", body))
+    return newest
+
+
+class TheEvidenceKeepsWhatThePageReads(unittest.TestCase):
+    """Review 26-11-30, ÄR05: the pruning's subjects are the page's.
+
+    `job_attention_evidence` keeps the newest finished job per cluster, step
+    and subject; an operation it does not name is kept once per cluster, so a
+    failure on one subject was pruned by a success on another while the page
+    still keyed it apart. The database suite holds the two to one answer for
+    the jobs it builds; this holds the lists.
+    """
+
+    def test_every_operation_with_a_subject_has_it_in_the_function(self) -> None:
+        self.assertEqual(evidence_subjects(), jobs.SUBJECT_FIELDS)
+
+    def test_the_function_before_0127_left_three_out(self) -> None:
+        missing = set(jobs.SUBJECT_FIELDS) - set(evidence_subjects(through="0126"))
+        self.assertEqual(missing, {"blocklist_apply", "bmc_install", "path_list_apply"})

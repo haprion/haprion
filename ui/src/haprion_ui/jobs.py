@@ -29,6 +29,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from haprion import exit_codes, held_ports, node_enrollment, server_names
+from haprion.cert_issue import IssueError, parse_domain
 from haprion.deploy_run import (
     CERTIFICATES_NOT_DEPLOYED,
     TRAFFIC_STREAM_NEXT_COMMAND,
@@ -352,6 +353,20 @@ _UNFINISHED = {
 }
 
 
+def _certificate_id(domain: str) -> str:
+    """The certificate an issue is for: `*.example.com` and `example.com` are one, as a renewal's ID is.
+
+    The raw text when it cannot be read as a domain, so a payload nobody
+    validated still has a subject. The evidence the retention keeps (0091) is
+    keyed on the raw domain, finer than this, so it keeps every row this reads.
+    """
+
+    try:
+        return parse_domain(domain)[0]
+    except IssueError:
+        return domain
+
+
 def subjects(job: Job) -> tuple[str, ...]:
     """What a job acted on inside its cluster, each on its own; ("",) for the cluster itself.
 
@@ -368,7 +383,7 @@ def subjects(job: Job) -> tuple[str, ...]:
     payload = job.payload if isinstance(job.payload, dict) else {}
     value = payload.get(field) if field else None
     if isinstance(value, str):
-        return (value,)
+        return (_certificate_id(value) if job.operation == "cert_issue" else value,)
     if isinstance(value, list) and value and all(isinstance(item, str) for item in value):
         return tuple(sorted(set(value)))
     return ("",)

@@ -139,6 +139,32 @@ class EachKindComesAndGoes(unittest.TestCase):
         done_x = issue(3, "x.example.com", "done", 10)
         self.assertEqual(attention.from_jobs([failed_x, done_y, done_x]), [])
 
+    def test_the_names_of_one_certificate_are_one_subject(self) -> None:
+        """Pass Ä review: `*.example.com` and `example.com` are the same certificate ID."""
+
+        def issue(job_id: int, domain: str, state: str, minutes: int, **payload: Any) -> Any:
+            row = job(state=state, outcome=state, operation="cert_issue", cluster=None)
+            return replace(
+                row,
+                id=job_id,
+                payload={"domain": domain, **payload},
+                created_at=NOW - timedelta(minutes=minutes),
+            )
+
+        failed = issue(1, "*.example.com", "failed", 30)
+        self.assertEqual(jobs.subjects(failed), ("example.com",))
+        self.assertEqual(len(attention.from_jobs([failed])), 1)
+        # Issued again under the plain name: the same certificate.
+        done = issue(2, "example.com", "done", 20, names=["*.example.com"])
+        self.assertEqual(attention.from_jobs([failed, done]), [])
+        # A renewal's subject is the ID, which ends a failed issue of it.
+        renewed = issue(3, "example.com", "done", 10, renew=True)
+        self.assertEqual(attention.from_jobs([failed, renewed]), [])
+        # And the other way round.
+        failed_plain = issue(4, "example.com", "failed", 30)
+        done_wild = issue(5, "*.example.com", "done", 20)
+        self.assertEqual(attention.from_jobs([failed_plain, done_wild]), [])
+
     def test_a_certificate_that_was_issued_and_not_distributed_says_so(self) -> None:
         """Review 26-10-29, O02: it read *Certificate issue failed* until a second issue."""
 

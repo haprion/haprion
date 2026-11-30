@@ -311,7 +311,7 @@ class SeveralNamesAtOnce(Scenario):
 
     def test_sigterm_during_the_fetches_removes_every_file(self) -> None:
         def fetch(url: str, _timeout: float) -> Reply:
-            if NAME in url:
+            if urlsplit(url).hostname == NAME:
                 os.kill(os.getpid(), signal.SIGTERM)
             return Reply(404, b"", None, ADDRESS)
 
@@ -354,7 +354,7 @@ class EachNameOnItsOwn(Scenario):
         served = Webroot(self.webroot)
 
         def fetch(url: str, timeout: float) -> Reply:
-            if "bad.example.com" in url:
+            if urlsplit(url).hostname == "bad.example.com":
                 raise RuntimeError("boom")
             return served(url, timeout)
 
@@ -381,9 +381,9 @@ class EachNameOnItsOwn(Scenario):
         served = Webroot(self.webroot)
 
         def fetch(url: str, timeout: float) -> Reply:
-            if "bad.example.com" in url:
+            if urlsplit(url).hostname == "bad.example.com":
                 return Reply(302, b"", "http://a..example.com/x", ADDRESS)
-            if "a..example.com" in url:
+            if urlsplit(url).hostname == "a..example.com":
                 return http01_check.fetch(url, timeout)
             return served(url, timeout)
 
@@ -477,7 +477,7 @@ class EachNameOnItsOwn(Scenario):
         served = Webroot(self.webroot)
 
         def fetch(url: str, timeout: float) -> Reply:
-            if "slow.example.com" in url:
+            if urlsplit(url).hostname == "slow.example.com":
                 release.wait(10)
             return served(url, timeout)
 

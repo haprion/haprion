@@ -62,6 +62,12 @@ from haprion_ui.views import (
     zip_response,
 )
 
+#
+# The *Subject alternative names (SAN)* box (pass Ä): room for the most names
+# a certificate covers at their longest, with a line break each.
+#
+NAMES_FIELD_BYTES = 32 * 256
+
 
 def _names_a_host(value: str) -> bool:
     """A BMC's ID that is a name a certificate can be for, not an address."""
@@ -163,7 +169,7 @@ def build_router(config: Config) -> APIRouter:
             )
         #
         # The kind switch carries what is already filled in (2026-10-06) -
-        # the name, the CA and its profile - so changing kind does not empty
+        # the names, the CA and its profile - so changing kind does not empty
         # the form. Only drawn into the fields; the submission checks them
         # like any other.
         #
@@ -171,6 +177,7 @@ def build_router(config: Config) -> APIRouter:
         typed = replace(
             certificate_form.EMPTY_FORM,
             domain=query.get("domain", "")[:255],
+            names=certificate_form.names_from_text(query.get("names", "")[:NAMES_FIELD_BYTES]),
             method=query.get("method") or certificate_form.EMPTY_FORM.method,
             dns_profile=query.get("dns_profile", "")[:255],
             ndes_profile=query.get("ndes_profile", "")[:255],
@@ -206,6 +213,7 @@ def build_router(config: Config) -> APIRouter:
     def new_certificate_submit(
         request: Request,
         domain: str = Form(default="", max_length=255),
+        names: str = Form(default="", max_length=NAMES_FIELD_BYTES),
         method: str = Form(default="", max_length=16),
         cluster: Sequence[str] = Form(default=()),
         receiver: Sequence[str] = Form(default=()),
@@ -229,6 +237,7 @@ def build_router(config: Config) -> APIRouter:
 
         form = certificate_form.IssueForm(
             domain=domain,
+            names=certificate_form.names_from_text(names),
             method=method,
             dns_profile=dns_profile,
             ndes_profile=ndes_profile,
@@ -311,6 +320,7 @@ def build_router(config: Config) -> APIRouter:
     def check_http01(
         request: Request,
         domain: str = Form(default="", max_length=255),
+        names: str = Form(default="", max_length=NAMES_FIELD_BYTES),
         method: str = Form(default="", max_length=16),
         cluster: Sequence[str] = Form(default=()),
         receiver: Sequence[str] = Form(default=()),
@@ -344,6 +354,7 @@ def build_router(config: Config) -> APIRouter:
         form = certificate_form.normalise(
             certificate_form.IssueForm(
                 domain=domain,
+                names=certificate_form.names_from_text(names),
                 method=method,
                 dns_profile=dns_profile,
                 ndes_profile=ndes_profile,

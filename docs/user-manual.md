@@ -2508,11 +2508,13 @@ haprion-cert-publish --certificate example.com   # one registered certificate on
 ### Issuing a certificate
 
 *New certificate* on the *Certificates* page opens the form. *Domain* becomes the certificate's name;
-`*.example.com` also covers `example.com`. *Certificate authority and challenge* is one of four:
+`*.example.com` also covers `example.com`. *Subject alternative names (SAN)* is optional: further names
+the same certificate covers, one per line, such as `www.example.com` or `*.example.org`. A certificate
+covers at most 32 names, the domain's included. *Certificate authority and challenge* is one of four:
 
 - *DNS-01* - Let's Encrypt, proved with a DNS record; wildcards included. *DNS profile* is the DNS
   profile it uses, chosen from the ones in effect ([The life of a profile](#the-life-of-a-profile)).
-- *HTTP-01* - Let's Encrypt, proved through the webroot; single names only. It is greyed, with the reason
+- *HTTP-01* - Let's Encrypt, proved through the webroot; no wildcards. It is greyed, with the reason
   beside it, while the runtime policy names no `acme.webroot`.
 - *NDES* - the organisation's Microsoft AD CS; wildcards included. *NDES profile* is the NDES profile
   ([Enrolling and renewing through NDES](#enrolling-and-renewing-through-ndes)). Greyed while no profile is
@@ -2531,7 +2533,7 @@ offers *Installed by hand*: a certificate with no targets, downloaded with its k
 ([Certificates installed by hand](#certificates-installed-by-hand)).
 
 The form chooses among the receivers and BMCs already registered. A new one is registered on the
-*Receivers* page ([Registering a receiver](#registering-a-receiver)). The form refuses a wildcard over HTTP-01
+*Receivers* page ([Registering a receiver](#registering-a-receiver)). The form refuses a wildcard name over HTTP-01
 before anything is queued, and a target it did not offer. What else HTTP-01 needs, the *HTTP-01* page included, is in
 [ACME configuration and challenge routing](#acme-configuration-and-challenge-routing).
 
@@ -2590,7 +2592,12 @@ sudo haprion-cert-issue --domain '*.example.net' --method dns-01 --dns-profile c
   --cluster alpha --receiver lb-01.example.net
 sudo haprion-cert-issue --domain intranet.example.com --method dns-01 --dns-profile cf-main \
   --receiver certserver1.example.net --format certserver1.example.net=pkcs12
+sudo haprion-cert-issue --domain app.example.com --san www.example.com --san '*.example.org' \
+  --method dns-01 --dns-profile cf-main --cluster alpha
 ```
+
+Each `--san` is a further name, as in the form's *SAN* box. A renewal asks for the same names again:
+certbot keeps them with the lineage.
 
 The ACME policy and challenge routes must already be configured; see
 [ACME configuration and challenge routing](#acme-configuration-and-challenge-routing).
@@ -3128,7 +3135,7 @@ out, and you install it by hand. This is behind the **Certificates for other hos
 with the receivers.
 
 **Making one.** *New certificate* → *Installed by hand* (the switch under *Targets*). It is the same
-form, for one host name and with no targets.
+form, with no targets. *SAN* takes the device's other names, if it has any.
 
 - DNS-01, HTTP-01 or NDES; not CSR, because the point is a key that can be handed out.
 - The key is RSA 2048, which every device takes; several take no EC key.
@@ -3220,8 +3227,8 @@ and is away for about two minutes. The BMC's page opens and fills in within a fe
 **Requesting its certificate.** On the BMC's page, press *Request its certificate*. *New certificate*
 opens with the BMC ticked among the targets and its name as the domain. Choose DNS-01, HTTP-01 or NDES
 and press *Request the certificate*. Ticking a BMC greys the other targets and CSR: the certificate goes
-to the BMC alone, and its key has to go with it. The certificate names that one host: a wildcard is
-refused, since its key would answer for every name under it. A BMC that already carries a certificate
+to the BMC alone, and its key has to go with it. *SAN* takes the BMC's other names, if it has any. A
+wildcard is refused, since its key would answer for every name under it. A BMC that already carries a certificate
 cannot be ticked; choose another one on its page instead. Once the certificate is issued, the BMC's check runs
 within seconds and installs it, and the BMC restarts. Meanwhile its row says *Installing*. If the install
 fails, the certificate is still issued: the BMC's row says why, and *Install now* tries again.
@@ -5582,7 +5589,7 @@ curl -sS -X POST https://mgr.example.com/api/v1/certificates \
 
 | Path under `/api/v1` | What it does |
 |---|---|
-| `/certificates` | POST issues a certificate. The body is the *New certificate* form: `domain`, `method` (`dns-01`, `http-01` or `ndes`), `clusters`, `receivers`, `formats` (a receiver's name and `pem` or `pkcs12`), `dns_profile`, `ndes_profile` and `exportable` |
+| `/certificates` | POST issues a certificate. The body is the *New certificate* form: `domain`, `names` (the *SAN* box, a list), `method` (`dns-01`, `http-01` or `ndes`), `clusters`, `receivers`, `formats` (a receiver's name and `pem` or `pkcs12`), `dns_profile`, `ndes_profile` and `exportable` |
 | `/certificates/{certificate_id}/renew` | POST renews it the way its source is made: certbot again, or the NDES enrollment again. A certificate renewed with a file is refused (`409 cannot_renew`) |
 | `/certificates/{certificate_id}/targets` | PUT publishes it to more places or takes it from some: `action` is `add` or `remove`, with `clusters`, `receivers` and, for `add`, `formats`. Places that are already as asked are left out; if none is left, `409 no_change` |
 | `/certificates/{certificate_id}` | DELETE deletes it. A draft that still names it refuses it (`409 in_use`); what the nodes refuse, such as a certificate a published proxy uses, is on the job |

@@ -253,6 +253,8 @@ class IssueBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     domain: Name
+    names: list[Name] = Field(default_factory=list, max_length=100)
+    """*Subject alternative names (SAN)*: the further names beside `domain` (pass Ä)."""
     method: Annotated[str, Field(max_length=16)]
     clusters: list[Name] = Field(default_factory=list, max_length=100)
     receivers: list[Name] = Field(default_factory=list, max_length=100)
@@ -394,6 +396,7 @@ def certificate_issue(
     choices = certificate_choices(request, request.app.state.config)
     form = certificate_form.IssueForm(
         domain=body.domain,
+        names=tuple(body.names),
         method=body.method,
         dns_profile=body.dns_profile,
         ndes_profile=body.ndes_profile,

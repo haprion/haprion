@@ -14,6 +14,7 @@ import os
 import re
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 from uuid import UUID, uuid4
 
@@ -267,6 +268,36 @@ class TheCommandComesFromTheEngine(unittest.TestCase):
         parameters = json.loads(prepared.request)["parameters"]
         self.assertEqual(parameters["dns_profile"], "cf-main")
         self.assertNotIn("provider", parameters)
+
+    def test_certificate_issue_forwards_the_further_names(self) -> None:
+        """Pass Ä: `names` beside the domain, shape checked here and the rule in the engine."""
+
+        def prepared(**payload: Any) -> dict[str, Any]:
+            parameters: dict[str, Any] = json.loads(
+                operations.prepare(
+                    operation="cert_issue",
+                    cluster=None,
+                    request_id=REQUEST,
+                    payload={
+                        "domain": "app.example.com",
+                        "method": "dns-01",
+                        "clusters": ["alpha"],
+                        **payload,
+                    },
+                ).request
+            )["parameters"]
+            return parameters
+
+        self.assertEqual(prepared(names=["www.example.com"])["names"], ["www.example.com"])
+        self.assertNotIn("names", prepared())
+        for payload in (
+            {"names": "www.example.com"},
+            {"names": [7]},
+            {"names": ["*.example.org"], "exportable": True, "clusters": []},
+            {"names": ["www.example.com"], "renew": True},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(operations.BadPayload):
+                prepared(**payload)
 
     def test_a_certificate_job_outlasts_the_slowest_provider_s_certbot_run(self) -> None:
         issue = operations.prepare(

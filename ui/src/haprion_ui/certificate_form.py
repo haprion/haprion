@@ -2,8 +2,9 @@
 
 Phase 11's gate is stated in minutes: a form, a button, and a usable
 certificate on the chosen targets in under five. This is the form. What it
-collects is exactly what `haprion-cert-issue` accepts - a domain, a challenge
-method, and targets the registry already knows - and nothing it collects is
+collects is exactly what `haprion-cert-issue` accepts - a domain, the further
+names it covers (pass Ä), a challenge method, and targets the registry already
+knows - and nothing it collects is
 trusted further than the queue: the helper checks every field again against
 the runtime policy, which the interface cannot read.
 
@@ -27,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from haprion.cert_issue import METHODS, IssueError, parse_domain
+from haprion.cert_issue import MAX_NAMES, METHODS, IssueError, is_dns_name, parse_names
 from haprion.cert_request_state import DEFAULT_KEY_TYPE, KEY_TYPES
 from haprion.config import (
     DEFAULT_POLICY_PATH,
@@ -56,6 +57,8 @@ class IssueForm:
     method: str
     clusters: tuple[str, ...]
     receivers: tuple[str, ...]
+    names: tuple[str, ...] = ()
+    """*Subject alternative names (SAN)*: the further names, one per line (pass Ä)."""
     dns_profile: str = ""
     ndes_profile: str = ""
     formats: tuple[str, ...] = ()
@@ -65,11 +68,13 @@ class IssueForm:
     interface: bool = False
     """For the manager's own interface certificate (B188): no targets, published to nginx."""
     exportable: bool = False
-    """To be taken out and installed by hand (B255): one name, no targets, its key exported."""
+    """To be taken out and installed by hand (B255): no wildcard, no targets, its key exported."""
 
     @property
     def wildcard(self) -> bool:
-        return self.domain.strip().startswith("*.")
+        """Whether the domain or one of the further names is a wildcard."""
+
+        return any(name.strip().startswith("*.") for name in (self.domain, *self.names))
 
     def format_of(self, receiver_id: str) -> str:
         """What the page should show selected for a receiver when drawn again."""
@@ -211,6 +216,9 @@ def normalise(form: IssueForm) -> IssueForm:
 
     return IssueForm(
         domain=form.domain.strip().lower().rstrip("."),
+        names=tuple(
+            dict.fromkeys(name.strip().lower().rstrip(".") for name in form.names if name.strip())
+        ),
         method=form.method.strip(),
         dns_profile=form.dns_profile.strip(),
         ndes_profile=form.ndes_profile.strip(),
@@ -221,6 +229,16 @@ def normalise(form: IssueForm) -> IssueForm:
         interface=form.interface,
         exportable=form.exportable,
     )
+
+
+def names_from_text(text: str) -> tuple[str, ...]:
+    """The *Subject alternative names (SAN)* box as lines: one name per line, as the page asks.
+
+    Commas and spaces part names too, since a list pasted from elsewhere
+    often has them and no DNS name contains either.
+    """
+
+    return tuple(name for name in text.replace(",", " ").split() if name)
 
 
 def formats_from_fields(values: Iterable[str], receivers: Iterable[str]) -> dict[str, str]:
@@ -257,15 +275,9 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
     form = normalise(form)
     if not form.domain:
         raise FormProblem("A domain name is required.")
-    try:
-        name, _, wildcard = parse_domain(form.domain)
-    except IssueError as problem:
-        raise FormProblem(
-            "That is not a domain name the engine can issue for: lowercase labels "
-            "separated by dots, optionally starting with *. for a wildcard."
-        ) from problem
+    name, domains, wildcard = _names_of(form)
     if form.interface:
-        return _interface_payload(form, choices, name)
+        return _interface_payload(form, choices, name, domains)
     if name in choices.waiting:
         raise FormProblem(
             f"A signing request named {name} is already waiting for its certificate. "
@@ -312,7 +324,7 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
         # can act on before pressing the button.
         #
         raise FormProblem(
-            "A wildcard certificate needs DNS-01. HTTP-01 cannot prove a wildcard, "
+            "A wildcard name needs DNS-01. HTTP-01 cannot prove a wildcard, "
             "because no CA issues one against an HTTP challenge."
         )
     if form.method in {NDES_METHOD, CSR_METHOD}:
@@ -335,12 +347,12 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
         pass
     elif form.exportable:
         #
-        # B255: one host, no targets, and a CA the manager talks to - the key
-        # is made here and handed out, so a signing request's own key stays
-        # what it is.
+        # B255: no wildcard, no targets, and a CA the manager talks to - the
+        # key is made here and handed out, so a signing request's own key
+        # stays what it is.
         #
         if wildcard:
-            raise FormProblem("An exportable certificate names one host; no wildcard.")
+            raise FormProblem("An exportable certificate has no wildcard name.")
         if form.clusters or form.receivers:
             raise FormProblem(
                 "An exportable certificate has no targets; it is downloaded and installed by hand."
@@ -366,10 +378,9 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
     formats = formats_from_fields(form.formats, fetching)
     exportable = form.exportable or bmc is not None
     if form.method == CSR_METHOD:
-        name, names, _ = parse_domain(form.domain)
         request: dict[str, Any] = {
             "id": name,
-            "domains": [name, *[n for n in names if n != name]],
+            "domains": _cn_first(name, domains),
             "key_type": form.key_type or DEFAULT_KEY_TYPE,
             "clusters": list(form.clusters),
             "receivers": list(form.receivers),
@@ -380,13 +391,13 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
     if form.method == NDES_METHOD:
         #
         # The engine's own reading of the name: the base name is the ID and
-        # the CN, the wildcard a SAN beside it - the CN is never a wildcard.
+        # the CN, the wildcard and the further names SANs beside it - the CN
+        # is never a wildcard.
         #
-        name, names, _ = parse_domain(form.domain)
         enrollment: dict[str, Any] = {
             "id": name,
             "profile": form.ndes_profile,
-            "domains": [name, *[n for n in names if n != name]],
+            "domains": _cn_first(name, domains),
             "clusters": list(form.clusters),
             "receivers": list(form.receivers),
         }
@@ -401,6 +412,7 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
         "clusters": list(form.clusters),
         "receivers": list(form.receivers),
     }
+    payload.update(_further(form.domain, domains))
     if form.dns_profile:
         payload["dns_profile"] = form.dns_profile
     if formats:
@@ -408,6 +420,42 @@ def payload_from_form(form: IssueForm, choices: IssueChoices) -> dict[str, Any]:
     if exportable:
         payload["exportable"] = True
     return payload
+
+
+def _names_of(form: IssueForm) -> tuple[str, tuple[str, ...], bool]:
+    """The engine's reading of the domain and the further names, or a problem naming the field."""
+
+    try:
+        parse_names(form.domain)
+    except IssueError as problem:
+        raise FormProblem(
+            "That is not a domain name the engine can issue for: lowercase labels "
+            "separated by dots, optionally starting with *. for a wildcard."
+        ) from problem
+    if not all(is_dns_name(name) for name in form.names):
+        raise FormProblem(
+            "One of the subject alternative names is not a domain name: lowercase labels "
+            "separated by dots, optionally starting with *. for a wildcard, one per line."
+        )
+    try:
+        return parse_names(form.domain, form.names)
+    except IssueError as problem:
+        raise FormProblem(
+            f"A certificate covers at most {MAX_NAMES} names, the domain's included."
+        ) from problem
+
+
+def _cn_first(name: str, domains: Iterable[str]) -> list[str]:
+    """The names for NDES or a CSR: the base name first, as the CN, and the rest as SANs."""
+
+    return [name, *[domain for domain in domains if domain != name]]
+
+
+def _further(domain: str, domains: tuple[str, ...]) -> dict[str, Any]:
+    """`names` for a `cert_issue` payload: the names beyond the domain's own, when there are any."""
+
+    own = len(parse_names(domain)[1])
+    return {"names": list(domains[own:])} if len(domains) > own else {}
 
 
 def _bmc_of(form: IssueForm, choices: IssueChoices, *, wildcard: bool) -> str | None:
@@ -431,7 +479,7 @@ def _bmc_of(form: IssueForm, choices: IssueChoices, *, wildcard: bool) -> str | 
             "on the BMC's page."
         )
     if wildcard:
-        raise FormProblem("A certificate for a BMC names one host; no wildcard.")
+        raise FormProblem("A certificate for a BMC has no wildcard name.")
     if form.method == CSR_METHOD:
         raise FormProblem(
             "A certificate for a BMC comes from ACME or NDES, not a CSR: its key goes with it."
@@ -482,6 +530,7 @@ def form_from_payload(operation: str, payload: Mapping[str, Any]) -> IssueForm |
             method=method,
             clusters=clusters,
             receivers=receivers,
+            names=_texts(payload.get("names")),
             dns_profile=profile if isinstance(profile, str) else "",
             formats=fields,
             exportable=exportable,
@@ -490,14 +539,18 @@ def form_from_payload(operation: str, payload: Mapping[str, Any]) -> IssueForm |
     if not domains:
         return None
     #
-    # The form takes one name: the wildcard when one was asked for, since it
-    # covers the base name the engine puts first (`payload_from_form`).
+    # The base name is first, as the CN (`payload_from_form`). The domain is
+    # its wildcard when that was asked for, since the wildcard covers it; the
+    # rest are the further names.
     #
-    domain = next((name for name in domains if name.startswith("*.")), domains[0])
+    base = domains[0]
+    domain = f"*.{base}" if f"*.{base}" in domains else base
+    names = tuple(name for name in domains if name not in {base, f"*.{base}"})
     if operation == "cert_scep":
         profile = payload.get("profile")
         return IssueForm(
             domain=domain,
+            names=names,
             method=NDES_METHOD,
             clusters=clusters,
             receivers=receivers,
@@ -508,6 +561,7 @@ def form_from_payload(operation: str, payload: Mapping[str, Any]) -> IssueForm |
     key_type = payload.get("key_type")
     return IssueForm(
         domain=domain,
+        names=names,
         method=CSR_METHOD,
         clusters=clusters,
         receivers=receivers,
@@ -520,17 +574,19 @@ def _texts(value: Any) -> tuple[str, ...]:
     return tuple(item for item in value if isinstance(item, str)) if isinstance(value, list) else ()
 
 
-def _interface_payload(form: IssueForm, choices: IssueChoices, name: str) -> dict[str, Any]:
+def _interface_payload(
+    form: IssueForm, choices: IssueChoices, name: str, domains: tuple[str, ...]
+) -> dict[str, Any]:
     """The payload for the interface's own certificate (B188): no targets, the mark set.
 
-    The name must serve the interface. The engine refuses one that does not
-    before a CA is asked too; this says so in the form, beside the field.
+    One of the names must serve the interface. The engine refuses one that
+    does not before a CA is asked too; this says so in the form, beside the
+    field.
     """
 
     if not choices.manager:
         raise FormProblem("The interface's server name is not known yet; try again shortly.")
-    _base, names, _ = parse_domain(form.domain)
-    if not covers(names, choices.manager):
+    if not covers(domains, choices.manager):
         raise FormProblem(
             f"The certificate must name {choices.manager}, the name this interface is served on."
         )
@@ -543,7 +599,7 @@ def _interface_payload(form: IssueForm, choices: IssueChoices, name: str) -> dic
         return {
             "id": identifier,
             "profile": form.ndes_profile,
-            "domains": [name, *[n for n in names if n != name]],
+            "domains": _cn_first(name, domains),
             "clusters": [],
             "receivers": [],
             "interface": True,
@@ -553,7 +609,7 @@ def _interface_payload(form: IssueForm, choices: IssueChoices, name: str) -> dic
             raise FormProblem("Choose a key type from the list.")
         return {
             "id": interface_id_for(choices.manager, choices.taken),
-            "domains": [name, *[n for n in names if n != name]],
+            "domains": _cn_first(name, domains),
             "key_type": form.key_type or DEFAULT_KEY_TYPE,
             "clusters": [],
             "receivers": [],
@@ -571,7 +627,7 @@ def _interface_payload(form: IssueForm, choices: IssueChoices, name: str) -> dic
             "certificate after its domain, so this one cannot be issued beside it."
         )
     if form.wildcard and form.method != "dns-01":
-        raise FormProblem("A wildcard certificate needs DNS-01.")
+        raise FormProblem("A wildcard name needs DNS-01.")
     if (
         form.method == "dns-01"
         and choices.profiles_required
@@ -585,6 +641,7 @@ def _interface_payload(form: IssueForm, choices: IssueChoices, name: str) -> dic
         "receivers": [],
         "interface": True,
     }
+    payload.update(_further(form.domain, domains))
     if form.method == "dns-01" and form.dns_profile:
         payload["dns_profile"] = form.dns_profile
     return payload

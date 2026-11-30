@@ -976,7 +976,7 @@ def import_certificate(
             "name no cluster, and no receiver but the one BMC it is for",
         )
     if exportable and any(name.startswith("*.") for name in (facts.common_name or "", *facts.sans)):
-        raise ImportError_("bad_input", "an exportable certificate names one host; no wildcard")
+        raise ImportError_("bad_input", "an exportable certificate has no wildcard name")
     #
     # Somewhere to go: the same rule the web holds an import to, and the issuance
     # in the engine. A certificate with no target and neither mark is served to

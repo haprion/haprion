@@ -219,6 +219,20 @@ class IssuingACertificate(CertificateWriteCase):
                     self.send("POST", "/certificates", secret, body), 400, "bad_input"
                 )
 
+    def test_further_names_are_the_form_s_san_box(self) -> None:
+        """Pass Ä: `names` beside the domain, judged as the form judges them."""
+
+        secret = self.write()
+        payload = self.assertQueued(
+            self.issue_one(secret, names=["www.example.net", "*.example.org"]), "cert_issue"
+        )
+        self.assertEqual(payload["names"], ["www.example.net", "*.example.org"])
+        self.queued.clear()
+        self.events.clear()
+        response = self.issue_one(secret, names=["bad_name"])
+        self.assertRefused(response, 400, "bad_input")
+        self.assertIn("subject alternative names", response.json()["error"]["message"])
+
     def test_a_token_limited_to_clusters_issues_to_them_and_to_no_receiver(self) -> None:
         secret = self.write(clusters=["alpha"])
         self.assertRefused(self.issue_one(secret, clusters=["beta"]), 404, "not_found")

@@ -7,7 +7,8 @@ the code rather than by someone with a watch.
 
 What the caller may say, and what it may not
 --------------------------------------------
-A domain, a challenge method, and targets that the registry already knows.
+A domain, the further names the certificate covers (its SANs), a challenge
+method, and targets that the registry already knows.
 Nothing else reaches certbot. The credential file and the webroot come from
 the runtime policy; the account, the key type and the lineage name are fixed
 here. A caller that could pass an argument to certbot could pass
@@ -18,7 +19,11 @@ words.
 The lineage is the certificate ID. `example.com` and `*.example.com` both
 become the ID `example.com`; the wildcard form also covers the bare name, the
 way the installation's existing wildcard does, and requires DNS-01 because no
-CA issues a wildcard against an HTTP challenge (B36).
+CA issues a wildcard against an HTTP challenge (B36). Further names (pass Ä)
+follow the domain into certbot as `-d` each, in the order given; a wildcard
+among them requires DNS-01 the same way. They are not kept anywhere else:
+certbot's renewal configuration holds the lineage's names, and `certbot renew`
+asks for the same ones again.
 
 Order, and why
 --------------
@@ -120,6 +125,11 @@ KEY_TYPE = "ecdsa"
 
 type Method = Literal["dns-01", "http-01"]
 METHODS: tuple[Method, ...] = ("dns-01", "http-01")
+#
+# The most names one certificate covers, the domain's own included: the same
+# bound the NDES enrollment and the signing request keep (pass Ä).
+#
+MAX_NAMES = 32
 
 
 class IssueError(Exception):
@@ -160,7 +170,7 @@ class IssueRequest:
     interface: bool = False
     """The manager's own interface certificate (B188): no targets, published to nginx."""
     exportable: bool = False
-    """To be taken out and installed by hand (B255): one name, no targets, an RSA key."""
+    """To be taken out and installed by hand (B255): no wildcard, no targets, an RSA key."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,9 +246,36 @@ def parse_domain(text: str) -> tuple[str, tuple[str, ...], bool]:
     return name, domains, wildcard
 
 
+def is_dns_name(text: str) -> bool:
+    """A name a certificate may cover: a host name, or `*.` and one."""
+
+    return HOSTNAME.fullmatch(text[2:] if text.startswith("*.") else text) is not None
+
+
+def parse_names(domain: str, names: Sequence[str] = ()) -> tuple[str, tuple[str, ...], bool]:
+    """The certificate ID, every name it covers in certbot's order, and whether one is a wildcard.
+
+    The domain's own names first, as `parse_domain` gives them, then each
+    further name once, in the order given (pass Ä). The ID is the domain's
+    alone: a further name never names the certificate.
+    """
+
+    certificate_id, covered, _ = parse_domain(domain)
+    domains = list(covered)
+    for name in names:
+        if not isinstance(name, str) or not is_dns_name(name):
+            raise IssueError("bad_input", f"not a domain name: {name!r}")
+        if name not in domains:
+            domains.append(name)
+    if len(domains) > MAX_NAMES:
+        raise IssueError("bad_input", f"a certificate covers at most {MAX_NAMES} names")
+    return certificate_id, tuple(domains), any(name.startswith("*.") for name in domains)
+
+
 def build_request(
     *,
     domain: str,
+    names: Sequence[str] = (),
     method: str,
     clusters: Sequence[str],
     receivers: Sequence[str],
@@ -248,7 +285,7 @@ def build_request(
     interface: bool = False,
     exportable: bool = False,
 ) -> IssueRequest:
-    certificate_id, domains, wildcard = parse_domain(domain)
+    certificate_id, domains, wildcard = parse_names(domain, names)
     #
     # Its receivers are read against the registry below: one of them may be
     # the BMC an exportable certificate goes to (pass Å).
@@ -258,7 +295,8 @@ def build_request(
         raise IssueError("bad_input", f"method must be one of: {', '.join(METHODS)}")
     if wildcard and method != "dns-01":
         raise IssueError(
-            "bad_input", "a wildcard certificate needs DNS-01; HTTP-01 cannot prove a wildcard"
+            "bad_input",
+            "a certificate with a wildcard name needs DNS-01; HTTP-01 cannot prove a wildcard",
         )
     if dns_profile is not None:
         try:
@@ -346,16 +384,16 @@ def build_request(
 def check_exportable(exportable: bool, *, wildcard: bool, targets: bool, interface: bool) -> None:
     """The limits an exportable certificate is made within (B255), shared by every way to make one.
 
-    One name and no wildcard: its key leaves the manager, and a wildcard's key
-    taken out answers for every name under it. No targets and not the
-    interface's: a certificate this installation serves must not be one whose
-    key can be downloaded.
+    No wildcard among its names: its key leaves the manager, and a wildcard's
+    key taken out answers for every name under it. Several names are its
+    device's own (pass Ä). No targets and not the interface's: a certificate
+    this installation serves must not be one whose key can be downloaded.
     """
 
     if not exportable:
         return
     if wildcard:
-        raise IssueError("bad_input", "an exportable certificate names one host; no wildcard")
+        raise IssueError("bad_input", "an exportable certificate has no wildcard name")
     if targets or interface:
         raise IssueError(
             "bad_input",
@@ -788,6 +826,7 @@ def _add_entry(
 def issue(
     *,
     domain: str,
+    names: Sequence[str] = (),
     method: str,
     clusters: Sequence[str],
     receivers: Sequence[str],
@@ -809,6 +848,7 @@ def issue(
     started = time.monotonic()
     request = build_request(
         domain=domain,
+        names=names,
         method=method,
         clusters=clusters,
         receivers=receivers,

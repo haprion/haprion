@@ -2,7 +2,7 @@
 
 Some places that want a certificate will never be connected to this manager - a
 BMC, a NAS, a printer - and the certificate is installed there by hand. The
-registry marks such an entry `exportable` when it is made: one name, no targets.
+registry marks such an entry `exportable` when it is made: no wildcard, no targets.
 This is the only code that reads its key on behalf of somebody else, and it
 refuses every entry without the mark: a certificate a cluster or a receiver
 carries is never one whose key can be downloaded.

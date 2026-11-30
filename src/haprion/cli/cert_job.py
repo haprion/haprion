@@ -18,12 +18,13 @@ it would be the second one.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from typing import Any, BinaryIO, TextIO
 
 from haprion import exit_codes
-from haprion.config import CERTIFICATE_ID, CLUSTER_ID, RECEIVER_FORMATS, RECEIVER_ID
+from haprion.config import CERTIFICATE_ID, CLUSTER_ID, HOSTNAME, RECEIVER_FORMATS, RECEIVER_ID
 from haprion.envelope import failure
 from haprion.helper_protocol import (
     ClusterlessRequest,
@@ -134,6 +135,18 @@ def _identifiers(
     # twice is the same request as one that names it once.
     #
     return tuple(dict.fromkeys(checked))
+
+
+#
+# A name a certificate covers: a host name, or `*.` and one (pass Ä).
+#
+DNS_NAME = re.compile(r"^(\*\.)?" + HOSTNAME.pattern.removeprefix("^"))
+
+
+def names(parameters: Mapping[str, JsonValue], key: str = "names") -> tuple[str, ...]:
+    """The further names a certificate covers, beside its domain; shape only, as the targets."""
+
+    return _identifiers(parameters, key, DNS_NAME, "DNS name")
 
 
 def clusters(parameters: Mapping[str, JsonValue], key: str = "clusters") -> tuple[str, ...]:

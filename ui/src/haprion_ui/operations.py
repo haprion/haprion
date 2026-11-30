@@ -427,6 +427,7 @@ def _certificate_operation(
         _only(
             payload,
             "domain",
+            "names",
             "method",
             "dns_profile",
             "clusters",
@@ -472,10 +473,13 @@ def _certificate_operation(
                 raise BadPayload(str(exc)) from exc
             if method != "dns-01":
                 raise BadPayload("dns_profile belongs to dns-01 only")
+        names = payload.get("names", [])
+        if not isinstance(names, list) or not all(isinstance(name, str) and name for name in names):
+            raise BadPayload("names must be a list of DNS names")
         interface = _flag(payload, "interface", default=False)
         exportable = _flag(payload, "exportable", default=False)
-        if exportable and domain.startswith("*."):
-            raise BadPayload("an exportable certificate names one host; no wildcard")
+        if exportable and any(name.startswith("*.") for name in (domain, *names)):
+            raise BadPayload("an exportable certificate has no wildcard name")
         clusters, receivers = _targets(payload, interface=interface, exportable=exportable)
         formats = _formats(payload, receivers)
         return Prepared(
@@ -483,6 +487,7 @@ def _certificate_operation(
             request=cert_issue_helper.build_request(
                 str(request_id),
                 domain=domain,
+                names=tuple(names),
                 method=method,
                 clusters=clusters,
                 receivers=receivers,
@@ -563,7 +568,7 @@ def _certificate_operation(
         interface = _flag(payload, "interface", default=False)
         exportable = _flag(payload, "exportable", default=False)
         if exportable and any(name.startswith("*.") for name in domains):
-            raise BadPayload("an exportable certificate names one host; no wildcard")
+            raise BadPayload("an exportable certificate has no wildcard name")
         clusters, receivers = _targets(payload, interface=interface, exportable=exportable)
         formats = _formats(payload, receivers)
         return Prepared(

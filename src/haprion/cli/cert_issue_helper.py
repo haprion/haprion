@@ -5,8 +5,8 @@ measured is the same code path the interface will use. What this half adds is
 the boundary: a bounded request in, one envelope out, and no way to name a
 file, a directory, an account or a certbot flag.
 
-What the caller may decide: a domain, a challenge method, and targets that the
-registry already knows. Everything certbot is told beyond that is fixed in the
+What the caller may decide: a domain, its further names, a challenge method,
+and targets that the registry already knows. Everything certbot is told beyond that is fixed in the
 engine or read from the runtime policy.
 """
 
@@ -43,6 +43,7 @@ OPERATION = "cert_issue"
 PARAMETERS = frozenset(
     {
         "domain",
+        "names",
         "method",
         "clusters",
         "receivers",
@@ -63,6 +64,7 @@ def build_request(
     *,
     domain: str,
     method: str,
+    names: tuple[str, ...] = (),
     clusters: tuple[str, ...] = (),
     receivers: tuple[str, ...] = (),
     formats: Mapping[str, str] | None = None,
@@ -88,6 +90,12 @@ def build_request(
             "receivers": list(receivers),
             "dns_profile": dns_profile,
         }
+        #
+        # Carried only when there are some, so a request for one name is the
+        # request it was before pass Ä.
+        #
+        if names:
+            parameters["names"] = list(names)
         if formats:
             parameters["formats"] = dict(formats)
         if interface:
@@ -165,6 +173,7 @@ def main(
             raise HelperProtocolError(
                 "parameters.method must be a string", exit_code=exit_codes.REFUSED
             )
+        names = cert_job.names(request.parameters)
         clusters = cert_job.clusters(request.parameters)
         receivers = cert_job.receivers(request.parameters)
         formats = cert_job.formats(request.parameters, receivers)
@@ -212,6 +221,7 @@ def main(
         else:
             result = issue(
                 domain=domain,
+                names=names,
                 method=method,
                 clusters=clusters,
                 receivers=receivers,

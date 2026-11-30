@@ -174,7 +174,7 @@ class WhatTheFormRefuses(unittest.TestCase):
         # here rather than by a failed job on another page.
         #
         self.assertIn(
-            "wildcard certificate needs DNS-01",
+            "wildcard name needs DNS-01",
             problem_of(form(domain="*.example.com", method="http-01")),
         )
 
@@ -215,6 +215,127 @@ class WhatTheFormRefuses(unittest.TestCase):
 
 
 KEY = str(uuid4())
+
+
+class SeveralNames(unittest.TestCase):
+    """Pass Ä (26-11-30): *Subject alternative names (SAN)*, the further names beside the domain."""
+
+    def test_the_box_is_read_one_name_per_line(self) -> None:
+        self.assertEqual(
+            certificate_form.names_from_text(
+                "www.example.com\r\n api.example.com, cdn.example.com\n\n"
+            ),
+            ("www.example.com", "api.example.com", "cdn.example.com"),
+        )
+        self.assertEqual(certificate_form.names_from_text(""), ())
+
+    def test_further_names_travel_beside_the_domain_in_the_order_typed(self) -> None:
+        payload = certificate_form.payload_from_form(
+            form(names=("www.example.com", "*.example.org")), CHOICES
+        )
+
+        self.assertEqual(payload["domain"], "app.example.com")
+        self.assertEqual(payload["names"], ["www.example.com", "*.example.org"])
+
+    def test_they_are_trimmed_lowercased_and_the_domain_s_own_are_dropped(self) -> None:
+        payload = certificate_form.payload_from_form(
+            form(names=(" WWW.Example.com. ", "www.example.com", "app.example.com")), CHOICES
+        )
+        self.assertEqual(payload["names"], ["www.example.com"])
+        #
+        # A wildcard domain covers its base name already; a name it covers is
+        # not a further one, and a payload without further names is the one
+        # the form sent before pass Ä.
+        #
+        payload = certificate_form.payload_from_form(
+            form(domain="*.example.com", names=("example.com",)), CHOICES
+        )
+        self.assertNotIn("names", payload)
+
+    def test_a_name_that_is_not_one_is_refused_without_its_text(self) -> None:
+        said = problem_of(form(names=("www.example.com", "bad_name")))
+
+        self.assertIn("subject alternative names is not a domain name", said)
+        self.assertNotIn("bad_name", said)
+
+    def test_more_than_the_engine_takes_is_refused(self) -> None:
+        names = tuple(f"n{number}.example.com" for number in range(31))
+
+        payload = certificate_form.payload_from_form(form(names=names), CHOICES)
+        self.assertEqual(len(payload["names"]), 31)
+        self.assertIn("at most 32 names", problem_of(form(names=(*names, "one-more.example.com"))))
+
+    def test_a_wildcard_among_them_needs_dns_01(self) -> None:
+        self.assertIn(
+            "wildcard name needs DNS-01",
+            problem_of(form(method="http-01", names=("www.example.com", "*.example.org"))),
+        )
+
+    def test_an_exportable_certificate_takes_several_names_and_no_wildcard(self) -> None:
+        payload = certificate_form.payload_from_form(
+            form(clusters=(), exportable=True, names=("nas.example.com",)), CHOICES
+        )
+        self.assertEqual((payload["names"], payload["exportable"]), (["nas.example.com"], True))
+        self.assertIn(
+            "has no wildcard name",
+            problem_of(form(clusters=(), exportable=True, names=("*.example.com",))),
+        )
+
+    def test_ndes_and_a_csr_get_every_name_with_the_base_name_first(self) -> None:
+        choices = replace(CHOICES, ndes_profiles=("corp",))
+        for method, extra in (("ndes", {"ndes_profile": "corp"}), ("csr", {})):
+            with self.subTest(method=method):
+                payload = certificate_form.payload_from_form(
+                    form(
+                        domain="*.corp.example.com",
+                        method=method,
+                        names=("www.corp.example.com", "corp.example.com"),
+                        **extra,
+                    ),
+                    choices,
+                )
+                self.assertEqual(
+                    payload["domains"],
+                    ["corp.example.com", "*.corp.example.com", "www.corp.example.com"],
+                )
+
+    def test_the_interface_may_be_served_on_a_further_name(self) -> None:
+        choices = replace(CHOICES, manager="mgr.example.com", taken=())
+        payload = certificate_form.payload_from_form(
+            form(
+                domain="admin.example.com",
+                names=("mgr.example.com",),
+                clusters=(),
+                interface=True,
+            ),
+            choices,
+        )
+        self.assertEqual(
+            (payload["domain"], payload["names"], payload["interface"]),
+            ("admin.example.com", ["mgr.example.com"], True),
+        )
+        self.assertIn(
+            "must name mgr.example.com",
+            problem_of_with(
+                form(
+                    domain="admin.example.com",
+                    names=("www.example.com",),
+                    clusters=(),
+                    interface=True,
+                ),
+                choices,
+            ),
+        )
+
+
+def problem_of_with(
+    submission: certificate_form.IssueForm, choices: certificate_form.IssueChoices
+) -> str:
+    try:
+        certificate_form.payload_from_form(submission, choices)
+    except certificate_form.FormProblem as problem:
+        return str(problem)
+    raise AssertionError("the form accepted a submission it should have refused")
 
 
 class CertificateFormRouteTestCase(LoginTestCase):
@@ -313,7 +434,8 @@ class TheFormPage(CertificateFormRouteTestCase):
         # Information, not a warning: no triangle, and no vague "existing wildcard" (26-11-02).
         self.assertNotIn("M12 4 3 20h18L12 4Z", page)
         self.assertNotIn("existing wildcard", page)
-        self.assertIn("also covers <code>example.com</code> itself", page)
+        # The domain's own note is one sentence (mock 26-11-29, pass Ä).
+        self.assertIn("<small>Becomes the certificate's name.</small>", page)
         #
         # Three lines: the general sentence, the two Let's Encrypt challenges,
         # the NDES one - the reader picks the line for the CA they chose.
@@ -322,7 +444,7 @@ class TheFormPage(CertificateFormRouteTestCase):
         self.assertIn("point here.<br>NDES:", page)
         self.assertNotIn("Provide DNS access", page)
         self.assertIn("Let's Encrypt; DNS record, wildcards", page)
-        self.assertIn("Let's Encrypt; webroot, single names", page)
+        self.assertIn("Let's Encrypt; webroot, no wildcards", page)
         self.assertNotIn("Asks the ACME account", page)
         self.assertNotIn("cluster-accent-", page)
 
@@ -680,13 +802,40 @@ class SendingTheForm(CertificateFormRouteTestCase):
         )
         self.assertIn("queue_job", self.audit)
 
+    def test_the_san_box_becomes_the_job_s_names(self) -> None:
+        response = self.post(self.writing_client(), names="www.example.com\r\napi.example.com\r\n")
+
+        self.assertEqual(response.status_code, 303, response.text[-400:])
+        (job,) = self.queued
+        self.assertEqual(job["payload"]["names"], ["www.example.com", "api.example.com"])
+
+    def test_a_refused_form_keeps_the_names_in_their_box(self) -> None:
+        response = self.post(
+            self.writing_client(), method="http-01", names="www.example.com\n*.example.org"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("wildcard name needs DNS-01", response.text)
+        self.assertIn(">www.example.com\n*.example.org</textarea>", response.text)
+        self.assertEqual(self.queued, [])
+
+    def test_the_kind_switch_carries_the_names(self) -> None:
+        page = (
+            self.writing_client()
+            .get("/certificates/new?for=external&names=nas.example.com%0Aalt.example.com")
+            .text
+        )
+
+        self.assertIn(">nas.example.com\nalt.example.com</textarea>", page)
+        self.assertIn("<small>No wildcard: the key goes with it.</small>", page)
+
     def test_a_refused_submission_is_the_form_again_with_the_typed_values(self) -> None:
         response = self.post(
             self.writing_client(), domain="*.example.org", method="http-01", cluster=["beta"]
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn("wildcard certificate needs DNS-01", response.text)
+        self.assertIn("wildcard name needs DNS-01", response.text)
         self.assertIn('value="*.example.org"', response.text)
         self.assertIn('value="http-01" checked', response.text)
         self.assertIn('value="beta" checked', response.text)
@@ -1000,6 +1149,15 @@ class AFailedRequestFillsTheFormBackIn(unittest.TestCase):
             form(method="ndes", ndes_profile="corp", domain="*.corp.example.com"),
             form(method="ndes", ndes_profile="corp", clusters=(), exportable=True),
             form(method="csr", key_type="rsa-4096", domain="*.csr.example.com"),
+            # Pass Ä: the further names come back in their box.
+            form(dns_profile="cf-main", names=("www.example.com", "*.example.org")),
+            form(
+                method="ndes",
+                ndes_profile="corp",
+                domain="*.corp.example.com",
+                names=("www.corp.example.com",),
+            ),
+            form(method="csr", domain="csr.example.com", names=("alt.example.net",)),
         ):
             with self.subTest(method=original.method, domain=original.domain):
                 self.round_trip(original)
@@ -1074,10 +1232,18 @@ class ACertificateForABmc(unittest.TestCase):
             ({"receivers": ("bmc-a.example.net", "bmc-b.example.net")}, "to one BMC"),
             ({"receivers": ("bmc-b.example.net",)}, "already carries bmc-b.example.net"),
             ({"domain": "*.example.com"}, "no wildcard"),
+            ({"names": ("*.example.net",)}, "no wildcard"),
             ({"method": "csr"}, "not a CSR"),
         ):
             with self.subTest(overrides=overrides):
                 self.assertIn(said, self.problem(**overrides))
+
+    def test_a_bmc_takes_several_names(self) -> None:
+        """Pass Ä (26-11-29): "BMC får flera namn"; no wildcard, since the key goes with it."""
+
+        self.assertEqual(
+            self.payload(names=("ipmi-a.example.net",))["names"], ["ipmi-a.example.net"]
+        )
 
     def test_request_again_fills_in_the_form_with_targets(self) -> None:
         refilled = certificate_form.form_from_payload("cert_issue", self.payload())
@@ -1130,9 +1296,8 @@ class TheFormWithBmcs(CertificateFormRouteTestCase):
 
         self.assertIn('name="receiver" value="bmc-a.example.net" checked data-target-pick>', page)
         self.assertIn('name="domain" value="bmc-a.example.net"', page)
-        self.assertIn('<small data-bmc-hint="bmc">', page)
-        self.assertIn("One name, no wildcard, for a BMC.", page)
-        self.assertIn('data-bmc-hint="other" hidden', page)
+        # Under the SAN box (pass Ä): a BMC takes several names, no wildcard.
+        self.assertIn('<small data-bmc-hint="bmc">No wildcard: the key goes with it.</small>', page)
         self.assertNotIn("data-bmc-note hidden", page)
         self.assertIn("Once issued it is installed on the BMC", page)
 
@@ -1142,7 +1307,7 @@ class TheFormWithBmcs(CertificateFormRouteTestCase):
         page = self.writing_client().get("/certificates/new?bmc=bmc-b.example.net").text
 
         self.assertIn("data-bmc-note hidden", page)
-        self.assertIn('data-bmc-hint="other">', page)
+        self.assertIn('data-bmc-hint="bmc" hidden', page)
 
     def test_the_receiver_search_reaches_the_bmc_rows(self) -> None:
         page = self.writing_client().get("/certificates/new").text

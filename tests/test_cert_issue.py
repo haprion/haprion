@@ -488,6 +488,195 @@ class WhatReachesCertbot(IssueFixture):
         self.assertEqual(out, "")
 
 
+class SeveralNames(IssueFixture):
+    """Pass Ä (26-11-30): the further names a certificate covers, beside its domain."""
+
+    def runtime(self) -> tuple[Any, Any, Path]:
+        policy_path = self.policy_with_acme(
+            {"example.net": {"source": {"kind": "acme"}, "clusters": ["alpha"]}}
+        )
+        policy = load_policy(policy_path, require_secure=False)
+        return policy, load_runtime_config(policy, require_secure=False), policy_path
+
+    def test_the_domain_s_names_come_first_then_each_further_one_once(self) -> None:
+        self.assertEqual(
+            cert_issue.parse_names(
+                "*.example.com", ["www.example.org", "example.com", "*.example.net"]
+            ),
+            (
+                "example.com",
+                ("*.example.com", "example.com", "www.example.org", "*.example.net"),
+                True,
+            ),
+        )
+        self.assertEqual(
+            cert_issue.parse_names("example.com", ["www.example.com", "www.example.com"]),
+            ("example.com", ("example.com", "www.example.com"), False),
+        )
+        for bad in ("Www.example.com", "example", "*.*.example.com", "a b.example.com", ""):
+            with self.subTest(bad=bad), self.assertRaises(IssueError):
+                cert_issue.parse_names("example.com", [bad])
+        thirty_one = [f"n{number}.example.com" for number in range(31)]
+        self.assertEqual(len(cert_issue.parse_names("example.com", thirty_one)[1]), 32)
+        with self.assertRaises(IssueError) as caught:
+            cert_issue.parse_names("example.com", [*thirty_one, "more.example.com"])
+        self.assertIn("at most 32", str(caught.exception))
+
+    def test_each_name_reaches_certbot_as_its_own_d_in_order(self) -> None:
+        policy, runtime, _ = self.runtime()
+        request = cert_issue.build_request(
+            domain="app.example.com",
+            names=["www.example.com", "*.example.org"],
+            method="dns-01",
+            clusters=["alpha"],
+            receivers=[],
+            runtime=runtime,
+        )
+        arguments = certbot_arguments(request, policy)
+
+        self.assertEqual(request.certificate_id, "app.example.com")
+        self.assertTrue(request.wildcard)
+        names = [arguments[index + 1] for index, part in enumerate(arguments) if part == "-d"]
+        self.assertEqual(names, ["app.example.com", "www.example.com", "*.example.org"])
+
+    def test_a_wildcard_among_them_is_dns_01_s_and_not_an_exportable_s(self) -> None:
+        _, runtime, _ = self.runtime()
+        for method, exportable, clusters, said in (
+            ("http-01", False, ["alpha"], "needs DNS-01"),
+            ("dns-01", True, [], "no wildcard name"),
+        ):
+            with self.subTest(method=method), self.assertRaises(IssueError) as caught:
+                cert_issue.build_request(
+                    domain="app.example.com",
+                    names=["*.example.org"],
+                    method=method,
+                    clusters=clusters,
+                    receivers=[],
+                    runtime=runtime,
+                    exportable=exportable,
+                )
+            self.assertIn(said, str(caught.exception))
+        handed_out = cert_issue.build_request(
+            domain="nas.example.com",
+            names=["files.example.com"],
+            method="dns-01",
+            clusters=[],
+            receivers=[],
+            runtime=runtime,
+            exportable=True,
+        )
+        self.assertEqual(handed_out.domains, ("nas.example.com", "files.example.com"))
+
+    def test_the_command_takes_san_and_says_every_name(self) -> None:
+        issue(self.live / "example.net", "example.net")
+        _, _, policy_path = self.runtime()
+        certbot = FakeCertbot(self.live)
+
+        code, out, err, _ = self.run_issue(
+            policy_path,
+            "--domain",
+            "app.example.com",
+            "--san",
+            "www.example.com",
+            "--san",
+            "api.example.com",
+            "--method",
+            "dns-01",
+            "--cluster",
+            "alpha",
+            "--json",
+            certbot=certbot,
+        )
+
+        self.assertEqual(code, 0, err)
+        document = assert_contract("haprion-cert-issue", out)
+        self.assertEqual(
+            document["result"]["domains"], ["app.example.com", "www.example.com", "api.example.com"]
+        )
+        (call,) = certbot.calls
+        self.assertEqual(call.count("-d"), 3)
+        #
+        # A renewal is certbot's, which keeps the lineage's names; one more
+        # name on it is a new certificate, not a renewal.
+        #
+        code, _, err, _ = self.run_issue(
+            policy_path, "--domain", "app.example.com", "--renew", "--san", "www.example.com"
+        )
+        self.assertEqual(code, 64)
+        self.assertIn("nothing else", err)
+
+    def test_the_helper_takes_names_and_carries_none_when_there_are_none(self) -> None:
+        issue(self.live / "example.net", "example.net")
+        _, _, policy_path = self.runtime()
+        certbot = FakeCertbot(self.live)
+
+        def helper(parameters: dict[str, Any]) -> tuple[int, str, str]:
+            out, err = io.StringIO(), io.StringIO()
+            request = json.dumps(
+                {
+                    "schema_version": 1,
+                    "operation": "cert_issue",
+                    "cluster": None,
+                    "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+                    "parameters": parameters,
+                }
+            )
+            code = cert_issue_helper.main(
+                [],
+                policy_path=policy_path,
+                input_stream=io.BytesIO(request.encode()),
+                output_stream=out,
+                error_stream=err,
+                require_secure=False,
+                require_root=False,
+                certbot=certbot,
+                deployer=lambda cluster: 0,
+                live=self.live,
+                store=self.store,
+                lock_path=self.lock,
+            )
+            return code, out.getvalue(), err.getvalue()
+
+        for names in (["Www.example.com"], "www.example.com", ["../etc"]):
+            with self.subTest(names=names):
+                code, _, err = helper(
+                    {
+                        "domain": "app.example.com",
+                        "names": names,
+                        "method": "dns-01",
+                        "clusters": ["alpha"],
+                    }
+                )
+                self.assertEqual(code, 65, err)
+        self.assertEqual(certbot.calls, [])
+
+        code, out, err = helper(
+            {
+                "domain": "app.example.com",
+                "names": ["www.example.com"],
+                "method": "dns-01",
+                "clusters": ["alpha"],
+            }
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            assert_contract("haprion-cert-issue", out)["result"]["domains"],
+            ["app.example.com", "www.example.com"],
+        )
+        sent = json.loads(
+            cert_issue_helper.build_request(
+                "r", domain="app.example.com", method="dns-01", names=("www.example.com",)
+            )
+        )["parameters"]
+        self.assertEqual(sent["names"], ["www.example.com"])
+        self.assertNotIn(
+            "names",
+            json.loads(
+                cert_issue_helper.build_request("r", domain="a.example.com", method="dns-01")
+            )["parameters"],
+        )
+
+
 REDFISH = {"transport": "redfish", "fingerprint_sha256": "ab" * 32, "username": "admin"}
 
 

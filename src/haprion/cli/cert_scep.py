@@ -135,7 +135,7 @@ def enroll(
         if exportable and any(name.startswith("*.") for name in domains):
             raise ScepRefusal(
                 "bad_input",
-                "an exportable certificate names one host; no wildcard",
+                "an exportable certificate has no wildcard name",
                 exit_codes.REFUSED,
             )
         if interface and (clusters or receivers):
@@ -434,7 +434,7 @@ def main(
     parser.add_argument(
         "--exportable",
         action="store_true",
-        help="for a device never connected to this manager: one name, no targets, "
+        help="for a device never connected to this manager: no wildcard, no targets, "
         "a key that may be exported from the interface",
     )
     parser.add_argument("--json", action="store_true")

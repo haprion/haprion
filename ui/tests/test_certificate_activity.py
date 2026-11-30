@@ -230,6 +230,27 @@ class RequestStates(unittest.TestCase):
         self.assertEqual(asked.sans, ("*.example.com", "example.com"))
         self.assertEqual((asked.clusters, asked.receivers), (("alpha",), ("pve",)))
 
+    def test_the_placeholder_names_every_name_asked_for(self) -> None:
+        """Pass Ä: the further names are on the row while the CA is asked."""
+
+        job = queued(
+            operation="cert_issue",
+            cluster=None,
+            state="running",
+            payload={
+                "domain": "app.example.com",
+                "names": ["www.example.com", "*.example.org"],
+                "method": "dns-01",
+                "clusters": ["alpha"],
+            },
+            finished_at=None,
+        )
+        asked = self.states(job)["app.example.com"].placeholder
+        if asked is None:
+            self.fail("a running request must carry a placeholder row")
+        self.assertEqual(asked.sans, ("app.example.com", "www.example.com", "*.example.org"))
+        self.assertTrue(asked.wildcard)
+
     def test_a_failed_request_carries_certbot_s_words_for_an_hour(self) -> None:
         failed = issue_job(
             "failed",

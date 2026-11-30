@@ -80,11 +80,11 @@
   //
   // The kind is two radios, drawn as the CA's are (2026-10-07); choosing one
   // opens the other form, and what is already filled in goes with it
-  // (2026-10-06) - the name, the CA and its profile - so changing kind does
+  // (2026-10-06) - the names, the CA and its profile - so changing kind does
   // not empty the form. Disabled fields stay behind, the way a submission
   // leaves them.
   //
-  const CARRIED = ["domain", "method", "dns_profile", "ndes_profile", "key_type"];
+  const CARRIED = ["domain", "names", "method", "dns_profile", "ndes_profile", "key_type"];
   const carryForm = () => {
     const form = document.querySelector("input[name='domain']")?.form;
     if (!form) return;

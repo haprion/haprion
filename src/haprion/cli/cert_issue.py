@@ -1,8 +1,8 @@
 """`haprion-cert-issue` - one ACME certificate, from nothing to its targets.
 
-Runs as root. The command line carries a domain, a method and target names;
-everything certbot is told beyond that is fixed in the engine or read from
-the runtime policy. The clusters named are rolled out at the end, with the
+Runs as root. The command line carries a domain, its further names, a method
+and target names; everything certbot is told beyond that is fixed in the
+engine or read from the runtime policy. The clusters named are rolled out at the end, with the
 same `haprion-cert-deploy` the certbot hook uses.
 
 The result carries how long it took, in two numbers: certbot alone, and the
@@ -32,7 +32,7 @@ RENEW = "renew"
 
 USAGE = (
     "Usage:\n"
-    "  haprion-cert-issue --domain <name> --method dns-01|http-01\n"
+    "  haprion-cert-issue --domain <name> [--san <name>]... --method dns-01|http-01\n"
     "                     [--dns-profile <id>] [--cluster <id>]...\n"
     "                     [--receiver <id>]... [--format <id>=<form>]...\n"
     "                     [--interface | --exportable] [--json]\n"
@@ -45,11 +45,14 @@ USAGE = (
     "  --domain <name>       example.com, or *.example.com for a wildcard that\n"
     "                        also covers example.com. The certificate ID is the\n"
     "                        name without the asterisk.\n"
+    "  --san <name>          A further name the certificate covers, a wildcard\n"
+    "                        (DNS-01) or not. May be repeated; at most 32 names\n"
+    "                        in all, the domain's included.\n"
     "  --method dns-01       DNS challenge through the credential file named by\n"
     "                        acme.dns_cloudflare_credentials in the runtime policy.\n"
     "  --dns-profile <id>    Materialized provider profile for DNS-01. Omit only\n"
     "                        for the legacy Cloudflare policy credential.\n"
-    "  --method http-01      HTTP challenge through acme.webroot; the name must\n"
+    "  --method http-01      HTTP challenge through acme.webroot; every name must\n"
     "                        already reach that directory over port 80. Not for\n"
     "                        wildcards.\n"
     "  --cluster <id>        A cluster to publish to and roll out. May be repeated.\n"
@@ -58,8 +61,8 @@ USAGE = (
     "  --interface           This manager's own interface certificate: no targets,\n"
     "                        installed with haprion-tls. Takes the mark from the\n"
     "                        one that had it, which is deleted once this one serves.\n"
-    "  --exportable          For a device never connected to this manager: one name,\n"
-    "                        no targets, an RSA key that may be exported from the\n"
+    "  --exportable          For a device never connected to this manager: no\n"
+    "                        wildcard, no targets, an RSA key exported from the\n"
     "                        interface. With --receiver <bmc>, for that BMC alone:\n"
     "                        it is installed there over Redfish.\n"
     "  --json                Print the result envelope on stdout.\n"
@@ -68,8 +71,9 @@ USAGE = (
 
 def _parse(
     argv: list[str], writer: TextIO
-) -> tuple[str, str, str | None, list[str], list[str], list[str], bool, bool, bool]:
+) -> tuple[str, list[str], str, str | None, list[str], list[str], list[str], bool, bool, bool]:
     domain: str | None = None
+    names: list[str] = []
     method: str | None = None
     formats: list[str] = []
     dns_profile: str | None = None
@@ -90,6 +94,9 @@ def _parse(
         argument = argv[index]
         if argument == "--domain":
             domain = value()
+            index += 2
+        elif argument == "--san":
+            names.append(value())
             index += 2
         elif argument == "--method":
             method = value()
@@ -130,6 +137,7 @@ def _parse(
         raise SystemExit(exit_codes.USAGE)
     return (
         domain,
+        names,
         method,
         dns_profile,
         clusters,
@@ -234,6 +242,7 @@ def main(
     try:
         (
             domain,
+            names,
             method,
             dns_profile,
             clusters,
@@ -292,7 +301,7 @@ def main(
         )
 
     if method == RENEW:
-        if dns_profile or clusters or receivers or format_flags or interface or exportable:
+        if names or dns_profile or clusters or receivers or format_flags or interface or exportable:
             return refuse(
                 "bad_input", "a renewal names the certificate and nothing else", exit_codes.USAGE
             )
@@ -316,6 +325,7 @@ def main(
     try:
         result = issue(
             domain=domain,
+            names=names,
             method=method,
             clusters=clusters,
             receivers=receivers,

@@ -1653,6 +1653,8 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 @media (max-width: 1099px) { .certificate-form .http01-check .path-answer { min-height: 2lh; } }
 @media (max-width: 600px) { .certificate-form .http01-check .path-answer { min-height: 3lh; } }
 .certificate-form .profile-field .http01-button { align-self: flex-start; margin-top: 8px; white-space: nowrap; }
+/* The SAN box's title and its *optional* on one line, so its box starts level with the domain's (pass Ä). */
+.certificate-form .san-title { white-space: nowrap; }
 /* Row, said explicitly: `.form-grid label` stacks its contents, and a box
  * above its own name is a box nobody can read. */
 .certificate-form .method-choices .check, .certificate-form .form-checks-stacked .check { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--text-secondary); font-weight: 620; }

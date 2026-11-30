@@ -29,7 +29,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from haprion.cert_issue import IssueError, parse_domain
+from haprion.cert_issue import IssueError, parse_names
 
 from haprion_ui import jobs as queue
 from haprion_ui.certificate_form import form_from_payload
@@ -507,7 +507,7 @@ def _issue_placeholder(payload: Mapping[str, Any]) -> tuple[str, Placeholder] | 
     if not isinstance(domain, str):
         return None
     try:
-        identifier, domains, wildcard = parse_domain(domain)
+        identifier, domains, wildcard = parse_names(domain, _names(payload, "names"))
     except IssueError:
         return None
     return identifier, Placeholder(

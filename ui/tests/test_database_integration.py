@@ -12393,6 +12393,18 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             )
             connection.rollback()
 
+    def test_a_dump_at_0126_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0127 grants nothing: it names three more operations' subjects in
+        # `job_attention_evidence`, whose grants `create or replace` keeps.
+        self.restored_from("0126", grants_differ=None)
+        with self.scratch() as connection:
+            row = connection.execute(
+                "select pg_get_functiondef('public.job_attention_evidence()'::regprocedure)"
+            ).fetchone()
+            definition = row[0] if row else ""
+        for operation in ("blocklist_apply", "bmc_install", "path_list_apply"):
+            self.assertIn(f"when '{operation}' then payload->", definition)
+
 
 class EveryRevisionADumpCanBeAtIsRestored(unittest.TestCase):
     """A restore migrates a dump from any revision from the baseline to the head (B436).

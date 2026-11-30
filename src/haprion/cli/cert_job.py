@@ -24,7 +24,14 @@ from collections.abc import Mapping, Sequence
 from typing import Any, BinaryIO, TextIO
 
 from haprion import exit_codes
-from haprion.config import CERTIFICATE_ID, CLUSTER_ID, HOSTNAME, RECEIVER_FORMATS, RECEIVER_ID
+from haprion.config import (
+    CERTIFICATE_ID,
+    CLUSTER_ID,
+    HOSTNAME,
+    MAX_CERTIFICATE_NAMES,
+    RECEIVER_FORMATS,
+    RECEIVER_ID,
+)
 from haprion.envelope import failure
 from haprion.helper_protocol import (
     ClusterlessRequest,
@@ -104,7 +111,11 @@ def read_request(
 
 
 def _identifiers(
-    parameters: Mapping[str, JsonValue], key: str, pattern: Any, what: str
+    parameters: Mapping[str, JsonValue],
+    key: str,
+    pattern: Any,
+    what: str,
+    limit: int = MAX_TARGETS,
 ) -> tuple[str, ...]:
     """A list of identifiers of one kind, checked for shape before anything reads it.
 
@@ -119,9 +130,9 @@ def _identifiers(
         return ()
     if not isinstance(raw, list):
         raise HelperProtocolError(f"parameters.{key} must be a list", exit_code=exit_codes.REFUSED)
-    if len(raw) > MAX_TARGETS:
+    if len(raw) > limit:
         raise HelperProtocolError(
-            f"parameters.{key} names more than {MAX_TARGETS} {what}s", exit_code=exit_codes.REFUSED
+            f"parameters.{key} names more than {limit} {what}s", exit_code=exit_codes.REFUSED
         )
     checked: list[str] = []
     for item in raw:
@@ -146,7 +157,7 @@ DNS_NAME = re.compile(r"^(\*\.)?" + HOSTNAME.pattern.removeprefix("^"))
 def names(parameters: Mapping[str, JsonValue], key: str = "names") -> tuple[str, ...]:
     """The further names a certificate covers, beside its domain; shape only, as the targets."""
 
-    return _identifiers(parameters, key, DNS_NAME, "DNS name")
+    return _identifiers(parameters, key, DNS_NAME, "DNS name", MAX_CERTIFICATE_NAMES)
 
 
 def clusters(parameters: Mapping[str, JsonValue], key: str = "clusters") -> tuple[str, ...]:

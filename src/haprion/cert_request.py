@@ -69,13 +69,14 @@ from haprion.cert_request_state import (
 from haprion.config import (
     CERTIFICATE_ID,
     HOSTNAME,
+    MAX_CERTIFICATE_NAMES,
     RECEIVER_FORMATS,
     PathPolicy,
     RuntimeConfig,
 )
 
 OPERATION = "cert_request"
-MAX_DOMAINS = 32
+MAX_DOMAINS = MAX_CERTIFICATE_NAMES
 
 
 class RequestError(Exception):

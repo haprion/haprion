@@ -56,7 +56,7 @@ from typing import Literal, cast
 from urllib.parse import urljoin, urlsplit
 
 from haprion import exit_codes
-from haprion.config import CERTIFICATE_ID, HOSTNAME
+from haprion.config import CERTIFICATE_ID, HOSTNAME, MAX_CERTIFICATE_NAMES
 from haprion.digits import is_digits
 
 type Answer = Literal["reached", "other", "silent", "unresolved"]
@@ -74,11 +74,7 @@ PORTS = {"http": 80, "https": 443}
 #
 CONNECT_SECONDS = 10.0
 TOTAL_SECONDS = 25.0
-#
-# The most names one check takes: the most one certificate covers
-# (`cert_issue.MAX_NAMES`, not imported, so the helper loads no issuing code).
-#
-MAX_NAMES = 32
+MAX_NAMES = MAX_CERTIFICATE_NAMES
 WHERE = "Checked from this manager, not from the internet."
 #
 # The answer is compared with the file's content and nothing else is read: a

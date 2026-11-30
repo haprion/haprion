@@ -75,6 +75,7 @@ from haprion.config import (
     CERTIFICATE_ID,
     CLUSTER_ID,
     HOSTNAME,
+    MAX_CERTIFICATE_NAMES,
     RECEIVER_FORMATS,
     RECEIVER_ID,
     ConfigError,
@@ -125,11 +126,7 @@ KEY_TYPE = "ecdsa"
 
 type Method = Literal["dns-01", "http-01"]
 METHODS: tuple[Method, ...] = ("dns-01", "http-01")
-#
-# The most names one certificate covers, the domain's own included: the same
-# bound the NDES enrollment and the signing request keep (pass Ä).
-#
-MAX_NAMES = 32
+MAX_NAMES = MAX_CERTIFICATE_NAMES
 
 
 class IssueError(Exception):
@@ -238,6 +235,7 @@ class IssueResult:
 def parse_domain(text: str) -> tuple[str, tuple[str, ...], bool]:
     """The certificate ID and the names the certificate must cover."""
 
+    text = text.strip().lower().rstrip(".")
     wildcard = text.startswith("*.")
     name = text[2:] if wildcard else text
     if not HOSTNAME.fullmatch(name) or not CERTIFICATE_ID.fullmatch(name):
@@ -247,7 +245,7 @@ def parse_domain(text: str) -> tuple[str, tuple[str, ...], bool]:
 
 
 def is_dns_name(text: str) -> bool:
-    """A name a certificate may cover: a host name, or `*.` and one."""
+    """A name a certificate may cover: a host name, or `*.` and one, already normalised."""
 
     return HOSTNAME.fullmatch(text[2:] if text.startswith("*.") else text) is not None
 
@@ -262,9 +260,13 @@ def parse_names(domain: str, names: Sequence[str] = ()) -> tuple[str, tuple[str,
 
     certificate_id, covered, _ = parse_domain(domain)
     domains = list(covered)
-    for name in names:
+    for given in names:
+        #
+        # Read as the form reads it: lowercase, no trailing dot.
+        #
+        name = given.strip().lower().rstrip(".") if isinstance(given, str) else given
         if not isinstance(name, str) or not is_dns_name(name):
-            raise IssueError("bad_input", f"not a domain name: {name!r}")
+            raise IssueError("bad_input", f"not a domain name: {given!r}")
         if name not in domains:
             domains.append(name)
     if len(domains) > MAX_NAMES:

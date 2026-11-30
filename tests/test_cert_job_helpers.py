@@ -162,6 +162,38 @@ class TheBoundaryEveryOneOfThemHolds(HelperFixture):
                 self.assertIn(f'NOPASSWD: {module.HELPER} ""', rules)
 
 
+class TheNamesOneCertificateCovers(unittest.TestCase):
+    def test_every_reader_takes_the_same_bound(self) -> None:
+        from haprion import cert_issue, cert_request, http01_check, ndes
+        from haprion.cli import cert_request_helper, cert_scep_helper
+        from haprion.config import MAX_CERTIFICATE_NAMES
+
+        for bound in (
+            cert_issue.MAX_NAMES,
+            http01_check.MAX_NAMES,
+            cert_request.MAX_DOMAINS,
+            cert_request_helper.MAX_DOMAINS,
+            cert_scep_helper.MAX_DOMAINS,
+        ):
+            self.assertEqual(bound, MAX_CERTIFICATE_NAMES)
+        self.assertEqual(len(ndes.names([f"n{n}.example.com" for n in range(32)])), 32)
+        with self.assertRaises(ndes.NdesError):
+            ndes.names([f"n{n}.example.com" for n in range(33)])
+
+    def test_the_helper_reads_as_many_names_as_a_certificate_covers_not_as_many_targets(
+        self,
+    ) -> None:
+        from haprion.config import MAX_CERTIFICATE_NAMES
+
+        def parameters(count: int) -> dict[str, Any]:
+            return {"names": [f"n{n}.example.com" for n in range(count)]}
+
+        self.assertEqual(len(cert_job.names(parameters(MAX_CERTIFICATE_NAMES))), 32)
+        with self.assertRaises(HelperProtocolError):
+            cert_job.names(parameters(MAX_CERTIFICATE_NAMES + 1))
+        self.assertEqual(cert_job.MAX_TARGETS, 32)
+
+
 class NoWayBackToTheKey(HelperFixture):
     """The phase gate's own sentence: no app identity can read private key material.
 

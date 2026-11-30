@@ -23,7 +23,7 @@ from haprion.cert_publish import DEFAULT_LOCK_PATH
 from haprion.cert_request_state import DEFAULT_KEY_TYPE, KEY_TYPES
 from haprion.cli import cert_job
 from haprion.cli.cert_request import OPERATION, RequestRefusal, request
-from haprion.config import DEFAULT_POLICY_PATH
+from haprion.config import DEFAULT_POLICY_PATH, MAX_CERTIFICATE_NAMES
 from haprion.helper_protocol import HelperProtocolError, write_document
 
 PARAMETERS = frozenset(
@@ -31,7 +31,7 @@ PARAMETERS = frozenset(
 )
 HELPER = "/opt/haprion/current/bin/haprion-cert-request-helper"
 SUDO = "/usr/bin/sudo"
-MAX_DOMAINS = 32
+MAX_DOMAINS = MAX_CERTIFICATE_NAMES
 MAX_DOMAIN_BYTES = 255
 
 

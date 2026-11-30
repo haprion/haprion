@@ -27,7 +27,7 @@ from haprion.cert_publish import DEFAULT_LOCK_PATH, Deployer, Installer
 from haprion.cli import cert_job
 from haprion.cli.cert_publish import default_deployer
 from haprion.cli.cert_scep import OPERATION, ScepRefusal, abandon, enroll
-from haprion.config import DEFAULT_POLICY_PATH
+from haprion.config import DEFAULT_POLICY_PATH, MAX_CERTIFICATE_NAMES
 from haprion.dns_profiles import ProfileError, check_profile_id
 from haprion.helper_protocol import HelperProtocolError, write_document
 
@@ -47,7 +47,7 @@ PARAMETERS = frozenset(
 )
 HELPER = "/opt/haprion/current/bin/haprion-cert-scep-helper"
 SUDO = "/usr/bin/sudo"
-MAX_DOMAINS = 32
+MAX_DOMAINS = MAX_CERTIFICATE_NAMES
 MAX_DOMAIN_BYTES = 255
 
 

@@ -143,7 +143,9 @@ class TheRequest(unittest.TestCase):
             parse_domain("*.example.com"),
             ("example.com", ("*.example.com", "example.com"), True),
         )
-        for bad in ("Example.com", "example", "-x.example.com", "*.*.example.com", "a b.com", ""):
+        self.assertEqual(parse_domain(" Example.COM. "), parse_domain("example.com"))
+        self.assertEqual(parse_domain("*.Example.com"), parse_domain("*.example.com"))
+        for bad in ("Ex ample.com", "example", "-x.example.com", "*.*.example.com", "a b.com", ""):
             with self.assertRaises(IssueError, msg=bad):
                 parse_domain(bad)
 
@@ -513,7 +515,7 @@ class SeveralNames(IssueFixture):
             cert_issue.parse_names("example.com", ["www.example.com", "www.example.com"]),
             ("example.com", ("example.com", "www.example.com"), False),
         )
-        for bad in ("Www.example.com", "example", "*.*.example.com", "a b.example.com", ""):
+        for bad in ("-x.example.com", "example", "*.*.example.com", "a b.example.com", ""):
             with self.subTest(bad=bad), self.assertRaises(IssueError):
                 cert_issue.parse_names("example.com", [bad])
         thirty_one = [f"n{number}.example.com" for number in range(31)]
@@ -604,6 +606,32 @@ class SeveralNames(IssueFixture):
         )
         self.assertEqual(code, 64)
         self.assertIn("nothing else", err)
+
+    def test_the_command_reads_capitals_and_a_final_dot_as_the_form_does(self) -> None:
+        issue(self.live / "example.net", "example.net")
+        _, _, policy_path = self.runtime()
+        certbot = FakeCertbot(self.live)
+
+        code, out, err, _ = self.run_issue(
+            policy_path,
+            "--domain",
+            "Example.com",
+            "--san",
+            "WWW.example.com.",
+            "--method",
+            "dns-01",
+            "--cluster",
+            "alpha",
+            "--json",
+            certbot=certbot,
+        )
+
+        self.assertEqual(code, 0, err)
+        document = assert_contract("haprion-cert-issue", out)
+        self.assertEqual(document["result"]["domains"], ["example.com", "www.example.com"])
+        (call,) = certbot.calls
+        self.assertIn("www.example.com", call)
+        self.assertNotIn("WWW.example.com.", call)
 
     def test_the_helper_takes_names_and_carries_none_when_there_are_none(self) -> None:
         issue(self.live / "example.net", "example.net")

@@ -24,7 +24,14 @@ from pathlib import Path
 
 from haprion import exit_codes
 from haprion.cert_import import Material, assemble, check, split_blocks
-from haprion.config import CERTIFICATE_ID, HOSTNAME, SYSTEM_TRUST, NdesPolicy, NdesServer
+from haprion.config import (
+    CERTIFICATE_ID,
+    HOSTNAME,
+    MAX_CERTIFICATE_NAMES,
+    SYSTEM_TRUST,
+    NdesPolicy,
+    NdesServer,
+)
 from haprion.dns_profiles import ProfileError
 from haprion.ndes_profiles import OpenedProfile, check_challenge, check_endpoint, secure_directory
 from haprion.ndes_servers import NAMES_OUTSIDE, name_constraint_problem, names_problem
@@ -69,8 +76,8 @@ RESUME_FIELDS = {
 
 
 def names(values: Sequence[str]) -> tuple[str, ...]:
-    if not values or len(values) > 32:
-        raise NdesError("bad_input", "specify between one and 32 DNS names")
+    if not values or len(values) > MAX_CERTIFICATE_NAMES:
+        raise NdesError("bad_input", f"specify between one and {MAX_CERTIFICATE_NAMES} DNS names")
     checked = []
     for value in values:
         bare = value[2:] if value.startswith("*.") else value

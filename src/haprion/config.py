@@ -78,6 +78,12 @@ NAME = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 #
 MIN_NODES = 1
 MAX_NODES = 8
+#
+# The most names one certificate covers, the domain's own included. One bound
+# for the issuing, the NDES enrollment, the signing request and the HTTP-01
+# check, so a certificate one of them takes is one all of them take.
+#
+MAX_CERTIFICATE_NAMES = 32
 CERTIFICATE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,254}$")
 
 

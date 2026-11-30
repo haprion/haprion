@@ -2538,10 +2538,11 @@ before anything is queued, and a target it did not offer. What else HTTP-01 need
 [ACME configuration and challenge routing](#acme-configuration-and-challenge-routing).
 
 **Check HTTP-01.** With *HTTP-01* chosen, the *DNS profile* field gives way to *Challenge path*, which holds
-*Check HTTP-01*. It asks whether Let's Encrypt's challenge path would reach this manager for the name in
-*Domain*. The manager writes a test file in the webroot, fetches it over `http://<name>/`, and removes it.
-Nothing is queued and nothing is kept. The answer appears on the row under the fields, and the form stays
-as it was. The check runs from this manager, not from the internet. The answer is one of four:
+*Check HTTP-01*. It asks whether Let's Encrypt's challenge path would reach this manager for every name:
+*Domain* and each one in *SAN*, since the CA asks for all of them. For each name the manager writes a test
+file in the webroot, fetches it over `http://<name>/`, and removes it. The names are checked side by side.
+Nothing is queued and nothing is kept. The answers appear under the fields, one line per name, and the form
+stays as it was. The check runs from this manager, not from the internet. Each answer is one of four:
 
 - *Reached* - the test file came back. The path ends here.
 - *Another service answers* - the name resolves, and something else replied: the status it gave, or
@@ -2552,8 +2553,8 @@ as it was. The check runs from this manager, not from the internet. The answer i
 - *The name does not resolve* - from this manager.
 
 A sentence in red that is not one of these means the check itself could not run: the policy names no
-webroot, the name is a wildcard or not a name, or the check service does not answer. At a terminal the
-same check is `sudo haprion-http01-check <name>`; `--json` gives the answer for a script.
+webroot, a name is a wildcard or not a name, or the check service does not answer. At a terminal the
+same check is `sudo haprion-http01-check <name> [<name>...]`; `--json` gives the answers for a script.
 
 **Sending it.** *Request the certificate* queues the job, and the page goes back to the registry. The
 new row says *Requesting* until the CA has answered. If the answer is no, the row carries the CA's own
@@ -7546,8 +7547,8 @@ on an address that carries it: a TCP or DNS object, or a reservation in `manual/
 names the object or the reservation.
 
 *Check HTTP-01* on the new-certificate form (see [Issuing a certificate](#issuing-a-certificate)) tells whether the
-path reaches this manager before a request is made. At a terminal, `sudo haprion-http01-check <name>` does the same
-and `--json` gives the answer as a document. It writes its test file in the webroot, so it needs the
+path reaches this manager before a request is made. At a terminal, `sudo haprion-http01-check <name> [<name>...]`
+does the same and `--json` gives the answers as a document. It writes its test files in the webroot, so it needs the
 `webroot` setting above and runs as root only.
 
 When certbot fails, its output is printed after the error line at a terminal, and carried whole under

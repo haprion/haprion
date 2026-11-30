@@ -332,7 +332,7 @@ def build_router(config: Config) -> APIRouter:
         exportable: str = Form(default="", max_length=1),
         csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
     ) -> Response:
-        """Whether the challenge path reaches this manager; the form is drawn again as it was.
+        """Whether the challenge path reaches this manager for every name; the form is drawn again as it was.
 
         Nothing is queued and nothing is stored, and the form's request key is
         not used: the page that answers carries a new one. Not audited, as the
@@ -366,11 +366,15 @@ def build_router(config: Config) -> APIRouter:
                 exportable=exportable == "1",
             )
         )
+        #
+        # Every name the certificate is to cover (pass Ä): the CA asks for
+        # each of them, the domain's and the SAN box's.
+        #
         try:
-            answer = http01_answer.of_check(http01_check_socket.ask(form.domain))
+            answers = http01_answer.of_checks(http01_check_socket.ask((form.domain, *form.names)))
         except CheckError as error:
-            answer = http01_answer.of_error(error)
-        return _certificate_form_page(request, config, form, http01=answer)
+            answers = (http01_answer.of_error(error),)
+        return _certificate_form_page(request, config, form, http01=answers)
 
     #
     # The signing request a waiting row exists to hand out (C9b). Served
@@ -998,7 +1002,7 @@ def build_router(config: Config) -> APIRouter:
         form: certificate_form.IssueForm,
         *,
         problem: str = "",
-        http01: http01_answer.Answer | None = None,
+        http01: tuple[http01_answer.Answer, ...] = (),
     ) -> Response:
         session = current_session(request)
         if session is None:
@@ -1028,7 +1032,7 @@ def build_router(config: Config) -> APIRouter:
                 "choices": choices,
                 "key_types": certificate_form.KEY_TYPE_LABELS,
                 "problem": problem,
-                "http01_answer": http01,
+                "http01_answers": http01,
                 "certificate_job": jobs.certificate_in_flight(
                     recent, writes=config.management_writes
                 ),

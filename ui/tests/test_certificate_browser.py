@@ -454,7 +454,11 @@ class TheSwitchInABrowser(TheCertificatePageHasTwoViews):
                 self.fail("the three fields must have layout boxes")
             left = challenge["x"] - (domain["x"] + domain["width"])
             right = profile["x"] - (challenge["x"] + challenge["width"])
-            self.assertGreater(left, 16)
+            #
+            # Four columns since the SAN box (pass Ä): the challenge fills its
+            # column at 1280, so the air either side is the grid's gap.
+            #
+            self.assertGreaterEqual(left, 16)
             self.assertAlmostEqual(left, right, delta=2)
 
     def test_check_http_01_shows_with_http_01_and_its_answer_does_not_grow_the_card(self) -> None:
@@ -465,7 +469,7 @@ class TheSwitchInABrowser(TheCertificatePageHasTwoViews):
         heights: dict[int, tuple[float, float]] = {}
         with (
             mock.patch("haprion_ui.certificate_form.http01_offered", return_value=True),
-            mock.patch("haprion.http01_check_socket.ask", return_value=longest),
+            mock.patch("haprion.http01_check_socket.ask", return_value=(longest,)),
             self.signed_in(path="/certificates/new") as page,
         ):
             button = page.locator(".http01-button")

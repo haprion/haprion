@@ -1,14 +1,16 @@
 """`haprion-http01-check-helper` - whether HTTP-01 would reach this manager, for the web (B496, B499).
 
 The web asks over `/run/haprion/http01-check.sock`, one request per
-connection, with one parameter: the name a certificate is for. The answer is
-`haprion.http01_check`'s: `reached`, `other`, `silent` or `unresolved`.
+connection, with one parameter: the names a certificate is for (pass Ä). The
+answer is `haprion.http01_check`'s for each: `reached`, `other`, `silent` or
+`unresolved`.
 
 Root, because the test file is written in the HTTP-01 webroot, which certbot
 writes as root in the worker's namespace and the web cannot (B499); and the
 network, because fetching the file over the name is the point. What it
-writes is bounded by `haprion.http01_check`: one file with a random name under
-`<webroot>/.well-known/acme-challenge/`, removed again in the same process.
+writes is bounded by `haprion.http01_check`: one file per name, each with a
+random name under `<webroot>/.well-known/acme-challenge/`, removed again in the
+same process.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from haprion.envelope import envelope
 from haprion.helper_protocol import HelperProtocolError, write_document
 
 OPERATION = "http01_check"
-PARAMETERS = frozenset({"name"})
+PARAMETERS = frozenset({"names"})
 
 
 def webroot(policy_path: Path = DEFAULT_POLICY_PATH) -> Path:
@@ -47,10 +49,18 @@ def perform(
     fetch: http01_check.Fetch = http01_check.fetch,
     resolve: http01_check.Resolve = http01_check.resolve,
 ) -> dict[str, Any]:
-    name = parameters.get("name")
-    if not isinstance(name, str) or len(name) > 253:
-        raise HelperProtocolError("parameters.name must be a string", exit_code=exit_codes.REFUSED)
-    return http01_check.check(name, webroot(policy_path), fetch=fetch, resolve=resolve).as_dict()
+    names = parameters.get("names")
+    if (
+        not isinstance(names, list)
+        or len(names) > http01_check.MAX_NAMES
+        or not all(isinstance(name, str) and len(name) <= 253 for name in names)
+    ):
+        raise HelperProtocolError(
+            f"parameters.names must be a list of at most {http01_check.MAX_NAMES} names",
+            exit_code=exit_codes.REFUSED,
+        )
+    checks = http01_check.check_all(names, webroot(policy_path), fetch=fetch, resolve=resolve)
+    return {"checks": [check.as_dict() for check in checks]}
 
 
 def main(
@@ -95,7 +105,8 @@ def main(
     # The journal's line (stderr is the journal): root wrote in the webroot
     # and removed it again, whatever the answer.
     #
-    errors.write(f"http01_check: {result['name']} {result['answer']}\n")
+    for checked in result["checks"]:
+        errors.write(f"http01_check: {checked['name']} {checked['answer']}\n")
     errors.flush()
     return write_document(
         writer,

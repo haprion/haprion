@@ -936,7 +936,7 @@ class CheckingHttpOnTheForm(CertificateFormRouteTestCase):
         return client.post("/certificates/new/check-http01", data=data, follow_redirects=False)
 
     def answer_of(self, page: str) -> str:
-        found = re.search(r'<p class="path-answer" role="status">(.*?)</p>', page, re.S)
+        found = re.search(r'<div class="path-answers" role="status">(.*?)</div>', page, re.S)
         self.assertIsNotNone(found)
         return stripped(found.group(1)) if found else ""
 
@@ -944,14 +944,45 @@ class CheckingHttpOnTheForm(CertificateFormRouteTestCase):
         for label, check in CHECKS.items():
             with (
                 self.subTest(label),
-                mock.patch("haprion.http01_check_socket.ask", return_value=check) as ask,
+                mock.patch("haprion.http01_check_socket.ask", return_value=(check,)) as ask,
             ):
                 response = self.check(self.writing_client())
                 self.assertEqual(response.status_code, 200)
-                ask.assert_called_once_with("app.example.com")
+                ask.assert_called_once_with(("app.example.com",))
                 self.assertEqual(self.answer_of(response.text), check.sentence())
                 tone = "healthy" if check.answer == "reached" else "critical"
                 self.assertIn(f'<span class="status-dot status-{tone}">', response.text)
+
+    def test_every_name_is_checked_and_is_a_line_with_where_from_once(self) -> None:
+        """Pass Ä: the domain and each further name, as the CA will ask for them."""
+
+        answers = (
+            Check("app.example.com", "reached", "192.0.2.80", None, None),
+            Check("www.example.com", "unresolved", None, None, None),
+        )
+        with mock.patch("haprion.http01_check_socket.ask", return_value=answers) as ask:
+            response = self.check(self.writing_client(), names="WWW.example.com\n")
+
+        ask.assert_called_once_with(("app.example.com", "www.example.com"))
+        found = re.search(
+            r'<div class="path-answers" role="status">(.*?)</div>', response.text, re.S
+        )
+        lines = re.findall(
+            r'<p class="path-answer[^"]*">(.*?)</p>', found.group(1) if found else "", re.S
+        )
+        self.assertEqual(
+            [stripped(line) for line in lines],
+            [
+                answers[0].sentence(where_from=False),
+                answers[1].sentence(),
+                "Checked from this manager, not from the internet.",
+            ],
+        )
+        # A dot for each name's answer; the line on where from has none.
+        self.assertEqual(
+            (found.group(1) if found else "").count('<span class="status-dot status-'), 2
+        )
+        self.assertIn(">www.example.com</textarea>", response.text)
 
     def test_a_check_error_is_drawn_as_its_sentence(self) -> None:
         error = CheckError("unavailable", "the HTTP-01 check helper is not running")
@@ -963,7 +994,7 @@ class CheckingHttpOnTheForm(CertificateFormRouteTestCase):
         self.assertIn("status-critical", response.text)
 
     def test_what_was_filled_in_is_kept_and_nothing_is_queued(self) -> None:
-        with mock.patch("haprion.http01_check_socket.ask", return_value=CHECKS["reached"]):
+        with mock.patch("haprion.http01_check_socket.ask", return_value=(CHECKS["reached"],)):
             response = self.check(self.writing_client(), cluster=["alpha", "beta"])
 
         page = response.text
@@ -976,7 +1007,7 @@ class CheckingHttpOnTheForm(CertificateFormRouteTestCase):
     def test_the_forms_request_key_is_not_consumed(self) -> None:
         client = self.writing_client()
         with (
-            mock.patch("haprion.http01_check_socket.ask", return_value=CHECKS["reached"]),
+            mock.patch("haprion.http01_check_socket.ask", return_value=(CHECKS["reached"],)),
             mock.patch("haprion_ui.db.record_audit_event") as audit,
         ):
             response = self.check(client)

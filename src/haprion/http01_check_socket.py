@@ -1,8 +1,8 @@
-"""How the web asks whether HTTP-01 would reach this manager for a name (B496, B499).
+"""How the web asks whether HTTP-01 would reach this manager for some names (B496, B499, pass Ä).
 
 Over `/run/haprion/http01-check.sock` to `haprion-http01-check-helper`, which
-runs as root: it writes a test file in the webroot, fetches it over the name
-and removes it again. A service that cannot be asked is said as such, not as
+runs as root: it writes a test file in the webroot for each name, fetches it
+over the name and removes it again. A service that cannot be asked is said as such, not as
 an answer about the name.
 """
 
@@ -16,21 +16,22 @@ from haprion.http01_check import ANSWERS, Check, CheckError
 
 SOCKET_PATH = "/run/haprion/http01-check.sock"
 #
-# Over the helper unit's RuntimeMaxSec, which bounds the check's own 25 s:
-# the helper has removed its test file before the web says it did not answer.
+# Over the helper unit's RuntimeMaxSec, which bounds the check's own 25 s -
+# the names are checked side by side, so for all of them: the helper has
+# removed its test files before the web says it did not answer.
 #
 TIMEOUT_SECONDS = 45.0
 
 
-def ask(name: str, *, path: str = SOCKET_PATH) -> Check:
-    """The helper's answer for the name, or CheckError with its sentence."""
+def ask(names: tuple[str, ...], *, path: str = SOCKET_PATH) -> tuple[Check, ...]:
+    """The helper's answer for each name in order, or CheckError with its sentence."""
 
     request = {
         "schema_version": 1,
         "operation": "http01_check",
         "cluster": None,
         "request_id": str(uuid.uuid4()),
-        "parameters": {"name": name},
+        "parameters": {"names": list(names)},
     }
     try:
         raw = helper_socket.ask(
@@ -56,10 +57,14 @@ def ask(name: str, *, path: str = SOCKET_PATH) -> Check:
             str(code or "unavailable"), str(message or "the HTTP-01 check helper did not say")
         )
     result = document.get("result")
+    checks = result.get("checks") if isinstance(result, dict) else None
     try:
-        if not isinstance(result, dict) or result.get("answer") not in ANSWERS:
+        if not isinstance(checks, list) or not checks:
             raise TypeError
-        return Check(**result)
+        for checked in checks:
+            if not isinstance(checked, dict) or checked.get("answer") not in ANSWERS:
+                raise TypeError
+        return tuple(Check(**checked) for checked in checks)
     except TypeError as error:
         raise CheckError(
             "unavailable", "the HTTP-01 check helper's answer was incomplete"

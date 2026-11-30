@@ -1,14 +1,15 @@
-"""`haprion-http01-check` - whether Let's Encrypt's HTTP-01 would reach this manager for a name.
+"""`haprion-http01-check` - whether Let's Encrypt's HTTP-01 would reach this manager for some names.
 
-    sudo haprion-http01-check <name> [--json]
+    sudo haprion-http01-check <name> [<name>...] [--json]
 
 What *Check HTTP-01* on the interface's new-certificate page does, through
-the same code as its helper: a test file with a random name is written in
-the runtime policy's HTTP-01 webroot, fetched over
-`http://<name>/.well-known/acme-challenge/`, and removed again. The answer
-says whether the file came back, what answered instead, or that nothing did.
-It is checked from this manager, not from the internet. Root, because the
-webroot is root's. `--json` answers with the helper's document.
+the same code as its helper: for each name a test file with a random name is
+written in the runtime policy's HTTP-01 webroot, fetched over
+`http://<name>/.well-known/acme-challenge/`, and removed again. The names are
+checked side by side. Each answer says whether the file came back, what
+answered instead, or that nothing did. It is checked from this manager, not
+from the internet. Root, because the webroot is root's. `--json` answers
+with the helper's document.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ def _parser() -> argparse.ArgumentParser:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("name", help="the name the certificate is for")
+    parser.add_argument("names", nargs="+", metavar="name", help="a name the certificate is for")
     parser.add_argument("--json", action="store_true", help="answer with the JSON document")
     return parser
 
@@ -61,7 +62,7 @@ def main(
     else:
         try:
             result = perform(
-                {"name": arguments.name}, policy_path=path, fetch=fetch, resolve=resolve
+                {"names": arguments.names}, policy_path=path, fetch=fetch, resolve=resolve
             )
         except http01_check.CheckError as exc:
             code, message, exit_code = exc.code, str(exc), exc.exit_code
@@ -97,7 +98,18 @@ def main(
             ),
             exit_codes.OK,
         )
-    out.write(http01_check.Check(**result).sentence() + "\n")
+    checks = [http01_check.Check(**checked) for checked in result["checks"]]
+    #
+    # One name is its sentence whole, as before pass Ä; several are a line
+    # each, and where they were checked from once below them.
+    #
+    if len(checks) == 1:
+        out.write(checks[0].sentence() + "\n")
+        return exit_codes.OK
+    for checked in checks:
+        out.write(checked.sentence(where_from=False) + "\n")
+    if any(checked.answer != "unresolved" for checked in checks):
+        out.write(http01_check.WHERE + "\n")
     return exit_codes.OK
 
 

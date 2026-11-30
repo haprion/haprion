@@ -1,15 +1,16 @@
-# Checks whether Let's Encrypt's HTTP-01 would reach this manager for a name,
-# then exits (B496, B499).
+# Checks whether Let's Encrypt's HTTP-01 would reach this manager for the
+# names a certificate is for, then exits (B496, B499, pass Ä).
 #
 # Started by haprion-http01-check-helper.socket, one instance per connection.
 # The connection is this process's stdin and stdout.
 #
 # What it may do with root
 # ------------------------
-# Write one file with a random name under the runtime policy's HTTP-01
-# webroot, in .well-known/acme-challenge/ where certbot writes its own, fetch
-# it over http://<name>/ the way the CA would, and remove it again - in this
-# one process, through directory descriptors that follow no link. Nothing
+# Write one file per name, each with a random name, under the runtime
+# policy's HTTP-01 webroot, in .well-known/acme-challenge/ where certbot writes
+# its own, fetch each over http://<name>/ the way the CA would, and remove
+# them again - in this one process, through directory descriptors that follow
+# no link. The names are fetched side by side, in threads of this process. Nothing
 # else is written: the webroot is the only path this unit opens for writing,
 # rendered from the runtime policy by 07-platform-services and
 # refresh-platform-files (empty when the policy names none, and the helper
@@ -35,9 +36,9 @@ StandardError=journal
 MemoryMax=256M
 MemorySwapMax=0
 # With Type=exec the start timeout ends once the helper runs; RuntimeMaxSec
-# bounds the rest. The check has 25 s in all and 10 s for each connection;
-# a server that drips its answer is ended here, under the web's 45 s, and
-# the helper removes its file on the SIGTERM before it goes.
+# bounds the rest. The check has 25 s in all and 10 s for each connection,
+# the names side by side; a server that drips its answer is ended here, under
+# the web's 45 s, and the helper removes its files on the SIGTERM before it goes.
 TimeoutStartSec=60
 RuntimeMaxSec=40
 TimeoutStopSec=10

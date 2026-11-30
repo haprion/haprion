@@ -2,8 +2,8 @@
 #
 # Owned by root, connectable by the web's account. Each connection starts one
 # instance of haprion-http01-check-helper@.service, which reads one request -
-# a name a certificate is for - writes a test file in the HTTP-01 webroot,
-# fetches it over the name, removes it, and writes one answer.
+# the names a certificate is for - writes a test file per name in the HTTP-01
+# webroot, fetches each over its name, removes them, and writes one answer.
 #
 # Installed as /etc/systemd/system/haprion-http01-check-helper.socket, with
 # WEB_USER rendered by 07-platform-services.

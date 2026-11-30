@@ -21,6 +21,12 @@ All from the manager, not from the internet: a manager that reaches the
 cluster's VIP on an inside address proves the rule and the webroot, not the
 firewall in front of the cluster. Every answer that fetched says so.
 
+Several names are checked at once (pass Ä): a certificate that covers them
+is proved for each, and the CA asks for every one. Each gets its own test
+file, all written before any fetch and all removed after the last, in the
+main thread, so SIGTERM removes every one; the lookups and the fetches run
+side by side, so the slowest name sets the time and not their sum.
+
 Redirects are followed the way the CA follows them - at most ten, to a domain
 name over http or https on ports 80 and 443, an https certificate not checked -
 since a cluster that sends port 80 on to https before the ACME rule still
@@ -32,6 +38,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import http.client
 import ipaddress
 import os
@@ -41,11 +48,11 @@ import socket
 import ssl
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 from urllib.parse import urljoin, urlsplit
 
 from haprion import exit_codes
@@ -67,6 +74,12 @@ PORTS = {"http": 80, "https": 443}
 #
 CONNECT_SECONDS = 10.0
 TOTAL_SECONDS = 25.0
+#
+# The most names one check takes: the most one certificate covers
+# (`cert_issue.MAX_NAMES`, not imported, so the helper loads no issuing code).
+#
+MAX_NAMES = 32
+WHERE = "Checked from this manager, not from the internet."
 #
 # The answer is compared with the file's content and nothing else is read: a
 # service that answers with a page is "other" after its first bytes.
@@ -118,10 +131,16 @@ class Check:
             "problem": self.problem,
         }
 
-    def sentence(self) -> str:
-        """The answer in plain words, the way the terminal says it."""
+    def sentence(self, *, where_from: bool = True) -> str:
+        """The answer in plain words, the way the terminal says it.
 
-        where = "Checked from this manager, not from the internet."
+        Without `where_from` the sentence stops before saying where it was
+        checked from, for a list of answers that says it once below them.
+        """
+
+        return self._sentence(WHERE if where_from else "").rstrip()
+
+    def _sentence(self, where: str) -> str:
         if self.answer == "reached":
             return (
                 f"Reached: a test file in the webroot came back over http://{self.name}/. {where}"
@@ -364,36 +383,132 @@ def check(
     a webroot that cannot be written); every answer about the name is a Check.
     """
 
-    name = parse_name(name)
-    addresses = resolve(name)
-    if not addresses:
-        return Check(name, "unresolved", None, None, None)
+    return check_all((name,), webroot, fetch=fetch, resolve=resolve, clock=clock)[0]
 
-    token = secrets.token_urlsafe(32)
-    content = secrets.token_urlsafe(32).encode()
+
+def parse_names(texts: Sequence[str]) -> tuple[str, ...]:
+    """Every name HTTP-01 can prove, each once in the order given, or CheckError for the first that is not."""
+
+    names = tuple(dict.fromkeys(parse_name(text) for text in texts))
+    if not names:
+        raise CheckError("bad_input", "write the name the certificate is for, then check it")
+    if len(names) > MAX_NAMES:
+        raise CheckError("bad_input", f"a check takes at most {MAX_NAMES} names")
+    return names
+
+
+def check_all(
+    names: Sequence[str],
+    webroot: Path,
+    *,
+    fetch: Fetch = fetch,
+    resolve: Resolve = resolve,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[Check, ...]:
+    """`check` for several names at once, one answer each, in the order given.
+
+    Every name is judged before anything is written, so a name that is not
+    one checks none. The files are written and removed here in the calling
+    thread - the one SIGTERM reaches - and only the lookups and fetches run
+    in threads of their own.
+    """
+
+    parsed = parse_names(names)
+    found = _side_by_side([functools.partial(resolve, name) for name in parsed])
+    answers: list[Check | None] = [
+        None if addresses else Check(name, "unresolved", None, None, None)
+        for name, addresses in zip(parsed, found, strict=True)
+    ]
+    reachable = [index for index, answer in enumerate(answers) if answer is None]
+    if not reachable:
+        return tuple(answer for answer in answers if answer is not None)
+
+    files = {
+        index: (secrets.token_urlsafe(32), secrets.token_urlsafe(32).encode())
+        for index in reachable
+    }
+    placed: list[_Placed] = []
     with _stopped_as_an_exception():
         try:
-            placed = _Placed(webroot, token, content)
-        except OSError as error:
-            said = f"the test file could not be written in the webroot {webroot}: {error.strerror or error}"
-            if error.errno == errno.EROFS:
-                #
-                # The check's sandbox opens the webroot the policy names when
-                # platform step 07 writes its unit; one added since is shut.
-                #
-                said += (
-                    ". If the webroot was added after the installation, run"
-                    " 07-platform-services again so the check's sandbox opens it"
-                )
-            raise CheckError(
-                "dependency_unavailable",
-                said,
-                exit_code=exit_codes.CONFIG,
-            ) from error
-        try:
-            return _walk(name, addresses[0], token, content, fetch=fetch, clock=clock)
+            for index in reachable:
+                placed.append(_place(webroot, *files[index]))
+            walked = _side_by_side(
+                [
+                    functools.partial(
+                        _walk,
+                        parsed[index],
+                        found[index][0],
+                        *files[index],
+                        fetch=fetch,
+                        clock=clock,
+                    )
+                    for index in reachable
+                ]
+            )
         finally:
-            placed.remove()
+            #
+            # Last made, first removed: the first file's directories are the
+            # ones a check may have made, and they go once they are empty.
+            #
+            for file in reversed(placed):
+                file.remove()
+    for index, answer in zip(reachable, walked, strict=True):
+        answers[index] = answer
+    return tuple(answer for answer in answers if answer is not None)
+
+
+def _place(webroot: Path, token: str, content: bytes) -> _Placed:
+    try:
+        return _Placed(webroot, token, content)
+    except OSError as error:
+        said = f"the test file could not be written in the webroot {webroot}: {error.strerror or error}"
+        if error.errno == errno.EROFS:
+            #
+            # The check's sandbox opens the webroot the policy names when
+            # platform step 07 writes its unit; one added since is shut.
+            #
+            said += (
+                ". If the webroot was added after the installation, run"
+                " 07-platform-services again so the check's sandbox opens it"
+            )
+        raise CheckError(
+            "dependency_unavailable",
+            said,
+            exit_code=exit_codes.CONFIG,
+        ) from error
+
+
+def _side_by_side[T](work: Sequence[Callable[[], T]]) -> list[T]:
+    """Each piece of work in a thread of its own, the answers in the work's order.
+
+    One piece alone runs here, as `check` always has. Daemon threads, so a
+    SIGTERM in the waiting thread is not held up by a fetch that drips: the
+    files are removed and the process goes, the fetch with it. A failure in
+    one is raised here once all have ended.
+    """
+
+    if len(work) == 1:
+        return [work[0]()]
+    results: list[T | None] = [None] * len(work)
+    failures: list[BaseException] = []
+
+    def run(index: int) -> None:
+        try:
+            results[index] = work[index]()
+        except BaseException as error:  # noqa: BLE001 - raised in the waiting thread below
+            failures.append(error)
+
+    threads = [
+        threading.Thread(target=run, args=(index,), daemon=True, name=f"http01-check-{index}")
+        for index in range(len(work))
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if failures:
+        raise failures[0]
+    return cast("list[T]", results)
 
 
 def _walk(

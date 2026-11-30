@@ -11,7 +11,7 @@
         "outcome": { "enum": ["done", "failed"] },
         "result": {
           "oneOf": [
-            { "$ref": "#/$defs/checked" },
+            { "$ref": "#/$defs/checks" },
             { "type": "null" }
           ]
         }
@@ -20,6 +20,15 @@
   ],
   "additionalProperties": true,
   "$defs": {
+    "checks": {
+      "description": "One answer per name asked for, in the order asked, each name once (pass Ä).",
+      "type": "object",
+      "required": ["checks"],
+      "properties": {
+        "checks": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/checked" } }
+      },
+      "additionalProperties": false
+    },
     "checked": {
       "description": "Whether a test file written in the HTTP-01 webroot came back over http://<name>/.well-known/acme-challenge/, fetched from the manager (B496, B499).",
       "type": "object",

@@ -254,6 +254,95 @@ class TheCheck(Scenario):
         )
 
 
+class SeveralNamesAtOnce(Scenario):
+    """Pass Ä (26-11-30): every name a certificate covers, checked in one go."""
+
+    def test_each_name_has_its_own_file_and_its_own_answer_in_order(self) -> None:
+        def resolve(name: str) -> list[str]:
+            return [] if name == "gone.example.com" else [ADDRESS]
+
+        fetch = Webroot(self.webroot)
+        checks = http01_check.check_all(
+            ["www.example.com", "gone.example.com", NAME, "WWW.example.com."],
+            self.webroot,
+            fetch=fetch,
+            resolve=resolve,
+        )
+
+        self.assertEqual(
+            [(checked.name, checked.answer) for checked in checks],
+            [("www.example.com", "reached"), ("gone.example.com", "unresolved"), (NAME, "reached")],
+        )
+        self.assertEqual(len({path.name for path in fetch.seen}), 2)
+        self.assertEqual(self.left(), [])
+
+    def test_every_file_is_written_before_the_first_fetch(self) -> None:
+        counted: list[int] = []
+
+        def fetch(url: str, timeout: float) -> Reply:
+            counted.append(len(self.left()))
+            return Webroot(self.webroot)(url, timeout)
+
+        http01_check.check_all(
+            [NAME, "www.example.com", "api.example.com"],
+            self.webroot,
+            fetch=fetch,
+            resolve=resolved,
+        )
+        # The two directories and the three files, every time.
+        self.assertEqual(counted, [5, 5, 5])
+        self.assertEqual(self.left(), [])
+
+    def test_the_names_are_fetched_side_by_side(self) -> None:
+        together = threading.Barrier(2, timeout=5)
+
+        def fetch(url: str, timeout: float) -> Reply:
+            together.wait()
+            return Webroot(self.webroot)(url, timeout)
+
+        checks = http01_check.check_all(
+            [NAME, "www.example.com"], self.webroot, fetch=fetch, resolve=resolved
+        )
+        self.assertEqual([checked.answer for checked in checks], ["reached", "reached"])
+
+    def test_sigterm_during_the_fetches_removes_every_file(self) -> None:
+        def fetch(url: str, _timeout: float) -> Reply:
+            if NAME in url:
+                os.kill(os.getpid(), signal.SIGTERM)
+            return Reply(404, b"", None, ADDRESS)
+
+        before = signal.getsignal(signal.SIGTERM)
+        with self.assertRaises(SystemExit):
+            http01_check.check_all(
+                [NAME, "www.example.com"], self.webroot, fetch=fetch, resolve=resolved
+            )
+        self.assertEqual(self.left(), [])
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
+
+    def test_a_name_that_is_not_one_checks_none(self) -> None:
+        fetch = Webroot(self.webroot)
+        for names, said in (
+            ([NAME, "*.example.com"], "wildcard"),
+            ([], "write the name"),
+            ([f"n{number}.example.com" for number in range(33)], "at most 32"),
+        ):
+            with self.subTest(names=names), self.assertRaises(CheckError) as caught:
+                http01_check.check_all(names, self.webroot, fetch=fetch, resolve=resolved)
+            self.assertIn(said, str(caught.exception))
+        self.assertEqual(fetch.urls, [])
+        self.assertEqual(self.left(), [])
+
+    def test_a_sentence_in_a_list_leaves_out_where_it_was_checked_from(self) -> None:
+        reached = Check(NAME, "reached", ADDRESS, None, None)
+        self.assertEqual(
+            reached.sentence(where_from=False),
+            f"Reached: a test file in the webroot came back over http://{NAME}/.",
+        )
+        self.assertEqual(
+            reached.sentence(), f"{reached.sentence(where_from=False)} {http01_check.WHERE}"
+        )
+
+
 class TheRedirects(Scenario):
     def test_a_redirect_to_https_is_followed_as_the_ca_follows_it(self) -> None:
         served = Webroot(self.webroot)
@@ -478,14 +567,14 @@ class TheFetch(Scenario):
             http01_check.fetch(f"http://127.0.0.1:{port}/x", 5.0)
 
 
-def request(name: object = NAME) -> bytes:
+def request(names: object = (NAME,)) -> bytes:
     return json.dumps(
         {
             "schema_version": 1,
             "operation": "http01_check",
             "cluster": None,
             "request_id": str(uuid.uuid4()),
-            "parameters": {"name": name},
+            "parameters": {"names": list(names) if isinstance(names, tuple) else names},
         }
     ).encode()
 
@@ -522,9 +611,28 @@ class TheHelper(Scenario):
         code, out, err = self.run_helper(request(), fetch=Webroot(self.webroot), resolve=resolved)
         self.assertEqual(code, 0)
         document = assert_contract("haprion-http01-check", out)
-        self.assertEqual(document["result"], Check(NAME, "reached", ADDRESS, None, None).as_dict())
+        self.assertEqual(
+            document["result"], {"checks": [Check(NAME, "reached", ADDRESS, None, None).as_dict()]}
+        )
         self.assertEqual(err, f"http01_check: {NAME} reached\n")
         self.assertEqual(self.left(), [])
+
+    def test_several_names_are_one_answer_each_and_a_journal_line_each(self) -> None:
+        def resolve(name: str) -> list[str]:
+            return [] if name == "gone.example.com" else [ADDRESS]
+
+        code, out, err = self.run_helper(
+            request((NAME, "gone.example.com")), fetch=Webroot(self.webroot), resolve=resolve
+        )
+        self.assertEqual(code, 0, err)
+        document = assert_contract("haprion-http01-check", out)
+        self.assertEqual(
+            [checked["answer"] for checked in document["result"]["checks"]],
+            ["reached", "unresolved"],
+        )
+        self.assertEqual(
+            err, f"http01_check: {NAME} reached\nhttp01_check: gone.example.com unresolved\n"
+        )
 
     def test_every_answer_fits_the_contract(self) -> None:
         for resolve, fetch in (
@@ -546,14 +654,24 @@ class TheHelper(Scenario):
         self.assertIn("acme.webroot", document["error"]["message"])
 
     def test_a_bad_name_is_refused_as_bad_input(self) -> None:
-        for name in ("*.example.com", 7, "x" * 300, ""):
-            with self.subTest(name=name):
-                code, out, _err = self.run_helper(request(name))
+        too_many = tuple(f"n{number}.example.com" for number in range(33))
+        for names in (
+            ("*.example.com",),
+            (NAME, "*.example.com"),
+            (7,),
+            ("x" * 300,),
+            ("",),
+            (),
+            NAME,
+            too_many,
+        ):
+            with self.subTest(names=names):
+                code, out, _err = self.run_helper(request(names))
                 self.assertEqual(code, exit_codes.REFUSED)
                 document = assert_contract("haprion-http01-check", out)
                 self.assertEqual(document["error"]["code"], "bad_input")
 
-    def test_only_the_name_is_a_parameter(self) -> None:
+    def test_only_the_names_are_a_parameter(self) -> None:
         body = json.loads(request())
         body["parameters"]["webroot"] = "/etc"
         code, out, err = self.run_helper(json.dumps(body).encode())
@@ -609,13 +727,36 @@ class TheCommand(Scenario):
             "Checked from this manager, not from the internet.\n",
         )
 
+    def test_several_names_are_a_line_each_and_where_from_once(self) -> None:
+        def resolve(name: str) -> list[str]:
+            return [] if name == "gone.example.com" else [ADDRESS]
+
+        code, out, _err = self.run_command(
+            NAME, "gone.example.com", fetch=Webroot(self.webroot), resolve=resolve
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            out,
+            f"Reached: a test file in the webroot came back over http://{NAME}/.\n"
+            "gone.example.com does not resolve from this manager.\n"
+            "Checked from this manager, not from the internet.\n",
+        )
+        code, out, _err = self.run_command(
+            "gone.example.com", "lost.example.com", resolve=unresolved
+        )
+        self.assertEqual(
+            out,
+            "gone.example.com does not resolve from this manager.\n"
+            "lost.example.com does not resolve from this manager.\n",
+        )
+
     def test_json_is_the_helpers_document(self) -> None:
         code, out, _err = self.run_command(
             NAME, "--json", fetch=lambda _u, _t: Reply(404, b"", None, ADDRESS), resolve=resolved
         )
         self.assertEqual(code, 0)
         document = assert_contract("haprion-http01-check", out)
-        self.assertEqual(document["result"]["answer"], "other")
+        self.assertEqual(document["result"]["checks"][0]["answer"], "other")
 
     def test_without_root_nothing_is_written(self) -> None:
         fetch = Webroot(self.webroot)
@@ -637,13 +778,15 @@ class TheSocketClient(unittest.TestCase):
     def answer(self, document: object) -> mock._patch[mock.MagicMock]:
         return mock.patch.object(helper_socket, "ask", return_value=json.dumps(document))
 
-    def test_the_helpers_answer_is_a_check(self) -> None:
+    def test_the_helpers_answer_is_a_check_per_name(self) -> None:
         result = Check(NAME, "silent", ADDRESS, None, "port 80 refused the connection")
-        with self.answer({"outcome": "done", "result": result.as_dict()}) as asked:
-            self.assertEqual(http01_check_socket.ask(NAME), result)
+        other = Check("www.example.com", "unresolved", None, None, None)
+        answer = {"outcome": "done", "result": {"checks": [result.as_dict(), other.as_dict()]}}
+        with self.answer(answer) as asked:
+            self.assertEqual(http01_check_socket.ask((NAME, "www.example.com")), (result, other))
         sent = asked.call_args.args[0]
         self.assertEqual(sent["operation"], "http01_check")
-        self.assertEqual(sent["parameters"], {"name": NAME})
+        self.assertEqual(sent["parameters"], {"names": [NAME, "www.example.com"]})
         self.assertEqual(asked.call_args.kwargs["path"], "/run/haprion/http01-check.sock")
 
     def test_a_refusal_keeps_its_code_and_sentence(self) -> None:
@@ -653,7 +796,7 @@ class TheSocketClient(unittest.TestCase):
             "error": {"code": "bad_input", "message": "not a domain name: 'x'"},
         }
         with self.answer(document), self.assertRaises(CheckError) as caught:
-            http01_check_socket.ask("x")
+            http01_check_socket.ask(("x",))
         self.assertEqual(
             (caught.exception.code, str(caught.exception)), ("bad_input", "not a domain name: 'x'")
         )
@@ -669,21 +812,25 @@ class TheSocketClient(unittest.TestCase):
                 mock.patch.object(helper_socket, "ask", side_effect=error),
                 self.assertRaises(CheckError) as caught,
             ):
-                http01_check_socket.ask(NAME)
+                http01_check_socket.ask((NAME,))
             self.assertEqual(caught.exception.code, "unavailable")
 
     def test_an_answer_that_is_not_one_is_unavailable(self) -> None:
+        reached = Check(NAME, "reached", ADDRESS, None, None).as_dict()
         for raw in (
             "not json",
-            json.dumps({"outcome": "done", "result": {"answer": "maybe"}}),
-            json.dumps({"outcome": "done", "result": {"answer": "reached", "extra": 1}}),
+            json.dumps({"outcome": "done", "result": {"checks": [{"answer": "maybe"}]}}),
+            json.dumps({"outcome": "done", "result": {"checks": [{**reached, "extra": 1}]}}),
+            json.dumps({"outcome": "done", "result": {"checks": []}}),
+            # The answer for one name before pass Ä.
+            json.dumps({"outcome": "done", "result": reached}),
         ):
             with (
                 self.subTest(raw=raw),
                 mock.patch.object(helper_socket, "ask", return_value=raw),
                 self.assertRaises(CheckError) as caught,
             ):
-                http01_check_socket.ask(NAME)
+                http01_check_socket.ask((NAME,))
             self.assertEqual(caught.exception.code, "unavailable")
 
 

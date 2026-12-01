@@ -129,7 +129,7 @@ An HTTPS site needs a certificate. Open *Certificates*.
 
 **From Let's Encrypt:** first open **DNS profiles** and add your DNS host's API credentials with
 **New profile**. They are encrypted so that only the manager's root helper can read them. Then
-**New certificate**: enter the domain (for example `www.example.com`, or `*.example.com` for a wildcard),
+**New certificate**: enter the domain (for example `shop.example.com`, or `*.example.com` for a wildcard),
 choose the DNS profile, tick the cluster under **Targets**, and press **Request the certificate**.
 HTTP-01 is offered only when the runtime policy names a webroot
 ([ACME configuration](user-manual.md#acme-configuration-and-challenge-routing)); otherwise it is greyed.

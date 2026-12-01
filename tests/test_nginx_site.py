@@ -506,5 +506,63 @@ class AReceiversFetchIsLoggedForTheManagerToRead(unittest.TestCase):
         self.fail("nginx did not listen")
 
 
+class TheAccessLogKeepsNoSignInCode(unittest.TestCase):
+    """Review 26-12-01, S1: an identity provider sends a sign-in back with a code
+    and a state in the address, and `combined` wrote both, and the next page's
+    referrer wrote them again. Asked of a running nginx with the site's own
+    format and access log line."""
+
+    MARKER = "not-in-any-log-1f3a"
+
+    def setUp(self) -> None:
+        if not Path(NGINX).exists():
+            self.skipTest("nginx is not installed here")
+
+    def test_the_path_status_and_time_are_logged_and_the_query_and_referrer_are_not(self) -> None:
+        site = (TEMPLATE / "haprion.nginx.example").read_text()
+        formatted = re.search(r"^log_format haprion_access .*?;$", site, re.M | re.S)
+        logged = re.search(r"^\s*(access_log \S*/haprion\.access\.log .*;)$", site, re.M)
+        self.assertIsNotNone(formatted)
+        self.assertIsNotNone(logged)
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            access = (logged.group(1) if logged else "").replace("/var/log/nginx/", f"{root}/")
+
+            def config(port: int) -> str:
+                return (
+                    f"pid {root}/nginx.pid;\nerror_log {root}/error.log;\nevents {{}}\n"
+                    f"http {{\n{formatted.group(0) if formatted else ''}\n"
+                    f"  server {{\n    listen 127.0.0.1:{port};\n    {access}\n"
+                    "    location / { return 204; }\n  }\n}\n"
+                )
+
+            with serving(self, root, config) as port:
+                path = f"/login/oidc/callback?code={self.MARKER}&state={self.MARKER}"
+                referrer = f"https://manager.example.com{path}"
+                for _ in range(50):
+                    try:
+                        connection = HTTPConnection("127.0.0.1", port, timeout=5)
+                        connection.request("GET", path, headers={"Referer": referrer})
+                        status = connection.getresponse().status
+                        connection.close()
+                        break
+                    except ConnectionRefusedError:
+                        time.sleep(0.1)
+                else:
+                    self.fail("nginx did not listen")
+            written = (root / "haprion.access.log").read_text()
+
+        self.assertEqual(status, 204)
+        self.assertNotIn(self.MARKER, written)
+        self.assertRegex(written, r'"GET /login/oidc/callback HTTP/1\.1" 204 0 \d+\.\d{3} ')
+
+    def test_uvicorn_writes_no_access_log_of_its_own(self) -> None:
+        launcher = (TEMPLATE.parent / "bin" / "haprion-web").read_text()
+        starts = re.findall(r'exec "\$\{release\}/venv/bin/uvicorn".*?(?=\n\S|\Z)', launcher, re.S)
+        self.assertEqual(len(starts), 2)
+        for start in starts:
+            self.assertIn("--no-access-log", start)
+
+
 if __name__ == "__main__":
     unittest.main()

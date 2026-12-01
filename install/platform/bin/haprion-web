@@ -32,11 +32,16 @@ print(entry_points(group="console_scripts")["haprion-worker"].module.partition("
 
 module="$(release_module "$python")"
 
+#
+# No access log of uvicorn's own: nginx writes one, without the query string
+# an identity provider's sign-in comes back with, and uvicorn's would have
+# written that string to the journal (review 26-12-01, S1).
+#
 if [[ "${LISTEN_FDS:-}" == 1 ]]; then
     exec "${release}/venv/bin/uvicorn" \
         --factory "${module}.app:create_app" \
         --fd 3 \
-        --no-server-header --proxy-headers --forwarded-allow-ips='*'
+        --no-server-header --no-access-log --proxy-headers --forwarded-allow-ips='*'
 fi
 #
 # A unit without its socket: the one an update that did not finish put back,
@@ -50,4 +55,4 @@ print(load(Path(sys.argv[2])).listen.port)' "$module" "$CONFIG")"
 exec "${release}/venv/bin/uvicorn" \
     --factory "${module}.app:create_app" \
     --host 127.0.0.1 --port "$port" \
-    --no-server-header --proxy-headers --forwarded-allow-ips=127.0.0.1
+    --no-server-header --no-access-log --proxy-headers --forwarded-allow-ips=127.0.0.1

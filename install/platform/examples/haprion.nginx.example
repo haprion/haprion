@@ -26,6 +26,18 @@ map $binary_remote_addr $haprion_source {
 }
 
 #
+# The interface's access log without the query string or the referrer: the
+# identity provider sends its sign-in back with a code and a state in the
+# address, and `combined` wrote both - and the next page's referrer repeated
+# them (review 26-12-01, S1). The path, the status, the size, the time it took
+# and the client are what an access log is read for. The receivers' log keeps
+# `combined`: its fetches carry no query, and the manager reads that format.
+#
+log_format haprion_access '$remote_addr - $remote_user [$time_local] '
+                          '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                          '$request_time "$http_user_agent"';
+
+#
 # Sign-in attempts, counted per client before the application spends an Argon2
 # on them (B305, security review S01). Only a POST to /login and the start of a
 # sign-in through the identity provider have a key; every other request maps
@@ -136,7 +148,7 @@ server {
     #
     include /etc/nginx/snippets/haprion-real-ip.conf;
 
-    access_log /var/log/nginx/haprion.access.log;
+    access_log /var/log/nginx/haprion.access.log haprion_access;
     access_log /var/log/nginx/haprion-receivers.access.log combined if=$haprion_receiver_fetch;
     error_log  /var/log/nginx/haprion.error.log;
 

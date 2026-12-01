@@ -12,13 +12,15 @@ so the next *Save* or *Remove* is a decision taken knowing the list changed.
 
 from __future__ import annotations
 
+from haprion.digits import is_digits
+
 FIELD = "expected_revision"
 
 
 def seen(value: str | None) -> int | None:
     """The revision the form says it showed, or None for a form without one."""
 
-    if value is None or not value.isascii() or not value.isdigit() or len(value) > 9:
+    if value is None or not is_digits(value, limit=9):
         return None
     return int(value)
 

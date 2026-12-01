@@ -467,6 +467,19 @@ def build_router(config: Config) -> APIRouter:
             try:
                 bmc_socket.ask("assign", bmc_id, certificate=chosen)
             except BmcAskError as refused:
+                #
+                # Root may have changed the registry - and with it started an
+                # install on the BMC - without the answer reaching the page:
+                # who asked for it is kept, as for a save or a removal
+                # (review 26-12-01, A2).
+                #
+                if refused.code == "unanswered":
+                    _audit(
+                        request,
+                        session,
+                        "bmc_assigned",
+                        {"bmc": bmc_id, "certificate": chosen, "outcome": "unknown"},
+                    )
                 raise BmcProblem(
                     bmc_page.refusal(
                         refused.code, str(refused), address=bmc_id, port=row.port, asked="assign"

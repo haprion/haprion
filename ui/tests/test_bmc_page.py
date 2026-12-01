@@ -14,7 +14,7 @@ import tempfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 from haprion.bmc_socket import BmcAskError
@@ -549,6 +549,50 @@ class ABmcCarryingACertificate(BmcPageTestCase):
 
         self.assertIn(f'{DEVICE} <span class="target-kind">BMC</span>', page)
         self.assertIn(f'<a href="{PAGE}">{DEVICE}</a>', page)
+
+
+class AnUnansweredChangeIsRecordedAsUnknown(BmcPageTestCase):
+    """Review 26-12-01, A2: root may change the registry - and with it start an
+    install on the BMC - without its answer reaching the page. Every change the
+    page asks of root leaves one row saying who asked, with the outcome unknown;
+    a change root plainly refused leaves none. `assign` left none at all."""
+
+    bmcs = (bmc_record(certificate=None),)
+    CHANGES: ClassVar[tuple[tuple[str, str, str], ...]] = (
+        ("save", "/certificates/receivers/bmc/save", "bmc_target_saved"),
+        ("remove", f"{PAGE}/remove", "bmc_target_removed"),
+        ("assign", f"{PAGE}/assign", "bmc_assigned"),
+    )
+
+    def ask(self, action: str, path: str) -> None:
+        client = self.writing_client()
+        if action == "save":
+            self.save(client)
+        elif action == "assign":
+            self.send(client, path, certificate=DEVICE)
+        else:
+            self.send(client, path)
+
+    def test_no_answer_is_one_row_with_the_outcome_unknown(self) -> None:
+        for action, path, recorded in self.CHANGES:
+            with self.subTest(action=action):
+                self.audit_rows.clear()
+                self.answers[action] = BmcAskError("unanswered", "the BMC helper did not answer")
+                self.ask(action, path)
+                rows = [detail for name, _, detail in self.audit_rows if name == recorded]
+                self.assertEqual(len(rows), 1, self.audit_rows)
+                self.assertEqual(rows[0]["outcome"], "unknown")
+                self.assertEqual(rows[0]["bmc"], NEW if action == "save" else DEVICE)
+
+    def test_a_plain_refusal_is_no_row(self) -> None:
+        for action, path, recorded in self.CHANGES:
+            with self.subTest(action=action):
+                self.audit_rows.clear()
+                self.answers[action] = BmcAskError(
+                    "bmc_busy", "another install on a BMC is running; ask again when it has ended"
+                )
+                self.ask(action, path)
+                self.assertNotIn(recorded, [name for name, _, _ in self.audit_rows])
 
 
 class AFailedInstallOnTheDashboard(BmcPageTestCase):

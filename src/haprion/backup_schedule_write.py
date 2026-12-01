@@ -10,7 +10,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from haprion import atomic_file, backup_retention
-from haprion.backup_schedule import Schedule, ScheduleError, parse_schedule, schedule_result
+from haprion.backup_schedule import (
+    Schedule,
+    ScheduleError,
+    TimerState,
+    parse_schedule,
+    schedule_result,
+    timer_state,
+)
 from haprion.config import CLUSTER_ID
 
 SYSTEMCTL = "/usr/bin/systemctl"
@@ -43,6 +50,7 @@ class Result:
 
 type Run = Callable[[tuple[str, ...]], int]
 type Read = Callable[[str], dict[str, object] | None]
+type State = Callable[[str], TimerState]
 
 
 def timer_unit(cluster_id: str) -> str:
@@ -95,53 +103,28 @@ def _command(run: Run, *arguments: str) -> None:
         raise ScheduleWriteError(f"systemctl {arguments[0]} failed")
 
 
-def apply(
-    cluster_id: str,
-    requested: Schedule,
-    enabled: bool,
-    *,
-    unit_root: Path = UNIT_ROOT,
-    retention_root: Path = backup_retention.RETENTION_ROOT,
-    run: Run = _run,
-    read: Read = _read,
-) -> Result:
-    """Commit a schedule on the manager's clock, rolling every file and the enablement back on any error."""
-
-    expression = requested.calendar()
-    unit = timer_unit(cluster_id)
-    #
-    # The retention count is written first and rolled back last: it has no
-    # readback of its own, so it is only ever left in place when systemd has
-    # confirmed the schedule it was asked for alongside.
-    #
-    try:
-        previous_retention = backup_retention.write(
-            cluster_id, requested.retention, root=retention_root
-        )
-    except (OSError, backup_retention.RetentionError) as exc:
-        raise ScheduleWriteError(str(exc)) from exc
-    try:
-        return _apply_timer(cluster_id, requested, enabled, expression, unit, unit_root, run, read)
-    except ScheduleWriteError as exc:
-        try:
-            backup_retention.restore(
-                backup_retention.path(cluster_id, root=retention_root), previous_retention
-            )
-        except (OSError, backup_retention.RetentionError) as rollback:
-            raise ScheduleWriteError(f"{exc}; retention rollback failed: {rollback}") from exc
-        raise
+def _state(unit: str) -> TimerState:
+    return timer_state(unit)
 
 
-def _apply_timer(
-    cluster_id: str,
-    requested: Schedule,
-    enabled: bool,
-    expression: str,
-    unit: str,
-    unit_root: Path,
-    run: Run,
-    read: Read,
-) -> Result:
+@dataclass(frozen=True, slots=True)
+class _Found:
+    """What a change starts from: everything it reads, read before it writes."""
+
+    path: Path
+    previous: bytes | None
+    before: TimerState
+
+
+def _prepare(unit: str, unit_root: Path, state: State) -> _Found:
+    """Check and read everything a change needs, before anything is written.
+
+    A failure here has changed nothing that matters: at most an empty drop-in
+    directory, which systemd reads as no drop-in at all. Everything after the
+    retention write is rolled back; this is the part that must not need it
+    (review 26-12-01, K1).
+    """
+
     dropin = unit_root / f"{unit}.d"
     dropin.mkdir(mode=0o755, exist_ok=True)
     if not _private_directory(dropin):
@@ -157,11 +140,67 @@ def _apply_timer(
     if path.is_symlink():
         raise ScheduleWriteError("the timer schedule is a symlink")
     previous = path.read_bytes() if path.exists() else None
-    before = read(unit) or {}
-    content = f"[Timer]\nOnCalendar=\nOnCalendar={expression}\n".encode()
+    return _Found(path, previous, state(unit))
 
+
+def apply(
+    cluster_id: str,
+    requested: Schedule,
+    enabled: bool,
+    *,
+    unit_root: Path = UNIT_ROOT,
+    retention_root: Path = backup_retention.RETENTION_ROOT,
+    run: Run = _run,
+    read: Read = _read,
+    state: State = _state,
+) -> Result:
+    """Commit a schedule on the manager's clock, rolling every file and the enablement back on any error."""
+
+    expression = requested.calendar()
+    unit = timer_unit(cluster_id)
     try:
-        _write(path, content)
+        found = _prepare(unit, unit_root, state)
+    except (OSError, ScheduleError, ScheduleWriteError) as exc:
+        raise ScheduleWriteError(f"{exc}; nothing was changed") from exc
+    #
+    # The retention count is written first and rolled back last: it has no
+    # readback of its own, so it is only ever left in place when systemd has
+    # confirmed the schedule it was asked for alongside.
+    #
+    try:
+        previous_retention = backup_retention.write(
+            cluster_id, requested.retention, root=retention_root
+        )
+    except (OSError, backup_retention.RetentionError) as exc:
+        raise ScheduleWriteError(str(exc)) from exc
+    try:
+        return _apply_timer(
+            cluster_id, requested, enabled, expression, unit, found, run, read, state
+        )
+    except (OSError, ScheduleError, ScheduleWriteError) as exc:
+        try:
+            backup_retention.restore(
+                backup_retention.path(cluster_id, root=retention_root), previous_retention
+            )
+        except (OSError, backup_retention.RetentionError) as rollback:
+            raise ScheduleWriteError(f"{exc}; retention rollback failed: {rollback}") from exc
+        raise ScheduleWriteError(str(exc)) from exc
+
+
+def _apply_timer(
+    cluster_id: str,
+    requested: Schedule,
+    enabled: bool,
+    expression: str,
+    unit: str,
+    found: _Found,
+    run: Run,
+    read: Read,
+    state: State,
+) -> Result:
+    content = f"[Timer]\nOnCalendar=\nOnCalendar={expression}\n".encode()
+    try:
+        _write(found.path, content)
         _command(run, "daemon-reload")
         if enabled:
             _command(run, "enable", "--now", unit)
@@ -176,18 +215,42 @@ def _apply_timer(
         if observed.get("calendar") != expression:
             raise ScheduleWriteError("systemd did not read back the requested calendar")
         return Result(cluster_id, requested, enabled, observed)
-    except (OSError, ScheduleWriteError) as exc:
-        try:
-            if previous is None:
-                path.unlink(missing_ok=True)
-            else:
-                _write(path, previous)
-            _command(run, "daemon-reload")
-            if before.get("enabled") is True:
-                _command(run, "enable", "--now", unit)
-                _command(run, "restart", unit)
-            else:
-                _command(run, "disable", "--now", unit)
-        except (OSError, ScheduleWriteError) as rollback:
-            raise ScheduleWriteError(f"{exc}; rollback failed: {rollback}") from exc
+    except (OSError, ScheduleError, ScheduleWriteError) as exc:
+        _roll_back(exc, unit, found, run, state)
         raise ScheduleWriteError(str(exc)) from exc
+
+
+def _roll_back(failure: Exception, unit: str, found: _Found, run: Run, state: State) -> None:
+    """Put the drop-in and both halves of the timer's state back, and check that they are.
+
+    Enablement and running are separate facts: a timer can be enabled for the
+    next boot and stopped now, and putting it back running would be a change
+    nobody asked for. `restart` rather than `start`, so a timer that was
+    running picks up the calendar just put back.
+    """
+
+    before = found.before
+    try:
+        if found.previous is None:
+            found.path.unlink(missing_ok=True)
+        else:
+            _write(found.path, found.previous)
+        _command(run, "daemon-reload")
+        if not before.loaded:
+            _command(run, "disable", "--now", unit)
+            return
+        _command(run, "enable" if before.enabled else "disable", unit)
+        _command(run, "restart" if before.active else "stop", unit)
+        after = state(unit)
+    except (OSError, ScheduleError, ScheduleWriteError) as rollback:
+        raise ScheduleWriteError(f"{failure}; rollback failed: {rollback}") from failure
+    if (after.enabled, after.active) != (before.enabled, before.active):
+        raise ScheduleWriteError(
+            f"{failure}; the rollback left the timer enabled={_word(after.enabled)}, "
+            f"active={_word(after.active)}, not enabled={_word(before.enabled)}, "
+            f"active={_word(before.active)} as before"
+        ) from failure
+
+
+def _word(value: bool) -> str:
+    return "yes" if value else "no"

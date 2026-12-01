@@ -305,5 +305,44 @@ class ScheduleShapeTests(unittest.TestCase):
                 self.assertEqual(shape.longest_gap(), timedelta(days=days))
 
 
+def answering(said: dict[str, str]) -> Callable[[str, tuple[str, ...]], dict[str, str]]:
+    return lambda unit, properties: said
+
+
+class TimerStateTests(unittest.TestCase):
+    """What a schedule change starts from: no answer is not "switched off" (review 26-12-01, K2)."""
+
+    def test_no_load_state_is_no_answer(self) -> None:
+        nothing: dict[str, str] = {}
+        for said in (nothing, {"UnitFileState": "enabled", "ActiveState": "active"}):
+            with self.subTest(said=said), self.assertRaises(backup_schedule.ScheduleError):
+                backup_schedule.timer_state(TIMER, show=answering(said))
+
+    def test_a_unit_systemd_does_not_have_is_not_loaded(self) -> None:
+        state = backup_schedule.timer_state(
+            TIMER, show=lambda unit, properties: {"LoadState": "not-found"}
+        )
+        self.assertEqual(
+            state, backup_schedule.TimerState(loaded=False, enabled=False, active=False)
+        )
+
+    def test_enabled_and_running_are_read_apart(self) -> None:
+        for file_state, active_state, expected in (
+            ("enabled", "active", (True, True)),
+            ("enabled", "inactive", (True, False)),
+            ("disabled", "active", (False, True)),
+            ("disabled", "inactive", (False, False)),
+            ("static", "inactive", (True, False)),
+        ):
+            said = {"LoadState": "loaded", "UnitFileState": file_state, "ActiveState": active_state}
+            with self.subTest(said=said):
+                state = backup_schedule.timer_state(TIMER, show=answering(said))
+                self.assertEqual((state.loaded, state.enabled, state.active), (True, *expected))
+
+    def test_only_a_cluster_timer_is_asked_about(self) -> None:
+        with self.assertRaises(backup_schedule.ScheduleError):
+            backup_schedule.timer_state("ssh.service", show=lambda unit, properties: {})
+
+
 if __name__ == "__main__":
     unittest.main()

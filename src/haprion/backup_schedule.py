@@ -291,6 +291,46 @@ def database_jobs(
     return jobs
 
 
+#
+# The unit-file states systemd starts at boot: a timer in one of them is on.
+#
+ENABLED_STATES = frozenset({"enabled", "enabled-runtime", "static"})
+
+
+@dataclass(frozen=True, slots=True)
+class TimerState:
+    """Whether systemd has the timer, starts it at boot, and runs it now."""
+
+    loaded: bool
+    enabled: bool
+    active: bool
+
+
+def timer_state(unit: str, *, show: ShowProperties = _run) -> TimerState:
+    """The timer's state as systemd has it, or `ScheduleError` when it did not answer.
+
+    A schedule change has to put back what it found, so "no answer" may not
+    read as "switched off" the way it does on the status page: a rollback
+    from that would disable a timer that ran every night (review 26-12-01,
+    K2). systemd names a load state for every unit it is asked about,
+    `not-found` included; none at all means the question never got there.
+    """
+
+    if not TIMER_INSTANCE.fullmatch(unit):
+        raise ScheduleError(f"not a cluster's backup timer: {unit}")
+    said = show(unit, ("LoadState", "UnitFileState", "ActiveState"))
+    load = said.get("LoadState")
+    if not load:
+        raise ScheduleError("systemd did not say what state the backup timer is in")
+    if load != "loaded":
+        return TimerState(loaded=False, enabled=False, active=False)
+    return TimerState(
+        loaded=True,
+        enabled=said.get("UnitFileState", "") in ENABLED_STATES,
+        active=said.get("ActiveState") == "active",
+    )
+
+
 def schedule_result(unit: str | None, *, show: ShowProperties = _run) -> dict[str, Any] | None:
     """What systemd says about the backup timer, or None if none is configured.
 
@@ -343,7 +383,7 @@ def schedule_result(unit: str | None, *, show: ShowProperties = _run) -> dict[st
     return {
         "unit": unit,
         "known": True,
-        "enabled": timer.get("UnitFileState", "") in ("enabled", "enabled-runtime", "static"),
+        "enabled": timer.get("UnitFileState", "") in ENABLED_STATES,
         "active": timer.get("ActiveState") == "active",
         "calendar": calendar.group("calendar") if calendar else None,
         "next_run": _moment(timer.get("NextElapseUSecRealtime")),

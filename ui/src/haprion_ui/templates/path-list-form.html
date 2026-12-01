@@ -13,13 +13,14 @@
 </section>
 
 {% if problem %}
-<p class="preview-notice form-problem"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ problem }}</strong></p>
+<p class="preview-notice form-problem"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ problem }}</strong>{% if conflict and existing %} Save replaces it with this form. <a href="/settings/path-lists/{{ existing.name }}/edit" target="_blank" rel="noopener">Open the current version</a>{% endif %}</p>
 {% endif %}
 {% if certificate_job %}{% call certificate_job_notice(certificate_job) %}Saving waits for it to finish.{% endcall %}{% endif %}
 
 <form method="post" action="{{ action }}" class="preview-form" autocomplete="off">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
+  {% if existing %}<input type="hidden" name="expected_revision" value="{{ existing.revision }}">{% endif %}
   <section class="cluster-card">
     <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Path list</h3><p>The name is the list's name under <em>Denied paths — lists</em>.</p></div></div></header>
     <div class="form-grid blocklist-grid">

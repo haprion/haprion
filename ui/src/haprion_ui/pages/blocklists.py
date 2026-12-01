@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from haprion import blocklist_check_socket
 from haprion.blocklist_check import CheckError
 
-from haprion_ui import auth, blocklist_form, db, finished_change, jobs
+from haprion_ui import auth, blocklist_form, db, finished_change, jobs, list_revision
 from haprion_ui.access import admin_write_gate, forbidden_page
 from haprion_ui.config import Config
 from haprion_ui.db import AuthenticatedSession
@@ -64,6 +64,7 @@ def build_router(config: Config) -> APIRouter:
         existing: db.Blocklist | None,
         problem: str = "",
         tested: tuple[str, str] | None = None,
+        conflict: bool = False,
         status_code: int = 200,
     ) -> Response:
         token = request.cookies.get(auth.SESSION_COOKIE, "")
@@ -84,6 +85,7 @@ def build_router(config: Config) -> APIRouter:
                 "secret_labels": blocklist_form.SECRET_LABEL,
                 "hours": (1, 6, 12, 24),
                 "problem": problem,
+                "conflict": conflict,
                 "tested": tested,
                 "public_key": read_dns_public_key(config),
                 "certificate_job": jobs.certificate_in_flight(
@@ -184,24 +186,55 @@ def build_router(config: Config) -> APIRouter:
             secret, keep = blocklist_form.secret_choice(form, existing)
         except blocklist_form.FormProblem as problem:
             return again(str(problem))
+        conflict = False
         with request.app.state.pool.connection() as connection:
+            #
+            # The request key first: a second click on a save that went
+            # through is that save, not a page older than the row it made.
+            #
             if db.job_for_key(connection, key, operation=blocklist_form.OPERATION, cluster=None):
                 return RedirectResponse(CARD, status_code=303)
-            try:
-                job = blocklist_form.save(
-                    connection,
-                    definition,
-                    existing=existing,
-                    secret=secret,
-                    keep=keep,
-                    public_key=public_key,
-                    actor=gate.username,
-                    key=key,
-                )
-            except blocklist_form.FormProblem as problem:
-                refused = str(problem)
+            if existing is not None and list_revision.stale(
+                text.get(list_revision.FIELD), existing.revision
+            ):
+                refused, conflict = blocklist_form.CHANGED, True
             else:
-                refused = ""
+                try:
+                    job = blocklist_form.save(
+                        connection,
+                        definition,
+                        existing=existing,
+                        secret=secret,
+                        keep=keep,
+                        public_key=public_key,
+                        actor=gate.username,
+                        key=key,
+                    )
+                except blocklist_form.FormProblem as problem:
+                    refused = str(problem)
+                    conflict = existing is not None and problem.code == "expected_target_changed"
+                else:
+                    refused = ""
+        if conflict and existing is not None:
+            #
+            # Drawn again from the row as it is now, with what was typed: the
+            # form then carries the current revision, and *Save* replaces it.
+            # A password typed here is not drawn back, as on every page.
+            #
+            current = _existing(request, existing.name)
+            if current is None:
+                return _page(
+                    request, gate, form, existing=None, problem=blocklist_form.GONE, status_code=409
+                )
+            return _page(
+                request,
+                gate,
+                form,
+                existing=current,
+                problem=refused,
+                conflict=True,
+                status_code=409,
+            )
         if refused:
             return again(refused, 409)
         _await(request, job.id)
@@ -301,6 +334,7 @@ def build_router(config: Config) -> APIRouter:
         name: str,
         csrf_token: Annotated[str, Form(max_length=128)],
         idempotency_key: Annotated[str, Form(max_length=64)],
+        expected_revision: Annotated[str, Form(max_length=16)] = "",
     ) -> Response:
         gate = admin_write_gate(config, request)
         if not isinstance(gate, AuthenticatedSession):
@@ -318,14 +352,23 @@ def build_router(config: Config) -> APIRouter:
                 return PlainTextResponse("Not found", status_code=404)
             if db.job_for_key(connection, key, operation=blocklist_form.OPERATION, cluster=None):
                 return RedirectResponse(CARD, status_code=303)
-            try:
-                job = blocklist_form.remove(connection, existing, actor=gate.username, key=key)
-            except blocklist_form.FormProblem as problem:
-                refused = str(problem)
+            #
+            # The confirmation is for the list as the page showed it; one that
+            # changed since is shown again as it is now.
+            #
+            if list_revision.stale(expected_revision, existing.revision):
+                refused = blocklist_form.CHANGED
                 used = blocklist_form.users(connection, name)
                 recent = db.recent_jobs(connection)
             else:
-                refused = ""
+                try:
+                    job = blocklist_form.remove(connection, existing, actor=gate.username, key=key)
+                except blocklist_form.FormProblem as problem:
+                    refused = str(problem)
+                    used = blocklist_form.users(connection, name)
+                    recent = db.recent_jobs(connection)
+                else:
+                    refused = ""
         if refused:
             return _remove_page(
                 request, gate, existing, used=used, recent=recent, problem=refused, status_code=409

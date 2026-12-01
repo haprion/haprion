@@ -18,6 +18,7 @@
   <form method="post" action="/settings/blocklists/{{ blocklist.name }}/remove" class="editor-actions editor-submit">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
+    <input type="hidden" name="expected_revision" value="{{ blocklist.revision }}">
     <div class="form-buttons"><a class="secondary-button" href="/settings#blocklists">Keep it</a><button class="danger-button" type="submit"{% if certificate_job or in_use %} disabled{% endif %}>Remove blocklist</button></div>
   </form>
 </div>

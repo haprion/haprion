@@ -15,7 +15,7 @@ from uuid import UUID
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
-from haprion_ui import auth, db, finished_change, jobs, path_list_form
+from haprion_ui import auth, db, finished_change, jobs, list_revision, path_list_form
 from haprion_ui.access import admin_write_gate, forbidden_page
 from haprion_ui.blocklist_form import unread_sentence
 from haprion_ui.config import Config
@@ -61,6 +61,7 @@ def build_router(config: Config) -> APIRouter:
         *,
         existing: db.PathList | None,
         problem: str = "",
+        conflict: bool = False,
         status_code: int = 200,
     ) -> Response:
         return TEMPLATES.TemplateResponse(
@@ -71,6 +72,7 @@ def build_router(config: Config) -> APIRouter:
                 "form": form,
                 "existing": existing,
                 "problem": problem,
+                "conflict": conflict,
             },
             status_code=status_code,
         )
@@ -152,17 +154,47 @@ def build_router(config: Config) -> APIRouter:
             return _page(
                 request, gate, form, existing=existing, problem=str(problem), status_code=400
             )
+        conflict = False
         with request.app.state.pool.connection() as connection:
+            #
+            # The request key first: a second click on a save that went
+            # through is that save, not a page older than the row it made.
+            #
             if db.job_for_key(connection, key, operation=path_list_form.OPERATION, cluster=None):
                 return RedirectResponse(CARD, status_code=303)
-            try:
-                job = path_list_form.save(
-                    connection, item, existing=existing, actor=gate.username, key=key
-                )
-            except path_list_form.FormProblem as problem:
-                refused = str(problem)
+            if existing is not None and list_revision.stale(
+                text.get(list_revision.FIELD), existing.revision
+            ):
+                refused, conflict = path_list_form.CHANGED, True
             else:
-                refused = ""
+                try:
+                    job = path_list_form.save(
+                        connection, item, existing=existing, actor=gate.username, key=key
+                    )
+                except path_list_form.FormProblem as problem:
+                    refused = str(problem)
+                    conflict = existing is not None and problem.code == "expected_target_changed"
+                else:
+                    refused = ""
+        if conflict and existing is not None:
+            #
+            # Drawn again from the row as it is now, with what was typed: the
+            # form then carries the current revision, and *Save* replaces it.
+            #
+            current = _existing(request, existing.name)
+            if current is None:
+                return _page(
+                    request, gate, form, existing=None, problem=path_list_form.GONE, status_code=409
+                )
+            return _page(
+                request,
+                gate,
+                form,
+                existing=current,
+                problem=refused,
+                conflict=True,
+                status_code=409,
+            )
         if refused:
             return _page(request, gate, form, existing=existing, problem=refused, status_code=409)
         _await(request, job.id)
@@ -208,6 +240,7 @@ def build_router(config: Config) -> APIRouter:
         name: str,
         csrf_token: Annotated[str, Form(max_length=128)],
         idempotency_key: Annotated[str, Form(max_length=64)],
+        expected_revision: Annotated[str, Form(max_length=16)] = "",
     ) -> Response:
         gate = admin_write_gate(config, request)
         if not isinstance(gate, AuthenticatedSession):
@@ -225,13 +258,21 @@ def build_router(config: Config) -> APIRouter:
                 return PlainTextResponse("Not found", status_code=404)
             if db.job_for_key(connection, key, operation=path_list_form.OPERATION, cluster=None):
                 return RedirectResponse(CARD, status_code=303)
-            try:
-                job = path_list_form.remove(connection, existing, actor=gate.username, key=key)
-            except path_list_form.FormProblem as problem:
-                refused = str(problem)
+            #
+            # The confirmation is for the list as the page showed it; one that
+            # changed since is shown again as it is now.
+            #
+            if list_revision.stale(expected_revision, existing.revision):
+                refused = path_list_form.CHANGED
                 used = path_list_form.users(connection, name)
             else:
-                refused = ""
+                try:
+                    job = path_list_form.remove(connection, existing, actor=gate.username, key=key)
+                except path_list_form.FormProblem as problem:
+                    refused = str(problem)
+                    used = path_list_form.users(connection, name)
+                else:
+                    refused = ""
         if refused:
             return _remove_page(
                 request, gate, existing, used=used, problem=refused, status_code=409

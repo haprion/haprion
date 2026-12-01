@@ -17,6 +17,7 @@
   <form method="post" action="/settings/path-lists/{{ path_list.name }}/remove" class="editor-actions editor-submit">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
+    <input type="hidden" name="expected_revision" value="{{ path_list.revision }}">
     <div class="form-buttons"><a class="secondary-button" href="/settings#path-lists">Keep it</a><button class="danger-button" type="submit"{% if certificate_job or in_use or problem %} disabled{% endif %}>Remove path list</button></div>
   </form>
 </div>

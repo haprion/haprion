@@ -188,6 +188,17 @@ class PathListRouteTestCase(LoginTestCase):
     def token(self, client: Any) -> str:
         return auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
 
+    def remove(self, client: Any, revision: int = 1) -> Any:
+        return client.post(
+            "/settings/path-lists/scanners/remove",
+            data={
+                auth.CSRF_FIELD: self.token(client),
+                "idempotency_key": KEY,
+                "expected_revision": str(revision),
+            },
+            follow_redirects=False,
+        )
+
     def post(self, client: Any, path: str = "/settings/path-lists/new", **fields: Any) -> Any:
         data: dict[str, Any] = {
             "name": "scanners",
@@ -195,6 +206,7 @@ class PathListRouteTestCase(LoginTestCase):
             "paths": "/.env\n/wp-login.php\n",
             "action": "save",
             "idempotency_key": KEY,
+            "expected_revision": "1",
             auth.CSRF_FIELD: self.token(client),
         }
         data.update(fields)
@@ -372,7 +384,9 @@ class SavingAPathList(PathListRouteTestCase):
 
     def test_an_edit_is_the_next_revision(self) -> None:
         self.lists = [list_row(revision=4)]
-        response = self.post(self.admin(), "/settings/path-lists/scanners/edit", paths="/.git")
+        response = self.post(
+            self.admin(), "/settings/path-lists/scanners/edit", paths="/.git", expected_revision="4"
+        )
         self.assertEqual(response.status_code, 303)
         self.assertEqual(self.saved[0]["previous"], 4)
         self.assertEqual(self.saved[0]["paths"], ("/.git",))
@@ -447,13 +461,6 @@ class SavingAPathList(PathListRouteTestCase):
 
 
 class RemovingAPathList(PathListRouteTestCase):
-    def remove(self, client: Any) -> Any:
-        return client.post(
-            "/settings/path-lists/scanners/remove",
-            data={auth.CSRF_FIELD: self.token(client), "idempotency_key": KEY},
-            follow_redirects=False,
-        )
-
     def test_a_list_an_object_names_is_not_removed(self) -> None:
         self.lists = [list_row()]
         self.object_rows = [objects_reading("alpha", {"shop": site("shop", NAMED)})]
@@ -489,9 +496,83 @@ class RemovingAPathList(PathListRouteTestCase):
     def test_an_unused_list_is_removed_by_its_job(self) -> None:
         self.lists = [list_row(revision=3)]
         self.object_rows = [objects_reading("alpha", {"shop": site("shop")})]
-        self.assertEqual(self.remove(self.admin()).status_code, 303)
+        self.assertEqual(self.remove(self.admin(), revision=3).status_code, 303)
         (job,) = self.queued
         self.assertEqual(job["payload"], {"name": "scanners", "revision": 3, "remove": True})
+
+
+class AnOlderPage(PathListRouteTestCase):
+    """A page drawn from an older revision does not save or remove over a newer one (review 26-12-01, L2)."""
+
+    def test_a_second_tab_s_save_is_refused_and_keeps_what_was_typed(self) -> None:
+        # Both tabs were drawn at revision 1; the first saved, so the row is at 2.
+        self.lists = [list_row(revision=2)]
+        response = self.post(
+            self.admin(),
+            "/settings/path-lists/scanners/edit",
+            paths="/from-the-second-tab",
+            expected_revision="1",
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual((self.saved, self.queued), ([], []))
+        self.assertIn(path_list_form.CHANGED, response.text)
+        self.assertIn("/from-the-second-tab", response.text)
+        # Drawn again at the current revision, so the next Save is a decision.
+        self.assertIn('name="expected_revision" value="2"', response.text)
+        self.assertIn('href="/settings/path-lists/scanners/edit" target="_blank"', response.text)
+
+    def test_a_form_without_a_revision_is_refused(self) -> None:
+        self.lists = [list_row()]
+        response = self.post(
+            self.admin(), "/settings/path-lists/scanners/edit", expected_revision=""
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.saved, [])
+
+    def test_an_older_removal_is_refused(self) -> None:
+        self.lists = [list_row(revision=2)]
+        self.object_rows = [objects_reading("alpha", {})]
+        response = self.remove(self.admin(), revision=1)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.queued, [])
+        self.assertIn(path_list_form.CHANGED, response.text)
+        self.assertIn('name="expected_revision" value="2"', response.text)
+
+    def test_a_change_between_the_check_and_the_save_is_refused_the_same_way(self) -> None:
+        self.lists = [list_row(revision=1)]
+
+        def raced(_c: object, **fields: Any) -> db.PathList:
+            self.lists = [list_row(revision=2)]
+            raise db.PathListChanged(fields["name"])
+
+        with mock.patch("haprion_ui.db.save_path_list", side_effect=raced):
+            response = self.post(self.admin(), "/settings/path-lists/scanners/edit", paths="/mine")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('name="expected_revision" value="2"', response.text)
+        self.assertIn("/mine", response.text)
+
+    def test_a_list_removed_while_the_page_was_open_can_be_saved_again(self) -> None:
+        self.lists = [list_row(revision=1)]
+
+        def gone(_c: object, **fields: Any) -> db.PathList:
+            self.lists = []
+            raise db.PathListChanged(fields["name"])
+
+        with mock.patch("haprion_ui.db.save_path_list", side_effect=gone):
+            response = self.post(self.admin(), "/settings/path-lists/scanners/edit", paths="/mine")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(path_list_form.GONE, response.text)
+        self.assertIn('action="/settings/path-lists/new"', response.text)
+        self.assertIn("/mine", response.text)
+        self.assertNotIn('name="expected_revision"', response.text)
+
+    def test_a_second_click_on_a_save_that_went_through_is_that_save(self) -> None:
+        self.lists = [list_row(revision=2)]
+        with mock.patch("haprion_ui.db.job_for_key", return_value=object()):
+            response = self.post(
+                self.admin(), "/settings/path-lists/scanners/edit", expected_revision="1"
+            )
+        self.assertEqual(response.status_code, 303)
 
 
 class TheCommand(unittest.TestCase):

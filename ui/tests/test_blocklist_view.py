@@ -511,6 +511,7 @@ class BlocklistRouteTestCase(LoginTestCase):
             "excepts": "192.0.2.10\npartner-sites\n",
             "action": "save",
             "idempotency_key": KEY,
+            "expected_revision": "1",
             auth.CSRF_FIELD: auth.csrf_token(client.cookies[auth.SESSION_COOKIE]),
         }
         data.update(fields)
@@ -617,7 +618,11 @@ class SavingABlocklist(BlocklistRouteTestCase):
             blocklist_row(auth="basic", username="svc-app", key_id="0" * 16, revision=4)
         ]
         response = self.post(
-            self.admin(), "/settings/blocklists/community/edit", secret="", name="renamed"
+            self.admin(),
+            "/settings/blocklists/community/edit",
+            secret="",
+            name="renamed",
+            expected_revision="4",
         )
 
         self.assertEqual(response.status_code, 303)
@@ -776,7 +781,7 @@ class RemovingABlocklist(BlocklistRouteTestCase):
         token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
         response = client.post(
             "/settings/blocklists/community/remove",
-            data={auth.CSRF_FIELD: token, "idempotency_key": KEY},
+            data={auth.CSRF_FIELD: token, "idempotency_key": KEY, "expected_revision": "1"},
             follow_redirects=False,
         )
         self.assertEqual(response.status_code, 409)
@@ -810,6 +815,7 @@ class RemovingABlocklist(BlocklistRouteTestCase):
             data={
                 auth.CSRF_FIELD: auth.csrf_token(client.cookies[auth.SESSION_COOKIE]),
                 "idempotency_key": KEY,
+                "expected_revision": "1",
             },
         )
         self.assertEqual(response.status_code, 409)
@@ -826,6 +832,7 @@ class RemovingABlocklist(BlocklistRouteTestCase):
             data={
                 auth.CSRF_FIELD: auth.csrf_token(client.cookies[auth.SESSION_COOKIE]),
                 "idempotency_key": KEY,
+                "expected_revision": "1",
             },
         )
         self.assertEqual(response.status_code, 409)
@@ -840,12 +847,76 @@ class RemovingABlocklist(BlocklistRouteTestCase):
         token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
         response = client.post(
             "/settings/blocklists/community/remove",
-            data={auth.CSRF_FIELD: token, "idempotency_key": KEY},
+            data={auth.CSRF_FIELD: token, "idempotency_key": KEY, "expected_revision": "3"},
             follow_redirects=False,
         )
         self.assertEqual(response.status_code, 303)
         (job,) = self.queued
         self.assertEqual(job["payload"], {"name": "community", "revision": 3, "remove": True})
+
+
+class AnOlderBlocklistPage(BlocklistRouteTestCase):
+    """A page drawn from an older revision does not save or remove over a newer one (review 26-12-01, L2)."""
+
+    def remove(self, revision: str) -> Any:
+        client = self.admin()
+        return client.post(
+            "/settings/blocklists/community/remove",
+            data={
+                auth.CSRF_FIELD: auth.csrf_token(client.cookies[auth.SESSION_COOKIE]),
+                "idempotency_key": KEY,
+                "expected_revision": revision,
+            },
+            follow_redirects=False,
+        )
+
+    def test_a_second_tab_s_save_is_refused_and_keeps_what_was_typed(self) -> None:
+        self.blocklists = [blocklist_row(revision=2)]
+        response = self.post(
+            self.admin(),
+            "/settings/blocklists/community/edit",
+            excepts="198.51.100.7\n",
+            expected_revision="1",
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual((self.saved, self.queued), ([], []))
+        self.assertIn(blocklist_form.CHANGED, response.text)
+        self.assertIn("198.51.100.7", response.text)
+        self.assertIn('name="expected_revision" value="2"', response.text)
+        self.assertIn('href="/settings/blocklists/community/edit" target="_blank"', response.text)
+        self.assertNotIn(GUARD, response.text)
+
+    def test_a_form_without_a_revision_is_refused(self) -> None:
+        self.blocklists = [blocklist_row()]
+        response = self.post(
+            self.admin(), "/settings/blocklists/community/edit", expected_revision=""
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.saved, [])
+
+    def test_an_older_removal_is_refused(self) -> None:
+        self.blocklists = [blocklist_row(revision=2)]
+        response = self.remove("1")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.queued, [])
+        self.assertIn(blocklist_form.CHANGED, response.text)
+        self.assertIn('name="expected_revision" value="2"', response.text)
+
+    def test_a_list_removed_while_the_page_was_open_can_be_saved_again(self) -> None:
+        self.blocklists = [blocklist_row(revision=1)]
+
+        def gone(_c: object, **fields: Any) -> db.Blocklist:
+            self.blocklists = []
+            raise db.BlocklistChanged(fields["name"])
+
+        with mock.patch("haprion_ui.db.save_blocklist", side_effect=gone):
+            response = self.post(
+                self.admin(), "/settings/blocklists/community/edit", excepts="198.51.100.7\n"
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(blocklist_form.GONE, response.text)
+        self.assertIn('action="/settings/blocklists/new"', response.text)
+        self.assertIn("198.51.100.7", response.text)
 
 
 class TheCommand(unittest.TestCase):

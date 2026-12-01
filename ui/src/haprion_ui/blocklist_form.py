@@ -56,6 +56,15 @@ class FormProblem(ValueError):
         self.code = code
 
 
+#
+# A page drawn from an older revision than the row (review 26-12-01, L2), and
+# one whose list went away while it was open. The page says what saving does
+# next; the words here are what happened.
+#
+CHANGED = "The blocklist changed while this page was open."
+GONE = "The blocklist was removed while this page was open. Save creates it again."
+
+
 @dataclass(frozen=True)
 class Form:
     """A list as the form holds it: text, as typed."""
@@ -305,10 +314,7 @@ def save(
                 f"Name — a blocklist called {definition.name} already exists.",
                 code="expected_target_changed",
             ) from None
-        raise FormProblem(
-            "The blocklist changed while this form was open. Reload and try again.",
-            code="expected_target_changed",
-        ) from None
+        raise FormProblem(CHANGED, code="expected_target_changed") from None
     try:
         job = db.queue_job(
             connection,

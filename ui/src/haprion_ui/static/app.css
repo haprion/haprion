@@ -2895,3 +2895,13 @@ a.status-badge:hover { outline: 1px solid var(--line-strong); }
 .accepted-mark { display: inline-flex; align-items: center; gap: 6px; color: var(--healthy-text); font-size: 12px; font-weight: 600; }
 .accepted-mark svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .review-cell-action { display: inline-flex; align-items: center; gap: 10px; justify-content: flex-end; }
+
+/* A page that keeps itself current and could not reach the manager (review
+   26-12-01, U1): it stays as it was last drawn and says since when. Fixed in a
+   corner, so nothing on the page moves when it comes and goes. */
+.live-stale {
+  position: fixed; left: 16px; bottom: 16px; z-index: 50; margin: 0; padding: 8px 12px;
+  border: 1px solid var(--line-strong); border-left: 3px solid var(--warning);
+  border-radius: var(--radius-sm); background: var(--panel); color: var(--text);
+  font-size: 13px;
+}

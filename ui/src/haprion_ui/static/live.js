@@ -134,15 +134,53 @@
     });
 
   //
-  // Resolves with the page that came back, once it is on the screen. Never
-  // resolves when it had to reload instead.
+  // A manager out of reach for a moment - the web restarting under an update,
+  // a network that dropped - answered the redraw with a 502, a 503 or no
+  // answer at all, and the page reloaded into the browser's error page: the
+  // last reading of the nodes, the one worth having while something is wrong,
+  // was gone (review 26-12-01, U1). Those keep the page and say how old it is,
+  // and the redraw asks again, less often each time, until the manager
+  // answers. A session that ended, or a page that came back as another, still
+  // reloads: that answer is the page to show.
   //
-  const redraw = () =>
+  const UNREACHABLE = new Set([502, 503, 504]);
+  const LONGEST = 60000;
+  class Unreachable extends Error {}
+  let drawnAt = new Date();
+  let retry = 0;
+
+  const stale = (show) => {
+    let note = document.querySelector("[data-live-stale]");
+    if (!show) {
+      if (note) note.remove();
+      return;
+    }
+    if (!note) {
+      note = document.createElement("p");
+      note.className = "live-stale";
+      note.setAttribute("role", "status");
+      note.dataset.liveStale = "";
+      document.body.appendChild(note);
+    }
+    note.textContent = `Not updated since ${drawnAt.toLocaleTimeString("en-GB", { hour12: false })}`;
+  };
+
+  //
+  // Resolves with the page that came back, once it is on the screen. Never
+  // resolves when it had to reload instead; while the manager cannot be
+  // reached it resolves once it can.
+  //
+  const attempt = () =>
     settled()
       .then(() =>
-        fetch(window.location.href, { credentials: "same-origin", headers: { Accept: "text/html" } }),
+        fetch(window.location.href, { credentials: "same-origin", headers: { Accept: "text/html" } }).catch(
+          () => {
+            throw new Unreachable("no answer");
+          },
+        ),
       )
       .then((response) => {
+        if (UNREACHABLE.has(response.status)) throw new Unreachable(String(response.status));
         if (!response.ok || response.redirected) throw new Error(String(response.status));
         return response.text();
       })
@@ -153,7 +191,7 @@
         // its way. That answer is then older than what they are doing, so it
         // is dropped and the page asked again once they are done.
         //
-        if (typing() || deciding()) return redraw();
+        if (typing() || deciding()) return attempt();
         const parsed = new DOMParser().parseFromString(text, "text/html");
         const fresh = parsed.querySelector("main");
         const here = document.querySelector("main");
@@ -174,13 +212,28 @@
         if (now) document.head.appendChild(document.importNode(now, false));
         document.dispatchEvent(new CustomEvent(REDRAWN));
         return parsed;
+      });
+
+  const redraw = () =>
+    attempt()
+      .then((parsed) => {
+        drawnAt = new Date();
+        retry = 0;
+        stale(false);
+        return parsed;
       })
-      .catch(
-        () =>
-          new Promise(() => {
+      .catch((error) => {
+        if (!(error instanceof Unreachable)) {
+          return new Promise(() => {
             window.location.reload();
-          }),
-      );
+          });
+        }
+        stale(true);
+        retry = Math.min(LONGEST, retry ? retry * 2 : every(document) || 3000);
+        return new Promise((resolve) => {
+          window.setTimeout(() => resolve(redraw()), retry);
+        });
+      });
 
   window.haproxyUi = Object.assign(window.haproxyUi || {}, { redraw, REDRAWN });
 

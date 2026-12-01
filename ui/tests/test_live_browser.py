@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar
 
 from haprion_ui.templates import STATIC_DIRECTORY
@@ -264,6 +266,110 @@ class APageThatAnswersAFormKeepsStill(unittest.TestCase):
 
     def test_a_page_that_was_asked_for_keeps_itself_current(self) -> None:
         self.assertGreater(self.asked(answered=False), 1)
+
+
+class AnUnreachableManagerKeepsThePage(unittest.TestCase):
+    """Review 26-12-01, U1: a 503 or no answer while the web restarted reloaded
+    the page into the browser's error page, and the last reading went with it.
+    Now the page stays, says how old it is, and is drawn again once the manager
+    answers; a sign-in that ended still reloads.
+
+    Served by a small HTTP server on loopback, not by Playwright's routes: a
+    redirect a page's fetch follows does not reach those (measured 26-12-01).
+    """
+
+    playwright: ClassVar[Any]
+    browser: ClassVar[Any]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.playwright = sync_playwright().start()
+        cls.browser = cls.playwright.chromium.launch()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.browser.close()
+        cls.playwright.stop()
+
+    @staticmethod
+    def body(text: str) -> str:
+        return (
+            "<!doctype html><html><head><title>Dashboard</title>"
+            '<script src="/static/live.js"></script></head>'
+            f"<body><main><p id=reading>{text}</p></main></body></html>"
+        )
+
+    def tab(self, answers: list[Any]) -> Any:
+        """A tab on the dashboard; each later request for it is answered by the next of `answers`."""
+
+        queue = [self.body("first reading"), *answers]
+        script = (STATIC_DIRECTORY / "live.js").read_bytes()
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args: Any) -> None:
+                pass
+
+            def send(self, status: int, body: bytes, kind: str = "text/html") -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                if self.path.startswith("/static/live.js"):
+                    self.send(200, script, "text/javascript")
+                    return
+                if self.path == "/login":
+                    self.send(200, b"<!doctype html><title>Sign in</title>")
+                    return
+                given = queue.pop(0) if len(queue) > 1 else queue[0]
+                if given == "abort":
+                    self.close_connection = True
+                elif isinstance(given, int):
+                    self.send(given, b"Bad gateway")
+                elif given.startswith("/"):
+                    self.send_response(303)
+                    self.send_header("Location", given)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                else:
+                    self.send(200, given.encode())
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        tab = context.new_page()
+        tab.goto(f"http://127.0.0.1:{server.server_port}/")
+        tab.evaluate("window.keptSinceLoad = true")
+        return tab
+
+    def test_a_503_or_no_answer_keeps_the_page_and_the_next_answer_draws_it(self) -> None:
+        for outage in (503, "abort"):
+            with self.subTest(outage=outage):
+                tab = self.tab([outage, self.body("second reading")])
+                tab.evaluate("() => { window.haproxyUi.redraw(); }")
+                tab.wait_for_selector("[data-live-stale]")
+                self.assertEqual(tab.text_content("#reading"), "first reading")
+                self.assertRegex(
+                    tab.text_content("[data-live-stale]") or "",
+                    r"^Not updated since \d\d:\d\d:\d\d$",
+                )
+                tab.wait_for_function(
+                    "document.querySelector('#reading').textContent === 'second reading'",
+                    timeout=8000,
+                )
+                self.assertEqual(tab.locator("[data-live-stale]").count(), 0)
+                self.assertTrue(tab.evaluate("window.keptSinceLoad === true"))
+
+    def test_a_sign_in_that_ended_still_reloads(self) -> None:
+        tab = self.tab(["/login"])
+        tab.evaluate("() => { window.haproxyUi.redraw(); }")
+        tab.wait_for_function("document.title === 'Sign in'", timeout=8000)
+        self.assertFalse(tab.evaluate("window.keptSinceLoad === true"))
 
 
 if __name__ == "__main__":

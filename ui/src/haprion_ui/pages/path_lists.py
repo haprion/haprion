@@ -15,9 +15,16 @@ from uuid import UUID
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
-from haprion_ui import auth, db, finished_change, jobs, list_revision, path_list_form
+from haprion_ui import (
+    auth,
+    db,
+    finished_change,
+    jobs,
+    list_removal,
+    list_revision,
+    path_list_form,
+)
 from haprion_ui.access import admin_write_gate, forbidden_page
-from haprion_ui.blocklist_form import unread_sentence
 from haprion_ui.config import Config
 from haprion_ui.db import AuthenticatedSession
 from haprion_ui.editor_flow import editor_state
@@ -205,7 +212,7 @@ def build_router(config: Config) -> APIRouter:
         gate: AuthenticatedSession,
         existing: db.PathList,
         *,
-        used: dict[str, tuple[str, ...]],
+        removal: list_removal.Removal,
         problem: str = "",
         status_code: int = 200,
     ) -> Response:
@@ -215,7 +222,7 @@ def build_router(config: Config) -> APIRouter:
             {
                 **_context(request, gate),
                 "path_list": existing,
-                "in_use": path_list_form.in_use_sentence(existing.name, used) if used else "",
+                "removal": removal,
                 "problem": problem,
             },
             status_code=status_code,
@@ -230,9 +237,8 @@ def build_router(config: Config) -> APIRouter:
             existing = db.path_list(connection, name)
             if existing is None:
                 return PlainTextResponse("Not found", status_code=404)
-            used = path_list_form.users(connection, name)
-            unread = "" if used else unread_sentence(connection)
-        return _remove_page(request, gate, existing, used=used, problem=unread)
+            verdict = path_list_form.removal(connection, name)
+        return _remove_page(request, gate, existing, removal=verdict)
 
     @router.post("/settings/path-lists/{name}/remove")
     def path_list_remove(
@@ -262,20 +268,20 @@ def build_router(config: Config) -> APIRouter:
             # The confirmation is for the list as the page showed it; one that
             # changed since is shown again as it is now.
             #
+            refused: str | None = None
             if list_revision.stale(expected_revision, existing.revision):
                 refused = path_list_form.CHANGED
-                used = path_list_form.users(connection, name)
             else:
                 try:
                     job = path_list_form.remove(connection, existing, actor=gate.username, key=key)
                 except path_list_form.FormProblem as problem:
-                    refused = str(problem)
-                    used = path_list_form.users(connection, name)
-                else:
-                    refused = ""
-        if refused:
+                    # An `in_use` refusal is what the verdict says on the page.
+                    refused = "" if problem.code == "in_use" else str(problem)
+            if refused is not None:
+                verdict = path_list_form.removal(connection, name)
+        if refused is not None:
             return _remove_page(
-                request, gate, existing, used=used, problem=refused, status_code=409
+                request, gate, existing, removal=verdict, problem=refused, status_code=409
             )
         _await(request, job.id)
         return RedirectResponse(CARD, status_code=303)

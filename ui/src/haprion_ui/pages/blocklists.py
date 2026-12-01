@@ -20,7 +20,15 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from haprion import blocklist_check_socket
 from haprion.blocklist_check import CheckError
 
-from haprion_ui import auth, blocklist_form, db, finished_change, jobs, list_revision
+from haprion_ui import (
+    auth,
+    blocklist_form,
+    db,
+    finished_change,
+    jobs,
+    list_removal,
+    list_revision,
+)
 from haprion_ui.access import admin_write_gate, forbidden_page
 from haprion_ui.config import Config
 from haprion_ui.db import AuthenticatedSession
@@ -293,17 +301,16 @@ def build_router(config: Config) -> APIRouter:
             existing = db.blocklist(connection, name)
             if existing is None:
                 return PlainTextResponse("Not found", status_code=404)
-            used = blocklist_form.users(connection, name)
-            unread = "" if used else blocklist_form.unread_sentence(connection)
+            verdict = blocklist_form.removal(connection, name)
             recent = db.recent_jobs(connection)
-        return _remove_page(request, gate, existing, used=used, recent=recent, problem=unread)
+        return _remove_page(request, gate, existing, removal=verdict, recent=recent)
 
     def _remove_page(
         request: Request,
         gate: AuthenticatedSession,
         existing: db.Blocklist,
         *,
-        used: dict[str, tuple[str, ...]],
+        removal: list_removal.Removal,
         recent: Any,
         problem: str = "",
         status_code: int = 200,
@@ -319,7 +326,7 @@ def build_router(config: Config) -> APIRouter:
                 "section": "settings",
                 "management_writes": config.management_writes,
                 "blocklist": existing,
-                "in_use": blocklist_form.in_use_sentence(existing.name, used) if used else "",
+                "removal": removal,
                 "problem": problem,
                 "certificate_job": jobs.certificate_in_flight(
                     recent, writes=config.management_writes
@@ -356,22 +363,27 @@ def build_router(config: Config) -> APIRouter:
             # The confirmation is for the list as the page showed it; one that
             # changed since is shown again as it is now.
             #
+            refused: str | None = None
             if list_revision.stale(expected_revision, existing.revision):
                 refused = blocklist_form.CHANGED
-                used = blocklist_form.users(connection, name)
-                recent = db.recent_jobs(connection)
             else:
                 try:
                     job = blocklist_form.remove(connection, existing, actor=gate.username, key=key)
                 except blocklist_form.FormProblem as problem:
-                    refused = str(problem)
-                    used = blocklist_form.users(connection, name)
-                    recent = db.recent_jobs(connection)
-                else:
-                    refused = ""
-        if refused:
+                    # An `in_use` refusal is what the verdict says on the page.
+                    refused = "" if problem.code == "in_use" else str(problem)
+            if refused is not None:
+                verdict = blocklist_form.removal(connection, name)
+                recent = db.recent_jobs(connection)
+        if refused is not None:
             return _remove_page(
-                request, gate, existing, used=used, recent=recent, problem=refused, status_code=409
+                request,
+                gate,
+                existing,
+                removal=verdict,
+                recent=recent,
+                problem=refused,
+                status_code=409,
             )
         _await(request, job.id)
         return RedirectResponse(CARD, status_code=303)

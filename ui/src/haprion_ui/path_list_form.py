@@ -22,9 +22,8 @@ from haprion import path_lists
 from haprion.config import ConfigError
 from haprion.proxy_model import MAX_DENIED_PATH, MAX_DENIED_PATHS, dump_document, read_document
 
-from haprion_ui import db, list_sync, objects, refusals
+from haprion_ui import db, list_removal, list_sync, objects, refusals
 from haprion_ui import jobs as queue
-from haprion_ui.blocklist_form import unread_sentence
 
 OPERATION = path_lists.OPERATION
 CARD = "/settings#path-lists"
@@ -176,6 +175,12 @@ def in_use_sentence(name: str, used: Mapping[str, Sequence[str]]) -> str:
     return f"{name} is under Denied paths in {where}. Take it out there first, then remove it."
 
 
+def removal(connection: Any, name: str) -> list_removal.Removal:
+    """Whether the list may go now: what its remove page says and its route holds to."""
+
+    return list_removal.removal(connection, name, users=users, in_use=in_use_sentence)
+
+
 def _queue(connection: Any, *, payload: dict[str, Any], key: UUID, actor: str, via: str) -> db.Job:
     try:
         job = db.queue_job(
@@ -253,11 +258,9 @@ def remove(
 ) -> db.Job:
     """Queue the list's removal, or `FormProblem` while an object names it."""
 
-    used = users(connection, existing.name)
-    if used:
-        raise FormProblem(in_use_sentence(existing.name, used), code="in_use")
-    if unread := unread_sentence(connection):
-        raise FormProblem(unread, code="in_use")
+    verdict = removal(connection, existing.name)
+    if not verdict.allowed:
+        raise FormProblem(verdict.sentence, code="in_use")
     return _queue(
         connection,
         payload={"name": existing.name, "revision": existing.revision, "remove": True},

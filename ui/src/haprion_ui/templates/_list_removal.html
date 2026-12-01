@@ -1,0 +1,11 @@
+{#
+  What a list's remove page says before its button, from the one verdict the
+  route also holds to (list_removal, review 26-12-01, U3): why it may not go
+  now, anything the last attempt ran into, and - only when it may go - what
+  removing it does, which the caller says.
+#}
+{% macro removal_notes(removal, problem) %}
+{% if removal.sentence %}<p class="refusal-hint warning-text">{{ removal.sentence }}</p>{% endif %}
+{% if problem %}<p class="refusal-hint warning-text">{{ problem }}</p>{% endif %}
+{% if removal.allowed %}<ul class="removal-consequences">{{ caller() }}</ul>{% endif %}
+{% endmacro %}

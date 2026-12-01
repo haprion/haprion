@@ -21,6 +21,14 @@ need_root
 release_id="${1:-}"
 [[ -n "$release_id" ]] || die "usage: $(basename "$0") <release-id>"
 #
+# How many releases stay after a proved update (B156): read and checked here,
+# before anything is paused, migrated or switched. Checked only at the end, a
+# value of 1 stopped an update whose new release already ran and was proved,
+# and left it reported as failed (review 26-12-01, E2).
+#
+keep="${RELEASES_KEPT:-10}"
+[[ "$keep" =~ ^[0-9]+$ && "$keep" -ge 2 ]] || die "RELEASES_KEPT must be a whole number of at least 2"
+#
 # The lock also refuses while a restore that stopped the services has not
 # finished, before anything is paused, migrated or switched.
 #
@@ -449,7 +457,7 @@ proved=yes
 #
 # Release retention (B156), only now that the update is proved: a new release
 # has been added, and a failed activation is exactly when nothing may go.
-# Ten stay (RELEASES_KEPT in the environment overrides) - a release
+# Ten stay (RELEASES_KEPT in the environment overrides, checked at the start) - a release
 # is reproducible from its commit, so an old directory loses nothing Git
 # holds. The release just activated and the one it replaced always stay,
 # whatever their age: the rollback path is never the one pruned. Ordered by
@@ -458,8 +466,6 @@ proved=yes
 # Said only when there is something to remove: "removed 0" on every update
 # is a line to read that says nothing (Fas 18, 26-10-13).
 #
-keep="${RELEASES_KEPT:-10}"
-[[ "$keep" =~ ^[0-9]+$ && "$keep" -ge 2 ]] || die "RELEASES_KEPT must be a whole number of at least 2"
 old_releases=()
 while read -r old_release; do
     [[ -z "$old_release" || "$old_release" == "$release_id" || "$old_release" == "$previous_id" ]] && continue

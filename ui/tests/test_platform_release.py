@@ -714,6 +714,43 @@ class CoordinatedUpdateTests(unittest.TestCase):
                 self.assertTrue(said.endswith(f"Correct what the lines above name, {then}\n"))
         self.assertNotIn("To keep", self.where_it_stands(dpkg=True))
 
+    def test_the_number_of_releases_kept_is_checked_before_anything_is_changed(self) -> None:
+        """Review 26-12-01, E2: a RELEASES_KEPT of 1 stopped an update whose new
+        release already ran and was proved. The script's own first lines, up to
+        the lock that comes before every change, with what they call stubbed."""
+
+        head = self.update[: self.update.index("\nhold_release_lock\n")]
+        head = head.replace("source ../lib.sh", "").replace('cd "$(dirname "$0")"', "")
+        for value, refused in (
+            ("1", True),
+            ("abc", True),
+            ("", False),
+            ("2", False),
+            ("10", False),
+        ):
+            with self.subTest(RELEASES_KEPT=value):
+                script = (
+                    'die() { echo "ERROR: $*" >&2; exit 1; }; need_root() { :; }\n'
+                    + head
+                    + '\necho "reached the lock with $keep"\n'
+                )
+                environment = {"PATH": "/usr/bin:/bin"}
+                if value:
+                    environment["RELEASES_KEPT"] = value
+                done = subprocess.run(  # noqa: S603 - fixed interpreter, the script's own lines
+                    ["/bin/bash", "-c", script, "update-platform-release", "a-release"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=environment,
+                )
+                self.assertEqual(done.returncode != 0, refused, done.stderr)
+                if refused:
+                    self.assertIn("RELEASES_KEPT must be a whole number of at least 2", done.stderr)
+                    self.assertNotIn("reached the lock", done.stdout)
+                else:
+                    self.assertIn(f"reached the lock with {value or 10}", done.stdout)
+
     def test_a_failed_nginx_reload_does_not_end_the_update_unproved(self) -> None:
         self.assertIn("if systemctl reload nginx; then", self.update)
         self.assertNotIn("\n    systemctl reload nginx\n", self.update)
@@ -724,7 +761,7 @@ class CoordinatedUpdateTests(unittest.TestCase):
         activated or the one it replaced."""
 
         final_check = self.update.index("if ! ./check-compatibility --skip-nodes; then")
-        prune = self.update.index('keep="${RELEASES_KEPT:-10}"')
+        prune = self.update.index("old_releases=()")
         self.assertLess(final_check, prune)
         self.assertNotIn("RELEASES_KEPT:-3", self.update)
         self.assertIn(

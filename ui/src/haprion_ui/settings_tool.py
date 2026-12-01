@@ -256,9 +256,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     apply.add_argument(
         "--wait",
-        type=float,
+        type=job_wait.seconds,
         default=job_wait.WAIT_SECONDS,
-        help="seconds to wait for each backup schedule job a switch queues",
+        help="seconds to wait for each backup schedule job a switch queues; 0 does not wait",
     )
     apply.add_argument(
         "--oidc-secret-stdin",

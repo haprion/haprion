@@ -416,12 +416,18 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("--json", action="store_true")
     apply.add_argument("--prune", action="store_true", help="remove stored lists not named")
     apply.add_argument(
-        "--wait", type=float, default=WAIT_SECONDS, help="seconds to wait for each job"
+        "--wait",
+        type=job_wait.seconds,
+        default=WAIT_SECONDS,
+        help="seconds to wait for each job; 0 does not wait",
     )
     remove = subcommands.add_parser("remove", help="remove one path list")
     remove.add_argument("name")
     remove.add_argument(
-        "--wait", type=float, default=WAIT_SECONDS, help="seconds to wait for the job"
+        "--wait",
+        type=job_wait.seconds,
+        default=WAIT_SECONDS,
+        help="seconds to wait for the job; 0 does not wait",
     )
     remove.add_argument("--json", action="store_true")
     listing = subcommands.add_parser("list", help="the stored lists as Settings shows them")

@@ -9,6 +9,8 @@ does, and say why a job that did not end `done` ended as it did.
 
 from __future__ import annotations
 
+import argparse
+import math
 import time
 from collections.abc import Callable
 from typing import Any
@@ -21,6 +23,24 @@ from haprion_ui import db
 # it installs anything: 120 s ended this wait inside a check of a large cluster.
 #
 WAIT_SECONDS = 300.0
+
+
+def seconds(text: str) -> float:
+    """`--wait`'s type: finite seconds, zero or more; zero queues and says where the job is.
+
+    `float` took `nan`, which no deadline is ever past - a stopped worker held
+    the command for ever - and `-2`, which timed out as soon as the job was
+    queued (review 26-12-01, K3). Refused here, by argparse, before anything
+    is queued.
+    """
+
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of seconds") from None
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of seconds, 0 or more")
+    return value
 
 
 def finished(

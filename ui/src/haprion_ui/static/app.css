@@ -2905,3 +2905,14 @@ a.status-badge:hover { outline: 1px solid var(--line-strong); }
   border-radius: var(--radius-sm); background: var(--panel); color: var(--text);
   font-size: 13px;
 }
+
+/* The way past the header for a keyboard (review 26-12-01, U4): off the page
+   until it has focus, then over the header's corner, so nothing moves. The
+   page it leads to takes focus without drawing a ring around all of it. */
+.skip-link {
+  position: absolute; left: 12px; top: -64px; z-index: 100; padding: 8px 14px;
+  border-radius: var(--radius-sm); background: var(--go); color: var(--go-text);
+  font-weight: 680; text-decoration: none;
+}
+.skip-link:focus { top: 12px; }
+main:focus { outline: none; }

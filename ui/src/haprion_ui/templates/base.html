@@ -38,7 +38,13 @@
   {% block head_extra %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
+  {#
+    First in the tab order, seen only when it has focus: past the header and
+    its menu to the page itself, which took sixteen presses of Tab on every
+    page (review 26-12-01, U4).
+  #}
+  <a class="skip-link" href="#content">Skip to content</a>
   {% block chrome %}{% endblock %}
-  <main class="{% block main_class %}page{% endblock %}">{% block content %}{% endblock %}</main>
+  <main id="content" tabindex="-1" class="{% block main_class %}page{% endblock %}">{% block content %}{% endblock %}</main>
 </body>
 </html>

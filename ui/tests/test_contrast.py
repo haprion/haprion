@@ -57,6 +57,7 @@ class ButtonsAreReadable(unittest.TestCase):
             (".primary-button {", "var(--go)", "var(--go-text)"),
             (".danger-button {", "var(--stop)", "var(--stop-text)"),
             (".secondary-button.deploy-due {", "var(--go)", "var(--go-text)"),
+            (".skip-link {", "var(--go)", "var(--go-text)"),
         ):
             with self.subTest(rule):
                 bodies = [

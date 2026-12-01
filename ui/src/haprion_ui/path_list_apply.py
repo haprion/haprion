@@ -34,7 +34,16 @@ import yaml
 from haprion import exit_codes, path_lists, safe_yaml
 from haprion.cli import apply_common, arguments
 
-from haprion_ui import config, db, job_wait, labels, list_sync, path_list_form, tool_answer
+from haprion_ui import (
+    config,
+    db,
+    job_wait,
+    labels,
+    list_revision,
+    list_sync,
+    path_list_form,
+    tool_answer,
+)
 from haprion_ui.admin import AdminError, actor_name, connect, load_environment
 
 OPERATION = "path_lists_apply"
@@ -55,6 +64,8 @@ class Change:
     action: str
     """`create`, `replace`, `apply` (the stored revision again) or `remove`."""
     wanted: path_lists.PathList | None = None
+    revision: int | None = None
+    """The stored revision the step was planned from; None for a list it creates."""
 
 
 @dataclass(frozen=True)
@@ -149,14 +160,17 @@ def plan(
         if current is None:
             changes.append(Change(item.name, "create", item))
         elif tuple(current.paths) != item.paths or current.description != item.description:
-            changes.append(Change(item.name, "replace", item))
+            changes.append(Change(item.name, "replace", item, current.revision))
         elif _applied(current, latest.get(item.name), files, read_at):
             unchanged.append(item.name)
         else:
-            changes.append(Change(item.name, "apply", item))
+            changes.append(Change(item.name, "apply", item, current.revision))
     if prune:
         named = {item.name for item in found}
-        changes.extend(Change(name, "remove") for name in sorted(set(stored) - named))
+        changes.extend(
+            Change(name, "remove", revision=stored[name].revision)
+            for name in sorted(set(stored) - named)
+        )
     return Plan(tuple(changes), tuple(unchanged))
 
 
@@ -164,16 +178,22 @@ def _queue(connection: Any, change: Change, *, actor: str) -> db.Job:
     """One change, its row and its job committed together, as the web makes it."""
 
     existing = db.path_list(connection, change.name)
+    #
+    # The row as the plan read it, or the step is not the one it printed. The
+    # revision then goes on to the database's own condition, so a change
+    # between this read and the write is refused there the same way.
+    #
+    moved = list_revision.moved(
+        change.name, change.revision, existing.revision if existing else None
+    )
+    if moved:
+        raise ApplyError(moved, code="expected_target_changed", exit_code=exit_codes.BLOCKED)
     try:
-        if change.action == "remove":
-            if existing is None:
-                raise ApplyError(f"{change.name} is gone", code="expected_target_changed")
+        if change.action == "remove" and existing is not None:
             return path_list_form.remove(
                 connection, existing, actor=actor, key=uuid.uuid4(), via="cli"
             )
-        if change.action == "apply":
-            if existing is None:
-                raise ApplyError(f"{change.name} is gone", code="expected_target_changed")
+        if change.action == "apply" and existing is not None:
             return path_list_form.apply_again(connection, existing, actor=actor, via="cli")
         if change.wanted is None:
             raise ApplyError(f"{change.name}: nothing to store", code="internal_error")
@@ -218,6 +238,14 @@ def _stopped(
         return tool_answer.failed(OPERATION, code, message, exit_code, result)
     for entry in applied:
         print(f"{entry['name']}: job {entry['job']} {entry['state']}")
+    #
+    # What the plan named and no job was queued for: the step that stopped,
+    # if it got none, and every one after it (review 26-12-01, A3).
+    #
+    queued = {entry["name"] for entry in applied}
+    waiting = [change.name for change in the_plan.changes if change.name not in queued]
+    if waiting:
+        print(f"not started: {', '.join(waiting)}")
     return exit_codes.PARTIAL if took else exit_code
 
 

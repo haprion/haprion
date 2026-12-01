@@ -15,9 +15,9 @@ intrusion equal to worker access, which is deploy rights.
 
 | Account | What it is | Root helpers it may reach | Private keys it holds | Database role |
 |---|---|---|---|---|
-| `_haprion-web` | the web interface | nine sockets: probe, name lookup, certificate export, sign-in, NDES servers, HTTP-01 check, blocklist check, block, BMC | none stored | `app_web` |
-| `_haprion-worker` | runs the jobs the interface queues | fifteen sudo helpers and six sockets (below) | none | `app_worker` |
-| `_haprion-poller` | reads status, metrics and listings in the background | four read-only sudo helpers | none | `app_poller` |
+| `_haprion-web` | the web interface | sockets: probe, name lookup, certificate export, sign-in, NDES servers, HTTP-01 check, blocklist check, block, BMC | none stored | `app_web` |
+| `_haprion-worker` | runs the jobs the interface queues | sudo helpers and sockets (below) | none | `app_worker` |
+| `_haprion-poller` | reads status, metrics and listings in the background | read-only sudo helpers (below) | none | `app_poller` |
 | `_haprion-collector` | fetches the traffic log from the nodes | none | one read-only key to the nodes' logs | `app_collector` |
 | `_haprion-oidc` | talks to the sign-in provider for the web | is itself the helper behind the sign-in socket | the key that opens the stored client secret | none |
 | `_haprion-pull`, `_haprion-cert-pull` | the accounts the nodes fetch releases and certificates from | none | none (the nodes hold the keys) | none |
@@ -98,15 +98,23 @@ the check and this text disagree, the check is right.
 | Role | Writes | Reads |
 |---|---|---|
 | web | jobs (inserts only through the queue's allowlist, plus an admin's answer to a held job); audit events (insert only); sessions; accounts (and deleting one); sign-in attempts and unlocks; drafts and cluster changes; DNS and NDES profiles (encrypted only); feature switches; the sign-in provider and sign-ins in progress; the status endpoint's address list; acknowledgements on *Needs attention*; the getting-started list | what it shows: the caches, metrics, traffic logs, WAF counts (not the raw matches), jobs, audit |
-| worker | a claimed job's state, lease and result; audit events; a renamed backend's alias; deleting a removed provider profile; holding the jobs queued before a boot (one function) | jobs, the claim pause, the version listing, the provider profiles it applies |
+| worker | a claimed job's state, lease and result; audit events; a renamed backend's alias; deleting a removed provider profile, path list or blocklist; holding the jobs queued before a boot (one function) | jobs, the claim pause, the version listing, the provider profiles it applies |
 | poller | the caches it fills from its helpers, the cluster list and its passes, metric samples, the nodes' events and their state, version diffs, the update check, the manager's certificates, the packages waiting in the repository, the search index | what it writes, except the nodes' events, plus the feature switches and the hourly metrics |
 | collector | traffic-log rows and WAF matches (insert only) | nothing |
 
-Deleting is granted per table, so it is listed here exactly: the web may delete drafts, accounts,
-cluster changes, the status endpoint's addresses, acknowledgements and the getting-started list; the
-worker may delete a removed DNS or NDES profile; the poller may delete search entries, the nodes'
-event state and waiting packages. No role may delete from the audit trail, the job queue, the sign-in
-attempts, metrics or traffic: those are pruned by a root command (`haprion-retention`).
+Deleting is granted per table, so it is listed here exactly, by the tables' own names. The installation
+checks the same list against the database (`install/platform/03-verify`), and a test holds this table
+to it.
+
+| Role | May delete from |
+|---|---|
+| web | `api_token`, `app_user`, `attention_ack`, `cluster_change`, `getting_started`, `protection_review_ack`, `proxy_draft`, `status_access` |
+| worker | `blocklist`, `dns_provider_profile`, `ndes_provider_profile`, `path_list` |
+| poller | `blocklist_state`, `list_file`, `node_event_state`, `package_waiting`, `search_entry` |
+| collector | nothing |
+
+No role may delete from the audit trail, the job queue, the sign-in attempts, metrics or traffic: those
+are pruned by a root command (`haprion-retention`).
 
 Two boundaries are easy to confuse. An administrator signed in to the interface is held by the
 application's checks: role, the write switch, CSRF protection and the queue's allowlist. A compromised
@@ -219,8 +227,8 @@ the caller dies. Once a helper has read its request, it moves that stream aside 
 
 | Reached by | Helpers |
 |---|---|
-| the poller, through sudo | status, inventory, readings, cluster list - read only |
-| the worker, through sudo | deploy, certificate deploy, revert, changes publish, certificate issue, publish, target, import, request, delete, NDES enrollment, DNS profile apply, NDES profile apply, blocklist apply, server state |
+| the poller, through sudo, read only | `haprion-status-helper`, `haprion-inventory-helper`, `haprion-readings-helper`, `haprion-cluster-list-helper` |
+| the worker, through sudo | deploy `haprion-deploy-helper`, certificate deploy `haprion-cert-deploy-helper`, revert `haprion-revert-helper`, changes publish `haprion-changes-publish-helper`, certificate issue `haprion-cert-issue-helper`, publish `haprion-cert-publish-helper`, target `haprion-cert-target-helper`, import `haprion-cert-import-helper`, request `haprion-cert-request-helper`, delete `haprion-cert-delete-helper`, NDES enrollment `haprion-cert-scep-helper`, DNS profile apply `haprion-dns-profile-apply-helper`, NDES profile apply `haprion-ndes-profile-apply-helper`, path list apply `haprion-path-list-apply-helper`, blocklist apply `haprion-blocklist-apply-helper`, server state `haprion-server-state-helper` |
 | the worker, through a socket | certificate receivers, backup jobs, node restore, the interface certificate, nodes and clusters, installing a certificate on its BMC |
 | the web, through a socket | health probe, name lookup, certificate export, sign-in, confirming an NDES server from its CA, checking HTTP-01 for a name, testing a blocklist and looking an address up in the kept lists, placing a block for an API token, checking and saving a certificate's BMC |
 

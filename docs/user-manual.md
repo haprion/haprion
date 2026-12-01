@@ -9807,7 +9807,8 @@ unavailable rather than showing an empty result.
 
 ##### The worker's way to the receiver helper
 
-The worker *can* use `sudo` - fifteen of its helpers go that way. The receiver helper does not,
+The worker *can* use `sudo` - most of its helpers go that way ([`PRIVILEGE.md`](PRIVILEGE.md) lists
+them). The receiver helper does not,
 for a reason on the other side of the boundary:
 
 - A helper the worker starts inherits the worker unit's view of the filesystem (its mount

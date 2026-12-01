@@ -742,6 +742,39 @@ def _with_findings(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class VipHolder:
+    """Who carries the cluster's address, as the card says it and the first cluster's guide asks.
+
+    `state` and `owners` are the status helper's (`vip_state`, `vip_owners`);
+    `stale` is a reading older than the poller's own limit. One reading of it,
+    so the guide cannot call a cluster serving that the card calls a fault
+    (review 26-12-01, O1).
+    """
+
+    state: str
+    owners: tuple[str, ...]
+    stale: bool
+
+    @property
+    def held(self) -> str | None:
+        """The one node that carries the address, by a reading still current; None otherwise."""
+
+        if self.state == "single_owner" and len(self.owners) == 1 and not self.stale:
+            return self.owners[0]
+        return None
+
+
+def vip_holder(reading: ClusterStatus, *, now: datetime, stale_after: timedelta) -> VipHolder:
+    summary = _mapping(_mapping(reading.result).get("summary"))
+    owners = summary.get("vip_owners")
+    return VipHolder(
+        state=_text(summary.get("vip_state"), "unknown"),
+        owners=tuple(str(owner) for owner in owners) if isinstance(owners, list) else (),
+        stale=now - reading.observed_at > stale_after,
+    )
+
+
 def _cluster_view(
     reading: ClusterStatus,
     *,
@@ -812,7 +845,8 @@ def _cluster_view(
             for node in nodes
         )
         nodes = _with_findings(nodes, node_values, summary)
-    stale = now - reading.observed_at > stale_after
+    holder = vip_holder(reading, now=now, stale_after=stale_after)
+    stale = holder.stale
 
     configured_nodes = summary.get("configured_nodes")
     if not isinstance(configured_nodes, int) or isinstance(configured_nodes, bool):
@@ -821,9 +855,8 @@ def _cluster_view(
     if not isinstance(reachable_nodes, int) or isinstance(reachable_nodes, bool):
         reachable_nodes = sum(node.tone != "critical" for node in nodes)
 
-    vip_state = _text(summary.get("vip_state"), "unknown")
-    owners = summary.get("vip_owners")
-    owner_names = [str(owner) for owner in owners] if isinstance(owners, list) else []
+    vip_state = holder.state
+    owner_names = list(holder.owners)
     vip_label = (
         owner_names[0]
         if vip_state == "single_owner" and len(owner_names) == 1

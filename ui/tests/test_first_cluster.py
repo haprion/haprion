@@ -13,14 +13,16 @@ import copy
 import json
 import re
 import tempfile
+import unittest
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 from haprion import node_enrollment
 
-from haprion_ui import db, demo, first_cluster
+from haprion_ui import dashboard, db, demo, first_cluster
 from haprion_ui.cluster_nodes import Creating
 from haprion_ui.jobs import InFlight
 from tests.test_busy_clusters import BadgeReading, held_job, workerless_job
@@ -28,7 +30,20 @@ from tests.test_login import configuration
 from tests.test_settings_nodes import NOW, NodesPage, block, creation_job, key
 
 
-def reading(nodes: int = 2, *, deployed: bool = False, owner: str = "edge-a") -> Any:
+def reading(
+    nodes: int = 2,
+    *,
+    deployed: bool = False,
+    owner: str = "edge-a",
+    vip_state: str | None = None,
+    owners: tuple[str, ...] | None = None,
+) -> Any:
+    """The demo cluster's reading, with the nodes' answers and the status helper's summary agreeing.
+
+    `vip_state` and `owners` give the summary its own say, for a reading in
+    which the two do not agree with a single owner.
+    """
+
     row = next(row for row in demo.status_rows(NOW) if row.cluster == "edge-demo")
     result = copy.deepcopy(dict(row.result))
     result["nodes"] = result["nodes"][:nodes]
@@ -36,7 +51,16 @@ def reading(nodes: int = 2, *, deployed: bool = False, owner: str = "edge-a") ->
         if not deployed:
             node["status"]["release"] = {"version": None, "hash": None}
         node["status"]["vip"]["owner"] = node["name"] == owner
+    held = tuple(node["name"] for node in result["nodes"] if node["name"] == owner)
+    summary = dict(result.get("summary") or {})
+    summary["vip_owners"] = list(held if owners is None else owners)
+    summary["vip_state"] = vip_state or ("single_owner" if held else "no_owner")
+    result["summary"] = summary
     return replace(row, result=result)
+
+
+def holder(found: Any, *, now: datetime = NOW) -> dashboard.VipHolder:
+    return dashboard.vip_holder(found, now=now, stale_after=timedelta(minutes=5))
 
 
 def guide(**facts: Any) -> first_cluster.Guide | None:
@@ -107,9 +131,59 @@ class WhichStep(NodesPage):
         self.assertIsNone(guide(reading=None))
 
     def test_done_names_where_the_address_landed(self) -> None:
-        done = guide(reading=reading(deployed=True), phase="deploying", deployed_recently=True)
+        deployed = reading(deployed=True)
+        done = guide(
+            reading=deployed, phase="deploying", deployed_recently=True, holder=holder(deployed)
+        )
         assert done is not None  # noqa: S101 - narrowed for the next line
         self.assertEqual((done.owner, done.standby), ("edge-a", ("edge-b",)))
+
+
+class DoneSaysServingOnlyWhenItIs(unittest.TestCase):
+    """Review 26-12-01, O1: *Done* said a green *Serving* when no node carried
+    the address, when two did, and over a node not read. The guide stays
+    plain - no fault is drawn on a first look - but *Serving* is said only
+    when one node is confirmed, by a reading made after the deploy."""
+
+    def done(self, found: Any, **facts: Any) -> first_cluster.Guide:
+        arguments: dict[str, Any] = dict(
+            reading=found, phase="deploying", deployed_recently=True, holder=holder(found)
+        )
+        arguments.update(facts)
+        result = guide(**arguments)
+        assert result is not None  # noqa: S101 - narrowed for the lines after
+        return result
+
+    def test_one_node_or_two_with_one_owner_serve(self) -> None:
+        for nodes, standby in ((1, ()), (2, ("edge-b",))):
+            with self.subTest(nodes=nodes):
+                done = self.done(reading(nodes, deployed=True))
+                self.assertEqual((done.step, done.owner, done.standby), (5, "edge-a", standby))
+
+    def test_no_owner_two_owners_or_a_node_not_read_is_deployed_only(self) -> None:
+        unread = reading(deployed=True)
+        unread.result["nodes"][1]["status_ok"] = False
+        for name, found in (
+            ("no owner", reading(deployed=True, owner="")),
+            (
+                "two owners",
+                reading(deployed=True, vip_state="split_brain", owners=("edge-a", "edge-b")),
+            ),
+            ("not every node read", reading(deployed=True, vip_state="incomplete")),
+        ):
+            with self.subTest(name):
+                done = self.done(found)
+                self.assertEqual((done.step, done.owner, done.standby), (5, "", ()))
+        self.assertNotIn("edge-b", self.done(unread).standby)
+
+    def test_an_old_reading_is_not_serving(self) -> None:
+        found = reading(deployed=True)
+        done = self.done(found, holder=holder(found, now=NOW + timedelta(hours=1)))
+        self.assertEqual((done.step, done.owner), (5, ""))
+
+    def test_a_reading_from_before_the_deploy_waits_for_the_next(self) -> None:
+        done = self.done(reading(deployed=True), read_since_deploy=False)
+        self.assertEqual((done.step, done.busy), (4, InFlight("Reading the nodes")))
 
 
 class TheSteps(NodesPage, BadgeReading):
@@ -303,6 +377,41 @@ class TheSteps(NodesPage, BadgeReading):
         self.assertEqual(answer.status_code, 200)
         self.assertEqual(answer.content, b"!<arch>\n")
         self.assertEqual(missing.status_code, 404)
+
+
+class DonePage(NodesPage):
+    """The *Done* page as drawn, for a reading made a moment ago after a deploy that finished (O1)."""
+
+    def page(self, found: Any) -> str:
+        observed = datetime.now(UTC)
+        self.rows = [replace(found, observed_at=observed)]
+        deploy = replace(
+            creation_job("done", finished=observed - timedelta(minutes=1)),
+            operation="deploy",
+            cluster="edge-demo",
+            payload={},
+        )
+        with (
+            mock.patch("haprion_ui.db.cluster_networks", return_value=[]),
+            mock.patch("haprion_ui.db.recent_jobs", return_value=[deploy]),
+        ):
+            client = self.client(
+                replace(configuration(), management_writes=True, clusters=("edge-demo",))
+            )
+            self.sign_in(client)
+            return str(client.get("/first-cluster?first-cluster=deploying").text)
+
+    def test_one_owner_is_serving(self) -> None:
+        page = self.page(reading(deployed=True))
+        self.assertIn('status-badge-healthy">Serving</span>', page)
+        self.assertIn("on edge-a · edge-b standing by", page)
+
+    def test_no_owner_is_deployed_and_nothing_alarming(self) -> None:
+        page = self.page(reading(deployed=True, owner=""))
+        self.assertNotIn("Serving", page)
+        self.assertIn('status-badge-info">Deployed</span>', page)
+        self.assertNotIn("status-badge-critical", page)
+        self.assertIn('href="/">Go to dashboard</a>', page)
 
 
 class TheAddress(NodesPage):

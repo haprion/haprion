@@ -446,6 +446,12 @@ def first_cluster_view(
     vip = network.default_vip_address(
         next((row for row in network_readings if row.cluster == cluster), None)
     )
+    #
+    # Who carries the address, by the dashboard's own reading of it, and
+    # whether that reading is newer than the deploy the guide just ran
+    # (review 26-12-01, O1).
+    #
+    deployed = first_cluster.deployed_at(recent, cluster)
     return first_cluster.guide(
         clusters=listed,
         reading=reading,
@@ -455,6 +461,13 @@ def first_cluster_view(
         phase=request.query_params.get("first-cluster", ""),
         deployed_recently=first_cluster.deployed_recently(recent, cluster),
         failure=first_cluster.failure(recent, cluster) if cluster else None,
+        holder=dashboard.vip_holder(
+            reading, now=datetime.now(UTC), stale_after=config.poller.stale_after
+        )
+        if reading is not None
+        else None,
+        read_since_deploy=reading is not None
+        and (deployed is None or reading.observed_at >= deployed),
     )
 
 

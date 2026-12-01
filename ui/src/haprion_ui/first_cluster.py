@@ -21,6 +21,7 @@ import json
 import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -135,16 +136,16 @@ def joined(reading: Any | None) -> tuple[Joined, ...]:
     )
 
 
-def _owner(reading: Any | None) -> tuple[str, tuple[str, ...]]:
-    owner, standby = "", []
+def _standing_by(reading: Any | None) -> tuple[str, ...]:
+    """The nodes that said they do not carry the address; one not read is not among them."""
+
+    found = []
     for node in _nodes(reading):
         status = node.get("status")
         vip = status.get("vip") if isinstance(status, Mapping) else None
-        if isinstance(vip, Mapping) and vip.get("owner") is True:
-            owner = str(node.get("name", ""))
-        else:
-            standby.append(str(node.get("name", "")))
-    return owner, tuple(standby)
+        if node.get("status_ok") is True and isinstance(vip, Mapping) and vip.get("owner") is False:
+            found.append(str(node.get("name", "")))
+    return tuple(found)
 
 
 def guide(
@@ -157,6 +158,8 @@ def guide(
     phase: str,
     deployed_recently: bool,
     failure: str | None = None,
+    holder: dashboard.VipHolder | None = None,
+    read_since_deploy: bool = True,
 ) -> Guide | None:
     """The step to show, or None when the dashboard is the dashboard.
 
@@ -165,7 +168,9 @@ def guide(
     network says it, `phase` what the address carries. `deployed_recently`
     says the cluster's newest deploy finished, which is when *Done* may be
     shown for a deploy started from the guide; `failure` what the cluster's
-    newest node change or deploy said when it did not work.
+    newest node change or deploy said when it did not work. `holder` is who
+    carries the address as the dashboard reads it, and `read_since_deploy`
+    whether the reading is newer than the deploy.
     """
 
     if not clusters:
@@ -189,9 +194,31 @@ def guide(
         return Guide(step=2, cluster=cluster, busy=running) if running else None
     if not dashboard.not_deployed(reading):
         if phase == DEPLOYING and deployed_recently and running is None:
-            owner, standby = _owner(reading)
+            #
+            # *Done* says *Serving* only when it is so: one node confirmed as
+            # the address's owner, by a reading made after the deploy. Before
+            # that reading the step waits for it, as a deploy not yet read
+            # does; with no owner, two, or a node not read, *Done* says
+            # *Deployed* and nothing more - the dashboard says the rest, in
+            # its own words, and a first look at the application is no place
+            # for a fault it has not explained yet (review 26-12-01, O1).
+            #
+            if not read_since_deploy:
+                return Guide(
+                    step=4,
+                    cluster=cluster,
+                    joined=nodes,
+                    busy=InFlight("Reading the nodes"),
+                    vip=vip,
+                )
+            held = holder.held if holder is not None else None
             return Guide(
-                step=5, cluster=cluster, joined=nodes, vip=vip, owner=owner, standby=standby
+                step=5,
+                cluster=cluster,
+                joined=nodes,
+                vip=vip,
+                owner=held or "",
+                standby=_standing_by(reading) if held else (),
             )
         return None
     if running is not None:
@@ -207,6 +234,15 @@ def guide(
     if len(nodes) < 2 and phase != SKIP:
         return Guide(step=3, cluster=cluster, joined=nodes, vip=vip, problem=failure)
     return Guide(step=4, cluster=cluster, joined=nodes, vip=vip, problem=failure)
+
+
+def deployed_at(recent: Iterable[Job], cluster: str) -> datetime | None:
+    """When the cluster's newest deploy finished well; None if it did not, or has not."""
+
+    for job in recent:
+        if job.cluster == cluster and job.operation == "deploy":
+            return job.finished_at if job.state == "done" else None
+    return None
 
 
 def deployed_recently(recent: Iterable[Job], cluster: str) -> bool:

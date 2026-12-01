@@ -109,7 +109,10 @@ def read_file(path: Path) -> list[Wanted]:
         raise ApplyError(f"{path}: not UTF-8 YAML") from exc
     if not isinstance(document, Mapping) or set(document) != {"blocklists"}:
         raise ApplyError(f"{path}: the file holds one section, blocklists")
-    entries = document["blocklists"] or []
+    #
+    # Empty is `blocklists:` or `[]` and nothing else (review 26-12-01, L1).
+    #
+    entries = [] if document["blocklists"] is None else document["blocklists"]
     if not isinstance(entries, list) or len(entries) > MAX_LISTS:
         raise ApplyError(f"{path}: blocklists is a list of at most {MAX_LISTS} lists")
     found: list[Wanted] = []
@@ -123,7 +126,12 @@ def read_file(path: Path) -> list[Wanted]:
             raise ApplyError(
                 f"{where} has unknown {labels.noun(len(extra), 'field')}: {', '.join(extra)}"
             )
-        excepts = entry.get("except") or []
+        #
+        # `except: {}` read as no exceptions blocked the addresses the file
+        # meant to let through (review 26-12-01, L1).
+        #
+        excepts = entry.get("except")
+        excepts = [] if excepts is None else excepts
         if not isinstance(excepts, list) or not all(isinstance(item, str) for item in excepts):
             raise ApplyError(f"{where}: except is a list of addresses, networks or groups")
         authorization = entry.get("authorization", "none")

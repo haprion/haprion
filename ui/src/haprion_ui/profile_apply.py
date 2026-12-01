@@ -211,7 +211,8 @@ def read_file(path: Path) -> dict[str, list[Wanted]]:
                 raise ApplyError(f"{where}: {profile_id} is listed twice")
             seen.add(profile_id)
             if kind is DNS:
-                given = entry.get("fields") or {}
+                given = entry.get("fields")
+                given = {} if given is None else given
                 if not isinstance(given, Mapping):
                     raise ApplyError(f"{where}: fields maps a field to its value")
                 values = {

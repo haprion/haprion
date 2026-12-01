@@ -80,7 +80,12 @@ def read_file(path: Path) -> list[path_lists.PathList]:
         raise ApplyError(f"{path}: not UTF-8 YAML") from exc
     if not isinstance(document, Mapping) or set(document) != {"path_lists"}:
         raise ApplyError(f"{path}: the file holds one section, path_lists")
-    entries = document["path_lists"] or []
+    #
+    # Empty is `path_lists:` or `[]` and nothing else: `or []` read `false`,
+    # `0` and `{}` as no lists, and `--prune` then planned every unused list's
+    # removal (review 26-12-01, L1).
+    #
+    entries = [] if document["path_lists"] is None else document["path_lists"]
     if not isinstance(entries, list) or len(entries) > MAX_LISTS:
         raise ApplyError(f"{path}: path_lists is a list of at most {MAX_LISTS} lists")
     found: list[path_lists.PathList] = []
@@ -94,7 +99,8 @@ def read_file(path: Path) -> list[path_lists.PathList]:
             raise ApplyError(
                 f"{where} has unknown {labels.noun(len(extra), 'field')}: {', '.join(extra)}"
             )
-        description = entry.get("description") or ""
+        description = entry.get("description")
+        description = "" if description is None else description
         try:
             item = path_lists.path_list(entry.get("name"), entry.get("paths"), description)
         except path_lists.PathListError as exc:

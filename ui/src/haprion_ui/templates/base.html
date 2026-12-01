@@ -27,6 +27,13 @@
   <script defer src="{{ url_for('static', path='/page.js') }}?v={{ asset_token }}"></script>
   {# Tells the server the browser's time zone for the next request; see zone.js. #}
   <script defer src="{{ url_for('static', path='/zone.js') }}?v={{ asset_token }}"></script>
+  {#
+    A page that shows a certificate job in progress follows it, so a form that
+    waits for the queue is ready when the job ends, with what was typed kept
+    (review 26-12-01, U2). Drawn here for every page that has one; a page with
+    other things moving on it says so in head_extra.
+  #}
+  {% if certificate_job is defined and certificate_job and certificate_job.working %}<meta name="haproxy-live" content="3">{% endif %}
   {# A page that has something moving on it says so here. #}
   {% block head_extra %}{% endblock %}
 </head>

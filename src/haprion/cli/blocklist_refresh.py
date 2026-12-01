@@ -34,6 +34,7 @@ from haprion import (
     blocklists,
     cert_publish,
     exit_codes,
+    settle,
 )
 from haprion.cli.caller import help_asked
 from haprion.cli.cert_publish import ClusterDeployer
@@ -176,20 +177,23 @@ def main(
             "certificate_root or certificate_registry",
             exit_codes.CONFIG,
         )
-    try:
-        stored = blocklist_store.read_all(directory=definitions)
-    except blocklist_store.StoreError as exc:
-        return refuse(str(exc), exit_codes.CONFIG)
-    unknown = sorted(set(only) - {item.definition.name for item in stored})
-    if unknown:
-        return refuse(f"no blocklist is called {', '.join(unknown)}", exit_codes.USAGE)
-
     descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return refuse("another blocklist refresh is still running", exit_codes.BLOCKED)
+        #
+        # Read under the lock, so a pass works from what was saved before it
+        # began (review 26-12-01, A1).
+        #
+        try:
+            stored = blocklist_store.read_all(directory=definitions)
+        except blocklist_store.StoreError as exc:
+            return refuse(str(exc), exit_codes.CONFIG)
+        unknown = sorted(set(only) - {item.definition.name for item in stored})
+        if unknown:
+            return refuse(f"no blocklist is called {', '.join(unknown)}", exit_codes.USAGE)
         try:
             targets = []
             skipped: dict[str, str] = {}
@@ -221,23 +225,47 @@ def main(
                     )
                 )
             state.mkdir(mode=0o755, exist_ok=True)
-            result = blocklist_refresh.run(
-                stored,
-                targets,
-                now or dt.datetime.now(dt.UTC),
-                fetch=fetch,
-                state_directory=state,
-                only=only,
-                force=force,
-                before_change=lambda cluster: remember(state, cluster),
-            )
-            answers = deploy(
-                result.changed_clusters(),
-                sorted(runtime.clusters),
-                directory=state,
-                deployer=deployer or ClusterDeployer(errors),
-                skip=skipped,
-            )
+            passes: list[blocklist_refresh.Pass] = []
+            answers: dict[str, int] = {}
+            cluster_deployer = deployer or ClusterDeployer(errors)
+
+            def one_pass() -> None:
+                #
+                # A list saved while a pass runs - an exception added to let
+                # an address through again - asks systemd for a pass, and
+                # systemd drops that request while this one runs. So a pass
+                # runs again while the definitions changed under it
+                # (`settle`), its deploy included, since a deploy is where
+                # most of a pass's time goes. The next one fetches only what
+                # is due, as the timer's would; `--only` and `--force` were
+                # for the first. Each pass reads the definitions after its
+                # stamp is taken, so a save between the two is seen by one
+                # pass or the next.
+                #
+                first = not passes
+                result = blocklist_refresh.run(
+                    blocklist_store.read_all(directory=definitions),
+                    targets,
+                    now or dt.datetime.now(dt.UTC),
+                    fetch=fetch,
+                    state_directory=state,
+                    only=only if first else (),
+                    force=force and first,
+                    before_change=lambda cluster: remember(state, cluster),
+                )
+                passes.append(result)
+                answers.update(
+                    deploy(
+                        result.changed_clusters(),
+                        sorted(runtime.clusters),
+                        directory=state,
+                        deployer=cluster_deployer,
+                        skip=skipped,
+                    )
+                )
+
+            settle.until_settled(lambda: settle.directory_stamp(definitions), one_pass)
+            result = passes[-1]
         except (cert_publish.PublishError, blocklist_store.StoreError, ConfigError, OSError) as exc:
             return refuse(str(exc), exit_codes.FAILED)
     finally:

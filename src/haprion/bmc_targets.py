@@ -38,7 +38,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from haprion import atomic_file, bmc_redfish, cert_registry, exit_codes
+from haprion import atomic_file, bmc_redfish, cert_registry, exit_codes, settle
 from haprion.bmc_redfish import BmcError
 from haprion.cert_export import ExportError, bmc_material
 from haprion.cert_inventory import IMPORT_STORE, LETSENCRYPT_LIVE
@@ -859,15 +859,7 @@ def sweep(
     return said
 
 
-PASSES = 3
-
-
-def _registry_stamp(path: Path) -> tuple[int, int, int, int] | None:
-    try:
-        seen = os.stat(path)
-    except FileNotFoundError:
-        return None
-    return (seen.st_dev, seen.st_ino, seen.st_mtime_ns, seen.st_size)
+PASSES = settle.PASSES
 
 
 def sweep_until_settled(
@@ -881,20 +873,17 @@ def sweep_until_settled(
     """Sweep again while the registry changed during the pass, at most `passes` times.
 
     The path unit starts the pass when the registry is written, but systemd
-    drops a change that lands while the pass still runs (a oneshot service is
-    `activating` throughout; measured 26-11-29 on systemd 259). A certificate
-    issued for one BMC while another installs would then wait for the timer.
-    The pass's own writes - the pin after an install - give one more pass that
-    finds nothing to do (review 26-11-29, om-vända ÅR01).
+    drops a change that lands while the pass still runs (`settle`). A
+    certificate issued for one BMC while another installs would then wait for
+    the timer. The pass's own writes - the pin after an install - give one
+    more pass that finds nothing to do (review 26-11-29, om-vända ÅR01).
     """
 
-    said: dict[str, str] = {}
-    for _ in range(passes):
-        before = _registry_stamp(root.registry_path)
-        said = sweep(root, now=now, reader=reader, installer=installer)
-        if _registry_stamp(root.registry_path) == before:
-            break
-    return said
+    return settle.until_settled(
+        lambda: settle.file_stamp(root.registry_path),
+        lambda: sweep(root, now=now, reader=reader, installer=installer),
+        passes=passes,
+    )[-1]
 
 
 def _clear_reading_fault(root: Root, receiver_id: str) -> None:

@@ -6,8 +6,10 @@ import datetime as dt
 import io
 import json
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
+from haprion import blocklist_refresh as refresh_pass
 from haprion import blocklist_store, blocklists, cert_publish, exit_codes
 from haprion.blocklist_store import Stored
 from haprion.cli import blocklist_refresh as command
@@ -16,7 +18,7 @@ from tests.test_cert_publish import Fixture
 NOW = dt.datetime(2026, 11, 10, 6, 0, tzinfo=dt.UTC)
 
 
-class TheCommand(Fixture):
+class RefreshFixture(Fixture):
     def setUp(self) -> None:
         super().setUp()
         self.policy = self.write_config(self.keeper())
@@ -29,7 +31,7 @@ class TheCommand(Fixture):
         self.answer = 0
         self.dies = False
 
-    def define(self, name: str = "crowdsec", **fields: object) -> None:
+    def define(self, name: str = "crowdsec", revision: int = 1, **fields: object) -> None:
         item = blocklists.definition(
             name=name,
             url="https://example.com/list.txt",
@@ -37,7 +39,7 @@ class TheCommand(Fixture):
             **fields,  # type: ignore[arg-type]
         )
         blocklist_store.write(
-            Stored(definition=item, secret="", revision=1),
+            Stored(definition=item, secret="", revision=revision),
             directory=self.definitions,
             require_secure=False,
         )
@@ -71,6 +73,8 @@ class TheCommand(Fixture):
         )
         return code, out.getvalue(), err.getvalue()
 
+
+class TheCommand(RefreshFixture):
     def test_a_new_list_is_written_for_the_cluster_and_deployed(self) -> None:
         self.define()
 
@@ -215,3 +219,75 @@ class TheCommand(Fixture):
         if code != exit_codes.NOT_ROOT:
             self.skipTest("the tests run as root")
         self.assertIn("must run as root", err.getvalue())
+
+
+class ASaveDuringAPassIsInTheSamePass(RefreshFixture):
+    """Review 26-12-01, A1: an exception saved while a pass ran waited a whole
+    timer turn, since systemd drops a start for a service that is running and
+    the pass had read the definitions before it began."""
+
+    ADDRESS = "192.0.2.10"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.body = f"{self.ADDRESS}\n198.51.100.0/24\n".encode()
+        self.fetched = 0
+
+    def fetch(self, item: blocklists.Definition, secret: str) -> bytes:
+        self.fetched += 1
+        return super().fetch(item, secret)
+
+    def listed(self) -> str:
+        return (self.alpha / "blocklists" / "crowdsec.lst").read_text()
+
+    def test_an_exception_saved_during_the_fetch_is_in_the_cluster_file_at_the_end(self) -> None:
+        self.define()
+        real = self.fetch
+
+        def fetch_and_save(item: blocklists.Definition, secret: str) -> bytes:
+            body = real(item, secret)
+            self.define(revision=2, excepts=[self.ADDRESS])
+            return body
+
+        with mock.patch.object(self, "fetch", fetch_and_save):
+            code, _, err = self.refresh()
+
+        self.assertEqual(code, exit_codes.OK, err)
+        self.assertNotIn(self.ADDRESS, self.listed())
+        self.assertEqual(self.fetched, 1)  # the second pass fetches nothing that is not due
+
+    def test_an_exception_saved_during_the_deploy_gets_its_own_pass(self) -> None:
+        self.define()
+        real = self.deployer
+
+        def deploy_and_save(cluster: str) -> int:
+            if not self.deployed:
+                self.define(revision=2, excepts=[self.ADDRESS])
+            return real(cluster)
+
+        with mock.patch.object(self, "deployer", deploy_and_save):
+            code, _, err = self.refresh()
+
+        self.assertEqual(code, exit_codes.OK, err)
+        self.assertNotIn(self.ADDRESS, self.listed())
+        self.assertEqual(self.deployed, ["alpha", "alpha"])
+
+    def test_nothing_saved_is_one_pass(self) -> None:
+        self.define()
+        with mock.patch.object(refresh_pass, "run", wraps=refresh_pass.run) as run:
+            self.refresh()
+        self.assertEqual(run.call_count, 1)
+
+    def test_a_save_in_every_pass_stops_at_three(self) -> None:
+        self.define()
+        real = refresh_pass.run
+        revisions = iter(range(2, 10))
+
+        def run_and_save(*args: Any, **kwargs: Any) -> Any:
+            self.define(revision=next(revisions))
+            return real(*args, **kwargs)
+
+        with mock.patch.object(refresh_pass, "run", side_effect=run_and_save) as run:
+            code, _, err = self.refresh()
+        self.assertEqual(code, exit_codes.OK, err)
+        self.assertEqual(run.call_count, 3)

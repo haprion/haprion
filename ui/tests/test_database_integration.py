@@ -5276,6 +5276,53 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             applied.id, [j.id for j in db.operation_jobs(self.connection, "dns_profile_apply")]
         )
 
+    def test_profile_jobs_are_the_rows_the_old_subquery_gave(self) -> None:
+        """Review 26-12-01, D1: the per-job subquery became one pass per profile; same rows, same order.
+
+        The old query stands here as the reference. The jobs cover a profile
+        with and without an apply, a refused removal after an apply, two jobs
+        at one instant, a job naming no profile and another operation's jobs.
+        """
+
+        start = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
+        plan: list[tuple[str, dict[str, Any], int]] = [
+            ("dns_profile_apply", {"profile": "cf-main", "revision": 1}, 0),
+            ("dns_profile_apply", {"profile": "cf-main", "revision": 2}, 10),
+            ("dns_profile_apply", {"profile": "cf-main", "revision": 2, "remove": True}, 20),
+            ("dns_profile_apply", {"profile": "cf-tied", "revision": 1}, 30),
+            ("dns_profile_apply", {"profile": "cf-tied", "revision": 2}, 30),
+            ("dns_profile_apply", {"profile": "cf-never", "revision": 1, "remove": True}, 40),
+            ("dns_profile_apply", {"revision": 1}, 50),
+            ("ndes_profile_apply", {"profile": "cf-main", "revision": 9}, 60),
+        ]
+        for operation, payload, minutes in plan:
+            job = self.queue(operation, None, **payload)
+            self.finish(job)
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    "update job set created_at = %(at)s where id = %(id)s",
+                    {"at": start + timedelta(minutes=minutes), "id": job.id},
+                )
+        self.connection.commit()
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "select id from job "
+                " where operation = 'dns_profile_apply' "
+                "   and created_at >= coalesce(("
+                "       select max(applied.created_at) from job applied "
+                "        where applied.operation = job.operation "
+                "          and applied.payload->>'profile' = job.payload->>'profile' "
+                "          and coalesce(applied.payload->>'remove', 'false') <> 'true'"
+                "   ), '-infinity') "
+                " order by created_at desc, id desc"
+            )
+            reference = [row[0] for row in cursor.fetchall()]
+
+        found = [job.id for job in db.profile_jobs(self.connection, "dns_profile_apply")]
+
+        self.assertEqual(found, reference)
+        self.assertEqual(len(found), 6)
+
     def test_a_receiver_job_is_queued_with_no_cluster(self) -> None:
         """Migration 0032: `cert_receiver` is on the list, and clusterless."""
 

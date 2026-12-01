@@ -470,20 +470,29 @@ def profile_jobs(connection: Connection[Any], operation: str) -> list[Job]:
     the retention keeps (`haprion-retention`, `profile_evidence`).
     """
 
+    #
+    # Each profile's newest apply found once, then joined to the profile's
+    # jobs: the subquery asked it again for every job of the operation, one
+    # scan of the table each (review 26-12-01, D1). The same rows as before,
+    # held to that by a test against the old form.
+    #
     with connection.cursor(row_factory=class_row(Job)) as cursor:
         cursor.execute(
-            "select id, request_id, operation, cluster, payload, state, created_at, "
-            "       started_at, finished_at, exit_code, outcome, result, stderr_excerpt, "
-            "       idempotency_key, attempts "
+            "with newest as ("
+            "  select payload->>'profile' as profile, max(created_at) as applied_at "
+            "    from job "
+            "   where operation = %(operation)s "
+            "     and coalesce(payload->>'remove', 'false') <> 'true' "
+            "   group by payload->>'profile'"
+            ") "
+            "select job.id, job.request_id, job.operation, job.cluster, job.payload, job.state, "
+            "       job.created_at, job.started_at, job.finished_at, job.exit_code, job.outcome, "
+            "       job.result, job.stderr_excerpt, job.idempotency_key, job.attempts "
             "  from job "
-            " where operation = %(operation)s "
-            "   and created_at >= coalesce(("
-            "       select max(applied.created_at) from job applied "
-            "        where applied.operation = job.operation "
-            "          and applied.payload->>'profile' = job.payload->>'profile' "
-            "          and coalesce(applied.payload->>'remove', 'false') <> 'true'"
-            "   ), '-infinity') "
-            " order by created_at desc, id desc",
+            "  left join newest on newest.profile = job.payload->>'profile' "
+            " where job.operation = %(operation)s "
+            "   and job.created_at >= coalesce(newest.applied_at, '-infinity') "
+            " order by job.created_at desc, job.id desc",
             {"operation": operation},
         )
         return cursor.fetchall()

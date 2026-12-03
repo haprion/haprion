@@ -2,6 +2,12 @@
 {% from "_back.html" import back_button %}
 {% from "_certificate_job.html" import certificate_job_notice %}
 {% block title %}Restore a node — Haprion{% endblock %}
+{#
+  Followed while the cluster's job runs, so the form is ready when it ends, with
+  the target and the mode kept (review 26-12-03, U6). A held job, or one no
+  worker holds, does not finish by itself and is not waited for.
+#}
+{% block head_extra %}{% if running and running.working %}<meta name="haproxy-live" content="3">{% if request.method == 'GET' %}<noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}{% endif %}{% endblock %}
 {% block content %}
 {#
   The start of a restore (§15.2, B170/B171): which archive, onto which

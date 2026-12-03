@@ -654,6 +654,24 @@ class StartingARun(RestoreRouteTestCase):
                 if sentence != "once it has finished":
                     self.assertNotIn("once it has finished", page)
 
+    def test_the_form_is_followed_while_the_job_runs_and_not_when_it_cannot_end(self) -> None:
+        """Review 26-12-03, U6: the form waited for a job and never looked again."""
+
+        path = f"/backups/restore/new?cluster=alpha&node=node-a&archive={VERSION}"
+        waiting = job("node_restore_status", "pending")
+        for row, live in (
+            (waiting, True),
+            (replace(waiting, held_since=datetime.now(UTC)), False),
+            (None, False),
+        ):
+            with (
+                self.subTest(live=live, held=row is not None and row.held_since is not None),
+                mock.patch("haprion_ui.db.recent_jobs", return_value=[row] if row else []),
+            ):
+                page = self.writing_client().get(path).text
+                self.assertEqual('<meta name="haproxy-live" content="3">' in page, live)
+                self.assertEqual(page.count("haproxy-live"), 1 if live else 0)
+
     def test_the_gates(self) -> None:
         path = f"/backups/restore/new?cluster=alpha&node=node-a&archive={VERSION}"
         self.assertEqual(self.writing_client(role="reader").get(path).status_code, 403)

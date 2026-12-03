@@ -8,11 +8,14 @@ with the job in progress and then without it, as in `test_job_notice_browser`.
 from __future__ import annotations
 
 from typing import Any
+from unittest import mock
 
+from haprion_ui import jobs
 from tests.test_blocklist_view import BlocklistRouteTestCase
 from tests.test_certificate_form import CertificateFormRouteTestCase
 from tests.test_certificate_import_page import ImportPageTestCase
-from tests.test_job_notice_browser import Browser, jobs, mock
+from tests.test_job_notice_browser import Browser
+from tests.test_node_restores import VERSION, RestoreRouteTestCase, job
 
 
 def redrawn_once(tab: Any) -> None:
@@ -90,3 +93,27 @@ class TheImportPageWithAFileChosen(Browser, ImportPageTestCase):
         self.assertTrue(tab.evaluate("window.__stayed === true"))
         self.assertEqual(tab.evaluate("document.querySelector('input[type=file]').files.length"), 1)
         self.assertEqual(tab.input_value("input[name=name]"), "shop.example.net")
+
+
+class TheRestoreFormWhenItsJobEnds(Browser, RestoreRouteTestCase):
+    path = f"/backups/restore/new?cluster=alpha&node=node-a&archive={VERSION}"
+
+    def draw(self, working: jobs.InFlight | None) -> str:
+        rows = [job("node_restore_status", "pending")] if working else []
+        with mock.patch("haprion_ui.db.recent_jobs", return_value=rows):
+            return str(self.writing_client().get(self.path).text)
+
+    def test_the_button_wakes_with_the_target_and_the_mode_kept(self) -> None:
+        tab = self.follow(self.path, self.draw)
+        button = tab.locator("button.deploy-button")
+        self.assertTrue(button.is_disabled())
+        tab.fill("input[name=target]", "192.0.2.77")
+        tab.check("input[name=mode][value=test]")
+        tab.evaluate("document.activeElement.blur()")
+        tab.wait_for_function(
+            "!document.querySelector('button.deploy-button').disabled", timeout=9000
+        )
+
+        self.assertEqual(tab.input_value("input[name=target]"), "192.0.2.77")
+        self.assertTrue(tab.is_checked("input[name=mode][value=test]"))
+        self.assertEqual(tab.locator("meta[name=haproxy-live]").count(), 0)

@@ -109,6 +109,12 @@
     });
   };
 
+  //
+  // The forms are new elements after a redraw, and what the reader changed in
+  // them has been carried over, so the button is judged again.
+  //
+  document.addEventListener("haprion:redrawn", wireChangeForms);
+
   window.addEventListener("DOMContentLoaded", () => {
     putBack();
     place(document);

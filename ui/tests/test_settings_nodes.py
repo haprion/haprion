@@ -24,7 +24,7 @@ from uuid import uuid4
 from haprion import node_enrollment
 from haprion.node_enrollment import Enrollment
 
-from haprion_ui import auth, cluster_nodes, db, demo, first_cluster
+from haprion_ui import auth, cluster_nodes, db, demo, first_cluster, jobs
 from haprion_ui.db import ManagerCertificates
 from tests.test_busy_clusters import BadgeReading, held_job, workerless_job
 from tests.test_login import configuration
@@ -632,6 +632,22 @@ class CreatingACluster(ClusterPage):
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.queued, [])
+
+
+class ACertificateJobDoesNotRedrawThePagesThatDoNotShowIt(ClusterPage):
+    """Review 26-12-03, U5: a page that says nothing of the job is not redrawn for it."""
+
+    def test_the_nodes_page_and_the_new_cluster_page_stay_still(self) -> None:
+        running = jobs.InFlight("Issuing certificate")
+        with mock.patch("haprion_ui.jobs.certificate_in_flight", return_value=running):
+            client = self.client_for()
+            for address in ("/settings/nodes/edge-demo", "/settings/new-cluster"):
+                with self.subTest(address=address):
+                    page = client.get(address)
+                    self.assertEqual(page.status_code, 200)
+                    self.assertNotIn("haproxy-live", page.text)
+            # The pages that do say it are drawn live, as before.
+            self.assertIn("haproxy-live", client.get("/settings").text)
 
 
 class RemovingACluster(ClusterPage):

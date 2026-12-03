@@ -1,4 +1,6 @@
 {% extends "layout.html" %}
+{# The page follows a certificate job while one runs; base.html draws the marker for it. #}
+{% set follows_certificate_job = true %}
 {% from "_busy.html" import busy_badge %}
 {% from "_certificate_job.html" import certificate_job_notice %}
 {% import "_sort.html" as sort %}

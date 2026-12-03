@@ -18,5 +18,7 @@
     update();
   };
 
+  // And again after live.js has swapped the page's content in.
   window.addEventListener("DOMContentLoaded", wire);
+  document.addEventListener("haprion:redrawn", wire);
 })();

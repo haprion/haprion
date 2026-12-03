@@ -185,8 +185,17 @@
     apply();
   };
 
-  window.addEventListener("DOMContentLoaded", wire);
-  window.addEventListener("DOMContentLoaded", bmcAlone);
-  window.addEventListener("DOMContentLoaded", carryForm);
-  window.addEventListener("DOMContentLoaded", carryImport);
+  //
+  // Wired on load and again after live.js has swapped in the page's content
+  // while a certificate job runs: the fields, the radios and the form are new
+  // elements, and what was typed has been carried into them.
+  //
+  const all = () => {
+    wire();
+    bmcAlone();
+    carryForm();
+    carryImport();
+  };
+  window.addEventListener("DOMContentLoaded", all);
+  document.addEventListener("haprion:redrawn", all);
 })();

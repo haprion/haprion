@@ -91,6 +91,14 @@
     return Boolean(active && active.matches && active.matches(FIELDS) && active.closest("main"));
   };
 
+  //
+  // A file chosen in a form cannot be put into the page that replaces it - a
+  // browser lets a script clear a file field and nothing else - so the swap
+  // waits for as long as one holds a file, as it waits for a field in use.
+  //
+  const FILE = "input[type=file]";
+  const holding = () => Array.from(document.querySelectorAll(`main ${FILE}`)).some((field) => field.files.length > 0);
+
   const carry = (here, fresh) => {
     //
     // Keyed where the page names them (a job's diagnostics), otherwise by
@@ -113,7 +121,7 @@
     touched.forEach((key) => {
       const was = find(here, key);
       const now = find(fresh, key);
-      if (!was || !now || was.type !== now.type) return;
+      if (!was || !now || was.type !== now.type || was.type === "file") return;
       if (was.type === "checkbox" || was.type === "radio") now.checked = was.checked;
       else now.value = was.value;
     });
@@ -129,7 +137,7 @@
 
   const settled = () =>
     new Promise((resolve) => {
-      const check = () => (typing() || deciding() ? window.setTimeout(check, WAIT) : resolve());
+      const check = () => (typing() || deciding() || holding() ? window.setTimeout(check, WAIT) : resolve());
       check();
     });
 
@@ -194,7 +202,7 @@
         // its way. That answer is then older than what they are doing, so it
         // is dropped and the page asked again once they are done.
         //
-        if (typing() || deciding()) return attempt();
+        if (typing() || deciding() || holding()) return attempt();
         const parsed = new DOMParser().parseFromString(text, "text/html");
         const fresh = parsed.querySelector("main");
         const here = document.querySelector("main");

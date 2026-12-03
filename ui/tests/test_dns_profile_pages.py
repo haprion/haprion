@@ -512,10 +512,13 @@ class SavingAProfile(ProfileRouteTestCase):
         ):
             page = self.writing_client().get("/dns-profiles").text
         self.assertIn("Applying", page)
-        self.assertIn(
-            '<meta name="haproxy-live" content="3"><noscript><meta http-equiv="refresh" content="3"></noscript>',
-            page,
-        )
+        #
+        # One marker, drawn by the base page (review 26-12-03, X1): a second one
+        # stayed in the head after the job, as live.js replaces only the first.
+        #
+        self.assertEqual(page.count('name="haproxy-live"'), 1)
+        self.assertIn('<noscript><meta http-equiv="refresh" content="3"></noscript>', page)
+        self.assertIn("This page refreshes until then.", page)
         self.assertNotIn('href="/jobs"', page.split("<main")[1])
 
     def test_netcup_cannot_be_saved_without_a_working_way_in(self) -> None:

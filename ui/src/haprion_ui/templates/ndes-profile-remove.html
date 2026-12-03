@@ -1,4 +1,6 @@
 {% extends "layout.html" %}
+{# The page follows a certificate job while one runs; base.html draws the marker for it. #}
+{% set follows_certificate_job = true %}
 {% from "_certificate_job.html" import certificate_job_notice %}
 {% from "_back.html" import back_button %}
 {% block title %}Remove NDES profile — Haprion{% endblock %}

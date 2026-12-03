@@ -781,7 +781,10 @@ class AButtonOnARemovedBlocklist(BlocklistRouteTestCase):
 
     def assert_gone(self, response: Any) -> None:
         self.assertEqual(response.status_code, 409)
-        self.assertIn("The blocklist was removed while this page was open.", response.text)
+        self.assertIn(
+            "The blocklist is not there. It may have been removed while this page was open.",
+            response.text,
+        )
         self.assertIn('href="/settings#blocklists"', response.text)
         self.assertEqual((self.queued, self.saved), ([], []))
 
@@ -1316,7 +1319,10 @@ class AddToAllObjectsRoute(BlocklistRouteTestCase):
                 },
             )
         self.assertEqual(response.status_code, 409)
-        self.assertIn("The blocklist was removed while this page was open.", response.text)
+        self.assertIn(
+            "The blocklist is not there. It may have been removed while this page was open.",
+            response.text,
+        )
         self.assertIn('href="/settings#blocklists"', response.text)
         saved.assert_not_called()
 

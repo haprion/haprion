@@ -40,7 +40,7 @@ from haprion_ui.views import posted_form
 #
 APPLY_WAIT = 6.0
 CARD = path_list_form.CARD
-GONE = "The path list was removed while this page was open."
+GONE = "The path list is not there. It may have been removed while this page was open."
 
 
 def build_router(config: Config) -> APIRouter:

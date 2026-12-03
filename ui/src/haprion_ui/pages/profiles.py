@@ -42,8 +42,8 @@ from haprion_ui.views import posted_form, read_dns_public_key
 #
 DNS_PROFILE_APPLY_WAIT = 6.0
 
-DNS_GONE = "The DNS profile was removed while this page was open."
-NDES_GONE = "The NDES profile was removed while this page was open."
+DNS_GONE = "The DNS profile is not there. It may have been removed while this page was open."
+NDES_GONE = "The NDES profile is not there. It may have been removed while this page was open."
 
 
 def build_router(config: Config) -> APIRouter:

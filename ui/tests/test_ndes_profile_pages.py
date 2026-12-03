@@ -521,11 +521,17 @@ class RemovingAnNdesProfile(NdesPages):
         client = self.writing_client()
         page = client.get("/ndes-profiles/internal-ca/remove")
         self.assertEqual(page.status_code, 409)
-        self.assertIn("The NDES profile was removed while this page was open.", page.text)
+        self.assertIn(
+            "The NDES profile is not there. It may have been removed while this page was open.",
+            page.text,
+        )
         self.assertIn('href="/ndes-profiles"', page.text)
         response = self.post_removal(client)
         self.assertEqual(response.status_code, 409)
-        self.assertIn("The NDES profile was removed while this page was open.", response.text)
+        self.assertIn(
+            "The NDES profile is not there. It may have been removed while this page was open.",
+            response.text,
+        )
         self.assertIn('href="/ndes-profiles"', response.text)
         self.assertEqual(self.queued, [])
 

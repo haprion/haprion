@@ -46,7 +46,7 @@ from haprion_ui.views import posted_form, read_dns_public_key
 #
 APPLY_WAIT = 6.0
 CARD = "/settings#blocklists"
-GONE = "The blocklist was removed while this page was open."
+GONE = "The blocklist is not there. It may have been removed while this page was open."
 FORM_AGAIN = "The form needs another look."
 CHECK_FAILED = "The test could not be run on this manager."
 CHECK_WORDS = {

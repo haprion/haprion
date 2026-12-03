@@ -470,7 +470,10 @@ class AddingARemovedPathListToProxies(PathListRouteTestCase):
                 data={"clusters": "alpha", auth.CSRF_FIELD: self.token(client)},
             )
         self.assertEqual(response.status_code, 409)
-        self.assertIn("The path list was removed while this page was open.", response.text)
+        self.assertIn(
+            "The path list is not there. It may have been removed while this page was open.",
+            response.text,
+        )
         self.assertIn('href="/settings#path-lists"', response.text)
         saved.assert_not_called()
 
@@ -498,14 +501,14 @@ class AButtonOnARemovedPathList(PathListRouteTestCase):
             with self.subTest(page=page):
                 self.assert_gone(
                     self.admin().get(f"/settings/path-lists/scanners/{page}"),
-                    "The path list was removed while this page was open.",
+                    "The path list is not there. It may have been removed while this page was open.",
                 )
 
     def test_remove_says_it_was_removed_and_queues_nothing(self) -> None:
         self.lists = []
         self.assert_gone(
             self.post_button("remove", idempotency_key=KEY, expected_revision="1"),
-            "The path list was removed while this page was open.",
+            "The path list is not there. It may have been removed while this page was open.",
         )
 
     def test_a_resend_of_a_finished_removal_goes_to_the_card(self) -> None:
@@ -519,7 +522,8 @@ class AButtonOnARemovedPathList(PathListRouteTestCase):
     def test_apply_again_says_it_was_removed_and_queues_nothing(self) -> None:
         self.lists = []
         self.assert_gone(
-            self.post_button("apply-again"), "The path list was removed while this page was open."
+            self.post_button("apply-again"),
+            "The path list is not there. It may have been removed while this page was open.",
         )
 
     def test_take_in_of_a_list_no_longer_waiting_says_so_and_saves_nothing(self) -> None:

@@ -28,6 +28,8 @@
       const body = new FormData(form);
       body.set("action", "test");
       test.disabled = true;
+      // live.js leaves the page as it is while the answer is on its way.
+      form.setAttribute("aria-busy", "true");
       answer.hidden = false;
       answer.textContent = "Fetching…";
       try {
@@ -51,6 +53,7 @@
         answer.textContent = "The test got no answer. Try again.";
       } finally {
         test.disabled = false;
+        form.removeAttribute("aria-busy");
       }
     });
   };

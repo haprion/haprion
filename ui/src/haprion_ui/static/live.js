@@ -143,9 +143,16 @@
   //
   const deciding = () => Boolean(document.querySelector("main dialog[open]"));
 
+  //
+  // A request the page's own script has in flight marks its form
+  // `aria-busy`: its answer is written into elements this swap would replace
+  // (review 26-12-03, N1), so the swap waits for it as for a field.
+  //
+  const busy = () => Boolean(document.querySelector('main [aria-busy="true"]'));
+
   const settled = () =>
     new Promise((resolve) => {
-      const check = () => (typing() || deciding() ? window.setTimeout(check, WAIT) : resolve());
+      const check = () => (typing() || deciding() || busy() ? window.setTimeout(check, WAIT) : resolve());
       check();
     });
 
@@ -217,7 +224,7 @@
         // its way. That answer is then older than what they are doing, so it
         // is dropped and the page asked again once they are done.
         //
-        if (typing() || deciding()) return attempt();
+        if (typing() || deciding() || busy()) return attempt();
         const parsed = new DOMParser().parseFromString(text, "text/html");
         const fresh = parsed.querySelector("main");
         const here = document.querySelector("main");

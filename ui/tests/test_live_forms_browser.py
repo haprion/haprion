@@ -14,7 +14,7 @@ from haprion_ui import jobs
 from tests.test_blocklist_view import BlocklistRouteTestCase
 from tests.test_certificate_form import CertificateFormRouteTestCase
 from tests.test_certificate_import_page import ImportPageTestCase
-from tests.test_job_notice_browser import Browser
+from tests.test_job_notice_browser import ORIGIN, Browser
 from tests.test_node_restores import VERSION, RestoreRouteTestCase, job
 
 
@@ -122,3 +122,46 @@ class TheRestoreFormWhenItsJobEnds(Browser, RestoreRouteTestCase):
         self.assertEqual(tab.input_value("input[name=target]"), "192.0.2.77")
         self.assertTrue(tab.is_checked("input[name=mode][value=test]"))
         self.assertEqual(tab.locator("meta[name=haproxy-live]").count(), 0)
+
+
+class TheBlocklistTestWhileItsAnswerIsOnTheWay(Browser, BlocklistRouteTestCase):
+    """A fetch in progress holds the redraw until its answer is shown (review 26-12-03, N1)."""
+
+    address = "/settings/blocklists/new"
+
+    def draw(self, working: jobs.InFlight | None) -> str:
+        with mock.patch("haprion_ui.jobs.certificate_in_flight", return_value=working):
+            return str(self.admin().get(self.address).text)
+
+    def test_the_answer_is_shown_and_the_page_is_redrawn_afterwards(self) -> None:
+        tab = self.follow(self.address, self.draw)
+        held: list[Any] = []
+
+        def slow(route: Any) -> None:
+            if route.request.method == "POST":
+                held.append(route)
+            else:
+                route.fallback()
+
+        tab.route(f"{ORIGIN}{self.address}", slow)
+        tab.evaluate(
+            "() => { window.__redrawn = 0;"
+            " document.addEventListener('haprion:redrawn', () => { window.__redrawn += 1; });"
+            " document.querySelector('form[data-blocklist-form]').dataset.same = 'yes'; }"
+        )
+        tab.click("button[data-blocklist-test]")
+        tab.wait_for_timeout(5500)
+
+        self.assertEqual(len(held), 1)
+        self.assertEqual(tab.evaluate("window.__redrawn"), 0)
+        self.assertEqual(tab.get_attribute("form[data-blocklist-form]", "aria-busy"), "true")
+        held[0].fulfill(
+            content_type="application/json", body='{"tone": "healthy", "answer": "12 entries"}'
+        )
+        tab.wait_for_function(
+            "document.querySelector('[data-test-answer]').textContent.includes('12 entries')",
+            timeout=3000,
+        )
+        self.assertIsNone(tab.get_attribute("form[data-blocklist-form]", "aria-busy"))
+        tab.wait_for_function("window.__redrawn >= 1", timeout=9000)
+        self.assertEqual(tab.locator("form[data-blocklist-form][data-same]").count(), 0)

@@ -770,6 +770,38 @@ class SavingABlocklist(BlocklistRouteTestCase):
         self.assertNotIn("1, 6, 12", response.text)
 
 
+class AButtonOnARemovedBlocklist(BlocklistRouteTestCase):
+    def post_button(self, path: str, **fields: str) -> Any:
+        client = self.admin()
+        return client.post(
+            f"/settings/blocklists/community/{path}",
+            data={auth.CSRF_FIELD: auth.csrf_token(client.cookies[auth.SESSION_COOKIE]), **fields},
+            follow_redirects=False,
+        )
+
+    def assert_gone(self, response: Any) -> None:
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("The blocklist was removed while this page was open.", response.text)
+        self.assertIn('href="/settings#blocklists"', response.text)
+        self.assertEqual((self.queued, self.saved), ([], []))
+
+    def test_remove_says_it_was_removed_and_queues_nothing(self) -> None:
+        self.blocklists = []
+        self.assert_gone(self.post_button("remove", idempotency_key=KEY, expected_revision="1"))
+
+    def test_a_resend_of_a_finished_removal_goes_to_the_card(self) -> None:
+        self.blocklists = []
+        with mock.patch("haprion_ui.db.job_for_key", return_value=object()):
+            response = self.post_button("remove", idempotency_key=KEY, expected_revision="1")
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/settings#blocklists")
+        self.assertEqual(self.queued, [])
+
+    def test_apply_again_says_it_was_removed_and_queues_nothing(self) -> None:
+        self.blocklists = []
+        self.assert_gone(self.post_button("apply-again"))
+
+
 class RemovingABlocklist(BlocklistRouteTestCase):
     def test_a_list_an_object_names_is_not_removed(self) -> None:
         self.blocklists = [blocklist_row()]

@@ -661,6 +661,37 @@ class RemovingAProfile(ProfileRouteTestCase):
             {"profile": "cf-main", "revision": 3, "remove": True},
         )
 
+    def test_a_removal_of_a_removed_profile_says_so_and_queues_nothing(self) -> None:
+        self.rows = []
+        client = self.writing_client()
+        page = client.get("/dns-profiles/cf-main/remove")
+        self.assertEqual(page.status_code, 409)
+        self.assertIn("The DNS profile was removed while this page was open.", page.text)
+        self.assertIn('href="/dns-profiles"', page.text)
+        response = self.post_removal(client)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("The DNS profile was removed while this page was open.", response.text)
+        self.assertIn('href="/dns-profiles"', response.text)
+        self.assertEqual(self.queued, [])
+
+    def test_a_resend_of_a_finished_removal_goes_to_the_list(self) -> None:
+        self.rows = [profile_row(revision=3)]
+        client = self.writing_client()
+        self.assertEqual(self.post_removal(client).status_code, 303)
+        self.rows = []
+        again = self.post_removal(client)
+        self.assertEqual(again.status_code, 303)
+        self.assertEqual(again.headers["location"], "/dns-profiles?removed=cf-main")
+        self.assertEqual(len(self.queued), 1)
+
+    def post_removal(self, client: Any) -> Any:
+        token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
+        return client.post(
+            "/dns-profiles/cf-main/remove",
+            data={auth.CSRF_FIELD: token, "idempotency_key": KEY},
+            follow_redirects=False,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

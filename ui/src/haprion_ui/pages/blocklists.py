@@ -46,6 +46,7 @@ from haprion_ui.views import posted_form, read_dns_public_key
 #
 APPLY_WAIT = 6.0
 CARD = "/settings#blocklists"
+GONE = "The blocklist was removed while this page was open."
 FORM_AGAIN = "The form needs another look."
 CHECK_FAILED = "The test could not be run on this manager."
 CHECK_WORDS = {
@@ -369,12 +370,20 @@ def build_router(config: Config) -> APIRouter:
             key = UUID(idempotency_key)
         except ValueError:
             return PlainTextResponse("A request key is required", status_code=400)
+        #
+        # A resend of a removal that went through is that removal, also once the
+        # list is gone; the key is read before the list.
+        #
         with request.app.state.pool.connection() as connection:
-            existing = db.blocklist(connection, name)
-            if existing is None:
-                return PlainTextResponse("Not found", status_code=404)
-            if db.job_for_key(connection, key, operation=blocklist_form.OPERATION, cluster=None):
-                return RedirectResponse(CARD, status_code=303)
+            resent = db.job_for_key(
+                connection, key, operation=blocklist_form.OPERATION, cluster=None
+            )
+            existing = None if resent else db.blocklist(connection, name)
+        if resent:
+            return RedirectResponse(CARD, status_code=303)
+        if existing is None:
+            return refusal_page(request, config, GONE, back=CARD, status_code=409)
+        with request.app.state.pool.connection() as connection:
             #
             # The confirmation is for the list as the page showed it; one that
             # changed since is shown again as it is now.
@@ -419,15 +428,16 @@ def build_router(config: Config) -> APIRouter:
         with request.app.state.pool.connection() as connection:
             existing = db.blocklist(connection, name)
             if existing is None:
-                return PlainTextResponse("Not found", status_code=404)
-            try:
-                job = blocklist_form.apply_again(
-                    connection, existing, actor=gate.username, via="web"
-                )
-            except blocklist_form.FormProblem as problem:
-                refused = str(problem)
+                refused = GONE
             else:
-                refused = ""
+                try:
+                    job = blocklist_form.apply_again(
+                        connection, existing, actor=gate.username, via="web"
+                    )
+                except blocklist_form.FormProblem as problem:
+                    refused = str(problem)
+                else:
+                    refused = ""
         if refused:
             return refusal_page(request, config, refused, back=CARD, status_code=409)
         _await(request, job.id)
@@ -509,13 +519,7 @@ def build_router(config: Config) -> APIRouter:
         if not auth.csrf_token_is_valid(token, csrf_token):
             return forbidden_page(request, config)
         if _existing(request, name) is None:
-            return refusal_page(
-                request,
-                config,
-                "The blocklist was removed while this page was open.",
-                back=CARD,
-                status_code=409,
-            )
+            return refusal_page(request, config, GONE, back=CARD, status_code=409)
         not_fetched = _not_fetched(request, name)
         if not_fetched:
             return refusal_page(

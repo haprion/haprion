@@ -514,7 +514,40 @@ class RemovingAnNdesProfile(NdesPages):
             self.queued[0]["payload"],
             {"profile": "internal-ca", "revision": 3, "remove": True},
         )
-        self.assertEqual(client.get("/ndes-profiles/missing/remove").status_code, 404)
+        self.assertEqual(client.get("/ndes-profiles/missing/remove").status_code, 409)
+
+    def test_a_removal_of_a_removed_profile_says_so_and_queues_nothing(self) -> None:
+        self.rows = []
+        client = self.writing_client()
+        page = client.get("/ndes-profiles/internal-ca/remove")
+        self.assertEqual(page.status_code, 409)
+        self.assertIn("The NDES profile was removed while this page was open.", page.text)
+        self.assertIn('href="/ndes-profiles"', page.text)
+        response = self.post_removal(client)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("The NDES profile was removed while this page was open.", response.text)
+        self.assertIn('href="/ndes-profiles"', response.text)
+        self.assertEqual(self.queued, [])
+
+    def test_a_resend_of_a_finished_removal_goes_to_the_list(self) -> None:
+        self.rows = [
+            profile_row(id="internal-ca", provider_id="ndes", revision=3, endpoint=ENDPOINT)
+        ]
+        client = self.writing_client()
+        self.assertEqual(self.post_removal(client).status_code, 303)
+        self.rows = []
+        again = self.post_removal(client)
+        self.assertEqual(again.status_code, 303)
+        self.assertEqual(again.headers["location"], "/ndes-profiles?removed=internal-ca")
+        self.assertEqual(len(self.queued), 1)
+
+    def post_removal(self, client: Any) -> Any:
+        token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
+        return client.post(
+            "/ndes-profiles/internal-ca/remove",
+            data={auth.CSRF_FIELD: token, "idempotency_key": KEY},
+            follow_redirects=False,
+        )
 
     def test_a_replacement_refused_for_a_waiting_request_says_so(self) -> None:
         """Review 2026-10-29 again, BB06: the row said "Apply failed" and nothing else."""

@@ -40,6 +40,7 @@ from haprion_ui.views import posted_form
 #
 APPLY_WAIT = 6.0
 CARD = path_list_form.CARD
+GONE = "The path list was removed while this page was open."
 
 
 def build_router(config: Config) -> APIRouter:
@@ -267,12 +268,20 @@ def build_router(config: Config) -> APIRouter:
             key = UUID(idempotency_key)
         except ValueError:
             return PlainTextResponse("A request key is required", status_code=400)
+        #
+        # A resend of a removal that went through is that removal, also once the
+        # list is gone; the key is read before the list.
+        #
         with request.app.state.pool.connection() as connection:
-            existing = db.path_list(connection, name)
-            if existing is None:
-                return PlainTextResponse("Not found", status_code=404)
-            if db.job_for_key(connection, key, operation=path_list_form.OPERATION, cluster=None):
-                return RedirectResponse(CARD, status_code=303)
+            resent = db.job_for_key(
+                connection, key, operation=path_list_form.OPERATION, cluster=None
+            )
+            existing = None if resent else db.path_list(connection, name)
+        if resent:
+            return RedirectResponse(CARD, status_code=303)
+        if existing is None:
+            return refusal_page(request, config, GONE, back=CARD, status_code=409)
+        with request.app.state.pool.connection() as connection:
             #
             # The confirmation is for the list as the page showed it; one that
             # changed since is shown again as it is now.
@@ -310,15 +319,16 @@ def build_router(config: Config) -> APIRouter:
         with request.app.state.pool.connection() as connection:
             existing = db.path_list(connection, name)
             if existing is None:
-                return PlainTextResponse("Not found", status_code=404)
-            try:
-                job = path_list_form.apply_again(
-                    connection, existing, actor=gate.username, via="web"
-                )
-            except path_list_form.FormProblem as problem:
-                refused = str(problem)
+                refused = GONE
             else:
-                refused = ""
+                try:
+                    job = path_list_form.apply_again(
+                        connection, existing, actor=gate.username, via="web"
+                    )
+                except path_list_form.FormProblem as problem:
+                    refused = str(problem)
+                else:
+                    refused = ""
         if refused:
             return refusal_page(request, config, refused, back=CARD, status_code=409)
         _await(request, job.id)
@@ -346,13 +356,14 @@ def build_router(config: Config) -> APIRouter:
                 None,
             )
             if entry is None:
-                return PlainTextResponse("Not found", status_code=404)
-            try:
-                path_list_form.take_in(connection, entry, actor=gate.username)
-            except path_list_form.FormProblem as problem:
-                refused = str(problem)
+                refused = "The path list is no longer waiting to be taken in."
             else:
-                refused = ""
+                try:
+                    path_list_form.take_in(connection, entry, actor=gate.username)
+                except path_list_form.FormProblem as problem:
+                    refused = str(problem)
+                else:
+                    refused = ""
         if refused:
             return refusal_page(request, config, refused, back=CARD, status_code=409)
         return RedirectResponse(CARD, status_code=303)
@@ -413,13 +424,7 @@ def build_router(config: Config) -> APIRouter:
         if not auth.csrf_token_is_valid(token, csrf_token):
             return forbidden_page(request, config)
         if _existing(request, name) is None:
-            return refusal_page(
-                request,
-                config,
-                "The path list was removed while this page was open.",
-                back=CARD,
-                status_code=409,
-            )
+            return refusal_page(request, config, GONE, back=CARD, status_code=409)
         listed = listed_clusters(request, config)
         chosen = tuple(cluster for cluster in listed if cluster in set(clusters or ()))
         if not chosen:

@@ -475,6 +475,52 @@ class AddingARemovedPathListToProxies(PathListRouteTestCase):
         saved.assert_not_called()
 
 
+class AButtonOnARemovedPathList(PathListRouteTestCase):
+    def post_button(self, path: str, name: str = "scanners", **fields: str) -> Any:
+        client = self.admin()
+        return client.post(
+            f"/settings/path-lists/{name}/{path}",
+            data={auth.CSRF_FIELD: self.token(client), **fields},
+            follow_redirects=False,
+        )
+
+    def assert_gone(self, response: Any, sentence: str) -> None:
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(sentence, response.text)
+        self.assertIn('href="/settings#path-lists"', response.text)
+        self.assertEqual(self.queued, [])
+
+    def test_remove_says_it_was_removed_and_queues_nothing(self) -> None:
+        self.lists = []
+        self.assert_gone(
+            self.post_button("remove", idempotency_key=KEY, expected_revision="1"),
+            "The path list was removed while this page was open.",
+        )
+
+    def test_a_resend_of_a_finished_removal_goes_to_the_card(self) -> None:
+        self.lists = []
+        with mock.patch("haprion_ui.db.job_for_key", return_value=object()):
+            response = self.post_button("remove", idempotency_key=KEY, expected_revision="1")
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/settings#path-lists")
+        self.assertEqual(self.queued, [])
+
+    def test_apply_again_says_it_was_removed_and_queues_nothing(self) -> None:
+        self.lists = []
+        self.assert_gone(
+            self.post_button("apply-again"), "The path list was removed while this page was open."
+        )
+
+    def test_take_in_of_a_list_no_longer_waiting_says_so_and_saves_nothing(self) -> None:
+        with (
+            mock.patch("haprion_ui.db.list_files", return_value=[]),
+            mock.patch("haprion_ui.db.take_in_path_list") as made,
+        ):
+            response = self.post_button("take-in", name="taken")
+        self.assert_gone(response, "The path list is no longer waiting to be taken in.")
+        made.assert_not_called()
+
+
 class RemovingAPathList(PathListRouteTestCase):
     def test_a_list_an_object_names_is_not_removed(self) -> None:
         self.lists = [list_row()]

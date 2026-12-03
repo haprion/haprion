@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from time import monotonic, sleep
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Form, Request, Response
@@ -40,6 +41,9 @@ from haprion_ui.views import posted_form, read_dns_public_key
 # to the Jobs page for a one-second job. In seconds.
 #
 DNS_PROFILE_APPLY_WAIT = 6.0
+
+DNS_GONE = "The DNS profile was removed while this page was open."
+NDES_GONE = "The NDES profile was removed while this page was open."
 
 
 def build_router(config: Config) -> APIRouter:
@@ -198,7 +202,9 @@ def build_router(config: Config) -> APIRouter:
             existing = db.dns_profile(connection, profile_id)
             recent = db.recent_jobs(connection)
         if existing is None:
-            return PlainTextResponse("Not found", status_code=404)
+            return refusals.refusal_page(
+                request, config, DNS_GONE, back="/dns-profiles", status_code=409
+            )
         token = request.cookies.get(auth.SESSION_COOKIE, "")
         return TEMPLATES.TemplateResponse(
             request,
@@ -234,10 +240,20 @@ def build_router(config: Config) -> APIRouter:
             key = UUID(idempotency_key)
         except ValueError:
             return PlainTextResponse("A request key is required", status_code=400)
+        #
+        # A resend of a removal that went through is that removal, also once the
+        # profile is gone; the key is read before the profile.
+        #
         with request.app.state.pool.connection() as connection:
-            existing = db.dns_profile(connection, profile_id)
-            if existing is None:
-                return PlainTextResponse("Not found", status_code=404)
+            resent = db.job_for_key(connection, key, operation="dns_profile_apply", cluster=None)
+            existing = None if resent else db.dns_profile(connection, profile_id)
+        if resent:
+            return RedirectResponse("/dns-profiles?removed=" + quote(profile_id), status_code=303)
+        if existing is None:
+            return refusals.refusal_page(
+                request, config, DNS_GONE, back="/dns-profiles", status_code=409
+            )
+        with request.app.state.pool.connection() as connection:
             job = db.queue_job(
                 connection,
                 operation="dns_profile_apply",
@@ -940,7 +956,9 @@ def build_router(config: Config) -> APIRouter:
             existing = db.ndes_profile(connection, profile_id)
             recent = db.recent_jobs(connection)
         if existing is None:
-            return PlainTextResponse("Not found", status_code=404)
+            return refusals.refusal_page(
+                request, config, NDES_GONE, back="/ndes-profiles", status_code=409
+            )
         token = request.cookies.get(auth.SESSION_COOKIE, "")
         return TEMPLATES.TemplateResponse(
             request,
@@ -976,10 +994,20 @@ def build_router(config: Config) -> APIRouter:
             key = UUID(idempotency_key)
         except ValueError:
             return PlainTextResponse("A request key is required", status_code=400)
+        #
+        # A resend of a removal that went through is that removal, also once the
+        # profile is gone; the key is read before the profile.
+        #
         with request.app.state.pool.connection() as connection:
-            existing = db.ndes_profile(connection, profile_id)
-            if existing is None:
-                return PlainTextResponse("Not found", status_code=404)
+            resent = db.job_for_key(connection, key, operation="ndes_profile_apply", cluster=None)
+            existing = None if resent else db.ndes_profile(connection, profile_id)
+        if resent:
+            return RedirectResponse("/ndes-profiles?removed=" + quote(profile_id), status_code=303)
+        if existing is None:
+            return refusals.refusal_page(
+                request, config, NDES_GONE, back="/ndes-profiles", status_code=409
+            )
+        with request.app.state.pool.connection() as connection:
             job = db.queue_job(
                 connection,
                 operation="ndes_profile_apply",

@@ -14,6 +14,8 @@ from haprion_ui.dns_profile_form import FormProblem as FormProblem
 from haprion_ui.dns_profile_form import ProfileStatus, Sealed
 from haprion_ui.dns_profile_form import profile_status as _status
 
+GONE = "The NDES profile was removed while this page was open. Save creates it again."
+
 
 @dataclass(frozen=True, slots=True)
 class ProfileForm:

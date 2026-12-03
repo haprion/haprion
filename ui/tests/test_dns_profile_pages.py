@@ -597,6 +597,22 @@ class SavingAProfile(ProfileRouteTestCase):
         self.assertEqual(self.queued[0]["payload"], {"profile": "cf-main", "revision": 3})
         self.assertEqual(client.get("/dns-profiles/missing/replace").status_code, 404)
 
+    def test_a_replace_of_a_removed_profile_draws_the_form_again_as_a_new_one(self) -> None:
+        self.rows = []
+        response = self.post(
+            self.writing_client(),
+            "/dns-profiles/cf-main/replace",
+            provider_id="beget",
+            **{"field.username": "svc-dns", "field.password": GUARD},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(dns_profile_form.GONE, response.text)
+        self.assertIn('value="svc-dns"', response.text)
+        self.assertIn('action="/dns-profiles/new"', response.text)
+        self.assertIn('value="cf-main"', response.text)
+        self.assertNotIn(GUARD, response.text)
+        self.assertEqual((self.created, self.replaced, self.queued), ([], [], []))
+
     def test_the_request_gates_hold(self) -> None:
         client = self.writing_client()
         self.assertEqual(self.post(client, **{auth.CSRF_FIELD: "wrong"}).status_code, 403)

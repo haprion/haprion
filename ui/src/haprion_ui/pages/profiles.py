@@ -160,7 +160,33 @@ def build_router(config: Config) -> APIRouter:
         with request.app.state.pool.connection() as connection:
             existing = db.dns_profile(connection, profile_id)
         if existing is None:
-            return PlainTextResponse("Not found", status_code=404)
+            #
+            # Removed while the page was open (a second tab, `apply --prune`):
+            # the form comes back as a new profile with what was typed, as a
+            # list's does. A secret is typed again, as on every page.
+            #
+            posted = posted_form(request)
+            text = {key: value for key, value in posted.items() if isinstance(value, str)}
+            token = request.cookies.get(auth.SESSION_COOKIE, "")
+            if not auth.csrf_token_is_valid(token, text.get(auth.CSRF_FIELD, "")):
+                return forbidden_page(request, config)
+            gone = dns_profile_form.ProfileForm(
+                profile_id=profile_id[:64],
+                provider_id=text.get("provider_id", "")[:32],
+                values={
+                    name.removeprefix("field."): value
+                    for name, value in text.items()
+                    if name.startswith("field.")
+                },
+            )
+            return _dns_profile_form_page(
+                request,
+                gate,
+                gone,
+                existing=None,
+                problem=dns_profile_form.GONE,
+                status_code=409,
+            )
         return _dns_profile_submit(request, gate, existing=existing)
 
     @router.get("/dns-profiles/{profile_id}/remove", response_class=HTMLResponse)
@@ -390,6 +416,7 @@ def build_router(config: Config) -> APIRouter:
         *,
         existing: db.DnsProfile | None,
         problem: str = "",
+        status_code: int = 200,
     ) -> Response:
         token = request.cookies.get(auth.SESSION_COOKIE, "")
         chosen = dns_profile_form.provider(form.provider_id)
@@ -419,6 +446,7 @@ def build_router(config: Config) -> APIRouter:
                 "management_writes": config.management_writes,
                 "demo_fixture": config.demo_fixture,
             },
+            status_code=status_code,
         )
 
     def _ndes_profile_form_page(
@@ -428,6 +456,7 @@ def build_router(config: Config) -> APIRouter:
         *,
         existing: db.DnsProfile | None,
         problem: str = "",
+        status_code: int = 200,
     ) -> Response:
         token = request.cookies.get(auth.SESSION_COOKIE, "")
         servers, servers_problem = _ndes_servers()
@@ -448,6 +477,7 @@ def build_router(config: Config) -> APIRouter:
                 "management_writes": config.management_writes,
                 "demo_fixture": config.demo_fixture,
             },
+            status_code=status_code,
         )
 
     def _ndes_server_listing() -> tuple[list[dict[str, object]] | None, str]:
@@ -730,7 +760,28 @@ def build_router(config: Config) -> APIRouter:
         with request.app.state.pool.connection() as connection:
             existing = db.ndes_profile(connection, profile_id)
         if existing is None:
-            return PlainTextResponse("Not found", status_code=404)
+            # Removed while the page was open: drawn again as a new profile, as for DNS.
+            posted = posted_form(request)
+            text = {key: value for key, value in posted.items() if isinstance(value, str)}
+            token = request.cookies.get(auth.SESSION_COOKIE, "")
+            if not auth.csrf_token_is_valid(token, text.get(auth.CSRF_FIELD, "")):
+                return forbidden_page(request, config)
+            gone = ndes_profile_form.ProfileForm(
+                profile_id=profile_id[:64],
+                values={
+                    name.removeprefix("field."): value
+                    for name, value in text.items()
+                    if name.startswith("field.")
+                },
+            )
+            return _ndes_profile_form_page(
+                request,
+                gate,
+                gone,
+                existing=None,
+                problem=ndes_profile_form.GONE,
+                status_code=409,
+            )
         return _ndes_profile_submit(request, gate, existing=existing)
 
     def _ndes_profile_submit(

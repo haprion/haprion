@@ -41,6 +41,9 @@ class FormProblem(Exception):
     """The submission cannot become a profile, and saying so is the answer."""
 
 
+GONE = "The DNS profile was removed while this page was open. Save creates it again."
+
+
 @dataclass(frozen=True, slots=True)
 class ProfileForm:
     """One submission, still in the browser's shape."""

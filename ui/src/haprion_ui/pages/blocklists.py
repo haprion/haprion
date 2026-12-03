@@ -509,7 +509,13 @@ def build_router(config: Config) -> APIRouter:
         if not auth.csrf_token_is_valid(token, csrf_token):
             return forbidden_page(request, config)
         if _existing(request, name) is None:
-            return PlainTextResponse("Not found", status_code=404)
+            return refusal_page(
+                request,
+                config,
+                "The blocklist was removed while this page was open.",
+                back=CARD,
+                status_code=409,
+            )
         not_fetched = _not_fetched(request, name)
         if not_fetched:
             return refusal_page(

@@ -460,6 +460,21 @@ class SavingAPathList(PathListRouteTestCase):
         self.assertIn("Settings keeps at most 64 path lists.", response.text)
 
 
+class AddingARemovedPathListToProxies(PathListRouteTestCase):
+    def test_a_list_removed_while_the_page_was_open_is_said_and_nothing_is_saved(self) -> None:
+        self.lists = []
+        client = self.admin()
+        with mock.patch("haprion_ui.finished_change.apply") as saved:
+            response = client.post(
+                "/settings/path-lists/scanners/add-to-proxies",
+                data={"clusters": "alpha", auth.CSRF_FIELD: self.token(client)},
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("The path list was removed while this page was open.", response.text)
+        self.assertIn('href="/settings#path-lists"', response.text)
+        saved.assert_not_called()
+
+
 class RemovingAPathList(PathListRouteTestCase):
     def test_a_list_an_object_names_is_not_removed(self) -> None:
         self.lists = [list_row()]

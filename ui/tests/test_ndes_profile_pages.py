@@ -14,7 +14,7 @@ from uuid import uuid4
 from haprion.ndes_profiles import open_profile
 from haprion.ndes_servers import NdesServerError
 
-from haprion_ui import audit, auth, db, operations
+from haprion_ui import audit, auth, db, ndes_profile_form, operations
 from tests.test_api_contract import secrets_in_page
 from tests.test_certificates import reading as certificate_reading
 from tests.test_certificates import registered, with_registry
@@ -196,6 +196,17 @@ class NdesPages(NdesRoutes):
         response = self.post_ndes(self.writing_client(), "/ndes-profiles/internal-ca/replace")
         self.assertEqual(response.status_code, 303)
         self.assertEqual(self.replaced[0]["revision"], 4)
+
+    def test_a_replace_of_a_removed_profile_draws_the_form_again_as_a_new_one(self) -> None:
+        self.rows = []
+        response = self.post_ndes(self.writing_client(), "/ndes-profiles/internal-ca/replace")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(ndes_profile_form.GONE, response.text)
+        self.assertIn('action="/ndes-profiles/new"', response.text)
+        self.assertIn('value="internal-ca"', response.text)
+        self.assertIn(ENDPOINT, response.text)
+        self.assertNotIn(GUARD, response.text)
+        self.assertEqual((self.created, self.replaced, self.queued), ([], [], []))
 
     def test_queue_failure_rolls_back_without_echoing_secret(self) -> None:
         with mock.patch("haprion_ui.db.queue_job", side_effect=db.CertificateBusy):

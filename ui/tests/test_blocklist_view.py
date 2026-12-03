@@ -1264,6 +1264,22 @@ class AChangeTheObjectAlreadyHasSavesNothing(unittest.TestCase):
 
 
 class AddToAllObjectsRoute(BlocklistRouteTestCase):
+    def test_a_list_removed_while_the_page_was_open_is_said_and_nothing_is_saved(self) -> None:
+        self.blocklists = []
+        client = self.admin()
+        with mock.patch("haprion_ui.finished_change.apply") as saved:
+            response = client.post(
+                "/settings/blocklists/community/add-to-proxies",
+                data={
+                    auth.CSRF_FIELD: auth.csrf_token(client.cookies[auth.SESSION_COOKIE]),
+                    "clusters": "alpha",
+                },
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("The blocklist was removed while this page was open.", response.text)
+        self.assertIn('href="/settings#blocklists"', response.text)
+        saved.assert_not_called()
+
     def test_each_object_is_a_saved_change_and_a_draft_is_said(self) -> None:
         self.blocklists = [blocklist_row()]
         self.blocklist_states = [state_row()]

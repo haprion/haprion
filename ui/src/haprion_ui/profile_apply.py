@@ -519,6 +519,9 @@ def command_apply(args: argparse.Namespace, *, sleep: Callable[[float], None] = 
                 standing=standing,
             )
             if not args.check:
+                refused = job_wait.in_turn(args.wait, len(the_plan.changes))
+                if refused:
+                    raise ApplyError(refused, exit_code=exit_codes.USAGE)
                 actor = actor_name()
                 for change in the_plan.changes:
                     job = _queue(connection, change, actor=actor)
@@ -558,9 +561,25 @@ def command_apply(args: argparse.Namespace, *, sleep: Callable[[float], None] = 
     if not the_plan.changes:
         print(f"nothing to change ({labels.counted(len(the_plan.unchanged), 'profile')} as listed)")
     lead = "would" if args.check else "did"
+    #
+    # Under `--wait 0` a job may still be on its way: said as queued, with its
+    # id and state, not as done (review 26-12-03, K4).
+    #
+    waiting = {
+        (entry["kind"], entry["profile"]): entry
+        for entry in applied
+        if job_wait.unfinished(entry["state"])
+    }
     for change in the_plan.changes:
         again = " again" if change.action == "apply" else ""
-        print(f"{lead} {change.action} {change.kind.name} profile {change.profile_id}{again}")
+        queued = waiting.get((change.kind.name, change.profile_id))
+        if queued:
+            print(
+                f"queued {change.action} {change.kind.name} profile {change.profile_id}{again} "
+                f"(job {queued['job']}, {queued['state']})"
+            )
+        else:
+            print(f"{lead} {change.action} {change.kind.name} profile {change.profile_id}{again}")
     return 0
 
 
@@ -613,7 +632,10 @@ def command_remove(args: argparse.Namespace, *, sleep: Callable[[float], None] =
     if args.json:
         return tool_answer.done(OPERATION, result)
     else:
-        print(f"removed {kind.name} profile {row.id} (job {job.id})")
+        if job_wait.unfinished(state):
+            print(f"queued removal of {kind.name} profile {row.id} (job {job.id}, {state})")
+        else:
+            print(f"removed {kind.name} profile {row.id} (job {job.id})")
     return 0
 
 
@@ -690,7 +712,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--wait",
         type=job_wait.seconds,
         default=WAIT_SECONDS,
-        help="seconds to wait for each job; 0 does not wait",
+        help="seconds to wait for each job; 0 queues one change and does not wait",
     )
     remove = subcommands.add_parser("remove", help="remove one stored profile")
     remove.add_argument("kind", choices=("dns", "ndes"))

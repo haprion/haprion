@@ -43,10 +43,37 @@ def seconds(text: str) -> float:
     return value
 
 
+def unfinished(state: str) -> bool:
+    """Whether a job is still queued or running: what `--wait 0` leaves behind."""
+
+    return state in ("pending", "running")
+
+
+def in_turn(wait: float, steps: int) -> str | None:
+    """Why a run of `steps` jobs cannot take `--wait 0`, or None when it can.
+
+    A certificate job holds the queue until it ends, so the next of a run can
+    only be queued once the one before it has run. Without waiting, the run
+    would stop after its first job and leave the rest undone (review
+    26-12-03, K4). Said before anything is queued.
+    """
+
+    if wait == 0 and steps > 1:
+        return (
+            f"--wait 0 queues one job and does not wait for it, but this run has {steps} "
+            "changes, each queued when the one before it has run; give --wait some seconds"
+        )
+    return None
+
+
 def finished(
     connection: Any, job_id: int, *, wait: float, sleep: Callable[[float], None]
 ) -> tuple[str, str]:
-    """The job's final state and, when it did not apply, why."""
+    """The job's final state and, when it did not apply, why.
+
+    With `wait` 0 a job still queued or running is neither: its state is the
+    answer, and nothing is said to be wrong (review 26-12-03, K4).
+    """
 
     deadline = time.monotonic() + wait
     while True:
@@ -55,6 +82,8 @@ def finished(
         if state not in ("pending", "running"):
             break
         if time.monotonic() >= deadline:
+            if wait == 0:
+                return state, ""
             return (
                 state,
                 f"job {job_id} is still {state} after {wait:.0f} s; is the worker running?",

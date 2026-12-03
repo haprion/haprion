@@ -401,6 +401,9 @@ def _run(
             the_plan = make_plan(connection)
             connection.commit()
             if not getattr(args, "check", False):
+                refused = job_wait.in_turn(args.wait, len(the_plan.changes))
+                if refused:
+                    raise ApplyError(refused, exit_code=exit_codes.USAGE)
                 actor = actor_name()
                 for change in the_plan.changes:
                     job = _queue(connection, change, public_key=public_key, actor=actor)
@@ -436,9 +439,21 @@ def _run(
             f"nothing to change ({labels.counted(len(the_plan.unchanged), 'blocklist')} as listed)"
         )
     lead = "would" if getattr(args, "check", False) else "did"
+    #
+    # Under `--wait 0` a job may still be on its way: said as queued, with its
+    # id and state, not as done (review 26-12-03, K4).
+    #
+    waiting = {entry["name"]: entry for entry in applied if job_wait.unfinished(entry["state"])}
     for change in the_plan.changes:
         again = " again" if change.action == "apply" else ""
-        print(f"{lead} {change.action} blocklist {change.name}{again}")
+        queued = waiting.get(change.name)
+        if queued:
+            print(
+                f"queued {change.action} blocklist {change.name}{again} "
+                f"(job {queued['job']}, {queued['state']})"
+            )
+        else:
+            print(f"{lead} {change.action} blocklist {change.name}{again}")
     return 0
 
 
@@ -550,7 +565,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--wait",
         type=job_wait.seconds,
         default=WAIT_SECONDS,
-        help="seconds to wait for each job; 0 does not wait",
+        help="seconds to wait for each job; 0 queues one change and does not wait",
     )
     remove = subcommands.add_parser("remove", help="remove one blocklist")
     remove.add_argument("name")

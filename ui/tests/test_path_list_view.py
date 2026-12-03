@@ -571,7 +571,9 @@ class AnOlderPage(PathListRouteTestCase):
     ) -> None:
         # Review 26-12-03, L3: another tab, or `apply --prune`, removed it first.
         self.lists = []
-        response = self.post(self.admin(), "/settings/path-lists/scanners/edit", paths="/mine\n/his")
+        response = self.post(
+            self.admin(), "/settings/path-lists/scanners/edit", paths="/mine\n/his"
+        )
         self.assertEqual(response.status_code, 409)
         self.assertIn(path_list_form.GONE, response.text)
         self.assertIn('action="/settings/path-lists/new"', response.text)

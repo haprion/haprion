@@ -105,6 +105,31 @@ class TheSentences(unittest.TestCase):
         self.assertEqual(audit.who(provider, frozenset()), "—")
         self.assertNotIn("Unknown user", [label for label, _ in audit.facts(stored.detail)])
 
+    def test_an_unanswered_bmc_change_is_said_as_asked_for_not_as_done(self) -> None:
+        # Review 26-12-03, A4: the service did not answer, so nothing is known to have happened.
+        bmc = "bmc-01.example.com"
+        for action, done, asked in (
+            (
+                "bmc_target_saved",
+                f"Saved the BMC {bmc} carrying device",
+                f"Asked to save the BMC {bmc} carrying device; the service did not answer",
+            ),
+            (
+                "bmc_target_removed",
+                f"Removed the BMC {bmc}",
+                f"Asked to remove the BMC {bmc}; the service did not answer",
+            ),
+            (
+                "bmc_assigned",
+                f"The BMC {bmc} carries device",
+                f"Asked to put device on the BMC {bmc}; the service did not answer",
+            ),
+        ):
+            with self.subTest(action=action):
+                detail = {"bmc": bmc, "certificate": "device"}
+                self.assertEqual(audit.what(event(action, **detail)), done)
+                self.assertEqual(audit.what(event(action, outcome="unknown", **detail)), asked)
+
     def test_set_by_takes_the_newest_queue_for_each_server_and_state(self) -> None:
         newest = event("queue_job", actor="operator", state="drain", servers=["a:1", "b:2"])
         older = event("queue_job", actor="admin", state="drain", servers=["a:1"])

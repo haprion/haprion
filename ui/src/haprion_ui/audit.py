@@ -248,7 +248,9 @@ ACTIVITY_PHRASES: Mapping[str, Callable[[Mapping[str, Any]], str]] = {
         else f"Removed the BMC {_bmc(detail)}"
     ),
     "bmc_assigned": lambda detail: (
-        f"The BMC {_bmc(detail)} carries {_text(detail, 'certificate', '?')}"
+        f"Asked to put {_text(detail, 'certificate', '?')} on the BMC {_bmc(detail)}; the service did not answer"
+        if detail.get("outcome") == "unknown"
+        else f"The BMC {_bmc(detail)} carries {_text(detail, 'certificate', '?')}"
     ),
     "certificate_download": lambda detail: (
         f"Downloaded {_text(detail, 'certificate', 'a certificate')} without its key"

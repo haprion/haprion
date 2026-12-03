@@ -304,9 +304,9 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
     )
 
     @classmethod
-    def body(cls, text: str) -> str:
+    def body(cls, text: str, asset: str = "one") -> str:
         return (
-            "<!doctype html><html><head><title>Dashboard</title>"
+            f'<!doctype html><html data-asset="{asset}"><head><title>Dashboard</title>'
             '<link rel="stylesheet" href="/static/app.css">'
             '<script src="/static/live.js"></script></head>'
             f"<body>{cls.HEADER}<main><p id=reading>{text}</p></main></body></html>"
@@ -347,6 +347,16 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
                     return
                 given = queue.pop(0) if len(queue) > 1 else queue[0]
                 if given == "abort":
+                    self.close_connection = True
+                elif given == "cut":
+                    # The head and a part of the body, then the connection goes: a
+                    # web process restarted in the middle of an answer.
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", "5000")
+                    self.end_headers()
+                    self.wfile.write(b"<!doctype html><title>Dash")
+                    self.wfile.flush()
                     self.close_connection = True
                 elif isinstance(given, int):
                     self.send(given, b"Bad gateway")
@@ -419,6 +429,36 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
             tab.evaluate("getComputedStyle(document.querySelector('[data-live-stale]')).position"),
             "fixed",
         )
+
+    def test_a_body_that_breaks_while_it_is_read_is_an_unreachable_manager(self) -> None:
+        # Review 26-12-03, U7: the head came, the body did not; that is a TypeError
+        # from the read, and the page reloaded into the browser's error page.
+        tab = self.tab(["cut", self.body("second reading")])
+        tab.evaluate("() => { window.haproxyUi.redraw(); }")
+        tab.wait_for_selector("[data-live-stale] small")
+        self.assertEqual(tab.text_content("#reading"), "first reading")
+        self.assertTrue(tab.evaluate("window.keptSinceLoad === true"))
+        tab.wait_for_function(
+            "document.querySelector('#reading').textContent === 'second reading'", timeout=8000
+        )
+        self.assertEqual(tab.locator("[data-live-stale]").count(), 0)
+        self.assertTrue(tab.evaluate("window.keptSinceLoad === true"))
+
+    def test_an_answer_from_another_release_reloads_the_page(self) -> None:
+        # Review 26-12-03, U7: its markup would sit under this release's styles and scripts.
+        tab = self.tab([self.body("new release", asset="two")])
+        tab.evaluate("() => { window.haproxyUi.redraw(); }")
+        tab.wait_for_function("document.documentElement.dataset.asset === 'two'", timeout=8000)
+        self.assertEqual(tab.text_content("#reading"), "new release")
+        self.assertFalse(tab.evaluate("window.keptSinceLoad === true"))
+
+    def test_an_answer_from_the_same_release_is_swapped_in_place(self) -> None:
+        tab = self.tab([self.body("same release")])
+        tab.evaluate("() => { window.haproxyUi.redraw(); }")
+        tab.wait_for_function(
+            "document.querySelector('#reading').textContent === 'same release'", timeout=8000
+        )
+        self.assertTrue(tab.evaluate("window.keptSinceLoad === true"))
 
     def test_a_sign_in_that_ended_still_reloads(self) -> None:
         tab = self.tab(["/login"])

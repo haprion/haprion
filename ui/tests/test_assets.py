@@ -9,11 +9,13 @@ release's assets a different URL from the previous release's.
 from __future__ import annotations
 
 import importlib.metadata
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
 from haprion_ui.templates import STATIC_DIRECTORY, asset_token, release_label
+from tests.test_login import LoginTestCase, configuration
 
 
 class AssetTokenTests(unittest.TestCase):
@@ -144,3 +146,15 @@ class ReleaseLabelTests(unittest.TestCase):
         layout = (STATIC_DIRECTORY.parent / "templates" / "layout.html").read_text()
 
         self.assertIn('class="brand-version" title="Release {{ release_id }}"', layout)
+
+
+class ThePageSaysWhichReleaseItIs(LoginTestCase):
+    """live.js compares this with the page it fetches, and reloads when they differ (review 26-12-03, U7)."""
+
+    def test_the_page_carries_the_token_its_assets_are_asked_for_with(self) -> None:
+        page = self.client(configuration()).get("/login").text
+
+        found = re.search(r'<html [^>]*data-asset="([^"]+)"', page)
+        self.assertIsNotNone(found)
+        token = found.group(1) if found else ""
+        self.assertIn(f"/app.css?v={token}", page)

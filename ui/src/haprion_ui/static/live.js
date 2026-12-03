@@ -193,7 +193,14 @@
       .then((response) => {
         if (UNREACHABLE.has(response.status)) throw new Unreachable(String(response.status));
         if (!response.ok || response.redirected) throw new Error(String(response.status));
-        return response.text();
+        //
+        // A body that breaks while it is read - the web restarting in the
+        // middle of an answer - is the manager out of reach, as a missing
+        // answer is (review 26-12-03, U7).
+        //
+        return response.text().catch(() => {
+          throw new Unreachable("body");
+        });
       })
       .then((text) => {
         //
@@ -207,6 +214,13 @@
         const fresh = parsed.querySelector("main");
         const here = document.querySelector("main");
         if (!fresh || !here || parsed.title !== document.title) throw new Error("shape");
+        //
+        // The answer comes from another release than the page on the screen:
+        // its content would sit under this release's styles and scripts, which
+        // is a layout that looks broken. That page is reloaded, and a reload
+        // brings both (review 26-12-03, U7).
+        //
+        if (parsed.documentElement.dataset.asset !== document.documentElement.dataset.asset) throw new Error("release");
         fresh.querySelectorAll("script").forEach((script) => script.remove());
         carry(here, fresh);
         const scrolled = window.scrollY;

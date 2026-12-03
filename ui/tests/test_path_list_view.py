@@ -566,6 +566,19 @@ class AnOlderPage(PathListRouteTestCase):
         self.assertIn("/mine", response.text)
         self.assertNotIn('name="expected_revision"', response.text)
 
+    def test_an_edit_of_a_list_that_is_already_gone_is_drawn_again_with_what_was_typed(
+        self,
+    ) -> None:
+        # Review 26-12-03, L3: another tab, or `apply --prune`, removed it first.
+        self.lists = []
+        response = self.post(self.admin(), "/settings/path-lists/scanners/edit", paths="/mine\n/his")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(path_list_form.GONE, response.text)
+        self.assertIn('action="/settings/path-lists/new"', response.text)
+        self.assertIn("/mine\n/his", response.text)
+        self.assertIn('value="scanners"', response.text)
+        self.assertEqual(self.saved, [])
+
     def test_a_second_click_on_a_save_that_went_through_is_that_save(self) -> None:
         self.lists = [list_row(revision=2)]
         with mock.patch("haprion_ui.db.job_for_key", return_value=object()):

@@ -7,6 +7,7 @@ shares.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 from time import monotonic, sleep
 from typing import Annotated
@@ -140,7 +141,15 @@ def build_router(config: Config) -> APIRouter:
             return forbidden_page(request, config)
         existing = _existing(request, name)
         if existing is None:
-            return PlainTextResponse("Not found", status_code=404)
+            #
+            # Removed since the page was drawn (another tab, `apply --prune`):
+            # the form is drawn again with what was typed, and Save creates it
+            # (review 26-12-03, L3).
+            #
+            gone = replace(path_list_form.from_posted(text, None), name=name)
+            return _page(
+                request, gate, gone, existing=None, problem=path_list_form.GONE, status_code=409
+            )
         return _submit(request, gate, text, existing=existing)
 
     def _submit(

@@ -3734,7 +3734,8 @@ The cluster's next nodes are added to it.
    and its block pasted back;
 3. *Second node* - the same, or *Skip*;
 4. *Deploy*;
-5. *Done*, which says which node carries the VIP.
+5. *Done*, which says which node carries the VIP and which stands by, or *Deployed* when the nodes do not
+   yet show one owner; the dashboard then says why.
 
 Each step is the operation above, adding a node, or the deploy. So a guide left half-way is continued
 from the dashboard, or finished under *Settings → Nodes & clusters*. Once the cluster is deployed, the

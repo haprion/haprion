@@ -101,7 +101,8 @@ has **Set up**: it opens *Set up your first cluster*, in five steps:
    below the block.
 3. **Second node**: the same with the second node's block, or **Skip** for a cluster of one.
 4. **Deploy**: starts keepalived on the nodes, and the VIP lands on one of them.
-5. **Done** says which node holds the VIP and which stands by.
+5. **Done** says which node holds the VIP and which stands by, or *Deployed* when the nodes do not
+   yet show one owner; the dashboard then says why.
 
 The manager checks that it can reach each node before it keeps anything, and every step is a job
 you can follow on *Events → Jobs*. A guide left half-way continues where it was.

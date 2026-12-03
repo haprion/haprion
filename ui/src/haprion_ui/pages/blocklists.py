@@ -138,7 +138,10 @@ def build_router(config: Config) -> APIRouter:
             return gate
         existing = _existing(request, name)
         if existing is None:
-            return PlainTextResponse("Not found", status_code=404)
+            # Also what a live page gets on its redraw when the list went
+            # meanwhile: the reload lands on a page that says so (review
+            # 26-12-03, P3-1).
+            return refusal_page(request, config, GONE, back=CARD, status_code=409)
         return _page(request, gate, blocklist_form.from_row(existing), existing=existing)
 
     @router.post("/settings/blocklists/new", response_class=HTMLResponse)
@@ -316,10 +319,12 @@ def build_router(config: Config) -> APIRouter:
             return gate
         with request.app.state.pool.connection() as connection:
             existing = db.blocklist(connection, name)
-            if existing is None:
-                return PlainTextResponse("Not found", status_code=404)
-            verdict = blocklist_form.removal(connection, name)
+            verdict = None if existing is None else blocklist_form.removal(connection, name)
             recent = db.recent_jobs(connection)
+        if existing is None or verdict is None:
+            # A live page: its redraw lands here when the list went meanwhile
+            # (review 26-12-03, P3-1).
+            return refusal_page(request, config, GONE, back=CARD, status_code=409)
         return _remove_page(request, gate, existing, removal=verdict, recent=recent)
 
     def _remove_page(

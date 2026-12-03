@@ -109,7 +109,10 @@ def build_router(config: Config) -> APIRouter:
             return gate
         existing = _existing(request, name)
         if existing is None:
-            return PlainTextResponse("Not found", status_code=404)
+            # Also what a live page gets on its redraw when the list went
+            # meanwhile: the reload lands on a page that says so (review
+            # 26-12-03, P3-1).
+            return refusal_page(request, config, GONE, back=CARD, status_code=409)
         return _page(request, gate, path_list_form.from_row(existing), existing=existing)
 
     def _posted(request: Request) -> dict[str, str] | None:
@@ -245,9 +248,11 @@ def build_router(config: Config) -> APIRouter:
             return gate
         with request.app.state.pool.connection() as connection:
             existing = db.path_list(connection, name)
-            if existing is None:
-                return PlainTextResponse("Not found", status_code=404)
-            verdict = path_list_form.removal(connection, name)
+            verdict = None if existing is None else path_list_form.removal(connection, name)
+        if existing is None or verdict is None:
+            # A live page: its redraw lands here when the list went meanwhile
+            # (review 26-12-03, P3-1).
+            return refusal_page(request, config, GONE, back=CARD, status_code=409)
         return _remove_page(request, gate, existing, removal=verdict)
 
     @router.post("/settings/path-lists/{name}/remove")

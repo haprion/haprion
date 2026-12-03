@@ -490,6 +490,17 @@ class AButtonOnARemovedPathList(PathListRouteTestCase):
         self.assertIn('href="/settings#path-lists"', response.text)
         self.assertEqual(self.queued, [])
 
+    def test_its_live_pages_say_it_was_removed(self) -> None:
+        # The edit and remove pages redraw while a certificate job runs; the
+        # redraw reloads into this answer when the list went meanwhile.
+        self.lists = []
+        for page in ("edit", "remove"):
+            with self.subTest(page=page):
+                self.assert_gone(
+                    self.admin().get(f"/settings/path-lists/scanners/{page}"),
+                    "The path list was removed while this page was open.",
+                )
+
     def test_remove_says_it_was_removed_and_queues_nothing(self) -> None:
         self.lists = []
         self.assert_gone(

@@ -789,6 +789,14 @@ class AButtonOnARemovedBlocklist(BlocklistRouteTestCase):
         self.blocklists = []
         self.assert_gone(self.post_button("remove", idempotency_key=KEY, expected_revision="1"))
 
+    def test_its_live_pages_say_it_was_removed(self) -> None:
+        # The edit and remove pages redraw while a certificate job runs; the
+        # redraw reloads into this answer when the list went meanwhile.
+        self.blocklists = []
+        for page in ("edit", "remove"):
+            with self.subTest(page=page):
+                self.assert_gone(self.admin().get(f"/settings/blocklists/community/{page}"))
+
     def test_a_resend_of_a_finished_removal_goes_to_the_card(self) -> None:
         self.blocklists = []
         with mock.patch("haprion_ui.db.job_for_key", return_value=object()):

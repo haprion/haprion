@@ -400,7 +400,7 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
     def test_the_note_stands_beside_the_brand_and_covers_nothing(self) -> None:
         # In a fixed corner it covered the page's last row of content; a note
         # of no width beside the brand covered the search at 1024 px (26-12-03).
-        box = "(s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }"
+        box = "(selector) => { const r = document.querySelector(selector).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }"
         for width in (1280, 1024, 700):
             with self.subTest(width=width):
                 tab = self.tab([503])

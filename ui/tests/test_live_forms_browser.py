@@ -80,19 +80,24 @@ class TheImportPageWithAFileChosen(Browser, ImportPageTestCase):
         with mock.patch("haprion_ui.jobs.certificate_in_flight", return_value=working):
             return str(self.writing_client().get("/certificates/import").text)
 
-    def test_a_chosen_file_holds_the_redraw_and_is_not_lost_to_a_reload(self) -> None:
+    def test_a_chosen_file_goes_with_the_redraw_and_the_button_wakes(self) -> None:
         tab = self.follow("/certificates/import", self.draw)
         tab.evaluate("window.__stayed = true")
+        button = tab.locator("button.deploy-button").first
+        self.assertTrue(button.is_disabled())
         tab.set_input_files(
             "input[type=file]", files=[{"name": "shop.pfx", "mimeType": "x", "buffer": b"abc"}]
         )
         tab.fill("input[name=name]", "shop.example.net")
-        tab.evaluate("document.activeElement && document.activeElement.blur()")
-        tab.wait_for_timeout(5000)
+        redrawn_once(tab)
 
         self.assertTrue(tab.evaluate("window.__stayed === true"))
-        self.assertEqual(tab.evaluate("document.querySelector('input[type=file]').files.length"), 1)
+        self.assertFalse(button.is_disabled())
+        self.assertEqual(
+            tab.evaluate("document.querySelector('input[type=file]').files[0].name"), "shop.pfx"
+        )
         self.assertEqual(tab.input_value("input[name=name]"), "shop.example.net")
+        self.assertEqual(tab.locator("input[type=file]").count(), 1)
 
 
 class TheRestoreFormWhenItsJobEnds(Browser, RestoreRouteTestCase):

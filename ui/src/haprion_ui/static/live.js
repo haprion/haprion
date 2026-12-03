@@ -92,12 +92,20 @@
   };
 
   //
-  // A file chosen in a form cannot be put into the page that replaces it - a
-  // browser lets a script clear a file field and nothing else - so the swap
-  // waits for as long as one holds a file, as it waits for a field in use.
+  // A file chosen in a form cannot be given to a new field - a browser lets a
+  // script clear a file field and nothing else - but the field itself can be
+  // moved, and a field moved within its page keeps its file. So the field
+  // that holds one takes the place of its twin in the new content, with the
+  // state the new content gives it. Waiting instead for as long as a file is
+  // held left a form whose job had ended with its button still off (review
+  // 26-12-03, U5).
   //
   const FILE = "input[type=file]";
-  const holding = () => Array.from(document.querySelectorAll(`main ${FILE}`)).some((field) => field.files.length > 0);
+  const held = (here, fresh) =>
+    Array.from(here.querySelectorAll(FILE))
+      .filter((field) => field.files.length > 0 && field.name)
+      .map((field) => [field, find(fresh, place(field))])
+      .filter(([, twin]) => twin && twin.type === "file");
 
   const carry = (here, fresh) => {
     //
@@ -137,7 +145,7 @@
 
   const settled = () =>
     new Promise((resolve) => {
-      const check = () => (typing() || deciding() || holding() ? window.setTimeout(check, WAIT) : resolve());
+      const check = () => (typing() || deciding() ? window.setTimeout(check, WAIT) : resolve());
       check();
     });
 
@@ -209,7 +217,7 @@
         // its way. That answer is then older than what they are doing, so it
         // is dropped and the page asked again once they are done.
         //
-        if (typing() || deciding() || holding()) return attempt();
+        if (typing() || deciding()) return attempt();
         const parsed = new DOMParser().parseFromString(text, "text/html");
         const fresh = parsed.querySelector("main");
         const here = document.querySelector("main");
@@ -223,8 +231,13 @@
         if (parsed.documentElement.dataset.asset !== document.documentElement.dataset.asset) throw new Error("release");
         fresh.querySelectorAll("script").forEach((script) => script.remove());
         carry(here, fresh);
+        const files = held(here, fresh);
         const scrolled = window.scrollY;
         here.replaceWith(fresh);
+        files.forEach(([field, twin]) => {
+          field.disabled = twin.disabled;
+          twin.replaceWith(field);
+        });
         if (window.scrollY !== scrolled) window.scrollTo(0, scrolled);
         //
         // The head is not swapped, but its marker says whether the page is

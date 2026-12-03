@@ -2897,13 +2897,28 @@ a.status-badge:hover { outline: 1px solid var(--line-strong); }
 .review-cell-action { display: inline-flex; align-items: center; gap: 10px; justify-content: flex-end; }
 
 /* A page that keeps itself current and could not reach the manager (review
-   26-12-01, U1): it stays as it was last drawn and says since when. Fixed in a
-   corner, so nothing on the page moves when it comes and goes. */
+   26-12-01, U1): it stays as it was last drawn and says since when. Beside the
+   brand, where the version and a newer release already stand, so no content is
+   covered (26-12-03). It takes its room in the header: the search gives way
+   for the while, which with any width and any account name is the one place
+   that cannot overlap (an empty-width note covered the search at 1024 px,
+   measured 26-12-03). A newer release is left out meanwhile; on a narrow
+   screen the brand's words are gone, so the note waits in a corner. */
 .live-stale {
   position: fixed; left: 16px; bottom: 16px; z-index: 50; margin: 0; padding: 8px 12px;
   border: 1px solid var(--line-strong); border-left: 3px solid var(--warning);
   border-radius: var(--radius-sm); background: var(--panel); color: var(--text);
   font-size: 13px;
+}
+.live-stale small { font-size: inherit; }
+@media (min-width: 681px) {
+  .brand + .live-stale {
+    position: static; flex: 0 0 auto; margin: 0 24px 0 -20px; padding: 0; border: 0;
+    background: none; color: var(--warning-text); font-size: 17px; white-space: nowrap;
+  }
+  .brand + .live-stale small { font-size: 12px; font-weight: 600; }
+  .brand + .live-stale::before { content: "· "; font-size: 12px; font-weight: 600; }
+  .brand + .live-stale ~ .update-available { display: none; }
 }
 
 /* The way past the header for a keyboard (review 26-12-01, U4): off the page

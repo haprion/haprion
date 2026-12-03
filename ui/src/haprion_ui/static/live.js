@@ -160,9 +160,12 @@
       note.className = "live-stale";
       note.setAttribute("role", "status");
       note.dataset.liveStale = "";
-      document.body.appendChild(note);
+      note.appendChild(document.createElement("small"));
+      const brand = document.querySelector(".app-topbar .brand");
+      if (brand) brand.after(note);
+      else document.body.appendChild(note);
     }
-    note.textContent = `Not updated since ${drawnAt.toLocaleTimeString("en-GB", { hour12: false })}`;
+    note.firstChild.textContent = `Not updated since ${drawnAt.toLocaleTimeString("en-GB", { hour12: false })}`;
   };
 
   //

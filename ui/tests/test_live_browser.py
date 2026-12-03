@@ -291,12 +291,25 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
         cls.browser.close()
         cls.playwright.stop()
 
-    @staticmethod
-    def body(text: str) -> str:
+    #
+    # The header as layout.html draws it, as far as the note's place in it goes.
+    #
+    HEADER = (
+        '<header class="app-header"><div class="app-topbar"><div class="chrome-inner">'
+        '<a class="brand" href="/"><svg class="brand-mark" viewBox="0 0 24 24"></svg>'
+        '<span><strong>Haprion</strong> <small class="brand-version">v1.3.7</small></span></a>'
+        '<form class="header-search"><input type="search" aria-label="Search"></form>'
+        '<div class="header-actions"><button class="icon-button" type="button">Light</button></div>'
+        "</div></div></header>"
+    )
+
+    @classmethod
+    def body(cls, text: str) -> str:
         return (
             "<!doctype html><html><head><title>Dashboard</title>"
+            '<link rel="stylesheet" href="/static/app.css">'
             '<script src="/static/live.js"></script></head>'
-            f"<body><main><p id=reading>{text}</p></main></body></html>"
+            f"<body>{cls.HEADER}<main><p id=reading>{text}</p></main></body></html>"
         )
 
     def tab(self, answers: list[Any]) -> Any:
@@ -304,6 +317,7 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
 
         queue = [self.body("first reading"), *answers]
         script = (STATIC_DIRECTORY / "live.js").read_bytes()
+        sheet = (STATIC_DIRECTORY / "app.css").read_bytes()
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args: Any) -> None:
@@ -319,6 +333,14 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
             def do_GET(self) -> None:
                 if self.path.startswith("/static/live.js"):
                     self.send(200, script, "text/javascript")
+                    return
+                if self.path.startswith("/static/app.css"):
+                    self.send(200, sheet, "text/css")
+                    return
+                if self.path.startswith("/static/") or self.path == "/favicon.ico":
+                    # The stylesheet's font, asked for later than the page: it
+                    # took the answer meant for the redraw (measured 26-12-03).
+                    self.send(404, b"")
                     return
                 if self.path == "/login":
                     self.send(200, b"<!doctype html><title>Sign in</title>")
@@ -352,7 +374,7 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
             with self.subTest(outage=outage):
                 tab = self.tab([outage, self.body("second reading")])
                 tab.evaluate("() => { window.haproxyUi.redraw(); }")
-                tab.wait_for_selector("[data-live-stale]")
+                tab.wait_for_selector("[data-live-stale] small")
                 self.assertEqual(tab.text_content("#reading"), "first reading")
                 self.assertRegex(
                     tab.text_content("[data-live-stale]") or "",
@@ -364,6 +386,39 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
                 )
                 self.assertEqual(tab.locator("[data-live-stale]").count(), 0)
                 self.assertTrue(tab.evaluate("window.keptSinceLoad === true"))
+
+    def test_the_note_stands_beside_the_brand_and_covers_nothing(self) -> None:
+        # In a fixed corner it covered the page's last row of content; a note
+        # of no width beside the brand covered the search at 1024 px (26-12-03).
+        box = "(s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }"
+        for width in (1280, 1024, 700):
+            with self.subTest(width=width):
+                tab = self.tab([503])
+                tab.set_viewport_size({"width": width, "height": 800})
+                tab.evaluate("() => { window.haproxyUi.redraw(); }")
+                tab.wait_for_selector("[data-live-stale] small")
+                self.assertTrue(
+                    tab.evaluate(
+                        "document.querySelector('[data-live-stale]').previousElementSibling.matches('.brand')"
+                    )
+                )
+                note = tab.evaluate(box, "[data-live-stale] small")
+                search = tab.evaluate(box, ".header-search")
+                header = tab.evaluate(box, ".app-topbar")
+                self.assertLess(note[2], search[0])
+                self.assertGreaterEqual(note[1], header[1])
+                self.assertLessEqual(note[3], header[3])
+
+    def test_on_a_narrow_screen_the_note_waits_in_a_corner(self) -> None:
+        # The brand's words are hidden there, and the search starts beside the mark.
+        tab = self.tab([503])
+        tab.set_viewport_size({"width": 600, "height": 800})
+        tab.evaluate("() => { window.haproxyUi.redraw(); }")
+        tab.wait_for_selector("[data-live-stale] small")
+        self.assertEqual(
+            tab.evaluate("getComputedStyle(document.querySelector('[data-live-stale]')).position"),
+            "fixed",
+        )
 
     def test_a_sign_in_that_ended_still_reloads(self) -> None:
         tab = self.tab(["/login"])

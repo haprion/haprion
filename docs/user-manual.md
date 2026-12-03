@@ -1971,7 +1971,9 @@ into a row, so make the list again under the same name and its apply takes the d
 
 **From the terminal.** `haprion-blocklists apply <file>` stores and applies the lists in a file, as the
 form does, and `haprion-blocklists remove <name>` removes one. `haprion-blocklists list` (`--json`) shows
-the rows the card does. A file that changes a list's URL,
+the rows the card does. The command waits for the worker to finish each change (`--wait`, 300 seconds by default); `--wait 0`
+queues one change and says where it stands, and is refused before anything is queued for a file with more
+than one change. A file that changes a list's URL,
 authorization or username carries the list's `secret` again. A list someone else changes while the command
 waits for an earlier job stops the run: it says which lists were done and which were not started, and
 running it again plans from what is stored then. `haprion-blocklist-check <address>` is
@@ -2017,6 +2019,7 @@ form does; `--prune` removes the lists the file does not name, and `haprion-path
 removes one. `haprion-path-lists list` (`--json`) shows the rows the card does, *Not applied* and
 *Only on the manager* included, and a list whose file is not the row is applied again by the next `apply`.
 As with blocklists, a list someone else changes during a run stops it, and the next run plans again.
+`--wait` and `--wait 0` work as for blocklists.
 
 ```yaml
 path_lists:

@@ -933,6 +933,31 @@ class AnOlderBlocklistPage(BlocklistRouteTestCase):
         self.assertIn('value="community"', response.text)
         self.assertEqual(self.saved, [])
 
+    def test_test_on_a_list_that_is_already_gone_sends_the_form_as_a_page(self) -> None:
+        # Review 26-12-03, L3: the Test button's script got the page where it
+        # wanted JSON and said "The test got no answer". It is told to send the
+        # form as a page, which says the list is gone and keeps what was typed.
+        self.blocklists = []
+        client = self.admin()
+        response = client.post(
+            "/settings/blocklists/community/edit",
+            data={
+                "name": "community",
+                "url": "https://lists.example.com/community.txt",
+                "auth": "none",
+                "every_hours": "24",
+                "action": "test",
+                auth.CSRF_FIELD: auth.csrf_token(client.cookies[auth.SESSION_COOKIE]),
+            },
+            headers={"Accept": "application/json"},
+            follow_redirects=False,
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json(), {"tone": "critical", "answer": blocklist_form.GONE, "page": True}
+        )
+        self.assertEqual(self.saved, [])
+
 
 class TheCommand(unittest.TestCase):
     def setUp(self) -> None:

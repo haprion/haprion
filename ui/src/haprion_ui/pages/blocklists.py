@@ -165,6 +165,13 @@ def build_router(config: Config) -> APIRouter:
             # the form is drawn again with what was typed, and Save creates it
             # (review 26-12-03, L3).
             #
+            if "application/json" in request.headers.get("accept", ""):
+                # The Test button's script: it sends the form as a page, and
+                # that page says the list is gone and keeps what was typed.
+                return JSONResponse(
+                    {"tone": "critical", "answer": blocklist_form.GONE, "page": True},
+                    status_code=409,
+                )
             gone = replace(blocklist_form.from_posted(text, None), name=name)
             return _page(
                 request, gate, gone, existing=None, problem=blocklist_form.GONE, status_code=409

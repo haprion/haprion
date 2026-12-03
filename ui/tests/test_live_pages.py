@@ -37,7 +37,7 @@ NEED_NO_LISTENER = {
 
 LISTENS = re.compile(r"""addEventListener\(\s*(?:"haprion:redrawn"|REDRAWN)""")
 
-SCRIPT = re.compile(r"path='/([a-z0-9-]+\.js)'")
+SCRIPT = re.compile(r"""path=['"]/([a-z0-9-]+\.js)['"]""")
 EXTENDS = re.compile(r'{%\s*extends\s+"([^"]+)"')
 INCLUDE = re.compile(r'{%\s*include\s+"([^"]+)"')
 
@@ -69,6 +69,12 @@ def can_be_live() -> list[str]:
 
 
 class LivePagesLoadOnlyScriptsThatRewire(unittest.TestCase):
+    def test_a_script_loaded_with_either_quote_is_found(self) -> None:
+        # Review 26-12-03, N3: a template that wrote path="/x.js" was invisible to this gate.
+        found = SCRIPT.findall("""<script src="{{ url_for('static', path="/a-b.js") }}">""")
+        found += SCRIPT.findall("""<script src="{{ url_for('static', path='/c.js') }}">""")
+        self.assertEqual(found, ["a-b.js", "c.js"])
+
     def test_there_are_live_pages_to_look_at(self) -> None:
         self.assertGreater(len(can_be_live()), 10)
 

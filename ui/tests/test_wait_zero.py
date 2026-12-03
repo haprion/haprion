@@ -105,7 +105,7 @@ def _profile(count: int, args: argparse.Namespace) -> int:
         stack.enter_context(mock.patch.object(module, "load_environment", return_value=None))
         stack.enter_context(mock.patch.object(module, "actor_name", return_value="admin"))
         stack.enter_context(mock.patch.object(module, "read_file", return_value={}))
-        stack.enter_context(mock.patch.object(module.config, "load", return_value=settings))
+        stack.enter_context(mock.patch("haprion_ui.config.load", return_value=settings))
         stack.enter_context(mock.patch.object(module, "read_public_key", return_value=object()))
         stack.enter_context(mock.patch.object(module, "KINDS", ()))
         stack.enter_context(mock.patch.object(module, "standing_of", return_value={}))

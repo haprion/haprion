@@ -282,7 +282,11 @@ RETRIES = 3
 # 4 (1.3.2, B534): a path the rules cannot read - a `%` that does not decode -
 # is refused, where it passed every path rule, limit and the dot-segment test.
 #
-GENERATOR_LEVEL = 4
+# 5 (B548, 26-12-04): every backend has a GUID again, so a pool's own counters
+# are carried across a reload on HAProxy 3.4.8 and newer; the fallback and
+# HTTP-01 challenge backends and their server have one for the first time.
+#
+GENERATOR_LEVEL = 5
 
 # A second, opt-in stream. The ordinary `option httplog` output is deliberately
 # untouched: this profile applies only to the additional per-frontend log

@@ -341,7 +341,7 @@ class WhetherTheCountersWereKept(unittest.TestCase):
     """N3: the node says whether HAProxy kept its counters over a reload; the rows say it on."""
 
     def reading(self, shared: object) -> dict[str, object]:
-        runtime: dict[str, object] = {"version": "3.4.6", "uptime_sec": 5}
+        runtime: dict[str, object] = {"version": "3.4.8", "uptime_sec": 5}
         if shared is not ...:
             runtime["shared_counters"] = shared
         return {
@@ -367,11 +367,11 @@ class WhetherTheCountersWereKept(unittest.TestCase):
             (m.member, m.counters_kept) for m in members
         ]
 
-    def test_a_node_with_the_file_keeps_frontends_and_servers_but_not_the_pool_row(self) -> None:
-        """A backend carries no GUID while HAProxy alternates it (`guid.py`)."""
+    def test_a_node_with_the_file_keeps_frontends_servers_and_the_pool_row(self) -> None:
+        """26-12-04: a backend has its GUID again, and HAProxy 3.4.8 carries it (`guid.py`)."""
 
         self.assertEqual(
-            self.kept(True), [("mgd-vip-https", True), ("BACKEND", False), ("s1", True)]
+            self.kept(True), [("mgd-vip-https", True), ("BACKEND", True), ("s1", True)]
         )
 
     def test_a_node_without_it_keeps_nothing(self) -> None:

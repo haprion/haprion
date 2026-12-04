@@ -16,7 +16,8 @@ from haprion.cluster_settings import AcmeChallenge, ClusterSettings, dump_docume
 from haprion.config import ConfigError
 from haprion.generate import ACME_CHALLENGE, GeneratorError, generate
 from haprion.golden import GOLDEN, arguments, objects
-from haprion.proxy_model import load_proxy
+from haprion.guid import backend_guid, server_guid
+from haprion.proxy_model import Server, load_proxy
 from haprion.reservations import load_reservations
 
 CASE = GOLDEN / "acme-challenge"
@@ -39,6 +40,23 @@ def layer(settings: ClusterSettings = SETTINGS, reservations: bytes = b"{}") -> 
     return generate(
         objects(CASE), reservations=load_reservations(reservations), **options
     ).configuration["1000-frontends.cfg"]
+
+
+def _identity(vip: str) -> str:
+    """The challenge backend's `guid` line: in the generator's own space, not an object's."""
+
+    return f"    guid {backend_guid('mgd', f'mgd-{vip}-acme-challenge')}\n"
+
+
+def _manager(vip: str, host: str, port: int, written: str | None = None) -> str:
+    """The challenge backend's one server, with its GUID, as the generator writes it.
+
+    `written` is the address as it stands on the line, when that is not `host`
+    as it is: an IPv6 address is bracketed there.
+    """
+
+    guid = server_guid("mgd", f"mgd-{vip}-acme-challenge", Server(host=host, port=port))
+    return f"    server manager {written or host}:{port} guid {guid}\n"
 
 
 class TheChallengeIsLetThroughBeforeAnythingRefusesIt(unittest.TestCase):
@@ -100,12 +118,13 @@ class TheChallengeIsLetThroughBeforeAnythingRefusesIt(unittest.TestCase):
         for vip, source in (("dmz", "198.51.100.25"), ("internal", "192.0.2.25")):
             with self.subTest(vip=vip):
                 self.assertIn(
-                    f"\nbackend mgd-{vip}-acme-challenge\n    mode http\n"
-                    f"    source {source}\n    server manager 192.0.2.5:8080\n",
+                    f"\nbackend mgd-{vip}-acme-challenge\n{_identity(vip)}    mode http\n"
+                    f"    source {source}\n{_manager(vip, '192.0.2.5', 8080)}",
                     text,
                 )
         self.assertIn(
-            "\nbackend mgd-plain-acme-challenge\n    mode http\n    server manager 192.0.2.5:8080\n",
+            f"\nbackend mgd-plain-acme-challenge\n{_identity('plain')}    mode http\n"
+            f"{_manager('plain', '192.0.2.5', 8080)}",
             text,
         )
         self.assertNotIn(f"backend {ACME_CHALLENGE}\n", text)
@@ -131,7 +150,7 @@ class TheChallengeIsLetThroughBeforeAnythingRefusesIt(unittest.TestCase):
 
     def test_an_ipv6_manager_is_bracketed(self) -> None:
         text = layer(ClusterSettings(acme_challenge=AcmeChallenge("2001:db8::5", 80)))
-        self.assertIn("    server manager [2001:db8::5]:80\n", text)
+        self.assertIn(_manager("dmz", "2001:db8::5", 80, "[2001:db8::5]"), text)
 
 
 class WhatTakesThePortRefusesItByName(unittest.TestCase):

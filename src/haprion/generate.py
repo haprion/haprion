@@ -43,6 +43,7 @@ from haprion.cluster_settings import NOTHING as NO_SETTINGS
 from haprion.cluster_settings import AcmeChallenge, ClusterSettings, LogTarget, Metrics
 from haprion.config import AbuseProtection, ConfigError, UnknownHost, Vip
 from haprion.guid import (
+    backend_guid,
     frontend_guid,
     listener_guid_prefix,
     redirect_suffixes,
@@ -775,6 +776,7 @@ def _waf_backend_file() -> str:
         [
             "",
             f"backend {WAF_BACKEND}",
+            f"    guid {backend_guid(WAF_IDENTITY, 'engine')}",
             "    mode spop",
             "    retries 0",
             f"    server engine 127.0.0.1:{WAF_ENGINE_PORT}"
@@ -2310,6 +2312,17 @@ def _acme_rules(acme: AcmeChallenge | None) -> list[str]:
     ]
 
 
+def _own_backend_guid(name: str) -> str:
+    """The GUID of a backend the generator keeps for a VIP rather than for an object.
+
+    Named in the generator's own `mgd-` space, which no pool may take
+    (`proxy_model.GENERATED_PREFIX`), so it cannot meet a pool's GUID, whatever
+    the objects are called.
+    """
+
+    return backend_guid(PREFIX, name)
+
+
 def _challenge_backend_name(vip: Vip) -> str:
     return f"{PREFIX}-{vip.name}-acme-challenge"
 
@@ -2327,12 +2340,16 @@ def _challenge_backend(acme: AcmeChallenge, vip: Vip) -> list[str]:
     a connection to it every few seconds from each node.
     """
 
+    name = _challenge_backend_name(vip)
+    manager = Server(host=acme.address, port=acme.port)
     return [
         "",
-        f"backend {_challenge_backend_name(vip)}",
+        f"backend {name}",
+        f"    guid {_own_backend_guid(name)}",
         "    mode http",
         *((f"    source {vip.source}",) if vip.source is not None else ()),
-        f"    server manager {_bracketed(acme.address)}:{acme.port}",
+        f"    server manager {_bracketed(acme.address)}:{acme.port}"
+        f" guid {server_guid(PREFIX, name, manager)}",
     ]
 
 
@@ -3745,7 +3762,8 @@ def _fallback(vip: Vip, protocol: str, unknown_host: UnknownHost) -> list[str]:
     rule matched, which is exactly the question being answered.
     """
 
-    lines = ["", f"backend {_fallback_name(vip, protocol)}", "    mode http"]
+    name = _fallback_name(vip, protocol)
+    lines = ["", f"backend {name}", f"    guid {_own_backend_guid(name)}", "    mode http"]
     if unknown_host.redirect is not None:
         lines.append(f"    http-request redirect location {unknown_host.redirect} code 301")
     else:
@@ -3897,6 +3915,7 @@ def _redirect_backends(proxy: Proxy) -> list[str]:
         lines += [
             "",
             f"backend {backend_name(proxy, name)}",
+            f"    guid {backend_guid(proxy.name, name)}",
             "    mode http",
             #
             # Written in single quotes: a redirect location is a log-format
@@ -3954,8 +3973,10 @@ def _added_sections(proxy: Proxy, source: str | None) -> list[str]:
     lines: list[str] = []
     for section in proxy.advanced.placement.sections:
         generated: list[str] = []
-        if section.kind == "backend" and source is not None:
-            generated.append(f"    source {source}")
+        if section.kind == "backend":
+            generated.append(f"    guid {backend_guid(proxy.name, f'advanced/{section.name}')}")
+            if source is not None:
+                generated.append(f"    source {source}")
         lines.extend(advanced_config.section_block(proxy.name, section, generated))
     return lines
 
@@ -4565,6 +4586,7 @@ def _backend(
     lines = [
         "",
         f"backend {name}",
+        f"    guid {backend_guid(proxy.name, backend.name)}",
         f"    mode {'tcp' if raw else 'http'}",
     ]
     if not by_hand:

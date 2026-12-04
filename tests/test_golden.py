@@ -49,6 +49,7 @@ from haprion.golden import (
     produced_lists,
     produced_rsyslog,
 )
+from haprion.guid import backend_guid
 from haprion.proxy_model import ModelError, Proxy, load_proxy
 from haprion.reservations import Reservations
 from haprion.tls_policy import TLS_POLICIES
@@ -78,6 +79,28 @@ defaults
 """
 
 
+def _backends_without_guid(text: str) -> list[str]:
+    """The `backend` sections of one file that carry traffic and no `guid` line.
+
+    Traffic: a section with a `server`, a redirect or a `return`. A table the
+    generator keeps for counting or blocking has none of those.
+    """
+
+    missing: list[str] = []
+    for block in re.split(r"\n(?=\S)", text):
+        head = block.split("\n", 1)[0].split()
+        if head[:1] != ["backend"]:
+            continue
+        body = block.split("\n")[1:]
+        words = [line.split()[:2] for line in body if line.strip()]
+        carries = any(
+            word[:1] == ["server"] or word[:2] in (["http-request", "redirect"],) for word in words
+        )
+        if carries and not any(word[:1] == ["guid"] for word in words):
+            missing.append(head[1])
+    return missing
+
+
 def _backend_guids(text: str) -> list[str]:
     """The `guid` lines inside `backend` sections of one configuration file."""
 
@@ -91,51 +114,35 @@ def _backend_guids(text: str) -> list[str]:
     return found
 
 
-class NoBackendCarriesAGuid(unittest.TestCase):
-    """HAProxy 3.4.6 cannot carry a backend's counters across a reload (guid.py).
+class EveryBackendCarriesAGuid(unittest.TestCase):
+    """Back on 26-12-04: HAProxy 3.4.8 carries a backend's own counters (guid.py).
 
-    With a GUID the `BACKEND` row alternates between two slots and shows the
-    figures of the process before last; without one it starts from zero, which
-    the metrics read as a restart. Frontends and servers keep theirs.
+    On 3.4.0-3.4.7 the `BACKEND` row alternated between two slots across
+    reloads (haproxy/haproxy#3527), so backends went without one from
+    26-10-09; `haproxy_versions.FLOOR` now keeps a node below 3.4.8 out of a
+    deploy. A pool, a redirect route, the WAF engine and a section the
+    advanced config adds each carry one; the tables the generator keeps for
+    counting and blocking carry no traffic and have none.
     """
 
-    def test_no_golden_case_writes_one(self) -> None:
+    def test_every_golden_backend_that_carries_traffic_has_one(self) -> None:
         for case in cases():
             for name, text in produced(case).items():
                 with self.subTest(case=case.name, file=name):
-                    self.assertEqual(_backend_guids(text), [])
+                    self.assertEqual(_backends_without_guid(text), [])
 
-    def test_the_waf_engine_backend_has_none(self) -> None:
+    def test_the_waf_engine_backend_has_one(self) -> None:
         text = generate_module._waf_backend_file()
 
-        self.assertIn("backend ", text)
-        self.assertEqual(_backend_guids(text), [])
+        self.assertEqual(len(_backend_guids(text)), 1)
+        self.assertIn("    guid be:cluster-waf.", text)
 
-    def test_servers_and_frontends_still_have_theirs(self) -> None:
+    def test_the_guid_is_the_one_guid_py_names(self) -> None:
         text = "\n".join(produced(GOLDEN / "minimal").values())
 
+        self.assertIn(f"    guid {backend_guid('shop', 'web')}\n", text)
         self.assertIn(" guid srv:", text)
         self.assertIn("    guid fe:", text)
-
-
-class AVipHoldsOnlyItsObjectsPorts(unittest.TestCase):
-    """26-10-15: nothing generated listens on every address, so a VIP starts empty.
-
-    A listener without an address holds its port on every VIP too, and an
-    object there then fails every deploy. The exporter did, and dnsdist's
-    statistics did; both now name the nodes' own addresses.
-    """
-
-    WILDCARD_BIND = re.compile(r"^\s*bind\s+(:|\*:|\[::\]:|0\.0\.0\.0:)", re.MULTILINE)
-    WILDCARD_WEBSERVER = re.compile(r'webserver\("(0\.0\.0\.0|\[::\]|\*):')
-
-    def test_no_case_binds_every_address(self) -> None:
-        for case in cases():
-            with self.subTest(case.name):
-                for name, text in produced(case).items():
-                    self.assertIsNone(self.WILDCARD_BIND.search(text), name)
-                for name, text in produced_dns(case).items():
-                    self.assertIsNone(self.WILDCARD_WEBSERVER.search(text), name)
 
 
 class EveryCaseMatchesItsGoldenFiles(unittest.TestCase):

@@ -201,8 +201,11 @@ def samples(result: Mapping[str, Any]) -> tuple[list[FrontendSample], list[Membe
         #
         # Whether HAProxy keeps this node's counters across a reload (N3): its
         # uptime starts again either way, and this says whether the counters
-        # did. A pool's own row never does - backends carry no GUID while
-        # HAProxy cannot carry them (`guid.py`) - so it is false there.
+        # did. A pool's own row too since 26-12-04, when backends got their
+        # GUID back (`guid.py`; a deploy refuses a node below 3.4.8, which
+        # cannot carry them). A row that started again all the same - the first
+        # reload into a GUID it did not have - has a counter that went down,
+        # which the database reads as a restart whatever this says.
         #
         shared = runtime.get("shared_counters") if isinstance(runtime, Mapping) else None
         kept = shared if isinstance(shared, bool) else None
@@ -245,7 +248,7 @@ def samples(result: Mapping[str, Any]) -> tuple[list[FrontendSample], list[Membe
                     check_status=_text(row.get("check_status")),
                     check_code=_text(row.get("check_code")),
                     counters=_counters(row.get("counters")),
-                    counters_kept=False if kept is not None and member == POOL_ROW else kept,
+                    counters_kept=kept,
                 )
             )
 

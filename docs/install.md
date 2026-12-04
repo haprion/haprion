@@ -86,6 +86,11 @@ Haprion itself reaches nothing else; the system's own DNS and time servers are n
 a source it can reach. The setup then leaves that HAProxy and its source as they are. Keeping it updated is then
 yours: no Haprion step adds HAProxy's repository to that machine.
 
+**The repositories are tried first.** Before it changes anything, `haprion-setup` asks each repository above that
+the machine still needs whether it answers and offers the right version. A node's preparation does the same. A
+repository that does not answer is named with apt's reason, and nothing is changed until it does. The check uses
+apt's own settings, a proxy included, and leaves the machine's package lists alone.
+
 **Disk space on the nodes.** The traffic log is what fills a node's disk. Each request takes about 800 bytes, and
 a node keeps 14 days. Each external log receiver can also queue up to `disk_mib` on disk (1 GiB by default, at
 most four receivers) while it is unreachable. Plan for about

@@ -32,6 +32,15 @@ LOCKED = "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 8
 #
 SHELL_UPDATE = 'if output="$(apt-get -o Acquire::Retries=3 update -q 2>&1)"; then'
 #
+# And the source probe's (26-12-04), which takes the lists lock of its own list
+# directory rather than the machine's, so it has nothing of the machine's to
+# wait for (`probe_sources`, test_source_probe).
+#
+PROBE_UPDATE = (
+    'LC_ALL=C apt-get "${APT_WAIT[@]}" "${options[@]}" -o Acquire::Retries=3 -q update '
+    '>"$work/update.log" 2>&1 || true'
+)
+#
 # apt-get run as a command - at the start of one, after `$(`, a pipe or an
 # environment assignment - and not named in a message.
 #
@@ -49,7 +58,7 @@ class EveryAptGetWaits(unittest.TestCase):
             with self.subTest(path=path.name):
                 self.assertTrue(calls)
                 for line in calls:
-                    if line == SHELL_UPDATE:
+                    if line in (SHELL_UPDATE, PROBE_UPDATE):
                         continue
                     self.assertNotIn(" update", line, "apt-get update goes through apt_update")
                     self.assertIn('apt-get "${APT_WAIT[@]}"', line)

@@ -161,6 +161,20 @@ setup_check_ports() {
     done
 }
 
+#
+# The package sources the steps will fetch from (probe_sources in node-lib.sh),
+# before step 1 makes anything: a repository that does not answer was found
+# half way through, after the accounts and directories (26-12-04).
+#
+setup_check_sources() {
+    local index
+    probe_sources manager
+    for (( index = 0; index < ${#PROBE_PROBLEMS[@]}; index += 3 )); do
+        setup_problem "${PROBE_PROBLEMS[index]}" "${PROBE_PROBLEMS[index + 1]}" \
+            "${PROBE_PROBLEMS[index + 2]}"
+    done
+}
+
 setup_check_clock() {
     local synced
     synced="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"

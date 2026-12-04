@@ -91,6 +91,13 @@ wait_for_deploy() {
 }
 wait_for_deploy
 
+#
+# Before the first change: a repository this node cannot reach was otherwise
+# found after its accounts were made (26-12-04).
+#
+step "Package sources"
+require_sources node
+
 step "Service accounts"
 apply_sysusers sysusers/haprion-node.conf
 

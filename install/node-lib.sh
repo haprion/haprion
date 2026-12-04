@@ -343,6 +343,17 @@ install_file() {
 # binary. Without it the node's drop-in decides (see 04-node-prepare).
 #
 DNSDIST_KEYRING="/etc/apt/keyrings/dnsdist-21-pub.asc"
+DNSDIST_HOST="repo.powerdns.com"
+
+#
+# PowerDNS's source line for this distribution's dnsdist 2.1 series.
+#
+dnsdist_line() {
+    local id codename keyring="${1:-$DNSDIST_KEYRING}"
+    id="$(sed -n 's/^ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
+    codename="$(sed -n 's/^VERSION_CODENAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
+    echo "deb [signed-by=${keyring}] https://${DNSDIST_HOST}/${id} ${codename}-dnsdist-21 main"
+}
 #
 # Wait for the package lock rather than fail on it: Ubuntu's unattended
 # upgrades hold it for minutes at a time, and a node preparation that stopped
@@ -392,8 +403,7 @@ ensure_dnsdist() {
     esac
     install -d -o root -g root -m 755 /etc/apt/keyrings
     install_file "$DNSDIST_KEYRING" root:root 644 "$(cat ./apt-keys/powerdns-dnsdist.asc)"
-    install_file /etc/apt/sources.list.d/pdns.list root:root 644 \
-        "deb [signed-by=${DNSDIST_KEYRING}] https://repo.powerdns.com/${id} ${codename}-dnsdist-21 main"
+    install_file /etc/apt/sources.list.d/pdns.list root:root 644 "$(dnsdist_line)"
     #
     # dnsdist from PowerDNS, and nothing else from it: a source this machine
     # trusts for one package could otherwise offer a newer version of any
@@ -503,8 +513,43 @@ haproxy_refusal() {
     LC_ALL=C apt-get "${APT_WAIT[@]}" -s -q install haproxy 2>&1 | sed -n 's/^E: //p; s/^ *[0-9][0-9]*\. //p' | awk 'NR <= 6'
 }
 
+#
+# The maintainer's repository for this distribution, in four globals ensure_haproxy
+# writes and probe_sources asks: HAPROXY_KEY (the file beside the steps),
+# HAPROXY_URI, HAPROXY_SUITE and HAPROXY_PIN. Non-zero for a distribution that
+# has none, with only HAPROXY_DISTRIBUTION set, to name it.
+#
+haproxy_source() {
+    local id codename
+    id="$(sed -n 's/^ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
+    codename="$(sed -n 's/^VERSION_CODENAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
+    HAPROXY_DISTRIBUTION="${id} ${codename}"
+    case "${id}/${codename}" in
+        ubuntu/resolute)
+            HAPROXY_KEY="haproxy-ubuntu-ppa.asc"
+            HAPROXY_URI="https://ppa.launchpadcontent.net/vbernat/haproxy-${HAPROXY_BRANCH}/ubuntu"
+            HAPROXY_SUITE="${codename}"
+            #
+            # HAProxy from the PPA, and nothing else from it (5-15). The
+            # origin is the PPA's Release file's own (`LP-PPA-vbernat-haproxy-3.4`).
+            #
+            HAPROXY_PIN="$(printf 'Package: haproxy*\nPin: release o=LP-PPA-vbernat-haproxy-%s\nPin-Priority: 600\n\nPackage: *\nPin: release o=LP-PPA-vbernat-haproxy-%s\nPin-Priority: 100' \
+                "$HAPROXY_BRANCH" "$HAPROXY_BRANCH")" ;;
+        debian/trixie)
+            HAPROXY_KEY="haproxy-debian-net.asc"
+            HAPROXY_URI="https://haproxy.debian.net"
+            HAPROXY_SUITE="${codename}-backports-${HAPROXY_BRANCH}"
+            #
+            # haproxy.debian.net marks its suites NotAutomatic; without the pin
+            # APT keeps Debian's own older HAProxy.
+            #
+            HAPROXY_PIN="$(printf 'Package: haproxy*\nPin: release o=PPA-haproxy,n=%s\nPin-Priority: 600' "$HAPROXY_SUITE")" ;;
+        *) return 1 ;;
+    esac
+}
+
 ensure_haproxy() {
-    local role="${1:-}" installed id codename key keyring suite uri pin release candidate version
+    local role="${1:-}" installed key keyring suite uri pin release candidate version
     installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
     if [[ -n "$installed" ]] && dpkg --compare-versions "$installed" ge "${HAPROXY_FLOOR}~"; then
         log "  ok       haproxy ${installed}"
@@ -518,30 +563,9 @@ ensure_haproxy() {
                  "upgrade HAProxy to ${HAPROXY_FLOOR} or newer in a maintenance window, then run this step again"
         fi
     fi
-    id="$(sed -n 's/^ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
-    codename="$(sed -n 's/^VERSION_CODENAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
-    case "${id}/${codename}" in
-        ubuntu/resolute)
-            key="haproxy-ubuntu-ppa.asc"
-            uri="https://ppa.launchpadcontent.net/vbernat/haproxy-${HAPROXY_BRANCH}/ubuntu"
-            suite="${codename}"
-            #
-            # HAProxy from the PPA, and nothing else from it (5-15). The
-            # origin is the PPA's Release file's own (`LP-PPA-vbernat-haproxy-3.4`).
-            #
-            pin="$(printf 'Package: haproxy*\nPin: release o=LP-PPA-vbernat-haproxy-%s\nPin-Priority: 600\n\nPackage: *\nPin: release o=LP-PPA-vbernat-haproxy-%s\nPin-Priority: 100' \
-                "$HAPROXY_BRANCH" "$HAPROXY_BRANCH")" ;;
-        debian/trixie)
-            key="haproxy-debian-net.asc"
-            uri="https://haproxy.debian.net"
-            suite="${codename}-backports-${HAPROXY_BRANCH}"
-            #
-            # haproxy.debian.net marks its suites NotAutomatic; without the pin
-            # APT keeps Debian's own older HAProxy.
-            #
-            pin="$(printf 'Package: haproxy*\nPin: release o=PPA-haproxy,n=%s\nPin-Priority: 600' "$suite")" ;;
-        *) die "HAProxy: ${id} ${codename} is not a supported distribution (Ubuntu 26.04, Debian 13)" ;;
-    esac
+    haproxy_source \
+        || die "HAProxy: ${HAPROXY_DISTRIBUTION} is not a supported distribution (Ubuntu 26.04, Debian 13)"
+    key="$HAPROXY_KEY" uri="$HAPROXY_URI" suite="$HAPROXY_SUITE" pin="$HAPROXY_PIN"
     keyring="/etc/apt/keyrings/${key}"
     install -d -o root -g root -m 755 /etc/apt/keyrings
     install_file "$keyring" root:root 644 "$(cat "$(haproxy_key "$key")")"
@@ -591,6 +615,162 @@ ensure_haproxy() {
         systemctl restart haproxy
         log "  restarted haproxy from the new package's unit"
     fi
+}
+
+#
+# The package sources this machine's setup is about to fetch from, tried before
+# it changes anything (26-12-04). A source that does not answer was found half
+# way through: on the manager after the accounts, directories and repositories
+# step 1 makes before HAProxy and dnsdist, on a node after its accounts. Only
+# the sources this machine will need: HAProxy's where it is missing or below
+# the floor, dnsdist's where 2.1 is not installed, the PostgreSQL project's on
+# a Debian manager with no database running, and Haprion's own where it is
+# configured (a machine installed from a release's files has none).
+#
+# Asked with apt itself, so its proxy settings apply, against a source list
+# and list directory of the probe's own: the machine's sources and lists are
+# not touched. What each source offers is read from `apt-cache madison`.
+#
+# Each problem is three lines in PROBE_PROBLEMS - what, why, what to do - the
+# shape of `fail` and haprion-setup's own problems.
+#
+HAPRION_SOURCE="${HAPRION_SOURCE:-/etc/apt/sources.list.d/haprion.sources}"
+PGDG_KEYS="${PGDG_KEYS:-/usr/share/postgresql-common/pgdg}"
+PROBE_PG_MAJOR=18
+PROBE_PROBLEMS=()
+PROBE_ASKED=0
+
+probe_sources() {
+    local role="$1" work installed key pgdg codename uri package rule offered found why entry
+    local -a probe_wanted=()
+    PROBE_PROBLEMS=()
+    PROBE_ASKED=0
+    work="$(mktemp -d)"
+    chmod 755 "$work"
+    mkdir -p "$work/parts" "$work/lists/partial" "$work/cache" "$work/preferences.d"
+    #
+    # apt's own settings - a proxy above all - as the machine has them, less
+    # the hooks an update runs before and after (apt-news, command-not-found,
+    # update-notifier, the update stamp), which would read or write the
+    # machine's state. A file given with -c is read after all the others, so
+    # its #clear wins (measured 26-12-04: a copied apt.conf.d did not).
+    #
+    printf '#clear APT::Update::Pre-Invoke;\n#clear APT::Update::Post-Invoke;\n#clear APT::Update::Post-Invoke-Success;\n' \
+        > "$work/probe.conf"
+    #
+    # apt fetches as _apt where it can; a lists directory it cannot write is
+    # fetched as root with a warning.
+    #
+    chown _apt "$work/lists/partial" 2>/dev/null || true
+    codename="$(sed -n 's/^VERSION_CODENAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
+
+    if [[ -r "$HAPRION_SOURCE" ]]; then
+        cp "$HAPRION_SOURCE" "$work/parts/haprion.sources"
+        uri="$(sed -n 's/^URIs:[[:space:]]*//p' "$HAPRION_SOURCE" | awk 'NR == 1 { print $1 }')"
+        package=haprion-cli
+        [[ "$role" == node ]] && package=haprion-node
+        [[ -z "$uri" ]] || probe_wanted+=("${uri}|${package}|any")
+    fi
+
+    installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
+    if { [[ -z "$installed" ]] || ! dpkg --compare-versions "$installed" ge "${HAPROXY_FLOOR}~"; } \
+        && haproxy_source; then
+        key="$(readlink -f "$(haproxy_key "$HAPROXY_KEY")")"
+        printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nSigned-By: %s\n' \
+            "$HAPROXY_URI" "$HAPROXY_SUITE" "$key" > "$work/parts/haproxy.sources"
+        probe_wanted+=("${HAPROXY_URI}|haproxy|floor")
+    fi
+
+    installed="$(dpkg-query -W -f='${Version}' dnsdist 2>/dev/null || true)"
+    if [[ "$installed" != 2.1.* ]]; then
+        dnsdist_line "$(readlink -f ./apt-keys/powerdns-dnsdist.asc)" > "$work/parts/dnsdist.list"
+        probe_wanted+=("https://${DNSDIST_HOST}/|dnsdist|2.1")
+    fi
+
+    if [[ "$role" == manager && "$codename" == trixie ]] \
+        && [[ -z "$(pg_lsclusters --no-header 2>/dev/null || true)" ]]; then
+        pgdg="${PGDG_KEYS}/apt.postgresql.org.asc"
+        [[ -r "${PGDG_KEYS}/apt.postgresql.org.gpg" ]] && pgdg="${PGDG_KEYS}/apt.postgresql.org.gpg"
+        printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nComponents: main\nSigned-By: %s\n' \
+            "$codename" "$pgdg" > "$work/parts/pgdg.sources"
+        probe_wanted+=("https://apt.postgresql.org/|postgresql-${PROBE_PG_MAJOR}|any")
+    fi
+
+    PROBE_ASKED=${#probe_wanted[@]}
+    if (( PROBE_ASKED )); then
+        local -a options=(
+            -c "${work}/probe.conf"
+            -o "Dir::Etc::SourceList=/dev/null"
+            -o "Dir::Etc::SourceParts=${work}/parts"
+            -o "Dir::Etc::Preferences=/dev/null"
+            -o "Dir::Etc::PreferencesParts=${work}/preferences.d"
+            -o "Dir::State::Lists=${work}/lists"
+            -o "Dir::Cache=${work}/cache"
+        )
+        #
+        # Not apt_update: the lists lock it waits for is the machine's, and
+        # this update takes the one in its own list directory.
+        #
+        LC_ALL=C apt-get "${APT_WAIT[@]}" "${options[@]}" -o Acquire::Retries=3 -q update >"$work/update.log" 2>&1 || true
+        for entry in "${probe_wanted[@]}"; do
+            IFS='|' read -r uri package rule <<<"$entry"
+            offered="$(LC_ALL=C apt-cache "${options[@]}" madison "$package" 2>/dev/null \
+                | awk -F'|' -v uri="${uri%/}" 'index($3, uri) { gsub(/[[:space:]]/, "", $2); print $2 }')"
+            found=""
+            local version
+            while read -r version; do
+                [[ -n "$version" ]] || continue
+                case "$rule" in
+                    any) found="$version" ;;
+                    2.1) [[ "$version" == 2.1.* ]] && found="$version" ;;
+                    floor) dpkg --compare-versions "$version" ge "${HAPROXY_FLOOR}~" && found="$version" ;;
+                esac
+                [[ -z "$found" ]] || break
+            done <<<"$offered"
+            [[ -n "$found" ]] && continue
+            local wanted_text="$package"
+            [[ "$rule" == floor ]] && wanted_text="HAProxy ${HAPROXY_FLOOR} or newer"
+            [[ "$rule" == 2.1 ]] && wanted_text="dnsdist 2.1"
+            if [[ -z "$offered" ]]; then
+                why="$(sed -n 's/^[EW]: //p' "$work/update.log" | { grep -F "${uri%/}" || true; } | awk 'NR == 1')"
+                PROBE_PROBLEMS+=(
+                    "${uri} did not answer with ${wanted_text}"
+                    "${why:-apt fetched no list from it}"
+                    "check that this machine reaches ${uri} (a firewall, a proxy in apt's settings, DNS), then run this again"
+                )
+            else
+                PROBE_PROBLEMS+=(
+                    "${uri} offers no ${wanted_text}"
+                    "it offers $(tr '\n' ' ' <<<"$offered" | sed 's/ $//')"
+                    "run this again once the repository has it, or install ${wanted_text} from another source first"
+                )
+            fi
+        done
+    fi
+    rm -rf "$work"
+}
+
+#
+# probe_sources for a step that stops on what it found: every problem in
+# `fail`'s three parts, then the exit; a line that all answered otherwise.
+#
+require_sources() {
+    local index
+    probe_sources "$1"
+    if (( ${#PROBE_PROBLEMS[@]} == 0 )); then
+        case "$PROBE_ASKED" in
+            0) log "  ok       no package source needed" ;;
+            1) log "  ok       1 package source answered" ;;
+            *) log "  ok       ${PROBE_ASKED} package sources answered" ;;
+        esac
+        return 0
+    fi
+    for (( index = 0; index < ${#PROBE_PROBLEMS[@]}; index += 3 )); do
+        echo "ERROR: ${PROBE_PROBLEMS[index]}" >&2
+        echo "WHY: ${PROBE_PROBLEMS[index + 1]}" >&2
+        echo "TODO: ${PROBE_PROBLEMS[index + 2]}" >&2
+    done
+    exit 1
 }
 
 #

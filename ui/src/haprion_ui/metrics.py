@@ -175,8 +175,8 @@ def samples(
     `settle_seconds` (the poller gives two intervals and a status read's own
     time, so the first reading after a reload always falls inside it) the row
     is kept with its counters null: a short gap instead - those readings and
-    the one after them, which has nothing to count from. Readings after that are differences within one
-    process, and right.
+    the one after them, which has nothing to count from. Readings after that
+    are differences within one process, and right.
 
     **Frontends come from every node.** A standby's `req_tot` of zero is a real
     measurement and the expected one; a standby whose frontend counted anything

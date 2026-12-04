@@ -69,6 +69,10 @@ ensure_postgresql() {
     #
     # The same question the source probe asked before step 1 (pgdg_wanted):
     # nothing runs and is idle by now, so it is whether the lists offer it.
+    # The probe asks it on Debian alone, where the answer is yes: Ubuntu 26.04
+    # has 18, and its lists, empty only before an update, would have it ask a
+    # source this step then does not use. By this step step 1 has updated the
+    # lists (its dnsdist part always does), so on Ubuntu the answer is no.
     #
     if pgdg_wanted; then
         [[ -x "$PGDG_SCRIPT" ]] \

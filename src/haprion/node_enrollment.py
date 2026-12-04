@@ -998,6 +998,31 @@ JOINED_BUT_UNVERIFIED = (
 )
 
 
+#
+# How many of step 4's ERROR/WHY/TODO lines a refused join carries on: the
+# source probe names every source in three lines each (review 26-12-04, P3-4).
+#
+JOIN_PROBLEM_LINES = 12
+
+
+def _join_failure(stderr: str) -> str:
+    """What a refused join says: step 4's own problem lines, then the join's last line.
+
+    The three last lines of the log were the join's own and the last problem's
+    WHY and TODO - the ERROR line naming what was wrong fell off, and with it
+    every problem but the last. Without problem lines, the three last lines.
+    """
+
+    lines = [line for line in stderr.strip().splitlines() if line.strip()]
+    shaped = [line for line in lines if line.startswith(("ERROR: ", "WHY: ", "TODO: "))]
+    if not shaped:
+        return " ".join(lines[-3:])
+    kept = shaped[:JOIN_PROBLEM_LINES]
+    if lines[-1] not in kept:
+        kept.append(lines[-1])
+    return " ".join(kept)
+
+
 def join(
     node: Node,
     enrollment: Enrollment,
@@ -1028,7 +1053,7 @@ def join(
     ):
         return False
     if response.exit_code != 0:
-        said = " ".join((response.stderr or "").strip().splitlines()[-3:])
+        said = _join_failure(response.stderr or "")
         #
         # Step 4 stops (exit 75) before it uses the key up: the block works
         # again until it expires. Any other exit may have come after the key

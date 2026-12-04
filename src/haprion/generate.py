@@ -780,7 +780,7 @@ def _waf_backend_file() -> str:
         [
             "",
             f"backend {WAF_BACKEND}",
-            f"    guid {backend_guid(WAF_IDENTITY, 'engine')}",
+            f"    guid {_own_backend_guid(WAF_BACKEND)}",
             "    mode spop",
             "    retries 0",
             f"    server engine 127.0.0.1:{WAF_ENGINE_PORT}"

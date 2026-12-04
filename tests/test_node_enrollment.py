@@ -1236,3 +1236,33 @@ class TheInstallersKeepTheRecord(unittest.TestCase):
         step = (BASE / "install" / "02-manager-config").read_text()
 
         self.assertIn('if [[ -f "$POLICY_FILE" && "${REWRITE_POLICY:-}" != yes ]]; then', step)
+
+
+class ARefusedJoinSaysWhatWasWrong(unittest.TestCase):
+    """Review 26-12-04, P3-4: the three last lines lost the ERROR line and all but one problem."""
+
+    def test_every_problem_line_and_the_joins_own(self) -> None:
+        stderr = "\n".join(
+            (
+                "[10:00:01] == Package sources",
+                "ERROR: https://ppa.example/ubuntu did not answer with HAProxy 3.4.8 or newer",
+                "WHY: Could not resolve 'ppa.example'",
+                "TODO: check that this machine reaches https://ppa.example/ubuntu",
+                "ERROR: https://repo.example/ did not answer with dnsdist 2.1",
+                "WHY: Could not resolve 'repo.example'",
+                "TODO: check that this machine reaches https://repo.example/",
+                "haprion-node-join: preparing this node stopped (exit 1)",
+            )
+        )
+
+        said = enrollment._join_failure(stderr)
+
+        self.assertIn("ERROR: https://ppa.example/ubuntu did not answer", said)
+        self.assertIn("ERROR: https://repo.example/ did not answer", said)
+        self.assertTrue(said.endswith("haprion-node-join: preparing this node stopped (exit 1)"))
+        self.assertNotIn("== Package sources", said)
+
+    def test_without_problem_lines_the_last_three(self) -> None:
+        said = enrollment._join_failure("one\ntwo\nthree\nfour\n")
+
+        self.assertEqual(said, "two three four")

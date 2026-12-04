@@ -13,6 +13,7 @@ looks harmless.
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 import re
 import unittest
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from haprion_ui import db, metrics
+from haprion_ui.db import traffic
 from haprion_ui.metrics import CARD_COUNTERS, METRIC_COUNTERS, SUMMARY_COUNTERS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -393,6 +395,54 @@ class WhetherTheCountersWereKept(unittest.TestCase):
         schema = json.loads((ROOT / "schemas" / "v1" / "haprion-status.schema.json").read_text())
         runtime = schema["$defs"]["node_status"]["properties"]["runtime"]["properties"]
         self.assertEqual(runtime["shared_counters"]["type"], ["boolean", "null"])
+
+
+class APoolBelowTheFloorJustAfterAReload(unittest.TestCase):
+    """B548: below HAProxy 3.4.8 the pool's row carries the process before last's figures.
+
+    Kept, the database would read the first reading after a reload as a
+    restart and count all of it again; left out, the graph has a short gap.
+    """
+
+    def counters(self, version: str, uptime: int, settle: int | None = 40) -> dict[str, object]:
+        reading = {
+            "nodes": [
+                {
+                    "name": "a",
+                    "status": {
+                        "vip": {"owner": True},
+                        "runtime": {"version": version, "uptime_sec": uptime},
+                        "servers": [
+                            {"backend": "web", "server": "BACKEND", "counters": {"req_tot": 9}},
+                            {"backend": "web", "server": "s1", "counters": {"req_tot": 7}},
+                        ],
+                    },
+                }
+            ]
+        }
+        _, members = metrics.samples(reading, settle_seconds=settle)
+        return {member.member: member.counters for member in members}
+
+    def test_the_pool_row_is_left_out_and_its_servers_are_not(self) -> None:
+        self.assertEqual(
+            self.counters("3.4.7-1ppa1~resolute", 12), {"BACKEND": {}, "s1": {"req_tot": 7}}
+        )
+
+    def test_after_the_settle_time_it_is_kept(self) -> None:
+        self.assertEqual(self.counters("3.4.7-1", 40)["BACKEND"], {"req_tot": 9})
+
+    def test_on_the_floor_or_newer_it_is_kept(self) -> None:
+        for version in ("3.4.8-1ppa1~resolute", "3.5.0"):
+            with self.subTest(version=version):
+                self.assertEqual(self.counters(version, 12)["BACKEND"], {"req_tot": 9})
+
+    def test_without_a_settle_time_or_a_version_nothing_is_left_out(self) -> None:
+        self.assertEqual(self.counters("3.4.7-1", 12, settle=None)["BACKEND"], {"req_tot": 9})
+        self.assertEqual(self.counters("", 12)["BACKEND"], {"req_tot": 9})
+
+    def test_the_writer_passes_it_on(self) -> None:
+        source = inspect.getsource(traffic.record_metric_samples)
+        self.assertIn("metrics.samples(result, settle_seconds=settle_seconds)", source)
 
 
 class WhatTheRetentionDoesWithTheMetricSamples(unittest.TestCase):

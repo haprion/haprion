@@ -88,8 +88,9 @@ yours: no Haprion step adds HAProxy's repository to that machine.
 
 **The repositories are tried first.** Before it changes anything, `haprion-setup` asks each repository above that
 the machine still needs whether it answers and offers the right version. A node's preparation does the same. A
-repository that does not answer is named with apt's reason, and nothing is changed until it does. The check uses
-apt's own settings, a proxy included, and leaves the machine's package lists alone.
+repository that does not answer is named with apt's reason, and nothing is changed until it does. Haprion's own
+repository only gets a warning: the packages that carry the setup are installed already. The check uses apt's own
+settings, a proxy included, and leaves the machine's package lists alone.
 
 **Disk space on the nodes.** The traffic log is what fills a node's disk. Each request takes about 800 bytes, and
 a node keeps 14 days. Each external log receiver can also queue up to `disk_mib` on disk (1 GiB by default, at
@@ -176,8 +177,10 @@ interface's package updates the running interface by itself.
 Publish a cluster again only once its nodes are updated and prepared: `sudo apt upgrade` on each node, then
 `sudo haprion-node-prepare` on it when the update asks for it. A release that logs the traffic stream to HAProxy's
 socket is not sent to a node still on the old package. The deploy stops before it touches any node and names them
-(`traffic_stream_not_prepared`). It stops the same way for a node whose running HAProxy is older than 3.4.8
-(`haproxy_below_floor`); `sudo apt upgrade` on that node updates it.
+(`traffic_stream_not_prepared`). A node whose HAProxy is older than 3.4.8 is deployed to with a warning
+(`haproxy_below_floor`): `sudo apt install --only-upgrade haproxy` on that node updates it. On a node that serves a
+release, `haprion-node-prepare` asks for that update first, in a maintenance window: it never restarts HAProxy under
+traffic itself.
 
 **What is released when.** A version with new functions (1.2, 1.3) is made by hand. A patch version (1.1.1,
 1.1.2) never carries a new function. One made by hand fixes bugs; one made automatically carries only updated

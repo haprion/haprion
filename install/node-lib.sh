@@ -395,8 +395,8 @@ apt_candidate() {
 
 ensure_dnsdist() {
     local hold="${1:-}" id codename version candidate
-    id="$(. /etc/os-release && echo "${ID:-}")"
-    codename="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
+    id="$(sed -n 's/^ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
+    codename="$(sed -n 's/^VERSION_CODENAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
     case "${id}/${codename}" in
         ubuntu/resolute|debian/trixie) ;;
         *) die "dnsdist: ${id} ${codename} is not a supported distribution (Ubuntu 26.04, Debian 13)" ;;
@@ -551,7 +551,7 @@ haproxy_source() {
 ensure_haproxy() {
     local role="${1:-}" installed key keyring suite uri pin release candidate version
     installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
-    if [[ -n "$installed" ]] && dpkg --compare-versions "$installed" ge "${HAPROXY_FLOOR}~"; then
+    if ! haproxy_wanted "$installed"; then
         log "  ok       haproxy ${installed}"
         return 0
     fi
@@ -618,36 +618,91 @@ ensure_haproxy() {
 }
 
 #
+# Whether the setup will fetch from a source: one predicate per source, which
+# the step that installs from it asks too, so the probe cannot ask about a
+# source the step does not use or miss one it does (review 26-12-04, P3-11).
+#
+# HAProxy: missing, or older than the floor. The installed version when the
+# caller has read it already, so dpkg is asked once.
+haproxy_wanted() {
+    local installed
+    if (( $# )); then
+        installed="$1"
+    else
+        installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
+    fi
+    [[ -z "$installed" ]] || ! dpkg --compare-versions "$installed" ge "${HAPROXY_FLOOR}~"
+}
+# dnsdist: not the 2.1 series. ensure_dnsdist runs its update either way; with
+# 2.1 installed a source that does not answer leaves it as it is.
+dnsdist_wanted() {
+    [[ "$(dpkg-query -W -f='${Version}' dnsdist 2>/dev/null || true)" != 2.1.* ]]
+}
+#
+# The PostgreSQL project's repository: no cluster at all, and no
+# `postgresql-<PG_MAJOR>` in the lists the machine has - Debian 13's own stops
+# at 17. platform/ensure-postgresql sets the repository up on the same answer.
+#
+PG_MAJOR=18
+pgdg_wanted() {
+    local candidate
+    [[ -z "$(pg_lsclusters --no-header 2>/dev/null || true)" ]] || return 1
+    candidate="$(apt_candidate "postgresql-${PG_MAJOR}")"
+    [[ -z "$candidate" || "$candidate" == "(none)" ]]
+}
+
+#
 # The package sources this machine's setup is about to fetch from, tried before
 # it changes anything (26-12-04). A source that does not answer was found half
 # way through: on the manager after the accounts, directories and repositories
 # step 1 makes before HAProxy and dnsdist, on a node after its accounts. Only
-# the sources this machine will need: HAProxy's where it is missing or below
-# the floor, dnsdist's where 2.1 is not installed, the PostgreSQL project's on
-# a Debian manager with no database running, and Haprion's own where it is
-# configured (a machine installed from a release's files has none).
+# the sources the steps will fetch from, by the predicates above.
 #
-# Asked with apt itself, so its proxy settings apply, against a source list
-# and list directory of the probe's own: the machine's sources and lists are
-# not touched. What each source offers is read from `apt-cache madison`.
+# Haprion's own source, where the machine has one, is asked too, but only for a
+# note: no step fetches from it - the packages that carry the steps are already
+# installed, and a node restore installs from its archive on purpose - so its
+# silence says that updates will not arrive, not that the setup cannot go on.
+#
+# Asked with apt itself, so its proxy settings apply, against a source list and
+# list directory of the probe's own: the machine's sources and lists are not
+# touched. What each source offers is read from `apt-cache madison`.
 #
 # Each problem is three lines in PROBE_PROBLEMS - what, why, what to do - the
-# shape of `fail` and haprion-setup's own problems.
+# shape of `fail` and haprion-setup's own problems; each note is one line in
+# PROBE_NOTES.
 #
 HAPRION_SOURCE="${HAPRION_SOURCE:-/etc/apt/sources.list.d/haprion.sources}"
 PGDG_KEYS="${PGDG_KEYS:-/usr/share/postgresql-common/pgdg}"
-PROBE_PG_MAJOR=18
 PROBE_PROBLEMS=()
+PROBE_NOTES=()
 PROBE_ASKED=0
+PROBE_WORK=""
+
+#
+# The package that carries the steps on this machine, for advice about a file
+# missing from beside them.
+#
+probe_carrier() {
+    if [[ "$1" == node ]]; then echo haprion-node; else echo haprion-ui; fi
+}
 
 probe_sources() {
-    local role="$1" work installed key pgdg codename uri package rule offered found why entry
+    local role="$1" key pgdg codename uris package rule kind offered found why version entry
+    local wanted_text name
     local -a probe_wanted=()
     PROBE_PROBLEMS=()
+    PROBE_NOTES=()
     PROBE_ASKED=0
-    work="$(mktemp -d)"
-    chmod 755 "$work"
-    mkdir -p "$work/parts" "$work/lists/partial" "$work/cache" "$work/preferences.d"
+    PROBE_WORK="$(mktemp -d -t haprion-probe.XXXXXXXX)"
+    #
+    # Removed however the probe ends: returned, stopped by `die`, or
+    # interrupted (review 26-12-04, P3-3).
+    #
+    trap 'rm -rf -- "$PROBE_WORK"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    chmod 755 "$PROBE_WORK"
+    mkdir -p "$PROBE_WORK/parts" "$PROBE_WORK/lists/partial" "$PROBE_WORK/cache" "$PROBE_WORK/preferences.d"
     #
     # apt's own settings - a proxy above all - as the machine has them, less
     # the hooks an update runs before and after (apt-news, command-not-found,
@@ -656,68 +711,83 @@ probe_sources() {
     # its #clear wins (measured 26-12-04: a copied apt.conf.d did not).
     #
     printf '#clear APT::Update::Pre-Invoke;\n#clear APT::Update::Post-Invoke;\n#clear APT::Update::Post-Invoke-Success;\n' \
-        > "$work/probe.conf"
+        > "$PROBE_WORK/probe.conf"
     #
     # apt fetches as _apt where it can; a lists directory it cannot write is
     # fetched as root with a warning.
     #
-    chown _apt "$work/lists/partial" 2>/dev/null || true
+    chown _apt "$PROBE_WORK/lists/partial" 2>/dev/null || true
     codename="$(sed -n 's/^VERSION_CODENAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
 
     if [[ -r "$HAPRION_SOURCE" ]]; then
-        cp "$HAPRION_SOURCE" "$work/parts/haprion.sources"
-        uri="$(sed -n 's/^URIs:[[:space:]]*//p' "$HAPRION_SOURCE" | awk 'NR == 1 { print $1 }')"
+        cp "$HAPRION_SOURCE" "$PROBE_WORK/parts/haprion.sources"
+        uris="$(sed -n 's/^URIs:[[:space:]]*//p' "$HAPRION_SOURCE" | tr -s ' \t\n' '   ' | sed 's/^ //; s/ $//')"
         package=haprion-cli
         [[ "$role" == node ]] && package=haprion-node
-        [[ -z "$uri" ]] || probe_wanted+=("${uri}|${package}|any")
+        [[ -z "$uris" ]] || probe_wanted+=("${uris}|${package}|any|note")
     fi
 
-    installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
-    if { [[ -z "$installed" ]] || ! dpkg --compare-versions "$installed" ge "${HAPROXY_FLOOR}~"; } \
-        && haproxy_source; then
-        key="$(readlink -f "$(haproxy_key "$HAPROXY_KEY")")"
-        printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nSigned-By: %s\n' \
-            "$HAPROXY_URI" "$HAPROXY_SUITE" "$key" > "$work/parts/haproxy.sources"
-        probe_wanted+=("${HAPROXY_URI}|haproxy|floor")
+    if haproxy_wanted && haproxy_source; then
+        if key="$(haproxy_key "$HAPROXY_KEY" 2>/dev/null)" && [[ -r "$key" ]]; then
+            printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nSigned-By: %s\n' \
+                "$HAPROXY_URI" "$HAPROXY_SUITE" "$(readlink -f "$key")" > "$PROBE_WORK/parts/haproxy.sources"
+            probe_wanted+=("${HAPROXY_URI}|haproxy|floor|problem")
+        else
+            PROBE_PROBLEMS+=(
+                "the HAProxy repository's key ${HAPROXY_KEY} is not beside the installation steps"
+                "the steps check the repository against the key their package carries"
+                "reinstall the package: apt install --reinstall $(probe_carrier "$role"), then run this again"
+            )
+        fi
     fi
 
-    installed="$(dpkg-query -W -f='${Version}' dnsdist 2>/dev/null || true)"
-    if [[ "$installed" != 2.1.* ]]; then
-        dnsdist_line "$(readlink -f ./apt-keys/powerdns-dnsdist.asc)" > "$work/parts/dnsdist.list"
-        probe_wanted+=("https://${DNSDIST_HOST}/|dnsdist|2.1")
+    if dnsdist_wanted; then
+        if [[ -r ./apt-keys/powerdns-dnsdist.asc ]]; then
+            dnsdist_line "$(readlink -f ./apt-keys/powerdns-dnsdist.asc)" > "$PROBE_WORK/parts/dnsdist.list"
+            probe_wanted+=("https://${DNSDIST_HOST}/|dnsdist|2.1|problem")
+        else
+            PROBE_PROBLEMS+=(
+                "dnsdist's repository key powerdns-dnsdist.asc is not beside the installation steps"
+                "the steps check the repository against the key their package carries"
+                "reinstall the package: apt install --reinstall $(probe_carrier "$role"), then run this again"
+            )
+        fi
     fi
 
-    if [[ "$role" == manager && "$codename" == trixie ]] \
-        && [[ -z "$(pg_lsclusters --no-header 2>/dev/null || true)" ]]; then
+    if [[ "$role" == manager ]] && pgdg_wanted; then
         pgdg="${PGDG_KEYS}/apt.postgresql.org.asc"
         [[ -r "${PGDG_KEYS}/apt.postgresql.org.gpg" ]] && pgdg="${PGDG_KEYS}/apt.postgresql.org.gpg"
         printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nComponents: main\nSigned-By: %s\n' \
-            "$codename" "$pgdg" > "$work/parts/pgdg.sources"
-        probe_wanted+=("https://apt.postgresql.org/|postgresql-${PROBE_PG_MAJOR}|any")
+            "$codename" "$pgdg" > "$PROBE_WORK/parts/pgdg.sources"
+        probe_wanted+=("https://apt.postgresql.org/|postgresql-${PG_MAJOR}|any|problem")
     fi
 
     PROBE_ASKED=${#probe_wanted[@]}
     if (( PROBE_ASKED )); then
         local -a options=(
-            -c "${work}/probe.conf"
+            -c "${PROBE_WORK}/probe.conf"
             -o "Dir::Etc::SourceList=/dev/null"
-            -o "Dir::Etc::SourceParts=${work}/parts"
+            -o "Dir::Etc::SourceParts=${PROBE_WORK}/parts"
             -o "Dir::Etc::Preferences=/dev/null"
-            -o "Dir::Etc::PreferencesParts=${work}/preferences.d"
-            -o "Dir::State::Lists=${work}/lists"
-            -o "Dir::Cache=${work}/cache"
+            -o "Dir::Etc::PreferencesParts=${PROBE_WORK}/preferences.d"
+            -o "Dir::State::Lists=${PROBE_WORK}/lists"
+            -o "Dir::Cache=${PROBE_WORK}/cache"
         )
         #
         # Not apt_update: the lists lock it waits for is the machine's, and
         # this update takes the one in its own list directory.
         #
-        LC_ALL=C apt-get "${APT_WAIT[@]}" "${options[@]}" -o Acquire::Retries=3 -q update >"$work/update.log" 2>&1 || true
+        LC_ALL=C apt-get "${APT_WAIT[@]}" "${options[@]}" -o Acquire::Retries=3 -q update >"$PROBE_WORK/update.log" 2>&1 || true
         for entry in "${probe_wanted[@]}"; do
-            IFS='|' read -r uri package rule <<<"$entry"
+            IFS='|' read -r uris package rule kind <<<"$entry"
             offered="$(LC_ALL=C apt-cache "${options[@]}" madison "$package" 2>/dev/null \
-                | awk -F'|' -v uri="${uri%/}" 'index($3, uri) { gsub(/[[:space:]]/, "", $2); print $2 }')"
+                | awk -F'|' -v uris="$uris" '
+                    BEGIN { count = split(uris, wanted, " ") }
+                    { for (i = 1; i <= count; i++) {
+                          stem = wanted[i]; sub(/\/$/, "", stem)
+                          if (index($3, stem)) { gsub(/[[:space:]]/, "", $2); print $2; next }
+                      } }')"
             found=""
-            local version
             while read -r version; do
                 [[ -n "$version" ]] || continue
                 case "$rule" in
@@ -728,26 +798,37 @@ probe_sources() {
                 [[ -z "$found" ]] || break
             done <<<"$offered"
             [[ -n "$found" ]] && continue
-            local wanted_text="$package"
+            name="${uris%% *}"
+            wanted_text="$package"
             [[ "$rule" == floor ]] && wanted_text="HAProxy ${HAPROXY_FLOOR} or newer"
             [[ "$rule" == 2.1 ]] && wanted_text="dnsdist 2.1"
-            if [[ -z "$offered" ]]; then
-                why="$(sed -n 's/^[EW]: //p' "$work/update.log" | { grep -F "${uri%/}" || true; } | awk 'NR == 1')"
+            why="$(sed -n 's/^[EW]: //p' "$PROBE_WORK/update.log" \
+                | { grep -F "${name%/}" || true; } | awk 'NR == 1')"
+            if [[ "$kind" == note ]]; then
+                PROBE_NOTES+=("${name} did not answer with ${package}, so updates of Haprion will not reach this machine from it${why:+ (${why})}")
+            elif [[ -z "$offered" ]] && grep -qE 'NO_PUBKEY|signature|not signed|EXPKEYSIG|keyring' <<<"$why"; then
                 PROBE_PROBLEMS+=(
-                    "${uri} did not answer with ${wanted_text}"
+                    "${name} answered, and apt could not check its signature"
+                    "$why"
+                    "the key beside the installation steps does not match the repository's: reinstall $(probe_carrier "$role"), then run this again"
+                )
+            elif [[ -z "$offered" ]]; then
+                PROBE_PROBLEMS+=(
+                    "${name} did not answer with ${wanted_text}"
                     "${why:-apt fetched no list from it}"
-                    "check that this machine reaches ${uri} (a firewall, a proxy in apt's settings, DNS), then run this again"
+                    "check that this machine reaches ${name} (a firewall, a proxy in apt's settings, DNS), then run this again"
                 )
             else
                 PROBE_PROBLEMS+=(
-                    "${uri} offers no ${wanted_text}"
+                    "${name} offers no ${wanted_text}"
                     "it offers $(tr '\n' ' ' <<<"$offered" | sed 's/ $//')"
                     "run this again once the repository has it, or install ${wanted_text} from another source first"
                 )
             fi
         done
     fi
-    rm -rf "$work"
+    rm -rf -- "$PROBE_WORK"
+    trap - EXIT INT TERM
 }
 
 #
@@ -757,6 +838,9 @@ probe_sources() {
 require_sources() {
     local index
     probe_sources "$1"
+    for index in "${!PROBE_NOTES[@]}"; do
+        warn "${PROBE_NOTES[index]}"
+    done
     if (( ${#PROBE_PROBLEMS[@]} == 0 )); then
         case "$PROBE_ASKED" in
             0) log "  ok       no package source needed" ;;

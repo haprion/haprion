@@ -169,6 +169,9 @@ setup_check_ports() {
 setup_check_sources() {
     local index
     probe_sources manager
+    for index in "${!PROBE_NOTES[@]}"; do
+        setup_note "${PROBE_NOTES[index]}"
+    done
     for (( index = 0; index < ${#PROBE_PROBLEMS[@]}; index += 3 )); do
         setup_problem "${PROBE_PROBLEMS[index]}" "${PROBE_PROBLEMS[index + 1]}" \
             "${PROBE_PROBLEMS[index + 2]}"

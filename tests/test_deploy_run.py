@@ -35,6 +35,7 @@ def deploy(
     preflight: CertificatePreflight | None = None,
     logs_traffic_stream: bool = False,
     pause: Any = None,
+    operation: str = deploy_run.OPERATION,
 ) -> tuple[int, str]:
     """Run one deploy. The report is kept aside for the cases that inspect it."""
 
@@ -64,6 +65,7 @@ def deploy(
         logs_traffic_stream=logs_traffic_stream,
         pause=sleep,
         clock=lambda: now,
+        operation=operation,
     )
     LAST_REPORT[:] = [outcome.report]
     # Every run must also make a valid answer: a partial that kept its error
@@ -1027,45 +1029,45 @@ class TrafficStreamPreflightTests(unittest.TestCase):
         self.assertEqual(sorted(cluster.triggered), ["node-a", "node-b"])
 
 
-class HaproxyFloorPreflightTests(unittest.TestCase):
-    """26-12-04: no release is sent to a cluster with a node below `haproxy_versions.FLOOR`.
+class HaproxyFloorWarningTests(unittest.TestCase):
+    """26-12-04: a node below `haproxy_versions.FLOOR` is deployed to, with a warning.
 
     Every backend has a GUID, and below 3.4.8 HAProxy attaches a backend's own
     counters to the wrong one of two places after a reload (haproxy/haproxy#3527).
+    A refusal held certificates and reverts behind a HAProxy upgrade (review
+    26-12-04, P2-1; B548).
     """
 
-    def test_a_node_below_the_floor_is_refused_before_anything_is_sent(self) -> None:
+    def floor_warnings(self) -> list[tuple[str | None, str]]:
+        return [
+            (warning.node, warning.message)
+            for warning in LAST_REPORT[0].warnings
+            if warning.code == "haproxy_below_floor"
+        ]
+
+    def test_a_node_below_the_floor_is_deployed_to_and_named(self) -> None:
         cluster = pair()
         cluster.node("node-b").haproxy_version = "3.4.7-1ppa1~resolute"
 
         code, shown = deploy(cluster)
 
-        self.assertEqual(cluster.triggered, [])
-        self.assertEqual(code, exit_codes.BLOCKED)
-        self.assertIn("ERROR: [haproxy_below_floor]", shown)
-        self.assertIn("written for HAProxy 3.4.8 or newer, and node-b runs 3.4.7", shown)
-        self.assertIn("sudo apt upgrade", shown)
-        self.assertNotIn("node-a runs", shown)
-        report = LAST_REPORT[0]
-        self.assertEqual(report.outcome.value, "blocked")
-        assert report.error is not None
-        self.assertEqual(report.error.code, "haproxy_below_floor")
-        self.assertEqual(
-            report.error.details,
-            {"nodes": ["node-b"], "floor": "3.4.8", "next_command": "sudo apt upgrade"},
-        )
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(cluster.triggered), ["node-a", "node-b"])
+        self.assertIn("WARNING: node-b runs HAProxy 3.4.7, older than 3.4.8", shown)
+        self.assertIn("sudo apt install --only-upgrade haproxy", shown)
+        self.assertIn("haprion-status shows it running", shown)
+        self.assertEqual([node for node, _ in self.floor_warnings()], ["node-b"])
 
-    def test_every_node_below_it_is_named(self) -> None:
+    def test_once_per_node_however_many_rounds_the_run_takes(self) -> None:
         cluster = pair()
         cluster.node("node-a").haproxy_version = "3.4.6-1"
         cluster.node("node-b").haproxy_version = "3.4.7-1"
 
-        code, shown = deploy(cluster)
+        deploy(cluster)
 
-        self.assertEqual(code, exit_codes.BLOCKED)
-        self.assertIn("node-a runs 3.4.6, node-b runs 3.4.7", shown)
+        self.assertEqual([node for node, _ in self.floor_warnings()], ["node-a", "node-b"])
 
-    def test_nodes_on_the_floor_or_newer_are_deployed(self) -> None:
+    def test_nodes_on_the_floor_or_newer_say_nothing(self) -> None:
         cluster = pair()
         cluster.node("node-a").haproxy_version = "3.4.8-1ppa1~resolute"
         cluster.node("node-b").haproxy_version = "3.5.0-1"
@@ -1073,27 +1075,52 @@ class HaproxyFloorPreflightTests(unittest.TestCase):
         code, _ = deploy(cluster)
 
         self.assertEqual(code, 0)
-        self.assertEqual(sorted(cluster.triggered), ["node-a", "node-b"])
+        self.assertEqual(self.floor_warnings(), [])
 
-    def test_a_node_that_does_not_say_is_not_judged(self) -> None:
+    def test_a_stopped_haproxy_is_judged_by_its_package(self) -> None:
+        """Review 26-12-04, P3-7: a stopped HAProxy starts on the package it has."""
+
+        cluster = pair()
+        node = cluster.node("node-b")
+        node.haproxy_version = None
+        node.haproxy_package = "3.4.7-1ppa1~resolute"
+
+        deploy(cluster)
+
+        self.assertEqual([node for node, _ in self.floor_warnings()], ["node-b"])
+
+    def test_a_node_that_says_neither_is_not_judged(self) -> None:
         cluster = pair()
         cluster.node("node-b").haproxy_version = None
 
-        code, _ = deploy(cluster)
+        deploy(cluster)
+
+        self.assertEqual(self.floor_warnings(), [])
+
+    def test_a_certificate_deploy_says_nothing_of_it(self) -> None:
+        """Review 26-12-04, P2-1: certbot's hook, NDES renewals and *Add node* run it."""
+
+        cluster = pair()
+        cluster.node("node-b").haproxy_version = "3.4.7-1"
+
+        code, shown = deploy(cluster, operation=deploy_run.CERT_OPERATION)
 
         self.assertEqual(code, 0)
-        self.assertEqual(sorted(cluster.triggered), ["node-a", "node-b"])
-
-    def test_an_unreachable_node_below_it_is_left_to_the_loop(self) -> None:
-        cluster = pair()
-        node = cluster.node("node-b")
-        node.haproxy_version = "3.4.7-1"
-        node.answers = "null"
-
-        code, shown = deploy(cluster)
-
         self.assertNotIn("haproxy_below_floor", shown)
-        self.assertNotEqual(code, exit_codes.BLOCKED)
+        self.assertNotIn("older than 3.4.8", shown)
+
+    def test_a_run_with_nothing_to_deploy_says_nothing_of_it(self) -> None:
+        """Review 26-12-04, P3-8."""
+
+        cluster = pair()
+        cluster.node("node-b").haproxy_version = "3.4.7-1"
+        for node in cluster.nodes:
+            node.release_hash = TARGET_HASH
+
+        code, shown = deploy(cluster, expected_hash=TARGET_HASH)
+
+        self.assertEqual((code, cluster.triggered), (0, []))
+        self.assertNotIn("older than 3.4.8", shown)
 
 
 class CertificatePreflightTests(unittest.TestCase):

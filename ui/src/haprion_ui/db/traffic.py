@@ -18,8 +18,12 @@ def record_metric_samples(
     *,
     cluster: str,
     result: Mapping[str, Any],
+    settle_seconds: int | None = None,
 ) -> int:
     """Append one poll's samples. Returns how many rows were written.
+
+    `settle_seconds` is `metrics.samples`': how long after a reload a node
+    below the HAProxy floor has its pools' own counters left out.
 
     Append, never replace, which is what separates these tables from every
     cache above: a cache answers what is true now and a sample answers what was
@@ -43,7 +47,7 @@ def record_metric_samples(
     key includes the timestamp precisely so both survive.
     """
 
-    frontends, members = metrics.samples(result)
+    frontends, members = metrics.samples(result, settle_seconds=settle_seconds)
     member_columns = (*metrics.METRIC_COUNTERS, *metrics.DNS_COUNTERS, *metrics.SYSLOG_COUNTERS)
     if not frontends and not members:
         return 0

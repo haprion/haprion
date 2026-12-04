@@ -38,7 +38,7 @@ SHELL_UPDATE = 'if output="$(apt-get -o Acquire::Retries=3 update -q 2>&1)"; the
 #
 PROBE_UPDATE = (
     'LC_ALL=C apt-get "${APT_WAIT[@]}" "${options[@]}" -o Acquire::Retries=3 -q update '
-    '>"$work/update.log" 2>&1 || true'
+    '>"$PROBE_WORK/update.log" 2>&1 || true'
 )
 #
 # apt-get run as a command - at the start of one, after `$(`, a pipe or an

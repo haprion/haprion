@@ -118,7 +118,7 @@ GITIGNORE = "*.swp\n*~\n.#*\n"
 SHM_STATS_FILE = "/run/haproxy/stats.shm"
 #
 # How many objects that file may hold (B487). HAProxy 3.4's own limit is 2000,
-# and every frontend, listener and server the generator gives a GUID takes
+# and every frontend, listener, backend and server the generator gives a GUID takes
 # one: a publish of about 700 objects was refused ("maximum number already
 # reached (2000)", 26-11-05). The limit is only a ceiling - the file grows with
 # the objects in use, about 0.7 KiB each, and 200 000 or 1 000 000 gave the

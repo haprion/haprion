@@ -30,7 +30,7 @@ need_root
 # UI package does not depend on it and `apt autoremove` would otherwise offer
 # to take the database server away.
 #
-PG_MAJOR=18
+# PG_MAJOR is node-lib.sh's, which the source probe reads too (review 26-12-04).
 PG_OLDEST=16
 PGDG_SCRIPT="${PGDG_SCRIPT:-/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh}"
 PGDG_UNATTENDED="/etc/apt/apt.conf.d/52haprion-postgresql"
@@ -50,7 +50,7 @@ idle_postgresql() {
 }
 
 ensure_postgresql() {
-    local running idle candidate
+    local running idle
     running="$(running_postgresql)"
     if [[ -n "$running" ]]; then
         (( ${running%%.*} >= PG_OLDEST )) \
@@ -66,8 +66,11 @@ ensure_postgresql() {
         || fail "PostgreSQL is here and no cluster runs: ${idle}" \
                 "a second major version would be installed beside it, on another port" \
                 "start it, or promote it if it is a standby (pg_ctlcluster <version> <name> start|promote), and run this step again"
-    candidate="$(apt-cache policy "postgresql-${PG_MAJOR}" 2>/dev/null | awk '/Candidate:/ { print $2 }')"
-    if [[ -z "$candidate" || "$candidate" == "(none)" ]]; then
+    #
+    # The same question the source probe asked before step 1 (pgdg_wanted):
+    # nothing runs and is idle by now, so it is whether the lists offer it.
+    #
+    if pgdg_wanted; then
         [[ -x "$PGDG_SCRIPT" ]] \
             || die "PostgreSQL: ${PGDG_SCRIPT} is missing (the postgresql-common package carries it)"
         "$PGDG_SCRIPT" -y >/dev/null || die "PostgreSQL: the project's repository could not be set up"

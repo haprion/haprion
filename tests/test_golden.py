@@ -29,6 +29,7 @@ from haprion.generate import (
     HTTP_TRAFFIC_LOG_FORMAT,
     NODE_CERTIFICATE_DIR,
     TRAFFIC_LOG_PROFILE,
+    WAF_BACKEND,
     GeneratorError,
     generate,
 )
@@ -135,7 +136,12 @@ class EveryBackendCarriesAGuid(unittest.TestCase):
         text = generate_module._waf_backend_file()
 
         self.assertEqual(len(_backend_guids(text)), 1)
-        self.assertIn("    guid be:cluster-waf.", text)
+        #
+        # In the generator's own space: an object called `cluster-waf` with a
+        # pool called `engine` cannot meet it (review 26-12-04, P3-5).
+        #
+        self.assertIn(f"    guid {backend_guid('mgd', WAF_BACKEND)}\n", text)
+        self.assertNotIn(backend_guid("cluster-waf", "engine"), text)
 
     def test_the_guid_is_the_one_guid_py_names(self) -> None:
         text = "\n".join(produced(GOLDEN / "minimal").values())

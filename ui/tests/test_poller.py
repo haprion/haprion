@@ -1952,3 +1952,44 @@ class MainWithTheRealReaders(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheSettleTimeReachesTheStatusSamples(unittest.TestCase):
+    """B548: two poll intervals, so the first reading after a reload falls inside them."""
+
+    def sampled(self, settles: bool) -> dict[str, object]:
+        seen: dict[str, object] = {}
+
+        class Connection:
+            def __enter__(self) -> Connection:
+                return self
+
+            def __exit__(self, *_exc: object) -> None:
+                return None
+
+            def commit(self) -> None:
+                return None
+
+        class Pool:
+            def connection(self) -> Connection:
+                return Connection()
+
+        def sample(_connection: object, **given: object) -> int:
+            seen.update(given)
+            return 0
+
+        source = poller.Source(
+            "status", None, lambda *_a, **_k: None, sample=sample, settles=settles
+        )
+        poller._sample(Pool(), source, cluster="alpha", result={"nodes": []}, interval_seconds=30)
+        return seen
+
+    def test_the_status_reading_gives_two_intervals(self) -> None:
+        self.assertEqual(self.sampled(True)["settle_seconds"], 60)
+
+    def test_another_reading_is_given_none(self) -> None:
+        self.assertNotIn("settle_seconds", self.sampled(False))
+
+    def test_the_status_source_is_the_one_that_settles(self) -> None:
+        settling = [source.operation for source in poller.SOURCES if source.settles]
+        self.assertEqual(settling, ["status"])

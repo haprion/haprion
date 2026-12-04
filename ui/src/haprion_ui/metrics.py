@@ -26,6 +26,7 @@ from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from haprion import haproxy_versions
 from haprion.digits import is_digits
 from haprion.generate import (
     METRICS_FRONTEND,
@@ -160,8 +161,21 @@ def _entries(value: object) -> Sequence[Any]:
     return ()
 
 
-def samples(result: Mapping[str, Any]) -> tuple[list[FrontendSample], list[MemberSample]]:
+def samples(
+    result: Mapping[str, Any], *, settle_seconds: int | None = None
+) -> tuple[list[FrontendSample], list[MemberSample]]:
     """What one status reading is worth keeping, split the way B94 splits it.
+
+    **A pool's own counters are left out, briefly, on a node below the HAProxy
+    floor** (B548). Every backend has a GUID, and HAProxy older than 3.4.8
+    attaches a backend's counters to the other of two places after a reload,
+    so the pool's row then carries the figures of the process before last. The
+    database reads that first reading as a restart and counts all of it again
+    - a false peak. While such a node's HAProxy has run for less than
+    `settle_seconds` (the poller gives two intervals, so the first reading
+    after a reload always falls inside it) the row is kept with its counters
+    null: a short gap instead. Readings after that are differences within one
+    process, and right.
 
     **Frontends come from every node.** A standby's `req_tot` of zero is a real
     measurement and the expected one; a standby whose frontend counted anything
@@ -198,14 +212,22 @@ def samples(result: Mapping[str, Any]) -> tuple[list[FrontendSample], list[Membe
 
         runtime = status.get("runtime")
         uptime = _count(runtime.get("uptime_sec")) if isinstance(runtime, Mapping) else None
+        settling = (
+            settle_seconds is not None
+            and uptime is not None
+            and uptime < settle_seconds
+            and isinstance(runtime, Mapping)
+            and haproxy_versions.below_floor(runtime.get("version")) is not None
+        )
         #
         # Whether HAProxy keeps this node's counters across a reload (N3): its
         # uptime starts again either way, and this says whether the counters
         # did. A pool's own row too since 26-12-04, when backends got their
-        # GUID back (`guid.py`; a deploy refuses a node below 3.4.8, which
-        # cannot carry them). A row that started again all the same - the first
-        # reload into a GUID it did not have - has a counter that went down,
-        # which the database reads as a restart whatever this says.
+        # GUID back (`guid.py`). The first reload into a GUID a pool did not
+        # have starts its row again all the same; the database reads that as a
+        # restart when a counter went down, which is nearly always - a pool so
+        # quiet that it passed its old figures before the next reading is
+        # undercounted once. Below the floor, see `settle_seconds` above.
         #
         shared = runtime.get("shared_counters") if isinstance(runtime, Mapping) else None
         kept = shared if isinstance(shared, bool) else None
@@ -247,7 +269,9 @@ def samples(result: Mapping[str, Any]) -> tuple[list[FrontendSample], list[Membe
                     status=_text(row.get("status")),
                     check_status=_text(row.get("check_status")),
                     check_code=_text(row.get("check_code")),
-                    counters=_counters(row.get("counters")),
+                    counters={}
+                    if settling and member == POOL_ROW
+                    else _counters(row.get("counters")),
                     counters_kept=kept,
                 )
             )

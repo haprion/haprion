@@ -704,11 +704,31 @@ def validate_in_sandbox(
             memory_max=haproxy_memory_max(_candidate_bytes(candidate_root)),
         )
     )
+    result = _with_room_advice(result)
     if result.valid and (candidate_root / WAF_TARGET / "coraza.yaml").exists():
         result = _then(result, _waf_engine(candidate_root, request_id))
     if result.valid and (candidate_root / DNS_TARGET / "dnsdist.conf").exists():
         result = _then(result, _dnsdist(candidate_root, request_id))
     return result
+
+
+#
+# What HAProxy says when the counters file has no room for every GUID, and what
+# to do about it: a cluster made before its core carried the line has HAProxy's
+# own 2000, and every backend has a GUID again (review 26-12-04, P3-10).
+#
+NO_ROOM = "maximum number already reached"
+ROOM_ADVICE = (
+    "\nThe counters file has no room for every object with a GUID. Add "
+    "`shm-stats-file-max-objects 1000000` under `global` in the cluster's core/haproxy.cfg "
+    "(docs/user-manual.md, 'Counters across a reload'), then publish again.\n"
+)
+
+
+def _with_room_advice(result: ValidationResult) -> ValidationResult:
+    if result.valid or NO_ROOM not in result.diagnostics:
+        return result
+    return ValidationResult(False, (result.diagnostics + ROOM_ADVICE)[-16384:])
 
 
 def _then(first: ValidationResult, second: ValidationResult) -> ValidationResult:

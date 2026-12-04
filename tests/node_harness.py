@@ -121,6 +121,10 @@ class FakeNode:
     # so a raised floor moves every scenario with it.
     #
     haproxy_version: str | None = f"{FLOOR}-1"
+    #
+    # HAProxy's package as the node lists it; None leaves `packages` out.
+    #
+    haproxy_package: str | None = None
 
     def status(self) -> Any:
         if self.answers == "null":
@@ -161,6 +165,11 @@ class FakeNode:
             **({} if self.blocklists is None else {"blocklists": self._listed(self.blocklists)}),
             **({} if self.peers is None else {"peers": self.peers}),
             **({"traffic_stream": None} if self.reports_traffic_stream else {}),
+            **(
+                {}
+                if self.haproxy_package is None
+                else {"packages": {"haproxy": self.haproxy_package}}
+            ),
         }
 
     def _addresses(self) -> Any:

@@ -153,6 +153,11 @@ class Source:
     #
     sample: Callable[..., int] | None = None
     #
+    # Whether `sample` takes the poller's settle time (`metrics.samples`): the
+    # status reading's does, the version listing's does not.
+    #
+    settles: bool = False
+    #
     # What to ask for beyond the reading itself, decided from what is already
     # kept. The version listing uses it to name the versions whose diff it has
     # not fetched yet (B220, 2026-10-01): a diff never changes, so each one is
@@ -347,6 +352,7 @@ SOURCES: tuple[Source, ...] = (
         db.record_cluster_status,
         partial_ok=True,
         sample=db.record_metric_samples,
+        settles=True,
         events=db.record_node_events,
     ),
     Source("inventory", run_inventory_helper, db.record_cluster_inventory),
@@ -555,7 +561,14 @@ def _judge(
     }
 
 
-def _sample(pool: Any, source: Source, *, cluster: str, result: Mapping[str, Any]) -> None:
+def _sample(
+    pool: Any,
+    source: Source,
+    *,
+    cluster: str,
+    result: Mapping[str, Any],
+    interval_seconds: int = DEFAULT_POLL_INTERVAL_SECONDS,
+) -> None:
     """Write this reading's samples, and never let that failure reach the poll.
 
     A partial reading is sampled too: the nodes that answered are exactly the
@@ -571,7 +584,12 @@ def _sample(pool: Any, source: Source, *, cluster: str, result: Mapping[str, Any
         return
     try:
         with pool.connection() as connection:
-            written = source.sample(connection, cluster=cluster, result=result)
+            #
+            # Two intervals: the first reading after a reload always falls
+            # inside them, however the poll lands (B548).
+            #
+            settle = {"settle_seconds": 2 * interval_seconds} if source.settles else {}
+            written = source.sample(connection, cluster=cluster, result=result, **settle)
             connection.commit()
     except Exception as exc:  # noqa: BLE001 - a sample is never worth a failed pass
         logger.warning("cluster %s samples not written: %s", cluster, exc)
@@ -1415,7 +1433,13 @@ def _poll_cluster_sources(
                     poll_error=reading.get("poll_error"),
                 )
                 connection.commit()
-            _sample(pool, source, cluster=cluster, result=reading["result"])
+            _sample(
+                pool,
+                source,
+                cluster=cluster,
+                result=reading["result"],
+                interval_seconds=interval_seconds,
+            )
         except Exception:  # any failure to store is this reading's alone
             logger.exception("cluster %s %s: the reading was not stored", cluster, source.operation)
             continue

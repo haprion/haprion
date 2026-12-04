@@ -32,8 +32,6 @@ from haprion import exit_codes, held_ports, node_enrollment, server_names
 from haprion.cert_issue import IssueError, parse_domain
 from haprion.deploy_run import (
     CERTIFICATES_NOT_DEPLOYED,
-    HAPROXY_BELOW_FLOOR,
-    HAPROXY_FLOOR_NEXT_COMMAND,
     TRAFFIC_STREAM_NEXT_COMMAND,
     TRAFFIC_STREAM_NOT_PREPARED,
 )
@@ -769,22 +767,21 @@ def _newest_finished(rows: Iterable[Job]) -> dict[str, int]:
 
 #
 # The deploy refusals that are fixed with a command on the node, and the
-# command each falls back on when the job's details do not carry one.
+# command each falls back on when the job's details do not carry one. A node
+# below the HAProxy floor is a warning, not one of these (B548).
 #
 NODE_COMMAND_BLOCKS = {
     TRAFFIC_STREAM_NOT_PREPARED: TRAFFIC_STREAM_NEXT_COMMAND,
-    HAPROXY_BELOW_FLOOR: HAPROXY_FLOOR_NEXT_COMMAND,
 }
 
 
 def node_command_block(job: Job) -> tuple[str, str] | None:
     """The sentence and the command of a deploy refused for something fixed on the node.
 
-    A node that cannot hold the traffic socket, or one whose HAProxy is older
-    than the floor (26-12-04). Nothing on the page fixes either - the command
-    is run on the node - so, unlike the certificate block, every reader is
-    given both, whether or not they have diagnostics. Read defensively like
-    `certificate_block`.
+    A node that cannot hold the traffic socket. Nothing on the page fixes it -
+    the command is run on the node - so, unlike the certificate block, every
+    reader is given both, whether or not they have diagnostics. Read
+    defensively like `certificate_block`.
     """
 
     if ending_step(job) != "deploy" or job.state != "blocked":
@@ -1478,17 +1475,17 @@ def build_job_overview(
         blocked = block is not None and block.job_id == job.id
         if blocked and cluster is not None:
             captioned.add(cluster)
-        traffic = node_command_block(job)
+        on_node = node_command_block(job)
         views.append(
             _view(
                 job,
                 current,
-                command_for_all=traffic is not None,
+                command_for_all=on_node is not None,
                 follow_up=(
                     block.sentence
                     if blocked and block is not None
-                    else traffic[0]
-                    if traffic is not None
+                    else on_node[0]
+                    if on_node is not None
                     else _owed_sentence(job)
                     if show
                     else None
@@ -1496,8 +1493,8 @@ def build_job_overview(
                 next_command=(
                     block.next_command
                     if blocked and block is not None
-                    else traffic[1]
-                    if traffic is not None
+                    else on_node[1]
+                    if on_node is not None
                     else command
                     if show
                     else None

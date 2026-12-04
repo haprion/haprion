@@ -515,6 +515,34 @@ class AValidatorOlderThanTheConfiguration(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+class ACountersFileWithoutRoom(unittest.TestCase):
+    """Review 26-12-04, P3-10: an older core has HAProxy's 2000, and backends have GUIDs again."""
+
+    def validate(self, stdout: str, code: int) -> candidate_validation.ValidationResult:
+        def ran(_command: list[str]) -> tuple[int, str]:
+            return code, stdout
+
+        with (
+            tempfile.TemporaryDirectory() as raw,
+            mock.patch.object(candidate_validation, "_run_unit", ran),
+        ):
+            return candidate_validation.validate_in_sandbox(
+                Path(raw), "1111", version=lambda: "3.4.9"
+            )
+
+    def test_haproxys_refusal_comes_with_the_line_to_add(self) -> None:
+        result = self.validate(
+            "[ALERT] config : shm-stats-file: maximum number already reached (2000)\n", 1
+        )
+        self.assertFalse(result.valid)
+        self.assertIn("maximum number already reached (2000)", result.diagnostics)
+        self.assertIn("shm-stats-file-max-objects 1000000", result.diagnostics)
+
+    def test_another_refusal_is_left_as_haproxy_said_it(self) -> None:
+        result = self.validate("[ALERT] config : unknown keyword 'frob'\n", 1)
+        self.assertNotIn("shm-stats-file-max-objects", result.diagnostics)
+
+
 class CandidateLimitTests(unittest.TestCase):
     """A request is capped hard; a candidate the helper derived is capped for the product's scale."""
 

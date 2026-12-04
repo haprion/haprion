@@ -4849,7 +4849,9 @@ makes it a different server, which starts again. Reordering a pool changes nothi
 
 - **A pool's own figures need HAProxy 3.4.8 or newer.** Older 3.4 releases attach a pool's own counters
   to the other of two places in the file on each reload, so its totals show the figures of the process
-  before last. A deploy therefore refuses a node whose HAProxy is older than 3.4.8
+  before last. A deploy to such a node warns (`haproxy_below_floor`). The interface leaves the pool's own
+  figures out for two poll intervals after each reload there: its graph has a short gap, not a false
+  peak. The exporter's pool row still alternates
   ([Keeping HAProxy current](#keeping-haproxy-current)).
 - **A restart still resets everything.** HAProxy gives the file up when it is stopped properly, and
   `/run` is emptied when the node starts. HAProxy opens the file as root before it changes into its
@@ -6114,9 +6116,8 @@ host last. Then the checker is never the newer of the two.
 
 **One node at a time is fine, and it is shown.** You can patch one node and leave the other a day or two -
 to try a release before the second node gets it, with the old one still there to go back to. Nothing
-here refuses a deploy over it, as long as both run HAProxy 3.4.8 or newer. A deploy refuses a cluster with a
-node whose running HAProxy is older than that, before it touches any node (`haproxy_below_floor`). The
-dashboard shows it on the node that is behind, in its *Runtime* cell, until both match. `haprion-status`
+here refuses a deploy over it. A node whose HAProxy is older than 3.4.8 gets a warning in the deploy
+(`haproxy_below_floor`), since a pool's own counters are not carried there. The dashboard shows it on the node that is behind, in its *Runtime* cell, until both match. `haprion-status`
 shows the same on that node's `HAProxy ver:` line. The notes are:
 
 - `Older than 3.4.9` - its HAProxy process is an older release than another node's, or than 3.4.8. This is

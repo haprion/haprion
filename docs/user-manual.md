@@ -6067,17 +6067,18 @@ still exits 0.
 
 ### Keeping HAProxy current
 
-The configuration this project generates is written for **HAProxy 3.4 or newer**. Debian 13 ships 3.0, and
-Ubuntu 26.04 ships 3.2.
+The configuration this project generates is written for **HAProxy 3.4.8 or newer**. Debian 13 ships 3.0, and
+Ubuntu 26.04 ships 3.2. 3.4.8 is the first release that keeps a pool's own counters across a reload
+([Counters across a reload](#counters-across-a-reload)).
 
 Where a host has an older HAProxy, the installation steps (step 1 on the management host, step 4 on a
-node) add the HAProxy maintainer's repository and install 3.4 from it: Vincent Bernat's PPA on Ubuntu, or
+node) add the HAProxy maintainer's repository and install the 3.4 branch from it: Vincent Bernat's PPA on Ubuntu, or
 `haproxy.debian.net` on Debian, with a pin. These are the same key, source and pin a restored node gets.
 They install the newest 3.4 the repository offers. If apt cannot install that one, because the repository
-has published a build whose dependencies the distribution does not have, they install the newest older 3.4
-that apt can install, and say so in a warning. Nothing is held: `apt upgrade` takes the newer one as soon as
-the repository mends it. The steps leave alone a host already on 3.4 or newer, whatever source it came from, and never upgrade a
-node that already serves a release. A publish on a management host older than 3.4 is refused with a
+has published a build whose dependencies the distribution does not have, they install the newest older one
+that apt can install, and say so in a warning. They never install one older than 3.4.8. Nothing is held: `apt upgrade` takes the newer one as soon as
+the repository mends it. The steps leave alone a host already on HAProxy 3.4.8 or newer, whatever source it came from, and never upgrade a
+node that already serves a release. A publish on a management host older than 3.4.8 is refused with a
 sentence saying so, rather than with HAProxy's own error.
 
 After that, which HAProxy version runs, and when it is upgraded, is up to you. That is a boundary in the
@@ -6484,7 +6485,7 @@ rest of the manager's packages - so one `apt install` on each machine brings eve
   it would depend on whatever role attribute happened to be set when the grant was made.
 - **On every node**, the `haprion-node` package and the join install HAProxy, keepalived, rsyslog, dnsdist
   and what the scripts need.
-- **HAProxy 3.4 or newer** on both. Where the distribution's HAProxy is older, the installation steps add
+- **HAProxy 3.4.8 or newer** on both. Where the distribution's HAProxy is older, the installation steps add
   the HAProxy maintainer's repository and install it from there
   ([Keeping HAProxy current](#keeping-haproxy-current)).
 
@@ -6510,8 +6511,8 @@ branch instead, the installation takes HAProxy from the repositories that
 They follow upstream closely but not instantly. A point release has reached them a day or two after
 haproxy.org announced it, and `apt` offers it only after its next list update after that.
 
-**The installation steps set this up themselves**, wherever a host's HAProxy is older than 3.4: step 1 on
-the manager, `04-node-prepare` on a node. A host that already runs 3.4 or newer keeps the source it has.
+**The installation steps set this up themselves**, wherever a host's HAProxy is older than 3.4.8: step 1 on
+the manager, `04-node-prepare` on a node. A host that already runs HAProxy 3.4.8 or newer keeps the source it has.
 For the branch's repository, the step writes three files:
 
 - the repository's signing key, shipped beside the steps, as

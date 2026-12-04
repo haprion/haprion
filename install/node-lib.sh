@@ -426,13 +426,21 @@ ensure_dnsdist() {
 # a restored node gets, from `haproxy_repository.repository_files`; a test
 # holds the two to the same bytes.
 #
-# Only where HAProxy is older than the branch. A host that already runs it,
+# Only where HAProxy is older than the floor. A host that already runs it,
 # from whatever source a person chose, is left exactly as it is: keeping
 # HAProxy current stays with the operator (the manual's "Keeping HAProxy
 # current"). And on a node, only while it serves no release - an upgrade
 # restarts the data plane, which this step never does to live traffic.
 #
-HAPROXY_BRANCH="3.4"
+# The floor is the oldest release the generated configuration is written for,
+# patch level included: 3.4.8 is the first that carries a backend's own
+# counters across a reload (haproxy/haproxy#3527), and every backend has a
+# GUID again (26-12-04). `haproxy_versions.FLOOR` is the one source; a test
+# holds this line, the manager's validator and the documents to it. The
+# branch - the repository's name for it - is the floor's first two parts.
+#
+HAPROXY_FLOOR="3.4.8"
+HAPROXY_BRANCH="${HAPROXY_FLOOR%.*}"
 OS_RELEASE="${OS_RELEASE:-/etc/os-release}"
 HAPROXY_CURRENT="${HAPROXY_CURRENT:-/etc/haproxy/current}"
 
@@ -460,7 +468,7 @@ ensure_system_bus() {
 }
 
 #
-# The newest HAProxy of the branch this machine can install. A repository can
+# The newest HAProxy of the branch, at or above the floor, this machine can install. A repository can
 # publish a build its distribution cannot take: haproxy.debian.net's
 # 3.4.9-1~bpo13+1 for Debian 13 asked for libpcre2-8-0 10.47 while trixie had
 # 10.46 (26-11-28), and apt refused the install outright. So apt is asked
@@ -477,7 +485,7 @@ haproxy_installable() {
     fi
     while read -r version; do
         [[ -n "$version" ]] || continue
-        dpkg --compare-versions "$version" ge "${HAPROXY_BRANCH}~" || continue
+        dpkg --compare-versions "$version" ge "${HAPROXY_FLOOR}~" || continue
         dpkg --compare-versions "$version" lt "$candidate" || continue
         [[ -z "$best" ]] || dpkg --compare-versions "$version" gt "$best" || continue
         if LC_ALL=C apt-get "${APT_WAIT[@]}" -s -q install "haproxy=${version}" >/dev/null 2>&1; then
@@ -498,16 +506,16 @@ haproxy_refusal() {
 ensure_haproxy() {
     local role="${1:-}" installed id codename key keyring suite uri pin release candidate version
     installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
-    if [[ -n "$installed" ]] && dpkg --compare-versions "$installed" ge "${HAPROXY_BRANCH}~"; then
+    if [[ -n "$installed" ]] && dpkg --compare-versions "$installed" ge "${HAPROXY_FLOOR}~"; then
         log "  ok       haproxy ${installed}"
         return 0
     fi
     if [[ "$role" == node ]]; then
         release="$(readlink -e "$HAPROXY_CURRENT" 2>/dev/null || true)"
         if [[ -n "$release" && "${release##*/}" != 00000000-000000 ]]; then
-            fail "HAProxy ${installed:-(none)} is older than ${HAPROXY_BRANCH}, and this node serves a release" \
+            fail "HAProxy ${installed:-(none)} is older than ${HAPROXY_FLOOR}, and this node serves a release" \
                  "upgrading it restarts HAProxy, which this step does not do to a node carrying traffic" \
-                 "upgrade HAProxy to ${HAPROXY_BRANCH} in a maintenance window, then run this step again"
+                 "upgrade HAProxy to ${HAPROXY_FLOOR} or newer in a maintenance window, then run this step again"
         fi
     fi
     id="$(sed -n 's/^ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
@@ -545,13 +553,13 @@ ensure_haproxy() {
     apt_update || die "HAProxy: apt-get update failed"
     candidate="$(apt_candidate haproxy)"
     if [[ -z "$candidate" || "$candidate" == "(none)" ]] \
-        || ! dpkg --compare-versions "$candidate" ge "${HAPROXY_BRANCH}~"; then
-        die "HAProxy: ${uri} offers no ${HAPROXY_BRANCH} (apt would install '${candidate:-nothing}');" \
+        || ! dpkg --compare-versions "$candidate" ge "${HAPROXY_FLOOR}~"; then
+        die "HAProxy: ${uri} offers no ${HAPROXY_FLOOR} or newer (apt would install '${candidate:-nothing}');" \
             "check that this machine reaches it, then run this step again"
     fi
     version="$(haproxy_installable "$candidate")"
     if [[ -z "$version" ]]; then
-        fail "HAProxy: ${uri} offers ${candidate}, and neither it nor an older ${HAPROXY_BRANCH} can be installed here" \
+        fail "HAProxy: ${uri} offers ${candidate}, and neither it nor an older one from ${HAPROXY_FLOOR} on can be installed here" \
              "$(haproxy_refusal)" \
              "the repository has published a build this distribution cannot take; run this step again once it is mended"
     fi
@@ -568,8 +576,8 @@ ensure_haproxy() {
         install -y -q "haproxy=${version}" >/dev/null \
         || die "HAProxy: the package could not be installed from ${uri}"
     installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
-    dpkg --compare-versions "$installed" ge "${HAPROXY_BRANCH}~" \
-        || die "HAProxy: expected ${HAPROXY_BRANCH} or newer, found '${installed}'"
+    dpkg --compare-versions "$installed" ge "${HAPROXY_FLOOR}~" \
+        || die "HAProxy: expected ${HAPROXY_FLOOR} or newer, found '${installed}'"
     log "  ok       haproxy ${installed} (from ${uri})"
     #
     # A running HAProxy keeps the command line it was started with, and its

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import tempfile
 import unittest
@@ -262,7 +261,7 @@ class TheWafLayerIsValidatedByTheEngine(unittest.TestCase):
                 mock.patch.object(candidate_validation, "_run_unit", ran),
                 mock.patch("haprion.candidate_validation.os.sysconf", lambda _name: 1024**2),
             ):
-                candidate_validation.validate_in_sandbox(root, "1111", version=lambda: "3.4.7")
+                candidate_validation.validate_in_sandbox(root, "1111", version=lambda: "3.4.8")
         [command] = calls
         self.assertIn("MemoryMax=464M", command)
 
@@ -478,14 +477,22 @@ class TheValidatorVersion(unittest.TestCase):
 class AValidatorOlderThanTheConfiguration(unittest.TestCase):
     """Fas 18, 26-10-15: Debian 13's own HAProxy 3.0 failed on `shm-stats-file`."""
 
-    def test_older_than_the_branch_is_said_in_words(self) -> None:
+    def test_older_than_the_floor_is_said_in_words(self) -> None:
         reason = candidate_validation.too_old("3.0.11-1+deb13u3")
         assert reason is not None
-        self.assertIn("HAProxy 3.0.11 on the management host is older than 3.4", reason)
+        self.assertIn("HAProxy 3.0.11 on the management host is older than 3.4.8", reason)
         self.assertIn("step 01", reason)
 
-    def test_the_branch_or_newer_and_an_unreadable_version_pass(self) -> None:
-        for version in ("3.4.6-1ppa1~resolute", "3.4.7", "3.5.0", "4.0.1", None, "garbage"):
+    def test_a_release_of_the_branch_below_the_floor_is_refused(self) -> None:
+        # 3.4.0-3.4.7 cannot carry a backend's own counters (haproxy/haproxy#3527).
+        for version in ("3.4.6-1ppa1~resolute", "3.4.7", "3.4.0"):
+            with self.subTest(version=version):
+                reason = candidate_validation.too_old(version)
+                assert reason is not None
+                self.assertIn("older than 3.4.8", reason)
+
+    def test_the_floor_or_newer_and_an_unreadable_version_pass(self) -> None:
+        for version in ("3.4.8-1ppa1~resolute", "3.4.9", "3.5.0", "4.0.1", None, "garbage"):
             with self.subTest(version=version):
                 self.assertIsNone(candidate_validation.too_old(version))
 
@@ -504,16 +511,8 @@ class AValidatorOlderThanTheConfiguration(unittest.TestCase):
                 Path(raw), "1111", version=lambda: "3.0.11"
             )
         self.assertFalse(result.valid)
-        self.assertIn("older than 3.4", result.diagnostics)
+        self.assertIn("older than 3.4.8", result.diagnostics)
         self.assertEqual(calls, [])
-
-    def test_the_branch_is_the_one_the_installation_installs(self) -> None:
-        lib = (Path(__file__).resolve().parents[1] / "install" / "node-lib.sh").read_text()
-        found = re.search(r'^HAPROXY_BRANCH="(\d+)\.(\d+)"$', lib, re.MULTILINE)
-        assert found, "install/node-lib.sh no longer names HAPROXY_BRANCH"
-        self.assertEqual(
-            (int(found.group(1)), int(found.group(2))), candidate_validation.REQUIRED_BRANCH
-        )
 
 
 class CandidateLimitTests(unittest.TestCase):

@@ -35,12 +35,25 @@ from haprion.digits import is_digits
 
 UPSTREAM = re.compile(r"\d+(?:\.\d+)*")
 
+#
+# The oldest HAProxy the generated configuration is written for, patch level
+# included (26-12-04). 3.4.8 is the first release that carries a backend's own
+# counters across a reload (haproxy/haproxy#3527, `guid.py`); on 3.4.0-3.4.7 a
+# backend with a GUID shows the figures of the process before last. The one
+# source: the installation steps (`HAPROXY_FLOOR` in install/node-lib.sh), the
+# manager's validator, the deploy's check of the nodes and the documents are
+# held to it by a test, so raising it is this line and whatever the gate names.
+#
+FLOOR = "3.4.8"
+
 __all__ = [
     "CONFIGURE_ON_THE_NODE",
+    "FLOOR",
     "UPGRADE_ON_THE_NODE",
     "PACKAGES",
     "NodePackageStanding",
     "against_carried",
+    "below_floor",
     "compare",
     "engine_behind",
     "engine_published",
@@ -75,6 +88,19 @@ def upstream(version: object) -> str | None:
 
 def _key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
+
+
+def below_floor(version: object) -> str | None:
+    """The upstream release a version names when it is older than `FLOOR`, or None.
+
+    None too for a version that cannot be read: what could not be read is not
+    judged here, and the caller says what is wrong with it in its own words.
+    """
+
+    found = upstream(version)
+    if found is None or _key(found) >= _key(FLOOR):
+        return None
+    return found
 
 
 NON_DIGITS = re.compile(r"\D*")

@@ -665,33 +665,23 @@ def sandbox_command(
     return command
 
 
-#
-# The oldest HAProxy the generated configuration is written for. It must
-# match `HAPROXY_BRANCH` in install/node-lib.sh, which installs it; a test holds
-# the two together.
-#
-REQUIRED_BRANCH = (3, 4)
-
-
 def too_old(version: str | None) -> str | None:
     """Why this host's HAProxy cannot validate, or None.
 
-    An unreadable version is left to `haproxy -c` itself: refusing on what
-    could not be read would stop every publish over a parsing detail, and the
-    check that follows says what is wrong in its own words.
+    Against `haproxy_versions.FLOOR`, the release the generated configuration
+    is written for, patch level included. An unreadable version is left to
+    `haproxy -c` itself: refusing on what could not be read would stop every
+    publish over a parsing detail, and the check that follows says what is
+    wrong in its own words.
     """
 
-    found = haproxy_versions.upstream(version)
+    found = haproxy_versions.below_floor(version)
     if found is None:
         return None
-    parts = tuple(int(part) for part in found.split(".")[:2])
-    if parts >= REQUIRED_BRANCH:
-        return None
-    required = ".".join(str(part) for part in REQUIRED_BRANCH)
     return (
-        f"HAProxy {found} on the management host is older than {required}, which the "
-        "generated configuration is written for. Run install step 01 again: it installs "
-        f"{required} from the HAProxy maintainer's repository."
+        f"HAProxy {found} on the management host is older than {haproxy_versions.FLOOR}, which "
+        "the generated configuration is written for. Run install step 01 again: it installs "
+        f"{haproxy_versions.FLOOR} or newer from the HAProxy maintainer's repository."
     )
 
 

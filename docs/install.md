@@ -20,7 +20,7 @@ anything else first. The packages and the setup bring the rest: Python, nginx, P
 and dnsdist.
 
 - **Internet access while installing and upgrading.** The machines fetch packages from Haprion's repository, from
-  HAProxy's (its 3.4 branch, newer than the distributions'), from PowerDNS's (dnsdist) and, on Debian 13, from the
+  HAProxy's (HAProxy 3.4.8 or newer, from its 3.4 branch; the distributions' are older), from PowerDNS's (dnsdist) and, on Debian 13, from the
   PostgreSQL project's. Which addresses that is, and what the manager reaches while it runs, is under
   [What the machines must reach](#what-the-machines-must-reach).
 - **The manager** needs a DNS name that points to it, and ports 80 and 443 free for nginx.
@@ -62,7 +62,7 @@ and HTTP-01.
 |---|---|---|
 | manager and nodes | `haprion.github.io` | installing and upgrading: Haprion's packages |
 | manager and nodes | the distribution's own mirrors | installing and upgrading |
-| manager and nodes | `ppa.launchpadcontent.net` on Ubuntu, `haproxy.debian.net` on Debian | installing and upgrading: HAProxy 3.4 |
+| manager and nodes | `ppa.launchpadcontent.net` on Ubuntu, `haproxy.debian.net` on Debian | installing and upgrading: HAProxy 3.4.8 or newer |
 | manager and nodes | `repo.powerdns.com` | installing and upgrading: dnsdist |
 | manager on Debian 13 | `apt.postgresql.org` | installing and upgrading: PostgreSQL 18 |
 | manager | each node, SSH | always: the manager asks for deploys, reads status and logs, and takes backups |
@@ -81,6 +81,10 @@ and HTTP-01.
 
 Haprion itself reaches nothing else; the system's own DNS and time servers are not listed. Without the repositories, install from a release's files instead, as under
 [The packages](#the-packages); upgrades then come the same way.
+
+**A machine that cannot reach HAProxy's repository** needs HAProxy 3.4.8 or newer installed before the setup, from
+a source it can reach. The setup then leaves that HAProxy and its source as they are. Keeping it updated is then
+yours: no Haprion step adds HAProxy's repository to that machine.
 
 **Disk space on the nodes.** The traffic log is what fills a node's disk. Each request takes about 800 bytes, and
 a node keeps 14 days. Each external log receiver can also queue up to `disk_mib` on disk (1 GiB by default, at

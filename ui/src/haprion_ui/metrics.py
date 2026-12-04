@@ -172,9 +172,10 @@ def samples(
     so the pool's row then carries the figures of the process before last. The
     database reads that first reading as a restart and counts all of it again
     - a false peak. While such a node's HAProxy has run for less than
-    `settle_seconds` (the poller gives two intervals, so the first reading
-    after a reload always falls inside it) the row is kept with its counters
-    null: a short gap instead. Readings after that are differences within one
+    `settle_seconds` (the poller gives two intervals and a status read's own
+    time, so the first reading after a reload always falls inside it) the row
+    is kept with its counters null: a short gap instead - those readings and
+    the one after them, which has nothing to count from. Readings after that are differences within one
     process, and right.
 
     **Frontends come from every node.** A standby's `req_tot` of zero is a real

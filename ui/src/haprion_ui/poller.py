@@ -43,6 +43,7 @@ from haprion.cli.list_helper import MAX_DIFFS
 from haprion.cli.readings_helper import run_readings_helper
 from haprion.cli.status import run_status_helper
 from haprion.envelope import new_request_id
+from haprion.status_collect import STATUS_TIMEOUT_SECONDS
 from haprion.version_history import MAX_LIST_LIMIT
 
 from haprion_ui import (
@@ -585,10 +586,16 @@ def _sample(
     try:
         with pool.connection() as connection:
             #
-            # Two intervals: the first reading after a reload always falls
-            # inside them, however the poll lands (B548).
+            # Two intervals and a status read's own time - the age at which the
+            # poller itself calls a reading stale (`Poller.stale_after`): the
+            # first reading after a reload falls inside it, a missed round
+            # included (B548, re-review 26-12-04).
             #
-            settle = {"settle_seconds": 2 * interval_seconds} if source.settles else {}
+            settle = (
+                {"settle_seconds": 2 * interval_seconds + STATUS_TIMEOUT_SECONDS}
+                if source.settles
+                else {}
+            )
             written = source.sample(connection, cluster=cluster, result=result, **settle)
             connection.commit()
     except Exception as exc:  # noqa: BLE001 - a sample is never worth a failed pass

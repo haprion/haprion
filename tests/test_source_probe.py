@@ -205,6 +205,14 @@ class WhatIsAsked(unittest.TestCase):
             "URIs: https://apt.postgresql.org/pub/repos/apt\nSuites: trixie-pgdg\n", probe.sources()
         )
 
+    def test_not_on_ubuntu_whose_lists_are_merely_empty_before_the_update(self) -> None:
+        """Re-review 26-12-04: Ubuntu 26.04 has 18; step 1 updates its lists first."""
+
+        probe = Probe(self)
+        done = probe.run("probe_sources", "manager", installed=INSTALLED_ALL, pg_candidate="(none)")
+
+        self.assertEqual(probe.asked(done), 0)
+
     def test_not_where_a_database_runs_where_the_lists_offer_it_nor_on_a_node(self) -> None:
         for role, clusters, candidate in (
             ("manager", "18 main 5432 online x\n", "(none)"),
@@ -290,6 +298,14 @@ class TheMachineIsNotTouched(unittest.TestCase):
                 done = probe.run("probe_sources", "manager", apt_get=apt_get)
                 self.assertEqual(done.returncode, code, done.stderr)
                 self.assertEqual(probe.left_behind(), [])
+
+    def test_a_callers_own_trap_is_put_back(self) -> None:
+        probe = Probe(self)
+        done = probe.run(
+            "trap 'echo mine' TERM; probe_sources manager; trap -p TERM; :", "", offered=EVERYTHING
+        )
+
+        self.assertIn("trap -- 'echo mine' SIGTERM", done.stdout)
 
     def test_it_leaves_no_trap_behind(self) -> None:
         probe = Probe(self)

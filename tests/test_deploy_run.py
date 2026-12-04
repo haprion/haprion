@@ -1109,6 +1109,19 @@ class HaproxyFloorWarningTests(unittest.TestCase):
         self.assertNotIn("haproxy_below_floor", shown)
         self.assertNotIn("older than 3.4.8", shown)
 
+    def test_a_node_already_on_the_target_is_left_out_of_it(self) -> None:
+        """Re-review 26-12-04: this run sends that node nothing."""
+
+        cluster = pair()
+        cluster.node("node-a").haproxy_version = "3.4.7-1"
+        cluster.node("node-b").haproxy_version = "3.4.7-1"
+        cluster.node("node-a").release_hash = TARGET_HASH
+
+        deploy(cluster, expected_hash=TARGET_HASH)
+
+        self.assertEqual(cluster.triggered, ["node-b"])
+        self.assertEqual([node for node, _ in self.floor_warnings()], ["node-b"])
+
     def test_a_run_with_nothing_to_deploy_says_nothing_of_it(self) -> None:
         """Review 26-12-04, P3-8."""
 

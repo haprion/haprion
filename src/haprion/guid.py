@@ -18,8 +18,9 @@ attaches the backend to the other of two slots in the file, so the row shows
 the figures of the process before last (10, 0, 12, 1, 13, 2 over five reloads,
 measured on 3.4.6 on this machine and on a node; haproxy/haproxy#3527, fixed
 in 3.4.8). `backend_guid` kept its value meanwhile, so the line came back
-without changing anything else, and `haproxy_versions.FLOOR` keeps a node
-below 3.4.8 from being deployed to.
+without changing anything else. A deploy warns about a node below 3.4.8
+(`haproxy_versions.FLOOR`), and the interface leaves its pools' own counters
+out just after a reload there (B548).
 
 What HAProxy accepts, read from the 3.4.4 documentation on this machine rather
 than from memory: at most 127 characters, alphanumerics plus `.`, `:`, `-` and

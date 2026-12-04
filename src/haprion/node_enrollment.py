@@ -1006,7 +1006,7 @@ JOIN_PROBLEM_LINES = 12
 
 
 def _join_failure(stderr: str) -> str:
-    """What a refused join says: step 4's own problem lines, then the join's last line.
+    """What a refused join says: step 4's own problem lines, then the join's own last line.
 
     The three last lines of the log were the join's own and the last problem's
     WHY and TODO - the ERROR line naming what was wrong fell off, and with it
@@ -1018,7 +1018,7 @@ def _join_failure(stderr: str) -> str:
     if not shaped:
         return " ".join(lines[-3:])
     kept = shaped[:JOIN_PROBLEM_LINES]
-    if lines[-1] not in kept:
+    if lines[-1].startswith("haprion-node-join:") and lines[-1] not in kept:
         kept.append(lines[-1])
     return " ".join(kept)
 

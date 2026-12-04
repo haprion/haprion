@@ -633,8 +633,9 @@ haproxy_wanted() {
     fi
     [[ -z "$installed" ]] || ! dpkg --compare-versions "$installed" ge "${HAPROXY_FLOOR}~"
 }
-# dnsdist: not the 2.1 series. ensure_dnsdist runs its update either way; with
-# 2.1 installed a source that does not answer leaves it as it is.
+# dnsdist: not the 2.1 series. Asked by the probe alone: ensure_dnsdist runs its
+# update either way, and with 2.1 installed a source that does not answer
+# leaves it as it is, so only a machine without 2.1 needs the source to answer.
 dnsdist_wanted() {
     [[ "$(dpkg-query -W -f='${Version}' dnsdist 2>/dev/null || true)" != 2.1.* ]]
 }
@@ -688,7 +689,7 @@ probe_carrier() {
 
 probe_sources() {
     local role="$1" key pgdg codename uris package rule kind offered found why version entry
-    local wanted_text name
+    local wanted_text name saved_traps
     local -a probe_wanted=()
     PROBE_PROBLEMS=()
     PROBE_NOTES=()
@@ -696,8 +697,10 @@ probe_sources() {
     PROBE_WORK="$(mktemp -d -t haprion-probe.XXXXXXXX)"
     #
     # Removed however the probe ends: returned, stopped by `die`, or
-    # interrupted (review 26-12-04, P3-3).
+    # interrupted (review 26-12-04, P3-3). The caller's own traps, if it has
+    # any, are put back afterwards.
     #
+    saved_traps="$(trap -p EXIT INT TERM)"
     trap 'rm -rf -- "$PROBE_WORK"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -754,7 +757,13 @@ probe_sources() {
         fi
     fi
 
-    if [[ "$role" == manager ]] && pgdg_wanted; then
+    #
+    # Debian's only, as install.md's table says: on Ubuntu 26.04 the
+    # distribution has 18, and lists that are merely empty before step 1's
+    # update would otherwise ask a source the step never uses (re-review
+    # 26-12-04).
+    #
+    if [[ "$role" == manager && "$codename" == trixie ]] && pgdg_wanted; then
         pgdg="${PGDG_KEYS}/apt.postgresql.org.asc"
         [[ -r "${PGDG_KEYS}/apt.postgresql.org.gpg" ]] && pgdg="${PGDG_KEYS}/apt.postgresql.org.gpg"
         printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nComponents: main\nSigned-By: %s\n' \
@@ -829,6 +838,7 @@ probe_sources() {
     fi
     rm -rf -- "$PROBE_WORK"
     trap - EXIT INT TERM
+    eval "$saved_traps"
 }
 
 #

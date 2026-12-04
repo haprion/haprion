@@ -1262,6 +1262,13 @@ class ARefusedJoinSaysWhatWasWrong(unittest.TestCase):
         self.assertTrue(said.endswith("haprion-node-join: preparing this node stopped (exit 1)"))
         self.assertNotIn("== Package sources", said)
 
+    def test_a_last_line_that_is_not_the_joins_is_left_out(self) -> None:
+        said = enrollment._join_failure(
+            "ERROR: one\nWHY: two\nTODO: three\n[10:00:02] cleaning up\n"
+        )
+
+        self.assertEqual(said, "ERROR: one WHY: two TODO: three")
+
     def test_without_problem_lines_the_last_three(self) -> None:
         said = enrollment._join_failure("one\ntwo\nthree\nfour\n")
 

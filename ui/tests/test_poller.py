@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from haprion.status_collect import STATUS_TIMEOUT_SECONDS
 from haprion.version_history import MAX_LIST_LIMIT
 
 from haprion_ui import config, db, poller, service
@@ -1950,12 +1951,8 @@ class MainWithTheRealReaders(unittest.TestCase):
         self.assertEqual(recorded, [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TheSettleTimeReachesTheStatusSamples(unittest.TestCase):
-    """B548: two poll intervals, so the first reading after a reload falls inside them."""
+    """B548: two poll intervals and a read, so the first reading after a reload falls inside."""
 
     def sampled(self, settles: bool) -> dict[str, object]:
         seen: dict[str, object] = {}
@@ -1984,8 +1981,8 @@ class TheSettleTimeReachesTheStatusSamples(unittest.TestCase):
         poller._sample(Pool(), source, cluster="alpha", result={"nodes": []}, interval_seconds=30)
         return seen
 
-    def test_the_status_reading_gives_two_intervals(self) -> None:
-        self.assertEqual(self.sampled(True)["settle_seconds"], 60)
+    def test_the_status_reading_gives_two_intervals_and_a_read(self) -> None:
+        self.assertEqual(self.sampled(True)["settle_seconds"], 60 + STATUS_TIMEOUT_SECONDS)
 
     def test_another_reading_is_given_none(self) -> None:
         self.assertNotIn("settle_seconds", self.sampled(False))
@@ -1993,3 +1990,7 @@ class TheSettleTimeReachesTheStatusSamples(unittest.TestCase):
     def test_the_status_source_is_the_one_that_settles(self) -> None:
         settling = [source.operation for source in poller.SOURCES if source.settles]
         self.assertEqual(settling, ["status"])
+
+
+if __name__ == "__main__":
+    unittest.main()

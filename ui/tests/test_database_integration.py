@@ -10125,6 +10125,24 @@ class AReloadThatKeepsTheCountersIsNoRestart(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row, (25, False))
 
+    def test_a_pool_left_out_after_a_reload_is_a_gap_not_a_peak(self) -> None:
+        """B548: below HAProxy 3.4.8 the poller sends a pool's row without counters just after
+        a reload; the row it would have sent carried the process before last's figures."""
+
+        readings = ((100, 50), (160, 70), (5, None), (65, None), (125, 9000), (185, 9010))
+        with self.connect() as connection:
+            for step, (uptime, count) in enumerate(readings):
+                connection.execute(
+                    "insert into metric_backend_member (cluster, node, backend, member, "
+                    "observed_at, uptime_sec, counters_kept, req_tot) "
+                    "values (%s, 'a', 'web', 'BACKEND', %s, %s, true, %s)",
+                    (self.CLUSTER, self.start + timedelta(minutes=step), uptime, count),
+                )
+        deltas = [
+            delta for _restarted, delta in self.stored("metric_backend_member", "member", "BACKEND")
+        ]
+        self.assertEqual(deltas, [None, 20, None, None, None, 10])
+
     def test_the_poller_may_say_whether_the_counters_were_kept(self) -> None:
         with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as connection:
             connection.execute(

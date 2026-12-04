@@ -419,7 +419,7 @@ def run(
         #
         if not floor_checked and step.action is Action.DEPLOY:
             floor_checked = True
-            _haproxy_floor_warnings(writer, status, report)
+            _haproxy_floor_warnings(writer, status, report, target)
 
         if step.action is Action.FINISHED:
             if any(entry.outcome == "updated" for entry in report.nodes.values()):
@@ -918,17 +918,25 @@ def _traffic_stream_preflight(
     return DeployRun(exit_codes.BLOCKED, report)
 
 
-def _haproxy_floor_warnings(writer: TextIO, status: ClusterStatus, report: DeployReport) -> None:
-    """A warning for each readable node whose HAProxy is below the floor.
+def _haproxy_floor_warnings(
+    writer: TextIO, status: ClusterStatus, report: DeployReport, target: Target | None
+) -> None:
+    """A warning for each readable node below the floor that this run will deploy to.
 
     The running process's version where the node reports it, else its
     package's (`NodeStatus.haproxy_version`). A node that says neither is not
-    judged - an older status script, or an unreadable node.
+    judged - an older status script, or an unreadable node - and neither is
+    one already on the target, which this run leaves alone (re-review 26-12-04).
     """
 
+    current = {
+        node.name
+        for node in status.observation().nodes
+        if target is not None and node.status_ok and target.is_current(node)
+    }
     for node in status.nodes:
         found = haproxy_versions.below_floor(node.haproxy_version) if node.status_ok else None
-        if found is None:
+        if found is None or node.name in current:
             continue
         warning = (
             f"{node.name} runs HAProxy {found}, older than {haproxy_versions.FLOOR}: a pool's own "

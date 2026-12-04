@@ -6418,6 +6418,20 @@ in the section linked.
   to nginx's `sub_filter`. An application that writes absolute links into its pages must build them from
   the `Host` and `X-Forwarded-Proto` headers it receives, or from its own setting for its public address
   ([Coming from Nginx Proxy Manager](#coming-from-nginx-proxy-manager)).
+- **A request is not tried against the access rules beforehand.** *Test a path* answers which route a path
+  takes. Which rule stopped a request shows in the traffic log afterwards. A second reading of HAProxy's
+  rule order beside HAProxy itself could tell you a request passes when HAProxy stops it
+  ([Access rules](#access-rules)).
+- **A verified pool names each server by a name its certificate carries.** That name is sent as SNI and
+  checked against the certificate, and no separate name can be given for it. A server given by its address
+  cannot be verified: give it a DNS name the certificate covers, or write the pool by hand
+  ([A pool over HTTPS](#a-pool-over-https)).
+- **A connection refused before HTTP is not in the traffic log.** A failed TLS handshake, such as a client
+  without SNI under Strict SNI, made no request. The node's classic log has it
+  ([Query strings](#mirroring-node-traffic-logs)).
+- **The session cookie has a name and nothing else.** HAProxy sets it without `Secure`, `HttpOnly` or
+  `SameSite`. A pool that needs them is written by hand
+  ([An http or https object, field by field](#an-http-or-https-object-field-by-field)).
 
 
 ## Environment reference

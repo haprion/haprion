@@ -217,6 +217,13 @@ class NodeStatus:
     #
     waf_engine_installed: bool | None = None
     dns_listener_installed: bool | None = None
+    #
+    # The running HAProxy process's version, `runtime.version` (26-12-04): what
+    # a deploy holds to `haproxy_versions.FLOOR`. The process rather than the
+    # package, because a node patched but not restarted still runs the old
+    # one. None when the node did not say or its status is unusable.
+    #
+    haproxy_version: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -758,6 +765,7 @@ def _node(entry: Mapping[str, Any]) -> NodeStatus:
         traffic_stream_reported=("traffic_stream" in status) if usable else None,
         waf_engine_installed=_installed(status, "waf_engine") if usable else None,
         dns_listener_installed=_installed(status, "dns_listener") if usable else None,
+        haproxy_version=_text(_mapping(status.get("runtime")).get("version")) if usable else None,
         error_code=_text(_mapping(entry.get("error")).get("code"))
         or (None if usable else "node_status_invalid"),
     )

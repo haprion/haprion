@@ -6115,11 +6115,13 @@ host last. Then the checker is never the newer of the two.
 
 **One node at a time is fine, and it is shown.** You can patch one node and leave the other a day or two -
 to try a release before the second node gets it, with the old one still there to go back to. Nothing
-here refuses a deploy over it. The dashboard shows it on the node that is behind, in its *Runtime* cell,
-until both match. `haprion-status` shows the same on that node's `HAProxy ver:` line. The notes are:
+here refuses a deploy over it, as long as both run HAProxy 3.4.8 or newer. A deploy refuses a cluster with a
+node whose running HAProxy is older than that, before it touches any node (`haproxy_below_floor`). The
+dashboard shows it on the node that is behind, in its *Runtime* cell, until both match. `haprion-status`
+shows the same on that node's `HAProxy ver:` line. The notes are:
 
-- `Older than 3.4.7` - its HAProxy process is an older release than another node's. This is the running
-  process, not the package: a node that was patched but not restarted still says it.
+- `Older than 3.4.9` - its HAProxy process is an older release than another node's, or than 3.4.8. This is
+  the running process, not the package: a node that was patched but not restarted still says it.
 - An older package than another node's. This covers HAProxy's own package, keepalived, dnsdist, the WAF
   engine, and the OpenSSL library HAProxy uses. The dashboard says `Older package: keepalived, OpenSSL`,
   and pointing at it gives the versions. `haprion-status` says it per package, with the newer version:
@@ -6127,7 +6129,7 @@ until both match. `haprion-status` shows the same on that node's `HAProxy ver:` 
   package is left out. Packages are compared as dpkg compares them, on the whole version. A security
   update that changes only the revision (`3.5.5-1ubuntu3.7` to `-1ubuntu3.10`) counts, and so does a PPA
   rebuild of the same release (`3.4.6-1ppa1` to `-1ppa2`), whichever source the package comes from.
-- `Manager validates with 3.4.7` - the management host's HAProxy is newer than this node's; see the
+- `Manager validates with 3.4.9` - the management host's HAProxy is newer than this node's; see the
   order above.
 
 A package one node does not have is not compared, and neither is the kernel.

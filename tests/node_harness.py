@@ -35,6 +35,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from haprion.haproxy_versions import FLOOR
+
 TARGET_HASH = "1" * 40
 OLD_HASH = "0" * 40
 
@@ -113,6 +115,12 @@ class FakeNode:
     # package predates the field and the check pull-deploy makes with it.
     #
     reports_traffic_stream: bool = True
+    #
+    # The running HAProxy's version, `runtime.version`; None leaves it out, as
+    # a node does whose status script could not read it. The floor by default,
+    # so a raised floor moves every scenario with it.
+    #
+    haproxy_version: str | None = f"{FLOOR}-1"
 
     def status(self) -> Any:
         if self.answers == "null":
@@ -144,7 +152,10 @@ class FakeNode:
             },
             "config_validation": {"valid": True, "validated_at": "2026-01-02T03:04:05+00:00"},
             "stats_ok": True,
-            "runtime": {"version": "3.2.1", "uptime_sec": 3600},
+            "runtime": {
+                **({} if self.haproxy_version is None else {"version": self.haproxy_version}),
+                "uptime_sec": 3600,
+            },
             "certificates": self._certificates(),
             **({} if self.authorities is None else {"authorities": self._listed(self.authorities)}),
             **({} if self.blocklists is None else {"blocklists": self._listed(self.blocklists)}),

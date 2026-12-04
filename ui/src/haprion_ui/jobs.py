@@ -32,6 +32,8 @@ from haprion import exit_codes, held_ports, node_enrollment, server_names
 from haprion.cert_issue import IssueError, parse_domain
 from haprion.deploy_run import (
     CERTIFICATES_NOT_DEPLOYED,
+    HAPROXY_BELOW_FLOOR,
+    HAPROXY_FLOOR_NEXT_COMMAND,
     TRAFFIC_STREAM_NEXT_COMMAND,
     TRAFFIC_STREAM_NOT_PREPARED,
 )
@@ -765,17 +767,30 @@ def _newest_finished(rows: Iterable[Job]) -> dict[str, int]:
     return newest
 
 
-def traffic_stream_block(job: Job) -> tuple[str, str] | None:
-    """The sentence and the command of a deploy refused for a node that cannot hold the traffic socket.
+#
+# The deploy refusals that are fixed with a command on the node, and the
+# command each falls back on when the job's details do not carry one.
+#
+NODE_COMMAND_BLOCKS = {
+    TRAFFIC_STREAM_NOT_PREPARED: TRAFFIC_STREAM_NEXT_COMMAND,
+    HAPROXY_BELOW_FLOOR: HAPROXY_FLOOR_NEXT_COMMAND,
+}
 
-    Nothing on the page fixes it - the command is run on the node - so, unlike
-    the certificate block, every reader is given both, whether or not they have
-    diagnostics. Read defensively like `certificate_block`.
+
+def node_command_block(job: Job) -> tuple[str, str] | None:
+    """The sentence and the command of a deploy refused for something fixed on the node.
+
+    A node that cannot hold the traffic socket, or one whose HAProxy is older
+    than the floor (26-12-04). Nothing on the page fixes either - the command
+    is run on the node - so, unlike the certificate block, every reader is
+    given both, whether or not they have diagnostics. Read defensively like
+    `certificate_block`.
     """
 
     if ending_step(job) != "deploy" or job.state != "blocked":
         return None
-    if error_code(job) != TRAFFIC_STREAM_NOT_PREPARED:
+    fallback = NODE_COMMAND_BLOCKS.get(error_code(job) or "")
+    if fallback is None:
         return None
     message = error_message(job)
     if message is None:
@@ -788,7 +803,7 @@ def traffic_stream_block(job: Job) -> tuple[str, str] | None:
     command = details.get("next_command") if isinstance(details, dict) else None
     return (
         message[:1].upper() + message[1:].rstrip(".") + ".",
-        command if isinstance(command, str) and command else TRAFFIC_STREAM_NEXT_COMMAND,
+        command if isinstance(command, str) and command else fallback,
     )
 
 
@@ -1463,7 +1478,7 @@ def build_job_overview(
         blocked = block is not None and block.job_id == job.id
         if blocked and cluster is not None:
             captioned.add(cluster)
-        traffic = traffic_stream_block(job)
+        traffic = node_command_block(job)
         views.append(
             _view(
                 job,

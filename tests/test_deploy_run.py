@@ -1027,6 +1027,75 @@ class TrafficStreamPreflightTests(unittest.TestCase):
         self.assertEqual(sorted(cluster.triggered), ["node-a", "node-b"])
 
 
+class HaproxyFloorPreflightTests(unittest.TestCase):
+    """26-12-04: no release is sent to a cluster with a node below `haproxy_versions.FLOOR`.
+
+    Every backend has a GUID, and below 3.4.8 HAProxy attaches a backend's own
+    counters to the wrong one of two places after a reload (haproxy/haproxy#3527).
+    """
+
+    def test_a_node_below_the_floor_is_refused_before_anything_is_sent(self) -> None:
+        cluster = pair()
+        cluster.node("node-b").haproxy_version = "3.4.7-1ppa1~resolute"
+
+        code, shown = deploy(cluster)
+
+        self.assertEqual(cluster.triggered, [])
+        self.assertEqual(code, exit_codes.BLOCKED)
+        self.assertIn("ERROR: [haproxy_below_floor]", shown)
+        self.assertIn("written for HAProxy 3.4.8 or newer, and node-b runs 3.4.7", shown)
+        self.assertIn("sudo apt upgrade", shown)
+        self.assertNotIn("node-a runs", shown)
+        report = LAST_REPORT[0]
+        self.assertEqual(report.outcome.value, "blocked")
+        assert report.error is not None
+        self.assertEqual(report.error.code, "haproxy_below_floor")
+        self.assertEqual(
+            report.error.details,
+            {"nodes": ["node-b"], "floor": "3.4.8", "next_command": "sudo apt upgrade"},
+        )
+
+    def test_every_node_below_it_is_named(self) -> None:
+        cluster = pair()
+        cluster.node("node-a").haproxy_version = "3.4.6-1"
+        cluster.node("node-b").haproxy_version = "3.4.7-1"
+
+        code, shown = deploy(cluster)
+
+        self.assertEqual(code, exit_codes.BLOCKED)
+        self.assertIn("node-a runs 3.4.6, node-b runs 3.4.7", shown)
+
+    def test_nodes_on_the_floor_or_newer_are_deployed(self) -> None:
+        cluster = pair()
+        cluster.node("node-a").haproxy_version = "3.4.8-1ppa1~resolute"
+        cluster.node("node-b").haproxy_version = "3.5.0-1"
+
+        code, _ = deploy(cluster)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(cluster.triggered), ["node-a", "node-b"])
+
+    def test_a_node_that_does_not_say_is_not_judged(self) -> None:
+        cluster = pair()
+        cluster.node("node-b").haproxy_version = None
+
+        code, _ = deploy(cluster)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(cluster.triggered), ["node-a", "node-b"])
+
+    def test_an_unreachable_node_below_it_is_left_to_the_loop(self) -> None:
+        cluster = pair()
+        node = cluster.node("node-b")
+        node.haproxy_version = "3.4.7-1"
+        node.answers = "null"
+
+        code, shown = deploy(cluster)
+
+        self.assertNotIn("haproxy_below_floor", shown)
+        self.assertNotEqual(code, exit_codes.BLOCKED)
+
+
 class CertificatePreflightTests(unittest.TestCase):
     """§6.4: a configuration deploy blocks when a readable node lacks a certificate.
 

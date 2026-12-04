@@ -171,7 +171,8 @@ interface's package updates the running interface by itself.
 Publish a cluster again only once its nodes are updated and prepared: `sudo apt upgrade` on each node, then
 `sudo haprion-node-prepare` on it when the update asks for it. A release that logs the traffic stream to HAProxy's
 socket is not sent to a node still on the old package. The deploy stops before it touches any node and names them
-(`traffic_stream_not_prepared`).
+(`traffic_stream_not_prepared`). It stops the same way for a node whose running HAProxy is older than 3.4.8
+(`haproxy_below_floor`); `sudo apt upgrade` on that node updates it.
 
 **What is released when.** A version with new functions (1.2, 1.3) is made by hand. A patch version (1.1.1,
 1.1.2) never carries a new function. One made by hand fixes bugs; one made automatically carries only updated

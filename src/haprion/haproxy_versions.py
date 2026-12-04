@@ -216,7 +216,12 @@ def notes(
     """
 
     known = {name: found for name, value in running.items() if (found := upstream(value))}
-    newest = max(known.values(), key=_key) if known else ""
+    #
+    # The newest any node runs, or the floor when every node is below it
+    # (26-12-04): two nodes on the same 3.4.7 match each other and are both
+    # behind, and the deploy refuses them for it.
+    #
+    newest = max([*known.values(), FLOOR], key=_key) if known else ""
     checked = upstream(validator)
     said: dict[str, str] = {}
     for name, version in known.items():

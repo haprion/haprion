@@ -801,6 +801,22 @@ def traffic_refusal() -> dict[str, Any]:
     }
 
 
+def floor_refusal() -> dict[str, Any]:
+    """What `haprion-deploy` answers when a node's HAProxy is older than the floor (26-12-04)."""
+
+    return {
+        "outcome": "blocked",
+        "error": {
+            "code": "haproxy_below_floor",
+            "message": (
+                "the release is written for HAProxy 3.4.8 or newer, and node-b runs 3.4.7. "
+                "Update HAProxy on each of them (sudo apt upgrade there), then deploy again"
+            ),
+            "details": {"nodes": ["node-b"], "floor": "3.4.8", "next_command": "sudo apt upgrade"},
+        },
+    }
+
+
 def blocked_deploy(job_id: int = 19, **changes: object) -> db.Job:
     return replace(
         job(state="blocked", outcome="blocked", exit_code=65, result=certificate_refusal()),
@@ -1037,6 +1053,37 @@ class TheBlockReachesThePages(LoginTestCase):
                 self.assertIn("the package on node-b is too old to hold it", body)
                 self.assertIn("then deploy again.", body)
                 self.assertIn("<code>sudo haprion-node-prepare</code>", body)
+
+    def test_a_deploy_refused_for_haproxy_below_the_floor_names_the_node_and_the_command(
+        self,
+    ) -> None:
+        refused = replace(
+            job(state="blocked", outcome="blocked", exit_code=65, result=floor_refusal()), id=19
+        )
+        for writes in (True, False):
+            with self.subTest(writes=writes):
+                body = self.page("/jobs", [refused], writes=writes)
+
+                self.assertIn("haproxy_below_floor", body)
+                self.assertIn("The release is written for HAProxy 3.4.8 or newer", body)
+                self.assertIn("node-b runs 3.4.7", body)
+                self.assertIn("<code>sudo apt upgrade</code>", body)
+
+    def test_a_floor_refusal_without_a_command_falls_back_on_apt_upgrade(self) -> None:
+        result = floor_refusal()
+        del result["error"]["details"]["next_command"]
+        refused = replace(
+            job(state="blocked", outcome="blocked", exit_code=65, result=result), id=19
+        )
+
+        self.assertEqual(
+            jobs.node_command_block(refused),
+            (
+                "The release is written for HAProxy 3.4.8 or newer, and node-b runs 3.4.7. "
+                "Update HAProxy on each of them (sudo apt upgrade there), then deploy again.",
+                "sudo apt upgrade",
+            ),
+        )
 
     def test_where_nobody_may_press_it_the_command_is_named(self) -> None:
         body = self.page("/jobs", [blocked_deploy()], writes=False)

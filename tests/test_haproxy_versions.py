@@ -32,22 +32,35 @@ class TheUpstreamPart(unittest.TestCase):
 
 class TheNotes(unittest.TestCase):
     def test_one_version_and_an_older_validator_say_nothing(self) -> None:
-        self.assertEqual(notes({"a": "3.4.6-1", "b": "3.4.6-1"}, "3.4.4-1"), {})
+        self.assertEqual(notes({"a": "3.4.9-1", "b": "3.4.9-1"}, "3.4.8-1"), {})
 
     def test_a_node_behind_the_cluster_s_newest_is_named(self) -> None:
         self.assertEqual(
-            notes({"a": "3.4.6-1", "b": "3.4.4-1", "c": "3.4.10-1"}),
-            {"a": "Older than 3.4.10", "b": "Older than 3.4.10"},
+            notes({"a": "3.4.9-1", "b": "3.4.8-1", "c": "3.4.11-1"}),
+            {"a": "Older than 3.4.11", "b": "Older than 3.4.11"},
         )
 
     def test_a_validator_newer_than_the_nodes_is_named_on_each(self) -> None:
         self.assertEqual(
-            notes({"a": "3.4.4-1", "b": "3.4.4-1"}, "3.4.6-1ppa1~resolute"),
-            {"a": "Manager validates with 3.4.6", "b": "Manager validates with 3.4.6"},
+            notes({"a": "3.4.8-1", "b": "3.4.8-1"}, "3.4.9-1ppa1~resolute"),
+            {"a": "Manager validates with 3.4.9", "b": "Manager validates with 3.4.9"},
         )
 
     def test_a_node_whose_version_is_unknown_is_not_judged(self) -> None:
-        self.assertEqual(notes({"a": "3.4.6-1", "b": None}, None), {})
+        self.assertEqual(notes({"a": "3.4.9-1", "b": None}, None), {})
+
+    def test_nodes_that_match_each_other_below_the_floor_are_both_named(self) -> None:
+        # 26-12-04: the deploy refuses them, so the dashboard says it first.
+        self.assertEqual(
+            notes({"a": "3.4.7-1", "b": "3.4.7-1"}),
+            {"a": "Older than 3.4.8", "b": "Older than 3.4.8"},
+        )
+
+    def test_below_the_floor_and_behind_another_node_names_the_newer(self) -> None:
+        self.assertEqual(
+            notes({"a": "3.4.6-1", "b": "3.4.9-1"}),
+            {"a": "Older than 3.4.9"},
+        )
 
 
 #
@@ -135,24 +148,24 @@ class ThePackageNotes(unittest.TestCase):
 
     def test_a_process_already_behind_does_not_say_its_package_too(self) -> None:
         said = notes(
-            {"a": "3.4.7-1ppa1~resolute", "b": "3.4.6-1ppa1~resolute"},
+            {"a": "3.4.9-1ppa1~resolute", "b": "3.4.8-1ppa1~resolute"},
             None,
             {
-                "a": {"haproxy": "3.4.7-1ppa1~resolute", "keepalived": "2.3.4-1"},
-                "b": {"haproxy": "3.4.6-1ppa1~resolute", "keepalived": "2.3.3-1"},
+                "a": {"haproxy": "3.4.9-1ppa1~resolute", "keepalived": "2.3.4-1"},
+                "b": {"haproxy": "3.4.8-1ppa1~resolute", "keepalived": "2.3.3-1"},
             },
         )
 
-        self.assertEqual(said, {"b": "Older than 3.4.7 · keepalived older than 2.3.4-1"})
+        self.assertEqual(said, {"b": "Older than 3.4.9 · keepalived older than 2.3.4-1"})
 
     def test_a_rebuild_of_the_same_release_shows_in_the_package_only(self) -> None:
         said = notes(
-            {"a": "3.4.6-1ppa2~resolute", "b": "3.4.6-1ppa1~resolute"},
+            {"a": "3.4.8-1ppa2~resolute", "b": "3.4.8-1ppa1~resolute"},
             None,
-            {"a": {"haproxy": "3.4.6-1ppa2~resolute"}, "b": {"haproxy": "3.4.6-1ppa1~resolute"}},
+            {"a": {"haproxy": "3.4.8-1ppa2~resolute"}, "b": {"haproxy": "3.4.8-1ppa1~resolute"}},
         )
 
-        self.assertEqual(said, {"b": "HAProxy package older than 3.4.6-1ppa2~resolute"})
+        self.assertEqual(said, {"b": "HAProxy package older than 3.4.8-1ppa2~resolute"})
 
 
 class ANodeAgainstTheCarriedPackage(unittest.TestCase):

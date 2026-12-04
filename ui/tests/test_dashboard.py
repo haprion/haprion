@@ -64,23 +64,29 @@ class HaproxyVersions(unittest.TestCase):
         return [node.runtime_note for node in cluster.nodes], cluster
 
     def test_one_version_says_nothing_and_leaves_the_cluster_as_it_was(self) -> None:
-        notes, cluster = self.view(("3.4.6-1", "3.4.6-1"), "3.4.4-1")
+        notes, cluster = self.view(("3.4.10-1", "3.4.10-1"), "3.4.8-1")
         self.assertEqual(notes, [None, None])
         self.assertEqual(cluster.label, "Healthy")
 
     def test_the_older_node_is_named(self) -> None:
-        notes, _ = self.view(("3.4.6-1", "3.4.4-1"), "3.4.4-1")
-        self.assertEqual(notes, [None, "Older than 3.4.6"])
+        notes, _ = self.view(("3.4.10-1", "3.4.8-1"), "3.4.8-1")
+        self.assertEqual(notes, [None, "Older than 3.4.10"])
 
     def test_a_newer_validator_is_named_on_every_node(self) -> None:
-        notes, _ = self.view(("3.4.4-1", "3.4.4-1"), "3.4.6-1")
-        self.assertEqual(notes, ["Manager validates with 3.4.6"] * 2)
+        notes, _ = self.view(("3.4.8-1", "3.4.8-1"), "3.4.10-1")
+        self.assertEqual(notes, ["Manager validates with 3.4.10"] * 2)
+
+    def test_nodes_below_the_floor_are_named_though_they_match(self) -> None:
+        """26-12-04: a deploy refuses them, so the dashboard says it before one is tried."""
+
+        notes, _ = self.view(("3.4.7-1", "3.4.7-1"), "3.4.8-1")
+        self.assertEqual(notes, ["Older than 3.4.8"] * 2)
 
     def test_a_node_patched_a_day_after_its_partner_is_named_per_package(self) -> None:
         """26-10-09: the packages beside HAProxy, in dpkg's order."""
 
         notes, cluster = self.view(
-            ("3.4.6-1", "3.4.6-1"),
+            ("3.4.10-1", "3.4.10-1"),
             None,
             (
                 {"keepalived": "2.3.4-1", "openssl": "3.5.5-1ubuntu3.10"},

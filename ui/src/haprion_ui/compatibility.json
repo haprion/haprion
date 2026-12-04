@@ -7,7 +7,7 @@
     "database_revisions": [
       "0127"
     ],
-    "engine_api": 52,
+    "engine_api": 53,
     "node_api": 1,
     "poller_helpers": [
       "haprion-status-helper",

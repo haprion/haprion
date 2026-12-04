@@ -1021,19 +1021,38 @@ class CallerTests(HelperFixture):
             node_reader=self.reader(
                 **{
                     "node-a": node_status(
-                        "node-a", owner=True, release_hash=TARGET_HASH, runtime="3.4.6-1"
+                        "node-a", owner=True, release_hash=TARGET_HASH, runtime="3.4.10-1"
                     ),
                     "node-b": node_status(
-                        "node-b", owner=False, release_hash=TARGET_HASH, runtime="3.4.4-1"
+                        "node-b", owner=False, release_hash=TARGET_HASH, runtime="3.4.8-1"
                     ),
                 }
             ),
-            version_reader=lambda: "3.4.4-1",
+            version_reader=lambda: "3.4.8-1",
         )
         _, out, _ = self.run_caller(["-c", "alpha"], completed(payload))
-        self.assertIn("HAProxy ver:  3.4.6-1\n", out)
-        self.assertIn("HAProxy ver:  3.4.4-1  (Older than 3.4.6)", out)
-        self.assertIn("Validator:      3.4.4-1 (this host)", out)
+        self.assertIn("HAProxy ver:  3.4.10-1\n", out)
+        self.assertIn("HAProxy ver:  3.4.8-1  (Older than 3.4.10)", out)
+        self.assertIn("Validator:      3.4.8-1 (this host)", out)
+
+    def test_nodes_below_the_floor_are_named_though_they_match(self) -> None:
+        """26-12-04: the deploy refuses a node below the floor, so the status says it first."""
+
+        payload = self.envelope(
+            node_reader=self.reader(
+                **{
+                    "node-a": node_status(
+                        "node-a", owner=True, release_hash=TARGET_HASH, runtime="3.4.7-1"
+                    ),
+                    "node-b": node_status(
+                        "node-b", owner=False, release_hash=TARGET_HASH, runtime="3.4.7-1"
+                    ),
+                }
+            ),
+            version_reader=lambda: "3.4.8-1",
+        )
+        _, out, _ = self.run_caller(["-c", "alpha"], completed(payload))
+        self.assertEqual(out.count("HAProxy ver:  3.4.7-1  (Older than 3.4.8)"), 2, out)
 
     def test_each_node_package_is_read_against_the_one_this_host_carries(self) -> None:
         """26-10-29: a node left on an older haprion-node is named, and one on the same is quiet."""

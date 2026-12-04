@@ -34,7 +34,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
-from haprion import exit_codes
+from haprion import exit_codes, haproxy_versions
 from haprion.cluster_status import ClusterStatus, NodeStatus, StatusError
 from haprion.deploy_plan import (
     NOTHING_DONE,
@@ -182,6 +182,17 @@ CERTIFICATES_NOT_DEPLOYED = "certificates_not_deployed"
 #
 TRAFFIC_STREAM_NOT_PREPARED = "traffic_stream_not_prepared"
 TRAFFIC_STREAM_NEXT_COMMAND = "sudo haprion-node-prepare"
+
+#
+# The code a configuration deploy blocks with when a readable node runs a
+# HAProxy older than `haproxy_versions.FLOOR` (26-12-04). Every backend has a
+# GUID, and below 3.4.8 HAProxy attaches a backend's own counters to the wrong
+# one of two places after a reload (haproxy/haproxy#3527), so the node would
+# serve the release with figures from the process before last. The update is
+# on the node: this tool never upgrades HAProxy, which restarts the data plane.
+#
+HAPROXY_BELOW_FLOOR = "haproxy_below_floor"
+HAPROXY_FLOOR_NEXT_COMMAND = "sudo apt upgrade"
 
 #
 # The code a configuration deploy blocks with when the release names a blocklist
@@ -336,6 +347,7 @@ def run(
     first_deploy = served_nothing(status.observation())
     certificates_checked = preflight is None
     traffic_checked = not logs_traffic_stream
+    floor_checked = False
 
     while True:
         #
@@ -395,6 +407,12 @@ def run(
         if not traffic_checked:
             traffic_checked = True
             blocked = _traffic_stream_preflight(writer, status, report)
+            if blocked is not None:
+                return blocked
+
+        if not floor_checked:
+            floor_checked = True
+            blocked = _haproxy_floor_preflight(writer, status, report)
             if blocked is not None:
                 return blocked
 
@@ -891,6 +909,44 @@ def _traffic_stream_preflight(
         code=TRAFFIC_STREAM_NOT_PREPARED,
         message=reason,
         details={"nodes": behind, "next_command": TRAFFIC_STREAM_NEXT_COMMAND},
+    )
+    return DeployRun(exit_codes.BLOCKED, report)
+
+
+def _haproxy_floor_preflight(
+    writer: TextIO, status: ClusterStatus, report: DeployReport
+) -> DeployRun | None:
+    """Block before the first node if a readable node runs a HAProxy below the floor.
+
+    The running process's version, as the node reports it: a node whose
+    package was upgraded but whose HAProxy was not restarted still counts the
+    old way. A node that did not say is not judged - an older status script,
+    or an unreadable node, which the loop deals with.
+    """
+
+    behind = [
+        (node.name, found)
+        for node in status.nodes
+        if node.status_ok and (found := haproxy_versions.below_floor(node.haproxy_version))
+    ]
+    if not behind:
+        return None
+    named = ", ".join(f"{name} runs {version}" for name, version in behind)
+    reason = (
+        f"the release is written for HAProxy {haproxy_versions.FLOOR} or newer, and {named}. "
+        f"Update HAProxy on each of them ({HAPROXY_FLOOR_NEXT_COMMAND} there), then deploy again"
+    )
+    writer.write(f"\nERROR: [{HAPROXY_BELOW_FLOOR}] {reason}\n")
+    report.outcome = Outcome.BLOCKED
+    report.final_summary = status.summary
+    report.error = Message(
+        code=HAPROXY_BELOW_FLOOR,
+        message=reason,
+        details={
+            "nodes": [name for name, _version in behind],
+            "floor": haproxy_versions.FLOOR,
+            "next_command": HAPROXY_FLOOR_NEXT_COMMAND,
+        },
     )
     return DeployRun(exit_codes.BLOCKED, report)
 

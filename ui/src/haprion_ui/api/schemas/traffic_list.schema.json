@@ -42,7 +42,7 @@
           "request_id": { "type": "string", "pattern": "^([A-Za-z0-9._:=+/-]{1,128})?$", "description": "Value. The ID the proxy gave the request and sent to the backend in X-Request-ID: a UUID version 7, or the ID a trusted proxy sent. Empty for a request recorded before the field existed." },
           "tls": { "type": "string", "pattern": "^([A-Za-z0-9.]{1,16})?$", "description": "Code. The client's TLS version as HAProxy names it, such as TLSv1.3; empty without TLS or where not recorded. Its values are HAProxy's, not this API's." },
           "http": { "type": "string", "pattern": "^([0-9][.][0-9])?$", "description": "Code. The client's HTTP version as HAProxy names it: 1.1, 2.0 or 3.0; empty where not recorded." },
-          "proxy": { "type": "string", "description": "Value. The object the request belongs to, by today's configuration: the one whose backend it reached, or, refused or redirected before any backend, the one that claims its host. Empty where that is not certain, such as a host no object claims or an object since removed." }
+          "proxy": { "type": "string", "pattern": "^([a-z][a-z0-9_-]{0,39})?$", "description": "Value. The object the request belongs to, by today's configuration: the one whose backend it reached, or, refused or redirected before any backend, the one that claims its host. Empty where that is not certain, such as a host no object claims or an object since removed." }
         },
         "additionalProperties": true
       }

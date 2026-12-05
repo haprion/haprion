@@ -2,9 +2,8 @@
 
 Three things the rows alone do not know: the destination behind a generated
 server name (`s1`), which backends and hostnames one object owns, and which
-object a row belongs to (B550). The
-traffic log page and the API's traffic route both ask here, so a row means the
-same in both.
+object a row belongs to (B550). The traffic log page and the API's traffic route
+both ask here, so a row means the same in both.
 """
 
 from __future__ import annotations

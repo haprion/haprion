@@ -223,6 +223,18 @@
             "maxLength": 128
           }
         },
+        "frontends": {
+          "description": "The generated frontends this object's routing is written into (B553), as the generator groups them; null where the address could not be worked out or the document could not be read. Absent from an older release.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
         "description": {
           "description": "What the object is for, as its author wrote it: one line, empty where nobody did; null where the document could not be read. Absent from an older release.",
           "type": [

@@ -1048,6 +1048,7 @@ def _engine_fields(cluster: str, entries: list[dict[str, Any]]) -> list[dict[str
         "servers",
         "health_checked",
         "runtime_backends",
+        "frontends",
         "description",
         "groups",
     )

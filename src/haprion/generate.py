@@ -1905,6 +1905,34 @@ def _frontend_name(vip: Vip, protocol: str) -> str:
     return f"{PREFIX}-{vip.name}-{protocol}"
 
 
+def _listeners(proxy: Proxy) -> list[tuple[str, str]]:
+    """The (protocol, role) listeners an object's routing is written into (B553).
+
+    An http or https object serves on its own protocol's frontend and, when it
+    redirects, joins the http one as well; a tcp object has a frontend of its
+    own named for its port; dns and syslog are not HAProxy's at all. The
+    grouping in `_frontend_file` and `object_frontends` both read this, so what
+    the web is told cannot differ from what is written.
+    """
+
+    listen = proxy.listen
+    if listen.protocol in OUTSIDE_HAPROXY:
+        return []
+    if listen.protocol == "tcp":
+        return [(f"tcp-{listen.port}", "serve")] if listen.port is not None else []
+    found = [(listen.protocol, "serve")]
+    if listen.redirect_http:
+        found.append(("http", "redirect"))
+    return found
+
+
+def object_frontends(proxy: Proxy, vip: Vip) -> list[str]:
+    """The generated frontends that route for this object, in the order written."""
+
+    names = [_frontend_name(vip, protocol) for protocol, _role in _listeners(proxy)]
+    return list(dict.fromkeys(names))
+
+
 def backend_name(proxy: Proxy, name: str) -> str:
     """What one of an object's pools or redirects is called in HAProxy (B250).
 
@@ -2115,9 +2143,8 @@ def _frontend_file(
             #
             tcp.append((vip, proxy))
             continue
-        groups.setdefault((vip.name, proxy.listen.protocol), []).append((vip, proxy, "serve"))
-        if proxy.listen.redirect_http:
-            groups.setdefault((vip.name, "http"), []).append((vip, proxy, "redirect"))
+        for protocol, role in _listeners(proxy):
+            groups.setdefault((vip.name, protocol), []).append((vip, proxy, role))
 
     body: list[str] = []
     #

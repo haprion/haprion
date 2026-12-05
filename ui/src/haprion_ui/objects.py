@@ -87,6 +87,12 @@ class ObjectView:
     #
     runtime_backends: tuple[str, ...] | None = None
     #
+    # The generated frontends the object's routing is written into (26-12-05),
+    # from the envelope. `None` is an engine that did not say, or an address
+    # it could not work out: no hostname is then credited to the object.
+    #
+    frontends: tuple[str, ...] | None = None
+    #
     # A raw port's servers as written (26-10-06); empty for a site.
     #
     servers: tuple[str, ...] = ()
@@ -227,6 +233,7 @@ def object_view(value: Any) -> ObjectView | None:
         #
         sourced=isinstance(entry.get("source"), Mapping) or protocol in SENDERS_ADDRESS,
         runtime_backends=_names(entry.get("runtime_backends")),
+        frontends=_names(entry.get("frontends")),
         description=_note(entry.get("description")),
         groups=_names(entry.get("groups")),
     )

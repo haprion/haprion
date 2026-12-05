@@ -29,7 +29,14 @@ from pathlib import Path, PurePosixPath
 
 from haprion import geo
 from haprion.config import ConfigError, Network
-from haprion.generate import GeneratorError, groups_named, runtime_backends, source_of, vip_of
+from haprion.generate import (
+    GeneratorError,
+    groups_named,
+    object_frontends,
+    runtime_backends,
+    source_of,
+    vip_of,
+)
 from haprion.proxy_model import (
     MAX_MODEL_BYTES,
     SENDERS_ADDRESS,
@@ -157,6 +164,18 @@ def _addresses(
     return {"name": name, "address": vip.address, "default": default}, source
 
 
+def _frontends(proxy: Proxy, network: Network | None) -> list[str] | None:
+    """The frontends the generator writes this object into, or None without an address."""
+
+    if network is None:
+        return None
+    try:
+        vip = vip_of(proxy, network.vips, network.default_vip)
+    except GeneratorError:
+        return None
+    return object_frontends(proxy, vip)
+
+
 def _entry(name: str, document: str, network: Network | None = None) -> dict[str, object]:
     entry: dict[str, object] = {
         "name": name,
@@ -205,6 +224,14 @@ def _entry(name: str, document: str, network: Network | None = None) -> dict[str
         # the network page lists each group's users from it.
         #
         "groups": None,
+        #
+        # Added 2026-12-05 (B553), on the same terms: the generated frontends
+        # this object's routing is written into, as the generator groups
+        # them. The interface keys a request's owner on frontend and
+        # hostname, as HAProxy decides it, rather than on the hostname over
+        # the whole cluster. Null where the address could not be worked out.
+        #
+        "frontends": None,
     }
     try:
         proxy = load_proxy(name, document.encode("utf-8"))
@@ -232,6 +259,7 @@ def _entry(name: str, document: str, network: Network | None = None) -> dict[str
     #
     entry["redirect_http"] = bool(proxy.listen.redirect_http)
     entry["vip"], entry["source"] = _addresses(proxy, network)
+    entry["frontends"] = _frontends(proxy, network)
     servers = [
         f"{server.host}:{server.port}"
         for backend in proxy.backends.values()

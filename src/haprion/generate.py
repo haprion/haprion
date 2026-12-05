@@ -74,7 +74,9 @@ from haprion.proxy_model import (
     Server,
     Waf,
     WafException,
+    advanced_authority_files,
     block_minutes,
+    certificate_uses,
     is_range,
     is_wildcard,
     server_name,
@@ -1424,15 +1426,26 @@ def _refuse_unknown_authorities(proxies: Sequence[Proxy], authorities: Sequence[
     """
 
     allowed = set(authorities)
+    known = ", ".join(sorted(allowed)) or "none"
     for proxy in proxies:
-        for backend in proxy.backends.values():
-            wanted = backend.tls.ca if backend.tls is not None else None
-            if wanted is not None and wanted not in allowed:
-                known = ", ".join(sorted(allowed)) or "none"
+        for use in certificate_uses(proxy):
+            if use.kind == "authority" and use.certificate not in allowed:
                 raise GeneratorError(
-                    f"{proxy.name} verifies its servers against the CA {wanted}, which this "
-                    f"cluster does not carry. Add the CA to the cluster under Certificates. "
+                    f"{proxy.name} verifies its servers against the CA {use.certificate}, which "
+                    f"this cluster does not carry. Add the CA to the cluster under Certificates. "
                     f"Carried: {known}"
+                )
+        #
+        # A `ca-file` in advanced config names the file the node keeps,
+        # `<ID>.pem`; any other name there is a file the node never has
+        # (B551's 23: it was not looked at, and HAProxy refused it on the node).
+        #
+        for file_name in advanced_authority_files(proxy):
+            if advanced_config.authority_id(file_name) is None:
+                raise GeneratorError(
+                    f"{proxy.name}'s advanced config verifies servers against "
+                    f"{NODE_CERTIFICATE_DIR}/{AUTHORITY_DIRECTORY}/{file_name}, which is not a "
+                    f"CA this cluster can carry: name one as <ID>.pem. Carried: {known}"
                 )
 
 

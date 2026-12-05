@@ -59,6 +59,7 @@ import string
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from haprion.config import CERTIFICATE_ID
 from haprion.digits import is_digits
 
 #
@@ -1577,6 +1578,56 @@ def _file_in(directory: str, name: str = FILE_NAME) -> re.Pattern[str]:
 
 
 AUTHORITY_FILE = _file_in(AUTHORITIES)
+
+
+#
+# Where a server line's parameters start: after `server <name> <address>`,
+# `server-template <prefix> <count> <address>`, and at once for `default-server`.
+#
+_SERVER_PARAMETERS_AT: dict[tuple[str, ...], int] = {
+    ("server",): 3,
+    ("server-template",): 4,
+    ("default-server",): 1,
+}
+
+
+def authority_files(placement: Placement) -> tuple[str, ...]:
+    """The cluster authorities the text's server lines verify against (B551's 23).
+
+    The file names under `AUTHORITIES`, as written, of every `ca-file` on a
+    line the text writes - placed, so neither a refused line nor a pool line
+    the form writes instead. A file of the generator's own form is `<ID>.pem`
+    (`authority_id`); the certificate checks, the deletion guards and the
+    certificate page all ask here, so a CA named only in this text is as
+    named as one a pool's form chooses.
+    """
+
+    found: list[str] = []
+    for line in placement.lines:
+        if line.fate != PLACED:
+            continue
+        tokens = words(line.text)
+        keyword, _ = keyword_of(tokens)
+        index = _SERVER_PARAMETERS_AT.get(keyword) if keyword is not None else None
+        while index is not None and index < len(tokens):
+            parameter = tokens[index]
+            value = tokens[index + 1] if index + 1 < len(tokens) else ""
+            if parameter == "ca-file" and AUTHORITY_FILE.fullmatch(value):
+                found.append(value[len(AUTHORITIES) :])
+            width = (
+                1 if _TLV_PARAMETER.fullmatch(parameter) else SERVER_PARAMETERS.get(parameter, 0)
+            )
+            index += 1 + width
+    return tuple(found)
+
+
+def authority_id(file_name: str) -> str | None:
+    """The certificate ID an authority file is published as, `<ID>.pem`; None for any other name."""
+
+    identifier = file_name.removesuffix(".pem")
+    if identifier == file_name or not CERTIFICATE_ID.fullmatch(identifier):
+        return None
+    return identifier
 
 
 def _server_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:

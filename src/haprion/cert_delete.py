@@ -95,7 +95,7 @@ from haprion.config import (
 from haprion.git_command import GitError
 from haprion.managed_publish import managed_proxies
 from haprion.ndes_state import record_path, remove_request
-from haprion.proxy_model import ModelError
+from haprion.proxy_model import ModelError, certificate_uses
 from haprion.repo_snapshot import PublishError, read_tree_files, resolve_head
 
 OPERATION = "cert_delete"
@@ -298,15 +298,11 @@ def read_guards(runtime: RuntimeConfig, certificate_ids: Sequence[str]) -> Guard
                 f"cannot read the committed objects of cluster {cluster_id!r}: {exc}",
             ) from exc
         for proxy in proxies:
-            named = {proxy.listen.certificate}
             #
-            # A pool verifying against an authority names it too (B276).
+            # Its listener's certificate, and an authority a pool verifies
+            # against (B276), by its form or in its advanced config (B551).
             #
-            named.update(
-                backend.tls.ca
-                for backend in proxy.backends.values()
-                if backend.tls is not None and backend.tls.ca is not None
-            )
+            named = {use.certificate for use in certificate_uses(proxy)}
             for certificate in sorted(name for name in named if name in wanted):
                 referenced.setdefault(certificate, []).append(f"{cluster_id}/{proxy.name}")
     return Guards(

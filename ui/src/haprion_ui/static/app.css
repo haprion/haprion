@@ -1205,6 +1205,8 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 .registry-detail-grid strong { color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; }
 .registry-detail-grid span { color: var(--text-primary); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .registry-detail-targets { grid-column: 1 / -1; }
+/* Named by (B551's 23): work not yet published is said in the warning colour. */
+.registry-detail-names .named-stage { color: var(--warning-text); }
 /* The row's renewal upload (B165): a file, a button and one sentence, on
    one line where the row is wide enough and folded where it is not. */
 .registry-detail-upload { grid-column: 1 / -1; }

@@ -294,6 +294,10 @@
             "additionalProperties": false
           }
         },
+        "default_certificate": {
+          "description": "Additive: the certificate ID the cluster serves where no object names one (its cluster definition's default_certificate), or null where it has none. Absent from an older producer.",
+          "type": ["string", "null"]
+        },
         "registry": false
       },
       "additionalProperties": true

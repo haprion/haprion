@@ -31,6 +31,7 @@ from haprion.certificates import read_reference
 from haprion.cli import cert_delete_helper
 from haprion.config import load_policy, load_runtime_config
 from tests.test_cert_publish import Fixture, issue
+from tests.test_certificate_uses import by_hand
 from tests.test_proxy_model import with_lines
 
 #
@@ -698,6 +699,25 @@ class TheGuardsReadTheCommittedObjects(DeleteFixture):
                 "    balance: roundrobin",
                 "    balance: roundrobin\n    tls:\n      verify: ca\n      ca: corp-root",
             ),
+        )
+        commit(runtime.clusters["alpha"].config_path, {"managed/proxies/shop.yaml": shop})
+        commit(runtime.clusters["beta"].config_path, {"managed/proxies/.gitkeep": b""})
+
+        guards = read_guards(runtime, ["corp-root"])
+
+        self.assertEqual(guards.referenced, {"corp-root": ("alpha/shop",)})
+
+    def test_a_ca_named_only_in_advanced_config_names_it_too(self) -> None:
+        """B551: a server line's `ca-file` was read by nothing that guards a deletion."""
+
+        policy_path = self.prepared(
+            {"corp-root": {"source": {"kind": "authority"}, "clusters": ["alpha"]}}
+        )
+        policy = load_policy(policy_path, require_secure=False)
+        runtime = load_runtime_config(policy, require_secure=False)
+        shop = by_hand(
+            "server s1 pool-a.example.net:8443 ssl verify required sni str(pool-a.example.net)"
+            " ca-file /etc/haproxy/certs/ca/corp-root.pem"
         )
         commit(runtime.clusters["alpha"].config_path, {"managed/proxies/shop.yaml": shop})
         commit(runtime.clusters["beta"].config_path, {"managed/proxies/.gitkeep": b""})

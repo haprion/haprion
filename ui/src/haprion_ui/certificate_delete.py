@@ -23,7 +23,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from haprion.config import CERTIFICATE_ID, ConfigError
-from haprion.proxy_model import ModelError, load_proxy
+from haprion.proxy_model import ModelError, certificate_uses, load_proxy
 
 from haprion_ui.certificates import RegistryCertificateView
 from haprion_ui.db import ProxyDraft
@@ -53,13 +53,10 @@ def draft_references(
             continue
         #
         # A pool verified against a CA names it as surely as a listener
-        # names its certificate (B276).
+        # names its certificate (B276), whether its form or its advanced
+        # config chose it (B551) - the engine's one answer.
         #
-        named = {proxy.listen.certificate} | {
-            backend.tls.ca
-            for backend in proxy.backends.values()
-            if backend.tls is not None and backend.tls.ca is not None
-        }
+        named = {use.certificate for use in certificate_uses(proxy)}
         for certificate in named:
             if certificate in wanted:
                 found.setdefault(certificate, set()).add(f"{draft.cluster}/{draft.object_id}")

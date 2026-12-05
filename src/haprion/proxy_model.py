@@ -3696,3 +3696,49 @@ def _hsts(value: Any, location: str) -> Hsts | None:
         max_age=max_age,
         include_subdomains=_boolean(data, "include_subdomains", location, default=False),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class CertificateUse:
+    """One certificate an object's configuration names (B551's 23).
+
+    `kind` is `listener`, the certificate the object is served with, or
+    `authority`, a CA a pool verifies its servers against. An authority has
+    `pool`, the pool whose form chose it, or empty where the object's advanced
+    config names it on a server line.
+    """
+
+    certificate: str
+    kind: str
+    pool: str = ""
+
+
+def certificate_uses(proxy: Proxy) -> tuple[CertificateUse, ...]:
+    """Every certificate the object names, once each way, listener first.
+
+    The one answer the generator's checks, the deletion and retargeting guards
+    and the interface's certificate page share, so what one of them counts as
+    named the others do too. An authority file in advanced config that is not
+    of the `<ID>.pem` form names no certificate here; the generator refuses it
+    on its own (`advanced_authority_files`).
+    """
+
+    found: list[CertificateUse] = []
+    if proxy.listen.certificate is not None:
+        found.append(CertificateUse(proxy.listen.certificate, "listener"))
+    for pool, backend in proxy.backends.items():
+        if backend.tls is not None and backend.tls.ca is not None:
+            found.append(CertificateUse(backend.tls.ca, "authority", pool))
+    for file_name in advanced_authority_files(proxy):
+        identifier = advanced_config.authority_id(file_name)
+        if identifier is not None:
+            found.append(CertificateUse(identifier, "authority"))
+    return tuple(dict.fromkeys(found))
+
+
+def advanced_authority_files(proxy: Proxy) -> tuple[str, ...]:
+    """The authority files the object's advanced config verifies servers against, as written."""
+
+    if proxy.advanced is None:
+        return ()
+    return advanced_config.authority_files(proxy.advanced.placement)

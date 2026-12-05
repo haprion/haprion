@@ -1,0 +1,241 @@
+"""*Named by* on a certificate's details (B551's 23): what the proxies' configuration names."""
+
+from __future__ import annotations
+
+import unittest
+from dataclasses import replace
+from datetime import UTC, datetime
+from typing import Any
+from unittest import mock
+
+from haprion_ui.certificate_names import NamedBy, named_by
+from haprion_ui.db import ClusterObjects, ProxyDraft
+from tests.test_login import LoginTestCase, configuration
+
+SITE = """schema: 1
+name: {name}
+hostnames: [{name}.example.com]
+listen:
+  protocol: https
+  certificate: {certificate}
+routes:
+  - path: /
+    backend: web
+backends:
+  web:
+    balance: roundrobin
+    health:
+      type: disabled
+    servers:
+      - host: 192.0.2.10
+        port: 8080
+"""
+
+VERIFIED = """schema: 1
+name: {name}
+hostnames: [{name}.example.com]
+listen:
+  protocol: http
+routes:
+  - path: /
+    backend: pool
+backends:
+  pool:
+    balance: roundrobin
+    tls:
+      verify: ca
+      ca: corp-root
+    health:
+      type: disabled
+    servers:
+      - host: pool-a.example.net
+        port: 8443
+"""
+
+BY_HAND = """schema: 1
+name: {name}
+hostnames: [{name}.example.com]
+listen:
+  protocol: http
+routes:
+  - path: /
+    backend: pool
+backends:
+  pool:
+    servers: []
+advanced: |
+  server s1 pool-a.example.net:8443 ssl verify required sni str(pool-a.example.net) ca-file /etc/haproxy/certs/ca/corp-root.pem
+"""
+
+
+def site(name: str, certificate: str = "shared") -> str:
+    return SITE.format(name=name, certificate=certificate)
+
+
+def stored(cluster: str, *documents: tuple[str, str]) -> ClusterObjects:
+    return ClusterObjects(
+        cluster=cluster,
+        observed_at=datetime(2026, 12, 5, tzinfo=UTC),
+        outcome="done",
+        result={
+            "commit": "a" * 40,
+            "objects": [
+                {"name": name, "document": document, "readable": True, "protocol": "https"}
+                for name, document in documents
+            ],
+        },
+        warnings=[],
+        error=None,
+        poll_error=None,
+    )
+
+
+def work(
+    cluster: str, name: str, stage: str, document: str = "", *, deleted: bool = False
+) -> ProxyDraft:
+    return ProxyDraft(
+        cluster=cluster,
+        object_id=name,
+        yaml=document,
+        base_version=1,
+        base_hash="a" * 40,
+        revision=1,
+        updated_by="operator",
+        updated_at=datetime(2026, 12, 5, tzinfo=UTC),
+        deleted=deleted,
+        stage=stage,
+    )
+
+
+class WhatIsNamedAndHowFarItHasCome(unittest.TestCase):
+    """The four cases the proposal named, and the work that changes a stored use."""
+
+    def test_a_shared_certificate_lists_each_proxy_and_the_default(self) -> None:
+        found = named_by(
+            "shared",
+            ("alpha", "beta"),
+            [
+                stored("alpha", ("shop", site("shop")), ("blog", site("blog", "other"))),
+                stored("beta", ("api", site("api"))),
+            ],
+            {},
+            {"alpha": "shared", "beta": "other"},
+        )
+        self.assertEqual(
+            found, (NamedBy("alpha"), NamedBy("alpha", "shop"), NamedBy("beta", "api"))
+        )
+
+    def test_work_not_published_is_said_for_what_it_is(self) -> None:
+        found = named_by(
+            "shared",
+            ("alpha",),
+            [stored("alpha", ("shop", site("shop")), ("blog", site("blog")))],
+            {
+                "alpha": [
+                    work("alpha", "shop", "draft", site("shop", "other")),
+                    work("alpha", "blog", "saved", deleted=True),
+                    work("alpha", "new", "saved", site("new")),
+                    work("alpha", "next", "draft", site("next")),
+                    work("alpha", "half", "draft", "schema: 1\nname: half\n"),
+                ]
+            },
+            {},
+        )
+        self.assertEqual(
+            [(line.proxy, line.note) for line in found],
+            [
+                ("blog", "the saved change removes the proxy"),
+                ("new", "saved change, not published"),
+                ("next", "only in a draft"),
+                ("shop", "the draft names another"),
+            ],
+        )
+
+    def test_a_draft_over_a_saved_change_is_the_work_that_counts(self) -> None:
+        found = named_by(
+            "shared",
+            ("alpha",),
+            [stored("alpha", ("shop", site("shop")))],
+            {
+                "alpha": [
+                    work("alpha", "shop", "saved", site("shop", "other")),
+                    work("alpha", "shop", "draft", site("shop")),
+                ]
+            },
+            {},
+        )
+        self.assertEqual(found, (NamedBy("alpha", "shop"),))
+
+    def test_a_ca_is_named_by_a_pool_s_form_or_by_advanced_config(self) -> None:
+        found = named_by(
+            "corp-root",
+            ("alpha",),
+            [
+                stored(
+                    "alpha",
+                    ("api", VERIFIED.format(name="api")),
+                    ("raw", BY_HAND.format(name="raw")),
+                )
+            ],
+            {},
+            {},
+        )
+        self.assertEqual(
+            found,
+            (
+                NamedBy("alpha", "api", authority=True, pool="pool"),
+                NamedBy("alpha", "raw", authority=True),
+            ),
+        )
+
+    def test_a_cluster_not_listed_is_not_shown(self) -> None:
+        found = named_by(
+            "shared",
+            ("alpha",),
+            [stored("beta", ("api", site("api")))],
+            {"beta": [work("beta", "next", "draft", site("next"))]},
+            {"beta": "shared"},
+        )
+        self.assertEqual(found, ())
+
+
+class TheDetailsSayIt(LoginTestCase):
+    def page(self, query: str, drafts: list[ProxyDraft]) -> str:
+        client: Any = self.client(replace(configuration(), demo_fixture=True))
+        self.sign_in(client)
+        with mock.patch(
+            "haprion_ui.db.cluster_drafts",
+            side_effect=lambda _c, cluster: [row for row in drafts if row.cluster == cluster],
+        ):
+            answer = client.get(f"/certificates{query}")
+        self.assertEqual(answer.status_code, 200)
+        return str(answer.text)
+
+    def test_the_open_certificate_names_its_proxies_and_default(self) -> None:
+        body = self.page(
+            "?view=registry&open=demo.example.pem",
+            [work("service-demo", "intranet", "draft", site("intranet", "demo.example.pem"))],
+        )
+        names = body.split('registry-detail-names">')[1].split("</div>")[0]
+
+        self.assertIn("Default certificate of edge-demo", names)
+        self.assertIn('<a href="/proxies/edge-demo/public-web">public-web</a>', names)
+        self.assertIn(
+            '<a href="/proxies/service-demo/intranet">intranet</a> '
+            '<span class="target-kind">service-demo</span> · '
+            '<span class="named-stage">only in a draft</span>',
+            names,
+        )
+
+    def test_a_closed_row_reads_no_drafts(self) -> None:
+        drafts = mock.MagicMock(return_value=[])
+        client: Any = self.client(replace(configuration(), demo_fixture=True))
+        self.sign_in(client)
+        with mock.patch("haprion_ui.db.cluster_drafts", drafts):
+            body = client.get("/certificates?view=registry").text
+        self.assertNotIn("Named by", body)
+        drafts.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

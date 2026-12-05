@@ -1608,7 +1608,9 @@ its configuration, during the check before a publish too. So the text may not na
 - an `addr` in `tcp-check connect` or `http-check connect`. A health check connects to its own server,
   on another port if need be (`port 8081`, a plain number); a different address is the server's `addr`;
 - a server's `crt`, `crl-file` or `namespace`, or a parameter HAProxy does not have. A server's
-  `ca-file` must be `@system-ca` or one of the cluster's authorities under `/etc/haproxy/certs/ca/`;
+  `ca-file` must be `@system-ca` or one of the cluster's authorities under `/etc/haproxy/certs/ca/`,
+  named `<ID>.pem`, and the publish is refused while the cluster does not carry that CA. A CA named
+  here counts as named like a pool's own: it cannot be deleted or taken off the cluster;
 - the `crt` keyword, since the form chooses an object's certificates;
 - `server-state-file-name` and `load-server-state-from-file`, since state across a reload is the
   cluster's;
@@ -2431,6 +2433,14 @@ report carrying, for example *On all 4 nodes*, *Not on the nodes* or *Nodes hold
 row to open it. *Published to* then lists every cluster and receiver the certificate goes to. For a
 receiver it also shows the day its copy was written, and *(older version)* when that copy is behind.
 
+**Seeing what uses a certificate.** Under *Published to*, *Named by* lists what is configured to use it:
+each proxy that serves it, each pool that verifies its servers against it as a CA (*CA for pool web*, or
+*CA in advanced config*), and the clusters whose default certificate it is. A proxy whose saved change or
+draft is not published says so: *saved change, not published* or *only in a draft* where only that work
+names it, and *the draft names another* or *the saved change removes the proxy* where the stored proxy
+names it and the work on top will not. When a certificate is being replaced, the proxies without such a
+note are the ones left to change. It is the configuration, not a reading of what a node serves.
+
 **When a target is behind.** If a target lacks the current copy, the open row's *State* has a
 *Publish now* button. It publishes that certificate and rolls out its clusters, as
 `haprion-cert-publish --certificate <id> --deploy` does below. If a cluster's nodes hold an older copy,
@@ -2986,7 +2996,8 @@ them. They reload only when an installed pool names it.
 
 On *Certificates* its row reads *CA*, *Used by* lists its clusters, and the state says which nodes
 carry it. Imported again under the same name, it replaces the file and keeps the clusters. A CA that a
-committed object or a draft names cannot be deleted, or taken off that object's cluster. From the
+committed object or a draft names - by a pool's form or in its advanced config - cannot be deleted, or
+taken off that object's cluster. From the
 terminal:
 
 ```bash

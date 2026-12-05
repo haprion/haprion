@@ -32,6 +32,7 @@ from haprion_ui import (
     certificate_delete,
     certificate_form,
     certificate_import_form,
+    certificate_names,
     certificate_receivers,
     certificate_renew,
     certificate_retarget,
@@ -48,9 +49,13 @@ from haprion_ui.certificate_reading import certificate_choices, registry_views
 from haprion_ui.config import Config
 from haprion_ui.db import AuthenticatedSession
 from haprion_ui.reading import (
+    CERTIFICATE_SOURCE,
+    OBJECTS_SOURCE,
     listed_clusters,
+    read_source,
 )
 from haprion_ui.refusals import refusal_page
+from haprion_ui.saved_work import objects_reading_of, settled_drafts
 from haprion_ui.templates import TEMPLATES
 from haprion_ui.views import (
     UPLOADED_FILE,
@@ -112,6 +117,7 @@ def build_router(config: Config) -> APIRouter:
         if overview.registry is None:
             chosen = "clusters"
         sort, asked = certificates.TABLE.chosen(request)
+        opened = request.query_params.get("open", "")
         response = TEMPLATES.TemplateResponse(
             request,
             "certificates.html",
@@ -122,7 +128,13 @@ def build_router(config: Config) -> APIRouter:
                 "certificates": overview,
                 "chosen_view": chosen,
                 "refresh": refresh,
-                "opened": request.query_params.get("open", ""),
+                "opened": opened,
+                #
+                # Which proxies name the opened certificate (B551's 23), read
+                # only for the row that is open: its details are the one place
+                # it is drawn.
+                #
+                "named_by": _named_by(request, opened) if CERTIFICATE_ID.fullmatch(opened) else (),
                 #
                 # What this cluster is busy with, read the same way the
                 # dashboard reads it. One job per cluster, so the buttons
@@ -147,6 +159,25 @@ def build_router(config: Config) -> APIRouter:
         if asked:
             certificates.TABLE.remember(response, sort, secure=config.session.cookie_secure)
         return response
+
+    def _named_by(request: Request, certificate: str) -> tuple[certificate_names.NamedBy, ...]:
+        clusters, object_rows = read_source(request, config, OBJECTS_SOURCE)
+        object_rows = list(object_rows)
+        _, certificate_rows = read_source(request, config, CERTIFICATE_SOURCE)
+        defaults = {
+            row.cluster: result.get("default_certificate")
+            for row in certificate_rows
+            if isinstance(result := getattr(row, "result", None), Mapping)
+        }
+        rows_by_cluster = {row.cluster: row for row in object_rows}
+        with request.app.state.pool.connection() as connection:
+            work = {
+                cluster: settled_drafts(
+                    connection, cluster, objects_reading_of(rows_by_cluster.get(cluster))
+                )
+                for cluster in clusters
+            }
+        return certificate_names.named_by(certificate, clusters, object_rows, work, defaults)
 
     #
     # Phase 11's gate, as a page: a form, a button, a certificate. The page is

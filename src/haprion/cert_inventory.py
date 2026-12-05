@@ -1014,6 +1014,11 @@ def cert_list_result(
             for name in order
         ],
         "blocklists": _blocklist_files(root),
+        #
+        # The certificate the cluster serves where no object names one: the
+        # certificate page says which clusters it is the default of (B551).
+        #
+        "default_certificate": cluster.default_certificate,
     }
     return result
 

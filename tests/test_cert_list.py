@@ -77,8 +77,12 @@ def _pem(common_name: str, *, sans: tuple[str, ...] = (), days: int = 30) -> str
     return completed.stdout
 
 
-def _cluster(ids: tuple[str, ...]) -> Any:
-    return type("Cluster", (), {"cluster_id": "alpha", "certificate_ids": ids})
+def _cluster(ids: tuple[str, ...], default: str | None = None) -> Any:
+    return type(
+        "Cluster",
+        (),
+        {"cluster_id": "alpha", "certificate_ids": ids, "default_certificate": default},
+    )
 
 
 class LeafOnlyTests(unittest.TestCase):
@@ -205,6 +209,21 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(
             [entry["referenced_by_cluster"] for entry in result["certificates"]],
             [True, True, False],
+        )
+
+    def test_the_cluster_s_default_certificate_is_said(self) -> None:
+        """B551: the certificate page names the clusters a certificate is the default of."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "alpha.pem").write_text(_pem("alpha.test"), encoding="ascii")
+            named = cert_inventory.cert_list_result(
+                root, _cluster(("alpha",), "alpha"), letsencrypt_root=root / "none"
+            )
+            none = self._result(directory, ("alpha",))
+
+        self.assertEqual(
+            (named["default_certificate"], none["default_certificate"]), ("alpha", None)
         )
 
     def test_the_clusters_blocklist_files_are_listed_with_their_hash_and_time(self) -> None:

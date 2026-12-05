@@ -661,6 +661,7 @@ def _catalogue(
             outcome="done",
             result={
                 "certificates": [wildcard, {**internal, "referenced_by_cluster": False}, retired],
+                "default_certificate": wildcard["id"],
             },
             warnings=[],
             error=None,

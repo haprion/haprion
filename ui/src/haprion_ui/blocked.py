@@ -100,35 +100,50 @@ def _observed(rows: Iterable[Any], cluster: str) -> datetime | None:
     return observed if isinstance(observed, datetime) else None
 
 
-def _blocked(entry: Mapping[str, Any]) -> Mapping[str, Any]:
+def _reported(entry: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """What the node says it blocks, or None where it did not say (down, or an older node)."""
+
     status = entry.get("status")
     found = status.get("blocked") if isinstance(status, Mapping) else None
-    return found if isinstance(found, Mapping) else {}
+    return found if isinstance(found, Mapping) else None
 
 
-def _nodes(rows: Iterable[Any], cluster: str) -> list[tuple[str, Mapping[str, Any]]]:
+def _node_entries(rows: Iterable[Any], cluster: str) -> list[Mapping[str, Any]]:
     entries = _reading(rows, cluster).get("nodes")
     return [
-        (str(entry.get("name", "")), _blocked(entry))
+        entry
         for entry in (entries if isinstance(entries, Sequence) else ())
         if isinstance(entry, Mapping)
     ]
 
 
-def is_read(rows: Iterable[Any], *, cluster: str) -> bool:
-    """Whether a node of the cluster has reported its blocked addresses at all.
+def _nodes(rows: Iterable[Any], cluster: str) -> list[tuple[str, Mapping[str, Any]]]:
+    return [
+        (str(entry.get("name", "")), _reported(entry) or {})
+        for entry in _node_entries(rows, cluster)
+    ]
 
-    An older node, or a cluster nobody has read, says nothing about them, which
-    is not the same as saying there are none.
+
+def is_read(
+    rows: Iterable[Any], *, cluster: str, stale_after: timedelta, now: datetime | None = None
+) -> bool:
+    """Whether every node of the cluster has lately reported its blocked addresses.
+
+    Only then does an empty card mean nothing is blocked. An older node, a node
+    that did not answer, a failed poll and a reading older than the page calls
+    stale (`Poller.stale_after`) all say nothing, which is not the same as
+    saying there are none.
     """
 
-    entries = _reading(list(rows), cluster).get("nodes")
-    return any(
-        isinstance(entry, Mapping)
-        and isinstance(entry.get("status"), Mapping)
-        and isinstance(entry["status"].get("blocked"), Mapping)
-        for entry in (entries if isinstance(entries, Sequence) else ())
-    )
+    rows = list(rows)
+    row = next((row for row in rows if getattr(row, "cluster", None) == cluster), None)
+    observed = _observed(rows, cluster)
+    if row is None or getattr(row, "poll_error", None) or observed is None:
+        return False
+    if (now or datetime.now(UTC)) - observed > stale_after:
+        return False
+    entries = _node_entries(rows, cluster)
+    return bool(entries) and all(_reported(entry) is not None for entry in entries)
 
 
 def object_card(

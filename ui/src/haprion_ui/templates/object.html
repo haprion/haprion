@@ -132,12 +132,13 @@
   Blocked addresses (B271, B525): what the object blocks, by dynamic blocking or a rule, on each node,
   beside drain and maintenance because lifting one is operation too.
 #}
+{% macro blocked_line() %}{% if blocked_notice %}{{ queue_notice(blocked_notice, blocked_notice_tone) }}{% elif blocked_missed %}<p class="preview-notice form-problem">{{ blocked_missed }} <a href="/jobs">See Jobs</a></p>{% endif %}{% endmacro %}
 {% if not blocked and blocking %}
 <article class="cluster-card {{ object.accent | accent_class }}" id="blocked">
   <header class="cluster-header">
     <div class="cluster-identity"><span class="status-orb {{ 'status-healthy' if blocked_read else 'status-unknown' }}" aria-hidden="true"></span><div><h3>Blocked addresses</h3><p>{{ 'Nothing is blocked now' if blocked_read else 'Not read yet' }}</p></div></div>
   </header>
-  {% if blocked_notice %}{{ queue_notice(blocked_notice, blocked_notice_tone) }}{% elif blocked_missed %}<p class="preview-notice form-problem">{{ blocked_missed }} <a href="/jobs">See Jobs</a></p>{% endif %}
+  {{ blocked_line() }}
 </article>
 {% elif blocked %}
 <article class="cluster-card {{ object.accent | accent_class }}" id="blocked">
@@ -148,7 +149,7 @@
     <div class="cluster-identity"><span class="status-orb status-warning" aria-hidden="true"></span><div><h3>Blocked addresses</h3><p>{{ blocked.count }} blocked{% if blocked.more %}, {{ blocked.more }} not listed{% endif %}</p></div></div>
     {% if cluster_busy %}{% if blocked_busy %}<div class="cluster-state">{{ busy_badge(blocked_busy, object.cluster) }}</div>{% endif %}{% elif editable %}<div class="action-buttons"><button class="secondary-button" type="submit">Unblock</button></div>{% endif %}
   </header>
-  {% if blocked_notice %}{{ queue_notice(blocked_notice, blocked_notice_tone) }}{% elif blocked_missed %}<p class="preview-notice form-problem">{{ blocked_missed }} <a href="/jobs">See Jobs</a></p>{% endif %}
+  {{ blocked_line() }}
   <div class="table-scroll"><table class="node-table blocked-table{% if editable %} selectable-rows" data-select-rows{% else %}"{% endif %}>
     <thead><tr>{% if editable %}<th class="select-column"><span class="visually-hidden">Select</span></th>{% endif %}<th class="address-column">Address</th><th class="count-column">Time left</th><th class="reason-column">Reason</th><th class="nodes-column">Nodes</th></tr></thead>
     <tbody>

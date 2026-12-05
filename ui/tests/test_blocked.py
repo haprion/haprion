@@ -33,6 +33,7 @@ from tests.test_server_card import NOTICE_MARKUP
 
 OBSERVED = datetime(2026, 10, 10, 12, 0, tzinfo=UTC)
 KEY = str(uuid4())
+STALE_AFTER = timedelta(minutes=2)
 
 
 def reading(*nodes: tuple[str, dict[str, Any] | None], cluster: str = "alpha") -> ClusterStatus:
@@ -307,16 +308,47 @@ class TheCard(unittest.TestCase):
                     blocked.object_card([reading(*nodes)], cluster="alpha", name="shop")
                 )
 
-    def test_a_status_counts_as_read_once_a_node_reports_blocked(self) -> None:
+    def test_nothing_is_blocked_only_when_every_node_has_said_so_lately(self) -> None:
+        soon = OBSERVED + timedelta(minutes=1)
         for nodes, said in (
             ((("node-a", None),), False),
-            ((("node-a", None), ("node-b", {})), True),
-            ((("node-a", {"other": held(3, ("192.0.2.7", 1000))}),), True),
+            ((("node-a", None), ("node-b", {})), False),
+            ((("node-a", {}), ("node-b", None)), False),
+            ((("node-a", {}), ("node-b", {})), True),
+            ((("node-a", {"other": held(3, ("192.0.2.7", 1000))}), ("node-b", {})), True),
+            ((), False),
         ):
             with self.subTest(nodes=nodes):
-                self.assertEqual(blocked.is_read([reading(*nodes)], cluster="alpha"), said)
-        self.assertFalse(blocked.is_read([], cluster="alpha"))
-        self.assertFalse(blocked.is_read([reading(("node-a", {}))], cluster="beta"))
+                self.assertEqual(
+                    blocked.is_read(
+                        [reading(*nodes)], cluster="alpha", now=soon, stale_after=STALE_AFTER
+                    ),
+                    said,
+                )
+        silent = {"name": "node-b", "status": None}
+        row = reading(("node-a", {}))
+        row.result["nodes"].append(silent)
+        self.assertFalse(blocked.is_read([row], cluster="alpha", now=soon, stale_after=STALE_AFTER))
+        self.assertFalse(blocked.is_read([], cluster="alpha", now=soon, stale_after=STALE_AFTER))
+        self.assertFalse(
+            blocked.is_read(
+                [reading(("node-a", {}))], cluster="beta", now=soon, stale_after=STALE_AFTER
+            )
+        )
+
+    def test_an_old_or_failed_reading_is_not_read(self) -> None:
+        row = reading(("node-a", {}), ("node-b", {}))
+        later = OBSERVED + STALE_AFTER
+        self.assertTrue(blocked.is_read([row], cluster="alpha", now=later, stale_after=STALE_AFTER))
+        self.assertFalse(
+            blocked.is_read(
+                [row], cluster="alpha", now=later + timedelta(seconds=1), stale_after=STALE_AFTER
+            )
+        )
+        failed = replace(row, poll_error="timed out")
+        self.assertFalse(
+            blocked.is_read([failed], cluster="alpha", now=OBSERVED, stale_after=STALE_AFTER)
+        )
 
     def test_the_cluster_counts_name_each_object_once(self) -> None:
         rows = [

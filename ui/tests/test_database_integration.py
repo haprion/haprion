@@ -19,6 +19,7 @@ import unittest
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -2643,6 +2644,28 @@ class ARealDatabase(unittest.TestCase):
             )
             self.assertEqual(_first(cursor), ["autosummarize=on"])
             connection.rollback()
+
+    def test_0128_indexes_the_host_expression_the_search_asks_and_the_function_holds_it(
+        self,
+    ) -> None:
+        """R04: an expression index is used only for the same expression, byte for byte."""
+
+        path = (
+            Path(__file__).resolve().parents[1]
+            / "migrations/versions/0128_traffic_search_indexes.py"
+        )
+        spec = importlib.util.spec_from_file_location("migration_0128", path)
+        assert spec is not None and spec.loader is not None  # noqa: S101
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        self.assertEqual(migration.HOST_PART, traffic_logs.HOST_PART)
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "select prosrc from pg_proc where oid = 'public.traffic_log_partition(date)'::regprocedure"
+            )
+            body = _first(cursor)
+        self.assertIn(traffic_logs.HOST_PART.replace("'", "''"), body)
+        self.assertEqual(body.count(traffic_logs.HOST_PART.replace("'", "''")), 2)
 
     def test_retention_summarizes_the_index_of_today_as_its_own_role(self) -> None:
         """B472, R01: autosummarize drops requests under a burst; the run catches up."""
@@ -11776,7 +11799,13 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
         self.assertEqual(found("2001:db8::10"), ["/to-six"])
         self.assertEqual(found("8080"), ["/to-ten"])
 
-    def search_plan(self, term: str, addresses: Any = None) -> str:
+    def search_plan(
+        self,
+        term: str,
+        addresses: Any = None,
+        owners: traffic_logs.Owners | None = None,
+        owned: Any = None,
+    ) -> str:
         """The plan of the statement `read_database` runs for this term, as the web role."""
 
         plans: list[str] = []
@@ -11814,8 +11843,22 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
                 (self.cluster,),
                 substring=term,
                 server_addresses=addresses,
+                owners=owners,
+                owned=owned,
             )
         return plans[0]
+
+    def forget_filled_days(self, days: list[Any]) -> None:
+        """The days' rows gone: a later plan test is not led by what these were."""
+
+        with psycopg.connect(
+            f"{DSN} user={os.environ['HAPRION_UI_TEST_MIGRATION_ROLE']}", autocommit=True
+        ) as c:
+            for day in days:
+                c.execute(
+                    f"delete from traffic_log_{day:%Y%m%d} where cluster = %s",  # noqa: S608 - the test's own literal
+                    (self.cluster,),
+                )
 
     def fill_days(self, count: int, clients: str) -> list[Any]:
         days = [self.now.date() - timedelta(days=offset) for offset in range(count)]
@@ -11843,6 +11886,112 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
             for day in days:
                 c.execute(f"analyze traffic_log_{day:%Y%m%d}")
         return days
+
+    def fill_search_days(self, count: int) -> list[Any]:
+        """Days of varied backends, hosts and rules, as a search over objects reads them (R04).
+
+        Of every 2500 rows one is `be-app`'s; of every 4997 one is a request
+        refused in a generated frontend, which names the frontend as its
+        backend and carries a hostname; every other row of the rest has a rule.
+        So few match that a day is rightly read through an index, and not row by row.
+        """
+
+        days = [self.now.date() - timedelta(days=offset) for offset in range(count)]
+        self.addCleanup(self.forget_filled_days, days)
+        with psycopg.connect(f"{DSN} user={os.environ['HAPRION_UI_TEST_MIGRATION_ROLE']}") as c:
+            for day in days:
+                c.execute("select traffic_log_partition(%s::date)", (day,))
+                #
+                # The rows other tests of this class left on the day: `be-app` on every
+                # one of them would make the statistics say the names asked for here are
+                # common, and the planner would read the page's order and not an index.
+                #
+                c.execute(
+                    f"delete from traffic_log_{day:%Y%m%d} where cluster like 'search-%'"  # noqa: S608 - the test's own literal
+                )
+                #
+                # Without the duplicate check, which a day not yet analyzed plans as
+                # a scan of the rows so far, for each row: minutes for 150000 of them.
+                #
+                c.execute(
+                    f"alter table traffic_log_{day:%Y%m%d} disable trigger traffic_log_duplicate"
+                )
+                c.execute(
+                    "insert into traffic_log (event_id, cluster, node, occurred_at,"
+                    " request_number, client, method, host, path, frontend, backend, server,"
+                    " status, request_time, queue_time, connect_time, response_time,"
+                    " total_time, bytes, rule)"
+                    " select sha256((%s || i)::bytea), %s, 'node-a', %s::date + interval '12 hours',"
+                    " i, '192.0.2.' || i %% 250, 'GET',"
+                    " case when i %% 2500 = 0 then 'app.example.com'"
+                    "      when i %% 4997 = 0 then 'wiki.apps.example.com:443'"
+                    "      else 'h' || i %% 300 || '.Example.com' end,"
+                    " '/p' || i %% 50,"
+                    " case when i %% 4997 = 0 then 'mgd-v1-https' else 'fe' end,"
+                    " case when i %% 2500 = 0 then 'be-app'"
+                    "      when i %% 4997 = 0 then 'mgd-v1-https'"
+                    "      else 'be-' || i %% 40 end,"
+                    " 's1', 200, 0, 0, 0, 0, 0, 0,"
+                    " case when i %% 2500 = 0 then ''"
+                    "      when i %% 4997 = 0 then 'deny-from:deny'"
+                    "      when i %% 2 = 0 then 'office-only:log' else '' end"
+                    " from generate_series(1, 150000) as i",
+                    (f"{self.cluster}{day}", self.cluster, day),
+                )
+                c.execute(
+                    f"alter table traffic_log_{day:%Y%m%d} enable trigger traffic_log_duplicate"
+                )
+        with psycopg.connect(
+            f"{DSN} user={os.environ['HAPRION_UI_TEST_MIGRATION_ROLE']}", autocommit=True
+        ) as c:
+            for day in days:
+                c.execute(f"analyze traffic_log_{day:%Y%m%d}")
+        return days
+
+    def search_owners(self) -> traffic_logs.Owners:
+        """`app` owns `be-app` and `app.example.com`; `apps` the wildcard `*.apps.example.com`."""
+
+        backends: dict[tuple[str, str], str] = {}
+        hostnames: dict[tuple[str, str, str], str] = {}
+        traffic_logs.claim(backends, (self.cluster, "be-app"), "app")
+        traffic_logs.claim(hostnames, (self.cluster, "mgd-v1-https", "app.example.com"), "app")
+        traffic_logs.claim(hostnames, (self.cluster, "mgd-v1-https", "*.apps.example.com"), "apps")
+        return traffic_logs.Owners(backends, hostnames)
+
+    SEARCH_INDEXES = ("search", "request_id", "rule_name", "backend", "host", "host_trgm")
+
+    def assert_each_day_is_read_by_a_search_index(self, plan: str, days: list[Any]) -> None:
+        for day in days:
+            name = f"traffic_log_{day:%Y%m%d}"
+            with self.subTest(day=day):
+                self.assertNotIn(f"Seq Scan on {name}", plan)
+                self.assertTrue(
+                    any(f"{name}_{index}" in plan for index in self.SEARCH_INDEXES),
+                    f"{name} is read without a search index:\n{plan}",
+                )
+
+    def test_a_search_reads_each_day_through_an_index_for_a_name_a_rule_and_an_object(self) -> None:
+        """R04: the term is asked of the text, the rule, the backend and the hostnames (0128).
+
+        A name that is part of an object's, a rule's name, `Proxy` and the name
+        of an object and of one with a wildcard, and the object filter: each
+        reads every day through an index of its own and not row by row, nor
+        through the order of the page alone (`_pkey`, `_cluster`).
+        """
+
+        days = self.fill_search_days(2)
+        owners = self.search_owners()
+        for term in ("app", "deny-from", "Proxy app", "Proxy apps"):
+            with self.subTest(term=term):
+                self.assert_each_day_is_read_by_a_search_index(
+                    self.search_plan(term, owners=owners), days
+                )
+        for name in ("app", "apps"):
+            with self.subTest(object=name):
+                owned = owners.claims(partial(str.__eq__, name))
+                self.assert_each_day_is_read_by_a_search_index(
+                    self.search_plan("", owned=owned), days
+                )
 
     def test_a_network_search_over_many_days_uses_the_clients_index(self) -> None:
         """The statement the page runs reads each day through its client index, not row by row (0111)."""
@@ -12637,6 +12786,65 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             definition = row[0] if row else ""
         for operation in ("blocklist_apply", "bmc_install", "path_list_apply"):
             self.assertIn(f"when '{operation}' then payload->", definition)
+
+    SEARCH_INDEXES = ("rule_name", "backend", "host", "host_trgm")
+
+    def test_a_dump_at_0127_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0128 grants nothing: it makes four more indexes per day and has the
+        # partition function make them for the days made after.
+        self.restored_from("0127", grants_differ=None)
+        with self.scratch() as connection:
+            row = connection.execute(
+                "select pg_get_functiondef('public.traffic_log_partition(date)'::regprocedure)"
+            ).fetchone()
+            definition = row[0] if row else ""
+        for suffix in self.SEARCH_INDEXES:
+            self.assertIn(f"'_{suffix}'", definition)
+
+    def test_0128_gives_the_days_that_exist_the_search_indexes_and_keeps_the_others(self) -> None:
+        """A partition made at 0127 has the four by the head; the ones it had stay (R04)."""
+
+        self.alembic("upgrade", "0127")
+        with self.scratch() as connection:
+            row = connection.execute("select traffic_log_partition(current_date)").fetchone()
+            made = row[0] if row else ""
+            before = {
+                name
+                for (name,) in connection.execute(
+                    "select indexname from pg_indexes where tablename = %s", (made,)
+                )
+            }
+            connection.commit()
+        for suffix in self.SEARCH_INDEXES:
+            self.assertNotIn(f"{made}_{suffix}", before)
+        self.alembic("upgrade", "head")
+        with self.scratch() as connection:
+            after: dict[str, str] = dict(
+                connection.execute(
+                    "select indexname, indexdef from pg_indexes where tablename = %s", (made,)
+                ).fetchall()
+            )
+            for suffix in self.SEARCH_INDEXES:
+                self.assertIn(f"{made}_{suffix}", after)
+            self.assertLessEqual(before, set(after))
+            self.assertIn("USING gin (rule gin_trgm_ops) WHERE", after[f"{made}_rule_name"])
+            self.assertIn("(rule <> ''::text)", after[f"{made}_rule_name"])
+            self.assertIn("USING btree (backend)", after[f"{made}_backend"])
+            self.assertIn("gin_trgm_ops", after[f"{made}_host_trgm"])
+            for name in (f"{made}_host", f"{made}_host_trgm"):
+                self.assertIn("split_part(host, ':'::text, 1)", after[name])
+            # A day made from now on gets the same four from the function.
+            row = connection.execute("select traffic_log_partition(current_date + 3)").fetchone()
+            later = row[0] if row else ""
+            names = {
+                name
+                for (name,) in connection.execute(
+                    "select indexname from pg_indexes where tablename = %s", (later,)
+                )
+            }
+            for suffix in self.SEARCH_INDEXES:
+                self.assertIn(f"{later}_{suffix}", names)
+            connection.rollback()
 
 
 class EveryRevisionADumpCanBeAtIsRestored(unittest.TestCase):

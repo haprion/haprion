@@ -817,7 +817,7 @@ def _search_sql(
             parameters.append([" ".join(key) for key in servers])
         #
         # The rule a record names (B550), as the row's badge says it: only the
-        # records with one, which 0123's partial index holds.
+        # records with one, which 0128's `_rule_name` trigram index holds.
         #
         found.append(sql.SQL("(rule <> '' and rule ilike %s)"))
         parameters.append(like_pattern(expression.value))

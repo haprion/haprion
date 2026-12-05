@@ -205,7 +205,7 @@ def editor_cluster(
         certificate_sans={view.identifier: tuple(view.sans) for view in usable},
         complete=bool(vips) and network is not None and not network.stale,
         authority_ids=tuple(sorted(certificates.authorities)) if certificates else (),
-        certificates_read=certificates is not None and certificates.observed_at is not None,
+        certificates_read=certificates is not None and certificates.read,
         authorities_read=authorities_read,
         reservations=reservations,
         blocklists=tuple(sorted(blocklists)),

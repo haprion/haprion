@@ -99,6 +99,9 @@ class CertificateClusterView:
     #
     authorities: tuple[str, ...] = ()
 
+    read: bool = False
+    """The poller's last listing succeeded: without it an empty list says nothing (pass 21, Q03)."""
+
 
 @dataclass(frozen=True, slots=True)
 class BmcView:
@@ -1026,6 +1029,7 @@ def _cluster_view(
         available_count=sum(not entry.referenced for entry in certificates),
         certificates=certificates,
         authorities=authorities,
+        read=reading.outcome == "done" and not reading.poll_error,
     )
 
 

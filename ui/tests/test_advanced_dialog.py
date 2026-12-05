@@ -397,7 +397,15 @@ class TheDialogHoldsACaToWhatThePublishTakes(AdvancedRouteTestCase):
         self.assertIn("data-advanced-saved", answer.text)
         self.assertEqual(len(self.saved), 1)
 
-    def editors_own(self, saved_yaml: str, *, complete: bool, authorities: tuple[str, ...]) -> str:
+    def editors_own(
+        self,
+        saved_yaml: str,
+        *,
+        complete: bool,
+        authorities: tuple[str, ...],
+        certificates_read: bool = True,
+        authorities_read: bool = True,
+    ) -> str:
         """What the form's own save would say of the same document in the same state."""
 
         cluster = editor_module.EditorCluster(
@@ -410,6 +418,8 @@ class TheDialogHoldsACaToWhatThePublishTakes(AdvancedRouteTestCase):
             certificate_sans={},
             complete=complete,
             authority_ids=authorities,
+            certificates_read=certificates_read,
+            authorities_read=authorities_read,
         )
         return editor_module.check_document("shop", saved_yaml, cluster).problem or ""
 
@@ -433,8 +443,8 @@ class TheDialogHoldsACaToWhatThePublishTakes(AdvancedRouteTestCase):
             self.editors_own(self.saved[0]["yaml"], complete=False, authorities=()), ""
         )
 
-    def test_a_missing_certificate_reading_is_refused_as_the_editor_refuses_it(self) -> None:
-        """No reading, no carried CAs: the form's own save says the same of the same document."""
+    def test_a_missing_certificate_reading_is_said_so_in_the_dialog_and_the_editor(self) -> None:
+        """No reading is not "carries none": both say the certificates were not read, and save nothing."""
 
         patch = mock.patch("haprion_ui.db.manager_certificates", return_value=None)
         patch.start()
@@ -449,14 +459,30 @@ class TheDialogHoldsACaToWhatThePublishTakes(AdvancedRouteTestCase):
                     advanced=self.SERVER.format(file="corp-root.pem"),
                 )
                 self.assertIn("advanced-problem", answer.text)
+                self.assertIn(advanced_dialog.UNREAD_CERTIFICATES, html.unescape(answer.text))
+                self.assertNotIn("Carried: none", html.unescape(answer.text))
                 self.assertNotIn("data-advanced-saved", answer.text)
                 self.assertEqual(self.saved, [])
         document = advanced_dialog.apply(
             "shop", SHOP, self.SERVER.format(file="corp-root.pem"), handwritten=True
         )
-        said = self.editors_own(document, complete=True, authorities=())
-        self.assertIn("does not carry", said)
-        self.assertIn("does not carry", html.unescape(answer.text))
+        self.assertEqual(
+            self.editors_own(document, complete=True, authorities=(), authorities_read=False),
+            advanced_dialog.UNREAD_CERTIFICATES,
+        )
+
+    def test_the_editor_says_it_for_a_listener_certificate_and_only_where_one_is_named(
+        self,
+    ) -> None:
+        secured = SHOP.replace("protocol: http", "protocol: https\n  certificate: example.com", 1)
+
+        self.assertEqual(
+            self.editors_own(secured, complete=True, authorities=(), certificates_read=False),
+            advanced_dialog.UNREAD_CERTIFICATES,
+        )
+        self.assertEqual(
+            self.editors_own(SHOP, complete=True, authorities=(), certificates_read=False), ""
+        )
 
 
 class TheDialogSavesAndNeverPublishes(AdvancedRouteTestCase):

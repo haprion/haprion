@@ -41,7 +41,7 @@ from haprion.proxy_model import (
 from haprion.reservations import NOTHING_RESERVED, Reservations
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from haprion_ui.advanced_dialog import MAX_TEXT
+from haprion_ui.advanced_dialog import MAX_TEXT, unread_certificates_problem
 from haprion_ui.certificates import CertificateClusterView
 from haprion_ui.network import NetworkClusterView
 from haprion_ui.preview import (
@@ -100,6 +100,13 @@ class EditorCluster:
     # The CA certificates a pool on this cluster may be verified against (B276).
     #
     authority_ids: tuple[str, ...] = ()
+    #
+    # False where a reading is missing: the list it gives is then empty for want
+    # of it, not because the cluster carries none. The certificate listing gives
+    # `certificate_ids`, the registry `authority_ids`.
+    #
+    certificates_read: bool = True
+    authorities_read: bool = True
     #
     # What the handwritten layer keeps for itself (manual/reservations.yaml),
     # as the inventory last read it. A name or a port claimed there was valid
@@ -170,6 +177,7 @@ def editor_cluster(
     blocklists: Iterable[str] = (),
     settings: ClusterSettings = NO_SETTINGS,
     path_lists: Mapping[str, Sequence[str]] | None = None,
+    authorities_read: bool = True,
 ) -> EditorCluster:
     """Assemble one cluster's real choices out of the cached readings."""
 
@@ -197,6 +205,8 @@ def editor_cluster(
         certificate_sans={view.identifier: tuple(view.sans) for view in usable},
         complete=bool(vips) and network is not None and not network.stale,
         authority_ids=tuple(sorted(certificates.authorities)) if certificates else (),
+        certificates_read=certificates is not None and certificates.observed_at is not None,
+        authorities_read=authorities_read,
         reservations=reservations,
         blocklists=tuple(sorted(blocklists)),
         settings=settings,
@@ -304,6 +314,14 @@ def check_document(
 
     if not cluster.complete:
         return Preview(document=document)
+
+    unread = unread_certificates_problem(
+        edited,
+        listeners_read=cluster.certificates_read,
+        authorities_read=cluster.authorities_read,
+    )
+    if unread:
+        return Preview(document=document, problem=unread)
 
     try:
         files = generate(

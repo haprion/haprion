@@ -17,8 +17,10 @@ from haprion import advanced as advanced_config
 from haprion.generate import GeneratorError, refuse_unknown_authorities
 from haprion.proxy_model import (
     ModelError,
+    Proxy,
     advanced_placement,
     block_slots,
+    certificate_uses,
     dump_document,
     load_written,
     pool_written_by_hand,
@@ -167,8 +169,38 @@ def check(name: str, document: str) -> Answer:
     return Answer(document=document, lines=lines)
 
 
+UNREAD_CERTIFICATES = (
+    "This cluster's certificates have not been read, so the certificate or CA "
+    "this proxy names cannot be checked."
+)
+
+
+def unread_certificates_problem(
+    proxy: Proxy, *, listeners_read: bool, authorities_read: bool
+) -> str:
+    """The one sentence for a cluster whose certificates were not read, where the object names one.
+
+    Without the reading the cluster's lists are empty, which is not the same as
+    carrying none: the generator would say "Carried: none" of a cluster that
+    carries them. The listing (what a listener can serve) and the registry
+    (the CAs) are read apart, and each is asked only of what the object names
+    from it. The editor's preview and this dialog both ask here, so they say
+    the same.
+    """
+
+    for use in certificate_uses(proxy):
+        if not (authorities_read if use.kind == "authority" else listeners_read):
+            return UNREAD_CERTIFICATES
+    return ""
+
+
 def cluster_problem(
-    name: str, document: str, authorities: Collection[str], *, complete: bool
+    name: str,
+    document: str,
+    authorities: Collection[str],
+    *,
+    complete: bool,
+    authorities_read: bool,
 ) -> str:
     """What the cluster refuses of this object that its own reading cannot see, or "".
 
@@ -182,7 +214,13 @@ def cluster_problem(
     if not complete:
         return ""
     try:
-        refuse_unknown_authorities([load_written(name, document.encode())], list(authorities))
+        proxy = load_written(name, document.encode())
+        said = unread_certificates_problem(
+            proxy, listeners_read=True, authorities_read=authorities_read
+        )
+        if said:
+            return said
+        refuse_unknown_authorities([proxy], list(authorities))
     except (GeneratorError, ModelError) as exc:
         return str(exc)
     return ""

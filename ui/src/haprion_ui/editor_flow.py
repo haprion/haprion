@@ -221,23 +221,17 @@ def editor_state(request: Request, config: Config, cluster: str) -> EditorState:
     _, inventory_rows = read_source(
         request, config, INVENTORY_SOURCE, cluster=cluster, clusters=clusters
     )
-    held = next(
-        (
-            view
-            for view in certificates.build_certificate_overview(
-                (cluster,),
-                certificate_rows,
-                stale_after=stale_after,
-                #
-                # The CA certificates a pool may verify against are the
-                # registry's, which is the manager's own reading (B304).
-                #
-                manager=read_manager_certificates(request, config),
-            ).clusters
-            if view.cluster == cluster
-        ),
-        None,
+    overview = certificates.build_certificate_overview(
+        (cluster,),
+        certificate_rows,
+        stale_after=stale_after,
+        #
+        # The CA certificates a pool may verify against are the
+        # registry's, which is the manager's own reading (B304).
+        #
+        manager=read_manager_certificates(request, config),
     )
+    held = next((view for view in overview.clusters if view.cluster == cluster), None)
     _, history_rows = read_source(
         request, config, HISTORY_SOURCE, cluster=cluster, clusters=clusters
     )
@@ -277,6 +271,7 @@ def editor_state(request: Request, config: Config, cluster: str) -> EditorState:
             blocklist_names,
             settings,
             saved_path_lists,
+            authorities_read=overview.registry is not None,
         ),
         available=reading is not None and reading.outcome == "done" and not reading.poll_error,
     )
@@ -1664,6 +1659,7 @@ def advanced_submit(
                 document,
                 state.choices.authority_ids,
                 complete=state.choices.complete,
+                authorities_read=state.choices.authorities_read,
             ),
         )
     if action == "check":

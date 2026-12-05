@@ -1418,6 +1418,7 @@ def build_router(config: Config) -> APIRouter:
                 "cluster_busy": cluster_busy,
                 "servers_missed": servers_missed,
                 "blocked": blocked_card,
+                "blocking": blocking,
                 "blocked_notice": BLOCKED_NOTICES.get(request.query_params.get("blocked", "")),
                 "blocked_notice_tone": refusals.BUSY_TONES.get(
                     request.query_params.get("blocked", "")

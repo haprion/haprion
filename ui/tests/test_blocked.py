@@ -627,6 +627,55 @@ class TheObjectPageAndTheDashboard(DraftReading, BadgeReading):
         self.assertNotIn('<meta name="haproxy-live"', plain)
         self.assertIn('<meta name="haproxy-live"', ruled)
 
+    def test_an_object_that_blocks_has_the_card_when_nothing_is_blocked(self) -> None:
+        """A log row links to `#blocked`; the anchor is there when the block has ended."""
+
+        from haprion.proxy_model import load_proxy as real_load
+
+        from haprion_ui import reading as page_reading
+
+        original = page_reading.read_source
+
+        def demo_rows(request: Any, config: Any, source: Any) -> Any:
+            return original(request, replace(config, demo_fixture=True), source)
+
+        def blocking(name: str, document: bytes) -> Any:
+            proxy = real_load(name, document)
+            dynamic = real_load(
+                "shop",
+                b"schema: 1\nname: shop\nhostnames: [shop.example.com]\n"
+                b"listen: {protocol: http}\nroutes:\n  - {path: /, backend: web}\n"
+                b"backends:\n  web: {balance: roundrobin,"
+                b" servers: [{host: 198.51.100.10, port: 80}]}\n"
+                b"dynamic_block: {max_requests: 100, block_for: 2h}\n",
+            ).dynamic_block
+            return replace(proxy, dynamic_block=dynamic, deny_rules=(), deny_paths=None)
+
+        def plain(name: str, document: bytes) -> Any:
+            proxy = real_load(name, document)
+            return replace(proxy, dynamic_block=None, deny_rules=(), deny_paths=None)
+
+        self.account = replace(self.account, role="admin")
+        config = replace(configuration(), management_writes=True, clusters=demo.CLUSTERS)
+        client = self.client(config)
+        self.sign_in(client)
+        with (
+            mock.patch("haprion_ui.pages.proxies.read_source", side_effect=demo_rows),
+            mock.patch("haprion_ui.object_reading.read_source", side_effect=demo_rows),
+            mock.patch.object(demo, "BLOCKED", {}),
+        ):
+            with mock.patch("haprion_ui.pages.proxies.load_proxy", side_effect=blocking):
+                held = client.get("/proxies/edge-demo/public-web").text
+            with mock.patch("haprion_ui.pages.proxies.load_proxy", side_effect=plain):
+                none = client.get("/proxies/edge-demo/public-web").text
+
+        self.assertIn('id="blocked"', held)
+        card = held.split('id="blocked"')[1].split("</article>")[0]
+        self.assertIn("<h3>Blocked addresses</h3>", card)
+        self.assertIn("Nothing is blocked now", card)
+        self.assertNotIn("Unblock", card)
+        self.assertNotIn('id="blocked"', none)
+
     def test_a_page_whose_object_blocks_by_denied_paths_keeps_itself_current_too(self) -> None:
         """Review 26-11-24, PW05: the object's own `blocks_on_match`, not the rules alone."""
 

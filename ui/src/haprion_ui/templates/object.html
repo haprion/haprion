@@ -132,7 +132,13 @@
   Blocked addresses (B271, B525): what the object blocks, by dynamic blocking or a rule, on each node,
   beside drain and maintenance because lifting one is operation too.
 #}
-{% if blocked %}
+{% if not blocked and blocking %}
+<article class="cluster-card {{ object.accent | accent_class }}" id="blocked">
+  <header class="cluster-header">
+    <div class="cluster-identity"><span class="status-orb status-healthy" aria-hidden="true"></span><div><h3>Blocked addresses</h3><p>Nothing is blocked now</p></div></div>
+  </header>
+</article>
+{% elif blocked %}
 <article class="cluster-card {{ object.accent | accent_class }}" id="blocked">
   {% if editable %}<form method="post" action="/proxies/{{ object.cluster }}/{{ object.name }}/unblock">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

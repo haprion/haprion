@@ -1591,6 +1591,26 @@ _SERVER_PARAMETERS_AT: dict[tuple[str, ...], int] = {
 }
 
 
+def _server_parameters(
+    tokens: Sequence[str], keyword: tuple[str, ...]
+) -> Iterator[tuple[str, str]]:
+    """Each parameter of a `server`, `server-template` or `default-server` line, with its first value.
+
+    The one place that says where the parameters start and how wide each is;
+    the write rule (`_server_problem`) and the file list (`authority_files`)
+    both read the line here, so they cannot count different words. A parameter
+    that is not a known one has no width and is yielded as it stands, for the
+    write rule to refuse.
+    """
+
+    index = _SERVER_PARAMETERS_AT.get(keyword)
+    while index is not None and index < len(tokens):
+        parameter = tokens[index]
+        yield parameter, tokens[index + 1] if index + 1 < len(tokens) else ""
+        width = 1 if _TLV_PARAMETER.fullmatch(parameter) else SERVER_PARAMETERS.get(parameter, 0)
+        index += 1 + width
+
+
 def authority_files(placement: Placement) -> tuple[str, ...]:
     """The cluster authorities the text's server lines verify against (B551's 23).
 
@@ -1608,16 +1628,11 @@ def authority_files(placement: Placement) -> tuple[str, ...]:
             continue
         tokens = words(line.text)
         keyword, _ = keyword_of(tokens)
-        index = _SERVER_PARAMETERS_AT.get(keyword) if keyword is not None else None
-        while index is not None and index < len(tokens):
-            parameter = tokens[index]
-            value = tokens[index + 1] if index + 1 < len(tokens) else ""
+        if keyword is None:
+            continue
+        for parameter, value in _server_parameters(tokens, keyword):
             if parameter == "ca-file" and AUTHORITY_FILE.fullmatch(value):
                 found.append(value[len(AUTHORITIES) :])
-            width = (
-                1 if _TLV_PARAMETER.fullmatch(parameter) else SERVER_PARAMETERS.get(parameter, 0)
-            )
-            index += 1 + width
     return tuple(found)
 
 
@@ -1647,30 +1662,19 @@ def authority_file_problem(file_name: str) -> str:
 def _server_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:
     """Why a `server`, `server-template` or `default-server` line cannot be the text's, or ""."""
 
-    if keyword == ("server",):
-        address_at = 2
-    elif keyword == ("server-template",):
-        address_at = 3
-    elif keyword == ("default-server",):
-        address_at = 0
-    else:
+    start = _SERVER_PARAMETERS_AT.get(keyword)
+    if start is None:
         return ""
+    address_at = start - 1
     if address_at:
         if len(tokens) <= address_at:
             return ""
         if not SERVER_ADDRESS.fullmatch(tokens[address_at]):
             return NOT_AN_ADDRESS
-    index = address_at + 1
-    while index < len(tokens):
-        parameter = tokens[index]
-        value = tokens[index + 1] if index + 1 < len(tokens) else ""
+    for parameter, value in _server_parameters(tokens, keyword):
         if parameter in SERVER_REFUSED:
             return SERVER_REFUSED[parameter]
-        if _TLV_PARAMETER.fullmatch(parameter):
-            width = 1
-        elif parameter in SERVER_PARAMETERS:
-            width = SERVER_PARAMETERS[parameter]
-        else:
+        if not (_TLV_PARAMETER.fullmatch(parameter) or parameter in SERVER_PARAMETERS):
             return f"{parameter} is not a server parameter in HAProxy 3.4"
         if parameter == "ca-file" and value != SYSTEM_CA and not AUTHORITY_FILE.fullmatch(value):
             return (
@@ -1679,7 +1683,6 @@ def _server_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:
             )
         if parameter in ("addr", "agent-addr", "socks4") and not SERVER_ADDRESS.fullmatch(value):
             return NOT_AN_ADDRESS
-        index += 1 + width
     return ""
 
 

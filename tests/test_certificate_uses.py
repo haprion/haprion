@@ -10,6 +10,7 @@ HAProxy on the node then refused the publish.
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from haprion import advanced
 from haprion.generate import GeneratorError, generate
@@ -99,6 +100,40 @@ class TheTextsAuthorityFiles(unittest.TestCase):
         self.assertEqual(advanced.authority_id("corp-root.pem"), "corp-root")
         self.assertIsNone(advanced.authority_id("corp-root"))
         self.assertIsNone(advanced.authority_id("Corp.pem"))
+
+
+class TheServerLinesParametersAreReadOnce(unittest.TestCase):
+    """The write rule and the file list read a server line's parameters from one place."""
+
+    LINES = {
+        ("server",): "server s1 pool-a.example.net:8443 ssl ca-file {file}",
+        ("server-template",): "server-template s 2 pool-a.example.net:8443 ssl ca-file {file}",
+        ("default-server",): "default-server ssl verify required ca-file {file}",
+    }
+
+    def read(self, keyword: tuple[str, ...], file_name: str) -> tuple[str, tuple[str, ...]]:
+        text = self.LINES[keyword].format(file=file_name)
+        placement = advanced.place(
+            text + "\n", name="shop", protocol="http", rate_limit=False, handwritten=True
+        )
+        problem = advanced._server_problem(advanced.words(text), keyword)
+        return problem, advanced.authority_files(placement)
+
+    def test_every_keyword_gives_the_same_file_to_both(self) -> None:
+        self.assertEqual(set(self.LINES), set(advanced._SERVER_PARAMETERS_AT))
+        for keyword in advanced._SERVER_PARAMETERS_AT:
+            with self.subTest(keyword=keyword):
+                self.assertEqual(self.read(keyword, f"{CA}a.pem"), ("", ("a.pem",)))
+                problem, files = self.read(keyword, "/etc/elsewhere/a.pem")
+                self.assertIn("authorities under", problem)
+                self.assertEqual(files, ())
+
+    def test_moving_where_the_parameters_start_moves_both(self) -> None:
+        for keyword in advanced._SERVER_PARAMETERS_AT:
+            with self.subTest(keyword=keyword):
+                moved = {**advanced._SERVER_PARAMETERS_AT, keyword: 99}
+                with mock.patch.object(advanced, "_SERVER_PARAMETERS_AT", moved):
+                    self.assertEqual(self.read(keyword, "/etc/elsewhere/a.pem"), ("", ()))
 
 
 class WhatAnObjectNames(unittest.TestCase):

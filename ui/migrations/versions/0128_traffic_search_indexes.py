@@ -15,9 +15,14 @@ branches that had an index took under 2 ms. Each now has one, per partition:
   btree index cannot serve.
 
 `traffic_log_partition()` makes them for the days made from now on, and this
-makes them for the days that exist, as 0123 did. The builds run in the
-migration's one transaction and hold the day's writes until it commits; the
-collector re-reads from its checkpoint, so a write waiting for it is only late.
+makes them for the days that exist, oldest first, as 0123 did. The four take
+about 2.2 s per million rows together (PostgreSQL 18.6, default
+`maintenance_work_mem`, 1 and 4 million realistic rows in one day, in memory
+and so without disk waits). The builds run in the migration's one transaction
+and hold each day's writes until it commits, today's last; a collector insert
+against a day being built waits, is cancelled by its 15 s `statement_timeout`
+and is read again from its checkpoint, which only moves after a commit: late,
+not lost.
 
 Revision ID: 0128
 Revises: 0127
@@ -126,6 +131,7 @@ declare
 begin
     for child in
         select inhrelid::regclass from pg_inherits where inhparent = 'traffic_log'::regclass
+        order by inhrelid::regclass::text
     loop
         name := substring(child::text from '[^.]+$');
         execute format(

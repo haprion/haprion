@@ -12808,6 +12808,13 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
         with self.scratch() as connection:
             row = connection.execute("select traffic_log_partition(current_date)").fetchone()
             made = row[0] if row else ""
+            #
+            # Made newest first, the order a loop that takes them as they
+            # come would build in: the build holds a day's writes until the
+            # transaction ends, so today's goes last.
+            #
+            for ahead in (30, 29, 28):
+                connection.execute("select traffic_log_partition(current_date + %s)", (ahead,))
             before = {
                 name
                 for (name,) in connection.execute(
@@ -12845,6 +12852,20 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             for suffix in self.SEARCH_INDEXES:
                 self.assertIn(f"{later}_{suffix}", names)
             connection.rollback()
+            #
+            # Oldest day first, today's last: an index's number follows the
+            # order the builds ran in.
+            #
+            built = [
+                name
+                for (name,) in connection.execute(
+                    "select relname from pg_class where relkind = 'i' and relname in ("
+                    "select 'traffic_log_' || to_char(current_date + ahead, 'YYYYMMDD') || '_backend' "
+                    "from generate_series(28, 30) ahead) order by oid"
+                )
+            ]
+            self.assertEqual(len(built), 3)
+            self.assertEqual(built, sorted(built))
 
 
 class EveryRevisionADumpCanBeAtIsRestored(unittest.TestCase):

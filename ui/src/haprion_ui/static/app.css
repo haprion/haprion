@@ -1029,6 +1029,10 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 .path-test input { width: 260px; max-width: 100%; height: 30px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-soft); color: var(--text); font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .path-test input:focus { border-color: var(--brand); outline: none; box-shadow: var(--focus); }
 .path-test .secondary-button { min-height: 30px; }
+/* Which version a path is tested on (B549, 22): radios on the field's line. */
+.path-variants { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.path-test .path-variants label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-primary); }
+.path-test .path-variants input { width: auto; height: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
 .path-answer { min-width: 0; margin: 0; color: var(--text-primary); font-size: 13px; overflow-wrap: anywhere; }
 .path-answer .status-dot { margin-right: 8px; vertical-align: 1px; }
 .proxy-link:hover strong { text-decoration: underline; }

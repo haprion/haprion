@@ -71,7 +71,7 @@ from haprion_ui.reading import (
     read_source,
 )
 from haprion_ui.refusals import refusal_page
-from haprion_ui.saved_work import objects_reading_of, settled_draft, settled_drafts, top_layers
+from haprion_ui.saved_work import objects_reading_of, settled_drafts, settled_work, top_layers
 from haprion_ui.templates import TEMPLATES
 from haprion_ui.views import (
     BLOCKED_NOTICES,
@@ -1081,7 +1081,7 @@ def build_router(config: Config) -> APIRouter:
             # draft whose publish has finished is kept until that reading shows
             # it. Otherwise the page loses both between the job and the poll.
             #
-            draft = settled_draft(
+            work = settled_work(
                 connection,
                 cluster,
                 name,
@@ -1090,6 +1090,7 @@ def build_router(config: Config) -> APIRouter:
                     {name} if detail.stored else set(),
                 ),
             )
+        draft = work.top
         #
         # A name that is neither stored, nor served, nor drafted is not a page.
         # Rendering an empty detail for any string would make every typo look
@@ -1472,7 +1473,9 @@ def build_router(config: Config) -> APIRouter:
                     and written.protocol in ("http", "https")
                     else None,
                     request.query_params.get("path"),
-                    draft,
+                    saved=work.saved,
+                    draft=work.draft,
+                    variant=request.query_params.get("variant"),
                 ),
                 "advanced": advanced,
                 "object_fingerprint": editor_module.fingerprint(

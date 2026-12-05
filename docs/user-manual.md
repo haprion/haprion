@@ -136,8 +136,11 @@ from.
 `/api/users?limit=10`: the route it takes, the pool that route sends to, and the path that pool's server is
 given after a route strips or adds a prefix - or the redirect it answers with, or that no route takes it and
 the request reaches no pool. A prefix takes its own path and what lies under it (`/api` takes `/api/x`, not
-`/apix`), the longest one wins, and the query is passed on unchanged. The answer is about the stored
-proxy: a draft or saved change on top of it is not in it, and the answer says so. It adds when the
+`/apix`), the longest one wins, and the query is passed on unchanged. With a saved change or a draft on top
+of the stored proxy, a choice beside the field says which one is tested: *Stored*, *Saved change* or *Draft*.
+Changing it keeps the path, and testing saves and publishes nothing. A draft that cannot be read yet says
+why instead of answering, and a link to a draft that has since been published or discarded says there is
+none rather than answering from another version. It adds when the
 maintenance page answers every path, and when the proxy's advanced config rewrites or answers requests in
 its pool. A rule, the WAF and the servers' health can still turn a request away, and the balancing chooses
 the server. `haprion-objects -c <cluster> --path <name> <path>` gives the same answer in the terminal.

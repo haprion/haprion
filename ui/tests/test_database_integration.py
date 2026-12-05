@@ -12241,6 +12241,7 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
         """
 
         v1, v2, v1_http = "mgd-v1-https", "mgd-v2-https", "mgd-v1-http"
+        v3, tcp = "mgd-v3-https", "mgd-v1-tcp-5432"
         objects: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...] | None]] = {
             "w": (("w-pool",), ("*.example.com",), (v1,)),
             "x": (("x-pool",), ("a.example.com",), (v2,)),
@@ -12248,6 +12249,11 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
             "g": (("g-pool",), ("grafana.apps.example.com",), (v1,)),
             "z": (("z-pool",), ("kube.example.com",), (v2,)),
             "v": (("v-pool",), ("a.example.com",), None),
+            # Two objects on one pool: nobody's backend, so its records name no one.
+            "p": (("shared-pool",), ("p.example.com",), (v3,)),
+            "q": (("shared-pool",), ("q.example.com",), (v3,)),
+            # A tcp object: a frontend of its own and no hostname.
+            "t": (("t-pool",), (), (tcp,)),
         }
         backends: dict[tuple[str, str], str] = {}
         hostnames: dict[tuple[str, str, str], str] = {}
@@ -12278,6 +12284,12 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
             (v2, "v-pool", "a.example.com", ""),
             # The Kelvin sign: a K to Python's `lower`, not to HAProxy's.
             (v2, v2, "\u212aube.example.com", "deny-from:deny"),
+            # Refused in the frontend of a pool two objects share, for a name one owns.
+            (v3, v3, "p.example.com", "deny-from:deny"),
+            # Routed to that shared pool: a backend the cluster knows, so no one's.
+            (v3, "shared-pool", "p.example.com", ""),
+            (tcp, "t-pool", "", ""),
+            (tcp, tcp, "", "deny-from:deny"),
         )
         for number, (frontend, backend, host, rule) in enumerate(rows):
             self.store(path=f"/{number}", frontend=frontend, backend=backend, host=host, rule=rule)
@@ -12315,6 +12327,10 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
         self.assertIn("/10", owned_by["g"])
         self.assertIn("/12", owned_by["z"])
         self.assertNotIn("/17", set().union(*owned_by.values()))
+        self.assertIn("/18", owned_by["p"])
+        self.assertNotIn("/19", set().union(*owned_by.values()))
+        self.assertIn("/20", owned_by["t"])
+        self.assertNotIn("/21", set().union(*owned_by.values()))
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")

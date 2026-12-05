@@ -249,7 +249,7 @@ class WhatIsNamedAndHowFarItHasCome(unittest.TestCase):
 
     def test_a_stored_proxy_that_could_not_be_read_is_said_in_a_cluster_that_was(self) -> None:
         reading = stored("alpha", ("shop", site("shop")), ("api", "not: [a proxy"))
-        objects = reading.result["objects"]  # type: ignore[index]
+        objects = reading.result["objects"]
         objects[1] = {**objects[1], "readable": False, "problem": "cannot be read"}
 
         found = named_by("shared", ("alpha",), [reading], {}, {})

@@ -721,7 +721,7 @@ class TheObjectPageAndTheDashboard(DraftReading, BadgeReading):
             mock.patch("haprion_ui.pages.proxies.load_proxy", side_effect=blocking),
             mock.patch("haprion_ui.db.recent_jobs", return_value=recent or []),
         ):
-            return client.get("/proxies/edge-demo/public-web" + query).text
+            return str(client.get("/proxies/edge-demo/public-web" + query).text)
 
     def test_the_empty_card_says_nothing_is_blocked_only_for_a_status_that_was_read(self) -> None:
         """A node that does not report `blocked` (an older one) has said nothing about it."""

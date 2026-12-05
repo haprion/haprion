@@ -12311,8 +12311,9 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
                     owned=[claim for claim in claims if claim.cluster == self.cluster]
                 ).entries
             }
-            self.assertEqual(searched, by_row, f"Proxy {name}")
-            self.assertEqual(filtered, by_row, f"filter {name}")
+            with self.subTest(name=name):
+                self.assertEqual(searched, by_row, f"Proxy {name}")
+                self.assertEqual(filtered, by_row, f"filter {name}")
         owned_by = {
             name: {entry.path for entry in every if owners.of(entry) == name} for name in objects
         }

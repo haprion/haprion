@@ -6,6 +6,7 @@ import re
 import tempfile
 import time
 import unittest
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1042,7 +1043,9 @@ class TheTrafficLogPage(LoginTestCase):
     def test_one_object_is_its_backends_and_its_names_before_any(self) -> None:
         self.healthy_meta()
         reading = object_reading()
-        entry = dict(reading.result["objects"][0], runtime_backends=["sample"])
+        entry = dict(
+            reading.result["objects"][0], runtime_backends=["sample"], frontends=["mgd-main-https"]
+        )
         objects = (replace(reading, result=dict(reading.result, objects=[entry])),)
         (self.root / "alpha--node-a.jsonl").write_bytes(record(path="/served", backend="sample"))
 
@@ -1055,7 +1058,18 @@ class TheTrafficLogPage(LoginTestCase):
         # lacks matches nothing; a name without its cluster is no object.
         self.assertEqual(
             [asked["owned"] for asked in self.asked],
-            [(("sample",), ("service.example.com",)), ((), ()), None],
+            [
+                [
+                    traffic_logs.Claim(
+                        "alpha",
+                        ("sample",),
+                        ("sample",),
+                        (("mgd-main-https", ("service.example.com",)),),
+                    )
+                ],
+                [],
+                None,
+            ],
         )
         self.assertIn('<input type="hidden" name="object" value="sample-proxy">', page)
         self.assertIn('Only <strong>sample-proxy</strong> · <a href="/logs?cluster=alpha">', page)
@@ -1066,7 +1080,9 @@ class TheTrafficLogPage(LoginTestCase):
 
         self.healthy_meta()
         reading = object_reading()
-        entry = dict(reading.result["objects"][0], runtime_backends=["sample"])
+        entry = dict(
+            reading.result["objects"][0], runtime_backends=["sample"], frontends=["mgd-main-https"]
+        )
         objects = (replace(reading, result=dict(reading.result, objects=[entry])),)
         with (self.root / "alpha--node-a.jsonl").open("wb") as mirror:
             mirror.write(record(request=1, path="/served", backend="sample"))
@@ -1625,14 +1641,21 @@ def owner_entry(**overrides: object) -> traffic_logs.Entry:
 class TheRowKnowsItsObjectOnlyWhenCertain(unittest.TestCase):
     """B550: the owner by backend, else by hostname in a generated frontend; never a guess."""
 
-    def owners(self, *claims: tuple[str, tuple[str, ...], tuple[str, ...]]) -> traffic_logs.Owners:
+    def owners(
+        self,
+        *claims: tuple[str, tuple[str, ...], tuple[str, ...]],
+        frontends: Mapping[str, tuple[str, ...]] | None = None,
+    ) -> traffic_logs.Owners:
+        """Objects as `(name, pools, hostnames)`; each is in `mgd-main-https` unless `frontends` says."""
+
         backends: dict[tuple[str, str], str] = {}
-        hostnames: dict[tuple[str, str], str] = {}
+        hostnames: dict[tuple[str, str, str], str] = {}
         for name, pools, names in claims:
             for pool in pools:
                 traffic_logs.claim(backends, ("alpha", pool), name)
-            for hostname in names:
-                traffic_logs.claim(hostnames, ("alpha", hostname.lower()), name)
+            for frontend in (frontends or {}).get(name, ("mgd-main-https",)):
+                for hostname in names:
+                    traffic_logs.claim(hostnames, ("alpha", frontend, hostname.lower()), name)
         return traffic_logs.Owners(backends, hostnames)
 
     def refused(self, host: str, frontend: str = "mgd-main-https") -> traffic_logs.Entry:
@@ -1673,6 +1696,58 @@ class TheRowKnowsItsObjectOnlyWhenCertain(unittest.TestCase):
         self.assertEqual(owners.of(self.refused("shared.example.com")), "")
         # A backend two objects claim is nobody's, and the host is not asked instead.
         self.assertEqual(owners.of(owner_entry(backend="web", host="shared.example.com")), "")
+
+    def test_a_name_is_looked_up_in_the_frontend_the_row_names(self) -> None:
+        """B553: W has `*.example.com` on v1, X has `a.example.com` on v2; HAProxy decides per frontend."""
+
+        owners = self.owners(
+            ("w", ("w-pool",), ("*.example.com",)),
+            ("x", ("x-pool",), ("a.example.com",)),
+            frontends={"w": ("mgd-v1-https",), "x": ("mgd-v2-https",)},
+        )
+        denied = owner_entry(
+            frontend="mgd-v1-https",
+            backend="mgd-v1-https",
+            server="<NOSRV>",
+            host="a.example.com",
+            rule="office-only:deny",
+        )
+        # Not X's: X is not on v1, so W's wildcard takes the name there.
+        self.assertEqual(owners.of(denied), "w")
+        self.assertEqual(
+            owners.of(replace(denied, frontend="mgd-v2-https", backend="mgd-v2-https")), "x"
+        )
+        # The search for X does not find the row `of` gives W.
+        (claim,) = owners.claims(lambda name: name == "x")
+        self.assertEqual(claim.frontends, (("mgd-v2-https", ("a.example.com",)),))
+
+    def test_an_http_row_is_an_objects_only_where_it_has_a_frontend_there(self) -> None:
+        """B553: X serves https only; the port-80 frontend of v1 holds the redirects of others."""
+
+        owners = self.owners(
+            ("x", ("x-pool",), ("a.example.com",)),
+            frontends={"x": ("mgd-v1-https",)},
+        )
+        unknown = owner_entry(
+            frontend="mgd-v1-http", backend="mgd-v1-http-unknown", host="a.example.com"
+        )
+        self.assertEqual(owners.of(unknown), "")
+        redirected = self.owners(
+            ("x", ("x-pool",), ("a.example.com",)),
+            frontends={"x": ("mgd-v1-https", "mgd-v1-http")},
+        )
+        self.assertEqual(redirected.of(unknown), "x")
+
+    def test_exact_before_wildcard_is_decided_within_one_frontend(self) -> None:
+        owners = self.owners(
+            ("apps", (), ("*.apps.example.com",)),
+            ("grafana", (), ("grafana.apps.example.com",)),
+            frontends={"apps": ("mgd-v1-https",), "grafana": ("mgd-v2-https",)},
+        )
+        row = self.refused("grafana.apps.example.com", frontend="mgd-v1-https")
+        self.assertEqual(owners.of(row), "apps")
+        (claim,) = owners.claims(lambda name: name == "apps")
+        self.assertEqual(claim.frontends, (("mgd-v1-https", ("*.apps.example.com",)),))
 
 
 class EveryRuleTheGeneratorNamesHasItsSetting(unittest.TestCase):

@@ -88,6 +88,15 @@ EXPECTED_ROW = {
 
 REAL_READ = traffic_logs.read_database
 
+# The shop of the editor tests, with the frontend the engine says it is written into (B553).
+SERVED = replace(
+    OBJECTS,
+    result={
+        **OBJECTS.result,
+        "objects": [{**OBJECTS.result["objects"][0], "frontends": ["mgd-main-https"]}],
+    },
+)
+
 
 class TheTrafficRoute(ApiTestCase):
     def setUp(self) -> None:
@@ -96,7 +105,7 @@ class TheTrafficRoute(ApiTestCase):
         self.addCleanup(self.directory.cleanup)
         self.read = mock.Mock(return_value=Reading((entry(),), (NODE,), 0, False))
         for patch in (
-            mock.patch("haprion_ui.db.cluster_objects", side_effect=lambda _c, **_kw: [OBJECTS]),
+            mock.patch("haprion_ui.db.cluster_objects", side_effect=lambda _c, **_kw: [SERVED]),
             mock.patch("haprion_ui.traffic_logs.read_database", self.read),
         ):
             patch.start()
@@ -233,8 +242,11 @@ class TheTrafficRoute(ApiTestCase):
         )
         self.assertEqual(asked["from_at"], datetime(2026, 10, 31, 10, tzinfo=UTC))
         self.assertEqual(asked["to_at"], datetime(2026, 10, 31, 11, tzinfo=UTC))
-        # The object's own backends and hostnames, and the address behind `s1`.
-        self.assertEqual(asked["owned"], ((), ("shop.example.com",)))
+        # The object's own backends and hostnames per frontend, and the address behind `s1`.
+        self.assertEqual(
+            asked["owned"],
+            [traffic_logs.Claim("alpha", (), (), (("mgd-main-https", ("shop.example.com",)),))],
+        )
         self.assertEqual(asked["server_addresses"], {("alpha", "web", "s1"): "192.0.2.10:8080"})
 
     def test_each_row_names_its_proxy_as_the_page_does(self) -> None:

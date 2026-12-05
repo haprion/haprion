@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from haprion.digits import is_digits
-from haprion.generate import PREFIX, WAF_INTERRUPTED, backend_name
+from haprion.generate import WAF_INTERRUPTED, backend_name
 from haprion.proxy_model import NAME, Proxy, server_name, wildcard_expression, wildcard_matches
 from psycopg import Connection, sql
 from psycopg.rows import class_row
@@ -684,26 +684,41 @@ def _destinations(
     return found
 
 
-def _owned_sql(
-    backends: Sequence[str], hosts: Sequence[str], parameters: list[Any]
-) -> sql.Composable:
-    """The records of an object's backends and hostnames, as `Owners` reads one (B278, B550).
+#
+# The host a record names, as the generator's own `req.hdr(host),field(1,:),lower`
+# reads it: without its port, in lower case.
+#
+HOST_PART = "split_part(lower(host), ':', 1)"
 
-    Its backends; or, in a frontend the generator wrote, a hostname it claims,
-    compared without its port and case as the Host header may carry both: an
-    exact name, or a subdomain - one label then its suffix - less the exact
-    names others claim under it (`owned_hosts`' `!name`).
+
+def _owned_sql(claim: Claim, parameters: list[Any]) -> sql.Composable:
+    """The records of an object's backends and hostnames, as `Owners` reads one (B278, B550, B553).
+
+    Its backends; or, in a frontend it is in, a hostname it claims there and a
+    record that reached no backend of the cluster's (`Owners.of` decides a
+    record by its backend alone), compared without its port and case as the
+    Host header may carry both: an exact name, or a subdomain - one label then
+    its suffix - less the exact names others claim under it in that frontend
+    (`owned_hosts`' `!name`).
     """
 
-    names = [host.lower() for host in hosts if not host.startswith(("!", "*."))]
-    excluded = [host[1:].lower() for host in hosts if host.startswith("!")]
-    patterns = [wildcard_expression(host.lower()) for host in hosts if host.startswith("*.")]
-    parameters.extend((list(backends), f"{PREFIX}-%", names, patterns, excluded))
-    return sql.SQL(
-        "(backend = any(%s) or (frontend like %s"
-        " and (split_part(lower(host), ':', 1) = any(%s)"
-        " or (split_part(lower(host), ':', 1) ~ any(%s)"
-        " and not split_part(lower(host), ':', 1) = any(%s)))))"
+    parameters.append(list(claim.backends))
+    if not claim.frontends:
+        return sql.SQL("backend = any(%s)")
+    parameters.append(list(claim.known))
+    groups: list[sql.Composable] = []
+    for frontend, hosts in claim.frontends:
+        names = [host.lower() for host in hosts if not host.startswith(("!", "*."))]
+        excluded = [host[1:].lower() for host in hosts if host.startswith("!")]
+        patterns = [wildcard_expression(host.lower()) for host in hosts if host.startswith("*.")]
+        parameters.extend((frontend, names, patterns, excluded))
+        groups.append(
+            sql.SQL(
+                "(frontend = %s and ({host} = any(%s) or ({host} ~ any(%s) and not {host} = any(%s))))"
+            ).format(host=sql.SQL(HOST_PART))
+        )
+    return sql.SQL("(backend = any(%s) or (not backend = any(%s) and ({})))").format(
+        sql.SQL(" or ").join(groups)
     )
 
 
@@ -811,15 +826,11 @@ def _search_sql(
     )
 
 
-def _owner_sql(
-    claimed: Sequence[tuple[str, tuple[str, ...], tuple[str, ...]]], parameters: list[Any]
-) -> sql.Composable:
+def _owner_sql(claimed: Sequence[Claim], parameters: list[Any]) -> sql.Composable:
     pieces: list[sql.Composable] = []
-    for cluster, backends, hosts in claimed:
-        parameters.append(cluster)
-        pieces.append(
-            sql.SQL("(cluster = %s and {})").format(_owned_sql(backends, hosts, parameters))
-        )
+    for claim in claimed:
+        parameters.append(claim.cluster)
+        pieces.append(sql.SQL("(cluster = %s and {})").format(_owned_sql(claim, parameters)))
     return sql.SQL("({})").format(sql.SQL(" or ").join(pieces))
 
 
@@ -848,69 +859,97 @@ def configured_server_addresses(
 
 
 @dataclass(frozen=True, slots=True)
+class Claim:
+    """What the object filter takes of one cluster: the objects' backends and, per frontend, their names.
+
+    `known` is every backend any object of the cluster has: a record that
+    reached one is decided by it alone, so no name is asked of it (B553).
+    """
+
+    cluster: str
+    backends: tuple[str, ...]
+    known: tuple[str, ...]
+    frontends: tuple[tuple[str, tuple[str, ...]], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Owners:
-    """Which stored object a traffic record belongs to, where that is certain (B550).
+    """Which stored object a traffic record belongs to, where that is certain (B550, B553).
 
     A backend name is unique in a cluster (the generator refuses two, and
     HAProxy two proxies of one name), so a record that reached one has its
     owner. A record refused or redirected before any backend carries its
-    frontend's name instead, and only a hostname can say whose it was - and
-    only in a frontend the generator wrote, where hostnames are unique in the
-    cluster too: an exact name first, then the `*.suffix` one label above it,
-    as the generator routes (B278). A key two objects claim maps to "", which
-    is no owner: a log row links to nothing rather than to a guess.
+    frontend's name instead, and only a hostname can say whose it was - in
+    that frontend, as the generator routes it: an exact name first, then the
+    `*.suffix` one label above it, among the objects written into that
+    frontend (B278). The engine says which frontends an object is in, so a
+    hostname is keyed on (cluster, frontend, name) and only generated frontends
+    are in the table. A key two objects claim maps to "", which is no owner: a
+    log row links to nothing rather than to a guess.
 
     It is today's configuration, as the destinations are: an object since
     removed owns nothing, and a name since moved points to its new owner.
     """
 
     backends: Mapping[tuple[str, str], str]
-    hostnames: Mapping[tuple[str, str], str]
+    hostnames: Mapping[tuple[str, str, str], str]
 
     def of(self, entry: Entry) -> str:
         owner = self.backends.get((entry.cluster, entry.backend))
         if owner is not None:
             return owner
-        if not entry.frontend.startswith(f"{PREFIX}-"):
-            return ""
         # Without its port, as the object filter compares it (`read_database`).
         host = entry.host.partition(":")[0].lower()
-        owner = self.hostnames.get((entry.cluster, host))
+        owner = self.hostnames.get((entry.cluster, entry.frontend, host))
         if owner is not None:
             return owner
         label, dot, suffix = host.partition(".")
         if not label or not dot:
             return ""
-        return self.hostnames.get((entry.cluster, f"*.{suffix}"), "")
+        return self.hostnames.get((entry.cluster, entry.frontend, f"*.{suffix}"), "")
 
-    def claims(
-        self, wanted: Callable[[str], bool]
-    ) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
-        """Per cluster, the backends and hostnames of the objects `wanted` names, as the object filter takes them.
+    def claims(self, wanted: Callable[[str], bool]) -> list[Claim]:
+        """Per cluster, the backends and per frontend the hostnames of the objects `wanted` names.
 
         One entry per cluster for every object named together: an exact name
         claimed by one of them is theirs, and the `!name`s are only the names
-        under their subdomains that no named object claims - so what the
-        search finds is the rows `of` gives one of these objects (B550).
+        under their subdomains that no named object claims in that same
+        frontend - so what the search finds is the rows `of` gives one of
+        these objects (B550, B553).
         """
 
-        found: dict[str, tuple[set[str], set[str], set[str]]] = {}
+        backends: dict[str, set[str]] = {}
         for (cluster, backend), owner in self.backends.items():
             if owner and wanted(owner):
-                found.setdefault(cluster, (set(), set(), set()))[0].add(backend)
-        for (cluster, host), owner in self.hostnames.items():
+                backends.setdefault(cluster, set()).add(backend)
+        own: dict[tuple[str, str], set[str]] = {}
+        for (cluster, frontend, host), owner in self.hostnames.items():
             if owner and wanted(owner):
-                found.setdefault(cluster, (set(), set(), set()))[1].add(host)
-        for (cluster, host), owner in self.hostnames.items():
-            if cluster in found and not (owner and wanted(owner)):
-                found[cluster][2].add(host)
+                own.setdefault((cluster, frontend), set()).add(host)
+        others: dict[tuple[str, str], set[str]] = {key: set() for key in own}
+        for (cluster, frontend, host), owner in self.hostnames.items():
+            if (cluster, frontend) in own and not (owner and wanted(owner)):
+                others[(cluster, frontend)].add(host)
+        known: dict[str, set[str]] = {}
+        for cluster, backend in self.backends:
+            known.setdefault(cluster, set()).add(backend)
         return [
-            (cluster, tuple(sorted(backends)), owned_hosts(sorted(hosts), sorted(others)))
-            for cluster, (backends, hosts, others) in sorted(found.items())
+            Claim(
+                cluster,
+                tuple(sorted(backends.get(cluster, ()))),
+                tuple(sorted(known.get(cluster, ()))),
+                tuple(
+                    (frontend, owned_hosts(sorted(own[key]), sorted(others[key])))
+                    for key in sorted(own)
+                    for frontend in (key[1],)
+                    if key[0] == cluster
+                ),
+            )
+            for cluster in sorted({*backends, *(key[0] for key in own)})
         ]
 
 
-def claim(table: dict[tuple[str, str], str], key: tuple[str, str], owner: str) -> None:
+def claim[K: tuple[str, ...]](table: dict[K, str], key: K, owner: str) -> None:
     """Note one object's claim on a key; a key two objects claim is nobody's."""
 
     table[key] = owner if table.get(key, owner) == owner else ""
@@ -1121,7 +1160,7 @@ def read_database(
     to_at: datetime | None = None,
     server_addresses: Mapping[tuple[str, str, str], str] | None = None,
     waf: str = "",
-    owned: tuple[Sequence[str], Sequence[str]] | None = None,
+    owned: Sequence[Claim] | None = None,
     before: tuple[datetime, int, str, bytes] | None = None,
     inserted_after: datetime | None = None,
     owners: Owners | None = None,
@@ -1132,9 +1171,10 @@ def read_database(
     (`none`); empty is every request (Fas 21).
 
     `owned` narrows to one object (26-10-10): its backends, and its hostnames
-    for the requests refused or redirected before any backend - an access rule,
-    a dynamic block, the WAF - which carry the frontend's name instead. A name
-    is compared without its port and case, as the Host header may carry both.
+    in the frontends it is written into for the requests refused or redirected
+    before any backend - an access rule, a dynamic block, the WAF - which carry
+    the frontend's name instead. A name is compared without its port and case,
+    as the Host header may carry both. It is what `Owners.claims` returns.
 
     `before` is the place a page ended at - a row's time, request number, node
     and own identity - and the rows read are those after it in the order shown, so a page
@@ -1176,8 +1216,7 @@ def read_database(
         except SearchSyntaxError as exc:
             return Reading((), (), 0, False, str(exc))
     if owned is not None:
-        backends, hosts = owned
-        conditions.append(_owned_sql(backends, hosts, parameters))
+        conditions.append(_owner_sql(owned, parameters) if owned else sql.SQL("false"))
     #
     # A request the client cancelled while the WAF was checking it carries a
     # rule name, since a rule closes it, but no rule decided anything: it is not

@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -2965,14 +2966,20 @@ class ARealDatabase(unittest.TestCase):
             self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection,
         ):
             by_name = traffic_logs.read_database(
-                connection, Path(temporary), ("alpha",), owned=((), ("Rule.Example.com",))
+                connection,
+                Path(temporary),
+                ("alpha",),
+                owned=[
+                    traffic_logs.Claim("alpha", (), (), (("mgd-main-http", ("Rule.Example.com",)),))
+                ],
             )
             by_backend = traffic_logs.read_database(
-                connection, Path(temporary), ("alpha",), owned=(("b",), ())
+                connection,
+                Path(temporary),
+                ("alpha",),
+                owned=[traffic_logs.Claim("alpha", ("b",), ("b",), ())],
             )
-            nothing = traffic_logs.read_database(
-                connection, Path(temporary), ("alpha",), owned=((), ())
-            )
+            nothing = traffic_logs.read_database(connection, Path(temporary), ("alpha",), owned=[])
         self.assertEqual({entry.host for entry in by_name.entries}, {"rule.example.com"})
         #
         # A subdomain object's (B278): one label under it, less the exact
@@ -2999,7 +3006,14 @@ class ARealDatabase(unittest.TestCase):
                 connection,
                 Path(temporary),
                 ("alpha",),
-                owned=((), ("*.apps.example.com", "!grafana.apps.example.com")),
+                owned=[
+                    traffic_logs.Claim(
+                        "alpha",
+                        (),
+                        (),
+                        (("mgd-main-http", ("*.apps.example.com", "!grafana.apps.example.com")),),
+                    )
+                ],
             )
         self.assertEqual({entry.host for entry in subdomain.entries}, {"shop.apps.example.com:80"})
         self.assertTrue(by_backend.entries)
@@ -11998,11 +12012,18 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
                 host=host, frontend="mgd-main-https", backend="mgd-main-https", path="/" + host
             )
 
-        owned = ((), ("*.apps.example.com", "!grafana.apps.example.com"))
+        owned = [
+            traffic_logs.Claim(
+                self.cluster,
+                (),
+                (),
+                (("mgd-main-https", ("*.apps.example.com", "!grafana.apps.example.com")),),
+            )
+        ]
         self.assertEqual(self.paths(owned=owned), ["/Shop.Apps.Example.com:80"])
 
-    def test_a_name_is_an_objects_only_in_a_frontend_the_generator_wrote(self) -> None:
-        """B550: as the row's *Proxy* link reads it; a hand-written frontend routes by its own rules."""
+    def test_a_name_is_an_objects_only_in_a_frontend_it_is_written_into(self) -> None:
+        """B550, B553: as the row's *Proxy* link reads it; any other frontend routes by its own rules."""
 
         self.store(
             host="shop.example.com",
@@ -12013,7 +12034,14 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
         self.store(host="shop.example.com", frontend="fe-https", backend="fe-https", path="/theirs")
         self.store(host="other.example.com", backend="shop-web", path="/pool")
 
-        owned = (("shop-web",), ("shop.example.com",))
+        owned = [
+            traffic_logs.Claim(
+                self.cluster,
+                ("shop-web",),
+                ("shop-web",),
+                (("mgd-main-https", ("shop.example.com",)),),
+            )
+        ]
         self.assertEqual(sorted(self.paths(owned=owned)), ["/ours", "/pool"])
 
     def test_a_rule_and_a_proxy_are_found_as_the_row_names_them(self) -> None:
@@ -12026,7 +12054,7 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
         self.store(host="grafana.apps.example.com", path="/grafana", **refused)
         self.store(host="api.example.com", path="/api", backend="service")
         backends: dict[tuple[str, str], str] = {}
-        hostnames: dict[tuple[str, str], str] = {}
+        hostnames: dict[tuple[str, str, str], str] = {}
         for owner, pools, names in (
             ("public-web", ("web",), ("app.example.com",)),
             ("apps", (), ("*.apps.example.com",)),
@@ -12036,7 +12064,7 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
             for pool in pools:
                 traffic_logs.claim(backends, (self.cluster, pool), owner)
             for name in names:
-                traffic_logs.claim(hostnames, (self.cluster, name), owner)
+                traffic_logs.claim(hostnames, (self.cluster, "mgd-main-https", name), owner)
         owners = traffic_logs.Owners(backends, hostnames)
 
         def found(query: str) -> list[str]:
@@ -12052,6 +12080,88 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
         self.assertEqual(found("apps"), ["/grafana", "/wiki"])
         self.assertEqual(found("Proxy nothing"), [])
         self.assertEqual(found("NOT Proxy public-web"), ["/api", "/grafana", "/wiki"])
+
+    def test_a_rows_object_is_the_search_and_the_filter_for_that_object(self) -> None:
+        """B553: `Owners.of`, `Proxy <name>` and the object filter are one table's three readings.
+
+        Two virtual addresses, a wildcard and an exact name on different
+        frontends, one frontend that holds both, a redirect, a record routed to
+        one object's pool that carries another's name, and an object the engine
+        gave no frontends. For every object and every stored row, the row
+        names the object exactly when each of the two queries finds it.
+        """
+
+        v1, v2, v1_http = "mgd-v1-https", "mgd-v2-https", "mgd-v1-http"
+        objects: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...] | None]] = {
+            "w": (("w-pool",), ("*.example.com",), (v1,)),
+            "x": (("x-pool",), ("a.example.com",), (v2,)),
+            "y": (("y-pool",), ("b.example.com", "*.apps.example.com"), (v1, v1_http)),
+            "g": (("g-pool",), ("grafana.apps.example.com",), (v1,)),
+            "z": (("z-pool",), ("kube.example.com",), (v2,)),
+            "v": (("v-pool",), ("a.example.com",), None),
+        }
+        backends: dict[tuple[str, str], str] = {}
+        hostnames: dict[tuple[str, str, str], str] = {}
+        for name, (pools, hosts, frontends) in objects.items():
+            for pool in pools:
+                traffic_logs.claim(backends, (self.cluster, pool), name)
+            for frontend in frontends or ():
+                for host in hosts:
+                    traffic_logs.claim(hostnames, (self.cluster, frontend, host), name)
+        owners = traffic_logs.Owners(backends, hostnames)
+        rows = (
+            (v1, v1, "a.example.com", "office-only:deny"),
+            (v2, v2, "a.example.com", "office-only:deny"),
+            (v1, "w-pool", "a.example.com", ""),
+            (v2, "w-pool", "a.example.com", ""),
+            (v1, "x-pool", "wiki.example.com", ""),
+            (v1, v1, "a.example.com:443", "office-only:deny"),
+            (v1, v1, "A.Example.COM", "office-only:deny"),
+            (v1_http, v1_http, "b.example.com", ""),
+            (v1_http, "mgd-v1-http-unknown", "a.example.com", ""),
+            (v1, v1, "wiki.apps.example.com", "deny-from:deny"),
+            (v1, v1, "grafana.apps.example.com", "deny-from:deny"),
+            (v2, v2, "grafana.apps.example.com", "deny-from:deny"),
+            (v2, v2, "KUBE.Example.com:8443", "deny-from:deny"),
+            (v1, v1, "a.b.example.com", "deny-from:deny"),
+            (v1, v1, "", "deny-from:deny"),
+            ("fe-https", "fe-https", "a.example.com", "deny-from:deny"),
+            (v2, "v-pool", "a.example.com", ""),
+        )
+        for number, (frontend, backend, host, rule) in enumerate(rows):
+            self.store(path=f"/{number}", frontend=frontend, backend=backend, host=host, rule=rule)
+        every = self.read().entries
+        self.assertEqual(len(every), len(rows))
+
+        def named(wanted: str) -> Callable[[str], bool]:
+            return lambda other: other == wanted
+
+        for name in objects:
+            by_row = {entry.path for entry in every if owners.of(entry) == name}
+            searched = {
+                entry.path for entry in self.read(substring=f"Proxy {name}", owners=owners).entries
+            }
+            claims = owners.claims(named(name))
+            filtered = {
+                entry.path
+                for entry in self.read(
+                    owned=[claim for claim in claims if claim.cluster == self.cluster]
+                ).entries
+            }
+            self.assertEqual(searched, by_row, f"Proxy {name}")
+            self.assertEqual(filtered, by_row, f"filter {name}")
+        owned_by = {
+            name: {entry.path for entry in every if owners.of(entry) == name} for name in objects
+        }
+        # A record routed to W's pool is W's, whatever name it carries.
+        self.assertIn("/3", owned_by["w"])
+        self.assertNotIn("/3", owned_by["x"])
+        self.assertEqual(owned_by["x"] & {"/0", "/2", "/3"}, set())
+        self.assertIn("/0", owned_by["w"])
+        self.assertIn("/1", owned_by["x"])
+        self.assertIn("/7", owned_by["y"])
+        self.assertNotIn("/8", set().union(*owned_by.values()))
+        self.assertIn("/10", owned_by["g"])
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")

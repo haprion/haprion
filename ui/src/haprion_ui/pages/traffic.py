@@ -47,7 +47,7 @@ from haprion_ui.reading import (
     read_source,
 )
 from haprion_ui.templates import TEMPLATES
-from haprion_ui.traffic_log_scope import Owned, log_scope
+from haprion_ui.traffic_log_scope import log_scope
 from haprion_ui.views import log_freshness_warnings, log_time_filter, posted_form, traffic_marks
 from haprion_ui.waf_work import (
     allow_waf_exception,
@@ -647,7 +647,7 @@ def build_router(config: Config) -> APIRouter:
         selected_object = request.query_params.get("object", "")[:40]
         if not selected_cluster or not proxy_model.NAME.fullmatch(selected_object):
             selected_object = ""
-        owned: Owned | None = None
+        owned: list[traffic_logs.Claim] | None = None
         now = datetime.now(UTC)
         local_now = metrics.shown(now)
         local_earliest = metrics.wall(

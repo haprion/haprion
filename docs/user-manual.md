@@ -4652,8 +4652,8 @@ refusal of dot segments and control characters in a path follows the rules it pr
 its own, so it gets only the proxy.
 
 The object is the one whose backend the request reached. A request refused or redirected before any backend
-belongs to the object that claims its host: the exact name, or else the subdomain name one label above it, as
-requests are routed. Where neither says for certain - a host no object claims, an object since removed, a
+belongs to the object that claims its host on the address and protocol it arrived at: the exact name, or else the
+subdomain name one label above it, as requests are routed there. Where neither says for certain - a host no object claims, an object since removed, a
 frontend Haprion did not write - the row has no link rather than a guess. The link opens the object as it is
 today, not as it was when the request was made. The *Proxy* column of the export, `proxy` in the API, the
 search and the log links on a proxy's own page all go by the same rule.

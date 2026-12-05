@@ -19,7 +19,9 @@ makes them for the days that exist, oldest first, as 0123 did. The four take
 about 2.2 s per million rows together (PostgreSQL 18.6, default
 `maintenance_work_mem`, 1 and 4 million realistic rows in one day, in memory
 and so without disk waits). The builds run in the migration's one transaction
-and hold each day's writes until it commits, today's last; a collector insert
+and hold each day's writes until it commits. The existing days come oldest first,
+so the days a collector writes to are built late; the empty days the
+retention timer makes ahead follow and take no time. A collector insert
 against a day being built waits, is cancelled by its 15 s `statement_timeout`
 and is read again from its checkpoint, which only moves after a commit: late,
 not lost.

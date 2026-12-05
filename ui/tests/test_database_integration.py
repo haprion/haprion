@@ -12827,8 +12827,8 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             made = row[0] if row else ""
             #
             # Made newest first, the order a loop that takes them as they
-            # come would build in: the build holds a day's writes until the
-            # transaction ends, so today's goes last.
+            # come would build in. The migration builds oldest first, so the
+            # days a collector writes to are built late.
             #
             for ahead in (30, 29, 28):
                 connection.execute("select traffic_log_partition(current_date + %s)", (ahead,))
@@ -12870,8 +12870,8 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
                 self.assertIn(f"{later}_{suffix}", names)
             connection.rollback()
             #
-            # Oldest day first, today's last: an index's number follows the
-            # order the builds ran in.
+            # Oldest day first (the empty days ahead come after today's and
+            # take no time): an index's number follows the order the builds ran in.
             #
             built = [
                 name

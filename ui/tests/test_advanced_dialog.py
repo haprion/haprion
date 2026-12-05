@@ -8,6 +8,7 @@ editor's draft, and that the switch hides the way in (B224).
 
 from __future__ import annotations
 
+import html
 import re
 import unittest
 from dataclasses import replace
@@ -20,6 +21,7 @@ from uuid import uuid4
 
 import yaml
 from haprion import address_ranges
+from haprion.config import Vip
 
 from haprion_ui import advanced_dialog
 from haprion_ui import editor as editor_module
@@ -394,6 +396,67 @@ class TheDialogHoldsACaToWhatThePublishTakes(AdvancedRouteTestCase):
         )
         self.assertIn("data-advanced-saved", answer.text)
         self.assertEqual(len(self.saved), 1)
+
+    def editors_own(self, saved_yaml: str, *, complete: bool, authorities: tuple[str, ...]) -> str:
+        """What the form's own save would say of the same document in the same state."""
+
+        cluster = editor_module.EditorCluster(
+            cluster="alpha",
+            default_vip="main",
+            vips={"main": Vip(name="main", address="192.0.2.20", source="192.0.2.25")},
+            sources={},
+            networks={},
+            certificate_ids=(),
+            certificate_sans={},
+            complete=complete,
+            authority_ids=authorities,
+        )
+        return editor_module.check_document("shop", saved_yaml, cluster).problem or ""
+
+    def test_a_cluster_whose_network_is_not_known_is_asked_no_more_than_the_editor_asks(
+        self,
+    ) -> None:
+        patch = mock.patch("haprion_ui.db.cluster_networks", return_value=[])
+        patch.start()
+        self.addCleanup(patch.stop)
+
+        answer = self.post(
+            self.editor(),
+            action="save",
+            handwritten_pool="true",
+            advanced=self.SERVER.format(file="other.pem"),
+        )
+
+        self.assertIn("data-advanced-saved", answer.text)
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(
+            self.editors_own(self.saved[0]["yaml"], complete=False, authorities=()), ""
+        )
+
+    def test_a_missing_certificate_reading_is_refused_as_the_editor_refuses_it(self) -> None:
+        """No reading, no carried CAs: the form's own save says the same of the same document."""
+
+        patch = mock.patch("haprion_ui.db.manager_certificates", return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+        for action in ("check", "save"):
+            with self.subTest(action=action):
+                answer = self.post(
+                    self.editor(),
+                    action=action,
+                    handwritten_pool="true",
+                    advanced=self.SERVER.format(file="corp-root.pem"),
+                )
+                self.assertIn("advanced-problem", answer.text)
+                self.assertNotIn("data-advanced-saved", answer.text)
+                self.assertEqual(self.saved, [])
+        document = advanced_dialog.apply(
+            "shop", SHOP, self.SERVER.format(file="corp-root.pem"), handwritten=True
+        )
+        said = self.editors_own(document, complete=True, authorities=())
+        self.assertIn("does not carry", said)
+        self.assertIn("does not carry", html.unescape(answer.text))
 
 
 class TheDialogSavesAndNeverPublishes(AdvancedRouteTestCase):

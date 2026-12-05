@@ -118,6 +118,7 @@ class TheBlocksOfAnObject(ApiTestCase):
                 "count": 2,
                 "truncated": False,
                 "observed_at": self.observed.isoformat(),
+                "read": True,
             },
         )
         self.assertEqual(
@@ -164,8 +165,22 @@ class TheBlocksOfAnObject(ApiTestCase):
                 "addresses": [],
                 "truncated": False,
                 "observed_at": None,
+                "read": True,
             },
         )
+
+    def test_read_tells_nothing_blocked_from_not_read(self) -> None:
+        fresh = datetime.now(UTC) - timedelta(minutes=1)
+        for rows, said in (
+            (status(fresh, ("node-a", {}), ("node-b", {})), True),
+            (status(fresh, ("node-a", {}), ("node-b", None)), False),  # type: ignore[arg-type]
+            (status(datetime.now(UTC) - timedelta(days=1), ("node-a", {})), False),
+            ([], False),
+        ):
+            with self.subTest(said=said, rows=len(rows)):
+                self.statuses = rows
+                result = self.get(self.issue(), name="intranet").json()["result"]
+                self.assertEqual((result["count"], result["read"]), (0, said))
 
     def test_a_block_that_ran_out_by_the_reading_is_ending_with_no_time_left(self) -> None:
         self.statuses = status(

@@ -4,7 +4,7 @@
   "title": "GET /api/v1/clusters/{cluster}/objects/{name}/blocks: result",
   "description": "The addresses blocked on an object, as the object page's Blocked card shows them.",
   "type": "object",
-  "required": ["object", "block_for", "count", "addresses", "truncated", "observed_at"],
+  "required": ["object", "block_for", "count", "addresses", "truncated", "observed_at", "read"],
   "properties": {
     "object": { "type": "string", "description": "Value. The object's name." },
     "block_for": { "type": ["string", "null"], "description": "Value. How long a block on this object lasts, as the object writes it (such as 2h); null where the object has no dynamic blocking." },
@@ -27,7 +27,8 @@
       }
     },
     "truncated": { "type": "boolean", "description": "Value. True where the nodes hold more addresses than they listed (at most a hundred each)." },
-    "observed_at": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When the nodes were read; null where they never were." }
+    "observed_at": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When the nodes were read; null where they never were." },
+    "read": { "type": "boolean", "description": "Value. True where every node of the cluster has reported its blocked addresses in a reading no older than two polls; an empty addresses list then means nothing is blocked. False where a node did not say, the poll failed or the reading is older: an empty list then says nothing." }
   },
   "additionalProperties": true
 }

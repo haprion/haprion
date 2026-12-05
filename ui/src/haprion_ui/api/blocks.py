@@ -163,6 +163,13 @@ def object_blocks(
         #
         "truncated": card is not None and card.more > 0,
         "observed_at": _iso(card.observed_at) if card is not None else None,
+        #
+        # What the page draws as *Nothing is blocked now* against *Not read yet*:
+        # an empty list is only "nothing" where this is true.
+        #
+        "read": blocked.is_read(
+            status_rows, cluster=cluster, stale_after=config.poller.stale_after, now=moment
+        ),
     }
 
 

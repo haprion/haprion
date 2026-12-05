@@ -321,7 +321,7 @@ def check_document(
         authorities_read=cluster.authorities_read,
     )
     if unread:
-        return Preview(document=document, problem=unread)
+        return Preview(document=document, unchecked=unread)
 
     try:
         files = generate(

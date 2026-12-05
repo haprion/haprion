@@ -421,7 +421,8 @@ class TheDialogHoldsACaToWhatThePublishTakes(AdvancedRouteTestCase):
             certificates_read=certificates_read,
             authorities_read=authorities_read,
         )
-        return editor_module.check_document("shop", saved_yaml, cluster).problem or ""
+        checked = editor_module.check_document("shop", saved_yaml, cluster)
+        return checked.problem or checked.unchecked
 
     def test_a_cluster_whose_network_is_not_known_is_asked_no_more_than_the_editor_asks(
         self,

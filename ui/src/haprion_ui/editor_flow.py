@@ -271,7 +271,11 @@ def editor_state(request: Request, config: Config, cluster: str) -> EditorState:
             blocklist_names,
             settings,
             saved_path_lists,
-            authorities_read=overview.registry is not None,
+            #
+            # Nothing to read where the installation declares no registry: the
+            # generator's own rule then applies, as to a registry with no CA.
+            #
+            authorities_read=overview.registry_state != "unreadable",
         ),
         available=reading is not None and reading.outcome == "done" and not reading.poll_error,
     )

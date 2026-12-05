@@ -435,6 +435,14 @@ class Preview:
     # its own, and the page must not say more (26-10-03).
     #
     beside_others: bool = False
+    #
+    # What could not be checked because a reading is missing, where nothing is
+    # wrong: the certificate or CA the object names cannot be looked up while
+    # the cluster's certificates have not been read. Not a refusal, so not a
+    # `problem`: a publish reads the cluster's own configuration and does not
+    # depend on the cache (pass 21, Q04).
+    #
+    unchecked: str = ""
 
     @property
     def problem_field(self) -> str:

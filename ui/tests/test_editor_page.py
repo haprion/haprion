@@ -25,6 +25,7 @@ from haprion.health_probe import Certificate
 from haprion_ui import auth, db, editor_flow, health, objects
 from haprion_ui import editor as editor_module
 from haprion_ui import probe as probe_module
+from haprion_ui.advanced_dialog import UNREAD_CERTIFICATES
 from haprion_ui.db import (
     ClusterInventory,
     ClusterNetwork,
@@ -1275,6 +1276,68 @@ def objects_at(commit: str, **documents: str) -> ClusterObjects:
             ],
         },
     )
+
+
+class WhenTheCertificatesAreNotRead(EditorTestCase):
+    """What an unread certificate reading is said to mean, and what it is not (pass 21, Q04)."""
+
+    def state(self, manager: db.ManagerCertificates | None) -> editor_flow.EditorState:
+        request = mock.Mock()
+        request.app.state.pool = self.pool
+        with (
+            mock.patch("haprion_ui.db.cluster_list", return_value=("alpha",)),
+            mock.patch("haprion_ui.db.cluster_objects", return_value=[OBJECTS]),
+            mock.patch("haprion_ui.db.cluster_networks", return_value=[NETWORK]),
+            mock.patch("haprion_ui.db.cluster_certificates", return_value=[]),
+            mock.patch("haprion_ui.db.cluster_histories", return_value=[]),
+            mock.patch("haprion_ui.db.manager_certificates", return_value=manager),
+        ):
+            return editor_flow.editor_state(request, writing_configuration(), "alpha")
+
+    @staticmethod
+    def reading(result: dict[str, Any], outcome: str = "done") -> db.ManagerCertificates:
+        return db.ManagerCertificates(
+            observed_at=datetime.now(UTC),
+            outcome=outcome,
+            result=result,
+            warnings=[],
+            error=None,
+            poll_error=None,
+        )
+
+    def test_the_sentence_is_not_a_refusal_the_publish_would_make(self) -> None:
+        client = self.editor()
+        fresh = replace(NETWORK, observed_at=datetime.now(UTC))
+        with (
+            mock.patch("haprion_ui.db.cluster_networks", return_value=[fresh]),
+            mock.patch("haprion_ui.db.cluster_certificates", return_value=[]),
+        ):
+            answer = self.submit(
+                client,
+                "/proxies/alpha/shop/edit",
+                action="check",
+                protocol="https",
+                certificate="example.com",
+            )
+
+        text = html.unescape(answer.text)
+        self.assertEqual(answer.status_code, 200)
+        self.assertIn(UNREAD_CERTIFICATES, text)
+        self.assertNotIn("a publish would refuse this", text)
+        self.assertNotIn("This proxy does not fit the cluster", text)
+
+    def test_an_installation_with_no_registry_has_nothing_unread(self) -> None:
+        self.assertTrue(
+            self.state(self.reading({"interface_served": None})).choices.authorities_read
+        )
+
+    def test_a_registry_that_was_read_is_read(self) -> None:
+        reading = self.reading({"registry": {"certificates": [], "receivers": []}})
+        self.assertTrue(self.state(reading).choices.authorities_read)
+
+    def test_a_registry_that_could_not_be_read_is_unread(self) -> None:
+        self.assertFalse(self.state(None).choices.authorities_read)
+        self.assertFalse(self.state(self.reading({}, outcome="failed")).choices.authorities_read)
 
 
 class WhatThePageShowed(EditorTestCase):

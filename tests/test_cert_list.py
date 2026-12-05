@@ -212,7 +212,7 @@ class ResultTests(unittest.TestCase):
         )
 
     def test_the_cluster_s_default_certificate_is_said(self) -> None:
-        """B551: the certificate page names the clusters a certificate is the default of."""
+        """B552: the certificate page names the clusters a certificate is the default of."""
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

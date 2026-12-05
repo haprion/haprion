@@ -3711,7 +3711,7 @@ def _hsts(value: Any, location: str) -> Hsts | None:
 
 @dataclass(frozen=True, slots=True)
 class CertificateUse:
-    """One certificate an object's configuration names (B551's 23).
+    """One certificate an object's configuration names (B552).
 
     `kind` is `listener`, the certificate the object is served with, or
     `authority`, a CA a pool verifies its servers against. An authority has

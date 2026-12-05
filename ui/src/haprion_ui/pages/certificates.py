@@ -130,7 +130,7 @@ def build_router(config: Config) -> APIRouter:
                 "refresh": refresh,
                 "opened": opened,
                 #
-                # Which proxies name the opened certificate (B551's 23), read
+                # Which proxies name the opened certificate (B552), read
                 # only for the row that is open: its details are the one place
                 # it is drawn.
                 #

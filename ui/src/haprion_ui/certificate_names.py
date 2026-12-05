@@ -1,4 +1,4 @@
-"""*Named by* on a certificate's details: which proxies' configuration names it (B551's 23).
+"""*Named by* on a certificate's details: which proxies' configuration names it (B552).
 
 Beside *Published to*, which says where the file goes, this says what is
 configured to use it: an object's listener, a pool verifying against it as a

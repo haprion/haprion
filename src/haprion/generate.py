@@ -1440,7 +1440,7 @@ def refuse_unknown_authorities(proxies: Sequence[Proxy], authorities: Sequence[s
         #
         # A `ca-file` in advanced config names the file the node keeps,
         # `<ID>.pem`; any other name there is a file the node never has
-        # (B551's 23: it was not looked at, and HAProxy refused it on the node).
+        # (B552: it was not looked at, and HAProxy refused it on the node).
         #
         for file_name in advanced_authority_files(proxy):
             problem = advanced_config.authority_file_problem(file_name)

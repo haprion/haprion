@@ -3,7 +3,7 @@
 The answer is the engine's (`haprion.path_test`), the sentence
 `haprion-objects --path` prints. This module adds only what the page knows and
 the terminal does not: a saved change and a draft on top of the stored object,
-either of which the same test can be asked about instead (B550's 22, B549).
+either of which the same test can be asked about instead (B551, B549).
 """
 
 from __future__ import annotations

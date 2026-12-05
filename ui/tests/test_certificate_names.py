@@ -1,4 +1,4 @@
-"""*Named by* on a certificate's details (B551's 23): what the proxies' configuration names."""
+"""*Named by* on a certificate's details (B552): what the proxies' configuration names."""
 
 from __future__ import annotations
 

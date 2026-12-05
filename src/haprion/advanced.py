@@ -1612,7 +1612,7 @@ def _server_parameters(
 
 
 def authority_files(placement: Placement) -> tuple[str, ...]:
-    """The cluster authorities the text's server lines verify against (B551's 23).
+    """The cluster authorities the text's server lines verify against (B552).
 
     The file names under `AUTHORITIES`, as written, of every `ca-file` on a
     line the text writes - placed, so neither a refused line nor a pool line

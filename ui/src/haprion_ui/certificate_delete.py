@@ -54,7 +54,7 @@ def draft_references(
         #
         # A pool verified against a CA names it as surely as a listener
         # names its certificate (B276), whether its form or its advanced
-        # config chose it (B551) - the engine's one answer.
+        # config chose it (B552) - the engine's one answer.
         #
         named = {use.certificate for use in certificate_uses(proxy)}
         for certificate in named:

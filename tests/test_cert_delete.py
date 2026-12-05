@@ -708,7 +708,7 @@ class TheGuardsReadTheCommittedObjects(DeleteFixture):
         self.assertEqual(guards.referenced, {"corp-root": ("alpha/shop",)})
 
     def test_a_ca_named_only_in_advanced_config_names_it_too(self) -> None:
-        """B551: a server line's `ca-file` was read by nothing that guards a deletion."""
+        """B552: a server line's `ca-file` was read by nothing that guards a deletion."""
 
         policy_path = self.prepared(
             {"corp-root": {"source": {"kind": "authority"}, "clusters": ["alpha"]}}

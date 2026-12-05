@@ -267,7 +267,7 @@ class Guards:
     """What each cluster's committed configuration and cluster file say."""
 
     referenced: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    """certificate ID -> the objects (as cluster/object) whose listener names it."""
+    """certificate ID -> the objects (as cluster/object) whose configuration names it (`certificate_uses`)."""
 
     defaults: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     """certificate ID -> the clusters whose `default_certificate` it is."""
@@ -300,7 +300,7 @@ def read_guards(runtime: RuntimeConfig, certificate_ids: Sequence[str]) -> Guard
         for proxy in proxies:
             #
             # Its listener's certificate, and an authority a pool verifies
-            # against (B276), by its form or in its advanced config (B551).
+            # against (B276), by its form or in its advanced config (B552).
             #
             named = {use.certificate for use in certificate_uses(proxy)}
             for certificate in sorted(name for name in named if name in wanted):

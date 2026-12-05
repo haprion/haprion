@@ -1,4 +1,4 @@
-"""What an object's configuration names of the registry's certificates (B551's 23).
+"""What an object's configuration names of the registry's certificates (B552).
 
 One answer - `certificate_uses` - for the generator's checks, the deletion
 and retargeting guards and the certificate page. A CA named only on a server
@@ -105,7 +105,7 @@ class TheTextsAuthorityFiles(unittest.TestCase):
 class TheServerLinesParametersAreReadOnce(unittest.TestCase):
     """The write rule and the file list read a server line's parameters from one place."""
 
-    LINES = {
+    LINES: dict[tuple[str, ...], str] = {
         ("server",): "server s1 pool-a.example.net:8443 ssl ca-file {file}",
         ("server-template",): "server-template s 2 pool-a.example.net:8443 ssl ca-file {file}",
         ("default-server",): "default-server ssl verify required ca-file {file}",

@@ -10,6 +10,8 @@ from unittest import mock
 
 from haprion_ui.certificate_names import NamedBy, named_by
 from haprion_ui.db import ClusterObjects, ProxyDraft
+from haprion_ui.pages import certificates as page
+from haprion_ui.reading import OBJECTS_SOURCE, read_source
 from tests.test_login import LoginTestCase, configuration
 
 SITE = """schema: 1
@@ -231,6 +233,20 @@ class WhatIsNamedAndHowFarItHasCome(unittest.TestCase):
             {"beta": [work("beta", "next", "draft", site("next"))]},
             {"beta": "shared"},
         )
+        self.assertEqual(found, (NamedBy("alpha", unread=True),))
+
+    def test_a_listed_cluster_whose_proxies_were_not_read_is_said(self) -> None:
+        unlisted = replace(stored("beta"), result={"commit": "a" * 40})
+        for readings in (
+            [stored("alpha", ("shop", site("shop")))],
+            [stored("alpha", ("shop", site("shop"))), unlisted],
+        ):
+            with self.subTest(readings=len(readings)):
+                found = named_by("shared", ("alpha", "beta"), readings, {}, {})
+                self.assertEqual(found, (NamedBy("alpha", "shop"), NamedBy("beta", unread=True)))
+
+    def test_a_cluster_read_with_no_proxies_is_not_unread(self) -> None:
+        found = named_by("shared", ("alpha",), [stored("alpha")], {}, {})
         self.assertEqual(found, ())
 
 
@@ -270,6 +286,23 @@ class TheDetailsSayIt(LoginTestCase):
             body = client.get("/certificates?view=registry").text
         self.assertNotIn("Named by", body)
         drafts.assert_not_called()
+
+    def test_a_cluster_not_read_is_one_line_under_named_by(self) -> None:
+        real = read_source
+
+        def unread(request: Any, config: Any, source: Any, **kw: Any) -> Any:
+            clusters, rows = real(request, config, source, **kw)
+            if source is OBJECTS_SOURCE:
+                rows = [row for row in rows if row.cluster != "edge-demo"]
+            return clusters, rows
+
+        client: Any = self.client(replace(configuration(), demo_fixture=True))
+        self.sign_in(client)
+        with mock.patch.object(page, "read_source", unread):
+            body = client.get("/certificates?view=registry&open=demo.example.pem").text
+        names = body.split('registry-detail-names">')[1].split("</div>")[0]
+        self.assertIn("<span>Proxies of edge-demo not read</span>", names)
+        self.assertNotIn("Proxies of service-demo", names)
 
 
 if __name__ == "__main__":

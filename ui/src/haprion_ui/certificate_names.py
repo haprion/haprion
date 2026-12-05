@@ -56,6 +56,9 @@ class NamedBy:
     or there is none.
     """
 
+    unread: bool = False
+    """The cluster's proxies could not be read, so nothing is said of them; only `cluster` is set."""
+
     @property
     def note(self) -> str:
         return NOTES.get(self.stage, "")
@@ -84,6 +87,10 @@ def named_by(
 ) -> tuple[NamedBy, ...]:
     """Every line for `certificate`, in the clusters listed: defaults first, then proxies by name.
 
+    A listed cluster whose proxies could not be read ends the list as one line
+    of its own: a reader replacing a certificate must not take silence for
+    "nothing left to change".
+
     `work` is each cluster's drafts and saved changes, a row that removes its
     object included; `defaults` each cluster's default certificate, where its
     reading says.
@@ -96,10 +103,13 @@ def named_by(
         if defaults.get(cluster) is not None and defaults.get(cluster) == certificate
     ]
     stored: dict[tuple[str, str], tuple[CertificateUse, ...]] = {}
+    read: set[str] = set()
     for reading in object_rows:
         cluster = reading.cluster
         if cluster not in listed:
             continue
+        if isinstance(reading.result, Mapping) and isinstance(reading.result.get("objects"), list):
+            read.add(cluster)
         for view in objects.cluster_object_views(reading):
             if view.readable:
                 stored[(cluster, view.name)] = _uses(view.document, view.name, certificate)
@@ -139,7 +149,8 @@ def named_by(
             if uses:
                 proxies.extend(_lines(cluster, name, uses, stage))
                 break
-    return (*lines, *proxies)
+    unread = [NamedBy(cluster, unread=True) for cluster in clusters if cluster not in read]
+    return (*lines, *proxies, *unread)
 
 
 def _lines(cluster: str, name: str, uses: Sequence[CertificateUse], stage: str) -> list[NamedBy]:

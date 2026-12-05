@@ -193,7 +193,7 @@ class AReadTokenIsAReader(ApiTestCase):
                 code = line.split("#", 1)[0]
                 if re.search(r'level\s*==\s*"write"|reaches\([^)]*"write"\)', code):
                     asking.append(f"{path.name}:{number}")
-        self.assertEqual(asking, ["blocks.py:191"])
+        self.assertEqual(asking, ["blocks.py:198"])
 
 
 class EveryRouteRefusesWhatItDoesNotTake(ApiTestCase):

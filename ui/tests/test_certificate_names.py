@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import copy
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from haprion_ui.certificate_names import NamedBy, named_by
+from haprion_ui.certificate_names import NOTES, NamedBy, named_by
 from haprion_ui.db import ClusterObjects, ProxyDraft
 from haprion_ui.pages import certificates as page
 from haprion_ui.reading import OBJECTS_SOURCE, read_source
@@ -245,9 +247,27 @@ class WhatIsNamedAndHowFarItHasCome(unittest.TestCase):
                 found = named_by("shared", ("alpha", "beta"), readings, {}, {})
                 self.assertEqual(found, (NamedBy("alpha", "shop"), NamedBy("beta", unread=True)))
 
+    def test_a_stored_proxy_that_could_not_be_read_is_said_in_a_cluster_that_was(self) -> None:
+        reading = stored("alpha", ("shop", site("shop")), ("api", "not: [a proxy"))
+        objects = reading.result["objects"]  # type: ignore[index]
+        objects[1] = {**objects[1], "readable": False, "problem": "cannot be read"}
+
+        found = named_by("shared", ("alpha",), [reading], {}, {})
+
+        self.assertEqual(found, (NamedBy("alpha", "shop"), NamedBy("alpha", "api", unread=True)))
+
     def test_a_cluster_read_with_no_proxies_is_not_unread(self) -> None:
         found = named_by("shared", ("alpha",), [stored("alpha")], {}, {})
         self.assertEqual(found, ())
+
+
+class TheManualSaysEveryNote(unittest.TestCase):
+    def test_each_note_the_page_writes_is_in_the_manual(self) -> None:
+        manual = Path(__file__).resolve().parents[2] / "docs" / "user-manual.md"
+        text = " ".join(manual.read_text(encoding="utf-8").split())
+        for stage, note in NOTES.items():
+            with self.subTest(stage):
+                self.assertIn(f"*{note}*", text)
 
 
 class TheDetailsSayIt(LoginTestCase):
@@ -303,6 +323,37 @@ class TheDetailsSayIt(LoginTestCase):
         names = body.split('registry-detail-names">')[1].split("</div>")[0]
         self.assertIn("<span>Proxies of edge-demo not read</span>", names)
         self.assertNotIn("Proxies of service-demo", names)
+
+    def test_a_proxy_that_could_not_be_read_is_one_line_under_named_by(self) -> None:
+        real = read_source
+
+        def damage(result: Any) -> Any:
+            result = copy.deepcopy(result)
+            for entry in result["objects"]:
+                if entry["name"] == "public-web":
+                    entry["readable"] = False
+            return result
+
+        def damaged(request: Any, config: Any, source: Any, **kw: Any) -> Any:
+            clusters, rows = real(request, config, source, **kw)
+            if source is OBJECTS_SOURCE:
+                rows = [
+                    replace(row, result=damage(row.result)) if row.cluster == "edge-demo" else row
+                    for row in rows
+                ]
+            return clusters, rows
+
+        client: Any = self.client(replace(configuration(), demo_fixture=True))
+        self.sign_in(client)
+        with mock.patch.object(page, "read_source", damaged):
+            body = client.get("/certificates?view=registry&open=demo.example.pem").text
+        names = body.split('registry-detail-names">')[1].split("</div>")[0]
+        self.assertIn(
+            '<span><a href="/proxies/edge-demo/public-web">public-web</a> in edge-demo '
+            "could not be read</span>",
+            names,
+        )
+        self.assertNotIn("Proxies of edge-demo", names)
 
 
 if __name__ == "__main__":

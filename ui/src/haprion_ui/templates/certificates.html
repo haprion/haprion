@@ -89,7 +89,7 @@
           {% if open and named_by %}
           <div class="registry-detail-targets registry-detail-names"><strong>Named by</strong>
             {% for line in named_by %}
-            <span>{% if line.unread %}Proxies of {{ line.cluster }} not read{% elif line.proxy %}<a href="/proxies/{{ line.cluster }}/{{ line.proxy }}">{{ line.proxy }}</a> <span class="target-kind">{{ line.cluster }}</span>{% if line.authority %} · {% if line.pool %}CA for pool <code>{{ line.pool }}</code>{% else %}CA in advanced config{% endif %}{% endif %}{% if line.note %} · <span class="named-stage">{{ line.note }}</span>{% endif %}{% else %}Default certificate of {{ line.cluster }}{% endif %}</span>
+            <span>{% if line.unread and line.proxy %}<a href="/proxies/{{ line.cluster }}/{{ line.proxy }}">{{ line.proxy }}</a> in {{ line.cluster }} could not be read{% elif line.unread %}Proxies of {{ line.cluster }} not read{% elif line.proxy %}<a href="/proxies/{{ line.cluster }}/{{ line.proxy }}">{{ line.proxy }}</a> <span class="target-kind">{{ line.cluster }}</span>{% if line.authority %} · {% if line.pool %}CA for pool <code>{{ line.pool }}</code>{% else %}CA in advanced config{% endif %}{% endif %}{% if line.note %} · <span class="named-stage">{{ line.note }}</span>{% endif %}{% else %}Default certificate of {{ line.cluster }}{% endif %}</span>
             {% endfor %}
           </div>
           {% endif %}

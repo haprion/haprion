@@ -8,7 +8,8 @@ names, so the page, the deletion guards and the generator agree.
 
 The stored objects are the cluster's committed configuration as the cache last
 read it; a saved change and a draft are this interface's work on top. Each is
-said for what it is, and none of it is a claim about what a node serves.
+said for what it is, and none of it is a claim about what a node serves. What
+could not be read is said too: a cluster's proxies, or one stored proxy.
 """
 
 from __future__ import annotations
@@ -57,7 +58,11 @@ class NamedBy:
     """
 
     unread: bool = False
-    """The cluster's proxies could not be read, so nothing is said of them; only `cluster` is set."""
+    """Nothing is said of what could not be read.
+
+    With only `cluster` set, the cluster's proxies were not read; with `proxy`
+    too, that one stored proxy was (the cluster's others were).
+    """
 
     @property
     def note(self) -> str:
@@ -88,8 +93,9 @@ def named_by(
     """Every line for `certificate`, in the clusters listed: defaults first, then proxies by name.
 
     A listed cluster whose proxies could not be read ends the list as one line
-    of its own: a reader replacing a certificate must not take silence for
-    "nothing left to change".
+    of its own, and a stored proxy that could not be read in a cluster that was
+    gets one line before it: a reader replacing a certificate must not take
+    silence for "nothing left to change".
 
     `work` is each cluster's drafts and saved changes, a row that removes its
     object included; `defaults` each cluster's default certificate, where its
@@ -103,6 +109,7 @@ def named_by(
         if defaults.get(cluster) is not None and defaults.get(cluster) == certificate
     ]
     stored: dict[tuple[str, str], tuple[CertificateUse, ...]] = {}
+    damaged: list[NamedBy] = []
     read: set[str] = set()
     for reading in object_rows:
         cluster = reading.cluster
@@ -113,6 +120,8 @@ def named_by(
         for view in objects.cluster_object_views(reading):
             if view.readable:
                 stored[(cluster, view.name)] = _uses(view.document, view.name, certificate)
+            else:
+                damaged.append(NamedBy(cluster, view.name, unread=True))
     layers: dict[tuple[str, str], dict[str, ProxyDraft]] = {}
     for cluster, drafts in work.items():
         if cluster not in listed:
@@ -150,7 +159,12 @@ def named_by(
                 proxies.extend(_lines(cluster, name, uses, stage))
                 break
     unread = [NamedBy(cluster, unread=True) for cluster in clusters if cluster not in read]
-    return (*lines, *proxies, *unread)
+    return (
+        *lines,
+        *proxies,
+        *sorted(damaged, key=lambda line: (line.cluster, line.proxy)),
+        *unread,
+    )
 
 
 def _lines(cluster: str, name: str, uses: Sequence[CertificateUse], stage: str) -> list[NamedBy]:

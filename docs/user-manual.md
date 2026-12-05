@@ -2437,9 +2437,11 @@ receiver it also shows the day its copy was written, and *(older version)* when 
 each proxy that serves it, each pool that verifies its servers against it as a CA (*CA for pool web*, or
 *CA in advanced config*), and the clusters whose default certificate it is. A proxy whose saved change or
 draft is not published says so: *saved change, not published* or *only in a draft* where only that work
-names it, and *the draft names another* or *the saved change removes the proxy* where the stored proxy
-names it and the work on top will not. When a certificate is being replaced, the proxies without such a
-note are the ones left to change, except in a cluster that ends the list with *Proxies of beta not read*.
+names it, and *the saved change names another*, *the draft names another*, *the saved change removes the
+proxy* or *the draft removes the proxy* where the stored proxy names it and the work on top will not. When
+a certificate is being replaced, the proxies without such a note are the ones left to change, except where
+a line says something could not be read: *Proxies of beta not read* for a whole cluster, or *shop in beta
+could not be read* for one proxy whose stored configuration this version cannot read.
 It is the configuration, not a reading of what a node serves.
 
 **When a target is behind.** If a target lacks the current copy, the open row's *State* has a

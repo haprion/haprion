@@ -130,12 +130,15 @@ class WhatAnObjectNames(unittest.TestCase):
 
 
 class TheGeneratorHoldsAdvancedConfigToTheCarriedAuthorities(unittest.TestCase):
-    def generated(self, document: bytes, authorities: tuple[str, ...]) -> None:
+    def generated(
+        self, document: bytes, authorities: tuple[str, ...], certificates: tuple[str, ...] = ()
+    ) -> None:
         generate(
             [load_proxy("shop", document)],
             vips=dict(DEFAULT_VIPS),
             default_vip="main",
             authorities=authorities,
+            certificates=certificates,
         )
 
     def test_a_carried_authority_passes(self) -> None:
@@ -146,6 +149,13 @@ class TheGeneratorHoldsAdvancedConfigToTheCarriedAuthorities(unittest.TestCase):
             self.generated(by_hand(f"{SERVER} ca-file {CA}corp-root.pem"), ("other",))
         self.assertIn("corp-root", str(raised.exception))
         self.assertIn("does not carry", str(raised.exception))
+        self.assertIn("in its advanced config", str(raised.exception))
+
+    def test_a_pool_s_form_is_named_where_it_chose_the_ca(self) -> None:
+        with self.assertRaises(GeneratorError) as raised:
+            self.generated(VERIFIED_BY_FORM, ("other",), ("shop-cert",))
+        self.assertIn("in pool pool", str(raised.exception))
+        self.assertNotIn("advanced config", str(raised.exception))
 
     def test_a_file_not_of_the_published_form_is_refused(self) -> None:
         with self.assertRaises(GeneratorError) as raised:

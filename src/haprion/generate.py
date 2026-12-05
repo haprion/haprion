@@ -1430,9 +1430,11 @@ def refuse_unknown_authorities(proxies: Sequence[Proxy], authorities: Sequence[s
     for proxy in proxies:
         for use in certificate_uses(proxy):
             if use.kind == "authority" and use.certificate not in allowed:
+                where = f"pool {use.pool}" if use.pool else "its advanced config"
                 raise GeneratorError(
-                    f"{proxy.name} verifies its servers against the CA {use.certificate}, which "
-                    f"this cluster does not carry. Add the CA to the cluster under Certificates. "
+                    f"{proxy.name} verifies its servers against the CA {use.certificate} in "
+                    f"{where}, which this cluster does not carry. Add the CA to the cluster "
+                    f"under Certificates. "
                     f"Carried: {known}"
                 )
         #

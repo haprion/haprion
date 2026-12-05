@@ -2452,6 +2452,9 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .log-timing-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; color: var(--text-primary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .log-timing-line em { margin-right: 6px; color: var(--muted); font-style: normal; }
 .log-timing-line .log-ended { color: var(--warning-text); }
+/* The row's proxy and the setting its rule answers to, first on the line (B550). */
+.log-owner { display: inline-flex; align-items: baseline; gap: 16px; padding-right: 16px; border-right: 1px solid var(--line); }
+.log-owner .text-link { line-height: inherit; }
 .log-request-id { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; user-select: all; }
 /* Dense rows, as on Versions: one line of text and a status badge no taller than it. */
 .log-table td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }

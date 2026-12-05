@@ -136,6 +136,7 @@ class LogControlsInABrowser(unittest.TestCase):
                   data-export-bytes="0" data-export-rule="block-admin" data-export-mode="denied"
                   data-export-protocol="HTTP/2 · TLS 1.3"
                   data-export-request-id="01a1f943-7a70-7013-b09e-89c4f2706ed9"
+                  data-export-proxy="shop"
                   ><td><input type="checkbox" data-log-select></td></tr>
             </tbody></table>
             </div>
@@ -148,10 +149,13 @@ class LogControlsInABrowser(unittest.TestCase):
         content = pending.value.path().read_text(encoding="utf-8-sig").splitlines()
 
         self.assertTrue(pending.value.suggested_filename.startswith("waf-logs-"))
-        self.assertTrue(content[0].endswith('"Bytes","Rule","Mode","Protocol","Request ID"'))
+        self.assertTrue(
+            content[0].endswith('"Bytes","Rule","Mode","Protocol","Request ID","Proxy"')
+        )
         self.assertTrue(
             content[1].endswith(
-                '"0","block-admin","denied","HTTP/2 · TLS 1.3","01a1f943-7a70-7013-b09e-89c4f2706ed9"'
+                '"0","block-admin","denied","HTTP/2 · TLS 1.3",'
+                '"01a1f943-7a70-7013-b09e-89c4f2706ed9","shop"'
             )
         )
 

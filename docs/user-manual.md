@@ -65,6 +65,7 @@ names used below, that is a bug in the software, not in this guide.
 - [Keeping jobs, sessions and metric history bounded](#keeping-jobs-sessions-and-metric-history-bounded)
 - [Traffic logs and metrics](#traffic-logs-and-metrics)
   - [A basic log viewer, on purpose](#a-basic-log-viewer-on-purpose)
+  - [From a request to its proxy](#from-a-request-to-its-proxy)
   - [Sending the traffic log elsewhere, and metrics](#sending-the-traffic-log-elsewhere-and-metrics)
 - [Jobs and status freshness](#jobs-and-status-freshness)
   - [Getting started](#getting-started)
@@ -4547,8 +4548,12 @@ or a configured destination: an address (`192.0.2.10`) finds the destination on 
 other, `192.0.2.10:8080` or `[2001:db8::10]:443` the one destination, a network the destinations in it,
 and any other text a part of the destination's address or host name. A network finds the clients and
 destinations in it, however the log writes them. A [request ID](#a-basic-log-viewer-on-purpose) finds its request, written
-in full. `TLS1.2` (or `"TLS 1.2"`) finds the requests made over TLS 1.2, and `HTTP/2` those made over
-HTTP/2; `HTTP/1.1 NOT TLS1.3` finds what still arrives without TLS 1.3. The search understands AND, OR, NOT, parentheses
+in full. `TLS 1.2`, as the row writes it, finds the requests made over TLS 1.2 (so do `TLS1.2` and
+`TLSv1.2`), and `HTTP/2` or `HTTP 2` those made over HTTP/2; `HTTP/1.1 NOT TLS 1.3` finds what still arrives
+without TLS 1.3, and a protocol copied from a row, `HTTP/2 · TLS 1.3`, finds both together. A rule's name, as
+the row's badge says it (`admin-only`, `body-limit`), finds the requests it met. A proxy's name finds the
+requests the row gives that [proxy](#from-a-request-to-its-proxy), and any whose text holds the name;
+`Proxy public-web`, as the row writes it, finds that proxy's requests and nothing else. The search understands AND, OR, NOT, parentheses
 and quoted phrases. A filter searches
 every day the database holds. The page then shows the newest matches: at most `max_lines` of them, 500 by
 default and 10 000 at most.
@@ -4562,19 +4567,20 @@ and the size - nothing more. A dash in *Status* means no answer was sent: the cl
 node closed the connection; the export leaves that cell empty. When the WAF matched a rule, the *Request* cell starts with a badge naming
 the rule: red when the rule refused the request, amber when it only logged it. Rows can be ticked and
 saved with *Export selected (.csv)*. The file has the row's columns plus *Rule* and *Mode* (`denied` or
-`logged`), empty when no rule matched, and *Protocol* and *Request ID*; from *WAF logs* it is named
+`logged`), empty when no rule matched, *Protocol*, *Request ID* and *Proxy*; from *WAF logs* it is named
 `waf-logs-…`.
 
 **Where the time went.** The arrow beside a row's tick box opens the request's timings under it, and the arrow
-in the heading opens or closes them for every request on every page. They come in the order
+in the heading opens or closes them for every request on every page. The line starts with the request's
+[proxy](#from-a-request-to-its-proxy). The timings come in the order
 the request went through them: *Request received*, *Queue*, *Connect*, *Server response*, *Transfer* and
 *Total*. *Server response* ends when the server has sent its headers; *Transfer* is the body on its way to the
 client after that, so the steps add up to *Total*. A step the request never reached shows a dash, not zero: a request refused by a rule has no *Connect*, and one that
 waited out the queue has no server response. When the session did not end normally, the line ends with how
 it ended, such as *The server's timeout ran out while waiting for the server's headers*. The same sentence is
 the title of the row's status. Then come the client's protocol, such as *HTTP/2 · TLS 1.3* (*HTTP/1.1* alone
-without TLS), and the request's *ID*. A click on the ID selects all of it, for copying. The line fits 1280 pixels;
-a session that did not end normally, or a long ID from a trusted proxy, continues on a second line rather than
+without TLS), and the request's *ID*. A click on the ID selects all of it, for copying, and the whole ID
+pasted into the search finds the request. What does not fit the width continues on a second line rather than
 being cut.
 
 **Request ID.** Every request gets an ID, and the backend receives it in the
@@ -4620,6 +4626,22 @@ arrive a minute or two late, because the collector fetches for at most thirty se
 minute. Until they have arrived, the page's warning says *catching up*. How many requests, which statuses
 and from where, over time, is the work of the [exporter](#sending-the-traffic-log-elsewhere-and-metrics)
 and a log platform. Set them up before they are needed.
+
+### From a request to its proxy
+
+An opened row starts with *Proxy* and the object the request belongs to, as a link to its page. When a rule
+answered the request, a second link opens the setting behind it: *Edit Access* for an access rule, an address
+list or a path list, *Edit Limits* for the request body limit, *Edit WAF* for the WAF, and *Blocked addresses*
+on the object's page for dynamic blocking. The *Edit* links are for those who may change the object; the
+refusal of dot segments and control characters in a path follows the rules it protects and has no setting of
+its own, so it gets only the proxy.
+
+The object is the one whose backend the request reached. A request refused or redirected before any backend
+belongs to the object that claims its host: the exact name, or else the subdomain name one label above it, as
+requests are routed. Where neither says for certain - a host no object claims, an object since removed, a
+frontend Haprion did not write - the row has no link rather than a guess. The link opens the object as it is
+today, not as it was when the request was made. The *Proxy* column of the export, `proxy` in the API, the
+search and the log links on a proxy's own page all go by the same rule.
 
 ### Deploys on the traffic line
 
@@ -5469,7 +5491,7 @@ What a token can read:
 | `/clusters/{cluster}/objects/{name}/history` | The cluster's versions, published or not (`limit`) |
 | `/clusters/{cluster}/objects/{name}/blocks` | The addresses blocked on the object now, with `block_for` (how long a block lasts; null where the object has no dynamic blocking), the time left and `reason` (`requests`, `errors`, `connections`, `manual` for an address placed through the API, `rule` for a deny rule in block mode, `paths` for denied paths in block mode, or null where the block does not say). A *Block* token reads this too, for the proxies it may block on |
 | `/certificates` | The certificates, when they end and where they are (`limit`). `registry` says what the list is: `read` (the registry), `unreadable` (the registry could not be read, or not yet: the list is what the clusters say they serve, `stale` is true and an empty list says nothing) or `none` (the installation declares no registry: the clusters' own lists). |
-| `/clusters/{cluster}/traffic` | The traffic log (`from`, `to`, `inserted_after`, `status`, `q`, `object`, `waf`, `limit`, `before`). `waf=hits` keeps the requests a rule decided - an access rule, dynamic blocking or the WAF - and `waf=none` the rest; a request its client cancelled while the WAF was checking it is under `none`. `q` is the page's search: text in the host, the path and the backend, a client address or network, or part of a destination. Without `from` it reads the hour before `to`, or before now; the answer says the `from` and `to` it read. Both ends are included. When `truncated` is true, `next` is where the next page begins: pass it as `before`, with the same other parameters, and each request is listed once even where several share a time. The place also holds the window the first page was read from, so a later page stays in it when the call named no `from` |
+| `/clusters/{cluster}/traffic` | The traffic log (`from`, `to`, `inserted_after`, `status`, `q`, `object`, `waf`, `limit`, `before`). `waf=hits` keeps the requests a rule decided - an access rule, dynamic blocking or the WAF - and `waf=none` the rest; a request its client cancelled while the WAF was checking it is under `none`. `q` is the page's search: text in the host, the path and the backend, a client address or network, or part of a destination. Without `from` it reads the hour before `to`, or before now; the answer says the `from` and `to` it read. Both ends are included. When `truncated` is true, `next` is where the next page begins: pass it as `before`, with the same other parameters, and each request is listed once even where several share a time. The place also holds the window the first page was read from, so a later page stays in it when the call named no `from`. Each request's `proxy` is the object it belongs to, as the page's row says, or empty where that is not certain |
 | `/clusters/{cluster}/waf/findings`, `…/waf/exceptions` | What the WAF found, and what its exceptions let through, over the last `days` days (in the answer). The newest findings are given, and `truncated` says when older ones were left out. The exceptions and findings include what an admin has drafted and not yet published (`in_draft`) |
 | `/jobs`, `/jobs/{job_id}` | Jobs and how they went (`cluster`, `state`, `limit`); a `cluster` that does not exist and has no jobs is a 404 |
 

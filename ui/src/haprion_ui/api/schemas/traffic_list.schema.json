@@ -14,7 +14,7 @@
       "description": "The requests in the window, newest first.",
       "items": {
         "type": "object",
-        "required": ["time", "inserted_at", "node", "request_number", "client", "method", "host", "path", "frontend", "backend", "server", "status", "request_time", "queue_time", "connect_time", "response_time", "total_time", "bytes", "rule", "rule_name", "rule_action", "termination", "ended", "request_id", "tls", "http"],
+        "required": ["time", "inserted_at", "node", "request_number", "client", "method", "host", "path", "frontend", "backend", "server", "status", "request_time", "queue_time", "connect_time", "response_time", "total_time", "bytes", "rule", "rule_name", "rule_action", "termination", "ended", "request_id", "tls", "http", "proxy"],
         "properties": {
           "time": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. When the request was accepted." },
           "inserted_at": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When the request reached the manager's database: a minute or so after time, hours after it from a node that was behind. Give it as inserted_after to read what arrived since. Null only for a row read without it." },
@@ -41,7 +41,8 @@
           "ended": { "type": "string", "description": "Text. The termination state in words; empty where the session ended normally. Match on termination instead." },
           "request_id": { "type": "string", "pattern": "^([A-Za-z0-9._:=+/-]{1,128})?$", "description": "Value. The ID the proxy gave the request and sent to the backend in X-Request-ID: a UUID version 7, or the ID a trusted proxy sent. Empty for a request recorded before the field existed." },
           "tls": { "type": "string", "pattern": "^([A-Za-z0-9.]{1,16})?$", "description": "Code. The client's TLS version as HAProxy names it, such as TLSv1.3; empty without TLS or where not recorded. Its values are HAProxy's, not this API's." },
-          "http": { "type": "string", "pattern": "^([0-9][.][0-9])?$", "description": "Code. The client's HTTP version as HAProxy names it: 1.1, 2.0 or 3.0; empty where not recorded." }
+          "http": { "type": "string", "pattern": "^([0-9][.][0-9])?$", "description": "Code. The client's HTTP version as HAProxy names it: 1.1, 2.0 or 3.0; empty where not recorded." },
+          "proxy": { "type": "string", "description": "Value. The object the request belongs to, by today's configuration: the one whose backend it reached, or, refused or redirected before any backend, the one that claims its host. Empty where that is not certain, such as a host no object claims or an object since removed." }
         },
         "additionalProperties": true
       }

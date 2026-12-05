@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from haprion.proxy_model import load_proxy
+from haprion.generate import WAF_INTERRUPTED
+from haprion.proxy_model import RESERVED_RULE_NAMES, RESERVED_RULE_PREFIXES, load_proxy
 
 from haprion_ui import metrics, traffic_logs
 from haprion_ui.config import TrafficLogs
 from haprion_ui.db import ClusterObjects
-from haprion_ui.templates import ZONE_COOKIE
+from haprion_ui.templates import ZONE_COOKIE, rule_setting
 from haprion_ui.traffic_logs import (
     Freshness,
     Reading,
@@ -130,11 +131,25 @@ class TheSearchNamesTheClientAndTheDestination(unittest.TestCase):
         ("beta", "be-other", "s1"): "198.51.100.7:8080",
     }
 
-    def built(self, text: str, destinations: Any = None) -> tuple[str, list[Any]]:
+    RULE = " or (rule <> '' and rule ilike %s)"
+
+    def built(
+        self, text: str, destinations: Any = None, *, rules: bool = False
+    ) -> tuple[str, list[Any]]:
+        """The statement and its parameters; without `rules`, less every term's rule clause (B550)."""
+
         parameters: list[Any] = []
         expression = traffic_logs._Parser(traffic_logs._tokens(text)).parse()
-        statement = traffic_logs._search_sql(expression, parameters, destinations)
-        return statement.as_string(None), parameters
+        statement = traffic_logs._search_sql(expression, parameters, destinations).as_string(None)
+        if rules:
+            return statement, parameters
+        marks = [found.start() for found in re.finditer("%s", statement)]
+        kept = [
+            parameter
+            for parameter, at in zip(parameters, marks, strict=True)
+            if not statement[:at].endswith("rule ilike ")
+        ]
+        return statement.replace(self.RULE, ""), kept
 
     def test_a_term_is_sent_as_written_and_ilike_folds_both_sides(self) -> None:
         """Review 2026-11-05, U08: a lower-cased pattern is wrong in a database whose locale
@@ -206,6 +221,49 @@ class TheSearchNamesTheClientAndTheDestination(unittest.TestCase):
         statement, parameters = self.built('"HTTP/2"')
         self.assertIn('"http" = %s', statement)
         self.assertEqual(parameters[-1], "2.0")
+
+    def test_a_protocol_written_as_the_row_writes_it_is_one_term(self) -> None:
+        """B550: `TLS 1.3` unquoted, `HTTP 2`, and a timing line's `HTTP/2 · TLS 1.3` copied whole."""
+
+        for query, column, value in (
+            ("TLS 1.3", "tls", "TLSv1.3"),
+            ("tls v1.2", "tls", "TLSv1.2"),
+            ("HTTP 2", "http", "2.0"),
+            ("http 1.1", "http", "1.1"),
+        ):
+            with self.subTest(query=query):
+                statement, parameters = self.built(query)
+                self.assertIn(f'"{column}" = %s', statement)
+                self.assertNotIn(") and (", statement)
+                self.assertEqual(parameters[-1], value)
+        statement, parameters = self.built("HTTP/2 · TLS 1.3")
+        self.assertIn('"http" = %s', statement)
+        self.assertIn('"tls" = %s', statement)
+        self.assertNotIn("%·%", parameters)
+        # Not a version, a quoted word, or an operator between them: two terms, as before.
+        for query in ("TLS 1.9", '"TLS" 1.3', "tls AND 1.3", "api tls"):
+            with self.subTest(query=query):
+                statement, _ = self.built(query)
+                self.assertNotIn('"tls" = %s', statement)
+
+    def test_proxy_and_a_name_are_one_term_for_that_object(self) -> None:
+        """B550: `Proxy public-web`, as the row writes it; PostgreSQL's half is in the integration suite."""
+
+        self.assertEqual(
+            traffic_logs._tokens("Proxy Public-Web"),
+            (traffic_logs._Token("term", "public-web", proxy=True),),
+        )
+        for query in ("proxy", '"Proxy" public-web', "proxy AND public-web", "proxy /a.b"):
+            with self.subTest(query=query):
+                self.assertFalse(any(token.proxy for token in traffic_logs._tokens(query)))
+        statement, parameters = self.built("Proxy public-web")
+        self.assertEqual((statement, parameters), ("false", []))
+        # Every term is also a rule's name, in the records that have one.
+        for query in ("admin-only", '"two words"', "192.0.2.5"):
+            with self.subTest(query=query):
+                statement, parameters = self.built(query, rules=True)
+                self.assertEqual(statement.count(self.RULE), 1)
+                self.assertEqual(parameters[-1], traffic_logs.like_pattern(query.strip('"')))
 
     def test_a_term_that_names_a_destination_asks_for_its_servers(self) -> None:
         statement, parameters = self.built("198.51.100.7", self.ADDRESSES)
@@ -790,6 +848,7 @@ class TheTrafficLogPage(LoginTestCase):
         now: datetime | None = None,
         path: str = "/logs",
         retention_days: int = 14,
+        writes: bool = False,
     ) -> str:
         """The page, optionally rendered as if the machine's clock read `now`.
 
@@ -801,6 +860,7 @@ class TheTrafficLogPage(LoginTestCase):
         config = replace(
             configuration(),
             clusters=clusters,
+            management_writes=writes,
             traffic_logs=TrafficLogs(
                 enabled=enabled,
                 directory=self.root,
@@ -999,6 +1059,62 @@ class TheTrafficLogPage(LoginTestCase):
         self.assertIn('<input type="hidden" name="object" value="sample-proxy">', page)
         self.assertIn('Only <strong>sample-proxy</strong> · <a href="/logs?cluster=alpha">', page)
         self.assertIn('href="/logs?cluster=alpha&amp;object=sample-proxy&amp;sort=', page)
+
+    def test_a_row_opens_its_proxy_and_the_setting_its_rule_answers_to(self) -> None:
+        """B550: first in the row's detail line, where the owner is certain; in the export too."""
+
+        self.healthy_meta()
+        reading = object_reading()
+        entry = dict(reading.result["objects"][0], runtime_backends=["sample"])
+        objects = (replace(reading, result=dict(reading.result, objects=[entry])),)
+        with (self.root / "alpha--node-a.jsonl").open("wb") as mirror:
+            mirror.write(record(request=1, path="/served", backend="sample"))
+            mirror.write(
+                record(
+                    request=2,
+                    path="/admin",
+                    status=403,
+                    frontend="mgd-main-https",
+                    backend="mgd-main-https",
+                    server="<NOSRV>",
+                    host="Service.example.com:443",
+                    rule="admin-only:deny",
+                )
+            )
+            mirror.write(
+                record(
+                    request=3,
+                    path="/gone",
+                    status=503,
+                    frontend="mgd-main-https",
+                    backend="mgd-main-https",
+                    server="<NOSRV>",
+                    host="removed.example.com",
+                )
+            )
+
+        def detail(page: str, path: str) -> str:
+            return page.split(f">{path}<")[1].split('class="log-timings"')[1].split("</tr>")[0]
+
+        admin = self.page(objects=objects, writes=True)
+        reader = self.page(objects=objects)
+        link = (
+            '<em>Proxy</em><a class="text-link" href="/proxies/alpha/sample-proxy">sample-proxy</a>'
+        )
+        self.assertIn(link, detail(admin, "/served"))
+        self.assertNotIn("Edit ", detail(admin, "/served"))
+        self.assertIn(link, detail(admin, "/admin"))
+        self.assertIn(
+            '<a class="text-link" href="/proxies/alpha/sample-proxy/edit?open=access">Edit Access</a>',
+            detail(admin, "/admin"),
+        )
+        # Whoever may not change the object gets the proxy, not the form.
+        self.assertIn(link, detail(reader, "/admin"))
+        self.assertNotIn("/edit?open=", reader)
+        # A host no object claims today links to nothing, and says nothing.
+        self.assertNotIn("log-owner", detail(admin, "/gone"))
+        self.assertEqual(admin.count('data-export-proxy="sample-proxy"'), 2)
+        self.assertEqual(admin.count('data-export-proxy=""'), 1)
 
     def test_a_heading_reorders_the_rows_and_keeps_the_filter(self) -> None:
         self.healthy_meta()
@@ -1499,3 +1615,95 @@ class ASubdomainOwnsItsLabelsButNotTheNamesItYields(unittest.TestCase):
             ("*.apps.example.com",), ("grafana.apps.example.com", "shop.example.com")
         )
         self.assertEqual(owned, ("*.apps.example.com", "!grafana.apps.example.com"))
+
+
+def owner_entry(**overrides: object) -> traffic_logs.Entry:
+    return parse(record(**overrides), "alpha", "node-a")
+
+
+class TheRowKnowsItsObjectOnlyWhenCertain(unittest.TestCase):
+    """B550: the owner by backend, else by hostname in a generated frontend; never a guess."""
+
+    def owners(self, *claims: tuple[str, tuple[str, ...], tuple[str, ...]]) -> traffic_logs.Owners:
+        backends: dict[tuple[str, str], str] = {}
+        hostnames: dict[tuple[str, str], str] = {}
+        for name, pools, names in claims:
+            for pool in pools:
+                traffic_logs.claim(backends, ("alpha", pool), name)
+            for hostname in names:
+                traffic_logs.claim(hostnames, ("alpha", hostname.lower()), name)
+        return traffic_logs.Owners(backends, hostnames)
+
+    def refused(self, host: str, frontend: str = "mgd-main-https") -> traffic_logs.Entry:
+        return owner_entry(frontend=frontend, backend=frontend, server="<NOSRV>", host=host)
+
+    def test_a_request_that_reached_a_backend_is_its_objects(self) -> None:
+        owners = self.owners(("shop", ("shop-web",), ("shop.example.com",)))
+        self.assertEqual(
+            owners.of(owner_entry(backend="shop-web", host="other.example.net")), "shop"
+        )
+        # In another cluster the same name is somebody else's.
+        self.assertEqual(owners.of(parse(record(backend="shop-web"), "beta", "node-a")), "")
+
+    def test_a_refused_request_is_the_objects_that_claims_its_host(self) -> None:
+        owners = self.owners(("shop", ("shop-web",), ("shop.example.com",)))
+        self.assertEqual(owners.of(self.refused("shop.example.com")), "shop")
+        self.assertEqual(owners.of(self.refused("SHOP.example.com:8443")), "shop")
+        self.assertEqual(owners.of(self.refused("")), "")
+        # A frontend the generator did not write routes by rules nobody here read.
+        self.assertEqual(owners.of(self.refused("shop.example.com", frontend="fe-https")), "")
+
+    def test_a_wildcard_owns_one_label_and_not_the_names_others_claim(self) -> None:
+        owners = self.owners(
+            ("apps", (), ("*.apps.example.com",)),
+            ("grafana", ("grafana-web",), ("grafana.apps.example.com",)),
+        )
+        self.assertEqual(owners.of(self.refused("wiki.apps.example.com")), "apps")
+        self.assertEqual(owners.of(self.refused("grafana.apps.example.com")), "grafana")
+        self.assertEqual(owners.of(self.refused("a.b.apps.example.com")), "")
+        self.assertEqual(owners.of(self.refused("apps.example.com")), "")
+
+    def test_a_removed_object_and_a_shared_claim_own_nothing(self) -> None:
+        owners = self.owners(
+            ("one", ("web",), ("shared.example.com",)),
+            ("two", ("web",), ("shared.example.com",)),
+        )
+        self.assertEqual(owners.of(self.refused("removed.example.com")), "")
+        self.assertEqual(owners.of(self.refused("shared.example.com")), "")
+        # A backend two objects claim is nobody's, and the host is not asked instead.
+        self.assertEqual(owners.of(owner_entry(backend="web", host="shared.example.com")), "")
+
+
+class EveryRuleTheGeneratorNamesHasItsSetting(unittest.TestCase):
+    """B550: a name the generator writes on a record answers to one group, or deliberately to none."""
+
+    def test_the_table_is_the_models_reserved_names(self) -> None:
+        self.assertEqual(set(traffic_logs.RULE_GROUPS), set(RESERVED_RULE_NAMES))
+        self.assertLessEqual(set(RESERVED_RULE_PREFIXES), set(traffic_logs.RULE_GROUPS))
+
+    def test_each_name_finds_its_group(self) -> None:
+        group = traffic_logs.rule_group
+        self.assertEqual(group(""), "")
+        self.assertEqual(group("admin-only:deny"), "access")
+        self.assertEqual(group("deny-from:log"), "access")
+        self.assertEqual(group("body-limit:deny"), "limits")
+        self.assertEqual(group("crs:deny"), "waf")
+        self.assertEqual(group(f"{WAF_INTERRUPTED}:deny"), "waf")
+        self.assertEqual(group("dynamic-block:deny"), "blocked")
+        self.assertEqual(group("dynamic-block/paths:deny"), "blocked")
+        self.assertEqual(group("path-dots:deny"), "")
+        self.assertEqual(group("unknown/reason:deny"), "")
+
+    def test_the_link_is_the_form_for_who_may_edit_and_the_blocks_for_everyone(self) -> None:
+        self.assertEqual(
+            rule_setting("admin-only:deny", True), ("Edit Access", "/edit?open=access")
+        )
+        self.assertEqual(
+            rule_setting("body-limit:deny", True), ("Edit Limits", "/edit?open=limits")
+        )
+        self.assertEqual(rule_setting("crs:log", True), ("Edit WAF", "/edit?open=waf"))
+        self.assertIsNone(rule_setting("admin-only:deny", False))
+        self.assertIsNone(rule_setting("path-chars:deny", True))
+        self.assertEqual(
+            rule_setting("dynamic-block:deny", False), ("Blocked addresses", "#blocked")
+        )

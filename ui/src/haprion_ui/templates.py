@@ -33,10 +33,11 @@ from haprion_ui import (
     oidc_web,
     proxies,
     timing,
+    traffic_logs,
     update_check,
     waf,
 )
-from haprion_ui.form_groups import form_groups, waf_exception_count
+from haprion_ui.form_groups import GROUPS, form_groups, waf_exception_count
 from haprion_ui.health_rows import health_rows
 
 
@@ -240,6 +241,21 @@ def rule_label(name: str, short: bool = False, mode: str = "") -> str:
     return name if labels is None else labels[1 if short else 0]
 
 
+def rule_setting(rule: str, editable: bool) -> tuple[str, str] | None:
+    """The link from a log row to the setting its rule answers to (B550): label, and path below the object.
+
+    A form group is offered to whoever may change the object; *Blocked
+    addresses* is on the object page every role reads.
+    """
+
+    group = traffic_logs.rule_group(rule)
+    if group == "blocked":
+        return ("Blocked addresses", "#blocked")
+    if not group or not editable:
+        return None
+    return (f"Edit {GROUPS[group].title}", f"/edit?open={group}")
+
+
 def rule_tone(rule: str) -> str:
     """The badge colour for a traffic record's `name:mode` rule."""
 
@@ -252,6 +268,7 @@ def rule_tone(rule: str) -> str:
 TEMPLATES.env.filters["shown_at"] = shown_at
 TEMPLATES.env.globals["rule_label"] = rule_label
 TEMPLATES.env.globals["rule_tone"] = rule_tone
+TEMPLATES.env.globals["rule_setting"] = rule_setting
 TEMPLATES.env.filters["moments_whole"] = moments_whole
 TEMPLATES.env.filters["shown_day"] = moments.day
 TEMPLATES.env.filters["shown_time"] = moments.time_of_day

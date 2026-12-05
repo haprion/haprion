@@ -82,6 +82,7 @@ EXPECTED_ROW = {
     "request_id": "01a1f943-7a70-7013-b09e-89c4f2706ed9",
     "tls": "TLSv1.3",
     "http": "2.0",
+    "proxy": "",
 }
 
 
@@ -236,6 +237,16 @@ class TheTrafficRoute(ApiTestCase):
         self.assertEqual(asked["owned"], ((), ("shop.example.com",)))
         self.assertEqual(asked["server_addresses"], {("alpha", "web", "s1"): "192.0.2.10:8080"})
 
+    def test_each_row_names_its_proxy_as_the_page_does(self) -> None:
+        """B550: the owners the page reads, so a row means the same in both."""
+
+        self.read.return_value = Reading((entry(proxy="shop"),), (NODE,), 0, False)
+        self.assertEqual(self.get().json()["result"]["requests"][0]["proxy"], "shop")
+        owners = self.read.call_args.kwargs["owners"]
+        refused = {"frontend": "mgd-main-https", "backend": "mgd-main-https", "server": "<NOSRV>"}
+        self.assertEqual(owners.of(entry(**refused)), "shop")
+        self.assertEqual(owners.of(entry(**refused, host="other.example.com")), "")
+
     def test_q_is_given_the_destinations_it_may_search(self) -> None:
         # The route shows each row's destination, so `q` may find it, as the page's does.
 
@@ -246,10 +257,11 @@ class TheTrafficRoute(ApiTestCase):
             traffic_logs._Parser(traffic_logs._tokens(asked["substring"])).parse(),
             parameters,
             asked["server_addresses"],
+            asked["owners"],
         ).as_string(None)
         self.assertIn("= any(%s::text[])", statement)
         self.assertIn("traffic_log_client_inet(client) = any(%s::inet[])", statement)
-        self.assertEqual(parameters[-1], ["alpha web s1"])
+        self.assertIn(["alpha web s1"], parameters)
 
     def test_an_object_the_cluster_does_not_have_is_not_found(self) -> None:
         """A mistyped name must not read as "no requests", for ever, in a monitoring script."""

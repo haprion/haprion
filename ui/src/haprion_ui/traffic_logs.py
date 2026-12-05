@@ -15,15 +15,15 @@ import ipaddress
 import json
 import os
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from haprion.digits import is_digits
-from haprion.generate import WAF_INTERRUPTED, backend_name
-from haprion.proxy_model import Proxy, server_name, wildcard_expression, wildcard_matches
+from haprion.generate import PREFIX, WAF_INTERRUPTED, backend_name
+from haprion.proxy_model import NAME, Proxy, server_name, wildcard_expression, wildcard_matches
 from psycopg import Connection, sql
 from psycopg.rows import class_row
 
@@ -70,6 +70,8 @@ class Entry:
     """The row's own identity (its 32-byte `event_id`): the last tie-break in the order (0111)."""
     inserted_at: datetime | None = None
     """When the row reached the database (0117): after `at`, by minutes, or by hours from a node that was behind."""
+    proxy: str = ""
+    """The stored object the request belongs to (B550), where that is certain; empty otherwise."""
 
     @property
     def ended(self) -> str:
@@ -355,11 +357,16 @@ class SearchSyntaxError(ValueError):
 class _Token:
     kind: Literal["term", "and", "or", "not", "left", "right"]
     value: str = ""
+    bare: bool = False
+    """A word as typed, not a quoted phrase: only two such may join into a protocol."""
+    proxy: bool = False
+    """`Proxy <name>`, as a row writes it: the object of that name and nothing else (B550)."""
 
 
 @dataclass(frozen=True, slots=True)
 class _Term:
     value: str
+    proxy: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -380,6 +387,35 @@ class _Or:
 
 
 type _Expression = _Term | _Not | _And | _Or
+
+
+#
+# What the timing line puts between a request's HTTP and TLS versions.
+#
+PROTOCOL_SEPARATOR = "·"
+
+
+def _protocol_words(previous: _Token | None, word: str) -> str | None:
+    """`TLS 1.3` and `HTTP 2` as two typed words, as the row writes them: one protocol term (B550).
+
+    Only two bare words, the first naming the protocol, and only where together
+    they are a version `protocol_match` knows; anything else stays two terms.
+    """
+
+    if (
+        previous is None
+        or not previous.bare
+        or previous.value.casefold() not in ("tls", "tlsv", "http")
+    ):
+        return None
+    for joined in (
+        f"{previous.value} {word}",
+        f"{previous.value}{word}",
+        f"{previous.value}/{word}",
+    ):
+        if protocol_match(joined) is not None:
+            return joined
+    return None
 
 
 def _tokens(query: str) -> tuple[_Token, ...]:
@@ -415,12 +451,27 @@ def _tokens(query: str) -> tuple[_Token, ...]:
             if operator in {"and", "or", "not"}:
                 kind = cast(Literal["and", "or", "not"], operator)
                 result.append(_Token(kind))
+            elif word == PROTOCOL_SEPARATOR:
+                #
+                # The dot between HTTP and TLS on the row (B550): a line copied
+                # from the page searches for what it says, not for the dot.
+                #
+                pass
+            elif (joined := _protocol_words(result[-1] if result else None, word)) is not None:
+                result[-1] = _Token("term", joined)
+            elif (
+                result
+                and result[-1].bare
+                and result[-1].value.casefold() == "proxy"
+                and NAME.fullmatch(word.lower())
+            ):
+                result[-1] = _Token("term", word.lower(), proxy=True)
             else:
                 #
                 # As written: `ilike` folds the pattern as it folds the text, in
                 # the database's own locale, which Python's `lower` is not.
                 #
-                result.append(_Token("term", word))
+                result.append(_Token("term", word, bare=True))
             position = end
         if len(result) > MAX_SEARCH_TOKENS:
             raise SearchSyntaxError("The search expression has too many parts.")
@@ -472,7 +523,8 @@ class _Parser:
 
     def _atom(self) -> _Expression:
         if self._peek("term"):
-            return _Term(self._take().value)
+            token = self._take()
+            return _Term(token.value, token.proxy)
         if self._peek("left"):
             self._take()
             self.depth += 1
@@ -632,15 +684,47 @@ def _destinations(
     return found
 
 
+def _owned_sql(
+    backends: Sequence[str], hosts: Sequence[str], parameters: list[Any]
+) -> sql.Composable:
+    """The records of an object's backends and hostnames, as `Owners` reads one (B278, B550).
+
+    Its backends; or, in a frontend the generator wrote, a hostname it claims,
+    compared without its port and case as the Host header may carry both: an
+    exact name, or a subdomain - one label then its suffix - less the exact
+    names others claim under it (`owned_hosts`' `!name`).
+    """
+
+    names = [host.lower() for host in hosts if not host.startswith(("!", "*."))]
+    excluded = [host[1:].lower() for host in hosts if host.startswith("!")]
+    patterns = [wildcard_expression(host.lower()) for host in hosts if host.startswith("*.")]
+    parameters.extend((list(backends), f"{PREFIX}-%", names, patterns, excluded))
+    return sql.SQL(
+        "(backend = any(%s) or (frontend like %s"
+        " and (split_part(lower(host), ':', 1) = any(%s)"
+        " or (split_part(lower(host), ':', 1) ~ any(%s)"
+        " and not split_part(lower(host), ':', 1) = any(%s)))))"
+    )
+
+
 def _search_sql(
     expression: _Expression,
     parameters: list[Any],
     destinations: Mapping[tuple[str, str, str], str] | None = None,
+    owners: Owners | None = None,
 ) -> sql.Composable:
     # Keep this expression byte-for-byte aligned with the per-partition
     # pg_trgm index created by migration 0030: the planner uses it only for
     # this exact expression, and only through `traffic_log_read` (0083).
     searchable = sql.SQL("(host || ' ' || path || ' ' || backend)")
+    if isinstance(expression, _Term) and expression.proxy:
+        #
+        # `Proxy <name>`: that object's records, in each cluster that has one,
+        # and nothing else - not text that happens to hold the name (B550).
+        #
+        wanted = expression.value
+        claimed = owners.claims(lambda name: name == wanted) if owners else []
+        return _owner_sql(claimed, parameters) if claimed else sql.SQL("false")
     if isinstance(expression, _Term):
         if not expression.value:
             return sql.SQL("true")
@@ -696,19 +780,47 @@ def _search_sql(
         if servers:
             found.append(sql.SQL("(cluster || ' ' || backend || ' ' || server) = any(%s::text[])"))
             parameters.append([" ".join(key) for key in servers])
+        #
+        # The rule a record names (B550), as the row's badge says it: only the
+        # records with one, which 0123's partial index holds.
+        #
+        found.append(sql.SQL("(rule <> '' and rule ilike %s)"))
+        parameters.append(like_pattern(expression.value))
+        #
+        # And the object a row names under *Proxy*: what is configuration, not
+        # a column, asked for as the object filter asks (B550).
+        #
+        folded = expression.value.casefold()
+        claimed = owners.claims(lambda name: folded in name) if owners else []
+        if claimed:
+            found.append(_owner_sql(claimed, parameters))
         return sql.SQL("({})").format(sql.SQL(" or ").join(found))
     if isinstance(expression, _Not):
-        return sql.SQL("not ({})").format(_search_sql(expression.value, parameters, destinations))
+        return sql.SQL("not ({})").format(
+            _search_sql(expression.value, parameters, destinations, owners)
+        )
     operator = sql.SQL(" and " if isinstance(expression, _And) else " or ")
     #
     # Wrapped as a whole: joined to the cluster, status and time with `and`, a
     # bare `a or b` would let `b` through every one of them.
     #
     return sql.SQL("(({}){}({}))").format(
-        _search_sql(expression.left, parameters, destinations),
+        _search_sql(expression.left, parameters, destinations, owners),
         operator,
-        _search_sql(expression.right, parameters, destinations),
+        _search_sql(expression.right, parameters, destinations, owners),
     )
+
+
+def _owner_sql(
+    claimed: Sequence[tuple[str, tuple[str, ...], tuple[str, ...]]], parameters: list[Any]
+) -> sql.Composable:
+    pieces: list[sql.Composable] = []
+    for cluster, backends, hosts in claimed:
+        parameters.append(cluster)
+        pieces.append(
+            sql.SQL("(cluster = %s and {})").format(_owned_sql(backends, hosts, parameters))
+        )
+    return sql.SQL("({})").format(sql.SQL(" or ").join(pieces))
 
 
 def configured_server_addresses(
@@ -733,6 +845,111 @@ def configured_server_addresses(
                 address = f"{host}:{server.port}"
                 result[(cluster, runtime_backend, server_name(index))] = address
     return result
+
+
+@dataclass(frozen=True, slots=True)
+class Owners:
+    """Which stored object a traffic record belongs to, where that is certain (B550).
+
+    A backend name is unique in a cluster (the generator refuses two, and
+    HAProxy two proxies of one name), so a record that reached one has its
+    owner. A record refused or redirected before any backend carries its
+    frontend's name instead, and only a hostname can say whose it was - and
+    only in a frontend the generator wrote, where hostnames are unique in the
+    cluster too: an exact name first, then the `*.suffix` one label above it,
+    as the generator routes (B278). A key two objects claim maps to "", which
+    is no owner: a log row links to nothing rather than to a guess.
+
+    It is today's configuration, as the destinations are: an object since
+    removed owns nothing, and a name since moved points to its new owner.
+    """
+
+    backends: Mapping[tuple[str, str], str]
+    hostnames: Mapping[tuple[str, str], str]
+
+    def of(self, entry: Entry) -> str:
+        owner = self.backends.get((entry.cluster, entry.backend))
+        if owner is not None:
+            return owner
+        if not entry.frontend.startswith(f"{PREFIX}-"):
+            return ""
+        # Without its port, as the object filter compares it (`read_database`).
+        host = entry.host.partition(":")[0].lower()
+        owner = self.hostnames.get((entry.cluster, host))
+        if owner is not None:
+            return owner
+        label, dot, suffix = host.partition(".")
+        if not label or not dot:
+            return ""
+        return self.hostnames.get((entry.cluster, f"*.{suffix}"), "")
+
+    def claims(
+        self, wanted: Callable[[str], bool]
+    ) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
+        """Per cluster, the backends and hostnames of the objects `wanted` names, as the object filter takes them.
+
+        One entry per cluster for every object named together: an exact name
+        claimed by one of them is theirs, and the `!name`s are only the names
+        under their subdomains that no named object claims - so what the
+        search finds is the rows `of` gives one of these objects (B550).
+        """
+
+        found: dict[str, tuple[set[str], set[str], set[str]]] = {}
+        for (cluster, backend), owner in self.backends.items():
+            if owner and wanted(owner):
+                found.setdefault(cluster, (set(), set(), set()))[0].add(backend)
+        for (cluster, host), owner in self.hostnames.items():
+            if owner and wanted(owner):
+                found.setdefault(cluster, (set(), set(), set()))[1].add(host)
+        for (cluster, host), owner in self.hostnames.items():
+            if cluster in found and not (owner and wanted(owner)):
+                found[cluster][2].add(host)
+        return [
+            (cluster, tuple(sorted(backends)), owned_hosts(sorted(hosts), sorted(others)))
+            for cluster, (backends, hosts, others) in sorted(found.items())
+        ]
+
+
+def claim(table: dict[tuple[str, str], str], key: tuple[str, str], owner: str) -> None:
+    """Note one object's claim on a key; a key two objects claim is nobody's."""
+
+    table[key] = owner if table.get(key, owner) == owner else ""
+
+
+#
+# The settings group a record's rule answers to on its object (B550), for
+# every name the generator writes itself (`RESERVED_RULE_NAMES`, held to this
+# table by a test). Any other name is one of the object's own access rules.
+# An empty group is a check with no setting of its own: the dot-segment and
+# control-character refusal follows the rules and path limits it protects.
+# `blocked` is the object page's *Blocked addresses*, not a form group.
+#
+RULE_GROUPS: Mapping[str, str] = {
+    "deny-from": "access",
+    "deny-paths": "access",
+    "body-limit": "limits",
+    "body-unbounded": "limits",
+    "crs": "waf",
+    "waf-body": "waf",
+    "waf-engine": "waf",
+    "dynamic-block": "blocked",
+    "path-dots": "",
+    "path-chars": "",
+}
+
+
+def rule_group(rule: str) -> str:
+    """Where the setting behind a record's `name:mode` rule lives; empty where nowhere."""
+
+    name = rule.partition(":")[0]
+    if not name:
+        return ""
+    if name in RULE_GROUPS:
+        return RULE_GROUPS[name]
+    family, slash, _reason = name.partition("/")
+    if slash:
+        return RULE_GROUPS.get(family, "")
+    return "access"
 
 
 def resolve_server_addresses(
@@ -762,6 +979,11 @@ def _resolved_server(entry: Entry, addresses: Mapping[tuple[str, str, str], str]
     if not POSITIONAL_SERVER.fullmatch(entry.server):
         return entry
     return replace(entry, server=addresses.get((entry.cluster, entry.backend, entry.server), ""))
+
+
+def _owned(entry: Entry, owners: Owners | None) -> Entry:
+    owner = "" if owners is None else owners.of(entry)
+    return replace(entry, proxy=owner) if owner else entry
 
 
 def _stamp(value: Any) -> datetime | None:
@@ -902,6 +1124,7 @@ def read_database(
     owned: tuple[Sequence[str], Sequence[str]] | None = None,
     before: tuple[datetime, int, str, bytes] | None = None,
     inserted_after: datetime | None = None,
+    owners: Owners | None = None,
 ) -> Reading:
     """Read indexed rows while retaining the collector's per-node freshness files.
 
@@ -921,6 +1144,8 @@ def read_database(
     `inserted_after` narrows to the rows stored after that time, whatever time
     they carry: the way to follow the log without missing a row a node
     delivered late (T08).
+
+    `owners` names each row's object where that is certain (B550).
     """
 
     wanted = (cluster,) if cluster else clusters
@@ -947,26 +1172,12 @@ def read_database(
         parameters.extend((status_class * 100, status_class * 100 + 99))
     if substring:
         try:
-            conditions.append(_search_sql(expression, parameters, server_addresses))
+            conditions.append(_search_sql(expression, parameters, server_addresses, owners))
         except SearchSyntaxError as exc:
             return Reading((), (), 0, False, str(exc))
     if owned is not None:
         backends, hosts = owned
-        names = [host.lower() for host in hosts if not host.startswith(("!", "*."))]
-        excluded = [host[1:].lower() for host in hosts if host.startswith("!")]
-        #
-        # A subdomain is one label then its suffix (B278), as the generator
-        # matches it, less the exact names other objects claim under it.
-        #
-        patterns = [wildcard_expression(host.lower()) for host in hosts if host.startswith("*.")]
-        conditions.append(
-            sql.SQL(
-                "(backend = any(%s) or split_part(lower(host), ':', 1) = any(%s)"
-                " or (split_part(lower(host), ':', 1) ~ any(%s)"
-                " and not split_part(lower(host), ':', 1) = any(%s)))"
-            )
-        )
-        parameters.extend((list(backends), names, patterns, excluded))
+        conditions.append(_owned_sql(backends, hosts, parameters))
     #
     # A request the client cancelled while the WAF was checking it carries a
     # rule name, since a rule closes it, but no rule decided anything: it is not
@@ -1005,7 +1216,10 @@ def read_database(
     """).format(sql.SQL(" and ").join(conditions))
     with connection.cursor(row_factory=class_row(Entry)) as cursor:
         cursor.execute(statement, parameters)
-        entries = tuple(_resolved_server(row, server_addresses or {}) for row in cursor.fetchall())
+        entries = tuple(
+            _owned(_resolved_server(row, server_addresses or {}), owners)
+            for row in cursor.fetchall()
+        )
 
     return replace(read_freshness(directory, tuple(wanted)), entries=entries)
 

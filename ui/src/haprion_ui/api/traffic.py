@@ -141,6 +141,7 @@ def _request(entry: traffic_logs.Entry) -> dict[str, Any]:
         "request_id": entry.request_id,
         "tls": entry.tls,
         "http": entry.http,
+        "proxy": entry.proxy,
     }
 
 
@@ -217,7 +218,9 @@ def traffic_list(
             for view in objects.cluster_object_views(row)
         ):
             raise Refusal(404, "not_found", "No such cluster or object.")
-        addresses, owned = log_scope(object_rows, cluster=cluster, selected_object=object_ or "")
+        addresses, owned, owners = log_scope(
+            object_rows, cluster=cluster, selected_object=object_ or ""
+        )
         # Read before the connection is taken: a read holds one at a time (26-11-01).
         clusters = listed_clusters(request, config)
         with request.app.state.pool.connection() as connection:
@@ -239,6 +242,7 @@ def traffic_list(
                 owned=owned,
                 before=after,
                 inserted_after=stored_after,
+                owners=owners,
             )
         if reading.filter_error is not None:
             raise Refusal(400, "bad_input", reading.filter_error)

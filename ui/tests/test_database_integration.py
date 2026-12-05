@@ -2904,7 +2904,7 @@ class ARealDatabase(unittest.TestCase):
                 "request_number, client, method, host, path, frontend, backend, server, "
                 "status, request_time, queue_time, connect_time, response_time, "
                 "total_time, bytes, rule) values (%s, 'alpha', 'node-a', %s, 1, "
-                "'192.0.2.10', 'GET', 'rule.example.com', '/admin', 'f', 'b', 's', 403, "
+                "'192.0.2.10', 'GET', 'rule.example.com', '/admin', 'mgd-main-http', 'b', 's', 403, "
                 "0, 0, 0, 0, 0, 0, 'block-admin:deny') on conflict do nothing",
                 (b"q" * 32, now),
             )
@@ -2987,7 +2987,7 @@ class ARealDatabase(unittest.TestCase):
                     "request_number, client, method, host, path, frontend, backend, server, "
                     "status, request_time, queue_time, connect_time, response_time, "
                     "total_time, bytes, rule) values (%s, 'alpha', 'node-a', %s, %s, "
-                    "'192.0.2.10', 'GET', %s, '/', 'f', 'f', '', 403, "
+                    "'192.0.2.10', 'GET', %s, '/', 'mgd-main-http', 'mgd-main-http', '', 403, "
                     "0, 0, 0, 0, 0, 0, '') on conflict do nothing",
                     (bytes([index]) * 32, now, 100 + index, host),
                 )
@@ -11994,10 +11994,64 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
             "a.b.apps.example.com",
             "apps.example.com",
         ):
-            self.store(host=host, backend="fe-https", path="/" + host)
+            self.store(
+                host=host, frontend="mgd-main-https", backend="mgd-main-https", path="/" + host
+            )
 
         owned = ((), ("*.apps.example.com", "!grafana.apps.example.com"))
         self.assertEqual(self.paths(owned=owned), ["/Shop.Apps.Example.com:80"])
+
+    def test_a_name_is_an_objects_only_in_a_frontend_the_generator_wrote(self) -> None:
+        """B550: as the row's *Proxy* link reads it; a hand-written frontend routes by its own rules."""
+
+        self.store(
+            host="shop.example.com",
+            frontend="mgd-main-https",
+            backend="mgd-main-https",
+            path="/ours",
+        )
+        self.store(host="shop.example.com", frontend="fe-https", backend="fe-https", path="/theirs")
+        self.store(host="other.example.com", backend="shop-web", path="/pool")
+
+        owned = (("shop-web",), ("shop.example.com",))
+        self.assertEqual(sorted(self.paths(owned=owned)), ["/ours", "/pool"])
+
+    def test_a_rule_and_a_proxy_are_found_as_the_row_names_them(self) -> None:
+        """B550: `admin-only`, `public-web` and `Proxy public-web`, what the row shows."""
+
+        refused = {"frontend": "mgd-main-https", "backend": "mgd-main-https", "server": "<NOSRV>"}
+        self.store(host="app.example.com", path="/admin", rule="admin-only:deny", **refused)
+        self.store(host="app.example.com", path="/served", backend="web")
+        self.store(host="wiki.apps.example.com", path="/wiki", **refused)
+        self.store(host="grafana.apps.example.com", path="/grafana", **refused)
+        self.store(host="api.example.com", path="/api", backend="service")
+        backends: dict[tuple[str, str], str] = {}
+        hostnames: dict[tuple[str, str], str] = {}
+        for owner, pools, names in (
+            ("public-web", ("web",), ("app.example.com",)),
+            ("apps", (), ("*.apps.example.com",)),
+            ("grafana", (), ("grafana.apps.example.com",)),
+            ("api", ("service",), ("api.example.com",)),
+        ):
+            for pool in pools:
+                traffic_logs.claim(backends, (self.cluster, pool), owner)
+            for name in names:
+                traffic_logs.claim(hostnames, (self.cluster, name), owner)
+        owners = traffic_logs.Owners(backends, hostnames)
+
+        def found(query: str) -> list[str]:
+            return sorted(self.paths(substring=query, owners=owners))
+
+        self.assertEqual(found("admin-only"), ["/admin"])
+        self.assertEqual(found("deny"), ["/admin"])
+        self.assertEqual(found("Proxy public-web"), ["/admin", "/served"])
+        self.assertEqual(found("public-web"), ["/admin", "/served"])
+        self.assertEqual(found("Proxy apps"), ["/wiki"])
+        self.assertEqual(found("Proxy grafana"), ["/grafana"])
+        # Text holds a name too: `apps` is in two hosts, but the proxy is one.
+        self.assertEqual(found("apps"), ["/grafana", "/wiki"])
+        self.assertEqual(found("Proxy nothing"), [])
+        self.assertEqual(found("NOT Proxy public-web"), ["/api", "/grafana", "/wiki"])
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")

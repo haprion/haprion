@@ -686,9 +686,10 @@ def build_router(config: Config) -> APIRouter:
         # the mirror preserved historical configuration that it never stored.
         #
         server_addresses: dict[tuple[str, str, str], str] = {}
+        owners: traffic_logs.Owners | None = None
         if config.traffic_logs.enabled:
             _, object_rows = read_source(request, config, OBJECTS_SOURCE)
-            server_addresses, owned = log_scope(
+            server_addresses, owned, owners = log_scope(
                 object_rows, cluster=selected_cluster, selected_object=selected_object
             )
         #
@@ -715,6 +716,7 @@ def build_router(config: Config) -> APIRouter:
                     server_addresses=server_addresses,
                     waf=selected_waf,
                     owned=owned,
+                    owners=owners,
                 )
         else:
             reading = traffic_logs.Reading((), (), 0, False)
@@ -766,6 +768,8 @@ def build_router(config: Config) -> APIRouter:
                 "all_objects": ("/waf?" if waf_page else "/logs?")
                 + urlencode({key: value for key, value in filters.items() if key != "object"}),
                 "management_writes": config.management_writes,
+                # The row's Edit link (B550): whoever may change an object, as Proxies says.
+                "editable": config.management_writes and session.role == "admin",
                 "enabled": config.traffic_logs.enabled,
                 "reading": reading,
                 "freshness_warnings": freshness_warnings,

@@ -115,6 +115,22 @@ def _nodes(rows: Iterable[Any], cluster: str) -> list[tuple[str, Mapping[str, An
     ]
 
 
+def is_read(rows: Iterable[Any], *, cluster: str) -> bool:
+    """Whether a node of the cluster has reported its blocked addresses at all.
+
+    An older node, or a cluster nobody has read, says nothing about them, which
+    is not the same as saying there are none.
+    """
+
+    entries = _reading(list(rows), cluster).get("nodes")
+    return any(
+        isinstance(entry, Mapping)
+        and isinstance(entry.get("status"), Mapping)
+        and isinstance(entry["status"].get("blocked"), Mapping)
+        for entry in (entries if isinstance(entries, Sequence) else ())
+    )
+
+
 def object_card(
     rows: Iterable[Any], *, cluster: str, name: str, now: datetime | None = None
 ) -> BlockedCard | None:

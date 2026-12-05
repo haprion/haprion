@@ -135,8 +135,9 @@
 {% if not blocked and blocking %}
 <article class="cluster-card {{ object.accent | accent_class }}" id="blocked">
   <header class="cluster-header">
-    <div class="cluster-identity"><span class="status-orb status-healthy" aria-hidden="true"></span><div><h3>Blocked addresses</h3><p>Nothing is blocked now</p></div></div>
+    <div class="cluster-identity"><span class="status-orb {{ 'status-healthy' if blocked_read else 'status-unknown' }}" aria-hidden="true"></span><div><h3>Blocked addresses</h3><p>{{ 'Nothing is blocked now' if blocked_read else 'Not read yet' }}</p></div></div>
   </header>
+  {% if blocked_notice %}{{ queue_notice(blocked_notice, blocked_notice_tone) }}{% elif blocked_missed %}<p class="preview-notice form-problem">{{ blocked_missed }} <a href="/jobs">See Jobs</a></p>{% endif %}
 </article>
 {% elif blocked %}
 <article class="cluster-card {{ object.accent | accent_class }}" id="blocked">

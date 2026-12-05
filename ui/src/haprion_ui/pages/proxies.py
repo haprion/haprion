@@ -1339,7 +1339,7 @@ def build_router(config: Config) -> APIRouter:
             proxy is not None and (proxy.dynamic_block is not None or proxy.blocks_on_match)
         )
         blocked_missed = ""
-        if servers is not None or blocked_card is not None:
+        if servers is not None or blocking:
             with request.app.state.pool.connection() as connection:
                 recent = db.recent_jobs(connection, cluster=cluster)
             cluster_busy = jobs.in_flight(recent, writes=config.management_writes).get(cluster)
@@ -1419,6 +1419,7 @@ def build_router(config: Config) -> APIRouter:
                 "servers_missed": servers_missed,
                 "blocked": blocked_card,
                 "blocking": blocking,
+                "blocked_read": blocked.is_read(status_rows, cluster=cluster),
                 "blocked_notice": BLOCKED_NOTICES.get(request.query_params.get("blocked", "")),
                 "blocked_notice_tone": refusals.BUSY_TONES.get(
                     request.query_params.get("blocked", "")

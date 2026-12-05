@@ -307,6 +307,17 @@ class TheCard(unittest.TestCase):
                     blocked.object_card([reading(*nodes)], cluster="alpha", name="shop")
                 )
 
+    def test_a_status_counts_as_read_once_a_node_reports_blocked(self) -> None:
+        for nodes, said in (
+            ((("node-a", None),), False),
+            ((("node-a", None), ("node-b", {})), True),
+            ((("node-a", {"other": held(3, ("192.0.2.7", 1000))}),), True),
+        ):
+            with self.subTest(nodes=nodes):
+                self.assertEqual(blocked.is_read([reading(*nodes)], cluster="alpha"), said)
+        self.assertFalse(blocked.is_read([], cluster="alpha"))
+        self.assertFalse(blocked.is_read([reading(("node-a", {}))], cluster="beta"))
+
     def test_the_cluster_counts_name_each_object_once(self) -> None:
         rows = [
             reading(
@@ -675,6 +686,73 @@ class TheObjectPageAndTheDashboard(DraftReading, BadgeReading):
         self.assertIn("Nothing is blocked now", card)
         self.assertNotIn("Unblock", card)
         self.assertNotIn('id="blocked"', none)
+
+    def blocking_page(
+        self, *, blocked: Any, query: str = "", recent: list[db.Job] | None = None
+    ) -> str:
+        """The page of an object that blocks, the nodes reporting `blocked` as given (None: not at all)."""
+
+        from haprion.proxy_model import load_proxy as real_load
+
+        from haprion_ui import reading as page_reading
+
+        original = page_reading.read_source
+
+        def demo_rows(request: Any, config: Any, source: Any) -> Any:
+            return original(request, replace(config, demo_fixture=True), source)
+
+        def blocking(name: str, document: bytes) -> Any:
+            proxy = real_load(name, document)
+            dynamic = real_load(
+                "shop",
+                b"schema: 1\nname: shop\nhostnames: [shop.example.com]\n"
+                b"listen: {protocol: http}\nroutes:\n  - {path: /, backend: web}\n"
+                b"backends:\n  web: {balance: roundrobin,"
+                b" servers: [{host: 198.51.100.10, port: 80}]}\n"
+                b"dynamic_block: {max_requests: 100, block_for: 2h}\n",
+            ).dynamic_block
+            return replace(proxy, dynamic_block=dynamic, deny_rules=(), deny_paths=None)
+
+        client = self.writing_client()
+        with (
+            mock.patch("haprion_ui.pages.proxies.read_source", side_effect=demo_rows),
+            mock.patch("haprion_ui.object_reading.read_source", side_effect=demo_rows),
+            mock.patch.object(demo, "BLOCKED", blocked),
+            mock.patch("haprion_ui.pages.proxies.load_proxy", side_effect=blocking),
+            mock.patch("haprion_ui.db.recent_jobs", return_value=recent or []),
+        ):
+            return client.get("/proxies/edge-demo/public-web" + query).text
+
+    def test_the_empty_card_says_nothing_is_blocked_only_for_a_status_that_was_read(self) -> None:
+        """A node that does not report `blocked` (an older one) has said nothing about it."""
+
+        read = self.blocking_page(blocked={}).split('id="blocked"')[1].split("</article>")[0]
+        unread = self.blocking_page(blocked=None).split('id="blocked"')[1].split("</article>")[0]
+
+        self.assertIn("Nothing is blocked now", read)
+        self.assertNotIn("Nothing is blocked now", unread)
+        self.assertIn("Not read yet", unread)
+
+    def test_the_empty_card_still_says_how_the_last_unblock_ended(self) -> None:
+        """The block can be gone by the time the reading is drawn; the notice is not lost with it."""
+
+        page = self.blocking_page(blocked={}, query="?blocked=none")
+        self.assertIn(
+            "Tick the addresses first.", page.split('id="blocked"')[1].split("</article>")[0]
+        )
+        for outcome, said in (
+            ("partial", "Not every node lifted the last unblock."),
+            ("failed", "The last unblock was not made."),
+        ):
+            with self.subTest(outcome):
+                job = replace(
+                    queued(operation="dynamic_unblock", cluster="edge-demo"),
+                    state="done",
+                    outcome=outcome,
+                    payload={"object": "public-web", "addresses": []},
+                )
+                page = self.blocking_page(blocked={}, recent=[job])
+                self.assertIn(said, page.split('id="blocked"')[1].split("</article>")[0])
 
     def test_a_page_whose_object_blocks_by_denied_paths_keeps_itself_current_too(self) -> None:
         """Review 26-11-24, PW05: the object's own `blocks_on_match`, not the rules alone."""

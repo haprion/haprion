@@ -18,6 +18,7 @@ from haprion.proxy_model import RESERVED_RULE_NAMES, RESERVED_RULE_PREFIXES, loa
 from haprion_ui import metrics, traffic_logs
 from haprion_ui.config import TrafficLogs
 from haprion_ui.db import ClusterObjects
+from haprion_ui.form_groups import GROUPS
 from haprion_ui.templates import ZONE_COOKIE, rule_setting
 from haprion_ui.traffic_logs import (
     Freshness,
@@ -1680,6 +1681,9 @@ class EveryRuleTheGeneratorNamesHasItsSetting(unittest.TestCase):
     def test_the_table_is_the_models_reserved_names(self) -> None:
         self.assertEqual(set(traffic_logs.RULE_GROUPS), set(RESERVED_RULE_NAMES))
         self.assertLessEqual(set(RESERVED_RULE_PREFIXES), set(traffic_logs.RULE_GROUPS))
+
+    def test_each_group_is_a_form_group_or_the_blocked_card_or_none(self) -> None:
+        self.assertLessEqual(set(traffic_logs.RULE_GROUPS.values()), set(GROUPS) | {"blocked", ""})
 
     def test_each_name_finds_its_group(self) -> None:
         group = traffic_logs.rule_group

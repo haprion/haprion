@@ -49,7 +49,12 @@ class NamedBy:
     """For an authority, the pool whose form chose it; empty where advanced config names it."""
 
     stage: str = ""
-    """Empty where the stored object names it and the work on top keeps it; a key of `NOTES` otherwise."""
+    """Empty where the stored object names it and the work on top keeps it; a key of `NOTES` otherwise.
+
+    The layers are asked in publish order: the saved change first (it goes out
+    with the next publish), the draft only where the saved change keeps the use
+    or there is none.
+    """
 
     @property
     def note(self) -> str:
@@ -108,14 +113,22 @@ def named_by(
     for key in sorted(set(stored) | set(layers)):
         cluster, name = key
         rows = layers.get(key, {})
-        top = rows.get(DRAFT) or rows.get(SAVED)
         named = stored.get(key, ())
         if named:
             stage = ""
-            if top is not None and top.deleted:
-                stage = f"removed:{top.stage}"
-            elif top is not None and not _uses(top.yaml, name, certificate):
-                stage = f"changed:{top.stage}"
+            # In publish order: the saved change goes out with the next
+            # publish, so it speaks first; the draft on top only where the
+            # saved change keeps the use (or there is none).
+            for layer in (SAVED, DRAFT):
+                top = rows.get(layer)
+                if top is None:
+                    continue
+                if top.deleted:
+                    stage = f"removed:{layer}"
+                elif not _uses(top.yaml, name, certificate):
+                    stage = f"changed:{layer}"
+                if stage:
+                    break
             proxies.extend(_lines(cluster, name, named, stage))
             continue
         for layer, stage in ((SAVED, "saved"), (DRAFT, "draft")):

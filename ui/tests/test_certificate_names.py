@@ -151,20 +151,55 @@ class WhatIsNamedAndHowFarItHasCome(unittest.TestCase):
             ],
         )
 
-    def test_a_draft_over_a_saved_change_is_the_work_that_counts(self) -> None:
+    def test_the_saved_change_is_asked_before_the_draft_on_top_of_it(self) -> None:
+        """The saved change is what the next publish takes; the draft is not finished work."""
+        for draft in ("other", "shared"):
+            with self.subTest(draft=draft):
+                found = named_by(
+                    "shared",
+                    ("alpha",),
+                    [stored("alpha", ("shop", site("shop")))],
+                    {
+                        "alpha": [
+                            work("alpha", "shop", "saved", site("shop", "other")),
+                            work("alpha", "shop", "draft", site("shop", draft)),
+                        ]
+                    },
+                    {},
+                )
+                self.assertEqual(
+                    [(line.proxy, line.stage) for line in found], [("shop", "changed:saved")]
+                )
+
+    def test_a_saved_change_that_keeps_the_use_leaves_the_draft_to_speak(self) -> None:
         found = named_by(
             "shared",
             ("alpha",),
             [stored("alpha", ("shop", site("shop")))],
             {
                 "alpha": [
-                    work("alpha", "shop", "saved", site("shop", "other")),
+                    work("alpha", "shop", "saved", site("shop")),
+                    work("alpha", "shop", "draft", site("shop", "other")),
+                ]
+            },
+            {},
+        )
+        self.assertEqual([(line.proxy, line.stage) for line in found], [("shop", "changed:draft")])
+
+    def test_a_saved_removal_is_said_whatever_the_draft_on_top_does(self) -> None:
+        found = named_by(
+            "shared",
+            ("alpha",),
+            [stored("alpha", ("shop", site("shop")))],
+            {
+                "alpha": [
+                    work("alpha", "shop", "saved", deleted=True),
                     work("alpha", "shop", "draft", site("shop")),
                 ]
             },
             {},
         )
-        self.assertEqual(found, (NamedBy("alpha", "shop"),))
+        self.assertEqual([(line.proxy, line.stage) for line in found], [("shop", "removed:saved")])
 
     def test_a_ca_is_named_by_a_pool_s_form_or_by_advanced_config(self) -> None:
         found = named_by(

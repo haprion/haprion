@@ -130,7 +130,7 @@ def _from_clusters(
     for cluster in overview.clusters:
         if not cluster.configured or not api_tokens.covers(caller.issued, cluster.cluster):
             continue
-        unread = unread or cluster.stale or cluster.observed_at is None
+        unread = unread or cluster.stale or not cluster.read
         for view in cluster.certificates:
             if view.referenced:
                 found.setdefault(view.identifier, []).append(view)

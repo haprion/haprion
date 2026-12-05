@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
@@ -323,6 +324,37 @@ class TheCertificateList(ApiTestCase):
         )
         self.assertEqual(everyone["certificates"][1]["expiry_state"], "critical")
         self.assertEqual([c["id"] for c in beta["certificates"]], ["shop"])
+
+    def test_a_cluster_whose_listing_failed_is_not_an_empty_list(self) -> None:
+        declared_none = ManagerCertificates(
+            observed_at=NOW - timedelta(seconds=20),
+            outcome="done",
+            result={},
+            warnings=[],
+            error=None,
+            poll_error=None,
+        )
+        failed = ClusterCertificates(
+            cluster="alpha",
+            observed_at=NOW - timedelta(seconds=5),
+            outcome="unavailable",
+            result={},
+            warnings=[],
+            error=None,
+            poll_error="connection refused",
+        )
+        with (
+            mock.patch("haprion_ui.db.manager_certificates", return_value=declared_none),
+            # Every other cluster was read: only the failed listing speaks.
+            mock.patch(
+                "haprion_ui.db.cluster_certificates",
+                return_value=[failed, replace(self.listing("beta", "web", 2), result={})],
+            ),
+        ):
+            result = self.get(self.issue()).json()["result"]
+        self.assertEqual(
+            (result["registry"], result["certificates"], result["stale"]), ("none", [], True)
+        )
 
     def test_a_read_registry_says_so(self) -> None:
         self.assertEqual(self.get(self.issue()).json()["result"]["registry"], "read")

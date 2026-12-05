@@ -1749,6 +1749,13 @@ class TheRowKnowsItsObjectOnlyWhenCertain(unittest.TestCase):
         (claim,) = owners.claims(lambda name: name == "apps")
         self.assertEqual(claim.frontends, (("mgd-v1-https", ("*.apps.example.com",)),))
 
+    def test_a_hostname_in_unicode_case_is_not_the_objects(self) -> None:
+        """R12: HAProxy's `lower` folds ASCII only; the Kelvin sign is not a K to it."""
+
+        owners = self.owners(("kube", (), ("kube.example.com",)))
+        self.assertEqual(owners.of(self.refused("\u212aube.example.com")), "")
+        self.assertEqual(owners.of(self.refused("KUBE.Example.com:8443")), "kube")
+
 
 class EveryRuleTheGeneratorNamesHasItsSetting(unittest.TestCase):
     """B550: a name the generator writes on a record answers to one group, or deliberately to none."""

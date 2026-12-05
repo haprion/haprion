@@ -44,7 +44,7 @@ def log_scope(
                 for hostname in view.hostnames:
                     traffic_logs.claim(
                         hostnames,
-                        (object_row.cluster, frontend, hostname.lower()),
+                        (object_row.cluster, frontend, traffic_logs.fold_host(hostname)),
                         view.name,
                     )
         parsed = []

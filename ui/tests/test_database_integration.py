@@ -12127,6 +12127,8 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
             (v1, v1, "", "deny-from:deny"),
             ("fe-https", "fe-https", "a.example.com", "deny-from:deny"),
             (v2, "v-pool", "a.example.com", ""),
+            # The Kelvin sign: a K to Python's `lower`, not to HAProxy's.
+            (v2, v2, "\u212aube.example.com", "deny-from:deny"),
         )
         for number, (frontend, backend, host, rule) in enumerate(rows):
             self.store(path=f"/{number}", frontend=frontend, backend=backend, host=host, rule=rule)
@@ -12162,6 +12164,8 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
         self.assertIn("/7", owned_by["y"])
         self.assertNotIn("/8", set().union(*owned_by.values()))
         self.assertIn("/10", owned_by["g"])
+        self.assertIn("/12", owned_by["z"])
+        self.assertNotIn("/17", set().union(*owned_by.values()))
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")

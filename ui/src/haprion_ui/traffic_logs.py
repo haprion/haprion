@@ -685,10 +685,30 @@ def _destinations(
 
 
 #
-# The host a record names, as the generator's own `req.hdr(host),field(1,:),lower`
-# reads it: without its port, in lower case.
+# Case is folded as HAProxy folds it: A to Z only (`lower` in the generator's
+# `req.hdr(host),field(1,:),lower`). Python's `str.lower` and a UTF-8 locale's
+# `lower()` both fold more - the Kelvin sign is a K to them and not to HAProxy -
+# so neither is used for a name that is compared with what HAProxy decided (R12).
 #
-HOST_PART = "split_part(lower(host), ':', 1)"
+ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def fold_host(text: str) -> str:
+    """`text` in lower case, folding ASCII letters only, as HAProxy does."""
+
+    return text.translate(ASCII_LOWER)
+
+
+#
+# The host a record names, without its port and in ASCII lower case. A later
+# migration (0128) indexes exactly this expression, so it must stay
+# byte-identical to what is written there: the planner uses an expression
+# index only for the same expression.
+#
+HOST_PART = (
+    "translate(split_part(host, ':', 1), "
+    "'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
+)
 
 
 def _owned_sql(claim: Claim, parameters: list[Any]) -> sql.Composable:
@@ -708,9 +728,9 @@ def _owned_sql(claim: Claim, parameters: list[Any]) -> sql.Composable:
     parameters.append(list(claim.known))
     groups: list[sql.Composable] = []
     for frontend, hosts in claim.frontends:
-        names = [host.lower() for host in hosts if not host.startswith(("!", "*."))]
-        excluded = [host[1:].lower() for host in hosts if host.startswith("!")]
-        patterns = [wildcard_expression(host.lower()) for host in hosts if host.startswith("*.")]
+        names = [fold_host(host) for host in hosts if not host.startswith(("!", "*."))]
+        excluded = [fold_host(host[1:]) for host in hosts if host.startswith("!")]
+        patterns = [wildcard_expression(fold_host(host)) for host in hosts if host.startswith("*.")]
         parameters.extend((frontend, names, patterns, excluded))
         groups.append(
             sql.SQL(
@@ -899,7 +919,7 @@ class Owners:
         if owner is not None:
             return owner
         # Without its port, as the object filter compares it (`read_database`).
-        host = entry.host.partition(":")[0].lower()
+        host = fold_host(entry.host.partition(":")[0])
         owner = self.hostnames.get((entry.cluster, entry.frontend, host))
         if owner is not None:
             return owner

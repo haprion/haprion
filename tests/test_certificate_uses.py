@@ -14,7 +14,13 @@ import unittest
 from haprion import advanced
 from haprion.generate import GeneratorError, generate
 from haprion.golden import DEFAULT_VIPS
-from haprion.proxy_model import CertificateUse, certificate_uses, load_proxy
+from haprion.proxy_model import (
+    CertificateUse,
+    ModelError,
+    certificate_uses,
+    load_proxy,
+    load_written,
+)
 
 CA = "/etc/haproxy/certs/ca/"
 
@@ -145,6 +151,40 @@ class TheGeneratorHoldsAdvancedConfigToTheCarriedAuthorities(unittest.TestCase):
         with self.assertRaises(GeneratorError) as raised:
             self.generated(by_hand(f"{SERVER} ca-file {CA}corp-root"), ("corp-root",))
         self.assertIn("name one as <ID>.pem", str(raised.exception))
+
+
+class TheWriteRuleHoldsTheSameFileForm(unittest.TestCase):
+    """A saved object is one a publish takes: the form rule is a write rule, not a read rule."""
+
+    def test_a_file_not_of_the_published_form_cannot_be_written(self) -> None:
+        for file_name in ("corp-root.crt", "Corp-Root.pem", "corp-root"):
+            with self.subTest(file_name=file_name):
+                document = by_hand(f"{SERVER} ca-file {CA}{file_name}")
+                with self.assertRaises(ModelError) as raised:
+                    load_written("shop", document)
+                self.assertIn("name one as <ID>.pem", str(raised.exception))
+
+    def test_a_stored_object_with_such_a_file_is_still_read(self) -> None:
+        document = by_hand(f"{SERVER} ca-file {CA}corp-root.crt")
+        load_proxy("shop", document)
+
+    def test_a_file_of_the_published_form_can_be_written(self) -> None:
+        load_written("shop", by_hand(f"{SERVER} ca-file {CA}corp-root.pem"))
+
+    def test_the_write_rule_and_the_generator_say_the_same_about_a_file(self) -> None:
+        document = by_hand(f"{SERVER} ca-file {CA}corp-root.crt")
+        problem = advanced.authority_file_problem("corp-root.crt")
+        with self.assertRaises(ModelError) as written:
+            load_written("shop", document)
+        with self.assertRaises(GeneratorError) as generated:
+            generate(
+                [load_proxy("shop", document)],
+                vips=dict(DEFAULT_VIPS),
+                default_vip="main",
+                authorities=("corp-root",),
+            )
+        self.assertIn(problem, str(written.exception))
+        self.assertIn(problem, str(generated.exception))
 
 
 if __name__ == "__main__":

@@ -1630,6 +1630,20 @@ def authority_id(file_name: str) -> str | None:
     return identifier
 
 
+def authority_file_problem(file_name: str) -> str:
+    """Why an authority file under `AUTHORITIES` is not one the cluster can carry, or "".
+
+    The one place the form rule lives: the write rule (`load_written`) and the
+    generator both ask here, so a file the dialog saves is one a publish takes.
+    """
+
+    if authority_id(file_name) is not None:
+        return ""
+    return (
+        f"{AUTHORITIES}{file_name}, which is not a CA this cluster can carry: name one as <ID>.pem"
+    )
+
+
 def _server_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:
     """Why a `server`, `server-template` or `default-server` line cannot be the text's, or ""."""
 

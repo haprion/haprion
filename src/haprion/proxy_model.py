@@ -2114,7 +2114,18 @@ def load_written(name: str, document: bytes) -> Proxy:
     """
 
     with address_ranges.writing():
-        return load_proxy(name, document)
+        proxy = load_proxy(name, document)
+    #
+    # A `ca-file` in advanced config is a file of the form `<ID>.pem`, which
+    # the generator refuses otherwise. A write rule only: an object already
+    # stored with another name stays readable, so the deletion guards and the
+    # certificate page can still show it.
+    #
+    for file_name in advanced_authority_files(proxy):
+        problem = advanced_config.authority_file_problem(file_name)
+        if problem:
+            raise ModelError(f"{name}.advanced verifies servers against {problem}")
+    return proxy
 
 
 def read_document(name: str, document: bytes) -> dict[str, Any]:

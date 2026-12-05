@@ -1656,6 +1656,16 @@ def advanced_submit(
     except (ValueError, ModelError) as exc:
         return answer(advanced_dialog.Answer(problem=str(exc)))
     result = advanced_dialog.check(name, document)
+    if not result.problem:
+        result = replace(
+            result,
+            problem=advanced_dialog.cluster_problem(
+                name,
+                document,
+                state.choices.authority_ids,
+                complete=state.choices.complete,
+            ),
+        )
     if action == "check":
         return answer(result)
     if result.problem:

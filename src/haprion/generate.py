@@ -605,7 +605,7 @@ def generate(
             f"{names}"
         )
     _refuse_unknown_certificates(ordered, certificates)
-    _refuse_unknown_authorities(ordered, authorities)
+    refuse_unknown_authorities(ordered, authorities)
     if certificate_sans is not None and not allow_certificate_mismatch:
         _refuse_uncovered_hostnames(ordered, certificate_sans)
     known_networks: dict[str, Sequence[str]] = dict(networks or {})
@@ -1416,7 +1416,7 @@ def _refuse_unknown_certificates(proxies: Sequence[Proxy], certificates: Sequenc
             )
 
 
-def _refuse_unknown_authorities(proxies: Sequence[Proxy], authorities: Sequence[str]) -> None:
+def refuse_unknown_authorities(proxies: Sequence[Proxy], authorities: Sequence[str]) -> None:
     """A CA a pool verifies against is one the cluster's nodes carry (B276).
 
     The same question `_refuse_unknown_certificates` asks of a listener, for
@@ -1441,11 +1441,11 @@ def _refuse_unknown_authorities(proxies: Sequence[Proxy], authorities: Sequence[
         # (B551's 23: it was not looked at, and HAProxy refused it on the node).
         #
         for file_name in advanced_authority_files(proxy):
-            if advanced_config.authority_id(file_name) is None:
+            problem = advanced_config.authority_file_problem(file_name)
+            if problem:
                 raise GeneratorError(
-                    f"{proxy.name}'s advanced config verifies servers against "
-                    f"{NODE_CERTIFICATE_DIR}/{AUTHORITY_DIRECTORY}/{file_name}, which is not a "
-                    f"CA this cluster can carry: name one as <ID>.pem. Carried: {known}"
+                    f"{proxy.name}'s advanced config verifies servers against {problem}. "
+                    f"Carried: {known}"
                 )
 
 

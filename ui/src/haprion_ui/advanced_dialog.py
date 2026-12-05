@@ -9,11 +9,12 @@ the dialog's *Check* and `haprion-objects --advanced` cannot disagree.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from haprion import advanced as advanced_config
+from haprion.generate import GeneratorError, refuse_unknown_authorities
 from haprion.proxy_model import (
     ModelError,
     advanced_placement,
@@ -164,3 +165,24 @@ def check(name: str, document: str) -> Answer:
     except ModelError as exc:
         return Answer(document=document, lines=lines, problem=str(exc))
     return Answer(document=document, lines=lines)
+
+
+def cluster_problem(
+    name: str, document: str, authorities: Collection[str], *, complete: bool
+) -> str:
+    """What the cluster refuses of this object that its own reading cannot see, or "".
+
+    The editor's preview runs the generator on the form's object and says a CA
+    the cluster does not carry; the dialog saves finished work a publish takes,
+    so it asks the same question of the same list (`refuse_unknown_authorities`)
+    and does not leave it to the next publish. Nothing is asked where the
+    preview asks nothing: of a cluster whose network is not known.
+    """
+
+    if not complete:
+        return ""
+    try:
+        refuse_unknown_authorities([load_written(name, document.encode())], list(authorities))
+    except (GeneratorError, ModelError) as exc:
+        return str(exc)
+    return ""

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import unittest
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -22,8 +23,8 @@ from haprion import address_ranges
 
 from haprion_ui import advanced_dialog
 from haprion_ui import editor as editor_module
-from haprion_ui.db import ProxyDraft
-from tests.test_editor_page import COMMIT, OBSERVED, SHOP, EditorTestCase
+from haprion_ui.db import ManagerCertificates, ProxyDraft
+from tests.test_editor_page import COMMIT, NETWORK, OBSERVED, SHOP, EditorTestCase
 from tests.test_login import configuration
 from tests.test_object_page import DraftReading
 
@@ -323,6 +324,76 @@ class OneRuleForAPoolWrittenByHand(unittest.TestCase):
                 )
                 self.assertEqual(advanced_dialog.opened(document).handwritten, expected)
                 self.assertEqual(form_from_document(document)["handwritten_pool"], expected)
+
+
+class TheDialogHoldsACaToWhatThePublishTakes(AdvancedRouteTestCase):
+    """A `ca-file` the generator would refuse is not saved: everybody's saved changes go out together."""
+
+    SERVER = (
+        "server app1 pool-a.example.net:8443 ssl verify required "
+        "ca-file /etc/haproxy/certs/ca/{file}\n"
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        registry = {
+            "certificates": [
+                {
+                    "id": "corp-root",
+                    "source": {"kind": "authority"},
+                    "readable": True,
+                    "targets": {"clusters": ["alpha"]},
+                }
+            ]
+        }
+        reading = ManagerCertificates(
+            observed_at=datetime.now(UTC),
+            outcome="done",
+            result={"interface_served": None, "registry": registry},
+            warnings=[],
+            error=None,
+            poll_error=None,
+        )
+        # A cluster whose network is known: only then does the editor's preview run the generator.
+        for target, value in (
+            ("cluster_networks", [replace(NETWORK, observed_at=datetime.now(UTC))]),
+            ("manager_certificates", reading),
+            ("cluster_certificates", []),
+        ):
+            patch = mock.patch(f"haprion_ui.db.{target}", return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def refused(self, action: str, file_name: str) -> None:
+        answer = self.post(
+            self.editor(),
+            action=action,
+            handwritten_pool="true",
+            advanced=self.SERVER.format(file=file_name),
+        )
+        self.assertIn("advanced-problem", answer.text)
+        self.assertNotIn("data-advanced-saved", answer.text)
+        self.assertEqual(self.saved, [])
+
+    def test_a_file_not_named_as_an_id_is_refused_on_check_and_save(self) -> None:
+        for action in ("check", "save"):
+            with self.subTest(action=action):
+                self.refused(action, "corp-root.crt")
+
+    def test_a_ca_the_cluster_does_not_carry_is_refused_on_check_and_save(self) -> None:
+        for action in ("check", "save"):
+            with self.subTest(action=action):
+                self.refused(action, "other.pem")
+
+    def test_a_ca_the_cluster_carries_is_saved(self) -> None:
+        answer = self.post(
+            self.editor(),
+            action="save",
+            handwritten_pool="true",
+            advanced=self.SERVER.format(file="corp-root.pem"),
+        )
+        self.assertIn("data-advanced-saved", answer.text)
+        self.assertEqual(len(self.saved), 1)
 
 
 class TheDialogSavesAndNeverPublishes(AdvancedRouteTestCase):

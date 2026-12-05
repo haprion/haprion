@@ -16,10 +16,11 @@
     "check": {
       "type": ["object", "null"],
       "description": "How the object fits its cluster, as the editor's check says it; null for a removal.",
-      "required": ["fits", "problem", "warnings"],
+      "required": ["fits", "problem", "unchecked", "warnings"],
       "properties": {
         "fits": { "type": ["boolean", "null"], "description": "Value. True where the object was generated beside the cluster's description without a refusal, false where it was refused, null where the cluster is not described well enough to judge." },
         "problem": { "type": ["string", "null"], "description": "Text. The engine's sentence on why it does not fit; null where it does or cannot be judged. The change is saved all the same, as a draft is." },
+        "unchecked": { "type": ["string", "null"], "description": "Text. What could not be checked, with the reason, such as certificates the manager has not read; fits is then null. null where everything was checked." },
         "warnings": { "type": "array", "items": { "type": "string" }, "description": "Text. Server names the manager cannot resolve; the nodes may." }
       },
       "additionalProperties": true

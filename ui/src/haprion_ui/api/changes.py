@@ -275,6 +275,8 @@ def _check(request: Request, preview: Preview, name: str, text: str) -> dict[str
         # None where the cluster is not described well enough to judge by.
         "fits": True if preview.beside_others else (False if preview.problem else None),
         "problem": preview.problem,
+        # What could not be checked, and why; fits is then null.
+        "unchecked": preview.unchecked or None,
         "warnings": warnings,
     }
 

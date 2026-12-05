@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import yaml
 
 from haprion_ui import api_tokens, db, history
+from haprion_ui.advanced_dialog import UNREAD_CERTIFICATES
 from haprion_ui.api import changes
 from haprion_ui.db import ClusterHistory, ProxyDraft
 from tests.test_api import ApiTestCase
@@ -243,6 +244,17 @@ class CreatingAnObject(ChangesTestCase):
         self.assertEqual(check["fits"], False)
         self.assertIn("nowhere", check["problem"])
         self.assertEqual(len(self.changes), 1)
+
+    def test_certificates_nobody_read_are_said_not_checked_and_not_a_refusal(self) -> None:
+        secured = SECOND.replace("protocol: http", "protocol: https\n  certificate: example.com", 1)
+        with mock.patch("haprion_ui.db.cluster_certificates", return_value=[]):
+            response = self.send("POST", "/clusters/alpha/objects", body=secured)
+        self.assertEqual(response.status_code, 201, response.text)
+        check = response.json()["result"]["check"]
+        self.assertEqual(
+            (check["fits"], check["problem"], check["unchecked"]),
+            (None, None, UNREAD_CERTIFICATES),
+        )
 
     def test_a_document_that_is_no_object_is_a_400_and_nothing_is_saved(self) -> None:
         bad = {

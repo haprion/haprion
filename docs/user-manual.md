@@ -5671,7 +5671,8 @@ the *Proxies* page as saved by `token:` and the token's name. Nothing reaches th
 The body of a save is the object itself, as JSON or as YAML - the same document the *Proxies* page stores. It
 is checked as the page checks it. A document that is not an object is refused with 400 `bad_input`, and an
 object that does not fit the cluster (an address it does not have, a certificate it cannot use) is saved all
-the same, as a draft is: the answer's `check` says whether it fits and why not. The answer's `revision` is the
+the same, as a draft is: the answer's `check` says whether it fits and why not, and `unchecked` says what could not be checked
+(certificates the manager has not read); `fits` is then null. The answer's `revision` is the
 saved change's, and `If-Match` with it makes a replace or a removal refuse (409 `conflict`) if somebody saved
 in between; `If-Match: 0` says that nothing is saved yet. Saying what is already there saves nothing
 (`changed` is false). A name that exists, an object with a draft somebody has not finished in the interface, and

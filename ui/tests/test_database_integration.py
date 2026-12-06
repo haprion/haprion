@@ -1476,7 +1476,10 @@ class ARealDatabase(unittest.TestCase):
         """The query `haprion-rollback` runs, taken from the script, against the real columns."""
 
         script = Path(__file__).resolve().parents[2] / "install/platform/bin/haprion-rollback"
-        found = re.search(r'-c "(select coalesce\(jsonb_agg.*? from proxy_draft where not deleted)"', script.read_text())
+        found = re.search(
+            r'-c "(select coalesce\(jsonb_agg.*? from proxy_draft where not deleted)"',
+            script.read_text(),
+        )
         if found is None:
             self.fail("the rollback no longer asks the database for the drafts")
         with self.connect() as connection, connection.cursor() as cursor:

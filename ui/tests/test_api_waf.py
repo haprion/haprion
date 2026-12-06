@@ -134,7 +134,10 @@ class TheFindings(WafCase):
             )
 
     def test_exceptions_are_empty_where_the_objects_carry_none(self) -> None:
-        self.assertEqual(self.get("exceptions").json()["result"], {"days": 7, "truncated": False, "exceptions": []})
+        self.assertEqual(
+            self.get("exceptions").json()["result"],
+            {"days": 7, "truncated": False, "exceptions": []},
+        )
 
 
 class TheExceptions(WafCase):

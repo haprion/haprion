@@ -210,6 +210,12 @@ def produced_ipvs(case: Path) -> dict[str, str]:
     return {ipvs_config.FILE: generate(proxies, **arguments(case)).ipvs}
 
 
+def produced_waf(case: Path) -> dict[str, str]:
+    """The WAF engine's files: not golden, but HAProxy's `filter spoe` stats the SPOE one."""
+
+    return generate(objects(case), **arguments(case)).waf_files
+
+
 def produced_lists(case: Path) -> dict[str, str]:
     """The certificate lists a case's bind lines name.
 

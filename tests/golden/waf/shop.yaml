@@ -1,0 +1,23 @@
+schema: 1
+name: shop
+hostnames: [shop.example.com]
+listen:
+  protocol: http
+waf:
+  mode: block
+  on_engine_error: deny
+  observe: 2
+  exceptions:
+    - rule: 942440
+      field: ARGS:c
+routes:
+  - path: /
+    backend: web
+backends:
+  web:
+    balance: roundrobin
+    health:
+      type: disabled
+    servers:
+      - host: 198.51.100.10
+        port: 8080

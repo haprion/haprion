@@ -49,6 +49,7 @@ from haprion.golden import (
     produced_ipvs,
     produced_lists,
     produced_rsyslog,
+    produced_waf,
 )
 from haprion.guid import backend_guid
 from haprion.proxy_model import ModelError, Proxy, load_proxy
@@ -278,7 +279,9 @@ class HaproxyAcceptsWhatWeGenerate(unittest.TestCase):
     def test_every_case_validates(self) -> None:
         for case in cases():
             with self.subTest(case.name):
-                result = _haproxy_check(produced(case), produced_lists(case))
+                result = _haproxy_check(
+                    produced(case), produced_lists(case), waf=produced_waf(case)
+                )
 
                 self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
                 #
@@ -318,6 +321,7 @@ def _haproxy_check(
     configuration: Mapping[str, str],
     listings: Mapping[str, str],
     maps: Mapping[str, str] | None = None,
+    waf: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """`haproxy -c` on a generated layer, laid out as a release lays it out."""
 
@@ -342,10 +346,15 @@ def _haproxy_check(
             # HAProxy refuses to start on a certificate it cannot stat,
             # so without this an https case could not be validated at all.
             #
-            return content.replace(NODE_CERTIFICATE_DIR, str(certificates)).replace(
-                "/etc/haproxy/maps/", f"{root}/maps/"
+            return (
+                content.replace(NODE_CERTIFICATE_DIR, str(certificates))
+                .replace("/etc/haproxy/maps/", f"{root}/maps/")
+                .replace("/etc/haproxy/waf/", f"{root}/waf/")
             )
 
+        (root / "waf").mkdir()
+        for name, content in (waf or {}).items():
+            (root / "waf" / name).write_text(local(content))
         (root / "maps").mkdir()
         for name, content in (maps or {}).items():
             (root / "maps" / name).write_text(content)

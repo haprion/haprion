@@ -50,7 +50,19 @@ class InstallReleaseTests(unittest.TestCase):
                     "def load_policy(path, require_secure=True):\n"
                     f"{refuse}    return path\n"
                     "def load_runtime_config(policy, require_secure=True):\n"
-                    "    return policy\n",
+                    "    import types\n"
+                    "    return types.SimpleNamespace(clusters={})\n",
+                )
+                # What the objects check imports; a stub with no cluster reads none.
+                archive.writestr(
+                    "haprion/proxy_model.py", "def load_proxy(name, document):\n    return None\n"
+                )
+                archive.writestr("haprion/git_command.py", "class GitError(Exception):\n    pass\n")
+                archive.writestr(
+                    "haprion/repo_snapshot.py",
+                    "class PublishError(Exception):\n    pass\n"
+                    "def read_tree_files(repo, tree, paths=()):\n    return {}\n"
+                    "def resolve_head(repo):\n    return 'main', 'a' * 40\n",
                 )
             archive.writestr(
                 "haprion/compatibility.json",

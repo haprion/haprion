@@ -253,6 +253,62 @@ def _verify_imports(python: Path, lib_dir: Path, modules: set[str]) -> None:
         raise InstallError(f"installed package import verification failed: {exc}") from exc
 
 
+#
+# What the release about to be current says of each stored object, in its own
+# model (the same text, held together by a test, as in `haprion-rollback`).
+# Run by the release's interpreter, never ours: the answer is whatever that
+# release's `load_proxy` says. The committed tree of each cluster is read, as
+# its objects helper does; `argv` is the policy and `secure` or `plain`.
+# Drafts arrive on stdin as JSON, an empty list where there are none.
+#
+OBJECTS_CHECK = """\
+# OBJECTS_CHECK_BEGIN
+import json
+import sys
+from pathlib import Path
+
+from haprion import proxy_model
+from haprion.config import load_policy, load_runtime_config
+from haprion.git_command import GitError
+from haprion.repo_snapshot import PublishError, read_tree_files, resolve_head
+
+prefix = "managed/proxies/"
+secure = sys.argv[2] == "secure"
+policy = load_policy(Path(sys.argv[1]), require_secure=secure)
+config = load_runtime_config(policy, require_secure=secure)
+written = getattr(proxy_model, "load_written", proxy_model.load_proxy)
+refused = []
+for cluster_id, cluster in sorted(config.clusters.items()):
+    repo = Path(cluster.config_path)
+    try:
+        _, head = resolve_head(repo)
+        files = read_tree_files(repo, head, (prefix,))
+    except (GitError, PublishError):
+        continue
+    for path, document in sorted(files.items()):
+        relative = path.removeprefix(prefix)
+        if "/" in relative or not relative.endswith(".yaml"):
+            continue
+        name = relative.removesuffix(".yaml")
+        try:
+            proxy_model.load_proxy(name, document)
+        except Exception as exc:
+            refused.append(f"{name} in cluster {cluster_id}: {exc}")
+for draft in json.load(sys.stdin):
+    name, cluster_id, stage = draft["name"], draft["cluster"], draft["stage"]
+    try:
+        written(name, draft["yaml"].encode())
+    except Exception as exc:
+        refused.append(f"{name} in cluster {cluster_id} ({stage}): {exc}")
+for line in refused[:5]:
+    print(line, file=sys.stderr)
+if len(refused) > 5:
+    print(f"and {len(refused) - 5} more", file=sys.stderr)
+raise SystemExit(1 if refused else 0)
+# OBJECTS_CHECK_END
+"""
+
+
 def _verify_configuration(
     python: Path, lib_dir: Path, policy: Path | None, *, release_id: str, secure: bool
 ) -> None:
@@ -293,6 +349,53 @@ def _verify_configuration(
             "current is not moved. Configuration follows the same expand/contract rule as "
             "the schema: a key added for a newer release has to be removed before going "
             "back past the release that introduced it"
+        )
+
+
+def _verify_objects(
+    python: Path, lib_dir: Path, policy: Path | None, *, release_id: str, secure: bool
+) -> None:
+    """Whether the release about to be current reads every object the clusters store.
+
+    The same question as for the configuration, and for the same reason: a
+    field a newer release added to an object (`waf.observe`) is refused by an
+    older release's model, which then cannot publish the cluster. Asked of the
+    release's own `load_proxy`, so the answer is what that release says; the
+    objects are the committed trees the objects helper reads. Asked where a
+    policy exists, as for the configuration.
+    """
+
+    if policy is None or not policy.exists():
+        return
+    try:
+        completed = subprocess.run(  # noqa: S603 - validated absolute interpreter, fixed code
+            [
+                str(python),
+                "-I",
+                "-c",
+                "import sys;sys.path.insert(0,sys.argv[3]);exec(sys.argv[4])",
+                str(policy),
+                "secure" if secure else "plain",
+                str(lib_dir),
+                OBJECTS_CHECK,
+            ],
+            input="[]",
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise InstallError(
+            f"release {release_id} could not be asked to read the stored objects: {exc}"
+        ) from exc
+    if completed.returncode != 0:
+        said = "; ".join(completed.stderr.strip().splitlines() or ["no reason given"])
+        raise InstallError(
+            f"release {release_id} cannot read the objects in force ({said}); "
+            "current is not moved. A field a newer release added to an object has to be "
+            "removed, and the object published, before going back past the release that "
+            "introduced it"
         )
 
 
@@ -527,6 +630,9 @@ def install_release(
             raise
 
     _verify_configuration(
+        python, final_release / "lib", policy, release_id=release_id, secure=require_root
+    )
+    _verify_objects(
         python, final_release / "lib", policy, release_id=release_id, secure=require_root
     )
     current = target / "current"

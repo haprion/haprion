@@ -34,8 +34,12 @@ class TheManualIsCurrent(unittest.TestCase):
         # O1-06: the observed level finds and does not block; it does not log.
         self.assertNotIn("whose rules log and do not block", text)
         self.assertNotIn("What they find is logged", text)
-        # O1-05: v1.3.7 loads every published object (`managed_proxies`); a saved draft is not read.
+        # O1-05, B559: the rollback asks the target to read the published objects and the saved
+        # changes, and the CLI installer every stored object; both name the object and the field.
         self.assertIn("set *Observe* to *no* in the form and publish the object", text)
+        self.assertIn("stops before switching, naming the object and the field", text)
+        self.assertIn("every object the clusters store", text)
+        self.assertNotIn("Saving is not enough", text)
         self.assertNotIn("again in the form with the field empty", text)
         self.assertIn(
             "a request that was blocked counts as blocked, and findings count per rule", text

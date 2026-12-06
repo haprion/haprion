@@ -6272,9 +6272,11 @@ carries. If a matching release is already installed, it is verified, and `curren
 it in one step. Without the package, run the installer again with the retained wheel, node package and
 their recorded digests.
 
-Before `current` moves, the installer asks the target release to read the runtime policy and the
-cluster file in force. A release that cannot - a field added by a newer release - is refused, and
-`current` stays where it was. Remove the field first, as for the interface's rollback.
+Before `current` moves, the installer asks the target release to read the runtime policy, the
+cluster file in force and every object the clusters store. A release that cannot - a field added by a
+newer release - is refused, naming the object and the field, and `current` stays where it was. Remove
+the field first, as for the interface's rollback. An installer asks only what its own release knows to
+ask: one from before this check does not read the objects.
 
 **Ten releases stay on disk; older ones go when a new one is activated.** The installer removes old
 releases only after a successful activation, never before - a failed activation is exactly when nothing
@@ -6300,7 +6302,9 @@ interface down, for three reasons, none of them visible from the symlink:
   database schema:** a key added for a newer release has to be removed before rolling back past the
   release that introduced it. The same holds for a field in an object's document: one that a newer
   release added (such as `waf.observe`) is refused by the older release, which then cannot publish the
-  cluster. Remove it before rolling back: set *Observe* to *no* in the form and publish the object. Saving is not enough, because the older release reads the published objects, and a saved change is not one until it is published.
+  cluster. The command asks the target to read every published object and every saved change, and stops
+  before switching, naming the object and the field. Remove the field first: set *Observe* to *no* in
+  the form and publish the object, and publish or discard a saved change that still carries it.
 - **Units name programs.** A systemd unit installed for a newer release can start a program an older
   release does not contain.
 - **The schema may be newer than the target.** After an update, the database is at the new release's

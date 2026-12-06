@@ -387,7 +387,7 @@ class ObjectFindings:
 
 #
 # What the WAF page's Findings and Requests show (B557): every finding, the ones
-# that count towards a refusal, or the ones an observed level logged.
+# that count towards a refusal, or the ones an observed level found.
 #
 SHOW = ("all", "blocking", "observed")
 

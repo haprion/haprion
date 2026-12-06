@@ -50,6 +50,12 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
         self.assertEqual(written["mode"], "block")
         self.assertEqual(written["exceptions"][0]["rule"], 942100)
 
+    def test_a_non_number_in_observe_is_refused_by_the_field_s_name(self) -> None:
+        # Review 2026-12-06: the field is *Observe*, and the message called it "observed level".
+        form = form_from_document(stored("waf:\n  mode: block\n  paranoia: 1\n"))
+        with self.assertRaisesRegex(ValueError, "the WAF observe level must be 2, 3 or 4"):
+            build_document({**form, "waf_observe": "x"})
+
     def test_an_observed_level_opens_and_is_written_back_and_none_writes_nothing(self) -> None:
         # B557: `observe` above the strictness; an object without it gets no key.
         form = form_from_document(stored("waf:\n  mode: block\n  paranoia: 1\n  observe: 3\n"))

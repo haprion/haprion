@@ -1150,7 +1150,7 @@ def waf_block(
     if not is_digits(paranoia):
         raise ValueError("the WAF strictness must be 1, 2, 3 or 4")
     if observe and not is_digits(observe):
-        raise ValueError("the WAF observed level must be 2, 3 or 4")
+        raise ValueError("the WAF observe level must be 2, 3 or 4")
     block = canonical_waf(
         {
             "mode": mode,

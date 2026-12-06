@@ -1192,7 +1192,8 @@ def _waf_score(item: Any) -> int:
 
 
 #
-# `<object>.<uuid>`, as the generator sets it; read only for its form here.
+# `<object>.p<level>.<uuid>`, as the generator sets it (`<object>.<uuid>` before B557); read only for
+# its form here.
 #
 WAF_ID = re.compile(r"[A-Za-z0-9_.-]{1,96}")
 # The blocking level HAProxy writes after the object in the ID (B557), and the
@@ -1688,7 +1689,7 @@ def _waf_row(cluster: str, node: str, at: int, cursor: str, message: str) -> tup
 
     The engine logs more than matches - starting, reloading, its own errors -
     and those are not rows. A match is: what the rule set reports, the object
-    taken from the transaction ID HAProxy gave the engine (`<object>.<uuid>`),
+    taken from the transaction ID HAProxy gave the engine (`<object>.p<level>.<uuid>`),
     and the time journald received the line, which no requester writes.
 
     The ID also names the object's blocking level as it was for the request

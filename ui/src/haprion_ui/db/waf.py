@@ -272,7 +272,8 @@ def waf_verdicts(
     """Per cluster and object: requests the engine judged an attack, and their clients.
 
     Read from the traffic record (`crs:log` or `crs:deny`, 0051) and the
-    engine's transaction ID that names the object (`<object>.<uuid>`, 0052).
+    engine's transaction ID that names the object (`<object>.p<level>.<uuid>`, B557;
+    `<object>.<uuid>` before it, 0052).
     """
 
     with connection.cursor() as cursor:

@@ -66,10 +66,16 @@ RSYSLOG_PREFIX = "managed/rsyslog/"
 PLACEHOLDER = ".gitkeep"
 
 
-def managed_proxies(files: Mapping[str, bytes]) -> list[Proxy]:
-    """Load every stored proxy object from committed bytes, never a worktree."""
+def proxy_documents(files: Mapping[str, bytes]) -> list[tuple[str, bytes]]:
+    """The (name, document) of every stored proxy object file, unread.
 
-    proxies: list[Proxy] = []
+    The one rule for which files below `managed/proxies/` are objects: the
+    placeholder is none, and a file that is neither is refused. What reads the
+    objects, and what only needs to name them (the rollback's check of the
+    stored documents), takes the files from here.
+    """
+
+    documents: list[tuple[str, bytes]] = []
     for path, document in sorted(files.items()):
         if not path.startswith(PROXY_PREFIX):
             continue
@@ -79,8 +85,14 @@ def managed_proxies(files: Mapping[str, bytes]) -> list[Proxy]:
             continue
         if len(pure.parts) != 1 or pure.suffix != ".yaml" or not pure.stem:
             raise ConfigError(f"{path} is not a proxy object file")
-        proxies.append(load_proxy(pure.stem, document))
-    return proxies
+        documents.append((pure.stem, document))
+    return documents
+
+
+def managed_proxies(files: Mapping[str, bytes]) -> list[Proxy]:
+    """Load every stored proxy object from committed bytes, never a worktree."""
+
+    return [load_proxy(name, document) for name, document in proxy_documents(files)]
 
 
 def _apply_objects(result: dict[str, bytes], objects: Mapping[str, bytes | None]) -> None:

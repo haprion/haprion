@@ -52,6 +52,7 @@ from haprion_ui.views import log_freshness_warnings, log_time_filter, posted_for
 from haprion_ui.waf_work import (
     allow_waf_exception,
     remove_waf_exception,
+    shown_choice,
     waf_overview,
     waf_work_page,
 )
@@ -637,8 +638,17 @@ def build_router(config: Config) -> APIRouter:
         selected_query = request.query_params.get("q", "")[:200]
         selected_from = request.query_params.get("from", "")[:14]
         selected_to = request.query_params.get("to", "")[:14]
-        selected_waf = "hits" if waf_page else request.query_params.get("waf", "")[:4]
-        if selected_waf not in ("", "hits", "none"):
+        #
+        # The WAF page's Requests narrow by its *Show* (B557); the traffic log's
+        # own filter takes hits or none.
+        #
+        show = shown_choice(request) if waf_page else "all"
+        selected_waf = (
+            {"all": "hits", "blocking": "blocking", "observed": "observed"}[show]
+            if waf_page
+            else request.query_params.get("waf", "")[:4]
+        )
+        if not waf_page and selected_waf not in ("", "hits", "none"):
             selected_waf = ""
         #
         # One object (26-10-10), from its own page: only with its cluster, as a
@@ -739,6 +749,7 @@ def build_router(config: Config) -> APIRouter:
                 ("to", selected_to),
                 ("waf", "" if waf_page else selected_waf),
                 ("view", "requests" if waf_page else ""),
+                ("show", show if show != "all" else ""),
                 ("object", selected_object),
             )
             if value
@@ -752,7 +763,10 @@ def build_router(config: Config) -> APIRouter:
         if waf_page:
             listed = listed_clusters(request, config)
             chosen = (selected_cluster,) if selected_cluster in listed else tuple(listed)
-            waf_tabs = {"tab_counts": waf_overview(request, config, chosen).tab_counts()}
+            waf_tabs = {
+                "tab_counts": waf_overview(request, config, chosen).tab_counts(show),
+                "show": show,
+            }
         response = TEMPLATES.TemplateResponse(
             request,
             "logs.html",

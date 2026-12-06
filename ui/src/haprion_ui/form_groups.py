@@ -198,7 +198,16 @@ def _waf(form: Mapping[str, Any]) -> str:
     mode = WAF_MODES.get(_text(form, "waf_mode"))
     if mode is None:
         return _joined(["Off", exceptions], "Off")
-    return _joined([mode, f"strictness {_text(form, 'waf_paranoia') or '1'}", exceptions], "")
+    observe = _text(form, "waf_observe")
+    return _joined(
+        [
+            mode,
+            f"strictness {_text(form, 'waf_paranoia') or '1'}",
+            f"observing {observe}" if observe else "",
+            exceptions,
+        ],
+        "",
+    )
 
 
 def _waf_badges(form: Mapping[str, Any]) -> tuple[Badge, ...]:
@@ -377,7 +386,7 @@ GROUPS: Mapping[str, FormGroup] = {
     ),
     "waf": FormGroup(
         "WAF",
-        ("waf_mode", "waf_engine_error", "waf_paranoia", "waf_large_bodies"),
+        ("waf_mode", "waf_engine_error", "waf_paranoia", "waf_observe", "waf_large_bodies"),
         _waf,
         _waf_badges,
     ),

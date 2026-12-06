@@ -2711,6 +2711,11 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .log-filters.waf-filters { display: flex; margin: 0; }
 .waf-filters label { display: flex; align-items: center; gap: 8px; }
 .waf-filters select { width: 150px; }
+/* B557: Show beside Cluster, its label as the cluster filter's; the observed mark after a finding's kind. */
+.waf-show { display: inline-flex; align-items: center; gap: 8px; }
+.waf-show-label { color: var(--muted); font-size: 12px; }
+.waf-show .traffic-ranges { margin: 0; }
+.finding-observed { flex: none; }
 .finding-card + .finding-card { margin-top: 18px; }
 .finding-card .cluster-header { padding: 12px 20px; }
 .finding-verdict { color: var(--text-secondary); font-size: 13px; }

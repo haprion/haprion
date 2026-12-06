@@ -3592,7 +3592,7 @@ def _waf(value: Any, location: str) -> Waf | None:
         raise ModelError(f"{location}.observe must be 2, 3 or 4")
     if observe is not None and observe <= paranoia:
         raise ModelError(
-            f"{location}.observe must be higher than paranoia ({paranoia}); "
+            f"{location}.observe must be higher than the strictness, paranoia {paranoia}; "
             "at or below it the rules already block"
         )
     listed = data.get("exceptions", [])

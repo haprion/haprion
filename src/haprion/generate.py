@@ -193,6 +193,8 @@ WAF_BACKEND = f"{PREFIX}-waf-engine"
 #
 SPOE_INTERRUPT = 4
 WAF_INTERRUPTED = "waf-engine/interrupted"
+# The rule HAProxy writes on a record only an observed WAF level found something in (B557).
+WAF_OBSERVED = "crs:observe"
 WAF_IDENTITY = "cluster-waf"
 WAF_SPOE_ENGINE = "coraza"
 WAF_SPOE_GROUP = "coraza-req"
@@ -3544,7 +3546,7 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
         # The record says so, which is how the WAF page counts and lists it.
         #
         lines.append(
-            f"    http-request set-var(txn.rule) str(crs:observe) if {host} "
+            f"    http-request set-var(txn.rule) str({WAF_OBSERVED}) if {host} "
             "!{ var(txn.rule) -m found } { var(txn.coraza.rule_ids) -m len gt 0 } "
             "{ var(txn.coraza.anomaly_score) -m int 0 }"
         )

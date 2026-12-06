@@ -25,7 +25,9 @@
     <div class="cluster-identity"><div><h3>{{ card.name }}</h3><p>{{ card.cluster }}</p></div></div>
     <div class="cluster-state">
       {% if card.judged %}<span class="finding-verdict">{{ 'Would have blocked' if card.mode != 'block' else 'Blocked' }} <strong>{{ card.judged }} request{{ 's' if card.judged != 1 }}</strong> from <strong>{{ card.clients }} client{{ 's' if card.clients != 1 }}</strong></span>{% endif %}
+      {% if card.observed %}<span class="finding-verdict">Observed <strong>{{ card.observed }} request{{ 's' if card.observed != 1 }}</strong> from <strong>{{ card.observed_clients }} client{{ 's' if card.observed_clients != 1 }}</strong></span>{% endif %}
       {% if card.mode == 'block' %}<span class="status-badge status-badge-critical">Blocking</span>{% elif card.mode == 'log' %}<span class="status-badge status-badge-warning">Logging</span>{% else %}<span class="status-badge status-badge-unknown">Off</span>{% endif %}
+      {% if card.observe and card.mode != 'off' %}<span class="status-badge status-badge-info" title="Strictness {{ card.observe }}: logged, not blocked">Observing {{ card.observe }}</span>{% endif %}
       {% if can_write %}<a class="secondary-button" href="{{ card.edit_href }}">Edit proxy</a>{% endif %}
     </div>
   </header>
@@ -35,7 +37,7 @@
       {% for finding in card.findings %}
       {% set shown = (finding.shown_field ~ ': ' ~ finding.matched) if finding.shown_field else finding.matched %}
       <tr>
-        <td title="{{ finding.message }}">{{ finding_what(finding.kind, finding.explanation, finding.severity, finding.message) }}</td>
+        <td title="{{ finding.message }}">{{ finding_what(finding.kind, finding.explanation, finding.severity, finding.message, false, (finding.level or card.observe or 1) if finding.observed else 0) }}</td>
         {# A rule that logs no data (CRS's empty-header rules) matched nothing to show. #}
         <td{% if shown %} title="{{ shown }}"{% endif %}>{% if shown %}<code class="matched">{{ shown }}</code>{% else %}<span class="table-empty">—</span>{% endif %}</td>
         <td title="{{ finding.paths | join(', ') }}"><code>{{ finding.paths | join(', ') }}</code>{% if finding.more_paths %} <span class="finding-more">+{{ finding.more_paths }}</span>{% endif %}</td>

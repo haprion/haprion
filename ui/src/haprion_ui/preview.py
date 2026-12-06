@@ -259,6 +259,7 @@ DEFAULTS = {
     "waf_mode": "off",
     "waf_engine_error": WAF_ENGINE_ERROR_DEFAULT,
     "waf_paranoia": "1",
+    "waf_observe": "",
     "waf_exceptions": "",
     "waf_large_bodies": "",
 }
@@ -1046,6 +1047,7 @@ def build_document(form: dict[str, object]) -> str:
         text("waf_paranoia") or "1",
         str(form.get("waf_exceptions", "") or ""),
         str(form.get("waf_large_bodies", "") or ""),
+        text("waf_observe"),
     )
     if waf is not None:
         document["waf"] = waf
@@ -1102,6 +1104,8 @@ def canonical_waf(value: Any) -> Any:
         "on_engine_error": value.get("on_engine_error", WAF_ENGINE_ERROR_DEFAULT),
         "paranoia": value.get("paranoia", 1),
     }
+    if value.get("observe") is not None:
+        out["observe"] = value["observe"]
     listed = value.get("exceptions", [])
     if isinstance(listed, list):
         if listed:
@@ -1124,9 +1128,18 @@ def canonical_waf(value: Any) -> Any:
 
 
 def waf_block(
-    mode: str, engine_error: str, paranoia: str, exceptions: str, large_bodies: str = ""
+    mode: str,
+    engine_error: str,
+    paranoia: str,
+    exceptions: str,
+    large_bodies: str = "",
+    observe: str = "",
 ) -> dict[str, Any] | None:
-    """The `waf` block the form's fields describe; `large_bodies` one path per line."""
+    """The `waf` block the form's fields describe; `large_bodies` one path per line.
+
+    `observe` empty is none (B557); the model says whether the level is above
+    the strictness, so the form and a document refuse it in the same words.
+    """
 
     try:
         listed = json.loads(exceptions) if exceptions.strip() else []
@@ -1136,11 +1149,14 @@ def waf_block(
         raise ValueError("the WAF exceptions could not be read")
     if not is_digits(paranoia):
         raise ValueError("the WAF strictness must be 1, 2, 3 or 4")
+    if observe and not is_digits(observe):
+        raise ValueError("the WAF observed level must be 2, 3 or 4")
     block = canonical_waf(
         {
             "mode": mode,
             "on_engine_error": engine_error,
             "paranoia": int(paranoia),
+            **({"observe": int(observe)} if observe else {}),
             "exceptions": listed,
             "large_bodies": [line.strip() for line in large_bodies.splitlines() if line.strip()],
         }
@@ -1157,6 +1173,7 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
             "waf_mode": "off",
             "waf_engine_error": WAF_ENGINE_ERROR_DEFAULT,
             "waf_paranoia": "1",
+            "waf_observe": "",
             "waf_exceptions": "",
             "waf_large_bodies": "",
         }
@@ -1166,6 +1183,7 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
         "waf_mode": str(block.get("mode", "log")),
         "waf_engine_error": str(block.get("on_engine_error", WAF_ENGINE_ERROR_DEFAULT)),
         "waf_paranoia": str(block.get("paranoia", 1)),
+        "waf_observe": "" if block.get("observe") is None else str(block.get("observe")),
         "waf_exceptions": json.dumps(listed, separators=(",", ":")) if listed else "",
         "waf_large_bodies": "\n".join(str(path) for path in large)
         if isinstance(large, list)

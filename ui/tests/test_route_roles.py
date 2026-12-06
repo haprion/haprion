@@ -417,6 +417,7 @@ class AReaderIsGivenWhatAnAdminIsGivenToRead(ReadingACluster):
             ("read_draft", None),
             ("waf_findings", []),
             ("waf_verdicts", {}),
+            ("waf_observed", {}),
             ("waf_request_count", 0),
             ("waf_counted", {}),
             ("dns_profiles", [profile_row()]),

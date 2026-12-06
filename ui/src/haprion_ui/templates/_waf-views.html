@@ -13,7 +13,17 @@
 {% if waf_cluster_filter | default(false) %}
 <form class="log-filters waf-filters" method="get" action="/waf">
   <input type="hidden" name="view" value="{{ view }}">
+  {% if show | default('all') != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}
   <label>Cluster<select name="cluster" data-submit-on-change><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>
 </form>
+{% endif %}
+{#- B557: Findings and Requests show every hit, the ones that count towards a refusal, or what an observed level logged. -#}
+{% set waf_view = view | default('requests') %}
+{% if waf_view != 'exceptions' %}
+<div class="waf-show"><span class="waf-show-label">Show</span><nav class="traffic-ranges page-ranges" aria-label="Show">
+  {% for value, label in (('all', 'All'), ('blocking', 'Blocking'), ('observed', 'Observed')) %}
+  <a href="/waf?view={{ waf_view }}{% if value != 'all' %}&amp;show={{ value }}{% endif %}{% if selected_cluster %}&amp;cluster={{ selected_cluster }}{% endif %}"{% if value == show | default('all') %} class="is-current" aria-current="true"{% endif %}><span>{{ label }}</span><span class="segment-reserve" aria-hidden="true">{{ label }}</span></a>
+  {% endfor %}
+</nav></div>
 {% endif %}
 </div>

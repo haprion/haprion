@@ -40,6 +40,8 @@ def _finding(finding: Finding) -> dict[str, Any]:
         "last_seen": moment(finding.last_seen),
         "in_draft": finding.in_draft,
         "not_working": finding.ineffective,
+        "observed": finding.observed,
+        "level": finding.level,
     }
 
 
@@ -49,6 +51,9 @@ def _object(card: ObjectFindings) -> dict[str, Any]:
         "mode": card.mode,
         "requests_judged": card.judged,
         "clients": card.clients,
+        "observe": card.observe,
+        "requests_observed": card.observed,
+        "clients_observed": card.observed_clients,
         "findings": [_finding(finding) for finding in card.findings],
     }
 

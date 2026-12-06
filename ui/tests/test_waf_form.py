@@ -50,6 +50,15 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
         self.assertEqual(written["mode"], "block")
         self.assertEqual(written["exceptions"][0]["rule"], 942100)
 
+    def test_an_observed_level_opens_and_is_written_back_and_none_writes_nothing(self) -> None:
+        # B557: `observe` above the strictness; an object without it gets no key.
+        form = form_from_document(stored("waf:\n  mode: block\n  paranoia: 1\n  observe: 3\n"))
+        self.assertEqual((form["waf_paranoia"], form["waf_observe"]), ("1", "3"))
+        self.assertEqual(yaml.safe_load(build_document(form))["waf"]["observe"], 3)
+        plain = form_from_document(stored("waf:\n  mode: block\n"))
+        self.assertEqual(plain["waf_observe"], "")
+        self.assertNotIn("observe", yaml.safe_load(build_document(plain))["waf"])
+
     def test_defaults_left_unsaid_and_an_unquoted_off_are_the_same_settings(self) -> None:
         form = form_from_document(stored("waf:\n  mode: off\n  exceptions: [{rule: 920350}]\n"))
         self.assertEqual(form["waf_mode"], "off")
@@ -134,6 +143,9 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
             ),
         )
         self.assertEqual(line(waf_exceptions=json.dumps([EXCEPTION])), ("Off · 1 exception", ()))
+        self.assertEqual(
+            line(waf_mode="block", waf_observe="2")[0], "Blocking · strictness 1 · observing 2"
+        )
 
 
 def node(name: str, version: str | None, *, reported: bool = True) -> dict[str, Any]:
@@ -316,6 +328,17 @@ class TheGroupOnTheEditor(EditorTestCase):
                 "/proxies/alpha/shop/edit",
                 **{"action": "save", "waf_engine_error": "allow", "waf_paranoia": "1", **fields},
             )
+
+    def test_an_observed_level_at_or_below_the_strictness_is_refused_and_nothing_saved(
+        self,
+    ) -> None:
+        response = self.post(waf_mode="block", waf_paranoia="2", waf_observe="2")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(
+            "must be higher than the strictness, paranoia 2; at or below it the rules already block",
+            response.text,
+        )
+        self.assertEqual(self.saved, [])
 
     def test_a_hand_made_post_cannot_start_the_engine_where_a_node_lacks_it(self) -> None:
         lacking = status_of(node("node-a", "0.9.0-2"), node("node-b", None))

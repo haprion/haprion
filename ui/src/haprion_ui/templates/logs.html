@@ -16,7 +16,7 @@
 {% if waf_page %}{% include "_waf-views.html" %}{% endif %}
 {% if enabled %}
 <form class="log-filters{% if not waf_page %} log-filters-waf{% endif %}" method="get" action="{{ '/waf' if waf_page else '/logs' }}" data-log-filters>
-  {% if waf_page %}<input type="hidden" name="view" value="requests">{% endif %}
+  {% if waf_page %}<input type="hidden" name="view" value="requests">{% if show | default('all') != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}{% endif %}
   {% if selected_object %}<input type="hidden" name="object" value="{{ selected_object }}">{% endif %}
   <label>Cluster<select name="cluster"><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>
   <label>Status<select name="status"><option value="">All</option>{% for code in ['2xx', '3xx', '4xx', '5xx'] %}<option value="{{ code }}"{% if code == selected_status %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>

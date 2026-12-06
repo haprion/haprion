@@ -1058,8 +1058,8 @@ class TheWafEngineOnAnObject(unittest.TestCase):
             ("waf: {observe: 5}", "observe"),
             ("waf: {observe: true}", "observe"),
             ("waf: {observe: '2'}", "observe"),
-            ("waf: {paranoia: 2, observe: 2}", "higher than paranoia"),
-            ("waf: {paranoia: 3, observe: 2}", "higher than paranoia"),
+            ("waf: {paranoia: 2, observe: 2}", "higher than the strictness"),
+            ("waf: {paranoia: 3, observe: 2}", "higher than the strictness"),
             ("waf: {exceptions: {rule: 942100}}", "exceptions"),
             ("waf: {level: 2}", "level"),
         ):

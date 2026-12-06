@@ -262,6 +262,9 @@ def rule_tone(rule: str) -> str:
     name, _, mode = rule.partition(":")
     if name in NEUTRAL_RULES:
         return "unknown"
+    if mode == "observe":
+        # Let through; only an observed WAF level found something (B557).
+        return "info"
     return "critical" if mode == "deny" else "warning"
 
 

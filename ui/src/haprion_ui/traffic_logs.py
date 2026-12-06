@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from haprion.digits import is_digits
-from haprion.generate import WAF_INTERRUPTED, backend_name
+from haprion.generate import WAF_INTERRUPTED, WAF_OBSERVED, backend_name
 from haprion.proxy_model import NAME, Proxy, server_name, wildcard_expression, wildcard_matches
 from psycopg import Connection, sql
 from psycopg.rows import class_row
@@ -1245,6 +1245,14 @@ def read_database(
     if waf == "hits":
         conditions.append(sql.SQL("rule <> '' and rule not like %s"))
         parameters.append(f"{WAF_INTERRUPTED}:%")
+    elif waf == "observed":
+        # Let through, with only an observed level's findings (B557).
+        conditions.append(sql.SQL("rule = %s"))
+        parameters.append(WAF_OBSERVED)
+    elif waf == "blocking":
+        # Every hit but those: what a rule refused or would have refused.
+        conditions.append(sql.SQL("rule <> '' and rule not like %s and rule <> %s"))
+        parameters.extend((f"{WAF_INTERRUPTED}:%", WAF_OBSERVED))
     elif waf == "none":
         conditions.append(sql.SQL("(rule = '' or rule like %s)"))
         parameters.append(f"{WAF_INTERRUPTED}:%")

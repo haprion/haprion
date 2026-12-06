@@ -8323,6 +8323,29 @@ class AnObservedMatchIsKeptApart(unittest.TestCase):
             [(942100, False, 1, 1), (942430, False, 1, 1), (942430, True, 2, 2)],
         )
 
+    def test_the_requests_tab_shows_the_observed_or_the_rest(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection,
+        ):
+            read = {
+                waf: [
+                    entry.rule
+                    for entry in traffic_logs.read_database(
+                        connection, Path(temporary), ("ob-a",), waf=waf
+                    ).entries
+                ]
+                for waf in ("observed", "blocking", "hits")
+            }
+        self.assertEqual(
+            {waf: sorted(rules) for waf, rules in read.items()},
+            {
+                "observed": ["crs:observe", "crs:observe"],
+                "blocking": ["crs:deny"],
+                "hits": ["crs:deny", "crs:observe", "crs:observe"],
+            },
+        )
+
     def test_observed_requests_are_counted_from_the_record_apart_from_the_refused(self) -> None:
         since = self.now - timedelta(days=1)
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:

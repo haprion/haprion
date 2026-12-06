@@ -930,6 +930,7 @@ class TheTrafficLogPage(LoginTestCase):
             patch("haprion_ui.db.cluster_objects", return_value=[]),
             patch("haprion_ui.db.waf_findings", return_value=[]),
             patch("haprion_ui.db.waf_verdicts", return_value={}),
+            patch("haprion_ui.db.waf_observed", return_value={}),
             patch("haprion_ui.db.waf_request_count", return_value=2),
             patch("haprion_ui.db.waf_counted", return_value={}),
             patch("haprion.crs.installed_catalog", return_value={}),
@@ -942,6 +943,23 @@ class TheTrafficLogPage(LoginTestCase):
         # Only the requests a rule met: asked of the database, which the
         # integration suite holds to it (`rule <> ''`).
         self.assertEqual(self.asked[-1]["waf"], "hits")
+        # B557: Show narrows to what an observed level logged, or to the rest.
+        for show, asked in (("observed", "observed"), ("blocking", "blocking"), ("x", "hits")):
+            with (
+                self.subTest(show=show),
+                patch("haprion_ui.db.cluster_objects", return_value=[]),
+                patch("haprion_ui.db.waf_findings", return_value=[]),
+                patch("haprion_ui.db.waf_verdicts", return_value={}),
+                patch("haprion_ui.db.waf_observed", return_value={}),
+                patch("haprion_ui.db.waf_request_count", return_value=2),
+                patch("haprion_ui.db.waf_counted", return_value={}),
+                patch("haprion.crs.installed_catalog", return_value={}),
+            ):
+                shown = self.page(path="/waf", query=f"?view=requests&show={show}")
+                self.assertEqual(self.asked[-1]["waf"], asked)
+                self.assertEqual(
+                    f'name="show" value="{show}"' in shown, show in ("observed", "blocking")
+                )
         self.assertIn(">/admin<", waf)
         self.assertIn(">admin-post</span>", waf)
         self.assertIn('status-badge-critical">admin-post', waf)
@@ -989,6 +1007,7 @@ class TheTrafficLogPage(LoginTestCase):
                     patch("haprion_ui.db.cluster_objects", return_value=[]),
                     patch("haprion_ui.db.waf_findings", return_value=[]),
                     patch("haprion_ui.db.waf_verdicts", return_value={}),
+                    patch("haprion_ui.db.waf_observed", return_value={}),
                     patch("haprion_ui.db.waf_request_count", return_value=1),
                     patch("haprion_ui.db.waf_counted", return_value={}),
                     patch("haprion.crs.installed_catalog", return_value={}),

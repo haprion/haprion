@@ -310,12 +310,73 @@ def objects(document: str) -> Any:
     return [replace(OBJECTS, result=result)]
 
 
+OBSERVING = SHOP + "waf:\n  mode: block\n  observe: 2\n"
+OBSERVED_RULE = Rule(
+    942430,
+    "Restricted SQL Character Anomaly Detection (args): # of special characters exceeded (12)",
+    "warning",
+    942,
+    2,
+)
+
+
+class WhatAnObservedLevelFound(EditorTestCase):
+    """B557: a level above the strictness logs; the page tells its findings apart and shows either."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        rows = [
+            finding(),
+            finding(942430, matched="a'b'c", observed=True, requests=1204, clients=7),
+        ]
+        for target, value in (
+            ("haprion_ui.db.waf_findings", rows),
+            ("haprion_ui.db.waf_verdicts", {("alpha", "shop"): (14, 3)}),
+            ("haprion_ui.db.waf_observed", {("alpha", "shop"): (1482, 9)}),
+            ("haprion_ui.db.waf_request_count", 1297),
+            ("haprion_ui.db.waf_counted", {}),
+            ("haprion_ui.db.cluster_objects", objects(OBSERVING)),
+            ("haprion.crs.installed_catalog", {**CATALOG, 942430: OBSERVED_RULE}),
+        ):
+            patch = mock.patch(target, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_card_says_what_the_object_observes_and_marks_the_observed_row(self) -> None:
+        text = self.editor().get("/waf").text
+        self.assertIn("Blocked <strong>14 requests</strong> from <strong>3 clients</strong>", text)
+        self.assertIn(
+            "Observed <strong>1482 requests</strong> from <strong>9 clients</strong>", text
+        )
+        self.assertIn(">Observing 2</span>", text)
+        self.assertEqual(text.count(">Observed · 2</span>"), 1)
+        self.assertIn("Findings <b>2</b>", text)
+
+    def test_show_keeps_the_findings_it_names_and_the_tab_counts_them(self) -> None:
+        for show, shown in (
+            ("blocking", {942100}),
+            ("observed", {942430}),
+            ("all", {942100, 942430}),
+            ("anything else", {942100, 942430}),
+        ):
+            with self.subTest(show=show):
+                text = self.editor().get("/waf", params={"show": show}).text
+                self.assertIn(f"Findings <b>{len(shown)}</b>", text)
+                for rule in (942100, 942430):
+                    found = f"rule={rule}&amp;" in text
+                    self.assertEqual(found, rule in shown, rule)
+                for choice in ("blocking", "observed"):
+                    current = f'show={choice}" class="is-current"' in text
+                    self.assertEqual(current, choice == show, choice)
+
+
 class ThePage(EditorTestCase):
     def setUp(self) -> None:
         super().setUp()
         for target, value in (
             ("haprion_ui.db.waf_findings", [finding()]),
             ("haprion_ui.db.waf_verdicts", {("alpha", "shop"): (14, 3)}),
+            ("haprion_ui.db.waf_observed", {}),
             ("haprion_ui.db.waf_request_count", 1297),
             ("haprion_ui.db.waf_counted", {}),
             ("haprion_ui.db.cluster_objects", objects(LOGGING)),

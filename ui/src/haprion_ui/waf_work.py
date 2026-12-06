@@ -115,9 +115,9 @@ class WafOverview:
     #
     truncated: bool = False
 
-    def tab_counts(self) -> dict[str, int]:
+    def tab_counts(self, show: str = "all") -> dict[str, int]:
         return {
-            "findings": sum(len(card.findings) for card in self.findings),
+            "findings": sum(len(card.findings) for card in waf.shown_findings(self.findings, show)),
             "exceptions": len(self.exceptions),
             "requests": self.request_count,
         }
@@ -159,6 +159,7 @@ def waf_overview(
         stored, drafted = _waf_documents(object_rows, connection, chosen, drafts=True)
         rows = db.waf_findings(connection, clusters=chosen, since=since)
         verdicts = db.waf_verdicts(connection, clusters=chosen, since=since)
+        observed = db.waf_observed(connection, clusters=chosen, since=since)
         # Only the page's third tab shows it; a script that asks for findings does not pay for the count.
         request_count = (
             db.waf_request_count(connection, clusters=chosen, since=since) if count_requests else 0
@@ -183,13 +184,20 @@ def waf_overview(
         }
     return WafOverview(
         days=days,
-        findings=waf.build_findings(rows, verdicts, stored, drafted, rules, reached),
+        findings=waf.build_findings(rows, verdicts, stored, drafted, rules, reached, observed),
         exceptions=waf.build_exceptions(
             stored, drafted, rules, waf.ineffective_exceptions(rows, stored, reached), counted
         ),
         request_count=request_count,
         truncated=getattr(rows, "truncated", False),
     )
+
+
+def shown_choice(request: Request) -> str:
+    """The page's *Show* (B557): one of `waf.SHOW`, `all` for anything else."""
+
+    asked = request.query_params.get("show", "")
+    return asked if asked in waf.SHOW else "all"
 
 
 def waf_work_page(request: Request, config: Config, view: str, problem: str = "") -> Response:
@@ -201,7 +209,9 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
     selected = cluster_id_of(request.query_params.get("cluster", ""))
     chosen = (selected,) if selected in clusters else tuple(clusters)
     overview = waf_overview(request, config, chosen)
-    days, findings, exceptions = overview.days, overview.findings, overview.exceptions
+    show = shown_choice(request)
+    days, exceptions = overview.days, overview.exceptions
+    findings = waf.shown_findings(overview.findings, show)
     #
     # The nodes whose journal the collector could not read: their findings are
     # missing here, and an empty list reads as no attacks (review 2026-11-05, T03).
@@ -229,7 +239,8 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "clusters": clusters,
             "selected_cluster": selected if selected in clusters else "",
             "findings": findings,
-            "tab_counts": overview.tab_counts(),
+            "tab_counts": overview.tab_counts(show),
+            "show": show,
             "findings_truncated": overview.truncated,
             "uncollected": uncollected,
             "exceptions": exceptions,

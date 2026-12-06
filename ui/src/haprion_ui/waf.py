@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
@@ -321,6 +321,18 @@ def _exceptions_from(block: Mapping[str, Any]) -> tuple[ObjectException, ...]:
     return tuple(found)
 
 
+def object_observe(document: str) -> int | None:
+    """The level the object observes above its strictness (B557), None for none."""
+
+    try:
+        data = read_document("object", document.encode())
+    except (ModelError, UnicodeError):
+        return None
+    block = canonical_waf(data.get("waf"))
+    level = block.get("observe") if isinstance(block, Mapping) else None
+    return level if isinstance(level, int) and not isinstance(level, bool) else None
+
+
 def object_mode(document: str) -> str:
     """`log`, `block` or `off`, as the object says; `off` without WAF settings."""
 
@@ -351,6 +363,10 @@ class Finding:
     allow_href: str
     ineffective: bool = False
     """Covered by a published exception, and still matched after it reached the nodes."""
+    observed: bool = False
+    """Above the object's blocking level when it matched: logged, not counted (B557)."""
+    level: int = 0
+    """The paranoia level the rule set gives the rule; 0 where it says none."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,6 +378,31 @@ class ObjectFindings:
     clients: int
     findings: tuple[Finding, ...]
     edit_href: str
+    observe: int | None = None
+    """The level the object observes above its strictness (B557); None for none."""
+    observed: int = 0
+    """Requests let through that only the observed level found something in, and their clients."""
+    observed_clients: int = 0
+
+
+#
+# What the WAF page's Findings and Requests show (B557): every finding, the ones
+# that count towards a refusal, or the ones an observed level logged.
+#
+SHOW = ("all", "blocking", "observed")
+
+
+def shown_findings(cards: Sequence[ObjectFindings], show: str) -> list[ObjectFindings]:
+    """The cards with the findings `show` asks for; a card left with none is left out."""
+
+    if show not in ("blocking", "observed"):
+        return list(cards)
+    kept = []
+    for card in cards:
+        findings = tuple(f for f in card.findings if f.observed == (show == "observed"))
+        if findings:
+            kept.append(replace(card, findings=findings))
+    return kept
 
 
 def shown_field(field: str) -> str:
@@ -494,6 +535,7 @@ def build_findings(
     drafted: Mapping[tuple[str, str], str],
     rules: Mapping[int, Any],
     reached: Mapping[tuple[str, datetime], datetime] | None = None,
+    observed: Mapping[tuple[str, str], tuple[int, int]] | None = None,
 ) -> list[ObjectFindings]:
     """The Findings view: per object, its rules, without what a published exception covers.
 
@@ -540,6 +582,8 @@ def build_findings(
                 in_draft=any(e.covers(row.rule_id, row.field, row.paths) for e in pending),
                 allow_href=_allow_href(row.cluster, row.object, row),
                 ineffective=ineffective,
+                observed=bool(getattr(row, "observed", False)),
+                level=int(getattr(rule, "paranoia", 0) or 0),
             )
         )
     cards = []
@@ -549,6 +593,7 @@ def build_findings(
         if mode == "off":
             continue
         judged, clients = verdicts.get((cluster, name), (0, 0))
+        seen, seen_clients = (observed or {}).get((cluster, name), (0, 0))
         cards.append(
             ObjectFindings(
                 cluster=cluster,
@@ -558,6 +603,9 @@ def build_findings(
                 clients=clients,
                 findings=tuple(findings),
                 edit_href=f"/proxies/{cluster}/{name}/edit",
+                observe=object_observe(document),
+                observed=seen,
+                observed_clients=seen_clients,
             )
         )
     return cards

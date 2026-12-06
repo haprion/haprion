@@ -13,18 +13,21 @@
       "description": "The objects with findings, by name.",
       "items": {
         "type": "object",
-        "required": ["object", "mode", "requests_judged", "clients", "findings"],
+        "required": ["object", "mode", "requests_judged", "clients", "observe", "requests_observed", "clients_observed", "findings"],
         "properties": {
           "object": { "type": "string", "description": "Value. The object's name." },
           "mode": { "enum": ["log", "block"], "description": "Code. What the WAF does on a match: log it or block the request." },
           "requests_judged": { "type": "integer", "minimum": 0, "description": "Value. How many requests the WAF judged for the object in the period." },
           "clients": { "type": "integer", "minimum": 0, "description": "Value. How many clients made them." },
+          "observe": { "type": ["integer", "null"], "description": "Value. The level the object observes above its strictness, whose rules log and do not block (2-4); null where it observes none." },
+          "requests_observed": { "type": "integer", "minimum": 0, "description": "Value. Requests let through in the period that only the observed level found something in." },
+          "clients_observed": { "type": "integer", "minimum": 0, "description": "Value. The clients those requests came from." },
           "findings": {
             "type": "array",
             "description": "The findings, one per rule and field.",
             "items": {
               "type": "object",
-              "required": ["rule", "kind", "explanation", "message", "severity", "field", "field_label", "matched", "paths", "more_paths", "requests", "clients", "last_seen", "in_draft", "not_working"],
+              "required": ["rule", "kind", "explanation", "message", "severity", "field", "field_label", "matched", "paths", "more_paths", "requests", "clients", "last_seen", "in_draft", "not_working", "observed", "level"],
               "properties": {
                 "rule": { "type": "integer", "description": "Value. The rule set's number for the rule; stable, and the number an exception names." },
                 "kind": { "type": "string", "description": "Text. The page's name for the kind of attack the rule's file covers, such as SQL injection. Match on rule instead." },
@@ -40,7 +43,9 @@
                 "clients": { "type": "integer", "minimum": 0, "description": "Value. How many clients made them." },
                 "last_seen": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. When a request last matched." },
                 "in_draft": { "type": "boolean", "description": "Value. True where an exception in the object's unpublished draft already covers the finding." },
-                "not_working": { "type": "boolean", "description": "Value. True where a published exception covers the finding and it is still matched after the exception reached the nodes." }
+                "not_working": { "type": "boolean", "description": "Value. True where a published exception covers the finding and it is still matched after the exception reached the nodes." },
+                "observed": { "type": "boolean", "description": "Value. True where the rule matched above the object's strictness at the time: logged, not counted towards a refusal." },
+                "level": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Value. The paranoia level the rule set gives the rule; 0 where it gives none." }
               },
               "additionalProperties": true
             }

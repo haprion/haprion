@@ -31,6 +31,7 @@ class WafCase(ApiTestCase):
             ("haprion_ui.db.cluster_objects", objects_with(self.document)),
             ("haprion_ui.db.waf_findings", self.findings),
             ("haprion_ui.db.waf_verdicts", {("alpha", "shop"): (14, 3)}),
+            ("haprion_ui.db.waf_observed", {}),
             ("haprion_ui.db.waf_request_count", 1297),
             ("haprion_ui.db.waf_counted", counted),
             ("haprion_ui.db.deploys_carrying", self.reached),
@@ -68,6 +69,9 @@ class TheFindings(WafCase):
                         "mode": "log",
                         "requests_judged": 14,
                         "clients": 3,
+                        "observe": None,
+                        "requests_observed": 0,
+                        "clients_observed": 0,
                         "findings": [
                             {
                                 "rule": 942100,
@@ -85,6 +89,8 @@ class TheFindings(WafCase):
                                 "last_seen": SEEN.isoformat(),
                                 "in_draft": False,
                                 "not_working": False,
+                                "observed": False,
+                                "level": CATALOG[942100].paranoia,
                             },
                             {
                                 "rule": 920350,
@@ -102,6 +108,8 @@ class TheFindings(WafCase):
                                 "last_seen": SEEN.isoformat(),
                                 "in_draft": False,
                                 "not_working": False,
+                                "observed": False,
+                                "level": CATALOG[920350].paranoia,
                             },
                         ],
                     }

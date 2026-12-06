@@ -4,10 +4,12 @@
   "title": "GET /api/v1/clusters/{cluster}/waf/findings: result",
   "description": "What the WAF found per object and rule over the last days, still needing a decision. A finding quotes what the engine matched in a request, so it can hold a visitor's input.",
   "type": "object",
-  "required": ["days", "truncated", "objects"],
+  "required": ["days", "truncated", "truncated_blocking", "truncated_observed", "objects"],
   "properties": {
     "days": { "type": "integer", "minimum": 1, "description": "Value. How many days back the findings reach." },
-    "truncated": { "type": "boolean", "description": "Value. True where the week held more findings than are given: the newest are, the older ones are not." },
+    "truncated": { "type": "boolean", "description": "Value. True where the week held more findings than are given, of either class: the newest are, the older ones are not. True when truncated_blocking or truncated_observed is." },
+    "truncated_blocking": { "type": "boolean", "description": "Value. True where older findings that block were left out." },
+    "truncated_observed": { "type": "boolean", "description": "Value. True where older findings only an observed level found were left out; every finding that blocks can still be there." },
     "objects": {
       "type": "array",
       "description": "The objects with findings, by name.",

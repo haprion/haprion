@@ -108,6 +108,8 @@ def waf_findings(
         {
             "days": overview.days,
             "truncated": overview.truncated,
+            "truncated_blocking": overview.truncated_blocking,
+            "truncated_observed": overview.truncated_observed,
             "objects": [
                 _object(card)
                 for card in overview.findings

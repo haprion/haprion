@@ -63,6 +63,8 @@ class TheFindings(WafCase):
             {
                 "days": 7,
                 "truncated": False,
+                "truncated_blocking": False,
+                "truncated_observed": False,
                 "objects": [
                     {
                         "object": "shop",
@@ -121,7 +123,13 @@ class TheFindings(WafCase):
         with mock.patch("haprion_ui.db.waf_findings", return_value=[]):
             self.assertEqual(
                 self.get("findings").json()["result"],
-                {"days": 7, "truncated": False, "objects": []},
+                {
+                    "days": 7,
+                    "truncated": False,
+                    "truncated_blocking": False,
+                    "truncated_observed": False,
+                    "objects": [],
+                },
             )
 
     def test_exceptions_are_empty_where_the_objects_carry_none(self) -> None:
@@ -287,7 +295,23 @@ class TheFindingsThatWereCut(WafCase):
         cut = WafFindings(self.findings)
         cut.truncated_observed = True
         with mock.patch("haprion_ui.db.waf_findings", return_value=cut):
-            self.assertTrue(self.get("findings").json()["result"]["truncated"])
+            result = self.get("findings").json()["result"]
+        # Review 2026-12-06 O1-03: only the observed ones were cut, which a reader
+        # who cares about what blocks must be able to tell from a hole.
+        self.assertEqual(
+            (result["truncated"], result["truncated_blocking"], result["truncated_observed"]),
+            (True, False, True),
+        )
+
+    def test_a_cut_of_the_blocking_ones_is_said_apart(self) -> None:
+        cut = WafFindings(self.findings)
+        cut.truncated_blocking = True
+        with mock.patch("haprion_ui.db.waf_findings", return_value=cut):
+            result = self.get("findings").json()["result"]
+        self.assertEqual(
+            (result["truncated"], result["truncated_blocking"], result["truncated_observed"]),
+            (True, True, False),
+        )
 
     def test_the_request_count_is_not_asked_for(self) -> None:
         with mock.patch("haprion_ui.db.waf_request_count") as counted:

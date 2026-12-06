@@ -208,11 +208,11 @@ class TheInterfaceRollbackAsksTheRelease(Cluster):
         self.assertNotRegex(done.stdout, r"\bok\b")
 
     def test_a_draft_of_a_cluster_the_policy_no_longer_lists_holds_nothing_back(self) -> None:
-        drafts = json.dumps([{"cluster": "gone", "name": "blog", "stage": "draft", "yaml": NEWER}])
+        drafts = json.dumps([{"cluster": "beta", "name": "blog", "stage": "draft", "yaml": NEWER}])
         done = self.run_step(self.committed(SHOP), drafts)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(
-            "skipped blog in cluster gone (draft): the cluster is not in the policy", done.stdout
+            "skipped blog in cluster beta (draft): the cluster is not in the policy", done.stdout
         )
 
     def test_the_step_comes_after_the_schema_and_before_anything_is_switched(self) -> None:

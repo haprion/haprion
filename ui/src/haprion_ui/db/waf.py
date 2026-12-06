@@ -124,7 +124,9 @@ def waf_findings(
     )
     found.truncated_observed = sum(row.observed for row in fetched) > WAF_FINDING_LIMIT
     found.truncated_blocking = sum(not row.observed for row in fetched) > WAF_FINDING_LIMIT
-    # Newest first within an object, as before; the objects in order.
+    # Newest first within an object, whichever class a finding is in; the objects in order. The
+    # sort on the objects is stable, so the one on the time first is what stays inside each.
+    found.sort(key=lambda row: row.last_seen, reverse=True)
     found.sort(key=lambda row: (row.cluster, row.object))
     return found
 

@@ -8472,6 +8472,27 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
         )
         self.assertTrue(cut.truncated_observed)
 
+    def test_a_newer_blocking_finding_comes_before_an_older_observed_one(self) -> None:
+        # Review 2026-12-06 O1-02: the two classes were cut apart and put back
+        # together, observed first, so what was happening now sat under the noise.
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            connection.execute(
+                "insert into waf_match (event_id, cluster, node, occurred_at, request_id, "
+                "object, rule_id, field, matched, path, client, observed) values "
+                "(%s, 'ct-a', 'node-a', %s, %s, 'shop', 942431, 'ARGS:q', 'x', '/o', "
+                "'192.0.2.9', true)",
+                (os.urandom(32), self.now - timedelta(minutes=10), f"shop.{uuid4()}"),
+            )
+            connection.commit()
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            found = db.waf_findings(
+                connection, clusters=["ct-a"], since=self.now - timedelta(days=1)
+            )
+        self.assertEqual(
+            [(row.rule_id, row.observed) for row in found],
+            [(942100, False), (190002, False), (942431, True)],
+        )
+
     def test_each_exception_counts_within_its_field_and_paths(self) -> None:
         root = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", ("/",))
         other = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", ("/x",))

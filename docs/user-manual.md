@@ -6300,7 +6300,7 @@ interface down, for three reasons, none of them visible from the symlink:
   database schema:** a key added for a newer release has to be removed before rolling back past the
   release that introduced it. The same holds for a field in an object's document: one that a newer
   release added (such as `waf.observe`) is refused by the older release, which then cannot publish the
-  cluster. Remove it, or save the object again in the form with the field empty, before rolling back.
+  cluster. Remove it before rolling back: set *Observe* to *no* in the form and publish the object. Saving is not enough, because the older release reads the published objects, and a saved change is not one until it is published.
 - **Units name programs.** A systemd unit installed for a newer release can start a program an older
   release does not contain.
 - **The schema may be newer than the target.** After an update, the database is at the new release's

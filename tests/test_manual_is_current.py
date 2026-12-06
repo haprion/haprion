@@ -31,6 +31,9 @@ class TheManualIsCurrent(unittest.TestCase):
         text = " ".join(MANUAL.read_text(encoding="utf-8").split())
         self.assertIn("a field in an object's document: one that a newer release added", text)
         self.assertIn("(such as `waf.observe`) is refused by the older release", text)
+        # O1-05: v1.3.7 loads every published object (`managed_proxies`); a saved draft is not read.
+        self.assertIn("set *Observe* to *no* in the form and publish the object", text)
+        self.assertNotIn("again in the form with the field empty", text)
         self.assertIn(
             "a request that was blocked counts as blocked, and findings count per rule", text
         )

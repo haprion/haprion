@@ -26,26 +26,63 @@ class TheManualIsCurrent(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_the_manual_says_what_a_rollback_and_the_observed_figures_need_said(self) -> None:
-        """Review 2026-12-06 R09 and B558: a new object field blocks a rollback; two meanings of observed."""
+        """Review 2026-12-06 R09, B558 and B562: a new stored field blocks a way back; two meanings of observed."""
 
         text = " ".join(MANUAL.read_text(encoding="utf-8").split())
-        self.assertIn("a field in an object's document: one that a newer release added", text)
-        self.assertIn("(such as `waf.observe`) is refused by the older release", text)
+        self.assertIn(
+            "(such as `waf.observe` in an object, or a setting in the cluster settings)", text
+        )
         # O1-06: the observed level finds and does not block; it does not log.
         self.assertNotIn("whose rules log and do not block", text)
         self.assertNotIn("What they find is logged", text)
-        # O1-05, B559: the rollback asks the target to read the published objects and the saved
-        # changes, and the CLI installer every stored object; both name the object and the field.
-        self.assertIn("set *Observe* to *no* in the form and publish the object", text)
-        self.assertIn("stops before switching, naming the object and the field", text)
-        self.assertIn("every object the clusters store", text)
-        # O2-07: a draft is discarded, a saved change published or discarded; skipped is not read.
-        self.assertIn(
-            "publish or discard a saved change, or discard a draft, that still carries it", text
-        )
-        self.assertIn("are named as skipped and the rollback goes on, saying *partly*", text)
-        self.assertIn("the whole step is skipped and says so", text)
-        self.assertIn("A policy the target refuses stops it", text)
+        # B562: the three ways of making a release active ask the same stored documents, and each says
+        # what it asks, what stops it and what does not.
+        rollback = text[text.index("### Rolling a release back") :]
+        rollback = rollback[: rollback.index("## What it does not do")]
+        for sentence in (
+            "a field in a stored document: one that a newer release added",
+            "every object, the network description and the cluster settings of each cluster, "
+            "every saved change and every draft",
+            "set *Observe* to *no* in the form and publish the object",
+            "stops before switching, naming each document and the field",
+            "publish or discard a saved change, or discard a draft, that still carries it",
+            "just before the switch, so what was saved during the wait is asked too",
+            "named as *refused by both* and does not stop the rollback",
+            "named as skipped and the rollback goes on, saying *partly*",
+            "the whole step is skipped and says so",
+            "A policy the target refuses stops it, naming the runtime policy and the key",
+            "The cluster file and the certificate registry are not asked",
+            "the rollback stops and says that instead of naming a document",
+        ):
+            with self.subTest(rollback=sentence):
+                self.assertIn(sentence, rollback)
+        cli = text[text.index("### CLI rollback") : text.index("### Rolling a release back")]
+        for sentence in (
+            "what each cluster's committed tree stores: every object, the network description "
+            "and the cluster settings",
+            "Drafts and saved changes are in the database, which the installer does not read",
+            "the interface's update and rollback ask them",
+            "does not stop the install",
+            "Without a readable runtime policy the whole step is skipped and says so",
+            "sudo dpkg --configure -a",
+            "install its package again",
+        ):
+            with self.subTest(cli=sentence):
+                self.assertIn(sentence, cli)
+        update = text[text.index("**The order for an update, step by step:**") :]
+        update = update[: update.index("`update-platform-release` does that whole order")]
+        for sentence in (
+            "Ask the candidate whether it reads what is stored",
+            "every saved change and every draft",
+            "stops the update here, with the database as it was",
+            "does not stop it",
+            "What is saved while the migration runs is not asked",
+        ):
+            with self.subTest(update=sentence):
+                self.assertIn(sentence, update)
+        # R09: the observed level finds and does not block; it does not log.
+        self.assertNotIn("whose rules log and do not block", text)
+        self.assertNotIn("What they find is logged", text)
         # O2-04: the exceptions answer says when not_working was read from cut findings.
         self.assertIn("The exceptions answer carries `truncated` too", text)
         self.assertNotIn("Saving is not enough", text)

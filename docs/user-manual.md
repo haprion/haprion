@@ -6273,12 +6273,21 @@ it in one step. Without the package, run the installer again with the retained w
 their recorded digests.
 
 Before `current` moves, the installer asks the target release to read the runtime policy, the
-cluster file in force and every object the clusters store. A release that cannot - a field added by a
-newer release - is refused, naming the object and the field, and `current` stays where it was. Remove
-the field first, as for the interface's rollback. A skipped cluster is named, and the line *read N
-objects in M clusters* says how much was asked; a runtime policy the target refuses is named as such.
-An installer asks only what its own release knows to ask: one from before this check does not read
-the objects.
+cluster file in force and what each cluster's committed tree stores: every object, the network
+description and the cluster settings. The installed release counts them and the target's own model
+reads each one. A release that cannot - a field added by a newer release - is refused, naming the
+document and the field, and `current` stays where it was. Remove the field first, as for the
+interface's rollback, and publish the document without it. A document the running release refuses
+too is named as *refused by both* and does not stop the install. A skipped cluster is named, and the
+line *read N objects, ...* says how much was asked. Drafts and saved changes are in the database,
+which the installer does not read: the line *not asked* says so, and the interface's update and
+rollback ask them. Without a readable runtime policy the whole step is skipped and says so; a policy
+or cluster file the target refuses is named as such. An installer asks only what its own release
+knows to ask: one from before this check does not read the documents.
+
+Under apt a refusal leaves the package unpacked and not configured, with the release that ran still
+current. Correct what the lines name, then run `sudo dpkg --configure -a`; to stay on the release
+that runs, install its package again.
 
 **Ten releases stay on disk; older ones go when a new one is activated.** The installer removes old
 releases only after a successful activation, never before - a failed activation is exactly when nothing
@@ -6302,16 +6311,25 @@ interface down, for three reasons, none of them visible from the symlink:
   than a setting that silently does nothing. It also means that a configuration written for release N
   makes release N−1 refuse to start. **Configuration follows the same expand/contract rule as the
   database schema:** a key added for a newer release has to be removed before rolling back past the
-  release that introduced it. The same holds for a field in an object's document: one that a newer
-  release added (such as `waf.observe`) is refused by the older release, which then cannot publish the
-  cluster. The command asks the target to read every published object, every saved change and every
-  draft, and stops before switching, naming the object and the field. Remove the field first: set
-  *Observe* to *no* in the form and publish the object, and publish or discard a saved change, or
-  discard a draft, that still carries it. A cluster whose repository cannot be read and a draft of a
-  cluster that is no longer listed are named as skipped and the rollback goes on, saying *partly*, or
-  *skipped* where nothing at all was read; the line *read N objects in M clusters* says how much was
-  asked. Without a readable runtime policy the whole step is skipped and says so. A policy the target
-  refuses stops it, naming the key: remove the key before rolling back.
+  release that introduced it. The same holds for a field in a stored document: one that a newer
+  release added (such as `waf.observe` in an object, or a setting in the cluster settings) is refused
+  by the older release, which then cannot publish the cluster. The command asks what the target's own
+  processes read: every object, the network description and the cluster settings of each cluster,
+  every saved change and every draft. The installed release counts them, and the target's own model
+  reads each one. The question comes after the wait for the worker's jobs and just before the switch,
+  so what was saved during the wait is asked too. It stops before switching, naming each document
+  and the field. Remove the field first: set *Observe* to *no* in the form and publish the object,
+  publish the network or the settings without the setting, and publish or discard a saved change, or
+  discard a draft, that still carries it. A policy the target refuses stops it, naming the runtime
+  policy and the key: remove the key before rolling back. The cluster file and the certificate
+  registry are not asked: only the command line reads them, and a rollback of the interface does not
+  move it. A document the running release refuses too, such as an old draft a later rule rejects, is
+  named as *refused by both* and does not stop the rollback. A cluster whose repository cannot be
+  read and a draft of a cluster that is no longer listed are named as skipped and the rollback goes
+  on, saying *partly*, or *skipped* where nothing at all was read; the line *read N objects, ...*
+  says how much was asked. Without a readable runtime policy the whole step is skipped and says so.
+  When the target cannot be asked at all, because it did not answer within five minutes or lacks a
+  function the question needs, the rollback stops and says that instead of naming a document.
 - **Units name programs.** A systemd unit installed for a newer release can start a program an older
   release does not contain.
 - **The schema may be newer than the target.** After an update, the database is at the new release's
@@ -9232,11 +9250,19 @@ HAProxy release.
    `haprion-backup dump-before-migration <from> <to>`. That dump goes to `before-migration/` under
    the dump directory, named by both revisions and the moment. The newest three are kept, and the
    daily dumps' retention neither counts nor removes them.
-4. Run `migrate --release <release-id>`, then `03-verify`, then the candidate check again without
+4. Ask the candidate whether it reads what is stored, with the same question `haprion-rollback`
+   asks ([Rolling a release back](#rolling-a-release-back)): every object, the network description
+   and the cluster settings of each cluster, every saved change and every draft are read by the
+   candidate's own model, and the runtime policy by its own reader. A document it refuses stops the
+   update here, with the database as it was, and names the document and the field; one the
+   running release refuses too is named and does not stop it. What is saved while the migration runs
+   is not asked. A candidate that cannot be asked at all stops it as well, and says so. The question is
+   the installed package's own: the update of an older package from before this check does not ask it.
+5. Run `migrate --release <release-id>`, then `03-verify`, then the candidate check again without
    `--before-migration`.
-5. Only when those pass, activate the same prepared release by running `install-ui-release` again
+6. Only when those pass, activate the same prepared release by running `install-ui-release` again
    without `--prepare`.
-6. A final ordinary compatibility check proves the processes after the switch.
+7. A final ordinary compatibility check proves the processes after the switch.
 
 `update-platform-release` does that whole order for a normal update. The package's `postinst` runs
 it when a newer `haprion-ui` is installed over a running platform:

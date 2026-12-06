@@ -44,9 +44,19 @@ WAF_FINDING_LIMIT = 500
 
 
 class WafFindings(list[WafFinding]):
-    """The findings read, and whether the week held more than were handed out."""
+    """The findings read, and whether the week held more than were handed out.
 
-    truncated: bool = False
+    The limit is per class (R02): the blocking findings and the observed ones
+    are cut apart, so the noise of an observed level cannot push what blocks
+    out of the list.
+    """
+
+    truncated_blocking: bool = False
+    truncated_observed: bool = False
+
+    @property
+    def truncated(self) -> bool:
+        return self.truncated_blocking or self.truncated_observed
 
 
 def waf_findings(
@@ -80,17 +90,23 @@ def waf_findings(
             "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s) "
             "   group by cluster, object, rule_id, field, observed"
             ") "
-            "select paths.cluster, paths.object, paths.rule_id, paths.field, paths.requests, "
-            "       coalesce(clients.clients, 0) as clients, paths.last_seen, paths.matched, "
-            "       paths.paths, paths.path_count, paths.observed "
-            "  from paths left join clients using (cluster, object, rule_id, field, observed) "
-            " order by paths.last_seen desc "
-            " limit %(limit)s",
+            "select cluster, object, rule_id, field, requests, clients, last_seen, matched, "
+            "       paths, path_count, observed "
+            "  from ("
+            "    select paths.cluster, paths.object, paths.rule_id, paths.field, paths.requests, "
+            "           coalesce(clients.clients, 0) as clients, paths.last_seen, paths.matched, "
+            "           paths.paths, paths.path_count, paths.observed, "
+            "           row_number() over (partition by paths.observed "
+            "                              order by paths.last_seen desc) as place "
+            "      from paths left join clients using (cluster, object, rule_id, field, observed)"
+            "  ) ranked "
+            " where place <= %(limit)s "
+            " order by last_seen desc",
             {
                 "clusters": list(clusters),
                 "since": since,
                 "paths": WAF_FINDING_PATHS,
-                # One more than shown, which is how a cut is told from a full list.
+                # One more than shown in each class, which is how a cut is told from a full list.
                 "limit": WAF_FINDING_LIMIT + 1,
                 "first": WAF_RULE_FIRST,
                 "engine": crs.ENGINE_RULE_FILE,
@@ -101,8 +117,12 @@ def waf_findings(
     # The newest findings are kept, not the first objects in the alphabet: the
     # one that matters is the one that is happening now.
     #
-    found = WafFindings(fetched[:WAF_FINDING_LIMIT])
-    found.truncated = len(fetched) > WAF_FINDING_LIMIT
+    found = WafFindings(
+        [row for row in fetched if row.observed][:WAF_FINDING_LIMIT]
+        + [row for row in fetched if not row.observed][:WAF_FINDING_LIMIT]
+    )
+    found.truncated_observed = sum(row.observed for row in fetched) > WAF_FINDING_LIMIT
+    found.truncated_blocking = sum(not row.observed for row in fetched) > WAF_FINDING_LIMIT
     # Newest first within an object, as before; the objects in order.
     found.sort(key=lambda row: (row.cluster, row.object))
     return found

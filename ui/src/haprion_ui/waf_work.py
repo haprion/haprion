@@ -111,9 +111,24 @@ class WafOverview:
     request_count: int
     #
     # True where the findings stop at the newest the database hands out; the
-    # rest of the week is not shown (26-11-01).
+    # rest of the week is not shown (26-11-01). The limit is per class (R02),
+    # so each says whether its own list was cut.
     #
-    truncated: bool = False
+    truncated_blocking: bool = False
+    truncated_observed: bool = False
+
+    @property
+    def truncated(self) -> bool:
+        return self.truncated_blocking or self.truncated_observed
+
+    def truncated_in(self, show: str) -> bool:
+        """Whether what `show` lists was cut: Blocking is not cut by the observed noise."""
+
+        if show == "blocking":
+            return self.truncated_blocking
+        if show == "observed":
+            return self.truncated_observed
+        return self.truncated
 
     def tab_counts(self, show: str = "all") -> dict[str, int]:
         return {
@@ -189,7 +204,8 @@ def waf_overview(
             stored, drafted, rules, waf.ineffective_exceptions(rows, stored, reached), counted
         ),
         request_count=request_count,
-        truncated=getattr(rows, "truncated", False),
+        truncated_blocking=getattr(rows, "truncated_blocking", False),
+        truncated_observed=getattr(rows, "truncated_observed", False),
     )
 
 
@@ -241,7 +257,7 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "findings": findings,
             "tab_counts": overview.tab_counts(show),
             "show": show,
-            "findings_truncated": overview.truncated,
+            "findings_truncated": overview.truncated_in(show),
             "uncollected": uncollected,
             "exceptions": exceptions,
             "where": waf.where,

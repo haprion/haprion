@@ -285,7 +285,7 @@ class TheDraftsOfAnAdmin(WafCase):
 class TheFindingsThatWereCut(WafCase):
     def test_a_cut_is_said(self) -> None:
         cut = WafFindings(self.findings)
-        cut.truncated = True
+        cut.truncated_observed = True
         with mock.patch("haprion_ui.db.waf_findings", return_value=cut):
             self.assertTrue(self.get("findings").json()["result"]["truncated"])
 

@@ -697,10 +697,23 @@ class ThePage(EditorTestCase):
 
     def test_a_cut_list_of_findings_says_so(self) -> None:
         cut = WafFindings([finding()])
-        cut.truncated = True
+        cut.truncated_blocking = True
         with mock.patch("haprion_ui.db.waf_findings", return_value=cut):
             self.assertIn("Only the newest findings are shown", self.editor().get("/waf").text)
         self.assertNotIn("Only the newest findings are shown", self.editor().get("/waf").text)
+
+    def test_a_cut_is_said_only_where_the_shown_class_was_cut(self) -> None:
+        """Review 2026-12-06 R02: the observed noise was cut, and Blocking still said so."""
+
+        cut = WafFindings([finding(), finding(942430, observed=True)])
+        cut.truncated_observed = True
+        notice = "Only the newest findings are shown"
+        with mock.patch("haprion_ui.db.waf_findings", return_value=cut):
+            said = {
+                show: notice in self.editor().get("/waf", params={"show": show}).text
+                for show in ("all", "blocking", "observed")
+            }
+        self.assertEqual(said, {"all": True, "blocking": False, "observed": True})
 
     def test_a_reader_sees_findings_and_changes_nothing(self) -> None:
         self.account = replace(self.account, role="reader")

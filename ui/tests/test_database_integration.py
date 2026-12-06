@@ -8439,6 +8439,29 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
         self.assertFalse(whole.truncated)
         self.assertEqual(([row.rule_id for row in cut], cut.truncated), ([942100], True))
 
+    def test_observed_findings_cannot_push_out_the_blocking_ones(self) -> None:
+        # Review 2026-12-06 R02: the cut was over every finding, so an observed
+        # level's noise, newer than a blocking finding, took its place.
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            for index, rule in enumerate((942431, 942432)):
+                connection.execute(
+                    "insert into waf_match (event_id, cluster, node, occurred_at, request_id, "
+                    "object, rule_id, field, matched, path, client, observed) values "
+                    "(%s, 'ct-a', 'node-a', %s, %s, 'shop', %s, 'ARGS:q', 'x', '/o', "
+                    "'192.0.2.9', true)",
+                    (os.urandom(32), self.now + timedelta(minutes=index), f"shop.{uuid4()}", rule),
+                )
+            connection.commit()
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            since = self.now - timedelta(days=1)
+            with mock.patch("haprion_ui.db.waf.WAF_FINDING_LIMIT", 1):
+                cut = db.waf_findings(connection, clusters=["ct-a"], since=since)
+        self.assertEqual(
+            ([(row.rule_id, row.observed) for row in cut], cut.truncated_blocking),
+            ([(942432, True), (942100, False)], True),
+        )
+        self.assertTrue(cut.truncated_observed)
+
     def test_each_exception_counts_within_its_field_and_paths(self) -> None:
         root = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", ("/",))
         other = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", ("/x",))

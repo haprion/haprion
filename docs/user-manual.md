@@ -6272,18 +6272,29 @@ carries. If a matching release is already installed, it is verified, and `curren
 it in one step. Without the package, run the installer again with the retained wheel, node package and
 their recorded digests.
 
-Before `current` moves, the installer asks the target release to read the runtime policy, the
-cluster file in force and what each cluster's committed tree stores: every object, the network
-description and the cluster settings. The installed release counts them and the target's own model
-reads each one. A release that cannot - a field added by a newer release - is refused, naming the
-document and the field, and `current` stays where it was. Remove the field first, as for the
-interface's rollback, and publish the document without it. A document the running release refuses
-too is named as *refused by both* and does not stop the install. A skipped cluster is named, and the
-line *read N objects, ...* says how much was asked. Drafts and saved changes are in the database,
-which the installer does not read: the line *not asked* says so, and the interface's update and
-rollback ask them. Without a readable runtime policy the whole step is skipped and says so; a policy
-or cluster file the target refuses is named as such. An installer asks only what its own release
-knows to ask: one from before this check does not read the documents.
+Before `current` moves, the installer asks the release it installs to read what is stored. That
+release counts the documents, and its own readers read each one:
+
+- the runtime policy, the cluster file in force and the certificate registry;
+- for each cluster, what its committed tree stores: every object, the network description, the
+  cluster settings, the reservations file and the copy of the path lists a version carries;
+- the command line's own files: path lists, blocklists and their state, DNS and NDES profiles, and
+  the BMC state;
+- the saved changes in the interface's database, where the manager has one.
+
+**What stops the install.** A document the release cannot open: a field added by a newer release, for
+example. The lines name the document and why, and `current` stays where it was. Correct it, publish it
+or discard it, then install again. A file of the command line's own is written again by saving the list
+or the profile once more in a release that reads it. The install also stops when the release cannot be
+asked at all, because it did not answer or lacks a reader for something that is stored; it says that
+instead of naming a document.
+
+**What only warns.** The install goes on and the last line says *partly* for: a document the running
+release refuses too (*refused by both*); a saved change that only a publish will refuse (*will be
+refused at publish until corrected*); a cluster or a directory that could not be read (*skipped*). The
+line *read N objects, ...* says how much was asked. Without a readable runtime policy the whole step is
+skipped and says so. The drafts are the interface's, and its update and rollback ask them: the line *not
+asked* says so, and where the manager has no interface database it says that instead.
 
 Under apt a refusal leaves the package unpacked and not configured, with the release that ran still
 current. Correct what the lines name, then run `sudo dpkg --configure -a`; to stay on the release
@@ -6314,22 +6325,26 @@ interface down, for three reasons, none of them visible from the symlink:
   release that introduced it. The same holds for a field in a stored document: one that a newer
   release added (such as `waf.observe` in an object, or a setting in the cluster settings) is refused
   by the older release, which then cannot publish the cluster. The command asks what the target's own
-  processes read: every object, the network description and the cluster settings of each cluster,
-  every saved change and every draft. The installed release counts them, and the target's own model
-  reads each one. The question comes after the wait for the worker's jobs and just before the switch,
-  so what was saved during the wait is asked too. It stops before switching, naming each document
-  and the field. Remove the field first: set *Observe* to *no* in the form and publish the object,
-  publish the network or the settings without the setting, and publish or discard a saved change, or
-  discard a draft, that still carries it. A policy the target refuses stops it, naming the runtime
-  policy and the key: remove the key before rolling back. The cluster file and the certificate
-  registry are not asked: only the command line reads them, and a rollback of the interface does not
-  move it. A document the running release refuses too, such as an old draft a later rule rejects, is
-  named as *refused by both* and does not stop the rollback. A cluster whose repository cannot be
-  read and a draft of a cluster that is no longer listed are named as skipped and the rollback goes
-  on, saying *partly*, or *skipped* where nothing at all was read; the line *read N objects, ...*
-  says how much was asked. Without a readable runtime policy the whole step is skipped and says so.
-  When the target cannot be asked at all, because it did not answer within five minutes or lacks a
-  function the question needs, the rollback stops and says that instead of naming a document.
+  processes read, as the account the web runs as: every object, the network description, the cluster
+  settings and the reservations file of each cluster, every saved change and every draft. The installed
+  release counts them, and the target's own readers read each one. The question comes after the wait for
+  the worker's jobs and just before the switch, so what was saved during the wait is asked too.
+  **What stops it:** a document the target cannot open. It stops before switching, naming each document
+  and why. Remove the field first: set *Observe* to *no* in the form and publish the object, publish
+  the network or the settings without the setting, and publish or discard a saved change, or discard a
+  draft, that still carries it. A policy the target refuses stops it, naming the runtime policy and the
+  key: remove the key before rolling back. When the target cannot be asked at all, because it did not
+  answer within five minutes or lacks a function the question needs, the rollback stops and says that
+  instead of naming a document.
+  **What only warns:** the rollback goes on, saying *partly*. A document the running release refuses
+  too, such as an old draft a later rule rejects, is named as *refused by both* and does not stop the
+  rollback. A saved change that the target opens but refuses at a publish, such as a range with host
+  bits, is named as *will be refused at publish until corrected*: the target's editor shows it and lets
+  it be corrected. A cluster whose repository cannot be read and a draft of a cluster that is no longer
+  listed are named as skipped and the rollback goes on, saying *partly*, or *skipped* where nothing at
+  all was read; the line *read N objects, ...* says how much was asked. Without a readable runtime
+  policy the whole step is skipped and says so. The cluster file and the certificate registry are not
+  asked: only the command line reads them, and a rollback of the interface does not move it.
 - **Units name programs.** A systemd unit installed for a newer release can start a program an older
   release does not contain.
 - **The schema may be newer than the target.** After an update, the database is at the new release's
@@ -6521,7 +6536,16 @@ in the section linked.
   zero bytes, and HAProxy's HTTP check cannot send one. Its reply ends in a trailer, which the check cannot
   read either. Check such a service with an HTTP page it answers, or as a plain TCP check
   ([HTTP/2 and gRPC to the servers](#http2-and-grpc-to-the-servers)).
-
+- **A release change asks the stored documents, not everything stored.** The rollback, the update and
+  the installer ask what the release they make active reads strictly. See
+  [Rolling a release back](#rolling-a-release-back), [CLI rollback](#cli-rollback) and the order for
+  an update in *Part 4 - the web platform*. They do not ask: the cluster file and the certificate
+  registry on the interface's rollback and update (only the command line reads them, and the installer
+  asks them); the values a form sends, which are not stored text; the base a draft was started from,
+  which only shows the settings the form does not show; node state archives, which the release that
+  restores them reads; the traffic collector's configuration file, which the platform step writes and
+  no release does; and a draft saved while an update's dump and migration run. A rollback of the
+  command line to an older package runs that package's own check, which asks only what it knew to ask.
 
 ## Environment reference
 
@@ -9246,18 +9270,21 @@ HAProxy release.
    candidate is verified, but `current` stays on the old release.
 2. Run `check-compatibility --release <release-id> --before-migration` to prove its CLI, helper and
    node requirements.
-3. When the candidate's schema head differs from the database's, run
+3. Ask the candidate whether it reads what is stored, with the same question `haprion-rollback`
+   asks ([Rolling a release back](#rolling-a-release-back)): every object, the network description,
+   the cluster settings and the reservations file of each cluster, every saved change and every draft
+   are read by the candidate's own readers, as the account the web runs as, and the runtime policy by
+   its own reader. It comes before the dump, so a refused update takes none. **What stops it:** a
+   document the candidate cannot open stops the update here, with the database as it was, and names
+   the document and why; correct it, publish it or discard it, then run the update again. A candidate
+   that cannot be asked at all stops it as well, and says so. **What only warns:** a document the
+   running release refuses too is named as *refused by both*, and a saved change that only a publish
+   will refuse is named as *will be refused at publish until corrected*; the update goes on, saying
+   *partly*. What is saved while the dump is taken and the migration runs is not asked.
+4. When the candidate's schema head differs from the database's, run
    `haprion-backup dump-before-migration <from> <to>`. That dump goes to `before-migration/` under
    the dump directory, named by both revisions and the moment. The newest three are kept, and the
    daily dumps' retention neither counts nor removes them.
-4. Ask the candidate whether it reads what is stored, with the same question `haprion-rollback`
-   asks ([Rolling a release back](#rolling-a-release-back)): every object, the network description
-   and the cluster settings of each cluster, every saved change and every draft are read by the
-   candidate's own model, and the runtime policy by its own reader. A document it refuses stops the
-   update here, with the database as it was, and names the document and the field; one the
-   running release refuses too is named and does not stop it. What is saved while the migration runs
-   is not asked. A candidate that cannot be asked at all stops it as well, and says so. The question is
-   the installed package's own: the update of an older package from before this check does not ask it.
 5. Run `migrate --release <release-id>`, then `03-verify`, then the candidate check again without
    `--before-migration`.
 6. Only when those pass, activate the same prepared release by running `install-ui-release` again

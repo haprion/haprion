@@ -35,19 +35,22 @@ class TheManualIsCurrent(unittest.TestCase):
         # O1-06: the observed level finds and does not block; it does not log.
         self.assertNotIn("whose rules log and do not block", text)
         self.assertNotIn("What they find is logged", text)
-        # B562: the three ways of making a release active ask the same stored documents, and each says
-        # what it asks, what stops it and what does not.
+        # B562, B563: the three ways of making a release active ask the same stored documents, and each says
+        # what it asks, what stops it and what only warns.
         rollback = text[text.index("### Rolling a release back") :]
         rollback = rollback[: rollback.index("## What it does not do")]
         for sentence in (
             "a field in a stored document: one that a newer release added",
-            "every object, the network description and the cluster settings of each cluster, "
-            "every saved change and every draft",
+            "as the account the web runs as: every object, the network description, the cluster "
+            "settings and the reservations file of each cluster, every saved change and every draft",
             "set *Observe* to *no* in the form and publish the object",
-            "stops before switching, naming each document and the field",
+            "**What stops it:** a document the target cannot open",
+            "naming each document and why",
             "publish or discard a saved change, or discard a draft, that still carries it",
             "just before the switch, so what was saved during the wait is asked too",
+            "**What only warns:** the rollback goes on, saying *partly*",
             "named as *refused by both* and does not stop the rollback",
+            "named as *will be refused at publish until corrected*",
             "named as skipped and the rollback goes on, saying *partly*",
             "the whole step is skipped and says so",
             "A policy the target refuses stops it, naming the runtime policy and the key",
@@ -58,11 +61,17 @@ class TheManualIsCurrent(unittest.TestCase):
                 self.assertIn(sentence, rollback)
         cli = text[text.index("### CLI rollback") : text.index("### Rolling a release back")]
         for sentence in (
-            "what each cluster's committed tree stores: every object, the network description "
-            "and the cluster settings",
-            "Drafts and saved changes are in the database, which the installer does not read",
-            "the interface's update and rollback ask them",
-            "does not stop the install",
+            "the runtime policy, the cluster file in force and the certificate registry",
+            "what its committed tree stores: every object, the network description, the cluster "
+            "settings, the reservations file and the copy of the path lists a version carries",
+            "the command line's own files: path lists, blocklists and their state, DNS and NDES "
+            "profiles, and the BMC state",
+            "the saved changes in the interface's database, where the manager has one",
+            "**What stops the install.** A document the release cannot open",
+            "**What only warns.** The install goes on and the last line says *partly*",
+            "(*refused by both*)",
+            "(*will be refused at publish until corrected*)",
+            "The drafts are the interface's, and its update and rollback ask them",
             "Without a readable runtime policy the whole step is skipped and says so",
             "sudo dpkg --configure -a",
             "install its package again",
@@ -74,12 +83,38 @@ class TheManualIsCurrent(unittest.TestCase):
         for sentence in (
             "Ask the candidate whether it reads what is stored",
             "every saved change and every draft",
-            "stops the update here, with the database as it was",
-            "does not stop it",
-            "What is saved while the migration runs is not asked",
+            "It comes before the dump, so a refused update takes none",
+            "**What stops it:** a document the candidate cannot open stops the update here, "
+            "with the database as it was",
+            "**What only warns:**",
+            "*will be refused at publish until corrected*",
+            "the update goes on, saying *partly*",
+            "What is saved while the dump is taken and the migration runs is not asked",
         ):
             with self.subTest(update=sentence):
                 self.assertIn(sentence, update)
+        # The ask comes before the dump in the manual's order, as in the script.
+        self.assertLess(
+            update.index("Ask the candidate"), update.index("`haprion-backup dump-before-migration")
+        )
+
+    def test_what_the_check_does_not_ask_is_in_what_it_does_not_do(self) -> None:
+        """G12: whatever the check names as not asked, and an operator can meet, stands in the manual."""
+
+        from haprion import stored_documents
+
+        text = " ".join(MANUAL.read_text(encoding="utf-8").split())
+        section = text[text.index("## What it does not do") :]
+        section = section[section.index("**A release change asks the stored documents") :]
+        section = section[: section.index("## Environment reference")]
+        said = {manual for _, manual in stored_documents.NOT_ASKED.values() if manual}
+        said |= set(stored_documents.NOT_ASKED_MORE)
+        self.assertGreaterEqual(len(said), 5)
+        for phrase in sorted(said):
+            with self.subTest(phrase):
+                self.assertIn(phrase, section)
+        self.assertIn("runs that package's own check", section)
+
         # R09: the observed level finds and does not block; it does not log.
         self.assertNotIn("whose rules log and do not block", text)
         self.assertNotIn("What they find is logged", text)

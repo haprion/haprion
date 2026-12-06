@@ -122,8 +122,9 @@ service files itself.
 
 It prepares the candidate without moving `current`, checks the independently
 installed CLI, helpers and node packages, proves that the running UI can tolerate
-the candidate's target schema, asks the candidate to read every document the
-clusters, the drafts and the saved changes store, migrates from the candidate's own bundle, verifies
+the candidate's target schema, pauses the worker, asks the candidate to read every
+stored document - the clusters' trees, the drafts and the saved changes - before it dumps
+the database, migrates from the candidate's own bundle, verifies
 database privileges, activates, and checks the real processes. A failure after
 the symlink moves invokes the installed rollback command and proves the restored
 installation before it reports failure. After a proved update it prunes old
@@ -274,8 +275,8 @@ first installation the unit does not exist yet; the installer names that as
 pending and Step 4 creates, starts and health-checks it instead.
 
 Rolling back is `sudo haprion-rollback`: it checks that the previous release reads the
-configuration and every stored document, pauses the worker, switches `current`
-to it, restarts the services and proves it. The
+configuration, pauses the worker, checks that the release reads every stored
+document, switches `current` to it, restarts the services and proves it. The
 platform is isolated from the command line, so it never touches HAProxy.
 
 ## Checking the whole installation

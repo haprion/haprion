@@ -1,0 +1,26 @@
+schema: 1
+name: shop
+hostnames: [shop.example.com]
+listen:
+  protocol: http
+deny_rules:
+  - name: sweden-only
+    mode: deny
+    path: /se
+    source: [country:se]
+    source_negate: true
+deny_paths:
+  mode: deny
+  lists: [scanners]
+  paths: [/server-info]
+routes:
+  - path: /
+    backend: web
+backends:
+  web:
+    balance: roundrobin
+    health:
+      type: disabled
+    servers:
+      - host: 198.51.100.10
+        port: 8080

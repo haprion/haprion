@@ -19,6 +19,7 @@ from typing import Any
 from haprion import cluster_settings, ipvs_config, rsyslog_forward, safe_yaml
 from haprion.config import AbuseProtection, UnknownHost, Vip
 from haprion.generate import generate
+from haprion.geo import Countries
 from haprion.proxy_model import Proxy, load_proxy
 
 GOLDEN = Path(__file__).resolve().parents[2] / "tests" / "golden"
@@ -132,6 +133,14 @@ SOURCES = {"outbound": "192.0.2.35"}
 UNKNOWN_HOST = UnknownHost(status=404)
 
 #
+# The location data and the path lists a case's objects name (the `maps` case),
+# so the files the nodes load beside the configuration are produced the same
+# way each time.
+#
+COUNTRIES = Countries(stamp="2026-01-01", networks={"SE": ("192.0.2.0/25", "198.51.100.0/25")})
+PATH_LISTS = {"scanners": ("/.env", "/Wp-Login.php")}
+
+#
 # The address the golden cases pretend a front-line proxy sits on, so the
 # trusted-proxy branch of the forwarded-header rules is in the frozen output
 # rather than only in a unit test.
@@ -180,6 +189,8 @@ def arguments(case: Path) -> dict[str, Any]:
             (case / SETTINGS).read_bytes() if (case / SETTINGS).exists() else None
         ),
         "node_addresses": PEER_NODES,
+        "countries": COUNTRIES,
+        "path_lists": PATH_LISTS,
     }
 
 
@@ -214,6 +225,16 @@ def produced_waf(case: Path) -> dict[str, str]:
     """The WAF engine's files: not golden, but HAProxy's `filter spoe` stats the SPOE one."""
 
     return generate(objects(case), **arguments(case)).waf_files
+
+
+def produced_maps(case: Path) -> dict[str, str]:
+    """The map files a case writes beside the configuration (country and path lists).
+
+    Not golden files; the nodes load them, so the generator level decides them
+    as it does the engine's files (review 2026-12-06 O2-05).
+    """
+
+    return generate(objects(case), **arguments(case)).map_files
 
 
 def produced_lists(case: Path) -> dict[str, str]:

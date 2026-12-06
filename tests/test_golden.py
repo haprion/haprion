@@ -48,6 +48,7 @@ from haprion.golden import (
     produced_dns,
     produced_ipvs,
     produced_lists,
+    produced_maps,
     produced_rsyslog,
     produced_waf,
 )
@@ -280,7 +281,10 @@ class HaproxyAcceptsWhatWeGenerate(unittest.TestCase):
         for case in cases():
             with self.subTest(case.name):
                 result = _haproxy_check(
-                    produced(case), produced_lists(case), waf=produced_waf(case)
+                    produced(case),
+                    produced_lists(case),
+                    maps=produced_maps(case),
+                    waf=produced_waf(case),
                 )
 
                 self.assertEqual(result.returncode, 0, result.stderr or result.stdout)

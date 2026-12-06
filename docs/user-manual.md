@@ -681,8 +681,8 @@ such a server as *answered 200 over HTTP/1.1, not HTTP/2* rather than up. On the
 service's own prefix, such as `/helloworld.Greeter/`. The visitors' side needs HTTP/2 as well, which an
 `https` object offers by default; a gRPC client cannot use plain HTTP/1.1. A *Server timeout* longer than
 the longest call is needed for a streaming call that stays silent (see [A slow server](#a-slow-server)).
-The health check is an HTTP check of a path the service answers with a status; the gRPC health protocol
-itself, which answers in its body, is not spoken.
+The health check is an HTTP check of a path the service answers with a status. The gRPC health protocol
+itself is not spoken: HAProxy's HTTP check cannot send its request, which starts with zero bytes.
 
 ### The client's address on a tcp pool
 
@@ -6472,6 +6472,10 @@ in the section linked.
 - **The session cookie has a name and nothing else.** HAProxy sets it without `Secure`, `HttpOnly` or
   `SameSite`. A pool that needs them is written by hand
   ([An http or https object, field by field](#an-http-or-https-object-field-by-field)).
+- **A gRPC service is not asked the gRPC health question.** The question is a request body that starts with
+  zero bytes, and HAProxy's HTTP check cannot send one. Its reply ends in a trailer, which the check cannot
+  read either. Check such a service with an HTTP page it answers, or as a plain TCP check
+  ([HTTP/2 and gRPC to the servers](#http2-and-grpc-to-the-servers)).
 
 
 ## Environment reference

@@ -322,11 +322,17 @@ from haprion.repo_snapshot import PublishError, read_tree_files, resolve_head
 
 prefix = "managed/proxies/"
 secure = sys.argv[2] == "secure"
-policy = load_policy(Path(sys.argv[1]), require_secure=secure)
-config = load_runtime_config(policy, require_secure=secure)
+try:
+    policy = load_policy(Path(sys.argv[1]), require_secure=secure)
+    config = load_runtime_config(policy, require_secure=secure)
+except Exception as exc:
+    why = " ".join(str(exc).split()) or type(exc).__name__
+    print(f"the target release refuses the runtime policy: {why}", file=sys.stderr)
+    raise SystemExit(2)
 written = getattr(proxy_model, "load_written", proxy_model.load_proxy)
 refused = []
 skipped = []
+objects = clusters = drafts = 0
 for cluster_id, cluster in sorted(config.clusters.items()):
     repo = Path(cluster.config_path)
     try:
@@ -336,11 +342,13 @@ for cluster_id, cluster in sorted(config.clusters.items()):
         why = " ".join(str(exc).split()) or type(exc).__name__
         skipped.append(f"skipped cluster {cluster_id}: {why}")
         continue
+    clusters += 1
     for path, document in sorted(files.items()):
         relative = path.removeprefix(prefix)
         if "/" in relative or not relative.endswith(".yaml"):
             continue
         name = relative.removesuffix(".yaml")
+        objects += 1
         try:
             proxy_model.load_proxy(name, document)
         except Exception as exc:
@@ -350,6 +358,7 @@ for draft in json.load(sys.stdin):
     if cluster_id not in config.clusters:
         skipped.append(f"skipped {name} in cluster {cluster_id} ({stage}): the cluster is not in the policy")
         continue
+    drafts += 1
     try:
         written(name, draft["yaml"].encode())
     except Exception as exc:
@@ -358,6 +367,10 @@ for line in skipped[:5]:
     print(line)
 if len(skipped) > 5:
     print(f"and {len(skipped) - 5} more skipped")
+print(
+    f"read {objects} object{'' if objects == 1 else 's'} in {clusters} cluster{'' if clusters == 1 else 's'}, "
+    f"{drafts} drafts and saved changes"
+)
 for line in refused[:5]:
     print(line, file=sys.stderr)
 if len(refused) > 5:
@@ -372,11 +385,17 @@ OBJECTS_CHECK
         asked=$?
     fi
     [[ -z "$said" ]] || sed 's/^/  /' <<<"$said"
-    if [[ "$asked" -ne 0 ]]; then
+    if [[ "$asked" -eq 2 ]]; then
+        die "${target} refuses the runtime policy in force.
+  A key a newer release added to ${objects_policy} has to be removed before
+  rolling back past the release that introduced it; the line above names it."
+    elif [[ "$asked" -ne 0 ]]; then
         die "${target} cannot read the stored objects.
   A field a newer release added to an object has to be removed before rolling
   back past the release that introduced it: publish the object without it, and
   publish or discard a saved change, or discard a draft, that holds it."
+    elif grep -q '^read 0 objects in .*, 0 drafts and saved changes$' <<<"$said" && grep -q '^skipped' <<<"$said"; then
+        log "  skipped  nothing was read; what is named as skipped was not asked"
     elif grep -q '^skipped' <<<"$said"; then
         log "  partly   the target reads what could be read; what is named as skipped was not asked"
     else

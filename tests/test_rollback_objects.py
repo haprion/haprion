@@ -125,6 +125,25 @@ class TheInstallerAsksTheRelease(Cluster):
         self.assertIn("unknown_newer_field", said)
         self.assertIn("current is not moved", said)
 
+    def test_a_policy_the_release_refuses_is_named_as_the_policy_and_not_as_an_object(self) -> None:
+        policy = self.root / "runtime-policy.yaml"
+        policy.write_text("schema_version: 99\nunknown: 1\n")
+        with self.assertRaises(installer.InstallError) as raised:
+            self.ask(policy)
+        said = str(raised.exception)
+        self.assertIn("cannot read the runtime policy in force", said)
+        self.assertIn("the target release refuses the runtime policy", said)
+        self.assertNotIn("Traceback", said)
+        self.assertNotIn("a field a newer release added to an object", said)
+
+    def test_what_was_asked_is_counted(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.ask(self.committed(SHOP))
+        self.assertIn(
+            "install-release: read 1 object in 1 cluster, 0 drafts and saved changes",
+            printed.getvalue(),
+        )
+
     def test_a_manager_without_a_policy_says_that_it_asked_nothing(self) -> None:
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             installer._verify_objects(
@@ -139,6 +158,7 @@ class TheInstallerAsksTheRelease(Cluster):
         self.assertIn(
             "skipped cluster alpha: the repository is not on a branch", printed.getvalue()
         )
+        self.assertIn("read 0 objects in 0 clusters", printed.getvalue())
 
 
 class TheInterfaceRollbackAsksTheRelease(Cluster):
@@ -177,6 +197,7 @@ class TheInterfaceRollbackAsksTheRelease(Cluster):
         done = self.run_step(self.committed(SHOP), "[]")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("the target reads the stored objects", done.stdout)
+        self.assertIn("read 1 object in 1 cluster, 0 drafts and saved changes", done.stdout)
 
     def test_a_stored_object_the_target_refuses_stops_it_naming_object_and_field(self) -> None:
         done = self.run_step(self.committed(NEWER), "[]")
@@ -204,8 +225,27 @@ class TheInterfaceRollbackAsksTheRelease(Cluster):
         done = self.run_step(self.committed(NEWER, detached=True), "[]")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("skipped cluster alpha: the repository is not on a branch", done.stdout)
-        self.assertIn("partly", done.stdout)
+        self.assertIn("read 0 objects in 0 clusters, 0 drafts and saved changes", done.stdout)
+        self.assertIn("skipped  nothing was read", done.stdout)
+        self.assertNotIn("partly", done.stdout)
         self.assertNotRegex(done.stdout, r"\bok\b")
+
+    def test_a_cluster_skipped_beside_one_that_was_read_is_partly(self) -> None:
+        drafts = json.dumps([{"cluster": "beta", "name": "blog", "stage": "draft", "yaml": SHOP}])
+        done = self.run_step(self.committed(SHOP), drafts)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("read 1 object in 1 cluster, 0 drafts and saved changes", done.stdout)
+        self.assertIn("partly", done.stdout)
+
+    def test_a_policy_the_target_refuses_is_named_as_the_policy_without_a_traceback(self) -> None:
+        policy = self.root / "runtime-policy.yaml"
+        policy.write_text("schema_version: 99\nunknown: 1\n")
+        done = self.run_step(policy, "[]")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the target release refuses the runtime policy", done.stdout)
+        self.assertNotIn("Traceback", done.stdout + done.stderr)
+        self.assertIn("old refuses the runtime policy in force", done.stderr)
+        self.assertNotIn("a field a newer release added to an object", done.stderr)
 
     def test_a_draft_of_a_cluster_the_policy_no_longer_lists_holds_nothing_back(self) -> None:
         drafts = json.dumps([{"cluster": "beta", "name": "blog", "stage": "draft", "yaml": NEWER}])

@@ -63,8 +63,7 @@ class InstallReleaseTests(unittest.TestCase):
                 # and one with a cluster holds an object the release refuses with `objects`.
                 archive.writestr(
                     "haprion/proxy_model.py",
-                    "def load_proxy(name, document):\n"
-                    f"{reads}    return None\n",
+                    f"def load_proxy(name, document):\n{reads}    return None\n",
                 )
                 archive.writestr("haprion/git_command.py", "class GitError(Exception):\n    pass\n")
                 archive.writestr(

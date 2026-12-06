@@ -136,7 +136,9 @@ class TheInstallerAsksTheRelease(Cluster):
     def test_a_cluster_that_could_not_be_read_is_named_and_not_called_clean(self) -> None:
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             self.ask(self.committed(NEWER, detached=True))
-        self.assertIn("skipped cluster alpha: the repository is not on a branch", printed.getvalue())
+        self.assertIn(
+            "skipped cluster alpha: the repository is not on a branch", printed.getvalue()
+        )
 
 
 class TheInterfaceRollbackAsksTheRelease(Cluster):
@@ -209,7 +211,9 @@ class TheInterfaceRollbackAsksTheRelease(Cluster):
         drafts = json.dumps([{"cluster": "gone", "name": "blog", "stage": "draft", "yaml": NEWER}])
         done = self.run_step(self.committed(SHOP), drafts)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("skipped blog in cluster gone (draft): the cluster is not in the policy", done.stdout)
+        self.assertIn(
+            "skipped blog in cluster gone (draft): the cluster is not in the policy", done.stdout
+        )
 
     def test_the_step_comes_after_the_schema_and_before_anything_is_switched(self) -> None:
         text = ROLLBACK.read_text()

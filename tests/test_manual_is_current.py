@@ -40,7 +40,9 @@ class TheManualIsCurrent(unittest.TestCase):
         self.assertIn("stops before switching, naming the object and the field", text)
         self.assertIn("every object the clusters store", text)
         # O2-07: a draft is discarded, a saved change published or discarded; skipped is not read.
-        self.assertIn("publish or discard a saved change, or discard a draft, that still carries it", text)
+        self.assertIn(
+            "publish or discard a saved change, or discard a draft, that still carries it", text
+        )
         self.assertIn("are named as skipped, never counted as read", text)
         # O2-04: the exceptions answer says when not_working was read from cut findings.
         self.assertIn("The exceptions answer carries `truncated` too", text)

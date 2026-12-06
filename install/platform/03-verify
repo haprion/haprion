@@ -77,7 +77,7 @@ fi
 step "Column privileges"
 expected_grants=$(cat <<'EOF'
 app_collector	traffic_log	INSERT	backend, bytes, client, cluster, connect_time, event_id, frontend, host, http, method, node, occurred_at, path, queue_time, request_id, request_number, request_time, response_time, rule, server, status, termination, tls, total_time, waf_id, waf_rules, waf_score
-app_collector	waf_match	INSERT	client, cluster, event_id, field, matched, node, object, occurred_at, path, request_id, rule_id
+app_collector	waf_match	INSERT	client, cluster, event_id, field, matched, node, object, observed, occurred_at, path, request_id, rule_id
 app_poller	blocklist_state	INSERT	attempted_at, entries, error, failed_at, fetched_at, name, seen_at, skipped
 app_poller	blocklist_state	SELECT	attempted_at, entries, error, failed_at, fetched_at, name, seen_at, skipped
 app_poller	blocklist_state	UPDATE	attempted_at, entries, error, failed_at, fetched_at, seen_at, skipped
@@ -241,8 +241,8 @@ app_web	status_access	SELECT	added_at, added_by, network
 app_web	traffic_log_read	SELECT	backend, bytes, client, cluster, connect_time, event_id, frontend, host, http, inserted_at, method, node, occurred_at, path, queue_time, request_id, request_number, request_time, response_time, rule, server, status, termination, tls, total_time, waf_id, waf_rules, waf_score
 app_web	update_check	SELECT	attempted_at, checked_at, failing_since, latest_tag, latest_url
 app_web	version_diff	SELECT	cluster, commit, diff, recorded_at
-app_web	waf_finding_client	SELECT	client, cluster, field, hour, object, path, rule_id
-app_web	waf_finding_path	SELECT	cluster, field, hour, last_seen, matched, object, path, requests, rule_id
+app_web	waf_finding_client	SELECT	client, cluster, field, hour, object, observed, path, rule_id
+app_web	waf_finding_path	SELECT	cluster, field, hour, last_seen, matched, object, observed, path, requests, rule_id
 app_worker	audit_event	INSERT	action, actor, cluster, detail, request_id
 app_worker	blocklist	SELECT	auth, ciphertext, description, every_hours, excepts, key_id, name, revision, secret_revision, url, username
 app_worker	cluster_history	SELECT	cluster, error, observed_at, outcome, poll_error, result, warnings

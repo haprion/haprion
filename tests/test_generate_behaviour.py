@@ -3493,8 +3493,9 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             ("/?q=@@version", "942480"),
         ):
             with self.subTest(target=target):
-                status, _, rules = self.ask(target, name="observes")
-                self.assertEqual(status, 200)
+                status, rule, rules = self.ask(target, name="observes")
+                # Let through, and the record says only the observed level found it.
+                self.assertEqual((status, rule), (200, "crs:observe"))
                 self.assertIn(observed, rules.split(","))
                 # An object that blocks at 1 and observes nothing does not run it.
                 self.assertNotIn(observed, self.ask(target, name="blocks")[2].split(","))

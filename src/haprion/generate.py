@@ -3536,6 +3536,18 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
     if large is not None:
         lines.append(f"    http-request del-header {WAF_BODY_CUT} if {host}")
     lines += _verdict(f"{host} {verdict}", "crs", "deny" if waf.mode == "block" else "log")
+    if waf.observe is not None:
+        #
+        # A request only the observed level found something in (B557): the
+        # rules above the blocking level add nothing to the score the verdict
+        # reads, so it is let through with a score of 0 and the rules named.
+        # The record says so, which is how the WAF page counts and lists it.
+        #
+        lines.append(
+            f"    http-request set-var(txn.rule) str(crs:observe) if {host} "
+            "!{ var(txn.rule) -m found } { var(txn.coraza.rule_ids) -m len gt 0 } "
+            "{ var(txn.coraza.anomaly_score) -m int 0 }"
+        )
     #
     # The client left before the engine answered (measured 26-11-01): one hour of
     # a photo app behind the WAF logged 477 requests as 503 `waf-engine:deny`

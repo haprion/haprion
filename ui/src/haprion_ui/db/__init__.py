@@ -395,6 +395,7 @@ from haprion_ui.db.waf import (
     deploys_carrying,
     waf_counted,
     waf_findings,
+    waf_observed,
     waf_request_count,
     waf_verdicts,
 )
@@ -738,6 +739,7 @@ __all__ = [
     "versions_without_diff",
     "waf_counted",
     "waf_findings",
+    "waf_observed",
     "waf_request_count",
     "waf_verdicts",
     "wake_poller",

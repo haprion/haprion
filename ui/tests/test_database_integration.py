@@ -8239,6 +8239,101 @@ class WhenAnExceptionReachedTheNodes(unittest.TestCase):
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")
+class AnObservedMatchIsKeptApart(unittest.TestCase):
+    """B557: a match above the object's blocking level is counted apart, and stays what it was."""
+
+    def connect(self, role_variable: str) -> psycopg.Connection:
+        return psycopg.connect(f"{DSN} user={os.environ[role_variable]}")
+
+    def setUp(self) -> None:
+        # Inside one hour, which the rollup counts by (as WhatAnExceptionLetThroughIsNoFinding).
+        self.now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(
+            minutes=30
+        )
+        self.addCleanup(self.forget)
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            connection.execute("select waf_match_partition((%s::timestamptz)::date)", (self.now,))
+            connection.execute("select traffic_log_partition((%s::timestamptz)::date)", (self.now,))
+            # A row from before 0129, which names no `observed`: it was blocking.
+            connection.execute(
+                "insert into waf_match (event_id, cluster, node, occurred_at, request_id, "
+                "object, rule_id, field, matched, path, client) values "
+                "(%s, 'ob-a', 'node-a', %s, %s, 'shop', 942100, 'ARGS:id', 'x', '/s', '192.0.2.9')",
+                (os.urandom(32), self.now, f"shop.{uuid4()}"),
+            )
+            connection.commit()
+        matches = (
+            # (rule, client, observed): one rule, seen by the observed level and the blocking one
+            (942430, "192.0.2.1", True),
+            (942430, "192.0.2.2", True),
+            (942430, "192.0.2.3", False),
+        )
+        records = (
+            ("crs:observe", "192.0.2.1"),
+            ("crs:observe", "192.0.2.2"),
+            ("crs:deny", "192.0.2.3"),
+        )
+        with self.connect("HAPRION_UI_TEST_COLLECTOR_ROLE") as connection:
+            for index, (rule, client, observed) in enumerate(matches):
+                connection.execute(
+                    "insert into waf_match (event_id, cluster, node, occurred_at, request_id, "
+                    "object, rule_id, field, matched, path, client, observed) values "
+                    "(%s, 'ob-a', 'node-a', %s, %s, 'shop', %s, 'ARGS:q', 'x', '/s', %s, %s)",
+                    (
+                        os.urandom(32),
+                        self.now + timedelta(seconds=index),
+                        f"shop.p{2 if not observed else 1}.{uuid4()}",
+                        rule,
+                        client,
+                        observed,
+                    ),
+                )
+            for index, (verdict, client) in enumerate(records):
+                connection.execute(
+                    "insert into traffic_log (event_id, cluster, node, occurred_at, request_number, "
+                    "client, method, host, path, frontend, backend, server, status, request_time, "
+                    "queue_time, connect_time, response_time, total_time, bytes, rule, waf_id) values "
+                    "(%s, 'ob-a', 'node-a', %s, %s, %s, 'GET', 'shop.example.com', '/s', 'f', 'b', "
+                    "'s', %s, 0, 0, 0, 0, 0, 0, %s, %s)",
+                    (
+                        os.urandom(32),
+                        self.now + timedelta(seconds=index),
+                        index,
+                        client,
+                        403 if verdict == "crs:deny" else 200,
+                        verdict,
+                        f"shop.p1.{uuid4()}",
+                    ),
+                )
+            connection.commit()
+
+    def forget(self) -> None:
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            for table in ("waf_match", "waf_finding_path", "waf_finding_client", "traffic_log"):
+                connection.execute(f"delete from {table} where cluster = 'ob-a'")  # noqa: S608 - fixed names
+            connection.commit()
+
+    def test_findings_keep_the_observed_and_the_blocking_apart(self) -> None:
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            findings = db.waf_findings(
+                connection, clusters=["ob-a"], since=self.now - timedelta(days=1)
+            )
+        self.assertEqual(
+            sorted((f.rule_id, f.observed, f.requests, f.clients) for f in findings),
+            [(942100, False, 1, 1), (942430, False, 1, 1), (942430, True, 2, 2)],
+        )
+
+    def test_observed_requests_are_counted_from_the_record_apart_from_the_refused(self) -> None:
+        since = self.now - timedelta(days=1)
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            observed = db.waf_observed(connection, clusters=["ob-a"], since=since)
+            judged = db.waf_verdicts(connection, clusters=["ob-a"], since=since)
+        self.assertEqual(
+            (observed, judged), ({("ob-a", "shop"): (2, 2)}, {("ob-a", "shop"): (1, 1)})
+        )
+
+
+@unittest.skipUnless(DSN, "run through ui/tools/test-database")
 class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
     """B273: the counters share the rollup with the rule set's matches, and are read apart.
 
@@ -12862,6 +12957,17 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             definition = row[0] if row else ""
         for suffix in self.SEARCH_INDEXES:
             self.assertIn(f"'_{suffix}'", definition)
+
+    def test_a_dump_at_0128_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0129 grants the collector `observed` on `waf_match` and the web the
+        # same column on the two counts (B557), and the counts' trigger keys on it.
+        self.restored_from("0128", grants_differ="0128 does not grant `observed` (0129)")
+        with self.scratch() as connection:
+            row = connection.execute(
+                "select pg_get_functiondef('public.waf_finding_add()'::regprocedure)"
+            ).fetchone()
+            definition = row[0] if row else ""
+        self.assertIn("rule_id, field, hour, path, observed)", definition)
 
     def test_0128_gives_the_days_that_exist_the_search_indexes_and_keeps_the_others(self) -> None:
         """A partition made at 0127 has the four by the head; the ones it had stay (R04)."""

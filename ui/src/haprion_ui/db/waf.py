@@ -28,6 +28,8 @@ class WafFinding:
     matched: str
     paths: list[str]
     path_count: int
+    # Above the object's blocking level when it matched: logged, not counted (B557).
+    observed: bool = False
 
 
 #
@@ -60,7 +62,7 @@ def waf_findings(
     with connection.cursor(row_factory=class_row(WafFinding)) as cursor:
         cursor.execute(
             "with paths as ("
-            "  select cluster, object, rule_id, field, "
+            "  select cluster, object, rule_id, field, observed, "
             "         sum(requests)::int as requests, "
             "         max(last_seen) as last_seen, "
             "         (array_agg(matched order by last_seen desc))[1] as matched, "
@@ -69,19 +71,19 @@ def waf_findings(
             "    from waf_finding_path "
             "   where cluster = any(%(clusters)s) and hour >= date_trunc('hour', %(since)s, 'UTC') "
             "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s) "
-            "   group by cluster, object, rule_id, field"
+            "   group by cluster, object, rule_id, field, observed"
             "), clients as ("
-            "  select cluster, object, rule_id, field, "
+            "  select cluster, object, rule_id, field, observed, "
             "         count(distinct nullif(client, ''))::int as clients "
             "    from waf_finding_client "
             "   where cluster = any(%(clusters)s) and hour >= date_trunc('hour', %(since)s, 'UTC') "
             "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s) "
-            "   group by cluster, object, rule_id, field"
+            "   group by cluster, object, rule_id, field, observed"
             ") "
             "select paths.cluster, paths.object, paths.rule_id, paths.field, paths.requests, "
             "       coalesce(clients.clients, 0) as clients, paths.last_seen, paths.matched, "
-            "       paths.paths, paths.path_count "
-            "  from paths left join clients using (cluster, object, rule_id, field) "
+            "       paths.paths, paths.path_count, paths.observed "
+            "  from paths left join clients using (cluster, object, rule_id, field, observed) "
             " order by paths.last_seen desc "
             " limit %(limit)s",
             {
@@ -259,6 +261,30 @@ def waf_verdicts(
             "  from traffic_log_read "
             " where cluster = any(%(clusters)s) and occurred_at >= %(since)s "
             "   and rule in ('crs:log', 'crs:deny') and waf_id <> '' "
+            " group by 1, 2",
+            {"clusters": list(clusters), "since": since},
+        )
+        return {(row[0], row[1]): (row[2], row[3]) for row in cursor.fetchall()}
+
+
+def waf_observed(
+    connection: Connection[Any], *, clusters: Sequence[str], since: datetime
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """Per cluster and object: requests let through that only an observed level found something in (B557).
+
+    HAProxy writes `crs:observe` on the record exactly then - rules named, a
+    score of 0 - so a request refused for a lower level is counted as refused,
+    and one with nothing found is not counted at all. Read as `waf_verdicts`
+    reads its records, through the same index on `rule`.
+    """
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "select cluster, split_part(waf_id, '.', 1), count(*)::int, "
+            "       count(distinct client)::int "
+            "  from traffic_log_read "
+            " where cluster = any(%(clusters)s) and occurred_at >= %(since)s "
+            "   and rule = 'crs:observe' and waf_id <> '' "
             " group by 1, 2",
             {"clusters": list(clusters), "since": since},
         )

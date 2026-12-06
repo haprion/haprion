@@ -379,7 +379,7 @@ check_restore_limit
 # as bytes: a private key restored world-readable is not the same state merely
 # because its checksum matches. It excludes itself and is generated only after
 # every other file has reached the staging tree.
-/usr/bin/python3 - "$TMPDIR" > "$META/manifest.json" <<'PY'
+/usr/bin/python3 -I - "$TMPDIR" > "$META/manifest.json" <<'PY'
 import hashlib
 import json
 import os

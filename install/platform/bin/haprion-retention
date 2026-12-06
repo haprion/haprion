@@ -759,7 +759,7 @@ for name in DB_NAME DB_ROLE; do
     [[ -n "${!name:-}" ]] || die "${name} is not set in ${config}"
 done
 if [[ -n "${UI_CONFIG:-}" && -r "$UI_CONFIG" ]]; then
-    TRAFFIC_KEEP_DAYS="$(/usr/bin/python3 - "$UI_CONFIG" <<'PY'
+    TRAFFIC_KEEP_DAYS="$(/usr/bin/python3 -I - "$UI_CONFIG" <<'PY'
 import sys
 import tomllib
 with open(sys.argv[1], "rb") as stream:

@@ -129,9 +129,10 @@ if [ "$1" = upgrade ] || [ "$1" = install ]; then
         [ -z "$named" ] || registry=$named
     fi
     if [ -f "$registry" ] && grep -qE '^    bmc:' "$registry"; then
-        echo "haprion-cli: $registry holds a BMC in the form before Haprion 1.3.3. Upgrade \
-to 1.3.4 first, run  sudo systemctl start haprion-bmc-sweep.service  once to move it into \
-the receivers, then upgrade again (install.md, 'Updating')." >&2
+        echo "haprion-cli: $registry holds a BMC in the form before Haprion 1.3.3; nothing was \
+changed and the installed version stays. Upgrade to 1.3.4 first, run  sudo systemctl start \
+haprion-bmc-sweep.service  once to move it into the receivers, then upgrade again (install.md, \
+'Updating')." >&2
         exit 1
     fi
 fi

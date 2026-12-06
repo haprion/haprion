@@ -312,6 +312,36 @@ print(entry_points(group="console_scripts")["haprion-worker"].module.partition("
 }
 
 #
+# Whether the UI release about to run reads every document the installed one
+# has stored: the objects, the network description and the cluster settings of
+# every cluster, and the drafts and saved changes in the database. The
+# installed release counts them (ENUMERATOR, a Python that carries
+# `haprion.stored_documents`) and the target (TARGET) is asked only what its
+# own processes read; RUNNING, if not empty, is the release that runs now, and
+# a document it refuses too does not hold the way back. The command's own code
+# is returned: 0 asked (or skipped, said), 1 the target refuses a document,
+# 2 the runtime policy, 3 the target could not be asked. What it says is
+# printed, and STORED_OUTCOME holds the word of its last line. The same
+# function in lib.sh and haprion-rollback, held together by a test.
+#
+stored_documents_check() {
+    local enumerator="$1" target="$2" running="$3" policy="$4"
+    local DB_NAME="" DB_ROLE="" rows said status=0 compare=()
+    read_admin_file /etc/haprion/ui-admin.conf DB_NAME DB_ROLE || exit 78
+    [[ -n "$DB_NAME" && -n "$DB_ROLE" ]] || die "DB_NAME or DB_ROLE is not set in /etc/haprion/ui-admin.conf"
+    rows="$(psql -U "$DB_ROLE" -d "$DB_NAME" -qtAX -v ON_ERROR_STOP=1 \
+            -c "select jsonb_build_object('drafts', coalesce((select jsonb_agg(jsonb_build_object('cluster', cluster, 'name', object_id, 'stage', stage, 'yaml', yaml) order by cluster, object_id, stage) from proxy_draft where not deleted), '[]'), 'changes', coalesce((select jsonb_agg(jsonb_build_object('cluster', cluster, 'kind', kind, 'document', document) order by cluster, kind) from cluster_change), '[]'))")" \
+        || die "the database did not say its drafts and saved changes"
+    [[ -z "$running" ]] || compare=(--running-python "$running")
+    said="$(timeout 900 "$enumerator" -I -m haprion.stored_documents check --target-python "$target" \
+            "${compare[@]}" --policy "$policy" --secure --rows-on-stdin <<<"$rows" 2>&1)" || status=$?
+    [[ -z "$said" ]] || sed 's/^/  /' <<<"$said"
+    # shellcheck disable=SC2034  # read by the caller
+    STORED_OUTCOME="$(sed -n 's/^outcome: //p' <<<"$said" | tail -1)"
+    return "$status"
+}
+
+#
 # What the worker's sandbox opens beyond the product's own directories, read
 # from the runtime policy by the current release (haprion.config,
 # worker_writable_paths). One line, space separated.
@@ -489,7 +519,7 @@ render_real_ip() {
     read -ra entries <<<"$1"
     echo "# Written by 05-platform-nginx from TRUSTED_PROXIES. Edit the answers file, not this."
     for entry in "${entries[@]}"; do
-        if ! python3 -c 'import ipaddress, sys
+        if ! python3 -I -c 'import ipaddress, sys
 network = ipaddress.ip_network(sys.argv[1], strict=False)
 sys.exit(1 if network.prefixlen == 0 else 0)' "$entry" 2>/dev/null; then
             echo "TRUSTED_PROXIES: ${entry} is not an address or a network narrower than every address" >&2

@@ -1472,16 +1472,13 @@ class ARealDatabase(unittest.TestCase):
             self.assertEqual([job.payload["changes"][0]["id"] for job in found], [kept])
             connection.rollback()
 
-    def test_the_rollback_asks_the_database_for_every_draft_and_saved_change(self) -> None:
-        """The query `haprion-rollback` runs, taken from the script, against the real columns."""
+    def test_the_check_of_the_stored_documents_asks_for_every_draft_and_saved_change(self) -> None:
+        """The query `stored_documents_check` runs, taken from lib.sh, against the real columns."""
 
-        script = Path(__file__).resolve().parents[2] / "install/platform/bin/haprion-rollback"
-        found = re.search(
-            r'-c "(select coalesce\(jsonb_agg.*? from proxy_draft where not deleted)"',
-            script.read_text(),
-        )
+        script = Path(__file__).resolve().parents[2] / "install/lib.sh"
+        found = re.search(r'-c "(select jsonb_build_object\(.*?)"\)" \\\n', script.read_text())
         if found is None:
-            self.fail("the rollback no longer asks the database for the drafts")
+            self.fail("lib.sh no longer asks the database for the drafts and saved changes")
         with self.connect() as connection, connection.cursor() as cursor:
             for name, stage, deleted in (
                 ("shop", "draft", False),
@@ -1493,13 +1490,27 @@ class ARealDatabase(unittest.TestCase):
                     "stage, deleted) values ('alpha', %s, %s, %s, 'admin', %s, %s)",
                     (name, f"schema: 1 # {stage}", "a" * 40, stage, deleted),
                 )
+            for kind in ("settings", "network"):
+                cursor.execute(
+                    "insert into cluster_change (cluster, kind, document, base_hash, updated_by) "
+                    "values ('alpha', %s, %s, %s, 'admin')",
+                    (kind, f"# {kind}", "a" * 40),
+                )
             cursor.execute(found.group(1))
             rows = _first(cursor)
             self.assertEqual(
-                [(row["cluster"], row["name"], row["stage"]) for row in rows],
+                [(row["cluster"], row["name"], row["stage"]) for row in rows["drafts"]],
                 [("alpha", "shop", "draft"), ("alpha", "shop", "saved")],
             )
-            self.assertEqual(rows[0]["yaml"], "schema: 1 # draft")
+            self.assertEqual(rows["drafts"][0]["yaml"], "schema: 1 # draft")
+            self.assertEqual(
+                [(row["cluster"], row["kind"], row["document"]) for row in rows["changes"]],
+                [("alpha", "network", "# network"), ("alpha", "settings", "# settings")],
+            )
+            cursor.execute("delete from proxy_draft")
+            cursor.execute("delete from cluster_change")
+            cursor.execute(found.group(1))
+            self.assertEqual(_first(cursor), {"drafts": [], "changes": []})
             connection.rollback()
 
     def test_a_package_s_publish_is_the_evidence_for_each_row_it_carried(self) -> None:

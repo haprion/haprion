@@ -253,85 +253,6 @@ def _verify_imports(python: Path, lib_dir: Path, modules: set[str]) -> None:
         raise InstallError(f"installed package import verification failed: {exc}") from exc
 
 
-#
-# What the release about to be current says of each stored object, in its own
-# model (the same text, held together by a test, as in `haprion-rollback`).
-# Run by the release's interpreter, never ours: the answer is whatever that
-# release's `load_proxy` says. The committed tree of each cluster is read, as
-# its objects helper does; `argv` is the policy and `secure` or `plain`.
-# Drafts arrive on stdin as JSON, an empty list where there are none.
-#
-OBJECTS_CHECK = """\
-# OBJECTS_CHECK_BEGIN
-import json
-import sys
-from pathlib import Path
-
-from haprion import proxy_model
-from haprion.config import load_policy, load_runtime_config
-from haprion.git_command import GitError
-from haprion.repo_snapshot import PublishError, read_tree_files, resolve_head
-
-prefix = "managed/proxies/"
-secure = sys.argv[2] == "secure"
-try:
-    policy = load_policy(Path(sys.argv[1]), require_secure=secure)
-    config = load_runtime_config(policy, require_secure=secure)
-except Exception as exc:
-    why = " ".join(str(exc).split()) or type(exc).__name__
-    print(f"the target release refuses the runtime policy: {why}", file=sys.stderr)
-    raise SystemExit(2)
-written = getattr(proxy_model, "load_written", proxy_model.load_proxy)
-refused = []
-skipped = []
-objects = clusters = drafts = 0
-for cluster_id, cluster in sorted(config.clusters.items()):
-    repo = Path(cluster.config_path)
-    try:
-        _, head = resolve_head(repo)
-        files = read_tree_files(repo, head, (prefix,))
-    except (GitError, PublishError) as exc:
-        why = " ".join(str(exc).split()) or type(exc).__name__
-        skipped.append(f"skipped cluster {cluster_id}: {why}")
-        continue
-    clusters += 1
-    for path, document in sorted(files.items()):
-        relative = path.removeprefix(prefix)
-        if "/" in relative or not relative.endswith(".yaml"):
-            continue
-        name = relative.removesuffix(".yaml")
-        objects += 1
-        try:
-            proxy_model.load_proxy(name, document)
-        except Exception as exc:
-            refused.append(f"{name} in cluster {cluster_id}: {exc}")
-for draft in json.load(sys.stdin):
-    name, cluster_id, stage = draft["name"], draft["cluster"], draft["stage"]
-    if cluster_id not in config.clusters:
-        skipped.append(f"skipped {name} in cluster {cluster_id} ({stage}): the cluster is not in the policy")
-        continue
-    drafts += 1
-    try:
-        written(name, draft["yaml"].encode())
-    except Exception as exc:
-        refused.append(f"{name} in cluster {cluster_id} ({stage}): {exc}")
-for line in skipped[:5]:
-    print(line)
-if len(skipped) > 5:
-    print(f"and {len(skipped) - 5} more skipped")
-print(
-    f"read {objects} object{'' if objects == 1 else 's'} in {clusters} cluster{'' if clusters == 1 else 's'}, "
-    f"{drafts} drafts and saved changes"
-)
-for line in refused[:5]:
-    print(line, file=sys.stderr)
-if len(refused) > 5:
-    print(f"and {len(refused) - 5} more", file=sys.stderr)
-raise SystemExit(1 if refused else 0)
-# OBJECTS_CHECK_END
-"""
-
-
 def _verify_configuration(
     python: Path, lib_dir: Path, policy: Path | None, *, release_id: str, secure: bool
 ) -> None:
@@ -370,69 +291,111 @@ def _verify_configuration(
         raise InstallError(
             f"release {release_id} cannot read the configuration in force ({said}); "
             "current is not moved. Configuration follows the same expand/contract rule as "
-            "the schema: a key added for a newer release has to be removed before going "
-            "back past the release that introduced it"
+            f"the schema: a key release {release_id} does not know has to be removed before "
+            "it can become current"
         )
+
+
+#
+# Run in the release about to be current, which counts what is stored and asks
+# itself what it reads: the one command `haprion-rollback` and
+# `update-platform-release` run too (`haprion.stored_documents`).
+#
+STORED_DOCUMENTS = (
+    "import sys;sys.path.insert(0,sys.argv[1]);"
+    "from haprion.stored_documents import main;raise SystemExit(main(sys.argv[2:]))"
+)
+STORED_DOCUMENTS_SECONDS = 900
 
 
 def _verify_objects(
-    python: Path, lib_dir: Path, policy: Path | None, *, release_id: str, secure: bool
+    python: Path,
+    lib_dir: Path,
+    policy: Path | None,
+    *,
+    release_id: str,
+    secure: bool,
+    running_lib: Path | None = None,
 ) -> None:
-    """Whether the release about to be current reads every object the clusters store.
+    """Whether the release about to be current reads every document the clusters store.
 
     The same question as for the configuration, and for the same reason: a
-    field a newer release added to an object (`waf.observe`) is refused by an
-    older release's model, which then cannot publish the cluster. Asked of the
-    release's own `load_proxy`, so the answer is what that release says; the
-    objects are the committed trees the objects helper reads. Asked where a
-    policy exists, as for the configuration; where none does, or a cluster could
-    not be read, that is printed, never taken for a clean answer.
+    field a newer release added to an object (`waf.observe`) or to the cluster
+    settings is refused by an older release's model, which then cannot publish
+    the cluster. The release counts what the committed trees hold and asks its
+    own model functions; a document the release now running refuses too is
+    named and does not hold it back. Drafts and saved changes are the
+    database's and are asked by the interface's update and rollback; the
+    installer has no database and says so. Where no policy exists, or a cluster
+    could not be read, that is printed, never taken for a clean answer.
     """
 
-    if policy is None or not policy.exists():
-        print(
-            "install-release: skipped the stored objects: there is no runtime policy to read them by"
-        )
+    if policy is None:
+        print("install-release: skipped  no runtime policy: nothing stored was asked")
         return
+    command = [
+        str(python),
+        "-I",
+        "-c",
+        STORED_DOCUMENTS,
+        str(lib_dir),
+        "check",
+        "--target-python",
+        str(python),
+        "--target-path",
+        str(lib_dir),
+        "--policy",
+        str(policy),
+        "--secure" if secure else "--plain",
+    ]
+    if running_lib is not None:
+        command += ["--running-python", str(python), "--running-path", str(running_lib)]
     try:
         completed = subprocess.run(  # noqa: S603 - validated absolute interpreter, fixed code
-            [
-                str(python),
-                "-I",
-                "-c",
-                "import sys;sys.path.insert(0,sys.argv[3]);exec(sys.argv[4])",
-                str(policy),
-                "secure" if secure else "plain",
-                str(lib_dir),
-                OBJECTS_CHECK,
-            ],
-            input="[]",
+            command,
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=STORED_DOCUMENTS_SECONDS,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise InstallError(
-            f"release {release_id} could not be asked to read the stored objects: {exc}"
+            f"release {release_id} could not be asked to read the stored documents: {exc}"
         ) from exc
-    for line in completed.stdout.splitlines():
-        print(f"install-release: {line}")
+    lines = completed.stdout.splitlines()
+    #
+    # What stands in the error is not printed twice, and the word the command
+    # ends on is for programs.
+    #
+    held = [
+        line
+        for line in lines
+        if line.startswith("refused ") and not line.startswith("refused by both")
+    ]
+    for line in lines:
+        if line not in held and not line.startswith("outcome: "):
+            print(f"install-release: {line}")
+    if completed.returncode == 0:
+        return
+    said = "; ".join(held or [line for line in lines if line.startswith("could not be asked")])
+    if completed.returncode == 1:
+        raise InstallError(
+            f"release {release_id} cannot read the stored documents ({said}); current is not "
+            f"moved. A field release {release_id} does not know has to be removed, and the "
+            "object, the network or the settings published without it, before it can become "
+            "current"
+        )
     if completed.returncode == 2:
-        said = "; ".join(completed.stderr.strip().splitlines() or ["no reason given"])
         raise InstallError(
-            f"release {release_id} cannot read the runtime policy in force ({said}); "
-            "current is not moved. A key a newer release added to the policy has to be "
-            "removed before going back past the release that introduced it"
+            f"release {release_id} cannot read the runtime policy in force ({said}); current is "
+            f"not moved. A key release {release_id} does not know has to be removed from the "
+            "policy before it can become current"
         )
-    if completed.returncode != 0:
-        said = "; ".join(completed.stderr.strip().splitlines() or ["no reason given"])
-        raise InstallError(
-            f"release {release_id} cannot read the objects in force ({said}); "
-            "current is not moved. A field a newer release added to an object has to be "
-            "removed, and the object published, before going back past the release that "
-            "introduced it"
-        )
+    detail = said or (completed.stderr.strip().splitlines() or [f"code {completed.returncode}"])[-1]
+    raise InstallError(
+        f"release {release_id} could not be asked about the stored documents ({detail}); "
+        "current is not moved"
+    )
 
 
 def _verify_node_package(
@@ -668,12 +631,18 @@ def install_release(
     _verify_configuration(
         python, final_release / "lib", policy, release_id=release_id, secure=require_root
     )
-    _verify_objects(
-        python, final_release / "lib", policy, release_id=release_id, secure=require_root
-    )
     current = target / "current"
     if current.exists() and not current.is_symlink():
         raise InstallError("current exists but is not a symlink")
+    running_lib = current.resolve() / "lib" if current.is_symlink() else None
+    _verify_objects(
+        python,
+        final_release / "lib",
+        policy,
+        release_id=release_id,
+        secure=require_root,
+        running_lib=running_lib if running_lib is not None and running_lib.is_dir() else None,
+    )
     previous_id = Path(os.readlink(current)).name if current.is_symlink() else None
     temporary_link = target / f".current.{os.getpid()}"
     try:
@@ -754,6 +723,28 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _say_how_the_package_is_finished(target: Path) -> None:
+    """What stands after a refusal inside a package's install script, and the way on.
+
+    The package is unpacked and not configured: its files stand beside the
+    release that is still current. `dpkg --configure -a` runs the activation
+    again once the cause is gone; the package that was installed before, put
+    in again, is the way to stay.
+    """
+
+    if not os.environ.get("DPKG_MAINTSCRIPT_PACKAGE"):
+        return
+    current = target / "current"
+    stays = Path(os.readlink(current)).name if current.is_symlink() else None
+    said = "install-release: the package is unpacked and not configured"
+    if stays:
+        said += f", and {stays} is still current"
+    said += ". When what is said above is corrected: sudo dpkg --configure -a."
+    if stays:
+        said += " To stay on the release that was installed, install its package again."
+    print(said, file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
@@ -773,6 +764,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     except InstallError as exc:
         print(f"install-release: ERROR: {exc}", file=sys.stderr)
+        _say_how_the_package_is_finished(args.target)
         return 1
     print(f"Installed Haprion release: {release_id}")
     print(f"Current: {args.target / 'current'}")

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -10,6 +13,8 @@ import unittest
 import zipfile
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 from haprion import (
     carried_package,
@@ -37,6 +42,10 @@ SPEC.loader.exec_module(install_release_module)
 
 
 class InstallReleaseTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # What the installer prints while it runs is the run's, not the test's.
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
     def make_wheel(
         self, root: Path, *, config: str | None = None, objects: str | None = None
     ) -> tuple[Path, str]:
@@ -47,30 +56,28 @@ class InstallReleaseTests(unittest.TestCase):
             if config is not None:
                 # A reader that accepts, or refuses with `config` (11-03).
                 refuse = "" if config == "ok" else f"    raise ValueError({config!r})\n"
-                clusters = "{}" if objects is None else "{'alpha': cluster}"
-                files = "{}" if objects is None else "{'managed/proxies/shop.yaml': b'x'}"
-                reads = "" if objects in (None, "ok") else f"    raise ValueError({objects!r})\n"
                 archive.writestr(
                     "haprion/config.py",
                     "def load_policy(path, require_secure=True):\n"
                     f"{refuse}    return path\n"
                     "def load_runtime_config(policy, require_secure=True):\n"
-                    "    import types\n"
-                    "    cluster = types.SimpleNamespace(config_path='/nowhere')\n"
-                    f"    return types.SimpleNamespace(clusters={clusters})\n",
+                    "    return policy\n",
                 )
-                # What the objects check imports; a stub with no cluster reads none,
-                # and one with a cluster holds an object the release refuses with `objects`.
-                archive.writestr(
-                    "haprion/proxy_model.py",
-                    f"def load_proxy(name, document):\n{reads}    return None\n",
+                # The one command that counts and asks (`haprion.stored_documents`), as far as the
+                # installer sees it: it echoes the arguments it got, and refuses one object with
+                # `objects` as a release whose model reads nothing newer would.
+                refusal = (
+                    ""
+                    if objects in (None, "ok")
+                    else f"    print('refused shop in cluster alpha: ' + {objects!r})\n"
+                    "    print('outcome: refused')\n    return 1\n"
                 )
-                archive.writestr("haprion/git_command.py", "class GitError(Exception):\n    pass\n")
                 archive.writestr(
-                    "haprion/repo_snapshot.py",
-                    "class PublishError(Exception):\n    pass\n"
-                    f"def read_tree_files(repo, tree, paths=()):\n    return {files}\n"
-                    "def resolve_head(repo):\n    return 'main', 'a' * 40\n",
+                    "haprion/stored_documents.py",
+                    "def main(argv):\n"
+                    "    print('args: ' + ' '.join(argv))\n"
+                    f"{refusal}"
+                    "    print('outcome: ok')\n    return 0\n",
                 )
             archive.writestr(
                 "haprion/compatibility.json",
@@ -97,6 +104,16 @@ class InstallReleaseTests(unittest.TestCase):
             )
         digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
         return wheel, digest
+
+    @staticmethod
+    def install(**arguments: Any) -> tuple[str, str]:
+        """`install_release` with its printed lines, which are the test's and not the run's."""
+
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            release_id = install_release_module.install_release(
+                python=Path(sys.executable), require_root=False, **arguments
+            )
+        return release_id, printed.getvalue()
 
     def make_package(self, root: Path) -> tuple[Path, str]:
         files = {path: f"# {path}\n".encode() for path in node_package.CONTENTS}
@@ -160,33 +177,27 @@ class InstallReleaseTests(unittest.TestCase):
             policy.write_text("schema_version: 1\n")
             target = work / "target"
             accepting = self.make_wheel(work / "first", config="ok")
-            first = install_release_module.install_release(
-                wheel=accepting[0],
-                expected_sha256=accepting[1],
-                target=target,
-                python=Path(sys.executable),
-                require_root=False,
-                policy=policy,
+            first, _ = self.install(
+                wheel=accepting[0], expected_sha256=accepting[1], target=target, policy=policy
             )
             refusing = self.make_wheel(work / "second", config="unknown key vrrp_router_id")
             with self.assertRaisesRegex(
                 install_release_module.InstallError, "unknown key vrrp_router_id.*not moved"
-            ):
-                install_release_module.install_release(
-                    wheel=refusing[0],
-                    expected_sha256=refusing[1],
-                    target=target,
-                    python=Path(sys.executable),
-                    require_root=False,
-                    policy=policy,
+            ) as raised:
+                self.install(
+                    wheel=refusing[0], expected_sha256=refusing[1], target=target, policy=policy
                 )
+            # D08: an upgrade is refused for the same reason, so the text names the release and no direction.
+            self.assertIn("release 0.1.0-", str(raised.exception))
+            self.assertNotIn("going back", str(raised.exception))
+            self.assertNotIn("back past", str(raised.exception))
             self.assertEqual((target / "current").resolve().name, first)
             for path in sorted(target.rglob("*"), reverse=True):
                 if not path.is_symlink():
                     path.chmod(0o700 if path.is_dir() else 0o600)
 
     def test_a_release_that_cannot_read_a_stored_object_does_not_become_current(self) -> None:
-        """B559: the command line asks the target's own `load_proxy` before `current` moves."""
+        """B559: the command line asks the target's own model before `current` moves."""
 
         with tempfile.TemporaryDirectory() as raw:
             work = Path(raw).resolve()
@@ -197,19 +208,78 @@ class InstallReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 install_release_module.InstallError,
                 "shop in cluster alpha: unknown field waf.observe.*current is not moved",
-            ):
-                install_release_module.install_release(
-                    wheel=refusing[0],
-                    expected_sha256=refusing[1],
-                    target=target,
-                    python=Path(sys.executable),
-                    require_root=False,
-                    policy=policy,
+            ) as raised:
+                self.install(
+                    wheel=refusing[0], expected_sha256=refusing[1], target=target, policy=policy
                 )
+            self.assertNotIn("going back", str(raised.exception))
+            self.assertIn("release 0.1.0-", str(raised.exception))
             self.assertFalse((target / "current").exists())
             for path in sorted(target.rglob("*"), reverse=True):
                 if not path.is_symlink():
                     path.chmod(0o700 if path.is_dir() else 0o600)
+
+    def test_the_installer_runs_the_one_command_and_names_the_release_that_runs(self) -> None:
+        """D02: the same command as the interface's update and rollback; no database, so no rows."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            work = Path(raw).resolve()
+            policy = work / "runtime-policy.yaml"
+            policy.write_text("schema_version: 1\n")
+            target = work / "target"
+            first = self.make_wheel(work / "first", config="ok")
+            first_id, printed = self.install(
+                wheel=first[0], expected_sha256=first[1], target=target, policy=policy
+            )
+            self.assertNotIn("--running-python", printed)
+            self.assertIn("--target-python", printed)
+            self.assertIn(f"--policy {policy} --plain", printed)
+            self.assertNotIn("--rows-on-stdin", printed)
+            # A second release: the one that runs now is named, by its library.
+            second = work / "second"
+            second.mkdir()
+            with zipfile.ZipFile(first[0]) as archive:
+                changed = second / first[0].name
+                with zipfile.ZipFile(changed, "w") as out:
+                    for item in archive.infolist():
+                        out.writestr(item, archive.read(item))
+                    out.writestr("haprion/extra.py", "")
+            digest = hashlib.sha256(changed.read_bytes()).hexdigest()
+            _, printed = self.install(
+                wheel=changed, expected_sha256=digest, target=target, policy=policy
+            )
+            self.assertIn(f"--running-python {sys.executable}", printed)
+            self.assertIn(f"--running-path {target / 'releases' / first_id / 'lib'}", printed)
+            for path in sorted(target.rglob("*"), reverse=True):
+                if not path.is_symlink():
+                    path.chmod(0o700 if path.is_dir() else 0o600)
+
+    def test_a_refusal_in_a_package_script_says_what_stands_and_the_command_that_finishes_it(
+        self,
+    ) -> None:
+        """D09: dpkg leaves the package unpacked and not configured when its postinst fails."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            target = Path(raw).resolve() / "target"
+            (target / "releases" / "old-release").mkdir(parents=True)
+            (target / "current").symlink_to("releases/old-release")
+            arguments = ["--wheel", "/nowhere/x.whl", "--sha256", "0" * 64, "--target", str(target)]
+            for dpkg in ("haprion-cli", None):
+                with self.subTest(dpkg=dpkg):
+                    environment = {"DPKG_MAINTSCRIPT_PACKAGE": dpkg} if dpkg else {}
+                    with (
+                        mock.patch.dict(os.environ, environment),
+                        contextlib.redirect_stderr(io.StringIO()) as said,
+                    ):
+                        if dpkg is None:
+                            os.environ.pop("DPKG_MAINTSCRIPT_PACKAGE", None)
+                        self.assertEqual(install_release_module.main(arguments), 1)
+                    if dpkg:
+                        self.assertIn("sudo dpkg --configure -a", said.getvalue())
+                        self.assertIn("old-release is still current", said.getvalue())
+                        self.assertIn("install its package again", said.getvalue())
+                    else:
+                        self.assertNotIn("dpkg", said.getvalue())
 
     def test_the_waf_engine_package_travels_in_the_release_and_is_found_there(self) -> None:
         """B298: a restored node that ran the engine gets the release's."""

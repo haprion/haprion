@@ -55,7 +55,7 @@ NODE_INSTALLATION="${NODE_INSTALLATION:-/etc/haprion/node-installation.json}"
 #
 record_node_installation() {
     local sbin="$1" node_installation
-    node_installation="$(/usr/bin/python3 - "$NODE_API" "$sbin" "${SCRIPTS[@]}" <<'PY'
+    node_installation="$(/usr/bin/python3 -I - "$NODE_API" "$sbin" "${SCRIPTS[@]}" <<'PY'
 import hashlib
 import json
 import sys

@@ -39,6 +39,9 @@ class TheManualIsCurrent(unittest.TestCase):
         self.assertIn("set *Observe* to *no* in the form and publish the object", text)
         self.assertIn("stops before switching, naming the object and the field", text)
         self.assertIn("every object the clusters store", text)
+        # O2-07: a draft is discarded, a saved change published or discarded; skipped is not read.
+        self.assertIn("publish or discard a saved change, or discard a draft, that still carries it", text)
+        self.assertIn("are named as skipped, never counted as read", text)
         self.assertNotIn("Saving is not enough", text)
         self.assertNotIn("again in the form with the field empty", text)
         self.assertIn(

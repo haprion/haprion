@@ -182,6 +182,8 @@ class TheInterfaceRollbackAsksTheRelease(Cluster):
         self.assertIn("shop in cluster alpha", done.stdout)
         self.assertIn("unknown_newer_field", done.stdout)
         self.assertIn("old cannot read the stored objects", done.stderr)
+        self.assertIn("publish the object without it", done.stderr)
+        self.assertIn("discard a draft", done.stderr)
 
     def test_a_saved_change_the_target_refuses_stops_it_too(self) -> None:
         drafts = json.dumps([{"cluster": "alpha", "name": "blog", "stage": "saved", "yaml": NEWER}])

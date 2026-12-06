@@ -374,8 +374,9 @@ OBJECTS_CHECK
     [[ -z "$said" ]] || sed 's/^/  /' <<<"$said"
     if [[ "$asked" -ne 0 ]]; then
         die "${target} cannot read the stored objects.
-  A field a newer release added to an object has to be removed, and the object
-  published, before rolling back past the release that introduced it."
+  A field a newer release added to an object has to be removed before rolling
+  back past the release that introduced it: publish the object without it, and
+  publish or discard a saved change, or discard a draft, that holds it."
     elif grep -q '^skipped' <<<"$said"; then
         log "  partly   the target reads what could be read; what is named as skipped was not asked"
     else

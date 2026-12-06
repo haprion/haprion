@@ -6302,9 +6302,11 @@ interface down, for three reasons, none of them visible from the symlink:
   database schema:** a key added for a newer release has to be removed before rolling back past the
   release that introduced it. The same holds for a field in an object's document: one that a newer
   release added (such as `waf.observe`) is refused by the older release, which then cannot publish the
-  cluster. The command asks the target to read every published object and every saved change, and stops
-  before switching, naming the object and the field. Remove the field first: set *Observe* to *no* in
-  the form and publish the object, and publish or discard a saved change that still carries it.
+  cluster. The command asks the target to read every published object, every saved change and every
+  draft, and stops before switching, naming the object and the field. Remove the field first: set
+  *Observe* to *no* in the form and publish the object, and publish or discard a saved change, or
+  discard a draft, that still carries it. A cluster whose repository cannot be read (it is on no branch)
+  and a draft of a cluster that is no longer listed are named as skipped, never counted as read.
 - **Units name programs.** A systemd unit installed for a newer release can start a program an older
   release does not contain.
 - **The schema may be newer than the target.** After an update, the database is at the new release's

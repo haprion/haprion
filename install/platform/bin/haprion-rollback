@@ -31,6 +31,9 @@ set -Eeuo pipefail
 
 CONFIG=/etc/haprion/ui.toml
 SERVICES=(haprion-web haprion-worker haprion-poller)
+# The account the web runs as, which reads the stored documents in drift: the account of
+# install/manager-accounts.sh and of the unit's User=, held equal by a test.
+WEB_USER=_haprion-web
 
 log()  { echo "[$(date '+%H:%M:%S')] $*"; }
 step() { echo; echo "== $*"; }
@@ -135,32 +138,37 @@ print(entry_points(group="console_scripts")["haprion-worker"].module.partition("
 
 #
 # Whether the UI release about to run reads every document the installed one
-# has stored: the objects, the network description and the cluster settings of
-# every cluster, and the drafts and saved changes in the database. The
-# installed release counts them (ENUMERATOR, a Python that carries
+# has stored: the objects, the network description, the cluster settings and
+# the reservations of every cluster, and the drafts and saved changes in the
+# database. A release counts them (ENUMERATOR, a Python that carries
 # `haprion.stored_documents`) and the target (TARGET) is asked only what its
-# own processes read; RUNNING, if not empty, is the release that runs now, and
-# a document it refuses too does not hold the way back. The command's own code
-# is returned: 0 asked (or skipped, said), 1 the target refuses a document,
-# 2 the runtime policy, 3 the target could not be asked. What it says is
-# printed, and STORED_OUTCOME holds the word of its last line. The same
-# function in lib.sh and haprion-rollback, held together by a test.
+# own processes read, as the account that reads it in drift (WEB_USER);
+# RUNNING, if not empty, is the release that runs now, and a document it
+# refuses too does not hold the way back. The three names are what the lines
+# call the releases. What it says is printed, and STORED_OUTCOME holds the word
+# of its last line. STORED_VERDICT is what the caller acts on: the command's
+# code and that word together - `refused` and `policy` only when the command
+# says so, and everything else that is not an answer, a crash or a time limit
+# included, `unasked`: Python gives 1 for a crash too. The same function in
+# lib.sh and haprion-rollback, held together by a test.
 #
 stored_documents_check() {
     local enumerator="$1" target="$2" running="$3" policy="$4"
-    local DB_NAME="" DB_ROLE="" rows said status=0 compare=()
-    read_admin_file /etc/haprion/ui-admin.conf DB_NAME DB_ROLE || exit 78
-    [[ -n "$DB_NAME" && -n "$DB_ROLE" ]] || die "DB_NAME or DB_ROLE is not set in /etc/haprion/ui-admin.conf"
-    rows="$(psql -U "$DB_ROLE" -d "$DB_NAME" -qtAX -v ON_ERROR_STOP=1 \
-            -c "select jsonb_build_object('drafts', coalesce((select jsonb_agg(jsonb_build_object('cluster', cluster, 'name', object_id, 'stage', stage, 'yaml', yaml) order by cluster, object_id, stage) from proxy_draft where not deleted), '[]'), 'changes', coalesce((select jsonb_agg(jsonb_build_object('cluster', cluster, 'kind', kind, 'document', document) order by cluster, kind) from cluster_change), '[]'))")" \
-        || die "the database did not say its drafts and saved changes"
-    [[ -z "$running" ]] || compare=(--running-python "$running")
+    local target_name="$5" running_name="$6" counter_name="$7"
+    local said status=0 compare=()
+    [[ -z "$running" ]] || compare=(--running-python "$running" --running-name "$running_name")
     said="$(timeout 900 "$enumerator" -I -m haprion.stored_documents check --target-python "$target" \
-            "${compare[@]}" --policy "$policy" --secure --rows-on-stdin <<<"$rows" 2>&1)" || status=$?
+            --target-name "$target_name" --counter-name "$counter_name" "${compare[@]}" \
+            --policy "$policy" --secure --rows-from-database --ask-as "$WEB_USER" 2>&1)" || status=$?
     [[ -z "$said" ]] || sed 's/^/  /' <<<"$said"
     # shellcheck disable=SC2034  # read by the caller
     STORED_OUTCOME="$(sed -n 's/^outcome: //p' <<<"$said" | tail -1)"
-    return "$status"
+    case "${status}:${STORED_OUTCOME}" in
+        0:ok|0:partly|0:skipped) STORED_VERDICT=asked ;;
+        1:refused)               STORED_VERDICT=refused ;;
+        2:policy)                STORED_VERDICT=policy ;;
+        *)                       STORED_VERDICT=unasked ;;
+    esac
 }
 
 [[ $EUID -eq 0 ]] || die "run this with sudo"
@@ -344,36 +352,35 @@ step "Can the target read the stored documents?"
 # release added to a stored document (waf.observe in an object, a setting in
 # the cluster settings) is refused by an older release's model, and the cluster
 # then cannot be published. The release the package installed counts what is
-# stored - the objects, network and settings of every cluster, the drafts and
-# the saved changes - and the target's own model functions are asked about what
-# its processes read; what the running release refuses too does not hold it
-# back. Asked here, after the wait and as close to the switch as the script
-# gets: what is saved while the worker's jobs finish is asked too. The same
-# command as `update-platform-release` and the CLI installer run.
+# stored - the objects, network, settings and reservations of every cluster, the
+# drafts and the saved changes - and the target's own readers are asked, as the
+# web account, about what its processes read; what the running release refuses
+# too does not hold it back. Asked here, after the wait and as close to the
+# switch as the script gets: what is saved while the worker's jobs finish is
+# asked too. The same command as `update-platform-release` and the CLI
+# installer run.
 #
 objects_policy=/etc/haprion/runtime-policy.yaml
-asked=0
 stored_documents_check "$packaged_python" "$target_python" "${link}/venv/bin/python" "$objects_policy" \
-    || asked=$?
-if [[ "$asked" -eq 2 ]]; then
-    die "${target} refuses the runtime policy in force.
-  A key ${target} does not know has to be removed from ${objects_policy} before
-  ${target} can become current; the line above names it."
-elif [[ "$asked" -eq 1 ]]; then
-    die "${target} cannot read the stored documents.
-  Each line above names a document and why. A field ${target} does not know has to
-  be removed before it can become current: publish the object, the network or the
-  settings without it, publish or discard a saved change, or discard a draft, that
-  holds it."
-elif [[ "$asked" -ne 0 ]]; then
-    die "${target} could not be asked about the stored documents, so nothing was switched.
-  The lines above say why."
-fi
+    "$target" "$current" "$packaged"
+case "$STORED_VERDICT" in
+    asked) ;;
+    policy)
+        die "${target} refuses the runtime policy in force, so nothing was switched.
+  The line above names what it refuses: remove it from ${objects_policy} before
+  ${target} can become current." ;;
+    refused)
+        die "${target} cannot read the stored documents, so nothing was switched.
+  Each line above names a document and why; correct it, publish it or discard it
+  before ${target} can become current." ;;
+    *)
+        die "${target} could not be asked about the stored documents, so nothing was switched.
+  The lines above say why." ;;
+esac
 case "$STORED_OUTCOME" in
     ok)      log "  ok       the target reads the stored documents" ;;
-    partly)  log "  partly   the target reads what was asked; what is named above was not asked, or both releases refuse it" ;;
+    partly)  log "  partly   the target reads what was asked; what is named above was not asked, or will be refused at publish, or both releases refuse it" ;;
     skipped) log "  skipped  nothing was asked; what is named above was not" ;;
-    *)       die "the check of the stored documents did not say what it found, so nothing was switched" ;;
 esac
 
 step "Switching"

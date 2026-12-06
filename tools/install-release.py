@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from collections.abc import Sequence
 from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
 
@@ -299,13 +300,34 @@ def _verify_configuration(
 #
 # Run in the release about to be current, which counts what is stored and asks
 # itself what it reads: the one command `haprion-rollback` and
-# `update-platform-release` run too (`haprion.stored_documents`).
+# `update-platform-release` run too (`haprion.stored_documents`). Here it is
+# also asked the command line's own files, and the database's saved changes
+# where the interface's database is.
 #
 STORED_DOCUMENTS = (
     "import sys;sys.path.insert(0,sys.argv[1]);"
     "from haprion.stored_documents import main;raise SystemExit(main(sys.argv[2:]))"
 )
 STORED_DOCUMENTS_SECONDS = 900
+
+
+def _verdict(returncode: int, lines: list[str]) -> str:
+    """What the command says, by its last line and its code together.
+
+    Python ends with 1 on a crash as well, so a code that the command did not
+    give with its own word is no answer: it is `unasked`.
+    """
+
+    outcome = (
+        lines[-1].removeprefix("outcome: ") if lines and lines[-1].startswith("outcome: ") else ""
+    )
+    if returncode == 0 and outcome in {"ok", "partly", "skipped"}:
+        return "asked"
+    if returncode == 1 and outcome == "refused":
+        return "refused"
+    if returncode == 2 and outcome == "policy":
+        return "policy"
+    return "unasked"
 
 
 def _verify_objects(
@@ -316,18 +338,21 @@ def _verify_objects(
     release_id: str,
     secure: bool,
     running_lib: Path | None = None,
+    running_name: str = "",
+    ask_with: Sequence[str] = (),
 ) -> None:
-    """Whether the release about to be current reads every document the clusters store.
+    """Whether the release about to be current reads every document that is stored.
 
     The same question as for the configuration, and for the same reason: a
-    field a newer release added to an object (`waf.observe`) or to the cluster
-    settings is refused by an older release's model, which then cannot publish
-    the cluster. The release counts what the committed trees hold and asks its
-    own model functions; a document the release now running refuses too is
-    named and does not hold it back. Drafts and saved changes are the
-    database's and are asked by the interface's update and rollback; the
-    installer has no database and says so. Where no policy exists, or a cluster
-    could not be read, that is printed, never taken for a clean answer.
+    field a newer release added to an object (`waf.observe`), to the cluster
+    settings or to a file the command line keeps (a path list, a blocklist, a
+    profile) is refused by an older release's reader, which then cannot publish
+    the cluster or run the helper. The release counts what the committed trees,
+    the command line's files and the database's saved changes hold, and asks
+    its own readers; a document the release now running refuses too is named and
+    does not hold it back. Drafts are the interface's and are asked by its
+    update and rollback. Where no policy exists, or a cluster could not be
+    read, that is printed, never taken for a clean answer.
     """
 
     if policy is None:
@@ -344,12 +369,26 @@ def _verify_objects(
         str(python),
         "--target-path",
         str(lib_dir),
+        "--target-name",
+        f"release {release_id}",
+        "--counter-name",
+        f"release {release_id}",
         "--policy",
         str(policy),
         "--secure" if secure else "--plain",
+        "--cli",
+        "--rows-from-database",
+        *ask_with,
     ]
     if running_lib is not None:
-        command += ["--running-python", str(python), "--running-path", str(running_lib)]
+        command += [
+            "--running-python",
+            str(python),
+            "--running-path",
+            str(running_lib),
+            "--running-name",
+            running_name or "the release that runs now",
+        ]
     try:
         completed = subprocess.run(  # noqa: S603 - validated absolute interpreter, fixed code
             command,
@@ -357,12 +396,14 @@ def _verify_objects(
             text=True,
             timeout=STORED_DOCUMENTS_SECONDS,
             check=False,
+            cwd="/",
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise InstallError(
             f"release {release_id} could not be asked to read the stored documents: {exc}"
         ) from exc
     lines = completed.stdout.splitlines()
+    verdict = _verdict(completed.returncode, lines)
     #
     # What stands in the error is not printed twice, and the word the command
     # ends on is for programs.
@@ -375,21 +416,20 @@ def _verify_objects(
     for line in lines:
         if line not in held and not line.startswith("outcome: "):
             print(f"install-release: {line}")
-    if completed.returncode == 0:
+    if verdict == "asked":
         return
     said = "; ".join(held or [line for line in lines if line.startswith("could not be asked")])
-    if completed.returncode == 1:
+    if verdict == "refused":
         raise InstallError(
             f"release {release_id} cannot read the stored documents ({said}); current is not "
-            f"moved. A field release {release_id} does not know has to be removed, and the "
-            "object, the network or the settings published without it, before it can become "
-            "current"
+            "moved. Each document named is to be corrected, published or discarded before "
+            f"release {release_id} can become current"
         )
-    if completed.returncode == 2:
+    if verdict == "policy":
         raise InstallError(
             f"release {release_id} cannot read the runtime policy in force ({said}); current is "
-            f"not moved. A key release {release_id} does not know has to be removed from the "
-            "policy before it can become current"
+            f"not moved. What it refuses is to be removed from the policy before release "
+            f"{release_id} can become current"
         )
     detail = said or (completed.stderr.strip().splitlines() or [f"code {completed.returncode}"])[-1]
     raise InstallError(
@@ -642,6 +682,7 @@ def install_release(
         release_id=release_id,
         secure=require_root,
         running_lib=running_lib if running_lib is not None and running_lib.is_dir() else None,
+        running_name=current.resolve().name if current.is_symlink() else "",
     )
     previous_id = Path(os.readlink(current)).name if current.is_symlink() else None
     temporary_link = target / f".current.{os.getpid()}"

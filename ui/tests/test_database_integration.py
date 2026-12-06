@@ -27,7 +27,7 @@ from uuid import uuid4
 
 import psycopg
 import psycopg.sql
-from haprion import blocklists, exit_codes, path_lists
+from haprion import blocklists, exit_codes, path_lists, stored_documents
 from haprion.config import CLUSTER_ID
 from haprion.traffic_collector import (
     RETENTION_DAYS,
@@ -1472,45 +1472,116 @@ class ARealDatabase(unittest.TestCase):
             self.assertEqual([job.payload["changes"][0]["id"] for job in found], [kept])
             connection.rollback()
 
-    def test_the_check_of_the_stored_documents_asks_for_every_draft_and_saved_change(self) -> None:
-        """The query `stored_documents_check` runs, taken from lib.sh, against the real columns."""
+    def stored_rows(self, cursor: psycopg.Cursor[Any], *, saved_only: bool) -> Any:
+        """What the command `haprion.stored_documents` asks of this database: its own query."""
 
-        script = Path(__file__).resolve().parents[2] / "install/lib.sh"
-        found = re.search(r'-c "(select jsonb_build_object\(.*?)"\)" \\\n', script.read_text())
-        if found is None:
-            self.fail("lib.sh no longer asks the database for the drafts and saved changes")
+        cursor.execute(stored_documents.rows_query(saved_only=saved_only))
+        return _first(cursor)
+
+    def fill_for_the_stored_documents(self, cursor: psycopg.Cursor[Any]) -> None:
+        for name, stage, deleted in (
+            ("shop", "draft", False),
+            ("shop", "saved", False),
+            ("blog", "draft", True),
+        ):
+            cursor.execute(
+                "insert into proxy_draft (cluster, object_id, yaml, base_hash, updated_by, "
+                "stage, deleted) values ('alpha', %s, %s, %s, 'admin', %s, %s)",
+                (name, f"schema: 1 # {stage}", "a" * 40, stage, deleted),
+            )
+        for kind in ("settings", "network"):
+            cursor.execute(
+                "insert into cluster_change (cluster, kind, document, base_hash, updated_by) "
+                "values ('alpha', %s, %s, %s, 'admin')",
+                (kind, f"# {kind}", "a" * 40),
+            )
+
+    def check_the_stored_rows(self, cursor: psycopg.Cursor[Any]) -> None:
+        rows = self.stored_rows(cursor, saved_only=False)
+        self.assertEqual(
+            [(row["cluster"], row["name"], row["stage"]) for row in rows["drafts"]],
+            [("alpha", "shop", "draft"), ("alpha", "shop", "saved")],
+        )
+        self.assertEqual(rows["drafts"][0]["yaml"], "schema: 1 # draft")
+        self.assertEqual(
+            [(row["cluster"], row["kind"], row["document"]) for row in rows["changes"]],
+            [("alpha", "network", "# network"), ("alpha", "settings", "# settings")],
+        )
+        # The installer asks the saved changes: the drafts are the interface's.
+        saved = self.stored_rows(cursor, saved_only=True)
+        self.assertEqual(
+            [(row["name"], row["stage"]) for row in saved["drafts"]], [("shop", "saved")]
+        )
+        self.assertEqual(len(saved["changes"]), 2)
+        cursor.execute("delete from proxy_draft")
+        cursor.execute("delete from cluster_change")
+        for saved_only in (False, True):
+            self.assertEqual(
+                self.stored_rows(cursor, saved_only=saved_only), {"drafts": [], "changes": []}
+            )
+
+    def test_the_check_of_the_stored_documents_asks_for_every_draft_and_saved_change(self) -> None:
+        """The query the command runs, against the real columns of the head."""
+
         with self.connect() as connection, connection.cursor() as cursor:
-            for name, stage, deleted in (
-                ("shop", "draft", False),
-                ("shop", "saved", False),
-                ("blog", "draft", True),
-            ):
-                cursor.execute(
-                    "insert into proxy_draft (cluster, object_id, yaml, base_hash, updated_by, "
-                    "stage, deleted) values ('alpha', %s, %s, %s, 'admin', %s, %s)",
-                    (name, f"schema: 1 # {stage}", "a" * 40, stage, deleted),
-                )
-            for kind in ("settings", "network"):
-                cursor.execute(
-                    "insert into cluster_change (cluster, kind, document, base_hash, updated_by) "
-                    "values ('alpha', %s, %s, %s, 'admin')",
-                    (kind, f"# {kind}", "a" * 40),
-                )
-            cursor.execute(found.group(1))
-            rows = _first(cursor)
-            self.assertEqual(
-                [(row["cluster"], row["name"], row["stage"]) for row in rows["drafts"]],
-                [("alpha", "shop", "draft"), ("alpha", "shop", "saved")],
-            )
-            self.assertEqual(rows["drafts"][0]["yaml"], "schema: 1 # draft")
-            self.assertEqual(
-                [(row["cluster"], row["kind"], row["document"]) for row in rows["changes"]],
-                [("alpha", "network", "# network"), ("alpha", "settings", "# settings")],
-            )
-            cursor.execute("delete from proxy_draft")
-            cursor.execute("delete from cluster_change")
-            cursor.execute(found.group(1))
-            self.assertEqual(_first(cursor), {"drafts": [], "changes": []})
+            self.fill_for_the_stored_documents(cursor)
+            self.check_the_stored_rows(cursor)
+            connection.rollback()
+
+    def test_the_check_of_the_stored_documents_asks_the_schema_an_update_starts_from(self) -> None:
+        """G10: the update asks it before the candidate's migration, so on the baseline's schema.
+
+        A release that added a column and asked for it would stop every update
+        to itself; the question is run on the schema the installed release has,
+        which is the oldest an update meets.
+        """
+
+        baseline = json.loads(
+            (Path(__file__).resolve().parents[1] / "src/haprion_ui/compatibility.json").read_text()
+        )["requires"]["database_baseline"]
+        bindir = Path(os.environ["HAPRION_UI_TEST_PG_BINDIR"])
+        socket = os.environ["HAPRION_UI_TEST_DATABASE_SOCKET"]
+        scratch = "haprion_ui_baseline"
+        owner = os.environ["HAPRION_UI_TEST_MIGRATION_ROLE"]
+        # The cluster's own user is its superuser (`initdb --auth=trust`), as the harness made it.
+        self.addCleanup(
+            subprocess.run,
+            [str(bindir / "dropdb"), "-h", socket, "--if-exists", scratch],
+            check=False,
+            capture_output=True,
+        )
+        for command in (
+            [str(bindir / "createdb"), "-h", socket, "-O", owner, scratch],
+            [
+                str(bindir / "psql"),
+                "-h",
+                socket,
+                "-d",
+                scratch,
+                "-qtAX",
+                "-c",
+                "create extension pg_trgm",
+            ],
+        ):
+            subprocess.run(command, check=True, capture_output=True)  # noqa: S603 - the server's own programs
+        subprocess.run(  # noqa: S603 - the locked environment's alembic
+            [str(Path(sys.executable).parent / "alembic"), "upgrade", baseline],
+            cwd=Path(__file__).resolve().parents[1],
+            env={
+                **os.environ,
+                "HAPRION_UI_DATABASE_URL": f"postgresql+psycopg://{owner}@/{scratch}?host={socket}",
+            },
+            check=True,
+            capture_output=True,
+        )
+        with (
+            psycopg.connect(f"dbname={scratch} host={socket} user={owner}") as connection,
+            connection.cursor() as cursor,
+        ):
+            cursor.execute("select version_num from alembic_version")
+            self.assertEqual(cursor.fetchone(), (baseline,))
+            self.fill_for_the_stored_documents(cursor)
+            self.check_the_stored_rows(cursor)
             connection.rollback()
 
     def test_a_package_s_publish_is_the_evidence_for_each_row_it_carried(self) -> None:

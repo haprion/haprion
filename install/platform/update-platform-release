@@ -380,6 +380,38 @@ if systemctl cat "$WORKER_UNIT" >/dev/null 2>&1; then
     /usr/sbin/haprion-drain pause --wait "${DRAIN_SECONDS:-900}"
 fi
 
+step "Can ${release_id} read the stored documents?"
+#
+# The same question `haprion-rollback` asks. Asked as soon as the claims are
+# held and before the dump: a refusal leaves nothing behind - no dump to wait
+# for, none that pushes an older one out of the three kept, and the database as
+# it is. The release being installed is the one asked, and the one counting: it
+# is the installed package's. A document the running release refuses too does
+# not stop the update; one that only a publish will refuse is named and does
+# not either. A draft saved after this, while the dump is taken, is not asked.
+#
+objects_policy=/etc/haprion/runtime-policy.yaml
+candidate_python="${UI_ROOT}/releases/${release_id}/venv/bin/python"
+stored_documents_check "$candidate_python" "$candidate_python" "${current}/venv/bin/python" "$objects_policy" \
+    "$release_id" "$(basename "$(readlink -f "$current")")" "$release_id"
+case "$STORED_VERDICT" in
+    asked) ;;
+    policy)
+        die "${release_id} refuses the runtime policy in force; nothing was migrated or switched.
+  The line above names what it refuses: remove it from ${objects_policy}" ;;
+    refused)
+        die "${release_id} cannot read the stored documents; nothing was migrated or switched.
+  Each line above names a document and why; correct it, publish it or discard it
+  before ${release_id} can become current" ;;
+    *)
+        die "${release_id} could not be asked about the stored documents, so nothing was migrated or switched; the lines above say why" ;;
+esac
+case "$STORED_OUTCOME" in
+    ok)      log "  ok       ${release_id} reads the stored documents" ;;
+    partly)  log "  partly   ${release_id} reads what was asked; what is named above was not asked, or will be refused at publish, or both releases refuse it" ;;
+    skipped) log "  skipped  nothing was asked; what is named above was not" ;;
+esac
+
 #
 # A dump before a schema change, by the release's own alembic (logic review
 # 2026-10-22, F1): the daily one is up to a day old and today's run replaces
@@ -401,37 +433,6 @@ fi
 if [[ "${paused:-no}" == yes ]]; then
     /usr/sbin/haprion-drain pause --wait "${DRAIN_SECONDS:-900}"
 fi
-
-step "Can ${release_id} read the stored documents?"
-#
-# The same question `haprion-rollback` asks, and as close to the change as this
-# script gets - after the second pause, before anything is migrated or
-# switched, so a refusal leaves the database as it is (a dump may exist). The
-# release being installed is the one asked, and the one counting: it is the
-# installed package's. A document the running release refuses too does not stop
-# the update. A draft saved during the migration is not asked.
-#
-objects_policy=/etc/haprion/runtime-policy.yaml
-candidate_python="${UI_ROOT}/releases/${release_id}/venv/bin/python"
-asked=0
-stored_documents_check "$candidate_python" "$candidate_python" "${current}/venv/bin/python" "$objects_policy" \
-    || asked=$?
-case "$asked" in
-    0) ;;
-    1) die "${release_id} cannot read the stored documents; nothing was migrated or switched.
-  Each line above names a document and why. A field ${release_id} does not know has to
-  be removed first: publish the object, the network or the settings without it,
-  publish or discard a saved change, or discard a draft, that holds it" ;;
-    2) die "${release_id} refuses the runtime policy in force; nothing was migrated or switched.
-  A key ${release_id} does not know has to be removed from ${objects_policy}; the line above names it" ;;
-    *) die "${release_id} could not be asked about the stored documents, so nothing was migrated or switched; the lines above say why" ;;
-esac
-case "$STORED_OUTCOME" in
-    ok)      log "  ok       ${release_id} reads the stored documents" ;;
-    partly)  log "  partly   ${release_id} reads what was asked; what is named above was not asked, or both releases refuse it" ;;
-    skipped) log "  skipped  nothing was asked; what is named above was not" ;;
-    *)       die "the check of the stored documents did not say what it found, so nothing was migrated or switched" ;;
-esac
 
 step "Migrating from the prepared release"
 ./migrate --release "$release_id"

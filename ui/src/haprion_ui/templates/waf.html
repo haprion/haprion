@@ -95,6 +95,6 @@
 {% else %}
 <section class="cluster-card"><p class="empty-state">No proxy has an exception.</p></section>
 {% endfor %}
-{% if rows_truncated %}<p class="preview-notice"><span class="status-orb status-warning" aria-hidden="true"></span>Not working is read from the newest findings only.</p>{% endif %}
+{% if rows_truncated and exceptions %}<p class="preview-notice"><span class="status-orb status-warning" aria-hidden="true"></span>Not working is read from the newest findings only.</p>{% endif %}
 {% endif %}
 {% endblock %}

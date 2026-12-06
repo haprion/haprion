@@ -734,11 +734,25 @@ class ThePage(EditorTestCase):
         whole = WafFindings([finding()])
         cut = WafFindings([finding()])
         cut.truncated_blocking = True
+        document = LOGGING + "  exceptions: [{rule: 920350, paths: [/health]}]\n"
         said = {}
         for name, rows in (("whole", whole), ("cut", cut)):
-            with mock.patch("haprion_ui.db.waf_findings", return_value=rows):
+            with (
+                mock.patch("haprion_ui.db.waf_findings", return_value=rows),
+                mock.patch("haprion_ui.db.cluster_objects", return_value=objects(document)),
+            ):
                 said[name] = notice in self.editor().get("/waf?view=exceptions").text
         self.assertEqual(said, {"whole": False, "cut": True})
+
+    def test_the_cut_notice_is_not_shown_under_no_exception(self) -> None:
+        """Review 2026-12-06 O2-06: Not working has nothing to say where there is no exception."""
+
+        cut = WafFindings([finding()])
+        cut.truncated_blocking = True
+        with mock.patch("haprion_ui.db.waf_findings", return_value=cut):
+            listing = self.editor().get("/waf?view=exceptions").text
+        self.assertIn("No proxy has an exception.", listing)
+        self.assertNotIn("Not working is read from the newest findings only", listing)
 
     def test_a_reader_sees_findings_and_changes_nothing(self) -> None:
         self.account = replace(self.account, role="reader")

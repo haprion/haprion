@@ -43,7 +43,9 @@ class TheManualIsCurrent(unittest.TestCase):
         self.assertIn(
             "publish or discard a saved change, or discard a draft, that still carries it", text
         )
-        self.assertIn("are named as skipped, never counted as read", text)
+        self.assertIn("are named as skipped and the rollback goes on, saying *partly*", text)
+        self.assertIn("the whole step is skipped and says so", text)
+        self.assertIn("A policy the target refuses stops it", text)
         # O2-04: the exceptions answer says when not_working was read from cut findings.
         self.assertIn("The exceptions answer carries `truncated` too", text)
         self.assertNotIn("Saving is not enough", text)

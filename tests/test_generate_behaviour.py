@@ -3106,6 +3106,8 @@ BLOCKS_WITH_EXCEPTIONS = """  mode: block
 
 
 FORM = "application/x-www-form-urlencoded"
+# What a browser sends; without them 920320 and 920300 (level 2) match every request.
+CLIENT_HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)", "Accept": "text/html"}
 MULTIPART = "multipart/form-data; boundary=b"
 MULTIPART_TWICE = (
     b'--b\r\nContent-Disposition: form-data; name="a"\r\n'
@@ -3162,6 +3164,8 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             # B557: blocks at 1, observes 2, and lets one level-2 rule through.
             "observes": "  mode: block\n  on_engine_error: deny\n  observe: 2\n"
             "  exceptions:\n    - rule: 942440\n      field: ARGS:c",
+            # Review 2026-12-06 R01: logs, and observes what the next level finds.
+            "observelog": "  mode: log\n  on_engine_error: allow\n  observe: 2",
         }
         installed = crs.installed(WAF_RULES)
         assert installed is not None
@@ -3310,6 +3314,13 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         for name in ("looks", "blocks", "closed"):
             with self.subTest(name):
                 self.assertEqual(self.ask("/?q=hello", name=name), (200, "", ""))
+
+    def test_an_ordinary_request_from_a_client_is_not_observed(self) -> None:
+        """Review 2026-12-06 R11: a missing User-Agent is 920320, a level-2 rule, so only a client counts."""
+
+        self.assertEqual(
+            self.ask("/?q=hello", name="observes", headers=CLIENT_HEADERS), (200, "", "")
+        )
 
     def test_an_attack_from_a_client_that_half_closes_never_reaches_the_server(self) -> None:
         """26-11-01: `block` + `allow`, healthy engine: 11-15 of 20 got through uninspected.
@@ -3509,6 +3520,16 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         self.assertNotIn("942440", rules.split(","))
         self.assertEqual({rule for rule, _ in self.counted(marker)}, {342440})
 
+    def test_a_request_only_an_exception_counter_found_is_named_by_nothing(self) -> None:
+        """Review 2026-12-06 R11: the counters (3xxxxx) are not rule IDs on the record, so nothing observed it."""
+
+        marker = uuid.uuid4().hex[:8]
+        status, rule, rules = self.ask(
+            f"/?c=abc/*def*/ghi&m={marker}", name="observes", headers=CLIENT_HEADERS
+        )
+        self.assertEqual((status, rule, rules), (200, "", ""))
+        self.assertEqual({rule for rule, _ in self.counted(marker)}, {342440})
+
     def test_a_counter_reads_what_the_rule_set_initialises(self) -> None:
         """911100 compares the method to `tx.allowed_methods`, which 901 sets.
 
@@ -3576,6 +3597,21 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             self.ask("/form", name="blocks", body=b"pad=" + b"a" * 1_000)[:2], (200, "")
         )
         self.assertEqual(self.ask("/form", name="looks", body=padded)[:2], (200, "waf-body:log"))
+
+    def test_a_cut_body_stays_named_in_log_when_the_observed_level_found_something_too(
+        self,
+    ) -> None:
+        """Review 2026-12-06 R01: `crs:observe` took the place of `waf-body:log`."""
+
+        padded = b"q=@@version&pad=" + b"a" * 20_000
+        status, rule, rules = self.ask("/form", name="observelog", body=padded)
+        self.assertEqual((status, rule), (200, "waf-body:log"))
+        # The engine did find it: the name is what changed, not the answer.
+        self.assertIn("942480", rules.split(","))
+        # Without a cut body it is observed, so the mark still works here.
+        self.assertEqual(
+            self.ask("/form", name="observelog", body=b"q=@@version")[:2], (200, "crs:observe")
+        )
 
     def test_a_large_body_path_lets_it_through_with_what_fitted_inspected(self) -> None:
         padded = b"pad=" + b"a" * 20_000
@@ -3795,6 +3831,17 @@ class WafEngineThatDoesNotAnswer(WafEngineAnswersInTheRealHaproxy):
         self.assertEqual(self.ask("/?q=@@version", name="observes"), (503, "waf-engine:deny", ""))
 
     def test_an_exception_above_the_blocking_level_is_counted_where_it_is_observed(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_an_ordinary_request_from_a_client_is_not_observed(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_a_request_only_an_exception_counter_found_is_named_by_nothing(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_a_cut_body_stays_named_in_log_when_the_observed_level_found_something_too(
+        self,
+    ) -> None:
         self.skipTest("the engine is not running")
 
     def test_open_lets_through_and_says_so_closed_refuses(self) -> None:

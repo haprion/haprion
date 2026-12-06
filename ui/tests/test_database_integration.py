@@ -1472,6 +1472,33 @@ class ARealDatabase(unittest.TestCase):
             self.assertEqual([job.payload["changes"][0]["id"] for job in found], [kept])
             connection.rollback()
 
+    def test_the_rollback_asks_the_database_for_every_draft_and_saved_change(self) -> None:
+        """The query `haprion-rollback` runs, taken from the script, against the real columns."""
+
+        script = Path(__file__).resolve().parents[2] / "install/platform/bin/haprion-rollback"
+        found = re.search(r'-c "(select coalesce\(jsonb_agg.*? from proxy_draft where not deleted)"', script.read_text())
+        if found is None:
+            self.fail("the rollback no longer asks the database for the drafts")
+        with self.connect() as connection, connection.cursor() as cursor:
+            for name, stage, deleted in (
+                ("shop", "draft", False),
+                ("shop", "saved", False),
+                ("blog", "draft", True),
+            ):
+                cursor.execute(
+                    "insert into proxy_draft (cluster, object_id, yaml, base_hash, updated_by, "
+                    "stage, deleted) values ('alpha', %s, %s, %s, 'admin', %s, %s)",
+                    (name, f"schema: 1 # {stage}", "a" * 40, stage, deleted),
+                )
+            cursor.execute(found.group(1))
+            rows = _first(cursor)
+            self.assertEqual(
+                [(row["cluster"], row["name"], row["stage"]) for row in rows],
+                [("alpha", "shop", "draft"), ("alpha", "shop", "saved")],
+            )
+            self.assertEqual(rows[0]["yaml"], "schema: 1 # draft")
+            connection.rollback()
+
     def test_a_package_s_publish_is_the_evidence_for_each_row_it_carried(self) -> None:
         """B257: `drafts` and `changes` lists, read and kept as one object's `draft` is."""
 

@@ -37,7 +37,9 @@ SPEC.loader.exec_module(install_release_module)
 
 
 class InstallReleaseTests(unittest.TestCase):
-    def make_wheel(self, root: Path, *, config: str | None = None) -> tuple[Path, str]:
+    def make_wheel(
+        self, root: Path, *, config: str | None = None, objects: str | None = None
+    ) -> tuple[Path, str]:
         root.mkdir(parents=True, exist_ok=True)
         wheel = root / "haprion-0.1.0-py3-none-any.whl"
         with zipfile.ZipFile(wheel, "w") as archive:
@@ -45,23 +47,30 @@ class InstallReleaseTests(unittest.TestCase):
             if config is not None:
                 # A reader that accepts, or refuses with `config` (11-03).
                 refuse = "" if config == "ok" else f"    raise ValueError({config!r})\n"
+                clusters = "{}" if objects is None else "{'alpha': cluster}"
+                files = "{}" if objects is None else "{'managed/proxies/shop.yaml': b'x'}"
+                reads = "" if objects in (None, "ok") else f"    raise ValueError({objects!r})\n"
                 archive.writestr(
                     "haprion/config.py",
                     "def load_policy(path, require_secure=True):\n"
                     f"{refuse}    return path\n"
                     "def load_runtime_config(policy, require_secure=True):\n"
                     "    import types\n"
-                    "    return types.SimpleNamespace(clusters={})\n",
+                    "    cluster = types.SimpleNamespace(config_path='/nowhere')\n"
+                    f"    return types.SimpleNamespace(clusters={clusters})\n",
                 )
-                # What the objects check imports; a stub with no cluster reads none.
+                # What the objects check imports; a stub with no cluster reads none,
+                # and one with a cluster holds an object the release refuses with `objects`.
                 archive.writestr(
-                    "haprion/proxy_model.py", "def load_proxy(name, document):\n    return None\n"
+                    "haprion/proxy_model.py",
+                    "def load_proxy(name, document):\n"
+                    f"{reads}    return None\n",
                 )
                 archive.writestr("haprion/git_command.py", "class GitError(Exception):\n    pass\n")
                 archive.writestr(
                     "haprion/repo_snapshot.py",
                     "class PublishError(Exception):\n    pass\n"
-                    "def read_tree_files(repo, tree, paths=()):\n    return {}\n"
+                    f"def read_tree_files(repo, tree, paths=()):\n    return {files}\n"
                     "def resolve_head(repo):\n    return 'main', 'a' * 40\n",
                 )
             archive.writestr(
@@ -173,6 +182,32 @@ class InstallReleaseTests(unittest.TestCase):
                     policy=policy,
                 )
             self.assertEqual((target / "current").resolve().name, first)
+            for path in sorted(target.rglob("*"), reverse=True):
+                if not path.is_symlink():
+                    path.chmod(0o700 if path.is_dir() else 0o600)
+
+    def test_a_release_that_cannot_read_a_stored_object_does_not_become_current(self) -> None:
+        """B559: the command line asks the target's own `load_proxy` before `current` moves."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            work = Path(raw).resolve()
+            policy = work / "runtime-policy.yaml"
+            policy.write_text("schema_version: 1\n")
+            target = work / "target"
+            refusing = self.make_wheel(work / "w", config="ok", objects="unknown field waf.observe")
+            with self.assertRaisesRegex(
+                install_release_module.InstallError,
+                "shop in cluster alpha: unknown field waf.observe.*current is not moved",
+            ):
+                install_release_module.install_release(
+                    wheel=refusing[0],
+                    expected_sha256=refusing[1],
+                    target=target,
+                    python=Path(sys.executable),
+                    require_root=False,
+                    policy=policy,
+                )
+            self.assertFalse((target / "current").exists())
             for path in sorted(target.rglob("*"), reverse=True):
                 if not path.is_symlink():
                     path.chmod(0o700 if path.is_dir() else 0o600)

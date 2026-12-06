@@ -8,6 +8,8 @@ command line, and `haprion-rollback`, for the interface.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -69,8 +71,11 @@ class Cluster(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
 
-    def committed(self, document: str) -> Path:
-        """A policy over one cluster whose committed tree holds `document` as `shop`."""
+    def committed(self, document: str, *, detached: bool = False) -> Path:
+        """A policy over one cluster whose committed tree holds `document` as `shop`.
+
+        `detached` leaves the repository on no branch, which publishing refuses to read.
+        """
 
         repo = self.root / "config" / "alpha"
         (repo / "managed" / "proxies").mkdir(parents=True)
@@ -79,6 +84,8 @@ class Cluster(unittest.TestCase):
         subprocess.run(git_init, check=True)
         subprocess.run([*GIT, "-C", str(repo), "add", "-A"], check=True)
         subprocess.run([*GIT, "-C", str(repo), "commit", "-q", "-m", "x"], check=True)
+        if detached:
+            subprocess.run([*GIT, "-C", str(repo), "checkout", "-q", "--detach"], check=True)
         publish, certs = self.root / "published", self.root / "certs"
         for directory in (publish, certs):
             directory.mkdir()
@@ -118,10 +125,18 @@ class TheInstallerAsksTheRelease(Cluster):
         self.assertIn("unknown_newer_field", said)
         self.assertIn("current is not moved", said)
 
-    def test_a_manager_without_a_policy_has_nothing_to_ask(self) -> None:
-        installer._verify_objects(
-            Path(sys.executable), SOURCE, self.root / "none.yaml", release_id="r", secure=False
-        )
+    def test_a_manager_without_a_policy_says_that_it_asked_nothing(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            installer._verify_objects(
+                Path(sys.executable), SOURCE, self.root / "none.yaml", release_id="r", secure=False
+            )
+        self.assertIn("skipped the stored objects", printed.getvalue())
+        self.assertIn("no runtime policy", printed.getvalue())
+
+    def test_a_cluster_that_could_not_be_read_is_named_and_not_called_clean(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.ask(self.committed(NEWER, detached=True))
+        self.assertIn("skipped cluster alpha: the repository is not on a branch", printed.getvalue())
 
 
 class TheInterfaceRollbackAsksTheRelease(Cluster):
@@ -175,9 +190,31 @@ class TheInterfaceRollbackAsksTheRelease(Cluster):
         self.assertIn("blog in cluster alpha (saved)", done.stdout)
         self.assertIn("unknown_newer_field", done.stdout)
 
-    def test_a_manager_without_a_policy_has_no_objects_to_ask_about(self) -> None:
+    def test_a_manager_without_a_policy_says_it_asked_nothing_and_not_ok(self) -> None:
         done = self.run_step(self.root / "none.yaml", "[]")
         self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("skipped  no readable", done.stdout)
+        self.assertNotRegex(done.stdout, r"\bok\b")
+
+    def test_a_cluster_that_could_not_be_read_is_named_and_the_step_is_not_ok(self) -> None:
+        done = self.run_step(self.committed(NEWER, detached=True), "[]")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("skipped cluster alpha: the repository is not on a branch", done.stdout)
+        self.assertIn("partly", done.stdout)
+        self.assertNotRegex(done.stdout, r"\bok\b")
+
+    def test_a_draft_of_a_cluster_the_policy_no_longer_lists_holds_nothing_back(self) -> None:
+        drafts = json.dumps([{"cluster": "gone", "name": "blog", "stage": "draft", "yaml": NEWER}])
+        done = self.run_step(self.committed(SHOP), drafts)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("skipped blog in cluster gone (draft): the cluster is not in the policy", done.stdout)
+
+    def test_the_step_comes_after_the_schema_and_before_anything_is_switched(self) -> None:
+        text = ROLLBACK.read_text()
+        asked = text.index('step "Can the target read the stored objects?"')
+        self.assertLess(text.index('step "Can the target run on the database'), asked)
+        self.assertLess(asked, text.index('step "Holding the worker'))
+        self.assertLess(asked, text.index('step "Switching"'))
 
 
 class OneProgramInBothPlaces(unittest.TestCase):
@@ -185,4 +222,18 @@ class OneProgramInBothPlaces(unittest.TestCase):
         self.assertEqual(
             check_text(INSTALLER.read_text()).replace("\\\\", "\\"),
             check_text(ROLLBACK.read_text()),
+        )
+
+    def test_both_start_it_the_same_way_isolated_with_policy_then_mode_then_the_text(self) -> None:
+        rollback = re.search(
+            r"-I -c 'import sys; exec\(sys\.argv\[3\]\)' \"\$objects_policy\" secure \"\$objects_check\"",
+            ROLLBACK.read_text(),
+        )
+        self.assertIsNotNone(rollback, "the rollback starts the check some other way")
+        call = (
+            r'"-I",\s+"-c",\s+"import sys;sys\.path\.insert\(0,sys\.argv\[3\]\);exec\(sys\.argv\[4\]\)",'
+            r'\s+str\(policy\),\s+"secure" if secure else "plain",\s+str\(lib_dir\),\s+OBJECTS_CHECK,'
+        )
+        self.assertIsNotNone(
+            re.search(call, INSTALLER.read_text()), "the installer starts the check some other way"
         )

@@ -278,12 +278,15 @@ policy = load_policy(Path(sys.argv[1]), require_secure=secure)
 config = load_runtime_config(policy, require_secure=secure)
 written = getattr(proxy_model, "load_written", proxy_model.load_proxy)
 refused = []
+skipped = []
 for cluster_id, cluster in sorted(config.clusters.items()):
     repo = Path(cluster.config_path)
     try:
         _, head = resolve_head(repo)
         files = read_tree_files(repo, head, (prefix,))
-    except (GitError, PublishError):
+    except (GitError, PublishError) as exc:
+        why = " ".join(str(exc).split()) or type(exc).__name__
+        skipped.append(f"skipped cluster {cluster_id}: {why}")
         continue
     for path, document in sorted(files.items()):
         relative = path.removeprefix(prefix)
@@ -296,10 +299,17 @@ for cluster_id, cluster in sorted(config.clusters.items()):
             refused.append(f"{name} in cluster {cluster_id}: {exc}")
 for draft in json.load(sys.stdin):
     name, cluster_id, stage = draft["name"], draft["cluster"], draft["stage"]
+    if cluster_id not in config.clusters:
+        skipped.append(f"skipped {name} in cluster {cluster_id} ({stage}): the cluster is not in the policy")
+        continue
     try:
         written(name, draft["yaml"].encode())
     except Exception as exc:
         refused.append(f"{name} in cluster {cluster_id} ({stage}): {exc}")
+for line in skipped[:5]:
+    print(line)
+if len(skipped) > 5:
+    print(f"and {len(skipped) - 5} more skipped")
 for line in refused[:5]:
     print(line, file=sys.stderr)
 if len(refused) > 5:
@@ -362,10 +372,14 @@ def _verify_objects(
     older release's model, which then cannot publish the cluster. Asked of the
     release's own `load_proxy`, so the answer is what that release says; the
     objects are the committed trees the objects helper reads. Asked where a
-    policy exists, as for the configuration.
+    policy exists, as for the configuration; where none does, or a cluster could
+    not be read, that is printed, never taken for a clean answer.
     """
 
     if policy is None or not policy.exists():
+        print(
+            "install-release: skipped the stored objects: there is no runtime policy to read them by"
+        )
         return
     try:
         completed = subprocess.run(  # noqa: S603 - validated absolute interpreter, fixed code
@@ -389,6 +403,8 @@ def _verify_objects(
         raise InstallError(
             f"release {release_id} could not be asked to read the stored objects: {exc}"
         ) from exc
+    for line in completed.stdout.splitlines():
+        print(f"install-release: {line}")
     if completed.returncode != 0:
         said = "; ".join(completed.stderr.strip().splitlines() or ["no reason given"])
         raise InstallError(

@@ -2797,6 +2797,17 @@ class ARealDatabase(unittest.TestCase):
         self.assertEqual([entry.request for entry in late.entries], [2])
         self.assertEqual(late.entries[0].inserted_at, now)
 
+    def forget_estimate_rows(self, at: datetime) -> None:
+        """The 5000 rows gone: they share `app` with what a later plan test asks."""
+
+        with self.connect() as connection:
+            connection.execute(
+                "delete from traffic_log where occurred_at = %s and event_id in"
+                " (select sha256(('estimate' || i)::bytea) from generate_series(1, 5000) as i)",
+                (at,),
+            )
+            connection.commit()
+
     def test_the_planner_sees_the_search_index_statistics_for_the_web(self) -> None:
         """Through the view, the web's estimate of a search is the owner's (0083, D1).
 
@@ -2807,6 +2818,7 @@ class ARealDatabase(unittest.TestCase):
         """
 
         now = datetime.now(UTC).replace(microsecond=0)
+        self.addCleanup(self.forget_estimate_rows, now)
         with self.connect() as connection, connection.cursor() as cursor:
             cursor.execute("select traffic_log_partition(%s::date)", (now.date(),))
             cursor.execute(
@@ -11862,6 +11874,7 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
 
     def fill_days(self, count: int, clients: str) -> list[Any]:
         days = [self.now.date() - timedelta(days=offset) for offset in range(count)]
+        self.addCleanup(self.forget_filled_days, days)
         with psycopg.connect(f"{DSN} user={os.environ['HAPRION_UI_TEST_MIGRATION_ROLE']}") as c:
             for day in days:
                 c.execute("select traffic_log_partition(%s::date)", (day,))
@@ -11902,13 +11915,13 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
             for day in days:
                 c.execute("select traffic_log_partition(%s::date)", (day,))
                 #
-                # The rows other tests of this class left on the day: `be-app` on every
-                # one of them would make the statistics say the names asked for here are
-                # common, and the planner would read the page's order and not an index.
+                # Every row another test left on the day, of this class or not: rows
+                # naming `app` would make the statistics say the names asked for here
+                # are common, and the planner would read the page's order and not an
+                # index. Before noon UTC the server's day is the day before UTC's, so a
+                # row another test stamped "now" lands on the second of these days.
                 #
-                c.execute(
-                    f"delete from traffic_log_{day:%Y%m%d} where cluster like 'search-%'"  # noqa: S608 - the test's own literal
-                )
+                c.execute(f"delete from traffic_log_{day:%Y%m%d}")  # noqa: S608 - the test's own literal
                 #
                 # Without the duplicate check, which a day not yet analyzed plans as
                 # a scan of the rows so far, for each row: minutes for 150000 of them.

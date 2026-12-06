@@ -9,6 +9,7 @@ every route on both sides.
 
 from __future__ import annotations
 
+import ast
 import logging
 import re
 from dataclasses import replace
@@ -185,15 +186,24 @@ class AReadTokenIsAReader(ApiTestCase):
         # The only place the API still asks whether a token is `write` and not
         # `read` is the block routes' own sentences, which a changing call
         # answers: a read token cannot make that call. A new place has to be
-        # named here, and be one that changes something.
+        # named here, and be one that changes something. A place is named by
+        # its function, not its line, which any edit above it moves.
         #
         asking = []
         for path in sorted(Path(api.__file__).parent.glob("*.py")):
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            source = path.read_text(encoding="utf-8")
+            functions = [
+                node
+                for node in ast.walk(ast.parse(source))
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+            ]
+            for number, line in enumerate(source.splitlines(), 1):
                 code = line.split("#", 1)[0]
                 if re.search(r'level\s*==\s*"write"|reaches\([^)]*"write"\)', code):
-                    asking.append(f"{path.name}:{number}")
-        self.assertEqual(asking, ["blocks.py:198"])
+                    inside = [f for f in functions if f.lineno <= number <= (f.end_lineno or 0)]
+                    innermost = max(inside, key=lambda f: f.lineno, default=None)
+                    asking.append(f"{path.name}:{innermost.name if innermost else '<module>'}")
+        self.assertEqual(asking, ["blocks.py:_sentence"])
 
 
 class EveryRouteRefusesWhatItDoesNotTake(ApiTestCase):

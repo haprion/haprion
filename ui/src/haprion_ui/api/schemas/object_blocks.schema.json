@@ -28,7 +28,7 @@
     },
     "truncated": { "type": "boolean", "description": "Value. True where the nodes hold more addresses than they listed (at most a hundred each)." },
     "observed_at": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When the nodes were read; null where they never were." },
-    "read": { "type": "boolean", "description": "Value. True where every node of the cluster has reported its blocked addresses in a reading no older than twice the poll interval plus the status timeout; an empty addresses list then means nothing is blocked. False where a node did not say, the poll failed or the reading is older than that: an empty list then says nothing." }
+    "read": { "type": "boolean", "description": "Value. True where every node of the cluster has reported its blocked addresses in a reading no older than two polls; an empty addresses list then means nothing is blocked. False where a node did not say, the poll failed or the reading is older: an empty list then says nothing." }
   },
   "additionalProperties": true
 }

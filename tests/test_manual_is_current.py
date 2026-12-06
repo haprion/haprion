@@ -25,6 +25,16 @@ class TheManualIsCurrent(unittest.TestCase):
         ]
         self.assertEqual(found, [])
 
+    def test_the_manual_says_what_a_rollback_and_the_observed_figures_need_said(self) -> None:
+        """Review 2026-12-06 R09 and B558: a new object field blocks a rollback; two meanings of observed."""
+
+        text = " ".join(MANUAL.read_text(encoding="utf-8").split())
+        self.assertIn("a field in an object's document: one that a newer release added", text)
+        self.assertIn("(such as `waf.observe`) is refused by the older release", text)
+        self.assertIn(
+            "a request that was blocked counts as blocked, and findings count per rule", text
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

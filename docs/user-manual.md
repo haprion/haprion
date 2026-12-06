@@ -6298,7 +6298,9 @@ interface down, for three reasons, none of them visible from the symlink:
   than a setting that silently does nothing. It also means that a configuration written for release N
   makes release N−1 refuse to start. **Configuration follows the same expand/contract rule as the
   database schema:** a key added for a newer release has to be removed before rolling back past the
-  release that introduced it.
+  release that introduced it. The same holds for a field in an object's document: one that a newer
+  release added (such as `waf.observe`) is refused by the older release, which then cannot publish the
+  cluster. Remove it, or save the object again in the form with the field empty, before rolling back.
 - **Units name programs.** A systemd unit installed for a newer release can start a program an older
   release does not contain.
 - **The schema may be newer than the target.** After an update, the database is at the new release's

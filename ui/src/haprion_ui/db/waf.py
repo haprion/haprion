@@ -29,7 +29,7 @@ class WafFinding:
     matched: str
     paths: list[str]
     path_count: int
-    # Above the object's blocking level when it matched: logged, not counted (B557).
+    # Above the object's blocking level when it matched: found, not counted (B557).
     observed: bool = False
 
 

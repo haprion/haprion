@@ -44,7 +44,7 @@
                 "last_seen": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. When a request last matched." },
                 "in_draft": { "type": "boolean", "description": "Value. True where an exception in the object's unpublished draft already covers the finding." },
                 "not_working": { "type": "boolean", "description": "Value. True where a published exception covers the finding and it is still matched after the exception reached the nodes." },
-                "observed": { "type": "boolean", "description": "Value. True where the rule matched above the object's strictness at the time: logged, not counted towards a refusal." },
+                "observed": { "type": "boolean", "description": "Value. True where the rule matched above the object's strictness at the time: found, not counted towards a refusal." },
                 "level": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Value. The paranoia level the rule set gives the rule; 0 where it gives none." }
               },
               "additionalProperties": true

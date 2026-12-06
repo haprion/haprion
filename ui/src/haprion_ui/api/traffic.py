@@ -109,7 +109,7 @@ def _utc(at: datetime | None) -> datetime | None:
 
 
 def _request(entry: traffic_logs.Entry) -> dict[str, Any]:
-    name, _, mode = entry.rule.partition(":")
+    name = entry.rule.partition(":")[0]
     return {
         "time": moment(entry.at),
         "inserted_at": moment(entry.inserted_at) if entry.inserted_at is not None else None,
@@ -135,7 +135,7 @@ def _request(entry: traffic_logs.Entry) -> dict[str, Any]:
         "bytes": entry.bytes,
         "rule": entry.rule,
         "rule_name": name,
-        "rule_action": ("denied" if mode == "deny" else "logged") if entry.rule else "",
+        "rule_action": traffic_logs.rule_action(entry.rule),
         "termination": entry.termination,
         "ended": entry.ended,
         "request_id": entry.request_id,
@@ -167,7 +167,7 @@ def traffic_list(
     from_: Annotated[datetime | None, Query(alias="from")] = None,
     to: datetime | None = None,
     inserted_after: datetime | None = None,
-    waf: Literal["hits", "none"] | None = None,
+    waf: Literal["hits", "blocking", "observed", "none"] | None = None,
     object_: Annotated[str | None, Query(alias="object", pattern=rf"^{NAME_BODY}$")] = None,
     before: Annotated[str | None, Query(max_length=300)] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,

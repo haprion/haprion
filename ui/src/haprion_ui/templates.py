@@ -224,6 +224,7 @@ MODE_LABELS = {
     ("waf-engine/interrupted", "log"): (
         "The client cancelled the request before the WAF had answered; it was passed on uninspected"
     ),
+    ("crs", "observe"): "Served; only an observed WAF level found something",
 }
 #
 # A rule that decided nothing is drawn grey, not as a refusal (B434, 26-11-02):
@@ -271,6 +272,7 @@ def rule_tone(rule: str) -> str:
 TEMPLATES.env.filters["shown_at"] = shown_at
 TEMPLATES.env.globals["rule_label"] = rule_label
 TEMPLATES.env.globals["rule_tone"] = rule_tone
+TEMPLATES.env.globals["rule_action"] = traffic_logs.rule_action
 TEMPLATES.env.globals["rule_setting"] = rule_setting
 TEMPLATES.env.filters["moments_whole"] = moments_whole
 TEMPLATES.env.filters["shown_day"] = moments.day

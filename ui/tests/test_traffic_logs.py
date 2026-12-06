@@ -973,6 +973,28 @@ class TheTrafficLogPage(LoginTestCase):
         self.assertIn('data-export-rule="admin-post" data-export-mode="denied"', waf)
         self.assertIn('data-export-rule="scanner" data-export-mode="logged"', waf)
 
+    def test_an_observed_request_is_exported_and_titled_observed_not_logged(self) -> None:
+        """Review 2026-12-06 R06: `crs:observe` read as the `log` mode in the export and the cell."""
+
+        self.healthy_meta()
+        with (self.root / "alpha--node-a.jsonl").open("wb") as mirror:
+            mirror.write(record(request=2, path="/q", rule="crs:observe"))
+        with (
+            patch("haprion_ui.db.cluster_objects", return_value=[]),
+            patch("haprion_ui.db.waf_findings", return_value=[]),
+            patch("haprion_ui.db.waf_verdicts", return_value={}),
+            patch("haprion_ui.db.waf_observed", return_value={}),
+            patch("haprion_ui.db.waf_request_count", return_value=1),
+            patch("haprion_ui.db.waf_counted", return_value={}),
+            patch("haprion.crs.installed_catalog", return_value={}),
+        ):
+            waf = self.page(path="/waf", query="?view=requests")
+        self.assertIn('data-export-rule="crs" data-export-mode="observed"', waf)
+        self.assertIn('<td title="crs — observed">', waf)
+        everything = self.page()
+        self.assertIn('data-export-mode="observed"', everything)
+        self.assertIn("Served; only an observed WAF level found something, crs:observe", everything)
+
     def test_show_counts_the_requests_tab_and_keeps_the_filters_and_the_tabs(self) -> None:
         """Review 2026-12-06 R04, R05: the tab's figure follows Show, and Show's links keep the filters."""
 

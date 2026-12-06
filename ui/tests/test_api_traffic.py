@@ -202,6 +202,26 @@ class TheTrafficRoute(ApiTestCase):
         [row] = self.get().json()["result"]["requests"]
         self.assertEqual((row["rule_name"], row["rule_action"]), ("scanner", "logged"))
 
+    def test_an_observed_request_is_observed_and_not_logged(self) -> None:
+        # Review 2026-12-06 R06: `crs:observe` is no `log` mode.
+        self.read.return_value = Reading(
+            (entry(rule="crs:observe"), entry(rule="crs:log"), entry(rule="crs:deny")),
+            (),
+            0,
+            False,
+        )
+        rows = self.get().json()["result"]["requests"]
+        self.assertEqual(
+            [(row["rule"], row["rule_action"]) for row in rows],
+            [("crs:observe", "observed"), ("crs:log", "logged"), ("crs:deny", "denied")],
+        )
+
+    def test_the_waf_page_s_requests_are_asked_for_by_the_api_too(self) -> None:
+        for waf in ("hits", "blocking", "observed", "none"):
+            with self.subTest(waf=waf):
+                self.assertEqual(self.get(f"?waf={waf}").status_code, 200)
+                self.assertEqual(self.read.call_args.kwargs["waf"], waf)
+
     def test_a_dynamic_block_names_its_reason_after_the_prefix(self) -> None:
         # B424: new rows carry `dynamic-block/<reason>`, old ones `dynamic-block`.
         self.read.return_value = Reading(

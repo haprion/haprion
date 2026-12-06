@@ -352,6 +352,18 @@ class WhatAnObservedLevelFound(EditorTestCase):
         self.assertEqual(text.count(">Observed · 2</span>"), 1)
         self.assertIn("Findings <b>2</b>", text)
 
+    def test_the_figures_say_what_they_count_and_none_says_logged(self) -> None:
+        """B558: the card's count has its meaning in a title; R06: no tooltip says `logged`."""
+
+        text = self.editor().get("/waf").text
+        self.assertIn(
+            'class="finding-verdict" title="Requests served where only the observed level found '
+            "something. A request that was blocked counts as blocked",
+            text,
+        )
+        self.assertIn("above the blocking strictness: found, not counted", text)
+        self.assertNotIn("logged, not blocked", text)
+
     def test_an_observed_row_whose_level_is_unknown_says_so_and_names_no_level(self) -> None:
         """Review 2026-12-06 R07: a rule the catalog lacks, on an object that no longer observes."""
 

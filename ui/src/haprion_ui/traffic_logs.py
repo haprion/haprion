@@ -1191,6 +1191,22 @@ def waf_condition(waf: str) -> tuple[str, tuple[str, ...]] | None:
     return None
 
 
+def rule_action(rule: str) -> str:
+    """What a traffic record's `name:mode` rule did: `denied`, `logged`, `observed`, or empty for none.
+
+    One word per mode (review 2026-12-06 R06), for the API, the export and the
+    cell's title. `observed` is the WAF engine's `crs:observe`: a request let
+    through that only an observed level found something in, which is not the
+    `log` mode.
+    """
+
+    if not rule:
+        return ""
+    if rule == WAF_OBSERVED:
+        return "observed"
+    return "denied" if rule.endswith(":deny") else "logged"
+
+
 def read_database(
     connection: Connection[Any],
     directory: Path,

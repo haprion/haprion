@@ -364,7 +364,7 @@ class Finding:
     ineffective: bool = False
     """Covered by a published exception, and still matched after it reached the nodes."""
     observed: bool = False
-    """Above the object's blocking level when it matched: logged, not counted (B557)."""
+    """Above the object's blocking level when it matched: found, not counted (B557)."""
     level: int = 0
     """The paranoia level the rule set gives the rule; 0 where it says none."""
 

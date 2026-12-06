@@ -42,6 +42,8 @@ class TheManualIsCurrent(unittest.TestCase):
         # O2-07: a draft is discarded, a saved change published or discarded; skipped is not read.
         self.assertIn("publish or discard a saved change, or discard a draft, that still carries it", text)
         self.assertIn("are named as skipped, never counted as read", text)
+        # O2-04: the exceptions answer says when not_working was read from cut findings.
+        self.assertIn("The exceptions answer carries `truncated` too", text)
         self.assertNotIn("Saving is not enough", text)
         self.assertNotIn("again in the form with the field empty", text)
         self.assertIn(

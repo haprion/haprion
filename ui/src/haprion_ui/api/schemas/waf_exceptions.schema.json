@@ -4,9 +4,10 @@
   "title": "GET /api/v1/clusters/{cluster}/waf/exceptions: result",
   "description": "The exceptions the cluster's objects carry, with what each let through over the last days.",
   "type": "object",
-  "required": ["days", "exceptions"],
+  "required": ["days", "truncated", "exceptions"],
   "properties": {
     "days": { "type": "integer", "minimum": 1, "description": "Value. How many days back the counts reach." },
+    "truncated": { "type": "boolean", "description": "Value. True where the week held more findings than not_working is read from: it is read from the newest findings of each class only, so a false there is not an answer where this is true." },
     "exceptions": {
       "type": "array",
       "description": "The exceptions, by object.",

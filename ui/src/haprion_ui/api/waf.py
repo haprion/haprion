@@ -144,6 +144,7 @@ def waf_exceptions(
         request,
         {
             "days": overview.days,
+            "truncated": overview.truncated,
             "exceptions": [
                 _exception(row)
                 for row in overview.exceptions

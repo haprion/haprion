@@ -134,7 +134,7 @@ class TheFindings(WafCase):
             )
 
     def test_exceptions_are_empty_where_the_objects_carry_none(self) -> None:
-        self.assertEqual(self.get("exceptions").json()["result"], {"days": 7, "exceptions": []})
+        self.assertEqual(self.get("exceptions").json()["result"], {"days": 7, "truncated": False, "exceptions": []})
 
 
 class TheExceptions(WafCase):
@@ -162,6 +162,7 @@ class TheExceptions(WafCase):
             body["result"],
             {
                 "days": 7,
+                "truncated": False,
                 "exceptions": [
                     {
                         "object": "shop",
@@ -321,6 +322,16 @@ class TheFindingsThatWereCut(WafCase):
             (result["truncated"], result["truncated_blocking"], result["truncated_observed"]),
             (True, True, False),
         )
+
+    def test_a_cut_is_said_where_the_exceptions_read_not_working(self) -> None:
+        # Review 2026-12-06 O2-04: not_working is read from the same cut rows as the page's.
+        for flag in ("truncated_blocking", "truncated_observed"):
+            with self.subTest(flag=flag):
+                cut = WafFindings(self.findings)
+                setattr(cut, flag, True)
+                with mock.patch("haprion_ui.db.waf_findings", return_value=cut):
+                    result = self.get("exceptions").json()["result"]
+                self.assertTrue(result["truncated"])
 
     def test_the_request_count_is_not_asked_for(self) -> None:
         with mock.patch("haprion_ui.db.waf_request_count") as counted:

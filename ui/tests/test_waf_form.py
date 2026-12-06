@@ -340,6 +340,12 @@ class TheGroupOnTheEditor(EditorTestCase):
         )
         self.assertEqual(self.saved, [])
 
+    def test_an_observed_level_above_the_strictness_is_saved(self) -> None:
+        # What the form sends after the strictness is lowered and a freed level chosen (R03).
+        response = self.post(waf_mode="block", waf_paranoia="1", waf_observe="2")
+        self.assertEqual(response.status_code, 303, response.text)
+        self.assertEqual(len(self.saved), 1)
+
     def test_a_hand_made_post_cannot_start_the_engine_where_a_node_lacks_it(self) -> None:
         lacking = status_of(node("node-a", "0.9.0-2"), node("node-b", None))
         response = self.post(statuses=[lacking], waf_mode="block")

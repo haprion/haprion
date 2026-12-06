@@ -781,6 +781,35 @@
     field.focus({ preventScroll: true });
   };
 
+  //
+  // The WAF's observed level means something only above the strictness
+  // (B557): the options at or below it are greyed out, and follow the
+  // strictness as it is chosen rather than as it was saved. A choice already
+  // made is never emptied by the change - it stays chosen and the field is
+  // marked idle, and the save says why it is refused, as the server always
+  // does. The browser is a convenience here and never the control.
+  //
+  const wireObserveLevel = () => {
+    const strictness = document.querySelector("select[name='waf_paranoia']");
+    const observe = document.querySelector("select[name='waf_observe']");
+    if (!strictness || !observe) return;
+
+    const apply = () => {
+      const level = parseInt(strictness.value, 10);
+      let idle = false;
+      for (const option of observe.options) {
+        if (option.value === "") continue;
+        const below = parseInt(option.value, 10) <= level;
+        option.disabled = below && !option.selected;
+        idle = idle || (below && option.selected);
+      }
+      observe.classList.toggle("field-idle", idle);
+    };
+    strictness.addEventListener("change", apply);
+    observe.addEventListener("change", apply);
+    apply();
+  };
+
   window.addEventListener("DOMContentLoaded", () => {
     wireUnsaved();
     wireEmptyChoices();
@@ -803,5 +832,6 @@
     keepPosition();
     wireOwnSource();
     wireSlowStartHint();
+    wireObserveLevel();
   });
 })();

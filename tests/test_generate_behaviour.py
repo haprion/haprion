@@ -3159,6 +3159,9 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             "closed": "  mode: block\n  on_engine_error: deny",
             # B357: an object that does not say is closed.
             "unsaid": "  mode: log",
+            # B557: blocks at 1, observes 2, and lets one level-2 rule through.
+            "observes": "  mode: block\n  on_engine_error: deny\n  observe: 2\n"
+            "  exceptions:\n    - rule: 942440\n      field: ARGS:c",
         }
         installed = crs.installed(WAF_RULES)
         assert installed is not None
@@ -3479,6 +3482,32 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
                     time.sleep(0.2)
                 self.assertEqual({rule for rule, _ in self.counted(marker)}, counters)
 
+    def test_an_object_that_observes_blocks_at_its_level_and_lets_the_next_through(self) -> None:
+        """B557: blocking 1, observing 2, as the prestudy measured against the same engine."""
+
+        status, rule, rules = self.ask(SQLI, name="observes")
+        self.assertEqual((status, rule), (403, "crs:deny"))
+        self.assertIn("942100", rules.split(","))
+        for target, observed in (
+            ("/?q=select%20name%20from%20users", "942260"),
+            ("/?q=@@version", "942480"),
+        ):
+            with self.subTest(target=target):
+                status, _, rules = self.ask(target, name="observes")
+                self.assertEqual(status, 200)
+                self.assertIn(observed, rules.split(","))
+                # An object that blocks at 1 and observes nothing does not run it.
+                self.assertNotIn(observed, self.ask(target, name="blocks")[2].split(","))
+
+    def test_an_exception_above_the_blocking_level_is_counted_where_it_is_observed(self) -> None:
+        """The counter's guard is the level the rule runs at (B557: on the blocking level it counted nothing)."""
+
+        marker = uuid.uuid4().hex[:8]
+        status, _, rules = self.ask(f"/?c=abc/*def*/ghi&m={marker}", name="observes")
+        self.assertEqual(status, 200)
+        self.assertNotIn("942440", rules.split(","))
+        self.assertEqual({rule for rule, _ in self.counted(marker)}, {342440})
+
     def test_a_counter_reads_what_the_rule_set_initialises(self) -> None:
         """911100 compares the method to `tx.allowed_methods`, which 901 sets.
 
@@ -3640,10 +3669,11 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         response = connection.getresponse()
         response.read()
         connection.close()
-        # `<object>.<uuid>`, set by HAProxy, taken by the engine and handed back.
+        # `<object>.p<blocking level>.<uuid>` (B557), set by HAProxy, taken by
+        # the engine and handed back.
         self.assertRegex(
             response.getheader("X-Waf-Id") or "",
-            "^looks\\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "^looks\\.p1\\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$",
         )
 
     def test_an_answered_request_records_no_error(self) -> None:
@@ -3757,6 +3787,13 @@ class WafEngineThatDoesNotAnswer(WafEngineAnswersInTheRealHaproxy):
         self.skipTest("the engine is not running")
 
     def test_a_notice_rule_is_logged_and_so_becomes_a_finding(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_an_object_that_observes_blocks_at_its_level_and_lets_the_next_through(self) -> None:
+        # Observing changes nothing about an engine that does not answer: closed refuses.
+        self.assertEqual(self.ask("/?q=@@version", name="observes"), (503, "waf-engine:deny", ""))
+
+    def test_an_exception_above_the_blocking_level_is_counted_where_it_is_observed(self) -> None:
         self.skipTest("the engine is not running")
 
     def test_open_lets_through_and_says_so_closed_refuses(self) -> None:
@@ -3978,7 +4015,7 @@ class EachExceptionHasACounter(unittest.TestCase):
         written = self.counters("  exceptions:\n    - {rule: 930120}")
         self.assertEqual(
             written[0],
-            'SecRule TX:BLOCKING_PARANOIA_LEVEL "@ge 2" "id:330120,phase:1,pass,log,'
+            'SecRule TX:DETECTION_PARANOIA_LEVEL "@ge 2" "id:330120,phase:1,pass,log,'
             "msg:'Allowed by exception 930120',logdata:'Matched Data: %{MATCHED_VAR} found within "
             "REQUEST: %{MATCHED_VAR}',t:none,chain\"",
         )

@@ -1234,7 +1234,10 @@ class Waf:
     refused. `on_engine_error` is what happens when the engine does not answer:
     `deny` (the default, B357) answers 503, `allow` lets the request through. `paranoia` is the CRS
     blocking paranoia level; `exceptions` are how a false alarm is taken away
-    (B234), each as narrow as the finding allows.
+    (B234), each as narrow as the finding allows. `observe`, above `paranoia`,
+    runs the rules up to that level too and logs what they find without letting
+    it count towards a refusal (B557): what a higher level would stop, seen
+    before it does. It costs what blocking at that level costs.
 
     The engine reads a body only as far as HAProxy's buffer holds it, so in
     `block` a request whose body did not fit is refused (413, `waf-body:deny`)
@@ -1250,6 +1253,7 @@ class Waf:
     paranoia: int = 1
     exceptions: tuple[WafException, ...] = ()
     large_bodies: tuple[str, ...] = ()
+    observe: int | None = None
 
     @property
     def inspecting(self) -> bool:
@@ -3562,7 +3566,9 @@ def _waf(value: Any, location: str) -> Waf | None:
             "each with a rule and optionally a field and paths"
         )
     _only_keys(
-        data, {"mode", "on_engine_error", "paranoia", "exceptions", "large_bodies"}, location
+        data,
+        {"mode", "on_engine_error", "paranoia", "observe", "exceptions", "large_bodies"},
+        location,
     )
     mode = data.get("mode", "log")
     #
@@ -3581,6 +3587,14 @@ def _waf(value: Any, location: str) -> Waf | None:
     paranoia = data.get("paranoia", 1)
     if isinstance(paranoia, bool) or paranoia not in (1, 2, 3, 4):
         raise ModelError(f"{location}.paranoia must be 1, 2, 3 or 4")
+    observe = data.get("observe")
+    if observe is not None and (isinstance(observe, bool) or observe not in (2, 3, 4)):
+        raise ModelError(f"{location}.observe must be 2, 3 or 4")
+    if observe is not None and observe <= paranoia:
+        raise ModelError(
+            f"{location}.observe must be higher than paranoia ({paranoia}); "
+            "at or below it the rules already block"
+        )
     listed = data.get("exceptions", [])
     if not isinstance(listed, list) or len(listed) > MAX_WAF_EXCEPTIONS:
         raise ModelError(f"{location}.exceptions must list at most {MAX_WAF_EXCEPTIONS} exceptions")
@@ -3606,6 +3620,7 @@ def _waf(value: Any, location: str) -> Waf | None:
         paranoia=int(paranoia),
         exceptions=exceptions,
         large_bodies=tuple(sorted(bodies)),
+        observe=None if observe is None else int(observe),
     )
 
 

@@ -976,8 +976,16 @@ def _waf_counter(exception: WafException, counter: int, definition: crs.Definiti
     """One exception's counter: guards, then the rule's links, as one chain."""
 
     links: list[tuple[str, str, list[str]]] = []
+    #
+    # The level the rule runs at, not the one it blocks at: an object that
+    # observes a higher level runs that level's rules, and an exception there
+    # lets a match through that the counter has to see (B557, measured
+    # 26-12-06: guarded on the blocking level it counted nothing). CRS sets
+    # the detection level to the blocking level where the object observes
+    # none, so the guard is the same as before there.
+    #
     if definition.paranoia > 1:
-        links.append(("TX:BLOCKING_PARANOIA_LEVEL", f"@ge {definition.paranoia}", ["t:none"]))
+        links.append(("TX:DETECTION_PARANOIA_LEVEL", f"@ge {definition.paranoia}", ["t:none"]))
     if exception.paths:
         alternatives = "|".join(_waf_path_pattern(path) for path in exception.paths)
         links.append(
@@ -1090,7 +1098,13 @@ def _waf_files(
             # initialisation; its own setup file leaves id 900000 to us.
             #
             f'SecAction "id:900000,phase:1,pass,t:none,nolog,'
-            f'setvar:tx.blocking_paranoia_level={proxy.waf.paranoia}"',
+            f"setvar:tx.blocking_paranoia_level={proxy.waf.paranoia}"
+            + (
+                f",setvar:tx.detection_paranoia_level={proxy.waf.observe}"
+                if proxy.waf.observe is not None
+                else ""
+            )
+            + '"',
             #
             # The rule set's LTS line ships its fix for attacks in XML
             # attribute values (GHSA-6jp8-c2w2-x7wr) off; without this an
@@ -3511,8 +3525,12 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
         # The engine takes this as its transaction ID, puts it on every rule it
         # logs and hands it back as txn.coraza.id - and its log names no
         # object, so the ID does (B234; measured 26-10-03, Coraza SPOA v0.9.0).
+        # It names the blocking level too, as it was for this request: a match
+        # of a rule above it was observed, not counted (B557), and stays so
+        # after the level is raised.
         #
-        f'    http-request set-var-fmt(txn.coraza.request) "{proxy.name}.%[uuid]" if {host}',
+        f'    http-request set-var-fmt(txn.coraza.request) "{proxy.name}.p{waf.paranoia}.%[uuid]"'
+        f" if {host}",
         f"    http-request send-spoe-group {WAF_SPOE_ENGINE} {WAF_SPOE_GROUP} if {host}",
     ]
     if large is not None:

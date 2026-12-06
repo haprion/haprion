@@ -1810,8 +1810,28 @@ class WafJournalCollectorTests(unittest.TestCase):
                 "1' OR 1=1--",
                 "/search",
                 "192.0.2.20",
+                False,
             ),
         )
+
+    def test_a_match_above_the_blocking_level_the_id_names_is_observed(self) -> None:
+        # B557: HAProxy writes the object's blocking level into the ID as it was
+        # for the request; a rule tagged with a higher level ran only to be seen.
+        level = "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+        for unique_id, tags, observed in (
+            (f"shop.p1.{level}", ["attack-sqli", "paranoia-level/2"], True),
+            (f"shop.p2.{level}", ["attack-sqli", "paranoia-level/2"], False),
+            (f"shop.p1.{level}", ["attack-sqli", "paranoia-level/1"], False),
+            (f"shop.p3.{level}", ["paranoia-level/4"], True),
+            (f"shop.p1.{level}", [], False),  # the rule says no level
+            (f"shop.p1.{level}", "paranoia-level/2", False),  # not a list
+            (REQUEST_ID, ["paranoia-level/2"], False),  # an ID from before: nothing observed
+            (f"shop.p9.{level}", ["paranoia-level/2"], False),  # no level this writes
+        ):
+            with self.subTest(unique_id=unique_id, tags=tags):
+                row = self.row(engine_line(unique_id=unique_id, tags=tags))
+                assert row is not None
+                self.assertEqual((row[5], row[-1]), ("shop", observed))
 
     def test_a_match_that_names_no_object_this_installation_wrote_is_refused(self) -> None:
         for unique_id in ("VLRVGAUYXBZONLCY", "Shop.x", ".x", "shop;x.y", "", 7, None):
@@ -1831,7 +1851,7 @@ class WafJournalCollectorTests(unittest.TestCase):
             )
         )
         assert row is not None
-        _, _, _, _, _, _, _, field, matched, path, client = row
+        _, _, _, _, _, _, _, field, matched, path, client, _ = row
         self.assertEqual((field, len(matched), set(matched)), ("ARGS:q", 1024, {"a"}))
         self.assertEqual((len(path), "?" in path), (2048, False))
         self.assertEqual(client, "")

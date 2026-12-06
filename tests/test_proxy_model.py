@@ -1034,6 +1034,19 @@ class TheWafEngineOnAnObject(unittest.TestCase):
         logging = self.load("waf: {mode: log}")
         self.assertIs(logging.inspected, logging.waf)
 
+    def test_an_object_may_observe_a_level_above_the_one_it_blocks_at(self) -> None:
+        # B557: the rules up to `observe` run and log; only those up to `paranoia` refuse.
+        for block, observe in (
+            ("waf: {mode: block}", None),
+            ("waf: {mode: block, observe: 2}", 2),
+            ("waf: {mode: log, paranoia: 2, observe: 4}", 4),
+            ("waf: {mode: off, paranoia: 3, observe: 4}", 4),
+        ):
+            with self.subTest(block):
+                proxy = self.load(block)
+                assert proxy.waf is not None
+                self.assertEqual(proxy.waf.observe, observe)
+
     def test_values_outside_their_range_are_refused_by_name(self) -> None:
         for block, field in (
             ("waf: {mode: deny}", "mode"),
@@ -1041,6 +1054,12 @@ class TheWafEngineOnAnObject(unittest.TestCase):
             ("waf: {on_engine_error: block}", "on_engine_error"),
             ("waf: {paranoia: 5}", "paranoia"),
             ("waf: {paranoia: true}", "paranoia"),
+            ("waf: {observe: 1}", "observe"),
+            ("waf: {observe: 5}", "observe"),
+            ("waf: {observe: true}", "observe"),
+            ("waf: {observe: '2'}", "observe"),
+            ("waf: {paranoia: 2, observe: 2}", "higher than paranoia"),
+            ("waf: {paranoia: 3, observe: 2}", "higher than paranoia"),
             ("waf: {exceptions: {rule: 942100}}", "exceptions"),
             ("waf: {level: 2}", "level"),
         ):

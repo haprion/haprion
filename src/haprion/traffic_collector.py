@@ -1195,6 +1195,10 @@ def _waf_score(item: Any) -> int:
 # `<object>.<uuid>`, as the generator sets it; read only for its form here.
 #
 WAF_ID = re.compile(r"[A-Za-z0-9_.-]{1,96}")
+# The blocking level HAProxy writes after the object in the ID (B557), and the
+# level CRS tags a rule with.
+WAF_LEVEL = re.compile(r"p([1-4])")
+WAF_RULE_LEVEL = re.compile(r"paranoia-level/([1-4])")
 
 
 def _waf_id(item: Any) -> str:
@@ -1686,6 +1690,11 @@ def _waf_row(cluster: str, node: str, at: int, cursor: str, message: str) -> tup
     and those are not rows. A match is: what the rule set reports, the object
     taken from the transaction ID HAProxy gave the engine (`<object>.<uuid>`),
     and the time journald received the line, which no requester writes.
+
+    The ID also names the object's blocking level as it was for the request
+    (`<object>.p<level>.<uuid>`, B557). A match of a rule tagged with a higher
+    level was observed, not counted towards a refusal, and is kept as such;
+    an ID without the level is from before, when nothing was observed.
     """
 
     try:
@@ -1707,9 +1716,11 @@ def _waf_row(cluster: str, node: str, at: int, cursor: str, message: str) -> tup
     request_id = match.get("unique_id")
     if not isinstance(request_id, str) or WAF_ID.fullmatch(request_id) is None:
         raise CollectorError("WAF match unique_id is invalid")
-    name, dot, _ = request_id.partition(".")
+    name, dot, rest = request_id.partition(".")
     if not dot or OBJECT_NAME.fullmatch(name) is None:
         raise CollectorError("WAF match names no object")
+    level = WAF_LEVEL.fullmatch(rest.partition(".")[0])
+    observed = level is not None and _rule_level(match.get("tags")) > int(level.group(1))
     if not 0 <= at <= MAX_WAF_MICROSECONDS:
         raise CollectorError("WAF match time is invalid")
     field, matched = _waf_data(match.get("data"))
@@ -1735,7 +1746,17 @@ def _waf_row(cluster: str, node: str, at: int, cursor: str, message: str) -> tup
         matched,
         path,
         client,
+        observed,
     )
+
+
+def _rule_level(tags: object) -> int:
+    """The paranoia level the rule set tags a rule with, 0 where it says none."""
+
+    if not isinstance(tags, list):
+        return 0
+    found = (WAF_RULE_LEVEL.fullmatch(tag) for tag in tags if isinstance(tag, str))
+    return max((int(m.group(1)) for m in found if m is not None), default=0)
 
 
 def _parse_waf_response(raw: bytes, target: NodeTarget) -> WafPage:
@@ -1813,7 +1834,7 @@ def fetch_waf(config: CollectorConfig, target: NodeTarget, fetch: WafFetch) -> W
 _WAF_COPY = """
 copy waf_match
     (event_id, cluster, node, occurred_at, request_id, object, rule_id, field,
-     matched, path, client)
+     matched, path, client, observed)
 from stdin
 """
 

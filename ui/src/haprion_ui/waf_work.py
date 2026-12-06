@@ -263,6 +263,8 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "tab_counts": overview.tab_counts(show),
             "show": show,
             "findings_truncated": overview.truncated_in(show),
+            # Not working is read from both classes' rows, whatever Show says.
+            "rows_truncated": overview.truncated,
             "uncollected": uncollected,
             "exceptions": exceptions,
             "where": waf.where,

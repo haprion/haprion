@@ -727,6 +727,19 @@ class ThePage(EditorTestCase):
             }
         self.assertEqual(said, {"all": True, "blocking": False, "observed": True})
 
+    def test_the_exceptions_tab_says_when_its_findings_were_cut(self) -> None:
+        """Review 2026-12-06 O1-04: Not working is read from the same rows, whatever Show says."""
+
+        notice = "Not working is read from the newest findings only"
+        whole = WafFindings([finding()])
+        cut = WafFindings([finding()])
+        cut.truncated_blocking = True
+        said = {}
+        for name, rows in (("whole", whole), ("cut", cut)):
+            with mock.patch("haprion_ui.db.waf_findings", return_value=rows):
+                said[name] = notice in self.editor().get("/waf?view=exceptions").text
+        self.assertEqual(said, {"whole": False, "cut": True})
+
     def test_a_reader_sees_findings_and_changes_nothing(self) -> None:
         self.account = replace(self.account, role="reader")
         client = self.editor()

@@ -2252,7 +2252,7 @@ waf:
   mode: log                # log (the default), block, or off
   on_engine_error: deny    # deny (the default) or allow
   paranoia: 1              # CRS paranoia level, 1 to 4
-  observe: 2               # optional: a higher level whose rules log and do not block, 2 to 4
+  observe: 2               # optional: a higher level whose rules run beside the blocking ones and do not block, 2 to 4
   exceptions:              # false alarms let through, each as narrow as it can be
     - rule: 942100         # a CRS rule ID
       field: ARGS:q        # optional: one part of the request; absent = all of it
@@ -2281,7 +2281,7 @@ exception; once the false alarms are handled, the object can leave `log` mode. A
 catches more attacks, and also raises more false alarms.
 
 **Try a higher level before it blocks.** `observe` runs the rules of a higher level beside the ones that
-block. What they find is logged and refuses nothing: the object keeps blocking at its `paranoia`. A request
+block. What they find refuses nothing: the object keeps blocking at its `paranoia`. A request
 only the higher level found something in is served, and its record says `crs:observe`. On *WAF logs* such a
 finding is marked *Observed* with its level, and the object's card counts those requests apart. *Show*, on
 *Findings* and *Requests*, picks *All*, *Blocking* or *Observed*. *Observed* is the list of what the higher

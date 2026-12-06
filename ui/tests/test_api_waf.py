@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -302,6 +303,14 @@ class TheFindingsThatWereCut(WafCase):
             (result["truncated"], result["truncated_blocking"], result["truncated_observed"]),
             (True, False, True),
         )
+
+    def test_the_schema_does_not_say_the_observed_level_logs(self) -> None:
+        # Review 2026-12-06 O1-06.
+        schema = (
+            Path(__file__).parents[1] / "src/haprion_ui/api/schemas/waf_findings.schema.json"
+        ).read_text(encoding="utf-8")
+        self.assertIn("run beside the blocking ones and do not block", schema)
+        self.assertNotIn("rules log and do not block", schema)
 
     def test_a_cut_of_the_blocking_ones_is_said_apart(self) -> None:
         cut = WafFindings(self.findings)

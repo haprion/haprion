@@ -1235,8 +1235,8 @@ class Waf:
     `deny` (the default, B357) answers 503, `allow` lets the request through. `paranoia` is the CRS
     blocking paranoia level; `exceptions` are how a false alarm is taken away
     (B234), each as narrow as the finding allows. `observe`, above `paranoia`,
-    runs the rules up to that level too and logs what they find without letting
-    it count towards a refusal (B557): what a higher level would stop, seen
+    runs the rules up to that level too, beside the blocking ones, and what they
+    find does not count towards a refusal (B557): what a higher level would stop, seen
     before it does. It costs what blocking at that level costs.
 
     The engine reads a body only as far as HAProxy's buffer holds it, so in

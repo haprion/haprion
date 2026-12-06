@@ -17,7 +17,7 @@
   <label>Cluster<select name="cluster" data-submit-on-change><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>
 </form>
 {% endif %}
-{#- B557: Findings and Requests show every hit, the ones that count towards a refusal, or what an observed level logged. -#}
+{#- B557: Findings and Requests show every hit, the ones that count towards a refusal, or what an observed level found. -#}
 {% set waf_view = view | default('requests') %}
 {% if waf_view != 'exceptions' %}
 <div class="waf-show"><span class="waf-show-label">Show</span><nav class="traffic-ranges page-ranges" aria-label="Show">

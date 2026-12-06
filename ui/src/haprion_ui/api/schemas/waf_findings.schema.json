@@ -21,7 +21,7 @@
           "mode": { "enum": ["log", "block"], "description": "Code. What the WAF does on a match: log it or block the request." },
           "requests_judged": { "type": "integer", "minimum": 0, "description": "Value. How many requests the WAF judged for the object in the period." },
           "clients": { "type": "integer", "minimum": 0, "description": "Value. How many clients made them." },
-          "observe": { "type": ["integer", "null"], "description": "Value. The level the object observes above its strictness, whose rules log and do not block (2-4); null where it observes none." },
+          "observe": { "type": ["integer", "null"], "description": "Value. The level the object observes above its strictness, whose rules run beside the blocking ones and do not block (2-4); null where it observes none." },
           "requests_observed": { "type": "integer", "minimum": 0, "description": "Value. Requests let through in the period that only the observed level found something in." },
           "clients_observed": { "type": "integer", "minimum": 0, "description": "Value. The clients those requests came from." },
           "findings": {

@@ -937,6 +937,9 @@ class TheTrafficLogPage(LoginTestCase):
         ):
             waf = self.page(path="/waf", query="?view=requests")
 
+        # O1-06: an observed request was neither logged nor refused.
+        self.assertIn("met or refused", waf)
+        self.assertNotIn("logged or refused", waf)
         # The same three figures as on the other two tabs (mock round 7).
         self.assertIn("Findings <b>0</b>", waf)
         self.assertIn("Requests <b>2</b>", waf)

@@ -265,6 +265,13 @@ class TheGroupOnTheEditor(EditorTestCase):
         self.assertIn("Strictness", text)
         self.assertNotIn("is not installed", text)
 
+    def test_the_observed_level_is_found_and_not_logged(self) -> None:
+        """Review 2026-12-06 O1-06: the option said `logs`, the word B557 chose against."""
+
+        text = self.page()
+        self.assertIn("2 · found, does not block", text)
+        self.assertNotIn("logs, does not block", text)
+
     def test_large_bodies_says_what_it_leaves_uninspected(self) -> None:
         """B333: the field is an exemption from full inspection, and says so where it is set."""
 

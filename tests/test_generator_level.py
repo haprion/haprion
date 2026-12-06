@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 
 from haprion.generate import GENERATOR_LEVEL
+from haprion.golden import cases, produced_waf
 from haprion.object_manifest import BASELINE_LEVEL
 
 BASE = Path(__file__).resolve().parents[1]
@@ -25,16 +26,27 @@ RECORD = BASE / "tests" / "generator_level.json"
 
 
 def golden_digest() -> str:
-    """The golden output, every file but the objects it is made from."""
+    """The golden output, every file but the objects it is made from, and the WAF engine's files.
+
+    The engine's `coraza.yaml` and SPOE file are not golden files (only the
+    configuration is), but the nodes load them, so what the generator writes
+    for them is part of what the level decides.
+    """
 
     digest = hashlib.sha256()
+
+    def take(name: str, content: bytes) -> None:
+        digest.update(name.encode())
+        digest.update(f"\0{len(content)}\0".encode())
+        digest.update(content)
+
     for path in sorted(item for item in GOLDEN.rglob("*") if item.is_file()):
         if path.suffix == ".yaml":
             continue
-        content = path.read_bytes()
-        digest.update(path.relative_to(GOLDEN).as_posix().encode())
-        digest.update(f"\0{len(content)}\0".encode())
-        digest.update(content)
+        take(path.relative_to(GOLDEN).as_posix(), path.read_bytes())
+    for case in cases():
+        for name, text in sorted(produced_waf(case).items()):
+            take(f"{case.name}/waf-engine/{name}", text.encode())
     return digest.hexdigest()
 
 

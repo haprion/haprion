@@ -2551,8 +2551,14 @@ class ARealDatabase(unittest.TestCase):
             self.assertRaises(psycopg.errors.InsufficientPrivilege),
         ):
             cursor.execute("select host from traffic_log limit 0")
-        suffix = f"{now:%Y%m%d}"
         with self.connect() as connection, connection.cursor() as cursor:
+            suffix = _server_day(connection, now)
+            cursor.execute(
+                f"select count(*) from traffic_log_{suffix} where event_id = %s"  # noqa: S608 - the test's own literal
+                " and occurred_at = %s",
+                (b"x" * 32, now),
+            )
+            self.assertEqual(cursor.fetchone(), (1,), "the row is not in the partition named")
             cursor.execute(
                 "select indexname from pg_indexes where tablename = %s order by indexname",
                 (f"traffic_log_{suffix}",),
@@ -2743,14 +2749,17 @@ class ARealDatabase(unittest.TestCase):
             granted = _first(cursor)
             cursor.execute("select traffic_log_partition(current_date)")
             cursor.execute(
-                "select to_regclass(%s)::text",
-                (f"public.traffic_log_{datetime.now(UTC):%Y%m%d}_cluster",),
+                "select to_regclass('public.' || named)::text, named from"
+                " (select 'traffic_log_' || to_char(current_date, 'YYYYMMDD') || '_cluster' as named) as today"
             )
-            indexed = _first(cursor)
+            row = cursor.fetchone()
             connection.rollback()
         self.assertEqual(shown, sorted(columns))
         self.assertEqual(granted, 0)
-        self.assertEqual(indexed, f"traffic_log_{datetime.now(UTC):%Y%m%d}_cluster")
+        if row is None:
+            self.fail("the statement returned no row")
+        # Today's index, by the name the server's own date gives it.
+        self.assertEqual(row[0], row[1])
 
     def test_a_read_can_be_asked_for_the_rows_stored_after_a_time(self) -> None:
         """T08: a row a node delivers hours late has an old `time` and a new `inserted_at`."""
@@ -2820,7 +2829,7 @@ class ARealDatabase(unittest.TestCase):
         now = datetime.now(UTC).replace(microsecond=0)
         self.addCleanup(self.forget_estimate_rows, now)
         with self.connect() as connection, connection.cursor() as cursor:
-            cursor.execute("select traffic_log_partition(%s::date)", (now.date(),))
+            cursor.execute("select traffic_log_partition((%s::timestamptz)::date)", (now,))
             cursor.execute(
                 "insert into traffic_log (event_id, cluster, node, occurred_at, request_number,"
                 " client, method, host, path, frontend, backend, server, status, request_time,"
@@ -2832,7 +2841,14 @@ class ARealDatabase(unittest.TestCase):
                 (now,),
             )
             connection.commit()
-            cursor.execute(f"analyze traffic_log_{now:%Y%m%d}")
+            day = _server_day(connection, now)
+            cursor.execute(
+                f"select count(*) from traffic_log_{day} where cluster = 'alpha'"  # noqa: S608 - the test's own literal
+                " and occurred_at = %s",
+                (now,),
+            )
+            self.assertEqual(cursor.fetchone(), (5000,), "the rows are not in the partition named")
+            cursor.execute(f"analyze traffic_log_{day}")
             connection.commit()
 
         #
@@ -2840,7 +2856,7 @@ class ARealDatabase(unittest.TestCase):
         # the planner's guess without statistics is furthest from the truth.
         #
         search = "(host || ' ' || path || ' ' || backend) ilike '%zzqx%'"
-        partition = f"traffic_log_{now:%Y%m%d}"
+        partition = f"traffic_log_{day}"
 
         def estimate(role: str, relation: str) -> int:
             def rows(node: dict[str, Any]) -> int | None:
@@ -2919,10 +2935,10 @@ class ARealDatabase(unittest.TestCase):
 
     def test_traffic_rule_is_bounded_and_each_day_indexes_it(self) -> None:
         now = datetime.now(UTC).replace(microsecond=0)
-        suffix = f"{now:%Y%m%d}"
         with self.connect() as connection:
+            suffix = _server_day(connection, now)
             with connection.cursor() as cursor:
-                cursor.execute("select traffic_log_partition(%s::date)", (now.date(),))
+                cursor.execute("select traffic_log_partition((%s::timestamptz)::date)", (now,))
                 with self.assertRaises(psycopg.errors.CheckViolation):
                     cursor.execute(
                         "insert into traffic_log (event_id, cluster, node, occurred_at, "
@@ -3069,6 +3085,12 @@ class ARealDatabase(unittest.TestCase):
                 (f"traffic_log_{suffix}_rule",),
             )
             self.assertEqual(cursor.fetchone(), (1,))
+            cursor.execute(
+                f"select count(*) from traffic_log_{suffix} where event_id = %s"  # noqa: S608 - the test's own literal
+                " and occurred_at = %s",
+                (b"q" * 32, now),
+            )
+            self.assertEqual(cursor.fetchone(), (1,), "the row is not in the partition named")
 
     def test_waf_findings_are_bounded(self) -> None:
         now = datetime.now(UTC).replace(microsecond=0)
@@ -3081,7 +3103,7 @@ class ARealDatabase(unittest.TestCase):
             "0, 0, 0, 0, 0, 0, 'crs:deny', %s, %s) on conflict do nothing"
         )
         with self.connect() as connection, connection.cursor() as cursor:
-            cursor.execute("select traffic_log_partition(%s::date)", (now.date(),))
+            cursor.execute("select traffic_log_partition((%s::timestamptz)::date)", (now,))
             connection.commit()
         for rules, score in (
             ("930120,", 5),  # a trailing comma
@@ -3122,8 +3144,8 @@ class ARealDatabase(unittest.TestCase):
             "192.0.2.10",
         )
         with self.connect() as connection:
-            connection.execute("select waf_match_partition(%s::date)", (now.date(),))
-            connection.execute("select traffic_log_partition(%s::date)", (now.date(),))
+            connection.execute("select waf_match_partition((%s::timestamptz)::date)", (now,))
+            connection.execute("select traffic_log_partition((%s::timestamptz)::date)", (now,))
             connection.commit()
         for index, value in (
             (0, "has space"),  # request_id
@@ -4161,7 +4183,7 @@ class ARealDatabase(unittest.TestCase):
     def test_response_times_leave_out_requests_no_server_answered(self) -> None:
         now = datetime.now(UTC).replace(microsecond=0)
         with self.connect() as connection, connection.cursor() as cursor:
-            cursor.execute("select traffic_log_partition(%s::date)", (now.date(),))
+            cursor.execute("select traffic_log_partition((%s::timestamptz)::date)", (now,))
             cursor.executemany(
                 "insert into traffic_log (event_id, cluster, node, occurred_at, request_number, "
                 "client, method, host, path, frontend, backend, server, status, request_time, "
@@ -4431,6 +4453,16 @@ def _contains(expression: Any, text: str) -> bool:
     if isinstance(expression, traffic_logs._And):
         return _contains(expression.left, text) and _contains(expression.right, text)
     return _contains(expression.left, text) or _contains(expression.right, text)
+
+
+def _server_day(connection: psycopg.Connection[Any], at: datetime) -> str:
+    """`at`'s day where the server keeps it, as a partition is named: YYYYMMDD.
+
+    test-database runs the server where its date and UTC's differ for the whole
+    run, so a day named by its UTC date is another partition than the row's.
+    """
+
+    return str(_first(connection.execute("select to_char(%s::timestamptz, 'YYYYMMDD')", (at,))))
 
 
 def _first(cursor: psycopg.Cursor) -> Any:

@@ -352,6 +352,19 @@ class WhatAnObservedLevelFound(EditorTestCase):
         self.assertEqual(text.count(">Observed · 2</span>"), 1)
         self.assertIn("Findings <b>2</b>", text)
 
+    def test_an_observed_row_whose_level_is_unknown_says_so_and_names_no_level(self) -> None:
+        """Review 2026-12-06 R07: a rule the catalog lacks, on an object that no longer observes."""
+
+        rows = [finding(949999, observed=True)]
+        with (
+            mock.patch("haprion_ui.db.waf_findings", return_value=rows),
+            mock.patch("haprion_ui.db.cluster_objects", return_value=objects(LOGGING)),
+        ):
+            text = self.editor().get("/waf").text
+        self.assertEqual(text.count('finding-observed" title='), 1)
+        self.assertIn(': not blocked">Observed</span>', text)
+        self.assertNotIn("Observed · ", text)
+
     def test_show_keeps_the_findings_it_names_and_the_tab_counts_them(self) -> None:
         for show, shown in (
             ("blocking", {942100}),

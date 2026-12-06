@@ -33,6 +33,7 @@ from haprion_ui import (
     objects,
     traffic_log_table,
     traffic_logs,
+    waf,
 )
 from haprion_ui.access import current_session
 from haprion_ui.cluster_identity import accent_index
@@ -644,9 +645,7 @@ def build_router(config: Config) -> APIRouter:
         #
         show = shown_choice(request) if waf_page else "all"
         selected_waf = (
-            {"all": "hits", "blocking": "blocking", "observed": "observed"}[show]
-            if waf_page
-            else request.query_params.get("waf", "")[:4]
+            waf.SHOW_REQUESTS[show] if waf_page else request.query_params.get("waf", "")[:4]
         )
         if not waf_page and selected_waf not in ("", "hits", "none"):
             selected_waf = ""
@@ -764,7 +763,7 @@ def build_router(config: Config) -> APIRouter:
             listed = listed_clusters(request, config)
             chosen = (selected_cluster,) if selected_cluster in listed else tuple(listed)
             waf_tabs = {
-                "tab_counts": waf_overview(request, config, chosen).tab_counts(show),
+                "tab_counts": waf_overview(request, config, chosen, show=show).tab_counts(show),
                 "show": show,
             }
         response = TEMPLATES.TemplateResponse(
@@ -772,6 +771,12 @@ def build_router(config: Config) -> APIRouter:
             "logs.html",
             {
                 **waf_tabs,
+                # What Show keeps of the Requests filters (review 2026-12-06 R05).
+                "waf_filters": {
+                    name: value
+                    for name, value in filters.items()
+                    if name in ("q", "status", "from", "to", "object")
+                },
                 "username": session.username,
                 "role": session.role,
                 "csrf_token": auth.csrf_token(token),

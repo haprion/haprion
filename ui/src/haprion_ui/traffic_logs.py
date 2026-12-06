@@ -1167,6 +1167,30 @@ def owned_hosts(hostnames: Sequence[str], others: Iterable[str]) -> tuple[str, .
     return (*hostnames, *(f"!{name}" for name in yielded))
 
 
+def waf_condition(waf: str) -> tuple[str, tuple[str, ...]] | None:
+    """The SQL condition on `rule` for a `waf` choice, and its parameters; None for every request.
+
+    One place for what the log lists and what the WAF page's Requests tab
+    counts (review 2026-12-06 R04): `hits` is every request a rule met, a
+    request the client cancelled while the WAF checked it left out (B434,
+    26-11-02: it carries a rule name since a rule closes it, but no rule
+    decided anything); `observed` is a request let through that only an
+    observed level found something in (B557); `blocking` is every hit but
+    that: what a rule refused or would have refused; `none` is the rest.
+    """
+
+    cancelled = f"{WAF_INTERRUPTED}:%"
+    if waf == "hits":
+        return "rule <> '' and rule not like %s", (cancelled,)
+    if waf == "observed":
+        return "rule = %s", (WAF_OBSERVED,)
+    if waf == "blocking":
+        return "rule <> '' and rule not like %s and rule <> %s", (cancelled, WAF_OBSERVED)
+    if waf == "none":
+        return "(rule = '' or rule like %s)", (cancelled,)
+    return None
+
+
 def read_database(
     connection: Connection[Any],
     directory: Path,
@@ -1187,8 +1211,10 @@ def read_database(
 ) -> Reading:
     """Read indexed rows while retaining the collector's per-node freshness files.
 
-    `waf` narrows to the requests an access rule met (`hits`) or did not
-    (`none`); empty is every request (Fas 21).
+    `waf` narrows to the requests a rule met (`hits`), refused or would have
+    refused (`blocking`), only an observed WAF level found something in
+    (`observed`), or no rule met (`none`); empty is every request (Fas 21,
+    B557). See `waf_condition`.
 
     `owned` narrows to one object (26-10-10): its backends, and its hostnames
     in the frontends it is written into for the requests refused or redirected
@@ -1242,20 +1268,10 @@ def read_database(
     # rule name, since a rule closes it, but no rule decided anything: it is not
     # a hit (B434, 26-11-02). It stays in the log, under "no rule hits".
     #
-    if waf == "hits":
-        conditions.append(sql.SQL("rule <> '' and rule not like %s"))
-        parameters.append(f"{WAF_INTERRUPTED}:%")
-    elif waf == "observed":
-        # Let through, with only an observed level's findings (B557).
-        conditions.append(sql.SQL("rule = %s"))
-        parameters.append(WAF_OBSERVED)
-    elif waf == "blocking":
-        # Every hit but those: what a rule refused or would have refused.
-        conditions.append(sql.SQL("rule <> '' and rule not like %s and rule <> %s"))
-        parameters.extend((f"{WAF_INTERRUPTED}:%", WAF_OBSERVED))
-    elif waf == "none":
-        conditions.append(sql.SQL("(rule = '' or rule like %s)"))
-        parameters.append(f"{WAF_INTERRUPTED}:%")
+    narrowed = waf_condition(waf)
+    if narrowed is not None:
+        conditions.append(sql.SQL(narrowed[0]))
+        parameters.extend(narrowed[1])
     if from_at is not None:
         conditions.append(sql.SQL("occurred_at >= %s"))
         parameters.append(from_at)

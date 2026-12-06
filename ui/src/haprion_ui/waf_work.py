@@ -163,6 +163,7 @@ def waf_overview(
     chosen: Sequence[str],
     *,
     count_requests: bool = True,
+    show: str = "all",
 ) -> WafOverview:
     """What the WAF page shows: the published exceptions and the saved drafts, to every role."""
 
@@ -177,7 +178,11 @@ def waf_overview(
         observed = db.waf_observed(connection, clusters=chosen, since=since)
         # Only the page's third tab shows it; a script that asks for findings does not pay for the count.
         request_count = (
-            db.waf_request_count(connection, clusters=chosen, since=since) if count_requests else 0
+            db.waf_request_count(
+                connection, clusters=chosen, since=since, waf=waf.SHOW_REQUESTS.get(show, "hits")
+            )
+            if count_requests
+            else 0
         )
         #
         # What each exception let through, as its counter counted it within
@@ -224,8 +229,8 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
     clusters = listed_clusters(request, config)
     selected = cluster_id_of(request.query_params.get("cluster", ""))
     chosen = (selected,) if selected in clusters else tuple(clusters)
-    overview = waf_overview(request, config, chosen)
     show = shown_choice(request)
+    overview = waf_overview(request, config, chosen, show=show)
     days, exceptions = overview.days, overview.exceptions
     findings = waf.shown_findings(overview.findings, show)
     #

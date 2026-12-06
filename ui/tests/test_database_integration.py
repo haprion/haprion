@@ -8346,6 +8346,16 @@ class AnObservedMatchIsKeptApart(unittest.TestCase):
             },
         )
 
+    def test_the_requests_tab_counts_the_rows_its_show_lists(self) -> None:
+        # Review 2026-12-06 R04: the figure ignored Show.
+        since = self.now - timedelta(days=1)
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            counted = {
+                waf: db.waf_request_count(connection, clusters=["ob-a"], since=since, waf=waf)
+                for waf in ("hits", "blocking", "observed")
+            }
+        self.assertEqual(counted, {"hits": 3, "blocking": 1, "observed": 2})
+
     def test_observed_requests_are_counted_from_the_record_apart_from_the_refused(self) -> None:
         since = self.now - timedelta(days=1)
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:

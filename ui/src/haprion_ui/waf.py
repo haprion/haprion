@@ -391,6 +391,9 @@ class ObjectFindings:
 #
 SHOW = ("all", "blocking", "observed")
 
+# What each *Show* reads of the traffic record (`traffic_logs.waf_condition`).
+SHOW_REQUESTS = {"all": "hits", "blocking": "blocking", "observed": "observed"}
+
 
 def shown_findings(cards: Sequence[ObjectFindings], show: str) -> list[ObjectFindings]:
     """The cards with the findings `show` asks for; a card left with none is left out."""

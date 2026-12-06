@@ -973,6 +973,32 @@ class TheTrafficLogPage(LoginTestCase):
         self.assertIn('data-export-rule="admin-post" data-export-mode="denied"', waf)
         self.assertIn('data-export-rule="scanner" data-export-mode="logged"', waf)
 
+    def test_show_counts_the_requests_tab_and_keeps_the_filters_and_the_tabs(self) -> None:
+        """Review 2026-12-06 R04, R05: the tab's figure follows Show, and Show's links keep the filters."""
+
+        self.healthy_meta()
+        with (
+            patch("haprion_ui.db.cluster_objects", return_value=[]),
+            patch("haprion_ui.db.waf_findings", return_value=[]),
+            patch("haprion_ui.db.waf_verdicts", return_value={}),
+            patch("haprion_ui.db.waf_observed", return_value={}),
+            patch("haprion_ui.db.waf_request_count", return_value=12) as counted,
+            patch("haprion_ui.db.waf_counted", return_value={}),
+            patch("haprion.crs.installed_catalog", return_value={}),
+        ):
+            page = self.page(
+                path="/waf",
+                query="?view=requests&show=observed&cluster=alpha&object=shop&q=admin&status=2xx",
+            )
+        self.assertEqual(counted.call_args.kwargs["waf"], "observed")
+        self.assertIn("Requests <b>12</b>", page)
+        carried = "&amp;cluster=alpha&amp;status=2xx&amp;q=admin&amp;object=shop"
+        self.assertIn(f'href="/waf?view=requests&amp;show=blocking{carried}"', page)
+        self.assertIn('href="/waf?view=requests&amp;cluster=alpha&amp;status=2xx', page)
+        self.assertIn(f'href="/waf?view=requests&amp;show=observed{carried}"', page)
+        # The tabs keep Show, so the figure on a tab leads to the page it counted.
+        self.assertIn('href="/waf?view=findings&amp;show=observed&amp;cluster=alpha"', page)
+
     def test_a_client_that_left_is_labelled_where_the_name_is_shown(self) -> None:
         """26-11-01: the node's name stays in the title and the export; the page says what it means."""
 

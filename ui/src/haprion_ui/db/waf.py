@@ -8,10 +8,11 @@ from datetime import datetime
 from typing import Any
 
 from haprion import crs
-from haprion.generate import WAF_INTERRUPTED
-from psycopg import Connection
+from psycopg import Connection, sql
 from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
+
+from haprion_ui import traffic_logs
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,21 +313,29 @@ def waf_observed(
 
 
 def waf_request_count(
-    connection: Connection[Any], *, clusters: Sequence[str], since: datetime
+    connection: Connection[Any],
+    *,
+    clusters: Sequence[str],
+    since: datetime,
+    waf: str = "hits",
 ) -> int:
     """Requests a rule met (an access rule or the engine), the WAF page's Requests tab.
 
-    The same rows the tab lists (`rule <> ''`, less a request its client
-    cancelled, B434), counted over the page's days; each partition's partial
-    index on `occurred_at` (0050) answers it.
+    The same rows the tab lists for its *Show* (`waf`: `hits`, `blocking` or
+    `observed`, by `traffic_logs.waf_condition`, review 2026-12-06 R04),
+    counted over the page's days; each partition's partial index on
+    `occurred_at` (0050) answers it.
     """
 
+    narrowed = traffic_logs.waf_condition(waf)
+    condition, parameters = narrowed if narrowed is not None else ("true", ())
     with connection.cursor() as cursor:
         cursor.execute(
-            "select count(*)::int from traffic_log_read "
-            " where cluster = any(%(clusters)s) and occurred_at >= %(since)s and rule <> ''"
-            "   and rule not like %(cancelled)s",
-            {"clusters": list(clusters), "since": since, "cancelled": f"{WAF_INTERRUPTED}:%"},
+            sql.SQL(
+                "select count(*)::int from traffic_log_read "
+                "where cluster = any(%s) and occurred_at >= %s and {}"
+            ).format(sql.SQL(condition)),
+            [list(clusters), since, *parameters],
         )
         row = cursor.fetchone()
         return int(row[0]) if row is not None else 0

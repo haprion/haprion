@@ -397,6 +397,39 @@ class WhatIsSaid(Fixture):
         self.assertIn("skipped cluster alpha:", done.stdout)
         self.assertNotIn("Traceback", done.stdout + done.stderr)
 
+    def test_a_git_that_cannot_be_started_is_a_skipped_cluster_and_not_a_crash(self) -> None:
+        policy = self.committed(TREE)
+        argv = [
+            "check",
+            "--target-python",
+            str(self.interpreter()),
+            "--policy",
+            str(policy),
+            "--plain",
+        ]
+        printed = io.StringIO()
+        with (
+            mock.patch.object(
+                stored_documents, "resolve_head", side_effect=FileNotFoundError("no git here")
+            ),
+            contextlib.redirect_stdout(printed),
+        ):
+            code = stored_documents.main(argv)
+        self.assertEqual(code, 0)
+        self.assertIn("skipped cluster alpha: no git here", printed.getvalue())
+        self.assertIn("outcome: skipped", printed.getvalue())
+
+    def test_a_manager_with_no_clusters_has_nothing_to_ask_and_says_ok(self) -> None:
+        policy = self.committed(TREE)
+        (self.root / "clusters.yaml").write_text("schema_version: 1\nclusters: {}\n")
+        done = self.check(policy, rows_json())
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(
+            "read 0 objects, 0 network descriptions and 0 cluster settings files in 0 clusters",
+            done.stdout,
+        )
+        self.assertTrue(done.stdout.rstrip().endswith("outcome: ok"))
+
     def test_a_file_that_is_no_object_is_named_and_the_placeholder_is_not(self) -> None:
         done = self.check(
             self.committed({**TREE, PROXY + "notes.txt": "x", PROXY + ".gitkeep": ""}), rows_json()

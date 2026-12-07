@@ -13,9 +13,8 @@ releases without a line (review 26-11-05, G04). The release tags are the
 record of what has shipped, so `RunMigrationsStayAsTheyRan` also reads them:
 a migration file in any `v*` tag must be listed, the newest included.
 
-Needs the tags. CI's checkout is shallow and without them (`actions/checkout`
-with no `fetch-depth`); there that test is skipped, with the reason shown, and
-it runs wherever the tags are - the maintainer's gate before a release.
+Needs the tags. CI's checkouts fetch them (`fetch-depth: 0`) and the test
+fails there without them; a clone without them skips it, with the reason shown.
 """
 
 from __future__ import annotations
@@ -30,6 +29,8 @@ import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from tests.needs_tags import absent
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 FROZEN = MIGRATIONS / "frozen.sha256"
@@ -118,8 +119,9 @@ class RunMigrationsStayAsTheyRan(unittest.TestCase):
     def test_every_migration_a_release_carried_is_frozen(self) -> None:
         released = shipped(MIGRATIONS.parents[1])
         if released is None:
-            self.skipTest(
-                "no v* tags in this clone (a shallow checkout): the release freeze is not read"
+            absent(
+                self,
+                "no v* tags in this clone (a shallow checkout): the release freeze is not read",
             )
         present = {f"versions/{file.name}" for file in (MIGRATIONS / "versions").glob("[0-9]*.py")}
         self.assertEqual(
@@ -140,7 +142,7 @@ class RunMigrationsStayAsTheyRan(unittest.TestCase):
 
         released = shipped(MIGRATIONS.parents[1])
         if released is None:
-            self.skipTest("no v* tags in this clone (a shallow checkout): the release is not known")
+            absent(self, "no v* tags in this clone (a shallow checkout): the release is not known")
         project = tomllib.loads((MIGRATIONS.parent / "pyproject.toml").read_text())
         tag = f"v{project['project']['version']}"
         tags = subprocess.run(  # noqa: S603 - git, fixed arguments
@@ -160,7 +162,7 @@ class RunMigrationsStayAsTheyRan(unittest.TestCase):
 
     def test_a_tag_that_cannot_be_read_fails_and_one_that_can_is_read(self) -> None:
         if shutil.which("git") is None:
-            self.skipTest("no git")
+            absent(self, "no git")
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             versions = root / "ui/migrations/versions"

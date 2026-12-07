@@ -30,6 +30,7 @@ from unittest import mock
 from haprion import dns_profile_keys, managed_publish, stored_documents
 from haprion.config import ConfigError
 from tests.call_graph import Graph, read_sources, unfollowed
+from tests.needs_tags import absent, required_in_ci
 from tests.stored_documents_fixture import (
     NETWORK,
     NETWORK_PATH,
@@ -282,7 +283,7 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
 
         source = last_release()
         if source is None:
-            self.skipTest("the tag v1.3.7 is not in this clone")
+            absent(self, "the tag v1.3.7 is not in this clone")
         last = self.interpreter("last-python", source=source)
         policy = self.committed(TREE)
         self.command_line_files(policy)
@@ -710,7 +711,7 @@ class OnlyARefusalByTheTargetsModelIsARefusal(Fixture):
 
         source = last_release()
         if source is None:
-            self.skipTest("the tag v1.3.7 is not in this clone")
+            absent(self, "the tag v1.3.7 is not in this clone")
         last = self.interpreter("last-python", source=source)
         tree = {**TREE, RESERVATIONS_PATH: RESERVATIONS}
         rows = rows_json(
@@ -1522,6 +1523,7 @@ class TheReaderColumnIsWhatTheCallsSay(unittest.TestCase):
         for tag in RELEASED_INTERFACES:
             sources = tag_sources(tag)
             if sources is None:
+                required_in_ci(self, f"the tag {tag} is not in this clone")
                 continue
             read += 1
             graph = Graph(sources)
@@ -1531,7 +1533,7 @@ class TheReaderColumnIsWhatTheCallsSay(unittest.TestCase):
                 if stored_documents.UI in processes
             }
         if not read:
-            self.skipTest("no release tag is in this clone")
+            absent(self, "no release tag is in this clone")
         self.assertEqual(found, set(stored_documents.EVER_UI))
 
     def test_nothing_in_the_sources_is_spelled_so_that_the_graph_cannot_follow_it(self) -> None:
@@ -2198,7 +2200,7 @@ class TheBmcAccountsAreOpenedByTheTargetAndSayNothingOfWhatIsInThem(Fixture):
     def test_the_last_release_opens_what_this_one_keeps(self) -> None:
         source = last_release()
         if source is None:
-            self.skipTest("the tag v1.3.7 is not in this clone")
+            absent(self, "the tag v1.3.7 is not in this clone")
         last = self.interpreter("last-python", source=source)
         policy = self.committed(TREE)
         self.bmc_account(policy)

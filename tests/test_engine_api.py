@@ -25,6 +25,8 @@ import unittest
 from collections.abc import Mapping
 from pathlib import Path
 
+from tests.needs_tags import absent
+
 BASE = Path(__file__).resolve().parents[1]
 ENGINE = BASE / "src/haprion/compatibility.json"
 #
@@ -142,12 +144,13 @@ class TheLevelFollowsTheContract(unittest.TestCase):
         interface's previous-release fixture is held: the version commit of the
         next release fails until `installed` is its predecessor's. Not the
         newest tag: while a release is tagged, that is the release itself.
-        Where there are no tags (a CI clone) there is nothing to compare.
+        Where there are no tags there is nothing to compare, and in CI, which fetches
+        them, that fails.
         """
 
         git = shutil.which("git")
         if git is None:
-            self.skipTest("no git")
+            absent(self, "no git")
         building = _version(
             tomllib.loads((BASE / "pyproject.toml").read_text())["project"]["version"]
         )
@@ -159,7 +162,7 @@ class TheLevelFollowsTheContract(unittest.TestCase):
         ).stdout.split()
         older = [tag for tag in tags if (version := _version(tag[1:])) and version < building]
         if not older:
-            self.skipTest("no release tag older than this version in this clone")
+            absent(self, "no release tag older than this version in this clone")
         tag = max(older, key=lambda name: _version(name[1:]))
         shipped = json.loads(
             subprocess.run(

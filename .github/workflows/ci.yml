@@ -51,6 +51,9 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The release tags and their history: tests hold the code to what the
+          # releases shipped, and fail here without them rather than skip.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Python

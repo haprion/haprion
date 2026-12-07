@@ -34,6 +34,7 @@ from unittest import mock
 
 from haprion.health_probe import OLD_NODE_REFUSAL
 from tests import spawned
+from tests.needs_tags import absent
 from tests.spawned import free_port
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install" / "node" / "haprion-health-probe"
@@ -378,9 +379,8 @@ class WhatTheProbeRefuses(unittest.TestCase):
 
         git = shutil.which("git")
         #
-        # The script comes from the tag, which a shallow checkout lacks (CI's
-        # fetches one commit and no tags). The local gate, which every push runs,
-        # has the history.
+        # The script comes from the tag, which a shallow checkout lacks; CI's
+        # fetches them all and fails here without the tag.
         #
         tagged = git is not None and (
             sp.run(
@@ -392,7 +392,7 @@ class WhatTheProbeRefuses(unittest.TestCase):
             == 0
         )
         if not tagged:
-            self.skipTest("the v1.2.2 tag is not in this checkout")
+            absent(self, "the v1.2.2 tag is not in this checkout")
         old = sp.run(
             [str(git), "show", "v1.2.2:install/node/haprion-health-probe"],
             cwd=SCRIPT.parents[2],

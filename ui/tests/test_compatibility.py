@@ -29,6 +29,7 @@ from haprion.cli import (
 )
 
 from haprion_ui import compatibility
+from tests.needs_tags import absent
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "ui/src/haprion_ui/compatibility.json"
@@ -196,11 +197,11 @@ class TheHelpersOfAReleaseThatWasTakenOut(unittest.TestCase):
         newest release older than the version being built (`pyproject.toml`), so the
         version commit of the next release fails until it is replaced. Not the newest
         tag: while a release is tagged, that is the release itself (26-11-01, the tag
-        push of v0.99.10 refused by the first form). CI checks out without tags."""
+        push of v0.99.10 refused by the first form). CI fetches the tags, and there a missing one fails."""
 
         git = shutil.which("git")
         if git is None:
-            self.skipTest("no git here")
+            absent(self, "no git here")
         building = _version(
             tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
         )
@@ -212,10 +213,10 @@ class TheHelpersOfAReleaseThatWasTakenOut(unittest.TestCase):
                 check=True,
             ).stdout.split()
         except (OSError, subprocess.CalledProcessError):
-            self.skipTest("no git checkout here")
+            absent(self, "no git checkout here")
         older = [tag for tag in tags if (version := _version(tag[1:])) and version < building]
         if not older:
-            self.skipTest("no release tag older than this version in this checkout")
+            absent(self, "no release tag older than this version in this checkout")
         tag = max(older, key=lambda name: _version(name[1:]))
         shipped = subprocess.run(  # noqa: S603 - fixed program, a tag git listed
             [git, "-C", str(ROOT), "show", f"{tag}:ui/src/haprion_ui/compatibility.json"],
@@ -442,13 +443,13 @@ class ADatabaseFromBeforeTheBaseline(unittest.TestCase):
 
         Read from that release's tag, not from the previous-release fixture: the
         fixture moves on with every release, the carrier does not (26-11-07, the
-        version commit of 1.0.1 failed here). Where there are no tags (a CI
-        clone) there is nothing to read.
+        version commit of 1.0.1 failed here). Where there are no tags there is
+        nothing to read, and in CI, which fetches them, that fails.
         """
 
         git = shutil.which("git")
         if git is None:
-            self.skipTest("no git")
+            absent(self, "no git")
         try:
             tags = subprocess.run(  # noqa: S603 - fixed program, fixed arguments
                 [git, "-C", str(ROOT), "tag", "--list", "v*"],
@@ -457,13 +458,13 @@ class ADatabaseFromBeforeTheBaseline(unittest.TestCase):
                 check=True,
             ).stdout.split()
         except (OSError, subprocess.CalledProcessError):
-            self.skipTest("no git checkout here")
+            absent(self, "no git checkout here")
         for baseline, (start, release) in compatibility.CHAIN_CARRIERS.items():
             with self.subTest(baseline=baseline):
                 self.assertLess(start, baseline)
                 self.assertRegex(release, r"^\d+\.\d+\.\d+$")
                 if f"v{release}" not in tags:
-                    self.skipTest(f"no tag v{release} in this clone")
+                    absent(self, f"no tag v{release} in this clone")
                 shipped = subprocess.run(  # noqa: S603 - fixed program, a tag git listed
                     [git, "-C", str(ROOT), "show", f"v{release}:{MANIFEST.relative_to(ROOT)}"],
                     capture_output=True,

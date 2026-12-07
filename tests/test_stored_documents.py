@@ -2575,6 +2575,19 @@ class RefusedByBothIsDecidedFileByFile(Fixture):
         self.assertIn("two.json: ", stopped)
         self.assertNotIn("both.json", stopped)
 
+    def test_a_running_release_that_cannot_name_the_file_does_not_let_one_through(self) -> None:
+        """G05: its refusal of the directory says no file, so the file the target refuses stops."""
+
+        self.path_list(newer=True, name="main")
+        running = self.fake_target(
+            "running", path_lists="def read_all(directory):\n    raise ValueError('not read')\n"
+        )
+        done = self.check(self.committed(TREE), rows_json(), cli=True, running=running)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        stopped = next(line for line in done.stdout.splitlines() if line.startswith("refused path"))
+        self.assertIn("main.json: ", stopped)
+        self.assertNotIn("refused by both", done.stdout)
+
     def test_a_target_without_the_reader_of_one_file_refuses_the_directory_as_before(self) -> None:
         self.path_list()
         target = self.fake_target(

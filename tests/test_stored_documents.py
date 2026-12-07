@@ -1620,6 +1620,43 @@ class TheReaderColumnIsWhatTheCallsSay(unittest.TestCase):
         )
         self.assertNotIn("ui", derived_read_by(graph)["reservations"])
 
+    def test_a_name_is_local_only_in_the_body_that_binds_it(self) -> None:
+        """I08: a variable, an inner function's own binding and a held object, each for what it is."""
+
+        module, function = stored_documents.ENTRY["reservations"]
+        package, _, leaf = module.rpartition(".")
+        planted = {
+            # Bound by the function itself: not the import, so no call to the reader.
+            "variable": (
+                f"from {module} import {function}\n\n"
+                f"def planted():\n    {function} = len\n    return {function}(1)\n",
+                False,
+            ),
+            # Bound by a function inside it: the outer one still calls the import.
+            "inner": (
+                f"from {module} import {function}\n\n"
+                f"def planted():\n    def inner():\n        {function} = len\n"
+                f"        return {function}\n    inner()\n    return {function}(1)\n",
+                True,
+            ),
+            # An attribute of a thing the function holds, though it is named as the module is.
+            "held": (
+                f"from {package} import {leaf}\n\n"
+                f"def planted():\n    {leaf} = object()\n    return {leaf}.{function}(1)\n",
+                False,
+            ),
+            # And the module itself, called by its attribute, is the reader.
+            "module": (
+                f"from {package} import {leaf}\n\n"
+                f"def planted():\n    return {leaf}.{function}(1)\n",
+                True,
+            ),
+        }
+        for name, (source, reaches) in planted.items():
+            with self.subTest(name):
+                graph = call_graph({"haprion_ui.planted": source})
+                self.assertEqual("ui" in derived_read_by(graph)["reservations"], reaches)
+
     def test_a_reader_with_a_strict_check_no_entry_reaches_is_unreached(self) -> None:
         """I09: E5, a reader that shares one check with its entry and has one of its own."""
 

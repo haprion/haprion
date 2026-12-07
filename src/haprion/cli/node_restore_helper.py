@@ -36,7 +36,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
 
-from haprion import answer_receipt, exit_codes, node_restore, restore_agent
+from haprion import answer_receipt, exit_codes, file_state, node_restore, restore_agent
 from haprion.backup_archive import ArchiveError
 from haprion.config import DEFAULT_POLICY_PATH, ConfigError, load_policy, load_runtime_config
 from haprion.envelope import Message, envelope, failure
@@ -347,7 +347,7 @@ def answer(
             # the answer to discarding it. The job's cluster is still the web's.
             #
             directory = run_root / run
-            if (directory / "request.json").is_file():
+            if file_state.is_file(directory / "request.json"):
                 owner = Request.from_dict(engine.read_json(directory / "request.json")).cluster
                 if owner != request.cluster:
                     raise RestoreError(f"run {run} belongs to cluster {owner}")
@@ -372,7 +372,7 @@ def answer(
 
         if operation == STATUS:
             directory = run_root / run
-            if (directory / "request.json").is_file():
+            if file_state.is_file(directory / "request.json"):
                 owner = Request.from_dict(engine.read_json(directory / "request.json")).cluster
                 if owner != request.cluster:
                     raise RestoreError(f"run {run} belongs to cluster {owner}")
@@ -401,7 +401,7 @@ def answer(
             )
             node = engine.node_of(cluster, restore.node)
             engine.archive_path(policy.backup_root, node, restore.archive)
-            if (run_root / run).exists():
+            if file_state.exists(run_root / run):
                 raise RestoreError(f"a restore run {run} already exists")
             prepared = engine.prepare(run_root, restore, now=now)
             result: dict[str, Any] = {**restore.as_dict(), "paste": prepared["paste"]}

@@ -35,7 +35,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from haprion import atomic_file, blocklists
+from haprion import atomic_file, blocklists, file_state
 from haprion.dns_profile_keys import (
     DnsProfilePrivateKey,
     DnsProfilePublicKey,
@@ -307,7 +307,7 @@ def listing(*, directory: Path = DEFINITIONS) -> list[dict[str, Any]]:
     A file that cannot be read is revision 0 and no digest, which no row equals.
     """
 
-    if not directory.exists():
+    if not file_state.exists(directory):
         return []
     entries: list[dict[str, Any]] = []
     for path in sorted(

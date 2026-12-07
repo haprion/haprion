@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from haprion import atomic_file, backup_retention
+from haprion import atomic_file, backup_retention, file_state
 from haprion.backup_schedule import (
     Schedule,
     ScheduleError,
@@ -139,7 +139,7 @@ def _prepare(unit: str, unit_root: Path, state: State) -> _Found:
     path = dropin / "schedule.conf"
     if path.is_symlink():
         raise ScheduleWriteError("the timer schedule is a symlink")
-    previous = path.read_bytes() if path.exists() else None
+    previous = file_state.read_bytes_or_none(path)
     return _Found(path, previous, state(unit))
 
 

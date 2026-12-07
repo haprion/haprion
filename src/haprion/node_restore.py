@@ -53,6 +53,7 @@ from haprion import (
     backup_retention,
     change_journal,
     cluster_lock,
+    file_state,
     haprion_repository,
     haproxy_repository,
     keyring_package,
@@ -1092,7 +1093,7 @@ def _key(line: bytes) -> str:
 def _earlier_backup(directory: Path) -> bool:
     """Whether an earlier preview of this run took its state backup, and it was done."""
 
-    if not (directory / "preview.json").exists():
+    if not file_state.exists(directory / "preview.json"):
         return False
     try:
         before = read_json(directory / "preview.json").get("overwrite", {})
@@ -1265,7 +1266,7 @@ def _take_out(
 ) -> None:
     """The temporary fetch keys out, however the run ended; said in the result if they stay."""
 
-    if not (directory / restore_runs.MARKER).exists():
+    if not file_state.exists(directory / restore_runs.MARKER):
         return
     try:
         _releaser(fetch_access)(directory)
@@ -1280,7 +1281,7 @@ def _take_out(
             sessions = result.setdefault("sessions", {})
             finished = sessions.setdefault("finish", {})
             finished["warnings"] = [*finished.get("warnings", []), note]
-            if (directory / "result.json").exists():
+            if file_state.exists(directory / "result.json"):
                 _write_json(directory / "result.json", result)
         (progress or sys.stderr).write(f"WARNING: {note}\n")
 
@@ -1333,7 +1334,7 @@ def _run(
     stream = progress or sys.stderr
     request = Request.from_dict(read_json(directory / "request.json"))
     previewed = read_json(directory / "preview.json")
-    if (directory / "result.json").exists():
+    if file_state.exists(directory / "result.json"):
         raise RestoreError("this run has already been carried out; prepare a new one")
     session = session_for(directory / "key", directory / "known_hosts")
     checked = check(
@@ -1703,7 +1704,7 @@ def discard(root: Path, run_id: str, *, fetch_access: FetchAccess | None = None)
     _private_directory(directory)
     try:
         with _Held(directory, wait=False):
-            if (directory / restore_runs.MARKER).exists():
+            if file_state.exists(directory / restore_runs.MARKER):
                 try:
                     _releaser(fetch_access)(directory)
                 except restore_runs.ReleaseFailed as exc:
@@ -1742,7 +1743,7 @@ def status(root: Path, run_id: str) -> dict[str, Any]:
     except BlockingIOError:
         return {"run": run_id, "state": "running"}
     with held:
-        if (directory / "result.json").exists():
+        if file_state.exists(directory / "result.json"):
             carried = read_json(directory / "result.json")
             error = carried.get("error")
             return {
@@ -1752,6 +1753,6 @@ def status(root: Path, run_id: str) -> dict[str, Any]:
                 "error": None if error is None else str(error),
                 "result": {k: v for k, v in carried.items() if k not in {"outcome", "error"}},
             }
-        if (directory / "started.json").exists():
+        if file_state.exists(directory / "started.json"):
             return {"run": run_id, "state": "stopped"}
         return {"run": run_id, "state": "not_started"}

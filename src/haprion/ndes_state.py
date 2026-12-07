@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import os
 import re
 import shutil
 import stat
@@ -20,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from haprion import atomic_file
+from haprion import atomic_file, file_state
 from haprion.config import CERTIFICATE_ID, CLUSTER_ID, RECEIVER_FORMATS, RECEIVER_ID
 
 MAX_RECORD_BYTES = 64 * 1024
@@ -63,9 +62,9 @@ def waits_at_ca(directory: Path) -> bool:
     say. Raises OSError when the directory cannot be looked at.
     """
 
-    if directory.is_symlink() or not directory.is_dir():
+    if file_state.is_symlink(directory) or not file_state.is_dir(directory):
         return False
-    return os.path.lexists(directory / "request.json") and not os.path.lexists(
+    return file_state.lexists(directory / "request.json") and not file_state.lexists(
         directory / "cert.pem"
     )
 

@@ -77,7 +77,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from haprion import cert_registry, exit_codes, labels, node_ssh
+from haprion import cert_registry, exit_codes, file_state, labels, node_ssh
 from haprion.cert_inventory import IMPORT_STORE, receiver_files_in_any_format
 from haprion.cert_publish import DEFAULT_LOCK_PATH, prune_receiver_directory, publish_lock
 from haprion.cert_publish import PublishError as LockError
@@ -489,7 +489,7 @@ def remove_source(
         removed = False
         try:
             for path in (directory, leftover):
-                if path.is_dir():
+                if file_state.is_dir(path):
                     shutil.rmtree(path)
                     removed = True
         except OSError as exc:
@@ -519,7 +519,7 @@ def remove_request_state(policy: PathPolicy, certificate_id: str) -> Layer | Non
         # failure (review 2026-10-29, round 2, BBB01).
         #
         record = record_path(policy.ndes.state_root, certificate_id)
-        if record.is_file() or record.is_symlink():
+        if file_state.lexists(record):
             record.unlink()
             removed = True
     except OSError as exc:

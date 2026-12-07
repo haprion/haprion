@@ -43,7 +43,7 @@ from typing import Any
 
 import yaml
 
-from haprion import atomic_file, cert_lock, exit_codes, http_answer, safe_yaml
+from haprion import atomic_file, cert_lock, exit_codes, file_state, http_answer, safe_yaml
 from haprion.cert_import import ImportError_, _names, _openssl, read_bytes, split_blocks
 from haprion.cert_inventory import OPENSSL, OPENSSL_TIMEOUT, describe
 from haprion.certificates import CERTIFICATE_BLOCK, CertificateError
@@ -1186,7 +1186,7 @@ def profiles_using(directory: Path, endpoint: str) -> tuple[str, ...]:
     """
 
     found = []
-    for record in sorted(directory.glob("*.json")) if directory.is_dir() else ():
+    for record in sorted(directory.glob("*.json")) if file_state.is_dir(directory) else ():
         try:
             row = json.loads(record.read_text())
         except (OSError, ValueError):

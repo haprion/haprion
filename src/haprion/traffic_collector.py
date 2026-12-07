@@ -20,7 +20,7 @@ from typing import Any
 
 import psycopg
 
-from haprion import atomic_file, exit_codes, labels, node_ssh
+from haprion import atomic_file, exit_codes, file_state, labels, node_ssh
 from haprion.config import file_separator_free, valid_cluster_id
 from haprion.proxy_model import NAME as OBJECT_NAME
 from haprion.proxy_model import WAF_DECIDING_RULES, waf_field
@@ -813,7 +813,7 @@ def collect_node(
             current_complete, remaining_bytes = True, 0
         for wanted in days[:-1]:
             marker = config.staging / f"{prefix}{wanted.isoformat()}.done"
-            if marker.exists() or marker.is_symlink():
+            if file_state.lexists(marker):
                 _regular(marker, maximum=1)
                 continue
             yesterday_still_open = (

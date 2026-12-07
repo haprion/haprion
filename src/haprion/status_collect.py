@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from haprion import dnsdist_config, exit_codes, node_ssh
+from haprion import dnsdist_config, exit_codes, file_state, node_ssh
 from haprion.cluster_status import (
     DNS_LISTENER_STOPPED,
     NO_ANSWER,
@@ -187,9 +187,9 @@ def read_waf_published(publish_path: Path, node_path: str) -> bool | None:
 
     node_root = publish_path / "current" / node_path
     try:
-        if not (node_root / "RELEASE").is_file():
+        if not file_state.is_file(node_root / "RELEASE"):
             return None
-        return (node_root / "waf" / "coraza.yaml").is_file()
+        return file_state.is_file(node_root / "waf" / "coraza.yaml")
     except OSError:
         return None
 
@@ -203,9 +203,9 @@ def read_dns_published(publish_path: Path, node_path: str) -> bool | None:
 
     node_root = publish_path / "current" / node_path
     try:
-        if not (node_root / "RELEASE").is_file():
+        if not file_state.is_file(node_root / "RELEASE"):
             return None
-        return (node_root / "dns" / "dnsdist.conf").is_file()
+        return file_state.is_file(node_root / "dns" / "dnsdist.conf")
     except OSError:
         return None
 
@@ -221,7 +221,7 @@ def read_traffic_published(publish_path: Path, node_path: str) -> bool | None:
     node_root = publish_path / "current" / node_path
     needle = f"log {TRAFFIC_LOG_SOCKET} "
     try:
-        if not (node_root / "RELEASE").is_file():
+        if not file_state.is_file(node_root / "RELEASE"):
             return None
         #
         # Both places HAProxy reads: the core's haproxy.cfg and what the
@@ -229,7 +229,9 @@ def read_traffic_published(publish_path: Path, node_path: str) -> bool | None:
         #
         paths = [node_root / "haproxy.cfg", *sorted((node_root / "conf.d").rglob("*"))]
         for path in paths:
-            if path.is_file() and needle in path.read_text(encoding="utf-8", errors="replace"):
+            if file_state.is_file(path) and needle in path.read_text(
+                encoding="utf-8", errors="replace"
+            ):
                 return True
         return False
     except OSError:
@@ -248,12 +250,12 @@ def read_blocklists_published(publish_path: Path, node_path: str) -> frozenset[s
     node_root = publish_path / "current" / node_path
     needle = re.compile(re.escape(BLOCKLISTS_DIRECTORY) + r"/([^/\s]+)\.lst\b")
     try:
-        if not (node_root / "RELEASE").is_file():
+        if not file_state.is_file(node_root / "RELEASE"):
             return None
         found: set[str] = set()
         paths = [node_root / "haproxy.cfg", *sorted((node_root / "conf.d").rglob("*"))]
         for path in paths:
-            if path.is_file():
+            if file_state.is_file(path):
                 found.update(needle.findall(path.read_text(encoding="utf-8", errors="replace")))
         return frozenset(found)
     except OSError:

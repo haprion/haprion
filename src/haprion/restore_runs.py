@@ -19,7 +19,7 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 
-from haprion import restore_agent
+from haprion import file_state, restore_agent
 
 #
 # Where node restore runs live.
@@ -115,7 +115,9 @@ def retire(directory: Path, now: float) -> bool:
     past its hour goes whole.
     """
 
-    began = (directory / "started.json").exists() or (directory / "result.json").exists()
+    began = file_state.exists(directory / "started.json") or file_state.exists(
+        directory / "result.json"
+    )
     if not began or now - prepared_at(directory) > RESULT_KEPT:
         shutil.rmtree(directory)
         return True
@@ -153,7 +155,7 @@ def sweep(root: Path, now: float, release: Callable[[Path], None] | None = None)
             if not expired(directory, now):
                 continue
             with Held(directory, wait=False):
-                if (directory / MARKER).exists():
+                if file_state.exists(directory / MARKER):
                     if release is None:
                         continue
                     release(directory)
@@ -190,7 +192,7 @@ def waiting_on(root: Path, now: float) -> frozenset[tuple[str, str]]:
         return frozenset()
     for run in runs:
         try:
-            if (run / "result.json").exists():
+            if file_state.exists(run / "result.json"):
                 continue
             if expired(run, now) and not working(run):
                 continue

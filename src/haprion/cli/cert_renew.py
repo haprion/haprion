@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from haprion import cert_issue, exit_codes, ndes_renew, ui_interface
+from haprion import cert_issue, exit_codes, file_state, ndes_renew, ui_interface
 from haprion.cert_inventory import IMPORT_STORE, LETSENCRYPT_LIVE
 from haprion.cert_issue import (
     CERTBOT_TIMEOUT,
@@ -90,9 +90,9 @@ def invocations(
 
     renewal_directory = renewal_directory or RENEWAL_DIRECTORY
     try:
-        if not renewal_directory.exists():
+        if not file_state.exists(renewal_directory):
             return Renewals((), ())
-        if not renewal_directory.is_dir():
+        if not file_state.is_dir(renewal_directory):
             raise ConfigError(
                 f"certbot renewal directory is not a directory: {renewal_directory}",
                 exit_code=exit_codes.CONFIG,

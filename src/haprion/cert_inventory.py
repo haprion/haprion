@@ -38,6 +38,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from haprion import file_state
 from haprion.cert_registry import receiver_in_use
 from haprion.cert_request_state import pending_csrs, request_is_interface
 from haprion.certificates import (
@@ -993,7 +994,7 @@ def cert_list_result(
     try:
         present = (
             sorted(path.name.removesuffix(".pem") for path in root.glob("*.pem"))
-            if root.is_dir()
+            if file_state.is_dir(root)
             else []
         )
     except OSError as exc:

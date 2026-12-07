@@ -31,7 +31,7 @@ from typing import Any
 
 import yaml
 
-from haprion import atomic_file, safe_yaml
+from haprion import atomic_file, file_state, safe_yaml
 from haprion.config import ConfigError
 from haprion.proxy_model import (
     MAX_DENIED_PATH,
@@ -237,7 +237,7 @@ def write(
     _secure_directory(directory, require_secure=require_secure)
     path = directory / f"{checked_name(item.name)}{SUFFIX}"
     present = None
-    if path.exists():
+    if file_state.exists(path):
         try:
             present = _read_one(path)
         except PathListError as exc:
@@ -324,7 +324,7 @@ def _files(directory: Path) -> list[Path]:
     """The list files of a directory, in order; an unreadable directory is a `PathListError`."""
 
     try:
-        if not directory.exists():
+        if not file_state.exists(directory):
             return []
         return sorted(
             p for p in directory.iterdir() if p.suffix == SUFFIX and not p.name.startswith(".")
@@ -388,7 +388,7 @@ def store_reader(directory: Path = DIRECTORY) -> Reader:
             path = directory / f"{name}{SUFFIX}"
             try:
                 checked_name(name)
-                if not path.exists():
+                if not file_state.exists(path):
                     raise _missing(name)
                 found[name] = _read_one(path).paths
             except OSError as exc:

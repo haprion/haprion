@@ -20,7 +20,7 @@ import json
 import stat
 from pathlib import Path
 
-from haprion import atomic_file
+from haprion import atomic_file, file_state
 from haprion.config import CLUSTER_ID
 
 RETENTION_ROOT = Path("/etc/haprion/backup-retention")
@@ -101,7 +101,7 @@ def write(cluster_id: str, retention: int, *, root: Path = RETENTION_ROOT) -> by
         raise RetentionError("the backup retention directory is not root-owned and private")
     if file.is_symlink():
         raise RetentionError("the backup retention file is a symlink")
-    previous = file.read_bytes() if file.exists() else None
+    previous = file_state.read_bytes_or_none(file)
     content = json.dumps({"retention": bounded(retention)}, separators=(",", ":")).encode() + b"\n"
     restore(file, content)
     return previous

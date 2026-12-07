@@ -47,7 +47,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from haprion import address_ranges, atomic_file, cert_registry, exit_codes, ui_interface
+from haprion import address_ranges, atomic_file, cert_registry, exit_codes, file_state, ui_interface
 from haprion.cert_lock import DEFAULT_LOCK_PATH
 from haprion.cert_publish import PublishError
 from haprion.config import (
@@ -767,7 +767,7 @@ def _write_checked(
     restores the file before the refusal is reported.
     """
 
-    before = path.read_text(encoding="utf-8") if path.exists() else None
+    before = file_state.read_text_or_none(path, "utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_service_file(path, content)
     code, output = tools.run(check)
@@ -1085,7 +1085,7 @@ def _add(
         else:
             layers.append(Layer("account", "present", account))
 
-        existed = directory.exists()
+        existed = file_state.exists(directory)
         layers.append(create_directory(directory, account))
         if not existed:
             undo.append((f"directory {directory}", lambda: shutil.rmtree(directory)))
@@ -1164,11 +1164,7 @@ def _write_lock(
 
     if receiver.transport == "https":
         check_snippet_included(locations)
-        before = (
-            locations.nginx_snippet.read_text(encoding="utf-8")
-            if locations.nginx_snippet.exists()
-            else None
-        )
+        before = file_state.read_text_or_none(locations.nginx_snippet, "utf-8")
         layer = _write_checked(
             locations.nginx_snippet,
             render_nginx_snippet(_candidate(registry, receiver), locations),
@@ -1191,11 +1187,7 @@ def _write_lock(
     keys_layer = write_authorized_keys(home, authorized_keys_line(receiver, key_line, tools))
     undo.append((f"keys {home / '.ssh'}", lambda: shutil.rmtree(home / ".ssh")))
     if receiver.transport == "sftp":
-        before = (
-            locations.sshd_dropin.read_text(encoding="utf-8")
-            if locations.sshd_dropin.exists()
-            else None
-        )
+        before = file_state.read_text_or_none(locations.sshd_dropin, "utf-8")
         _write_checked(
             locations.sshd_dropin,
             render_sshd_dropin(_candidate(registry, receiver)),
@@ -1356,7 +1348,7 @@ def _set_secret(
         )
     target = secret_file(receiver_id, locations)
     try:
-        before = target.read_text(encoding="ascii") if target.exists() else None
+        before = file_state.read_text_or_none(target)
         layers = [write_secret(receiver_id, hashed_secret, locations)]
     except (OSError, UnicodeDecodeError) as exc:
         # A full disk or an unreadable old file: an answer, as `_set_key` gives it (E07).

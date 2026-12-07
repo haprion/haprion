@@ -58,7 +58,6 @@ import base64
 import json
 import os
 import pwd
-import stat
 import subprocess
 import sys
 from collections.abc import Collection, Mapping, Sequence
@@ -66,7 +65,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, cast
 
-from haprion import admin_file, blocklist_store, bmc_targets, cluster_settings, path_lists
+from haprion import (
+    admin_file,
+    blocklist_store,
+    bmc_targets,
+    cluster_settings,
+    file_state,
+    path_lists,
+)
 from haprion.config import ConfigError, load_policy, load_runtime_config
 from haprion.git_command import GitError
 from haprion.managed_network import location as network_location
@@ -1099,7 +1105,7 @@ def cli_items(
         if not asked(kind, cli=True):
             return
         try:
-            held = present(directory / file) if file else holds(directory)
+            held = file_state.is_file(directory / file) if file else holds(directory)
         except OSError as exc:
             skipped.append(f"skipped {what} in {directory}: {exc.strerror or type(exc).__name__}")
             return
@@ -1112,7 +1118,7 @@ def cli_items(
         try:
             files = (
                 sorted(each for each in directory.iterdir() if each.suffix == ".json")
-                if present(directory, directory=True)
+                if file_state.is_dir(directory)
                 else []
             )
         except OSError as exc:
@@ -1152,22 +1158,7 @@ def cli_items(
 def holds(directory: Path) -> bool:
     """Whether a directory holds anything; an `OSError` if it cannot be read."""
 
-    return present(directory, directory=True) and any(directory.iterdir())
-
-
-def present(path: Path, *, directory: bool = False) -> bool:
-    """Whether a file (or a directory) is there; an `OSError` where it cannot be told.
-
-    Only a path that is not there is absent. `Path.is_file` and `is_dir` say False for
-    every `OSError` from Python 3.14 on, and raise some of them before: a state file
-    or a directory the process cannot read would be taken for one that holds nothing.
-    """
-
-    try:
-        mode = path.stat().st_mode
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    return stat.S_ISDIR(mode) if directory else stat.S_ISREG(mode)
+    return file_state.is_dir(directory) and any(directory.iterdir())
 
 
 def limited(lines: Sequence[str], rest: str) -> list[str]:

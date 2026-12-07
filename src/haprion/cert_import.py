@@ -56,6 +56,7 @@ from haprion import (
     cert_registry,
     cert_request_state,
     exit_codes,
+    file_state,
     labels,
     ui_interface,
 )
@@ -632,7 +633,7 @@ def write_store(store: Path, certificate_id: str, material: Material) -> bool:
         # previous import: the signature is the first material under the ID.
         #
         _recover_replaced(store, certificate_id)
-        replaced = final.is_dir() and (final / FULLCHAIN).exists()
+        replaced = file_state.is_dir(final) and file_state.exists(final / FULLCHAIN)
         _swap_into_place(store, certificate_id, staging)
         return replaced
     except OSError as exc:
@@ -1207,7 +1208,7 @@ def write_authority_store(store: Path, certificate_id: str, blocks: Sequence[str
             handle.flush()
             os.fsync(handle.fileno())
         _recover_replaced(store, certificate_id)
-        replaced = final.is_dir()
+        replaced = file_state.is_dir(final)
         _swap_into_place(store, certificate_id, staging)
         return replaced
     except OSError as exc:

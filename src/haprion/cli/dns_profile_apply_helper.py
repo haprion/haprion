@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
-from haprion import dns_profiles, exit_codes, labels
+from haprion import dns_profiles, exit_codes, file_state, labels
 from haprion.cli import cert_job
 from haprion.config import (
     DEFAULT_POLICY_PATH,
@@ -52,7 +52,7 @@ def _renewal_references(directory: Path, credentials: str) -> tuple[str, ...]:
 
     references: list[str] = []
     try:
-        candidates = tuple(directory.glob("*.conf")) if directory.is_dir() else ()
+        candidates = tuple(directory.glob("*.conf")) if file_state.is_dir(directory) else ()
         for path in candidates:
             parser = configparser.RawConfigParser(interpolation=None, strict=False)
             parser.read_string(

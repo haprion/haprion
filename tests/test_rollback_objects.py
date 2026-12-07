@@ -234,7 +234,7 @@ class TheInstallerAsksTheRelease(Fixture):
     def test_a_database_that_does_not_answer_in_time_does_not_stop_the_install(self) -> None:
         stub = self.root / "bin"
         stub.mkdir(exist_ok=True)
-        (stub / "psql").write_text("#!/bin/bash\nsleep 20\n")
+        (stub / "psql").write_text("#!/bin/bash\nexec sleep 20\n")
         (stub / "psql").chmod(0o755)
         (self.root / "ui-admin.conf").write_text("DB_NAME=d\nDB_ROLE=r\n")
         # The command is another process, so its time limit is set where it is read.

@@ -1552,7 +1552,7 @@ class TheDatabaseNotAnsweringDoesNotStopTheInstaller(Fixture):
         policy = self.committed(TREE)
         stub = self.root / "bin"
         stub.mkdir(exist_ok=True)
-        (stub / "psql").write_text("#!/bin/bash\nsleep 20\n")
+        (stub / "psql").write_text("#!/bin/bash\nexec sleep 20\n")
         (stub / "psql").chmod(0o755)
         (self.root / "ui-admin.conf").write_text("DB_NAME=d\nDB_ROLE=r\n")
         for cli, code in ((True, 0), (False, 3)):

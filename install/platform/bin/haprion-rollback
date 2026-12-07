@@ -160,9 +160,10 @@ stored_documents_check() {
     said="$(timeout 900 "$enumerator" -I -m haprion.stored_documents check --target-python "$target" \
             --target-name "$target_name" --counter-name "$counter_name" "${compare[@]}" \
             --policy "$policy" --secure --rows-from-database --ask-as "$WEB_USER" 2>&1)" || status=$?
-    [[ -z "$said" ]] || sed 's/^/  /' <<<"$said"
+    [[ -z "$said" ]] || printf '  %s\n' "${said//$'\n'/$'\n'  }"
     # shellcheck disable=SC2034  # read by the caller
     STORED_OUTCOME="$(sed -n 's/^outcome: //p' <<<"$said" | tail -1)"
+    # shellcheck disable=SC2034  # read by the caller
     case "${status}:${STORED_OUTCOME}" in
         0:ok|0:partly|0:skipped) STORED_VERDICT=asked ;;
         1:refused)               STORED_VERDICT=refused ;;

@@ -318,10 +318,9 @@ print(entry_points(group="console_scripts")["haprion-worker"].module.partition("
 # counts them (ENUMERATOR, a Python that carries `haprion.stored_documents`) and
 # the target (TARGET) is asked only what its own processes read, as the account
 # that reads it in drift (WEB_USER); RUNNING, if not empty, is the release that
-# runs now, and a document it
-# refuses too does not hold the way back. The three names are what the lines
-# call the releases. What it says is printed, and STORED_OUTCOME holds the word
-# of its last line. STORED_VERDICT is what the caller acts on: the command's
+# runs now, and a document it refuses too does not hold the way back. The three
+# names are what the lines call the releases. What it says is printed, and
+# STORED_OUTCOME holds the word of its last line. STORED_VERDICT is what the caller acts on: the command's
 # code and that word together - `refused` and `policy` only when the command
 # says so, and everything else that is not an answer, a crash or a time limit
 # included, `unasked`: Python gives 1 for a crash too. The same function in

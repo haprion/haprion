@@ -6317,10 +6317,10 @@ or a directory that could not be read (*skipped*); a BMC account that no key of 
 opens (*skipped*, naming the BMC); a file in the BMC accounts' directory that no BMC in the
 certificate registry names (*skipped*, naming the file; nothing reads it and it can be removed);
 and a database that does not answer (*not asked: saved changes*), because the command line needs
-nothing the interface keeps. The line *read N objects, ...* says how
-much was asked. Without a readable runtime policy the whole step is
-skipped and says so. The drafts are the interface's, and its update and rollback ask them: the line *not
-asked* says so, and where the manager has no interface database it says that instead.
+nothing the interface keeps. The line *read N objects, ...* says how much was asked. Without a
+readable runtime policy the whole step is skipped and says so. The drafts are the interface's, and
+its update and rollback ask them: the line *not asked* says so, and where the manager has no
+interface database it says that instead.
 
 Under apt a refusal leaves the package unpacked and not configured, with the release that ran still
 current. Correct what the lines name, then run `sudo dpkg --configure -a`; to stay on the release

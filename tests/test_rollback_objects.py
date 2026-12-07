@@ -192,6 +192,30 @@ class TheInstallerAsksTheRelease(Fixture):
         self.assertIn("refused path lists in", said)
         self.assertIn("current is not moved", said)
 
+    def test_every_stop_of_the_installer_says_a_way_out_that_works_for_what_it_stops_on(
+        self,
+    ) -> None:
+        """I03: the installer has no draft or saved change to stop on, so it says nothing of discarding."""
+
+        policy_tree = self.committed(TREE)
+        self.path_list(newer=True)
+        for held in (
+            self.committed({**TREE, NETWORK_PATH: NEWER_NETWORK}),
+            self.committed({**TREE, RESERVATIONS_PATH: NEWER_RESERVATIONS}),
+            policy_tree,
+        ):
+            with self.subTest(str(held)), self.assertRaises(installer.InstallError) as raised:
+                self.ask(held)
+            said = str(raised.exception)
+            self.assertIn("corrected and published", said)
+            self.assertIn(
+                "A list, a profile or a BMC (its account goes with it) is to be removed", said
+            )
+            self.assertIn("a state file moved aside", said)
+            self.assertIn("or the release that runs stays", said)
+            self.assertNotIn("discarded", said)
+            self.assertNotIn("published or", said)
+
     def test_a_saved_change_is_named_and_does_not_stop_the_install(self) -> None:
         """H02: a command-line downgrade reads a saved change only at a publish, with `load_written`."""
 
@@ -227,7 +251,7 @@ class TheInstallerAsksTheRelease(Fixture):
                 with mock.patch.dict(os.environ, {"PATH": env["PATH"]}):
                     printed = self.ask(policy, **({"admin_file": admin} if admin else {}))
                 self.assertIn(
-                    "install-release: not asked: saved changes (the database did not answer: ",
+                    "install-release: not asked: saved changes (asking the database failed: ",
                     printed,
                 )
 
@@ -242,7 +266,7 @@ class TheInstallerAsksTheRelease(Fixture):
         env = {"PATH": f"{stub}:{os.environ['PATH']}"}
         with mock.patch.dict(os.environ, env):
             printed = self.ask(self.committed(TREE), lib=lib)
-        self.assertIn("the database did not answer: no answer within 1 s", printed)
+        self.assertIn("asking the database failed: no answer within 1 s", printed)
 
     def test_a_document_the_running_release_refuses_too_does_not_hold_the_install_back(
         self,

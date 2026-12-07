@@ -70,13 +70,20 @@ class TheManualIsCurrent(unittest.TestCase):
             "what its committed tree stores: every object, the network description, the cluster "
             "settings, the reservations file and the copy of the path lists a version carries",
             "the command line's own files: path lists, blocklists and their state, DNS and NDES "
-            "profiles, the BMC state and the BMC accounts",
+            "profiles, the BMC state and the BMC accounts, the account of each BMC in the "
+            "certificate registry",
             "the saved changes in the interface's database, where the manager has one",
             "A file of the command line's own that the release cannot read has to go first: remove "
             "the list or the profile, or the BMC (its account goes with it), or stay on the release "
             "that runs",
-            "a kind of document the release has no module for, which it does not read",
             "a BMC account that no key of the installation opens",
+            "a file in the BMC accounts' directory that no BMC in the certificate registry names "
+            "(*skipped*, naming the file; nothing reads it and it can be removed)",
+            "Correct it and publish it, then install again",
+            "A state file, the blocklists' or the BMCs', is not removed that way",
+            "move it aside, and the next blocklist refresh or BMC sweep writes it again",
+            "sudo mv /var/lib/haprion/blocklists/state.json /var/lib/haprion/blocklists/state.json.old",
+            "sudo mv /var/lib/haprion/bmc/state.json /var/lib/haprion/bmc/state.json.old",
             "a database that does not answer (*not asked: saved changes*)",
             "**What stops the install.** A document the release cannot open",
             "**What only warns.** The install goes on and the last line says *partly*",
@@ -89,13 +96,17 @@ class TheManualIsCurrent(unittest.TestCase):
         ):
             with self.subTest(cli=sentence):
                 self.assertIn(sentence, cli)
+        # I06: on the installer's way the counter is the target, which has the module of every sort
+        # it counts; only the rollback asks a release other than the one that counts. I03: nothing
+        # of the installer's stops is a draft or a saved change, so nothing is discarded.
+        self.assertNotIn("has no module for", cli)
+        self.assertNotIn("discard", cli[: cli.index("**What only warns.**")])
         update = text[text.index("**The order for an update, step by step:**") :]
         update = update[: update.index("`update-platform-release` does that whole order")]
         for sentence in (
             "Ask the candidate whether it reads what is stored",
             "the cluster settings of each cluster, every saved change and every draft",
             "a database that does not answer is one of them",
-            "a kind of document the candidate has no module for, which it does not read",
             "It comes before the dump, so a refused update takes none",
             "**What stops it:** a document the candidate cannot open stops the update here, "
             "with the database as it was",
@@ -106,10 +117,50 @@ class TheManualIsCurrent(unittest.TestCase):
         ):
             with self.subTest(update=sentence):
                 self.assertIn(sentence, update)
+        self.assertNotIn("has no module for", update)
         # The ask comes before the dump in the manual's order, as in the script.
         self.assertLess(
             update.index("Ask the candidate"), update.index("`haprion-backup dump-before-migration")
         )
+
+    def test_the_manual_says_what_is_lost_with_each_field_of_a_state_file(self) -> None:
+        """I04: the advice is to move a state file aside; every field of both says what goes with it."""
+
+        import dataclasses
+
+        from haprion import blocklist_store, bmc_targets
+
+        text = " ".join(MANUAL.read_text(encoding="utf-8").split())
+        cli = text[text.index("### CLI rollback") : text.index("### Rolling a release back")]
+        said = {
+            blocklist_store.ListState: {
+                "fetched_at": "when it was last fetched",
+                "attempted_at": "last tried",
+                "failed_at": "what the last attempt said",
+                "error": "what the last attempt said",
+                "entries": "how many addresses the kept list holds",
+                "skipped": "how many lines were skipped",
+                "source": "which source it came from",
+                "kept_source": "which source it came from",
+            },
+            bmc_targets.TargetState: {
+                "address": "its address and port (read again from the certificate registry)",
+                "port": "its address and port (read again from the certificate registry)",
+                "checked_at": "when it was asked",
+                "answered_at": "when it answered",
+                "served_sha256": "the certificate it served",
+                "attempt": "the last install attempt",
+                "installing": "whether one is running",
+            },
+        }
+        for record, phrases in said.items():
+            with self.subTest(record.__name__):
+                # A field added to a record is one more the manual has to say goes with the file.
+                self.assertEqual({field.name for field in dataclasses.fields(record)}, set(phrases))
+                for field, phrase in phrases.items():
+                    with self.subTest(field):
+                        self.assertIn(phrase, cli)
+        self.assertIn("Each BMC shows *unknown* until the next sweep has asked it", cli)
 
     def test_what_the_check_does_not_ask_is_in_what_it_does_not_do(self) -> None:
         """G12: whatever the check names as not asked, and an operator can meet, stands in the manual."""

@@ -212,6 +212,30 @@ class TheSweep(TargetCase):
         assert state.attempt is not None
         self.assertEqual(state.attempt.by, "install_now")
 
+    def test_a_state_file_moved_aside_is_read_as_none_and_written_again_by_the_sweep(self) -> None:
+        """The manual's advice for a state file the next release refuses: nothing but the record is lost."""
+
+        self.bmc.upload_answer = (
+            400,
+            {
+                "error": {
+                    "@Message.ExtendedInfo": [{"Message": "SSL certificate validation failed."}]
+                }
+            },
+        )
+        self.assertEqual(self.sweep(), {LOCAL: "failed"})
+        state_file = self.root / "state" / bmc_targets.STATE_FILE
+        state_file.rename(state_file.with_name(state_file.name + ".old"))
+
+        self.assertEqual(bmc_targets.read_state(self.root / "state"), {})
+        self.assertEqual(bmc_targets.status(None, current=self.current, pinned=self.old), "unknown")
+        self.assertFalse(state_file.exists())
+        # The sweep asks the BMC again, records it, and tries the install it no longer remembers failing.
+        self.assertEqual(self.sweep(), {LOCAL: "failed"})
+        self.assertTrue(state_file.is_file())
+        self.assertEqual(self.uploads(), 2)
+        self.assertIsNotNone(self.state().checked_at)
+
     def test_a_failed_install_is_said_and_not_tried_again_until_asked(self) -> None:
         self.bmc.upload_answer = (
             400,

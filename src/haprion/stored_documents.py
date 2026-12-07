@@ -1057,13 +1057,13 @@ def rows_or_note(
     except DatabaseUnasked as exc:
         if not args.cli:
             raise
-        return None, "", f"not asked: saved changes (the database did not answer: {exc.detail})"
+        return None, "", f"not asked: saved changes (asking the database failed: {exc.detail})"
     except Exception as exc:
         if not args.cli:
             raise
         # Whatever else goes wrong in asking the database is no reason to stop an installation.
         detail = f"{type(exc).__name__}: {one_line(str(exc))}"
-        return None, "", f"not asked: saved changes (the database did not answer: {detail})"
+        return None, "", f"not asked: saved changes (asking the database failed: {detail})"
     if rows is None:
         return (
             None,

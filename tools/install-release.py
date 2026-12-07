@@ -429,8 +429,11 @@ def _verify_objects(
     if verdict == "refused":
         raise InstallError(
             f"release {release_id} cannot read the stored documents ({said}); current is not "
-            "moved. Each document named is to be corrected, published or discarded before "
-            f"release {release_id} can become current"
+            "moved. What a cluster's committed files hold (an object, the network, the settings, "
+            "the reservations, the copy of the path lists) is to be corrected and published. A "
+            "list, a profile or a BMC (its account goes with it) is to be removed, and a state "
+            "file moved aside; or the release that runs stays. The manual's CLI rollback says "
+            "which applies to each"
         )
     if verdict == "policy":
         raise InstallError(

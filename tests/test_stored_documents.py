@@ -8,6 +8,7 @@ model functions are asked about what its processes read.
 
 from __future__ import annotations
 
+import argparse
 import ast
 import base64
 import contextlib
@@ -1635,6 +1636,29 @@ class TheReaderColumnIsWhatTheCallsSay(unittest.TestCase):
 class TheDatabaseNotAnsweringDoesNotStopTheInstaller(Fixture):
     """H01: the command line needs nothing the interface keeps; the interface's ways need the database."""
 
+    def test_the_counters_own_fault_in_asking_is_said_as_that_and_not_as_no_answer(self) -> None:
+        """Cosmetic 5: the database may have answered; what failed is the asking."""
+
+        args = argparse.Namespace(cli=True, rows_from_database=True)
+        for fault in (RuntimeError("the counter broke"), KeyError("DB_NAME")):
+            with (
+                self.subTest(type(fault).__name__),
+                mock.patch.object(stored_documents, "database_rows", side_effect=fault),
+            ):
+                rows, noted, failed = stored_documents.rows_or_note(args)
+                self.assertIsNone(rows)
+                self.assertEqual(noted, "")
+                self.assertTrue(
+                    failed.startswith("not asked: saved changes (asking the database failed: "),
+                    failed,
+                )
+                self.assertNotIn("did not answer", failed)
+        with (
+            mock.patch.object(stored_documents, "database_rows", side_effect=RuntimeError("x")),
+            self.assertRaises(RuntimeError),
+        ):
+            stored_documents.rows_or_note(argparse.Namespace(cli=False))
+
     def broken_admin_file(self, text: str) -> list[str]:
         (self.root / "bad.conf").write_text(text)
         return ["--rows-from-database", "--admin-file", str(self.root / "bad.conf")]
@@ -1680,9 +1704,7 @@ class TheDatabaseNotAnsweringDoesNotStopTheInstaller(Fixture):
             with self.subTest(what):
                 done = self.check(policy, rows, cli=True, fails=fails, extra=extra)
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-                self.assertIn(
-                    "not asked: saved changes (the database did not answer: ", done.stdout
-                )
+                self.assertIn("not asked: saved changes (asking the database failed: ", done.stdout)
                 self.assertIn(
                     "not asked: drafts; the interface's update and rollback ask them", done.stdout
                 )
@@ -1753,7 +1775,7 @@ class TheDatabaseNotAnsweringDoesNotStopTheInstaller(Fixture):
             env={**os.environ, "PATH": str(self.root / "empty")},
         )
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("not asked: saved changes (the database did not answer: ", done.stdout)
+        self.assertIn("not asked: saved changes (asking the database failed: ", done.stdout)
 
     def test_a_manager_without_the_interface_is_as_before(self) -> None:
         done = self.check(

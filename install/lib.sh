@@ -314,10 +314,11 @@ print(entry_points(group="console_scripts")["haprion-worker"].module.partition("
 #
 # Whether the UI release about to run reads every document the installed one
 # has stored: the objects, the network description and the cluster settings of
-# every cluster, and the drafts and saved changes in the database. A release counts them (ENUMERATOR, a Python that carries
-# `haprion.stored_documents`) and the target (TARGET) is asked only what its
-# own processes read, as the account that reads it in drift (WEB_USER);
-# RUNNING, if not empty, is the release that runs now, and a document it
+# every cluster, and the drafts and saved changes in the database. A release
+# counts them (ENUMERATOR, a Python that carries `haprion.stored_documents`) and
+# the target (TARGET) is asked only what its own processes read, as the account
+# that reads it in drift (WEB_USER); RUNNING, if not empty, is the release that
+# runs now, and a document it
 # refuses too does not hold the way back. The three names are what the lines
 # call the releases. What it says is printed, and STORED_OUTCOME holds the word
 # of its last line. STORED_VERDICT is what the caller acts on: the command's

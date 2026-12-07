@@ -106,6 +106,25 @@ class APass(unittest.TestCase):
             self.targets[0].directory.parent / cluster / "blocklists" / f"{name}.lst"
         ).read_bytes()
 
+    def test_a_state_file_moved_aside_is_read_as_none_and_written_again(self) -> None:
+        """The manual's advice for a state file the next release refuses: only the record is lost."""
+
+        self._run(_stored())
+        state_file = self.state / blocklist_store.STATE_FILE
+        kept = self._file("alpha")
+        state_file.rename(state_file.with_name(state_file.name + ".old"))
+
+        self.assertEqual(blocklist_store.read_state(directory=self.state), {})
+        # Every list is due without a record, and the pass writes the file again; a list that
+        # cannot be fetched this time is still served from the one kept.
+        self.source.error = blocklists.BlocklistError("refused", "down")
+        self.assertTrue(blocklist_refresh.due(_stored(), None, NOW))
+        result = self._run(_stored(), now=NOW + dt.timedelta(minutes=5))
+        self.assertTrue(state_file.is_file())
+        self.assertEqual(self.source.asked, ["crowdsec", "crowdsec"])
+        self.assertEqual(result.states["crowdsec"].error, "down")
+        self.assertEqual(self._file("alpha"), kept)
+
     def test_each_cluster_gets_the_list_with_its_own_exceptions(self) -> None:
         result = self._run(_stored(excepts=("partner-sites", "192.0.2.128/25")))
         self.assertEqual(self._file("alpha"), b"192.0.2.0/25\n")

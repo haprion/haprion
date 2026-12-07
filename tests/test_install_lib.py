@@ -646,3 +646,17 @@ class DnsdistFromPowerDns(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("repo.powerdns.com offers no 2.1 (apt would install '1.9.10-1')", output)
         self.assertEqual(calls, "")
+
+
+class TheCommentsOfTheLibraryAreReadable(unittest.TestCase):
+    """A comment line is wrapped before it is longer than a screen holds (review 26-12-07, cosmetic 3)."""
+
+    LONGEST = 120
+
+    def test_no_comment_line_of_the_library_is_longer_than_a_screen(self) -> None:
+        long = [
+            f"{number}: {len(line)}"
+            for number, line in enumerate(LIB.read_text().splitlines(), start=1)
+            if line.lstrip().startswith("#") and len(line) > self.LONGEST
+        ]
+        self.assertEqual(long, [])

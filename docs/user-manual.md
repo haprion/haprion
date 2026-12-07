@@ -6279,25 +6279,45 @@ release counts the documents, and its own readers read each one:
 - for each cluster, what its committed tree stores: every object, the network description, the
   cluster settings, the reservations file and the copy of the path lists a version carries;
 - the command line's own files: path lists, blocklists and their state, DNS and NDES profiles, the
-  BMC state and the BMC accounts, which the release opens with the installation's keys and which
-  the lines never show;
+  BMC state and the BMC accounts, the account of each BMC in the certificate registry, which the
+  release opens with the installation's keys and which the lines never show;
 - the saved changes in the interface's database, where the manager has one. The command line reads a
   saved change only when it publishes it, so the release is asked of it only what a publish asks.
 
 **What stops the install.** A document the release cannot open: a field added by a newer release, for
-example. The lines name the document and why, and `current` stays where it was. Correct it, publish it
-or discard it, then install again. A file of the command line's own that the release cannot read has
+example. The lines name the document and why, and `current` stays where it was. Correct it and
+publish it, then install again. A file of the command line's own that the release cannot read has
 to go first: remove the list or the profile, or the BMC (its account goes with it), or stay on the
-release that runs. The install also stops when the release cannot be asked at all, because it did not
-answer or lacks a reader for something that is stored; it says that instead of naming a document.
+release that runs. A state file, the blocklists' or the BMCs', is not removed that way. It is the
+command line's record of what it did and not a setting: move it aside, and the next blocklist
+refresh or BMC sweep writes it again.
+
+```bash
+sudo mv /var/lib/haprion/blocklists/state.json /var/lib/haprion/blocklists/state.json.old
+sudo mv /var/lib/haprion/bmc/state.json /var/lib/haprion/bmc/state.json.old
+```
+
+What is lost is what the file recorded. The blocklists' file holds, for each list, when it was last
+fetched and last tried, what the last attempt said, how many addresses the kept list holds and how
+many lines were skipped, and which source it came from. Without it every list is fetched at the next
+refresh, and the lists already kept stay in use until then. The BMCs' file holds, for each BMC, its
+address and port (read again from the certificate registry), when it was asked and when it answered,
+the certificate it served, the last install attempt and whether one is running. Each BMC shows
+*unknown* until the next sweep has asked it, and the record of a failed attempt is gone, so the sweep
+tries that install again where the BMC still waits. What a BMC is trusted for is the fingerprint in
+the certificate registry, which the file does not hold.
+
+The install also stops when the release cannot be asked at all, because it did not answer or lacks a
+reader for something that is stored; it says that instead of naming a document.
 
 **What only warns.** The install goes on and the last line says *partly* for: a document the running
 release refuses too (*refused by both*); a saved change that only a publish will refuse (*will be
 refused at publish until corrected*), and so is every saved change the release refuses; a cluster
-or a directory that could not be read (*skipped*); a kind of document the release has no module for,
-which it does not read (*skipped*, naming the module); a BMC account that no key of the installation
-opens (*skipped*, naming the BMC); and a database that does not answer (*not asked: saved changes*),
-because the command line needs nothing the interface keeps. The line *read N objects, ...* says how
+or a directory that could not be read (*skipped*); a BMC account that no key of the installation
+opens (*skipped*, naming the BMC); a file in the BMC accounts' directory that no BMC in the
+certificate registry names (*skipped*, naming the file; nothing reads it and it can be removed);
+and a database that does not answer (*not asked: saved changes*), because the command line needs
+nothing the interface keeps. The line *read N objects, ...* says how
 much was asked. Without a readable runtime policy the whole step is
 skipped and says so. The drafts are the interface's, and its update and rollback ask them: the line *not
 asked* says so, and where the manager has no interface database it says that instead.
@@ -9289,8 +9309,7 @@ HAProxy release.
    that cannot be asked at all stops it as well, and says so; a database that does not answer is one
    of them. **What only warns:** a document the
    running release refuses too is named as *refused by both*, a saved change that only a publish
-   will refuse is named as *will be refused at publish until corrected*, and a kind of document the
-   candidate has no module for, which it does not read, is named as *skipped*; the update goes on,
+   will refuse is named as *will be refused at publish until corrected*; the update goes on,
    saying *partly*. What is saved while the dump is taken and the migration runs is not asked.
 4. When the candidate's schema head differs from the database's, run
    `haprion-backup dump-before-migration <from> <to>`. That dump goes to `before-migration/` under

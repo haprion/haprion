@@ -10,13 +10,17 @@ or worse, current.
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
+import io
+import os
 import re
 import tempfile
 import types
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from haprion import certificates as manager
 from haprion.certificates import DELIMITER, bundle_fingerprint
@@ -78,6 +82,27 @@ class TheNodeCountsACaFileAsTheManagerDoes(unittest.TestCase):
             [{"id": "corp-root", "fingerprint_sha256": bundle_fingerprint(block(b"root"))}],
         )
 
+    def test_a_pending_marker_that_cannot_be_read_leaves_every_file_out(self) -> None:
+        """J1-04: `Path.exists` says False for `EIO` from Python 3.14 on, and the marker was taken for none."""
+
+        (self.root / "ca" / "corp-root.pem").write_text(block(b"root"))
+        self.pending.write_text("corp-root\n")
+        real_stat, real_open = os.stat, io.open
+
+        def refused(function: Any) -> Any:
+            def wrapped(path: Any, *rest: Any, **keywords: Any) -> Any:
+                if str(path) == str(self.pending):
+                    raise OSError(errno.EIO, "Input/output error")
+                return function(path, *rest, **keywords)
+
+            return wrapped
+
+        with (
+            mock.patch.object(os, "stat", refused(real_stat)),
+            mock.patch.object(io, "open", refused(real_open)),
+        ):
+            self.assertEqual(self.read(), [])
+
 
 class TheNodeReportsTheChainOfEachCertificate(unittest.TestCase):
     """E03: the leaf is the same behind another chain; the chain fingerprint is not."""
@@ -114,6 +139,40 @@ class TheNodeReportsTheChainOfEachCertificate(unittest.TestCase):
         self.assertEqual(first[0]["chain_sha256"], bundle_fingerprint(short))
         self.assertEqual(second[0]["chain_sha256"], bundle_fingerprint(full))
         self.assertNotEqual(first[0]["chain_sha256"], second[0]["chain_sha256"])
+
+
+class TheNodeSaysAnUntoldMarkerIsAnIncompleteDeploy(unittest.TestCase):
+    """J1-04: `Path.exists` says False for `EIO` from Python 3.14 on, which read as a whole deploy."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.marker = Path(directory.name) / "pull-deploy.incomplete"
+        found = re.search(
+            r"^def deploy_complete\(.*?(?=^def read_release)",
+            SCRIPT.read_text(),
+            re.DOTALL | re.MULTILINE,
+        )
+        assert found, "the reader is no longer where the test extracts it from"
+        namespace: dict[str, Any] = {"DEPLOY_INCOMPLETE": self.marker}
+        exec(found.group(0), namespace)  # noqa: S102 - the file under test, read from disk
+        self.complete = namespace["deploy_complete"]
+
+    def test_no_marker_is_a_whole_deploy_and_a_marker_is_not(self) -> None:
+        self.assertTrue(self.complete())
+        self.marker.write_text("")
+        self.assertFalse(self.complete())
+
+    def test_a_marker_that_cannot_be_told_is_not_known_to_be_whole(self) -> None:
+        real = os.stat
+
+        def refused(path: Any, *rest: Any, **keywords: Any) -> Any:
+            if str(path) == str(self.marker):
+                raise OSError(errno.EIO, "Input/output error")
+            return real(path, *rest, **keywords)
+
+        with mock.patch.object(os, "stat", refused):
+            self.assertFalse(self.complete())
 
 
 if __name__ == "__main__":

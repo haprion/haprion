@@ -204,9 +204,10 @@ def read_preparation() -> dict[str, bool] | None:
     """
 
     try:
-        recorded = (
-            NODE_PREPARED.read_text(encoding="ascii").strip() if NODE_PREPARED.exists() else None
-        )
+        try:
+            recorded = NODE_PREPARED.read_text(encoding="ascii").strip()
+        except (FileNotFoundError, NotADirectoryError):
+            recorded = None
         return {"current": recorded is not None and recorded == step_digest(NODE_STEP)}
     except (OSError, ValueError):
         return None
@@ -1157,11 +1158,11 @@ def keepalived_configured() -> str | None:
     address through keepalived".
     """
 
-    if not KEEPALIVED_CONFIG.exists():
-        return "missing"
     try:
         with KEEPALIVED_CONFIG.open(encoding="utf-8") as handle:
             first = handle.readline().rstrip("\n")
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing"
     except (OSError, UnicodeDecodeError):
         return None
     return "product" if first == KEEPALIVED_MARK else "operator"
@@ -1906,10 +1907,10 @@ def running_release_file() -> Path | None:
     reports nothing: this cannot tell what is in service.
     """
 
-    if not CONFIG_PENDING.exists():
-        return CURRENT_RELEASE
     try:
         named = CONFIG_PENDING.read_text(encoding="utf-8").splitlines()[0].strip()
+    except (FileNotFoundError, NotADirectoryError):
+        return CURRENT_RELEASE
     except Exception:
         return None
     running = Path(named)
@@ -1918,13 +1919,28 @@ def running_release_file() -> Path | None:
     return running / "RELEASE"
 
 
+def deploy_complete() -> bool:
+    """Whether the last deploy finished: no marker. A marker that cannot be told is not known to be whole.
+
+    `Path.exists` says False for any `OSError` from Python 3.14 on, which would read as whole.
+    """
+
+    try:
+        DEPLOY_INCOMPLETE.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def read_release() -> dict[str, str | bool | None]:
     result: dict[str, str | bool | None] = {
         "version": None,
         "hash": None,
         "timestamp": None,
         "cluster": None,
-        "complete": not DEPLOY_INCOMPLETE.exists(),
+        "complete": deploy_complete(),
     }
 
     release_file = running_release_file()
@@ -2018,11 +2034,12 @@ def read_authorities() -> list[dict[str, Any]]:
 
     entries: list[dict[str, Any]] = []
     pending: set[str] = set()
-    if AUTHORITY_PENDING.exists():
-        try:
-            pending = set(AUTHORITY_PENDING.read_text(encoding="ascii").split())
-        except Exception:
-            return entries
+    try:
+        pending = set(AUTHORITY_PENDING.read_text(encoding="ascii").split())
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except Exception:
+        return entries
     try:
         paths = sorted((CERTS_DIR / "ca").glob("*.pem"))
     except Exception:
@@ -2056,11 +2073,12 @@ def read_blocklists() -> list[dict[str, Any]]:
 
     entries: list[dict[str, Any]] = []
     pending: set[str] = set()
-    if BLOCKLIST_PENDING.exists():
-        try:
-            pending = set(BLOCKLIST_PENDING.read_text(encoding="ascii").split())
-        except Exception:
-            return entries
+    try:
+        pending = set(BLOCKLIST_PENDING.read_text(encoding="ascii").split())
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except Exception:
+        return entries
     try:
         paths = sorted(BLOCKLISTS_DIR.glob("*.lst"))
     except Exception:
@@ -2112,11 +2130,12 @@ def read_certificates() -> list[dict[str, Any]]:
     # every certificate out: this cannot tell which are in service.
     #
     pending: set[str] = set()
-    if CERT_PENDING.exists():
-        try:
-            pending = set(CERT_PENDING.read_text(encoding="ascii").split())
-        except Exception:
-            return entries
+    try:
+        pending = set(CERT_PENDING.read_text(encoding="ascii").split())
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except Exception:
+        return entries
 
     try:
         paths = sorted(CERTS_DIR.glob("*.pem"))

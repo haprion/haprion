@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 import hashlib
 import ipaddress
 import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -17,6 +19,78 @@ import urllib.request
 from pathlib import Path
 from stat import S_ISREG, S_ISSOCK
 from typing import Any
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
 
 
 def _digits(text: str, limit: int = 18) -> bool:
@@ -186,7 +260,11 @@ def step_digest(directory: Path) -> str:
 
     lines = b""
     for path in sorted(
-        (path for path in directory.rglob("*") if path.is_file() and not path.is_symlink()),
+        (
+            path
+            for path in directory.rglob("*")
+            if file_state.is_file(path) and not file_state.is_symlink(path)
+        ),
         key=lambda path: str(path.relative_to(directory)).encode(),
     ):
         name = "./" + str(path.relative_to(directory))
@@ -718,7 +796,7 @@ def read_ipvs() -> dict[str, Any]:
     published, published_digest = address_list(PUBLISHED_IPVS)
     installed, installed_digest = address_list(KEEPALIVED_IPVS)
     text = read_config(KEEPALIVED_CONFIG)
-    present = IPVSADM.is_file()
+    present = file_state.is_file(IPVSADM)
     services: list[dict[str, Any]] | None = None
     if present:
         r = run(str(IPVSADM), "-Ln", "--stats", "--exact")
@@ -1204,7 +1282,7 @@ def address_list(path: Path) -> tuple[bool | None, str | None]:
     """
 
     try:
-        if not path.is_file():
+        if not file_state.is_file(path):
             return False, None
         if path.stat().st_size > MAX_KEEPALIVED_BYTES:
             return True, None
@@ -1944,7 +2022,7 @@ def read_release() -> dict[str, str | bool | None]:
     }
 
     release_file = running_release_file()
-    if release_file is None or not release_file.is_file():
+    if release_file is None or not file_state.is_file(release_file):
         return result
 
     try:
@@ -2046,7 +2124,7 @@ def read_authorities() -> list[dict[str, Any]]:
         return entries
     for path in paths:
         try:
-            if not path.is_file() or path.stat().st_size > MAX_CERTIFICATE_BYTES:
+            if not file_state.is_file(path) or path.stat().st_size > MAX_CERTIFICATE_BYTES:
                 continue
             fingerprint = bundle_fingerprint(path.read_text(encoding="ascii", errors="strict"))
         except (OSError, ValueError):
@@ -2088,7 +2166,7 @@ def read_blocklists() -> list[dict[str, Any]]:
         if name.startswith(".") or name in pending:
             continue
         try:
-            if not path.is_file() or path.stat().st_size > MAX_BLOCKLIST_BYTES:
+            if not file_state.is_file(path) or path.stat().st_size > MAX_BLOCKLIST_BYTES:
                 continue
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
         except OSError:
@@ -2144,7 +2222,7 @@ def read_certificates() -> list[dict[str, Any]]:
 
     for path in paths:
         try:
-            if not path.is_file():
+            if not file_state.is_file(path):
                 continue
             if path.stat().st_size > MAX_CERTIFICATE_BYTES:
                 continue
@@ -2174,7 +2252,7 @@ def read_certificates() -> list[dict[str, Any]]:
 
 
 def read_validation() -> dict[str, Any]:
-    if not VALIDATION_STATE.is_file():
+    if not file_state.is_file(VALIDATION_STATE):
         return {
             "valid": None,
             "validated_at": None,
@@ -2260,9 +2338,9 @@ except Exception:
     ip_nonlocal_bind = None
 
 stats_ok, runtime = runtime_info()
-stat = runtime_stat()
-frontends = None if stat is None else stat["frontends"]
-servers = None if stat is None else stat["servers"]
+runtime_stats = runtime_stat()
+frontends = None if runtime_stats is None else runtime_stats["frontends"]
+servers = None if runtime_stats is None else runtime_stats["servers"]
 release = read_release()
 validation = read_validation()
 certificates = read_certificates()

@@ -19,6 +19,7 @@ from unittest import mock
 from haprion import (
     carried_package,
     debian_package,
+    file_state,
     keyring_package,
     node_package,
     waf_engine_package,
@@ -28,6 +29,7 @@ from tests.test_waf_engine_package import deb as engine_deb
 
 INSTALLER_PATH = Path(__file__).resolve().parents[1] / "tools" / "install-release.py"
 NODE_PACKAGE_SOURCE = Path(node_package.__file__).read_text(encoding="utf-8")
+FILE_STATE_SOURCE = Path(file_state.__file__).read_text(encoding="utf-8")
 WAF_ENGINE_SOURCE = Path(waf_engine_package.__file__).read_text(encoding="utf-8")
 KEYRING_SOURCE = Path(keyring_package.__file__).read_text(encoding="utf-8")
 CARRIED_SOURCE = Path(carried_package.__file__).read_text(encoding="utf-8")
@@ -85,6 +87,7 @@ class InstallReleaseTests(unittest.TestCase):
             )
             # The release verifies its node package with its own verifier.
             archive.writestr("haprion/node_package.py", NODE_PACKAGE_SOURCE)
+            archive.writestr("haprion/file_state.py", FILE_STATE_SOURCE)
             archive.writestr("haprion/waf_engine_package.py", WAF_ENGINE_SOURCE)
             archive.writestr("haprion/keyring_package.py", KEYRING_SOURCE)
             archive.writestr("haprion/carried_package.py", CARRIED_SOURCE)

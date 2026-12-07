@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from haprion import file_state
 from haprion.config import ConfigError
 from haprion.digits import is_digits
 
@@ -43,7 +44,7 @@ class RuleSet:
 def installed(root: Path = ROOT) -> RuleSet | None:
     """The installed rule set, or None when the package is not installed."""
 
-    if not root.exists():
+    if not file_state.exists(root):
         return None
     version = _read(root / "VERSION").decode("ascii", "replace").strip()
     if not VERSION.fullmatch(version):

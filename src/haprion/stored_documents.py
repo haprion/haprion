@@ -751,7 +751,7 @@ def identity(python: str, path: str) -> tuple[Path, Path | None]:
 
     interpreter = Path(python)
     base = interpreter.parent.parent
-    held = base.resolve() if (base / "pyvenv.cfg").is_file() else interpreter.resolve()
+    held = base.resolve() if file_state.is_file(base / "pyvenv.cfg") else interpreter.resolve()
     return held, (Path(path).resolve() if path else None)
 
 
@@ -1262,7 +1262,7 @@ def check(args: argparse.Namespace) -> int:
         target=args.target_name or "the target release",
         running=args.running_name or "the running release",
     )
-    if not policy.is_file() or not os.access(policy, os.R_OK):
+    if not file_state.is_file(policy) or not os.access(policy, os.R_OK):
         print(f"skipped  no readable {policy}: no cluster's objects and no saved change were asked")
         print("outcome: skipped")
         return 0

@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 from typing import TextIO
 
-from haprion import exit_codes
+from haprion import exit_codes, file_state
 from haprion.config import DEFAULT_POLICY_PATH, ConfigError, load_policy, load_runtime_config
 
 MAX_LINE = 64
@@ -67,7 +67,7 @@ def main(
         err.write(f"ERROR: {exc}\n")
         return exc.exit_code
     release = Path(cluster.publish_path) / "current" / cluster.node_path / "RELEASE"
-    if not release.is_file():
+    if not file_state.is_file(release):
         out.write("state=unpublished\n")
         return 0
     out.write(release.read_text(encoding="utf-8"))

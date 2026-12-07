@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
+from haprion import file_state
 from haprion.proxy_model import DEFAULT_RULE_BLOCK_FOR
 from markupsafe import Markup, escape
 from starlette.templating import _TemplateResponse
@@ -87,7 +88,7 @@ def asset_token(directory: Path = STATIC_DIRECTORY) -> str:
     digest = hashlib.sha256()
     try:
         for path in sorted(directory.iterdir()):
-            if path.is_file():
+            if file_state.is_file(path):
                 stat = path.stat()
                 digest.update(f"{path.name}:{stat.st_size}:{stat.st_mtime_ns}".encode())
     except OSError:

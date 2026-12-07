@@ -53,7 +53,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from haprion import cert_pending, cert_registry, exit_codes, labels
+from haprion import cert_pending, cert_registry, exit_codes, file_state, labels
 from haprion.cert_delete import (
     AUTHORITY_NODE_VERB,
     KEPT_AS_WANTED,
@@ -634,7 +634,7 @@ def _holds_copy(policy: PathPolicy, entry: Any, cluster_id: str) -> bool:
         if entry.source.kind == AUTHORITY
         else certificate_path(directory, entry.certificate_id)
     )
-    return path.exists()
+    return file_state.exists(path)
 
 
 def _remove(

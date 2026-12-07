@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
 
-from haprion import advanced, exit_codes, handwritten, labels, release_checks
+from haprion import advanced, exit_codes, file_state, handwritten, labels, release_checks
 from haprion.candidate_validation import (
     DERIVED_LIMITS,
     VALIDATION_CERTIFICATE,
@@ -406,8 +406,8 @@ def _sweep_stale_check_objects() -> None:
         try:
             info = path.lstat()
             if (
-                path.is_symlink()
-                or not path.is_dir()
+                file_state.is_symlink(path)
+                or not file_state.is_dir(path)
                 or info.st_uid != os.geteuid()
                 or now - info.st_mtime < STALE_CHECK_OBJECTS_SECONDS
             ):

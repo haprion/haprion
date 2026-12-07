@@ -124,7 +124,7 @@ def retire(directory: Path, now: float) -> bool:
     for entry in directory.iterdir():
         if entry.name in KEPT_FILES:
             continue
-        if entry.is_dir() and not entry.is_symlink():
+        if file_state.is_dir(entry) and not file_state.is_symlink(entry):
             shutil.rmtree(entry)
         else:
             entry.unlink()
@@ -145,11 +145,11 @@ def sweep(root: Path, now: float, release: Callable[[Path], None] | None = None)
     caller that can take them out, `release`; any other leaves it for one that can.
     """
 
-    if not root.is_dir():
+    if not file_state.is_dir(root):
         return []
     removed = []
     for directory in sorted(root.iterdir()):
-        if not directory.is_dir() or not restore_agent.RUN_ID.fullmatch(directory.name):
+        if not file_state.is_dir(directory) or not restore_agent.RUN_ID.fullmatch(directory.name):
             continue
         try:
             if not expired(directory, now):

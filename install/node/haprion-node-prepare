@@ -44,12 +44,87 @@ from __future__ import annotations
 
 import base64
 import binascii
+import errno
 import hashlib
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 INSTALL = Path(os.environ.get("HAPRION_NODE_INSTALL", "/usr/share/haprion-node/install"))
 NODE_CONF = Path(os.environ.get("NODE_CONF", "/etc/haprion/node.conf"))
@@ -244,7 +319,7 @@ def manager_key(argument: str) -> tuple[str, str]:
 def carried_host_key(old: str) -> str | None:
     """The manager's ed25519 host key, as root's known_hosts holds it for `old`."""
 
-    if not HOST.fullmatch(old) or not KNOWN_HOSTS.is_file():
+    if not HOST.fullmatch(old) or not file_state.is_file(KNOWN_HOSTS):
         return None
     found = subprocess.run(  # noqa: S603 - fixed program, a host this has checked
         [SSH_KEYGEN, "-F", old, "-f", str(KNOWN_HOSTS)],
@@ -282,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     if os.geteuid() != 0:
         print("haprion-node-prepare: run as root:  sudo haprion-node-prepare", file=sys.stderr)
         return 77
-    if not NODE_CONF.is_file():
+    if not file_state.is_file(NODE_CONF):
         print(
             f"haprion-node-prepare: {NODE_CONF} is missing, so this node was never prepared."
             " Join it to a manager (sudo haprion-node-key) or prepare it by hand as docs/install.md describes.",
@@ -291,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
         return 64
     try:
         replacement = None if new_key is None else manager_key(new_key)
-        if replacement is not None and not (STATE_DIR / "joined").exists():
+        if replacement is not None and not file_state.exists(STATE_DIR / "joined"):
             raise Refused(
                 "this node has not joined a manager; join it"
                 " with its block, or make a new one with  sudo haprion-node-key --again"

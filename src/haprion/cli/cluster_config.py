@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from haprion import address_ranges, exit_codes
+from haprion import address_ranges, exit_codes, file_state
 from haprion.cli import arguments
 from haprion.cluster_definition import seed_files
 from haprion.config import DEFAULT_POLICY_PATH, ConfigError, load_policy, load_runtime_config
@@ -90,7 +90,7 @@ def _seed(
                 address_ranges.plain_address(address)
             except ValueError:
                 parser.error(f"not an IP address: {address}")
-    if not directory.is_dir() or any(directory.iterdir()):
+    if not file_state.is_dir(directory) or any(directory.iterdir()):
         print(f"ERROR: {directory} is not an empty directory", file=sys.stderr)
         return exit_codes.CANNOT_CREATE
     for relative, content in seed_files(vip or None, source or None).items():

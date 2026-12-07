@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
-from haprion import exit_codes, labels, ndes_profiles, ndes_servers
+from haprion import exit_codes, file_state, labels, ndes_profiles, ndes_servers
 from haprion.cli import cert_job
 from haprion.config import DEFAULT_POLICY_PATH, ConfigError, NdesPolicy, load_policy, load_registry
 from haprion.dns_profile_keys import KeyFileError, read_private_key
@@ -65,7 +65,7 @@ def _replaces(
     """Whether applying `opened` changes the profile's record: not a retry of the same one."""
 
     path = ndes_profiles.record_path(policy, opened.profile_id)
-    if not (path.exists() or path.is_symlink()):
+    if not (file_state.exists(path) or file_state.is_symlink(path)):
         return False
     try:
         return (

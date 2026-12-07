@@ -44,6 +44,7 @@ target's own.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import hashlib
 import io
@@ -52,6 +53,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -61,6 +63,79 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 STATE = "/var/lib/haprion-restore"
 #
@@ -314,7 +389,7 @@ class Host:
 
 def _colon_file(host: Host, path: str) -> list[list[str]]:
     target = host.path(path)
-    if not target.exists():
+    if not file_state.exists(target):
         return []
     return [line.split(":") for line in target.read_text(encoding="utf-8").splitlines() if line]
 
@@ -346,7 +421,7 @@ def usable_password(host: Host) -> dict[str, bool]:
 def os_release(host: Host) -> dict[str, str]:
     values: dict[str, str] = {}
     target = host.path("/etc/os-release")
-    if target.exists():
+    if file_state.exists(target):
         for line in target.read_text(encoding="utf-8").splitlines():
             key, separator, value = line.partition("=")
             if separator and key.isidentifier():
@@ -376,7 +451,7 @@ def _fingerprints(host: Host) -> dict[str, str]:
     prints: dict[str, str] = {}
     for kind in ("ed25519", "ecdsa", "rsa"):
         public = f"/etc/ssh/ssh_host_{kind}_key.pub"
-        if host.path(public).exists():
+        if file_state.exists(host.path(public)):
             output = host.run(["ssh-keygen", "-lf", public]).stdout.split()
             if len(output) >= 2:
                 prints[kind] = output[1]
@@ -402,14 +477,14 @@ def network_managers(host: Host) -> dict[str, list[str]]:
     """
 
     netplan = host.path(NETPLAN)
-    files = sorted(p.name for p in netplan.glob("*.yaml")) if netplan.is_dir() else []
+    files = sorted(p.name for p in netplan.glob("*.yaml")) if file_state.is_dir(netplan) else []
     sources = [host.path("/etc/network/interfaces")]
     directory = host.path("/etc/network/interfaces.d")
-    if directory.is_dir():
-        sources.extend(sorted(p for p in directory.iterdir() if p.is_file()))
+    if file_state.is_dir(directory):
+        sources.extend(sorted(p for p in directory.iterdir() if file_state.is_file(p)))
     interfaces: set[str] = set()
     for source in sources:
-        if not source.is_file():
+        if not file_state.is_file(source):
             continue
         for line in source.read_text(encoding="utf-8", errors="replace").splitlines():
             words = line.split("#", 1)[0].split()
@@ -425,7 +500,7 @@ def inspect(host: Host, header: dict[str, Any], _payload: IO[bytes]) -> dict[str
     return {
         "os_release": os_release(host),
         "hostname": host.path("/etc/hostname").read_text(encoding="utf-8").strip()
-        if host.path("/etc/hostname").exists()
+        if file_state.exists(host.path("/etc/hostname"))
         else "",
         "interface": _interface(host),
         "host_keys": _fingerprints(host),
@@ -435,7 +510,7 @@ def inspect(host: Host, header: dict[str, Any], _payload: IO[bytes]) -> dict[str
             if name in names or value[0] in ids
         },
         "groups": {name: gid for name, gid in groups(host).items() if name in names or gid in ids},
-        "previous_restore": host.path(STATE).exists(),
+        "previous_restore": file_state.exists(host.path(STATE)),
         "installed": installed(host, NOT_EMPTY_IF_INSTALLED),
         "network": network_managers(host),
         # The target's clock, for the preview to compare with the manager's:
@@ -454,7 +529,7 @@ def _sha256(path: Path, *, without: str | None = None) -> str | None:
     difference between the node and its archive.
     """
 
-    if path.is_symlink() or not path.is_file():
+    if file_state.is_symlink(path) or not file_state.is_file(path):
         return None
     data = path.read_bytes()
     if without is not None:
@@ -469,7 +544,7 @@ def _tree(host: Host, directory: str) -> list[str]:
     """Every path under `directory`, as absolute paths on the node; empty if it is not one."""
 
     base = host.path(directory)
-    if base.is_symlink() or not base.is_dir():
+    if file_state.is_symlink(base) or not file_state.is_dir(base):
         return []
     found: list[str] = []
     for current, subdirectories, files in os.walk(base):
@@ -569,7 +644,7 @@ def _ensure_parents(host: Host, path: str) -> None:
 
     missing: list[Path] = []
     parent = host.path(path).parent
-    while not parent.exists() and parent != host.root:
+    while not file_state.exists(parent) and parent != host.root:
         missing.append(parent)
         parent = parent.parent
     for directory in reversed(missing):
@@ -582,13 +657,15 @@ def place(host: Host, item: Item) -> None:
     target = host.path(item.path)
     _ensure_parents(host, item.path)
     if item.kind == "directory":
-        if target.is_symlink() or (target.exists() and not target.is_dir()):
+        if file_state.is_symlink(target) or (
+            file_state.exists(target) and not file_state.is_dir(target)
+        ):
             raise Failed(f"{item.path} exists and is not a directory")
         target.mkdir(mode=0o700, exist_ok=True)
         host.chown(target, item.uid, item.gid)
         target.chmod(item.mode)
         return
-    if target.is_dir() and not target.is_symlink():
+    if file_state.is_dir(target) and not file_state.is_symlink(target):
         raise Failed(f"{item.path} is a directory on the target and a file in the archive")
     descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=".restore-")
     os.close(descriptor)
@@ -605,7 +682,7 @@ def place(host: Host, item: Item) -> None:
             staged.chmod(item.mode)
         staged.replace(target)
     except BaseException:
-        if staged.exists() or staged.is_symlink():
+        if file_state.exists(staged) or file_state.is_symlink(staged):
             staged.unlink()
         raise
 
@@ -616,7 +693,7 @@ def quarantine(
     """Move what is in `directory` and not in `keep` aside; return what moved."""
 
     base = host.path(directory)
-    if not base.is_dir() or base.is_symlink():
+    if not file_state.is_dir(base) or file_state.is_symlink(base):
         return []
     kept = set(keep)
     ancestors = {str(PurePosixPath(path).parent) for path in kept}
@@ -679,7 +756,7 @@ def snapshot(
     """
 
     base = host.path(_before(run))
-    if base.exists():
+    if file_state.exists(base):
         raise Refused("this run has already taken its copy of the node")
     base.mkdir(parents=True, mode=0o700)
     base.chmod(0o700)
@@ -689,15 +766,15 @@ def snapshot(
     with tarfile.open(base / "files.tar", "w") as archive:
         for path in sorted(set(paths)):
             target = host.path(path)
-            if target.is_symlink() or target.exists():
+            if file_state.is_symlink(target) or file_state.exists(target):
                 archive.add(target, arcname=path.lstrip("/"), recursive=False)
                 present.append(path)
             else:
                 absent.append(path)
         for tree in sorted(set(trees)):
             target = host.path(tree)
-            if target.is_symlink() or not target.is_dir():
-                if not target.exists():
+            if file_state.is_symlink(target) or not file_state.is_dir(target):
+                if not file_state.exists(target):
                     absent.append(tree)
                 continue
             archive.add(target, arcname=tree.lstrip("/"), recursive=True)
@@ -711,7 +788,7 @@ def snapshot(
 
 def _set_aside(host: Host, run: str, path: str) -> None:
     source = host.path(path)
-    if not (source.is_symlink() or source.exists()):
+    if not (file_state.is_symlink(source) or file_state.exists(source)):
         return
     destination = host.path(f"{STATE}/{run}/rolled-back{path}")
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -723,7 +800,7 @@ def rollback_files(host: Host, run: str, report: Report) -> None:
 
     base = host.path(_before(run))
     manifest_path = base / "manifest.json"
-    if not manifest_path.is_file():
+    if not file_state.is_file(manifest_path):
         raise Failed("this run has no copy of the node to put back")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     added: list[str] = []
@@ -743,9 +820,9 @@ def rollback_files(host: Host, run: str, report: Report) -> None:
             if member.isdir():
                 continue
             current = host.root / member.name
-            if current.is_symlink() or current.is_file():
+            if file_state.is_symlink(current) or file_state.is_file(current):
                 current.unlink()
-            elif current.is_dir():
+            elif file_state.is_dir(current):
                 _set_aside(host, run, "/" + member.name)
         # The copy this agent wrote itself, in a root-only directory, of the
         # node's own files, each name held under the root above. "fully_trusted"
@@ -982,7 +1059,7 @@ def _node_package(
         with _services_held(host):
             host.run(["apt-get", "install", "-y", "--no-install-recommends", *APT_WAIT, str(deb)])
     prepare = host.path(NODE_PREPARE)
-    if not prepare.is_file():
+    if not file_state.is_file(prepare):
         raise Failed(f"{NODE_PREPARE} is missing after the node package")
     answers = work / "answers.env"
     answers.write_text(header["answers"], encoding="utf-8")
@@ -1020,7 +1097,7 @@ def _node_package(
     written = host.path(NODE_CONF)
     if (
         archived is not None
-        and written.is_file()
+        and file_state.is_file(written)
         and written.read_bytes().rstrip(b"\n") != archived.data.rstrip(b"\n")
     ):
         report.warnings.append(
@@ -1050,7 +1127,7 @@ def _fetch_keys(host: Host, wanted: dict[str, str]) -> dict[str, str]:
         ):
             raise Refused(f"the {kind} fetch key is not under /root/.ssh: {path!r}")
         public = host.path(f"{path}.pub")
-        if not public.is_file():
+        if not file_state.is_file(public):
             raise Failed(f"the {kind} fetch key {path}.pub was not made")
         fields = public.read_text(encoding="utf-8").split()
         if len(fields) < 2:
@@ -1343,7 +1420,7 @@ def _layout(host: Host, run: str, report: Report) -> None:
         host.chown(target, 0, 0)
         target.chmod(0o750)
     current = host.path(f"{HAPROXY}/current")
-    if not current.is_symlink():
+    if not file_state.is_symlink(current):
         empty = host.path(f"{HAPROXY}/releases/{EMPTY_RELEASE}")
         for child in ("", "conf.d", "maps"):
             (empty / child).mkdir(parents=True, exist_ok=True)
@@ -1353,9 +1430,9 @@ def _layout(host: Host, run: str, report: Report) -> None:
         current.symlink_to(f"{HAPROXY}/releases/{EMPTY_RELEASE}")
     for name in ("haproxy.cfg", "conf.d", "maps"):
         path = host.path(f"{HAPROXY}/{name}")
-        if path.is_symlink():
+        if file_state.is_symlink(path):
             continue
-        if path.exists():
+        if file_state.exists(path):
             destination = host.path(f"{STATE}/{run}/quarantine{HAPROXY}/{name}")
             destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             shutil.move(str(path), destination)
@@ -1543,12 +1620,16 @@ def prune_runs(host: Host, current: str, now: float, report: Report) -> None:
     """
 
     root = host.path(STATE)
-    if not root.is_dir():
+    if not file_state.is_dir(root):
         return
     cutoff = now - RUN_KEPT_DAYS * 86400
     removed = []
     for directory in sorted(root.iterdir()):
-        if directory.name == current or directory.is_symlink() or not directory.is_dir():
+        if (
+            directory.name == current
+            or file_state.is_symlink(directory)
+            or not file_state.is_dir(directory)
+        ):
             continue
         if not RUN_ID.fullmatch(directory.name):
             continue
@@ -1573,7 +1654,7 @@ def apply(host: Host, header: dict[str, Any], payload: IO[bytes]) -> dict[str, A
     carried = _validate_apply(header, items)
     items = [item for item in items if item is not carried]
     problems = _conflicts(header)
-    if header.get("overwrite") and not host.path(NODE_PREPARE).is_file():
+    if header.get("overwrite") and not file_state.is_file(host.path(NODE_PREPARE)):
         problems.append(f"the node has no {NODE_PREPARE}; install its node package first")
     if problems:
         raise Refused("; ".join(problems))
@@ -1656,7 +1737,7 @@ def network(host: Host, header: dict[str, Any], payload: IO[bytes]) -> dict[str,
     report = Report()
 
     before = host.path(f"{STATE}/{run}/netplan-before")
-    if before.exists():
+    if file_state.exists(before):
         raise Refused("this run has already changed the network once")
     shutil.copytree(host.path(NETPLAN), before, symlinks=True)
     quarantine(host, NETPLAN, [item.path for item in items], run, report)
@@ -1691,13 +1772,13 @@ def network(host: Host, header: dict[str, Any], payload: IO[bytes]) -> dict[str,
 def _restore_netplan(host: Host, before: Path) -> None:
     target = host.path(NETPLAN)
     for child in target.iterdir():
-        if child.is_dir() and not child.is_symlink():
+        if file_state.is_dir(child) and not file_state.is_symlink(child):
             shutil.rmtree(child)
         else:
             child.unlink()
     for child in before.iterdir():
         destination = target / child.name
-        if child.is_dir() and not child.is_symlink():
+        if file_state.is_dir(child) and not file_state.is_symlink(child):
             shutil.copytree(child, destination, symlinks=True)
         else:
             shutil.copy2(child, destination, follow_symlinks=False)
@@ -1753,7 +1834,7 @@ def finish(host: Host, header: dict[str, Any], payload: IO[bytes]) -> dict[str, 
         report.step("rollback-cancelled", timer=timer)
 
     # The network is final now: sshd keeps only what its own configuration names.
-    if host.path(SSHD_TEMPORARY).exists():
+    if file_state.exists(host.path(SSHD_TEMPORARY)):
         _listen_final(host, run, header.get("address"), report)
 
     if not header.get("overwrite"):
@@ -1795,7 +1876,7 @@ def _start(
         host.run(["/usr/sbin/haprion-cert-pull", "--blocklist", *lists])
         report.step("blocklists", pulled=list(lists))
     host.run(["/usr/sbin/haprion-pull-deploy"])
-    if host.path(LEFT_MARKER).exists():
+    if file_state.exists(host.path(LEFT_MARKER)):
         try:
             name = host.path("/etc/hostname").read_text(encoding="utf-8").strip() or "this node"
         except OSError:
@@ -1819,10 +1900,12 @@ def _start(
         raise Failed(f"services are not as expected: {states}")
     if header["keepalived"] == "start":
         waited = 0.0
-        while not host.path(KEEPALIVED_STATE).is_file() and waited < KEEPALIVED_STATE_WAIT:
+        while (
+            not file_state.is_file(host.path(KEEPALIVED_STATE)) and waited < KEEPALIVED_STATE_WAIT
+        ):
             sleep(0.5)
             waited += 0.5
-        if not host.path(KEEPALIVED_STATE).is_file():
+        if not file_state.is_file(host.path(KEEPALIVED_STATE)):
             report.warnings.append(
                 f"{KEEPALIVED_STATE_MISSING} keepalived is running but has not reported a"
                 " state; force one by restarting keepalived on this node once."

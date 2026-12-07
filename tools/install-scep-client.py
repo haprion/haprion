@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -16,6 +17,79 @@ import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 MAX_BYTES = 16 * 1024 * 1024
 BINARIES = {"bin/certmonger", "bin/getcert", "bin/scep-submit"}
@@ -132,7 +206,7 @@ def protected_target(target: Path) -> None:
     if not target.is_absolute():
         raise InstallError("SCEP target must be absolute")
     for parent in (target, *target.parents):
-        if parent.exists() or parent.is_symlink():
+        if file_state.exists(parent) or file_state.is_symlink(parent):
             info = parent.lstat()
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
                 raise InstallError("SCEP installation must have protected root-owned ancestors")
@@ -167,13 +241,13 @@ def install(path: Path, digest: str, target: Path, *, satisfy: bool = True) -> P
     ):
         raise InstallError("SCEP bundle does not match this distribution, release and architecture")
     current = target / "current"
-    if current.exists() and not current.is_symlink():
+    if file_state.exists(current) and not file_state.is_symlink(current):
         raise InstallError("SCEP current must be a release symlink")
     releases = target / "releases"
     protected_target(releases)
     releases.mkdir(parents=True, exist_ok=True, mode=0o755)
     final = releases / (str(manifest["version"]) + "-" + digest[:12])
-    if final.exists() or final.is_symlink():
+    if file_state.exists(final) or file_state.is_symlink(final):
         protected_target(final)
         for name, data in files.items():
             destination = final / name
@@ -221,14 +295,16 @@ def install(path: Path, digest: str, target: Path, *, satisfy: bool = True) -> P
             )  # hash-approved ELF under root-only staging
             if result.returncode or "not found" in result.stdout:
                 raise InstallError("SCEP runtime library check failed")
-        for directory in sorted((p for p in staging.rglob("*") if p.is_dir()), reverse=True):
+        for directory in sorted(
+            (p for p in staging.rglob("*") if file_state.is_dir(p)), reverse=True
+        ):
             directory.chmod(0o555)
         staging.chmod(0o555)
         staging.rename(final)
         activate(target, final)
     finally:
-        if staging.exists():
-            for directory in [staging, *(p for p in staging.rglob("*") if p.is_dir())]:
+        if file_state.exists(staging):
+            for directory in [staging, *(p for p in staging.rglob("*") if file_state.is_dir(p))]:
                 directory.chmod(0o700)
             shutil.rmtree(staging)
     return final

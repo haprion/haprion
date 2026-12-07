@@ -84,18 +84,92 @@ this node only.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import ipaddress
 import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
 
 
 def _digits(text: str, limit: int = 18) -> bool:
@@ -204,7 +278,7 @@ def config_files(root: Path | None) -> list[Path]:
     main, directory = (
         (CONFIG, CONFIG_DIR) if root is None else (root / "haproxy.cfg", root / "conf.d")
     )
-    return [main, *sorted(p for p in directory.glob("*.cfg") if p.is_file())]
+    return [main, *sorted(p for p in directory.glob("*.cfg") if file_state.is_file(p))]
 
 
 def running_root() -> Path | None:
@@ -214,7 +288,7 @@ def running_root() -> Path | None:
     means `/etc/haproxy`'s own links, which is `current`.
     """
 
-    if not CONFIG_PENDING.exists():
+    if not file_state.exists(CONFIG_PENDING):
         return None
     named = Path(CONFIG_PENDING.read_text(encoding="utf-8").splitlines()[0].strip())
     if named.parent != RELEASES or not named.name or named.name.startswith("."):

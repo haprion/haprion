@@ -28,7 +28,7 @@ from pathlib import Path
 from nacl.exceptions import CryptoError
 from nacl.public import PrivateKey, PublicKey, SealedBox
 
-from haprion import atomic_file
+from haprion import atomic_file, file_state
 
 PUBLIC_TAG = "haproxy-dns-profile-public-key-v1"
 PRIVATE_TAG = "haproxy-dns-profile-private-key-v1"
@@ -107,7 +107,7 @@ def read_private_key(
     except OSError as exc:
         raise KeyFileError(f"cannot read private key {path}: {exc.strerror}") from exc
     if require_secure and (
-        status.st_uid != owner or (status.st_mode & 0o777) != 0o600 or not path.is_file()
+        status.st_uid != owner or (status.st_mode & 0o777) != 0o600 or not file_state.is_file(path)
     ):
         who = "root" if owner == 0 else f"uid {owner}"
         raise KeyFileError(f"private key {path} must be a regular file owned by {who}, mode 0600")
@@ -156,7 +156,7 @@ def write_key_pair(
     """
 
     for path in (private_path, public_path):
-        if path.exists() or path.is_symlink():
+        if file_state.exists(path) or file_state.is_symlink(path):
             raise KeyFileError(f"{path} already exists; a key is never overwritten")
     private_key, public_key = generate()
     _write_private(private_path, render_private_key(private_key))

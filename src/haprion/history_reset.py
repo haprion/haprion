@@ -31,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from haprion import accounts, atomic_file, exit_codes
+from haprion import accounts, atomic_file, exit_codes, file_state
 from haprion.git_command import git
 
 DIRECTORY_MODE = 0o750
@@ -95,7 +95,7 @@ def preview(cluster: str, draft: Path) -> ResetPreview:
     """
 
     history = history_path(draft)
-    if not history.is_dir():
+    if not file_state.is_dir(history):
         raise ResetError(f"cluster '{cluster}' has no configuration history at {history}.")
 
     dirty = git(draft, "status", "--porcelain").decode().strip()
@@ -135,7 +135,7 @@ def _copy_configuration(source: Path, target: Path) -> None:
         if relative.parts[0] == ".git":
             continue
         destination = target / relative
-        if entry.is_dir():
+        if file_state.is_dir(entry):
             destination.mkdir(parents=True, exist_ok=True)
         else:
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -150,8 +150,8 @@ def _apply_ownership(path: Path, gid: int, change_owner: ChangeOwner) -> None:
         # the same trap the B10 step 6 move ran into.
         #
         change_owner(entry, 0, gid)
-        if not entry.is_symlink():
-            os.chmod(entry, DIRECTORY_MODE if entry.is_dir() else FILE_MODE)
+        if not file_state.is_symlink(entry):
+            os.chmod(entry, DIRECTORY_MODE if file_state.is_dir(entry) else FILE_MODE)
 
 
 def reset_history(
@@ -175,7 +175,7 @@ def reset_history(
     archived_draft = draft.with_name(f"{draft.name}.pre-reset-{stamp}")
 
     for archive in (archived_history, archived_draft):
-        if archive.exists():
+        if file_state.exists(archive):
             raise ResetError(
                 f"{archive} already exists. It is the undo path for an earlier reset; "
                 "deal with it before starting another."

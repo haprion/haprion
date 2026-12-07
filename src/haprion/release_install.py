@@ -26,7 +26,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from haprion import accounts, atomic_file, exit_codes
+from haprion import accounts, atomic_file, exit_codes, file_state
 from haprion.release_layout import (
     NODE_DIRECTORIES,
     ReleaseMetadata,
@@ -129,9 +129,9 @@ def ensure_pull_link(
     """The cluster's link to itself, made if it is not there; True when it was made."""
 
     link = publish_path / publish_path.name
-    if link.is_symlink() and os.readlink(link) == ".":
+    if file_state.is_symlink(link) and os.readlink(link) == ".":
         return False
-    if link.is_symlink() or link.exists():
+    if file_state.is_symlink(link) or file_state.exists(link):
         raise InstallError(f"{link} exists and is not the cluster's link to itself.")
     staged = publish_path / f"{publish_path.name}.new"
     staged.unlink(missing_ok=True)
@@ -223,7 +223,11 @@ def prune_releases(
         return removed
 
     for entry in entries:
-        if not entry.name.startswith(".") or not entry.is_dir() or entry.is_symlink():
+        if (
+            not entry.name.startswith(".")
+            or not file_state.is_dir(entry)
+            or file_state.is_symlink(entry)
+        ):
             continue
         try:
             age = moment - entry.stat().st_mtime
@@ -239,12 +243,14 @@ def prune_releases(
     finished = [
         entry
         for entry in entries
-        if not entry.name.startswith(".") and entry.is_dir() and not entry.is_symlink()
+        if not entry.name.startswith(".")
+        and file_state.is_dir(entry)
+        and not file_state.is_symlink(entry)
     ]
     newest = sorted(finished, key=lambda entry: (entry.stat().st_mtime, entry.name), reverse=True)
     protected = set(running)
     current = publish_path / "current"
-    if current.is_symlink():
+    if file_state.is_symlink(current):
         protected.add(Path(os.path.realpath(current)).name)
     for entry in newest[keep:]:
         if entry.name not in protected:
@@ -293,7 +299,7 @@ def install_release(
     release = releases / metadata.commit
     created = False
 
-    if release.exists():
+    if file_state.exists(release):
         _verify_existing(release, node_path, metadata)
     else:
         #
@@ -331,7 +337,7 @@ def install_release(
                 _own(
                     path,
                     gid,
-                    mode=DIRECTORY_MODE if path.is_dir() else FILE_MODE,
+                    mode=DIRECTORY_MODE if file_state.is_dir(path) else FILE_MODE,
                     change_owner=change_owner,
                 )
 
@@ -342,7 +348,9 @@ def install_release(
             # every retry, an empty haproxy.cfg every deploy (review 26-10-24,
             # 01-05).
             #
-            for directory in sorted(path for path in (stage, *stage.rglob("*")) if path.is_dir()):
+            for directory in sorted(
+                path for path in (stage, *stage.rglob("*")) if file_state.is_dir(path)
+            ):
                 atomic_file.sync_directory(directory)
             atomic_file.move(stage, release)
             created = True
@@ -351,7 +359,7 @@ def install_release(
             raise
 
     current = publish_path / "current"
-    if current.is_symlink() and os.path.realpath(current) == str(release.resolve()):
+    if file_state.is_symlink(current) and os.path.realpath(current) == str(release.resolve()):
         return InstallResult(release=release, created=created, already_current=True)
 
     #

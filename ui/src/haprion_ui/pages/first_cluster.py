@@ -13,6 +13,7 @@ from fastapi.responses import (
     PlainTextResponse,
     RedirectResponse,
 )
+from haprion import file_state
 
 from haprion_ui import (
     auth,
@@ -278,7 +279,9 @@ def build_router(config: Config) -> APIRouter:
         gate = admin_write_gate(config, request)
         if not isinstance(gate, AuthenticatedSession):
             return gate
-        if name != first_cluster.node_package_name() or not first_cluster.NODE_PACKAGE.is_file():
+        if name != first_cluster.node_package_name() or not file_state.is_file(
+            first_cluster.NODE_PACKAGE
+        ):
             return PlainTextResponse("Not found", status_code=404)
         return FileResponse(
             first_cluster.NODE_PACKAGE,

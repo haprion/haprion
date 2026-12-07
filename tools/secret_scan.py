@@ -8,13 +8,88 @@ rule names and locations, never the matched content.
 from __future__ import annotations
 
 import argparse
+import errno
 import ipaddress
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 GENERIC_RULES = (
     ("private-key", re.compile("-----" + r"BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
@@ -119,9 +194,9 @@ class ScanFailure(RuntimeError):
 
 
 def load_private_rules(path: Path) -> list[tuple[str, re.Pattern[str]]]:
-    if not path.is_file():
+    if not file_state.is_file(path):
         raise ScanFailure(f"required private denylist is missing: {path}")
-    if path.is_symlink():
+    if file_state.is_symlink(path):
         raise ScanFailure(f"private denylist must not be a symlink: {path}")
 
     rules: list[tuple[str, re.Pattern[str]]] = []
@@ -212,7 +287,7 @@ def worktree_files(repo: Path) -> list[tuple[str, bytes]]:
     for relative in sorted(set(relatives)):
         path = repo / relative
         # A tracked file deleted in the work tree has nothing left to read.
-        if path.is_symlink() or not path.is_file():
+        if file_state.is_symlink(path) or not file_state.is_file(path):
             continue
         try:
             result.append((relative, path.read_bytes()))
@@ -268,10 +343,10 @@ def main() -> int:
     try:
         rules = load_private_rules(args.rules)
         repo = (args.staged or args.worktree).resolve()
-        if not repo.is_dir():
+        if not file_state.is_dir(repo):
             raise ScanFailure(f"repository directory is missing: {repo}")
         if args.staged:
-            if not (repo / ".git").exists():
+            if not file_state.exists(repo / ".git"):
                 raise ScanFailure(f"not a Git worktree: {repo}")
             files = staged_files(repo)
             scope = "staged content"

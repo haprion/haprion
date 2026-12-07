@@ -94,7 +94,11 @@ def request_record(state_root: Path, certificate_id: str) -> dict[str, Any] | No
     directory = request_directory(state_root, certificate_id)
     record = directory / "request.json"
     try:
-        if directory.is_symlink() or record.is_symlink() or not record.is_file():
+        if (
+            file_state.is_symlink(directory)
+            or file_state.is_symlink(record)
+            or not file_state.is_file(record)
+        ):
             return None
         if record.stat().st_size > MAX_RECORD_BYTES:
             return None
@@ -194,7 +198,11 @@ def _ids(value: Any, pattern: Any) -> tuple[str, ...]:
 
 def _bounded_json(path: Path, maximum: int) -> Any:
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > maximum:
+        if (
+            file_state.is_symlink(path)
+            or not file_state.is_file(path)
+            or path.stat().st_size > maximum
+        ):
             return None
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError):
@@ -303,8 +311,8 @@ def _read_renewal(state_root: Path, certificate_id: str) -> dict[str, Any] | Non
     path = record_path(state_root, certificate_id)
     try:
         if (
-            path.is_symlink()
-            or not path.is_file()
+            file_state.is_symlink(path)
+            or not file_state.is_file(path)
             or path.stat().st_size > MAX_RENEWAL_RECORD_BYTES
         ):
             return None

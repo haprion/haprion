@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sys
 
+from haprion import file_state
 from haprion.golden import (
     DNS_FILES,
     GOLDEN,
@@ -37,7 +38,7 @@ def main() -> int:
         }
         for name, content in sorted(files.items()):
             path = case / name
-            if not path.exists() or path.read_text() != content:
+            if not file_state.exists(path) or path.read_text() != content:
                 print(f"writing {path.relative_to(GOLDEN.parent.parent)}")
             path.write_text(content)
         for path in sorted(
@@ -46,7 +47,7 @@ def main() -> int:
                 *(case / name for name in (*DNS_FILES, *IPVS_FILES, *RSYSLOG_FILES)),
             ]
         ):
-            if not path.exists():
+            if not file_state.exists(path):
                 continue
             if path.name not in files:
                 print(f"removing {path.relative_to(GOLDEN.parent.parent)}")

@@ -58,7 +58,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from haprion import node_package  # the path above comes first
+from haprion import (
+    file_state,
+    node_package,  # the path above comes first
+)
 from haprion.debian_package import package, write
 
 PACKAGE = "haprion-ui"
@@ -377,7 +380,7 @@ def build_release(
         capture_output=True,
     )  # fmt: skip
     archive = out / "release.tar"
-    if not archive.is_file():
+    if not file_state.is_file(archive):
         raise BuildError("the container made no release archive")
     return archive
 
@@ -388,24 +391,24 @@ def shared_files(tree: Path) -> list[tuple[str, Path]]:
     found: list[tuple[str, Path]] = []
     for entry, published in MOVED:
         path = tree / entry
-        if not path.is_dir():
+        if not file_state.is_dir(path):
             raise BuildError(f"the source tree has no {entry}")
         found += [
             (published + f.relative_to(path).as_posix(), f)
             for f in sorted(path.rglob("*"))
-            if f.is_file()
+            if file_state.is_file(f)
         ]
     for entry in (*SHARED, *TOOLS):
         path = tree / entry
         if entry.endswith("/"):
-            if not path.is_dir():
+            if not file_state.is_dir(path):
                 raise BuildError(f"the source tree has no {entry}")
             found += [
                 (f.relative_to(tree).as_posix(), f)
                 for f in sorted(path.rglob("*"))
-                if f.is_file() and "__pycache__" not in f.parts
+                if file_state.is_file(f) and "__pycache__" not in f.parts
             ]
-        elif path.is_file():
+        elif file_state.is_file(path):
             found.append((entry, path))
         else:
             raise BuildError(f"the source tree has no {entry}")

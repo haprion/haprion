@@ -60,7 +60,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from haprion import atomic_file, cert_pending
+from haprion import atomic_file, cert_pending, file_state
 from haprion.cert_inventory import (
     FULLCHAIN,
     IMPORT_STORE,
@@ -433,7 +433,7 @@ def _made_under(parent: Path, directory: Path) -> None:
     read one may read the others, and nobody else may do either.
     """
 
-    if not directory.exists():
+    if not file_state.exists(directory):
         try:
             metadata = parent.lstat()
             directory.mkdir(mode=0o700)
@@ -549,7 +549,7 @@ def receiver_target(
     uid, gid = _account(receiver.owner, f"receiver {receiver.receiver_id}")
     registered = _checked_directory(receiver.path, receiver, uid)
     directory = receiver_directory(receiver, certificate_id)
-    if directory != receiver.path and not directory.exists():
+    if directory != receiver.path and not file_state.exists(directory):
         try:
             #
             # Owned like its parent - root in an installation, the calling
@@ -1092,7 +1092,7 @@ def publish(
             ) from exc
         for entry in entries:
             source = source_directory(entry, live=live, store=store)
-            if entry.source.kind in ("import", AUTHORITY) and not source.is_dir():
+            if entry.source.kind in ("import", AUTHORITY) and not file_state.is_dir(source):
                 results.append(
                     CertificateResult(
                         entry.certificate_id,

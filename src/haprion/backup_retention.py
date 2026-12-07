@@ -99,7 +99,7 @@ def write(cluster_id: str, retention: int, *, root: Path = RETENTION_ROOT) -> by
     root.mkdir(mode=0o700, exist_ok=True)
     if not _private_directory(root):
         raise RetentionError("the backup retention directory is not root-owned and private")
-    if file.is_symlink():
+    if file_state.is_symlink(file):
         raise RetentionError("the backup retention file is a symlink")
     previous = file_state.read_bytes_or_none(file)
     content = json.dumps({"retention": bounded(retention)}, separators=(",", ":")).encode() + b"\n"

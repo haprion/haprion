@@ -8,6 +8,7 @@ names what it could not.
 
 from __future__ import annotations
 
+import errno
 import os
 import pwd
 import shutil
@@ -16,6 +17,78 @@ import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
 
 
 class Host:
@@ -105,12 +178,12 @@ def with_copies(host: Host, name: str) -> list[Path]:
 
 
 def size_of(path: Path) -> str:
-    if path.is_symlink() or not path.is_dir():
+    if file_state.is_symlink(path) or not file_state.is_dir(path):
         return ""
     total = 0
     for item in path.rglob("*"):
         try:
-            if item.is_file() and not item.is_symlink():
+            if file_state.is_file(item) and not file_state.is_symlink(item):
                 total += item.stat().st_size
         except OSError:
             continue
@@ -121,7 +194,7 @@ def remove(paths: Iterable[Path]) -> list[str]:
     failed = []
     for path in paths:
         try:
-            if path.is_dir() and not path.is_symlink():
+            if file_state.is_dir(path) and not file_state.is_symlink(path):
                 shutil.rmtree(path)
             else:
                 path.unlink(missing_ok=True)
@@ -149,9 +222,9 @@ def tidy_root_ssh(host: Host) -> None:
 
     ssh = host.path("/root/.ssh")
     known = ssh / "known_hosts"
-    if known.is_file() and not known.read_text(encoding="utf-8").strip():
+    if file_state.is_file(known) and not known.read_text(encoding="utf-8").strip():
         known.unlink()
-    if ssh.is_dir() and not any(ssh.iterdir()):
+    if file_state.is_dir(ssh) and not any(ssh.iterdir()):
         ssh.rmdir()
 
 
@@ -170,7 +243,7 @@ EMPTY_DIRS = (
 def tidy_empty(host: Host) -> None:
     for name in EMPTY_DIRS:
         path = host.path(name)
-        if path.is_dir() and not any(path.iterdir()):
+        if file_state.is_dir(path) and not any(path.iterdir()):
             path.rmdir()
 
 

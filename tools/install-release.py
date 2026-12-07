@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import errno
 import hashlib
 import json
 import os
@@ -18,6 +19,79 @@ import zipfile
 from collections.abc import Sequence
 from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 DEFAULT_TARGET = Path("/opt/haprion")
 DEFAULT_PYTHON = Path("/usr/bin/python3")
@@ -73,7 +147,7 @@ def require_safe_absolute_path(path: Path, *, label: str) -> Path:
 
 
 def inspect_runtime(python: Path) -> dict[str, str]:
-    if not python.is_absolute() or not python.is_file() or not os.access(python, os.X_OK):
+    if not python.is_absolute() or not file_state.is_file(python) or not os.access(python, os.X_OK):
         raise InstallError("runtime Python must be an executable absolute file")
     probe = (
         "import importlib.metadata,json,sys;"
@@ -229,11 +303,11 @@ def _write_launchers(
 def _freeze_tree(root: Path, *, owner_root: bool) -> None:
     paths = [root, *root.rglob("*")]
     for path in paths:
-        if path.is_symlink():
+        if file_state.is_symlink(path):
             raise InstallError(f"installed release unexpectedly contains a symlink: {path}")
         if owner_root:
             os.chown(path, 0, 0, follow_symlinks=False)
-        if path.is_dir() or path.parent.name == "bin":
+        if file_state.is_dir(path) or path.parent.name == "bin":
             path.chmod(0o555)
         else:
             path.chmod(0o444)
@@ -267,7 +341,7 @@ def _verify_configuration(
     refusal. Asked only where a policy exists: a first installation has none.
     """
 
-    if policy is None or not policy.exists():
+    if policy is None or not file_state.exists(policy):
         return
     options = "" if secure else ", require_secure=False"
     code = (
@@ -521,7 +595,7 @@ def _checked_package(path: Path | None, sha256: str | None, label: str) -> Path 
     if path is None:
         return None
     path = require_safe_absolute_path(path, label=f"{label} path")
-    if not path.is_file() or path.is_symlink():
+    if not file_state.is_file(path) or file_state.is_symlink(path):
         raise InstallError(f"{label} must be a regular non-symlink file")
     if not SHA256_PATTERN.fullmatch(sha256 or ""):
         raise InstallError(f"{label} SHA-256 must be 64 lowercase hexadecimal characters")
@@ -554,7 +628,7 @@ def install_release(
         raise InstallError("expected SHA-256 must be 64 lowercase hexadecimal characters")
     wheel = require_safe_absolute_path(wheel, label="wheel path")
     target = require_safe_absolute_path(target, label="installation target")
-    if not wheel.is_file() or wheel.is_symlink():
+    if not file_state.is_file(wheel) or file_state.is_symlink(wheel):
         raise InstallError("wheel must be a regular non-symlink file")
     actual_sha256 = sha256_file(wheel)
     if actual_sha256 != expected_sha256:
@@ -587,13 +661,13 @@ def install_release(
     target.mkdir(mode=0o755, parents=True, exist_ok=True)
     releases.mkdir(mode=0o755, exist_ok=True)
     for directory in (target, releases):
-        if directory.is_symlink() or not directory.is_dir():
+        if file_state.is_symlink(directory) or not file_state.is_dir(directory):
             raise InstallError(f"installation path is not a real directory: {directory}")
         if require_root:
             os.chown(directory, 0, 0)
         directory.chmod(0o755)
 
-    if final_release.exists():
+    if file_state.exists(final_release):
         try:
             installed = json.loads((final_release / "INSTALLATION.json").read_text())
         except (OSError, json.JSONDecodeError) as exc:
@@ -682,19 +756,21 @@ def install_release(
         python, final_release / "lib", policy, release_id=release_id, secure=require_root
     )
     current = target / "current"
-    if current.exists() and not current.is_symlink():
+    if file_state.exists(current) and not file_state.is_symlink(current):
         raise InstallError("current exists but is not a symlink")
-    running_lib = current.resolve() / "lib" if current.is_symlink() else None
+    running_lib = current.resolve() / "lib" if file_state.is_symlink(current) else None
     _verify_objects(
         python,
         final_release / "lib",
         policy,
         release_id=release_id,
         secure=require_root,
-        running_lib=running_lib if running_lib is not None and running_lib.is_dir() else None,
-        running_name=current.resolve().name if current.is_symlink() else "",
+        running_lib=running_lib
+        if running_lib is not None and file_state.is_dir(running_lib)
+        else None,
+        running_name=current.resolve().name if file_state.is_symlink(current) else "",
     )
-    previous_id = Path(os.readlink(current)).name if current.is_symlink() else None
+    previous_id = Path(os.readlink(current)).name if file_state.is_symlink(current) else None
     temporary_link = target / f".current.{os.getpid()}"
     try:
         temporary_link.symlink_to(Path("releases") / release_id)
@@ -721,7 +797,11 @@ def prune_releases(releases: Path, *, keep: int, always: set[str | None]) -> lis
     """
 
     candidates = sorted(
-        (path for path in releases.iterdir() if path.is_dir() and not path.name.startswith(".")),
+        (
+            path
+            for path in releases.iterdir()
+            if file_state.is_dir(path) and not path.name.startswith(".")
+        ),
         key=lambda path: path.stat().st_mtime,
         reverse=True,
     )
@@ -730,7 +810,7 @@ def prune_releases(releases: Path, *, keep: int, always: set[str | None]) -> lis
         if path.name in always:
             continue
         try:
-            for directory in [path, *(p for p in path.rglob("*") if p.is_dir())]:
+            for directory in [path, *(p for p in path.rglob("*") if file_state.is_dir(p))]:
                 directory.chmod(0o700)
             shutil.rmtree(path)
         except OSError as exc:
@@ -786,7 +866,7 @@ def _say_how_the_package_is_finished(target: Path) -> None:
     if not os.environ.get("DPKG_MAINTSCRIPT_PACKAGE"):
         return
     current = target / "current"
-    stays = Path(os.readlink(current)).name if current.is_symlink() else None
+    stays = Path(os.readlink(current)).name if file_state.is_symlink(current) else None
     said = "install-release: the package is unpacked and not configured"
     if stays:
         said += f", and {stays} is still current"

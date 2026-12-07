@@ -36,11 +36,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import fcntl
 import hashlib
 import importlib.util
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -49,6 +51,79 @@ import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 #
 # The official archives from go.dev (`https://go.dev/dl/?mode=json`), by the
@@ -94,7 +169,7 @@ def sha256(path: Path) -> str:
 def fetched(cache: Path, name: str, url: str, expected: str) -> Path:
     """The file in the cache, fetched first if it is missing; refused unless its digest is `expected`."""
     path = cache / name
-    if not path.exists():
+    if not file_state.exists(path):
         if not url.startswith("https://"):
             raise BuildError(f"{name}: refusing a non-https source")
         partial = path.with_name(path.name + ".partial")
@@ -119,7 +194,7 @@ def go_root(cache: Path, version: str) -> Path:
     name = f"{version}.linux-amd64.tar.gz"
     archive = fetched(cache, name, f"https://go.dev/dl/{name}", expected)
     root = cache / version
-    if not (root / "go" / "bin" / "go").exists():
+    if not file_state.exists(root / "go" / "bin" / "go"):
         shutil.rmtree(root, ignore_errors=True)
         root.mkdir(parents=True)
         with tarfile.open(archive) as tar:
@@ -222,7 +297,7 @@ def _build(
         go = go_root(cache, tool.GO_VERSION)
         bin_dir = tool.scanner_dir(cache)
         govulncheck = bin_dir / "govulncheck"
-        if not govulncheck.exists():
+        if not file_state.exists(govulncheck):
             env = {
                 **environment,
                 "GOTMPDIR": str(scratch),

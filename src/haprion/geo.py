@@ -23,7 +23,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from haprion import address_ranges
+from haprion import address_ranges, file_state
 from haprion.config import ConfigError
 
 DEFAULT_DATABASE = Path("/var/lib/location/database.db")
@@ -73,7 +73,7 @@ def location_database(path: Path = DEFAULT_DATABASE) -> CountryReader:
                 "an object names a country, and the IPFire Location library is not installed "
                 "on the management host (apt install location python3-location)"
             ) from exc
-        if not path.is_file():
+        if not file_state.is_file(path):
             raise GeoUnavailable(
                 f"an object names a country, and there is no location database at {path} "
                 f"(run 'location update' once, and enable location-update.timer)"
@@ -110,7 +110,7 @@ def database_stamp(path: Path = DEFAULT_DATABASE) -> str | None:
         import location
     except ImportError:
         return None
-    if not path.is_file():
+    if not file_state.is_file(path):
         return None
     try:
         created = location.Database(str(path)).created_at

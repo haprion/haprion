@@ -28,10 +28,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
@@ -42,6 +44,79 @@ from pathlib import Path
 from types import ModuleType
 
 import yaml
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 ENGINE_TOOL = "tools/build-coraza-package.py"
 RELEASE_TOOL = "tools/build-release-packages"
@@ -289,7 +364,7 @@ def run(source: Path, packages: Path, cache: Path, haproxy: Path, include: str |
     )
     go = release.go_root(cache, engine.GO_VERSION)
     bin_dir = cache / f"ftw-{ftw_version}-albedo-{backend_version}"
-    if not (bin_dir / "go-ftw").exists() or not (bin_dir / "albedo").exists():
+    if not file_state.exists(bin_dir / "go-ftw") or not file_state.exists(bin_dir / "albedo"):
         go_install(go, f"github.com/coreruleset/go-ftw/v2@v{ftw_version}", bin_dir, cache, work)
         go_install(go, f"github.com/coreruleset/albedo@v{backend_version}", bin_dir, cache, work)
 
@@ -342,7 +417,7 @@ def run(source: Path, packages: Path, cache: Path, haproxy: Path, include: str |
 def download(url: str, path: Path) -> None:
     if not url.startswith("https://"):
         raise RegressionError(f"refusing a non-https source: {url}")
-    if path.exists():
+    if file_state.exists(path):
         return
     partial = path.with_name(path.name + ".partial")
     with (

@@ -58,6 +58,7 @@ from haprion import (
     dns_profiles,
     dns_provider_catalog,
     exit_codes,
+    file_state,
     ui_interface,
 )
 from haprion.cert_inventory import IMPORT_STORE, LETSENCRYPT_LIVE, measure_registered
@@ -984,7 +985,7 @@ def renewal_target(
         )
     lineage = entry.source.lineage or certificate_id
     conf = (renewal_directory or RENEWAL_DIRECTORY) / f"{lineage}.conf"
-    if not conf.is_file():
+    if not file_state.is_file(conf):
         raise IssueError(
             "no_lineage", f"certbot has no renewal configuration for lineage {lineage!r}"
         )

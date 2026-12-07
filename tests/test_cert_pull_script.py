@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from haprion import file_state
 from tests.node_fixture import SYSTEMCTL_STUB, NodeTree
 
 BASE = Path(__file__).resolve().parents[1]
@@ -363,6 +364,7 @@ def status_functions(certs: Path, pending: Path) -> dict[str, Any]:
     constants = text[start : text.index("\n\n\n", start)]
     functions = text[text.index("def leaf_fingerprint(") : text.index("def read_validation(")]
     namespace: dict[str, Any] = {
+        "file_state": file_state,
         "base64": __import__("base64"),
         "hashlib": __import__("hashlib"),
         "re": __import__("re"),

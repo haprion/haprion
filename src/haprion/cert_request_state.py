@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from haprion import file_state
 from haprion.config import CERTIFICATE_ID, CLUSTER_ID, RECEIVER_FORMATS, RECEIVER_ID
 from haprion.ndes_state import request_is_pending
 
@@ -74,7 +75,11 @@ class PendingCsr:
 
 def _bounded_json(path: Path, maximum: int) -> Any:
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > maximum:
+        if (
+            file_state.is_symlink(path)
+            or not file_state.is_file(path)
+            or path.stat().st_size > maximum
+        ):
             return None
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError):
@@ -101,9 +106,9 @@ def csr_is_pending(store: Path, certificate_id: str) -> bool:
         return False
     directory = store / certificate_id
     try:
-        if directory.is_symlink() or not (directory / CSR).is_file():
+        if file_state.is_symlink(directory) or not file_state.is_file(directory / CSR):
             return False
-        return not (directory / MATERIAL).exists()
+        return not file_state.exists(directory / MATERIAL)
     except OSError:
         return False
 
@@ -261,7 +266,7 @@ def id_holder(
                     "Choose another name, or renew the certificate that exists.",
                 )
             )
-    if live is not None and (live / certificate_id).exists():
+    if live is not None and file_state.exists(live / certificate_id):
         holders.append(
             IdHolder(
                 HELD_BY_LINEAGE,
@@ -270,7 +275,7 @@ def id_holder(
                 f"{certificate_id}'",
             )
         )
-    if (store / certificate_id).exists():
+    if file_state.exists(store / certificate_id):
         if csr_is_pending(store, certificate_id):
             holders.append(
                 IdHolder(

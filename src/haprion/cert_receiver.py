@@ -475,8 +475,8 @@ def _own(path: Path, owner: str, mode: int) -> None:
 def create_directory(path: Path, owner: str) -> Layer:
     """The directory a receiver fetches from, made the way the publisher demands it."""
 
-    if path.exists():
-        if not path.is_dir() or path.is_symlink():
+    if file_state.exists(path):
+        if not file_state.is_dir(path) or file_state.is_symlink(path):
             raise ReceiverError("bad_input", f"{path} exists and is not a directory")
         if any(path.iterdir()):
             raise ReceiverError(
@@ -1679,7 +1679,7 @@ def _remove_lock(home: Path) -> Layer:
     """The lock goes first, so the key stops working before the material is gone."""
 
     keys = home / ".ssh" / "authorized_keys"
-    if not keys.exists():
+    if not file_state.exists(keys):
         return Layer("lock", "absent", str(keys))
     keys.unlink()
     return Layer("lock", "removed", str(keys))
@@ -1698,7 +1698,7 @@ def _remove_account(owner: str, home: Path, tools: Tools) -> Layer:
 
 
 def _remove_directory(path: Path) -> Layer:
-    if not path.exists():
+    if not file_state.exists(path):
         return Layer("directory", "absent", str(path))
     try:
         shutil.rmtree(path)

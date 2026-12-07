@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from haprion import accounts, haproxy_versions, node_package, node_ssh, status_collect
+from haprion import accounts, file_state, haproxy_versions, node_package, node_ssh, status_collect
 from haprion.cli import arguments
 from haprion.config import (
     DEFAULT_POLICY_PATH,
@@ -194,7 +194,7 @@ def _one(paths: list[Path], what: str) -> Path:
 
 def current_release(root: Path, what: str) -> Path:
     link = root / "current"
-    if not link.is_symlink():
+    if not file_state.is_symlink(link):
         raise CompatibilityError(f"{what} current is not a symlink")
     try:
         release = link.resolve(strict=True)
@@ -216,7 +216,7 @@ def named_release(root: Path, name: str, what: str) -> Path:
         release = (releases / name).resolve(strict=True)
     except OSError as exc:
         raise CompatibilityError(f"{what} release {name} cannot be resolved: {exc}") from exc
-    if release.parent != releases or not release.is_dir():
+    if release.parent != releases or not file_state.is_dir(release):
         raise CompatibilityError(f"{what} release points outside its release directory")
     return release
 
@@ -971,7 +971,7 @@ def first_install_error(args: argparse.Namespace) -> str | None:
     if not args.ui_release or args.upgrade_from_current:
         return "--first-install requires --ui-release and excludes --upgrade-from-current"
     current = args.platform_root / "current"
-    if current.exists() or current.is_symlink():
+    if file_state.exists(current) or file_state.is_symlink(current):
         return (
             f"--first-install is for an installation with no active release, and {current} exists"
         )
@@ -1162,7 +1162,7 @@ def check_cli_helpers(
     missing_files = sorted(
         helper
         for helper in required_helpers
-        if not (cli_release / "bin" / helper).is_file()
+        if not file_state.is_file(cli_release / "bin" / helper)
         or not os.access(cli_release / "bin" / helper, os.X_OK)
     )
     if missing_files:
@@ -1292,7 +1292,7 @@ def main(argv: list[str] | None = None) -> int:
         web_rules = [
             path
             for path in (args.sudoers_root / accounts.WEB, args.sudoers_root / "haprion-web")
-            if path.exists()
+            if file_state.exists(path)
         ]
         if web_rules:
             report.fail("web sudoers", f"unexpected rule file {web_rules[0]}")

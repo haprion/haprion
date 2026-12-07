@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from haprion import atomic_file, exit_codes
+from haprion import atomic_file, exit_codes, file_state
 from haprion.config import CLUSTER_ID
 
 JOURNAL = Path("/var/lib/haprion/change-journal.json")
@@ -153,7 +153,7 @@ def write_like(path: Path, content: bytes) -> None:
 
 def _write_record(journal: Path, record: Record) -> None:
     journal.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
-    if journal.exists():
+    if file_state.exists(journal):
         raise RecoveryError(
             f"{journal} records a change that did not finish; it is put back before the next one"
         )
@@ -188,7 +188,7 @@ def _leftovers(path: Path) -> list[Path]:
         return [
             entry
             for entry in path.parent.iterdir()
-            if entry.name.startswith(f".{path.name}.") and entry.is_file()
+            if entry.name.startswith(f".{path.name}.") and file_state.is_file(entry)
         ]
     except FileNotFoundError:
         return []
@@ -205,9 +205,9 @@ def _conflicts(record: Record) -> list[str]:
         if current not in (change.before, change.after):
             found.append(f"{change.path} was changed since")
     for source, destination in record.moves:
-        if source.exists() and destination.exists():
+        if file_state.exists(source) and file_state.exists(destination):
             found.append(f"both {source} and {destination} exist")
-        elif not source.exists() and not destination.exists():
+        elif not file_state.exists(source) and not file_state.exists(destination):
             found.append(f"neither {source} nor {destination} exists")
     return found
 
@@ -231,7 +231,7 @@ def recover(journal: Path = JOURNAL) -> Recovered | None:
         for leftover in _leftovers(change.path):
             leftover.unlink()
     for source, destination in reversed(record.moves):
-        if destination.exists():
+        if file_state.exists(destination):
             atomic_file.move(destination, source)
     for directory in reversed(record.created):
         #

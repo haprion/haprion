@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
-from haprion import check_policy, exit_codes, held_ports, labels, server_names
+from haprion import check_policy, exit_codes, file_state, held_ports, labels, server_names
 from haprion.cli import arguments, changes_publish
 from haprion.cli.apply_common import (
     PartlyDone,
@@ -108,15 +108,15 @@ def read_files(targets: Sequence[str]) -> dict[str, str]:
     files: list[Path] = []
     for target in targets:
         path = Path(target)
-        if path.is_dir():
+        if file_state.is_dir(path):
             files.extend(
                 sorted(
                     child
                     for child in path.iterdir()
-                    if child.is_file() and child.suffix in SUFFIXES
+                    if file_state.is_file(child) and child.suffix in SUFFIXES
                 )
             )
-        elif path.is_file():
+        elif file_state.is_file(path):
             files.append(path)
         else:
             raise Refused("not_found", f"{target}: no such file or directory", exit_codes.NOT_FOUND)
@@ -151,7 +151,7 @@ def read_files(targets: Sequence[str]) -> dict[str, str]:
             raise Refused("object_invalid", f"{path}: {exc}") from exc
         documents[name] = text
         origin[name] = path
-    if not documents and not any(Path(target).is_dir() for target in targets):
+    if not documents and not any(file_state.is_dir(Path(target)) for target in targets):
         raise Refused("nothing", "no object files found")
     return documents
 

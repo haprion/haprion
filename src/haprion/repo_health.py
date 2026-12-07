@@ -24,6 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from haprion import file_state
 from haprion.git_command import git as _git
 
 
@@ -66,7 +67,7 @@ def _broken_link(repo: Path) -> Path | None:
     """
 
     link_file = repo / ".git"
-    if not link_file.is_file():
+    if not file_state.is_file(link_file):
         return None
     try:
         content = link_file.read_text(encoding="utf-8", errors="replace")
@@ -77,7 +78,7 @@ def _broken_link(repo: Path) -> Path | None:
             target = Path(line.removeprefix("gitdir:").strip())
             if not target.is_absolute():
                 target = repo / target
-            return None if target.is_dir() else target
+            return None if file_state.is_dir(target) else target
     return None
 
 
@@ -88,7 +89,7 @@ def describe_problem(cluster: str, repo: Path) -> str:
     sends someone down the wrong repair path, which is worse than no diagnosis.
     """
 
-    if not repo.is_dir():
+    if not file_state.is_dir(repo):
         return f"ERROR: the configuration directory for cluster '{cluster}' is missing: {repo}"
 
     broken = _broken_link(repo)

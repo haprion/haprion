@@ -37,7 +37,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO, TextIO, cast
 
-from haprion import exit_codes, node_ssh
+from haprion import exit_codes, file_state, node_ssh
 from haprion.certificates import BLOCKLIST_DIRECTORY, CertificateError, target_for
 from haprion.cluster_lock import DEFAULT_LOCK_ROOT, LockBusy, hold
 from haprion.cluster_status import ClusterStatus, NodeStatus, parse_status
@@ -346,7 +346,7 @@ def main(
     if (
         cluster.certificate_ids
         or cluster.authority_ids
-        or (listed is not None and (listed / BLOCKLIST_DIRECTORY).is_dir())
+        or (listed is not None and file_state.is_dir(listed / BLOCKLIST_DIRECTORY))
     ):
         try:
             preflight = CertificatePreflight(

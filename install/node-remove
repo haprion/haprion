@@ -18,7 +18,9 @@ last lines say how to remove them and Haprion's own packages.
 
 from __future__ import annotations
 
+import errno
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -28,6 +30,7 @@ from pathlib import Path
 #
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from removal import (  # noqa: E402 - after the path and the bytecode switch above
     Host,
     Step,
@@ -39,6 +42,79 @@ from removal import (  # noqa: E402 - after the path and the bytecode switch abo
     tidy_root_ssh,
     with_copies,
 )
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 SYSUSERS = "/etc/sysusers.d/haprion-node.conf"
 SYSTEMD = "/etc/systemd/system"
@@ -125,7 +201,7 @@ def sysusers(host: Host) -> tuple[list[str], list[str]]:
     path = host.path(SYSUSERS)
     users: list[str] = []
     groups: list[str] = []
-    if path.is_file():
+    if file_state.is_file(path):
         for line in path.read_text(encoding="utf-8").splitlines():
             fields = line.split()
             if len(fields) >= 2 and fields[0] == "u":
@@ -140,7 +216,7 @@ def node_conf(host: Host) -> dict[str, str]:
 
     path = host.path(NODE_CONF)
     values: dict[str, str] = {}
-    if path.is_file():
+    if file_state.is_file(path):
         for line in path.read_text(encoding="utf-8").splitlines():
             name, equals, value = line.partition("=")
             if equals and name.isidentifier():
@@ -167,7 +243,7 @@ def plan(host: Host) -> list[Step]:
     services.found += [f"{unit}: stopped and disabled" for unit in running]
     masks = [
         name for name in MASKS
-        if host.path(f"{SYSTEMD}/{name}").is_symlink()
+        if file_state.is_symlink(host.path(f"{SYSTEMD}/{name}"))
         and os.readlink(host.path(f"{SYSTEMD}/{name}")) == "/dev/null"
     ]  # fmt: skip
     services.found += [f"{name}: the mask Haprion set, undone" for name in masks]
@@ -182,7 +258,7 @@ def plan(host: Host) -> list[Step]:
             ran(host, ["/usr/bin/systemctl", "stop", unit], f"stopping {unit}", failed)
         for unit in running:
             ran(host, ["/usr/bin/systemctl", "disable", "--now", unit], f"stopping {unit}", failed)
-        named = [p.name for p in unit_files if p.is_file() and ".replaced-" not in p.name]
+        named = [p.name for p in unit_files if file_state.is_file(p) and ".replaced-" not in p.name]
         if named:
             host.run(["/usr/bin/systemctl", "disable", *named])
         failed += remove(unit_files + wanted + stamps)
@@ -203,9 +279,9 @@ def plan(host: Host) -> list[Step]:
         host.path(known[name].pw_dir) for name in users
         if name in known and known[name].pw_dir.startswith("/home/")
     ]  # fmt: skip
-    accounts.found += [str(home) for home in homes if home.is_dir()]
+    accounts.found += [str(home) for home in homes if file_state.is_dir(home)]
     fragment = host.path(SYSUSERS)
-    if fragment.is_file():
+    if file_state.is_file(fragment):
         accounts.found.append(str(fragment))
 
     def remove_accounts() -> list[str]:
@@ -249,17 +325,17 @@ def plan(host: Host) -> list[Step]:
         paths += [p for p in with_copies(host, name) if p not in paths]
     for pattern in PATTERNS:
         parent = host.path(str(Path(pattern).parent))
-        if parent.is_dir():
+        if file_state.is_dir(parent):
             paths += sorted(parent.glob(Path(pattern).name))
     links = [
         host.path(f"/etc/haproxy/{name}") for name in RELEASE_LINKS
-        if host.path(f"/etc/haproxy/{name}").is_symlink()
+        if file_state.is_symlink(host.path(f"/etc/haproxy/{name}"))
         and os.readlink(host.path(f"/etc/haproxy/{name}")).startswith("current/")
     ]  # fmt: skip
     paths += links
     keepalived = host.path("/etc/keepalived/keepalived.conf")
     kept = Step("kept: written by hand, not by Haprion")
-    if keepalived.is_file():
+    if file_state.is_file(keepalived):
         first = keepalived.read_text(encoding="utf-8").split("\n", 1)[0]
         if first == KEEPALIVED_MARK:
             paths += with_copies(host, "/etc/keepalived/keepalived.conf")
@@ -277,20 +353,22 @@ def plan(host: Host) -> list[Step]:
     for key in (conf.get("CONFIG_PULL_KEY", ""), conf.get("CERT_PULL_KEY", "")):
         if key.startswith("/root/.ssh/"):
             paths += [
-                p for p in (host.path(key), host.path(key + ".pub")) if p.exists() and p not in paths
+                p for p in (host.path(key), host.path(key + ".pub")) if file_state.exists(p) and p not in paths
             ]  # fmt: skip
     files.found = [f"{p}{size_of(p)}" for p in paths]
     packaged = host.path("/etc/haproxy/haproxy.cfg.packaged")
-    if packaged.is_file():
+    if file_state.is_file(packaged):
         files.found.append(f"{packaged}: put back as /etc/haproxy/haproxy.cfg")
     manager = conf.get("MANAGER") or None
     known_hosts = host.path("/root/.ssh/known_hosts")
-    if manager and known_hosts.is_file():
+    if manager and file_state.is_file(known_hosts):
         files.found.append(f"{known_hosts}: the line for {manager}")
 
     def remove_files() -> list[str]:
         failed = remove(paths)
-        if packaged.is_file() and not host.path("/etc/haproxy/haproxy.cfg").exists():
+        if file_state.is_file(packaged) and not file_state.exists(
+            host.path("/etc/haproxy/haproxy.cfg")
+        ):
             packaged.rename(host.path("/etc/haproxy/haproxy.cfg"))
         #
         # The haproxy.debian.net package's own empty conf.d, which step 4 took
@@ -298,16 +376,16 @@ def plan(host: Host) -> list[Step]:
         #
         conf_d = host.path("/etc/haproxy/conf.d")
         owned = host.run(["/usr/bin/dpkg-query", "-S", "/etc/haproxy/conf.d"]).returncode == 0
-        if owned and not conf_d.exists():
+        if owned and not file_state.exists(conf_d):
             conf_d.mkdir(mode=0o755)
         for name in DROPIN_DIRS:
             path = host.path(f"{SYSTEMD}/{name}")
-            if path.is_dir() and not any(path.iterdir()):
+            if file_state.is_dir(path) and not any(path.iterdir()):
                 path.rmdir()
-        if manager and known_hosts.is_file():
+        if manager and file_state.is_file(known_hosts):
             host.run(["/usr/bin/ssh-keygen", "-R", manager, "-f", str(known_hosts)])
             old = known_hosts.with_name("known_hosts.old")
-            if old.is_file():
+            if file_state.is_file(old):
                 old.unlink()
         tidy_root_ssh(host)
         tidy_empty(host)
@@ -321,7 +399,7 @@ def plan(host: Host) -> list[Step]:
         if host.run(["/usr/bin/systemctl", "is-active", "--quiet", "rsyslog"]).returncode == 0:
             ran(host, ["/usr/bin/systemctl", "restart", "rsyslog"], "restarting rsyslog", failed)
         if (
-            host.path("/usr/sbin/sshd").is_file()
+            file_state.is_file(host.path("/usr/sbin/sshd"))
             and host.run(["/usr/sbin/sshd", "-t"]).returncode == 0
         ):
             socket = host.run(["/usr/bin/systemctl", "is-active", "--quiet", "ssh.socket"])
@@ -347,8 +425,10 @@ def closing(host: Host) -> list[str]:
     lines = []
     if installed:
         lines.append("Haprion's packages:  sudo apt purge " + " ".join(installed))
-    lines += [f"  and its apt source:  sudo rm {p}" for p in SOURCES if host.path(p).exists()]
-    shared = [p for p in SHARED_SOURCES if host.path(p).exists()]
+    lines += [
+        f"  and its apt source:  sudo rm {p}" for p in SOURCES if file_state.exists(host.path(p))
+    ]
+    shared = [p for p in SHARED_SOURCES if file_state.exists(host.path(p))]
     lines.append(
         "Kept, stopped and disabled: " + ", ".join(SHARED_PACKAGES)
         + ". To remove them as well:  sudo apt purge " + " ".join(SHARED_PACKAGES)

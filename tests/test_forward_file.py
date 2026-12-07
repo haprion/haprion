@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from haprion import file_state
 from haprion.cluster_status import (
     BEHIND_ADDRESSES,
     BEHIND_FORWARDING,
@@ -153,6 +154,7 @@ class WhatTheNodeReports(unittest.TestCase):
 
     def namespace(self) -> dict[str, Any]:
         namespace: dict[str, Any] = {
+            "file_state": file_state,
             "Path": Path,
             "hashlib": hashlib,
             "MAX_KEEPALIVED_BYTES": 1024 * 1024,

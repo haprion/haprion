@@ -84,7 +84,7 @@ def _private_directory(path: Path) -> bool:
         return False
     return (
         stat.S_ISDIR(details.st_mode)
-        and not path.is_symlink()
+        and not file_state.is_symlink(path)
         and details.st_uid == 0
         and stat.S_IMODE(details.st_mode) & 0o022 == 0
     )
@@ -137,7 +137,7 @@ def _prepare(unit: str, unit_root: Path, state: State) -> _Found:
     #
     os.chmod(dropin, 0o755)  # noqa: S103 - root-owned unit drop-in, like its siblings
     path = dropin / "schedule.conf"
-    if path.is_symlink():
+    if file_state.is_symlink(path):
         raise ScheduleWriteError("the timer schedule is a symlink")
     previous = file_state.read_bytes_or_none(path)
     return _Found(path, previous, state(unit))

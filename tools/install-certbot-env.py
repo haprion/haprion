@@ -25,15 +25,90 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import errno
 import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 DEFAULT_TARGET = Path("/opt/haprion-certbot")
 DEFAULT_PYTHON = Path("/usr/bin/python3")
@@ -66,7 +141,7 @@ def require_safe_absolute_path(path: Path, *, label: str) -> Path:
 
 
 def require_executable(path: Path, *, label: str) -> Path:
-    if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
+    if not path.is_absolute() or not file_state.is_file(path) or not os.access(path, os.X_OK):
         raise InstallError(f"{label} must be an executable absolute file")
     return path
 
@@ -77,7 +152,7 @@ def inspect_project(project: Path) -> tuple[Path, str, str]:
     pyproject = project / "pyproject.toml"
     lock = project / "uv.lock"
     for path in (pyproject, lock):
-        if not path.is_file() or path.is_symlink():
+        if not file_state.is_file(path) or file_state.is_symlink(path):
             raise InstallError(f"{path} must be a regular non-symlink file")
     if f'name = "{PROJECT_NAME}"' not in pyproject.read_text(encoding="utf-8"):
         raise InstallError(f"{pyproject} is not the {PROJECT_NAME} project")
@@ -155,7 +230,7 @@ def engine_root(project: Path) -> Path:
     """A directory holding `haprion`: the source tree, else the installed engine."""
 
     for candidate in (project.parent / "src", INSTALLED_ENGINE):
-        if candidate.is_dir() and not candidate.is_symlink():
+        if file_state.is_dir(candidate) and not file_state.is_symlink(candidate):
             return candidate
     raise InstallError(
         f"no engine to verify against: neither {project.parent / 'src'} nor {INSTALLED_ENGINE}"
@@ -166,7 +241,7 @@ def verify_integrations(venv_python: Path, project: Path, scratch: Path) -> list
     """Run catalogue-to-plugin checks inside the environment being installed."""
 
     verifier = project / "verify-integrations.py"
-    if not verifier.is_file() or verifier.is_symlink():
+    if not file_state.is_file(verifier) or file_state.is_symlink(verifier):
         raise InstallError(f"{verifier} must be a regular non-symlink file")
     source_root = engine_root(project)
     report_path = scratch / "integrations.json"
@@ -202,7 +277,9 @@ def _record_digest(data: bytes) -> str:
 
 
 def _site_packages(venv: Path) -> list[Path]:
-    return sorted(path for path in (venv / "lib").glob("python3*/site-packages") if path.is_dir())
+    return sorted(
+        path for path in (venv / "lib").glob("python3*/site-packages") if file_state.is_dir(path)
+    )
 
 
 def _rewrite_records(venv: Path, change: dict[str, tuple[str, int] | None]) -> None:
@@ -238,7 +315,7 @@ def _relocate_scripts(venv: Path, final_venv: Path) -> None:
     staging_path = str(venv)
     changed: dict[str, tuple[str, int] | None] = {}
     for script in (venv / "bin").iterdir():
-        if script.is_symlink() or not script.is_file():
+        if file_state.is_symlink(script) or not file_state.is_file(script):
             continue
         try:
             text = script.read_text(encoding="utf-8")
@@ -260,10 +337,10 @@ def _drop_stray_tests(venv: Path) -> None:
 
     for site in _site_packages(venv):
         stray = site / "tests"
-        if stray.is_symlink() or not stray.exists():
+        if file_state.is_symlink(stray) or not file_state.exists(stray):
             continue
         removed: dict[str, tuple[str, int] | None] = {
-            os.path.normpath(path): None for path in stray.rglob("*") if path.is_file()
+            os.path.normpath(path): None for path in stray.rglob("*") if file_state.is_file(path)
         }
         shutil.rmtree(stray)
         _rewrite_records(venv, removed)
@@ -282,7 +359,7 @@ def _compile(venv: Path, final_venv: Path) -> None:
     before this decides, not the compiler."""
 
     for cache in sorted(venv.rglob("__pycache__"), reverse=True):
-        if cache.is_dir() and not cache.is_symlink():
+        if file_state.is_dir(cache) and not file_state.is_symlink(cache):
             shutil.rmtree(cache)
     try:
         result = subprocess.run(  # noqa: S603 - the release's own interpreter, fixed arguments
@@ -328,7 +405,7 @@ def _remove_tree(root: Path) -> None:
     """A tree that freezing left read-only comes off only after being opened."""
 
     for path in [root, *root.rglob("*")]:
-        if path.is_dir() and not path.is_symlink():
+        if file_state.is_dir(path) and not file_state.is_symlink(path):
             path.chmod(0o755)
     shutil.rmtree(root, ignore_errors=True)
 
@@ -342,7 +419,7 @@ def _freeze_tree(root: Path, *, python: Path, owner_root: bool) -> None:
     venv = root / "venv"
     interpreter = python.resolve()
     for path in [root, *root.rglob("*")]:
-        if path.is_symlink():
+        if file_state.is_symlink(path):
             target = Path(os.readlink(path))
             if path.parent == venv / "bin":
                 allowed = (target.is_absolute() and path.resolve() == interpreter) or (
@@ -359,7 +436,7 @@ def _freeze_tree(root: Path, *, python: Path, owner_root: bool) -> None:
             continue
         if owner_root:
             os.chown(path, 0, 0, follow_symlinks=False)
-        if path.is_dir() or path.parent.name == "bin":
+        if file_state.is_dir(path) or path.parent.name == "bin":
             path.chmod(0o555)
         else:
             path.chmod(0o444)
@@ -429,13 +506,13 @@ def install_environment(
     target.mkdir(mode=0o755, parents=True, exist_ok=True)
     releases.mkdir(mode=0o755, exist_ok=True)
     for directory in (target, releases):
-        if directory.is_symlink() or not directory.is_dir():
+        if file_state.is_symlink(directory) or not file_state.is_dir(directory):
             raise InstallError(f"installation path is not a real directory: {directory}")
         if require_root:
             os.chown(directory, 0, 0)
         directory.chmod(0o755)
 
-    if final_release.exists():
+    if file_state.exists(final_release):
         try:
             installed = json.loads((final_release / "INSTALLATION.json").read_text())
         except (OSError, json.JSONDecodeError) as exc:
@@ -473,7 +550,7 @@ def install_environment(
             raise
 
     current = target / "current"
-    if current.exists() and not current.is_symlink():
+    if file_state.exists(current) and not file_state.is_symlink(current):
         raise InstallError("current exists but is not a symlink")
     temporary_link = target / f".current.{os.getpid()}"
     try:

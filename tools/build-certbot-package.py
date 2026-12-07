@@ -44,7 +44,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from haprion import node_package  # the path above comes first
+from haprion import (
+    file_state,
+    node_package,  # the path above comes first
+)
 from haprion.debian_package import package, write
 
 _spec = importlib.util.spec_from_file_location(
@@ -194,7 +197,7 @@ def build_release(
         capture_output=True,
     )  # fmt: skip
     archive, named = out / "release.tar", out / "RELEASE_ID"
-    if not archive.is_file() or not named.is_file():
+    if not file_state.is_file(archive) or not file_state.is_file(named):
         raise ui.BuildError("the container made no release archive")
     return archive, named.read_text().strip()
 

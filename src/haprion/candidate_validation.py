@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from haprion import exit_codes, haproxy_versions
+from haprion import exit_codes, file_state, haproxy_versions
 from haprion.certificates import AUTHORITY_DIRECTORY, leaf_block
 from haprion.config import ConfigError
 from haprion.helper_protocol import HelperProtocolError, JsonValue
@@ -480,7 +480,7 @@ def _candidate_bytes(candidate_root: Path) -> int:
     return sum(
         path.stat().st_size
         for path in candidate_root.rglob("*")
-        if path.is_file() and not path.is_symlink()
+        if file_state.is_file(path) and not file_state.is_symlink(path)
     )
 
 
@@ -705,9 +705,9 @@ def validate_in_sandbox(
         )
     )
     result = _with_room_advice(result)
-    if result.valid and (candidate_root / WAF_TARGET / "coraza.yaml").exists():
+    if result.valid and file_state.exists(candidate_root / WAF_TARGET / "coraza.yaml"):
         result = _then(result, _waf_engine(candidate_root, request_id))
-    if result.valid and (candidate_root / DNS_TARGET / "dnsdist.conf").exists():
+    if result.valid and file_state.exists(candidate_root / DNS_TARGET / "dnsdist.conf"):
         result = _then(result, _dnsdist(candidate_root, request_id))
     return result
 
@@ -738,7 +738,7 @@ def _then(first: ValidationResult, second: ValidationResult) -> ValidationResult
 
 
 def _waf_engine(candidate_root: Path, request_id: str) -> ValidationResult:
-    if not Path(WAF_ENGINE).is_file():
+    if not file_state.is_file(Path(WAF_ENGINE)):
         return ValidationResult(
             valid=False,
             diagnostics="the candidate carries WAF rules, and the WAF engine is not installed "
@@ -756,7 +756,7 @@ def _waf_engine(candidate_root: Path, request_id: str) -> ValidationResult:
 
 
 def _dnsdist(candidate_root: Path, request_id: str) -> ValidationResult:
-    if not Path(DNSDIST).is_file():
+    if not file_state.is_file(Path(DNSDIST)):
         return ValidationResult(
             valid=False,
             diagnostics="the candidate carries a dns listener, and dnsdist is not installed on "

@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from haprion import accounts, address_ranges, exit_codes, labels, safe_yaml
+from haprion import accounts, address_ranges, exit_codes, file_state, labels, safe_yaml
 
 DEFAULT_POLICY_PATH = Path("/etc/haprion/runtime-policy.yaml")
 MAX_CONFIG_BYTES = 1024 * 1024
@@ -1135,7 +1135,7 @@ def load_network(config_path: Path, *, vip: str) -> Network | None:
     """
 
     path = config_path / NETWORK_FILE
-    if not path.exists():
+    if not file_state.exists(path):
         return None
     # Kept local rather than importing ``managed_network`` at module import:
     # that module uses the Network type and parser defined above.  The delayed

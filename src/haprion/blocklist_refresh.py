@@ -33,7 +33,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from haprion import atomic_file, blocklist_store, blocklists
+from haprion import atomic_file, blocklist_store, blocklists, file_state
 from haprion.blocklist_store import ListState, Stored
 
 DIRECTORY = "blocklists"
@@ -138,7 +138,7 @@ def _secure_subdirectory(target: ClusterTarget) -> Path:
     """`<cluster>/blocklists`, made like the cluster's directory; a link refused."""
 
     directory = target.directory / DIRECTORY
-    if not directory.exists():
+    if not file_state.exists(directory):
         parent = target.directory.lstat()
         directory.mkdir(mode=0o700)
         os.chmod(directory, stat.S_IMODE(parent.st_mode) & 0o750)
@@ -255,7 +255,7 @@ def _remove_unserved(target: ClusterTarget, served: set[str]) -> None:
     """
 
     directory = target.directory / DIRECTORY
-    if not directory.is_dir():
+    if not file_state.is_dir(directory):
         return
     for path in directory.glob(f"*{blocklist_store.LIST_SUFFIX}"):
         if path.stem not in served and blocklists.NAME.fullmatch(path.stem):

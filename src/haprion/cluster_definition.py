@@ -50,6 +50,7 @@ from haprion import (
     cert_registry,
     change_journal,
     exit_codes,
+    file_state,
     node_enrollment,
     node_publish,
     safe_yaml,
@@ -596,7 +597,7 @@ def _read(path: Path) -> bytes:
 
 def _archived(root: Path, cluster: str) -> bool:
     archive = root / ARCHIVE
-    return archive.is_dir() and any(
+    return file_state.is_dir(archive) and any(
         entry.name.startswith(f"{cluster}-") for entry in archive.iterdir()
     )
 
@@ -648,7 +649,7 @@ def _node_changes(
     def put(path: Path, content: bytes, what: str) -> None:
         after[path] = (content, what)
 
-    collector = locations.collector_config.exists()
+    collector = file_state.exists(locations.collector_config)
     for cluster, node, enrollment in add:
         put(
             locations.root_known_hosts,
@@ -884,7 +885,9 @@ def plan_add(
     if spec.cluster in runtime.clusters:
         raise EnrollmentError("cluster_exists", f"there is already a cluster {spec.cluster!r}")
     for root in (policy.config_root, policy.publish_root):
-        if (root / spec.cluster).exists() or (root / f"{spec.cluster}.git").exists():
+        if file_state.exists(root / spec.cluster) or file_state.exists(
+            root / f"{spec.cluster}.git"
+        ):
             raise EnrollmentError("cluster_exists", f"{root / spec.cluster} already exists")
         if _archived(root, spec.cluster):
             raise EnrollmentError(
@@ -924,7 +927,7 @@ def plan_add(
         policy,
         spec,
         validation_certs=validation_certs,
-        logging=locations.collector_config.exists(),
+        logging=file_state.exists(locations.collector_config),
         vrrp_router_id=_free_router_id(runtime),
     )
     clusters_after = yaml.safe_dump(document, sort_keys=False).encode()
@@ -961,7 +964,7 @@ def plan_add(
         str(policy.config_root / f"{spec.cluster}.git"),
         str(policy.config_root / spec.cluster),
     ]
-    if places.gitconfig.exists():
+    if file_state.exists(places.gitconfig):
         gitconfig = _read(places.gitconfig)
         changes.append(
             Change(
@@ -971,7 +974,7 @@ def plan_add(
                 "root's git safe.directory",
             )
         )
-    if places.sudoers.exists():
+    if file_state.exists(places.sudoers):
         sudoers = _read(places.sudoers)
         edited = sudoers_with(sudoers.decode(), add=_edit_paths(policy, spec.cluster))
         _checked_sudoers(edited, tools)
@@ -1151,7 +1154,7 @@ def remove(
         *_changes(before, after),
     ]
     repositories = [str(target.config_path) + ".git", str(target.config_path)]
-    if places.gitconfig.exists():
+    if file_state.exists(places.gitconfig):
         gitconfig = _read(places.gitconfig)
         changes.append(
             Change(
@@ -1161,7 +1164,7 @@ def remove(
                 "root's git safe.directory",
             )
         )
-    if places.sudoers.exists():
+    if file_state.exists(places.sudoers):
         sudoers = _read(places.sudoers)
         edited = sudoers_with(sudoers.decode(), drop=_edit_paths(policy, cluster))
         _checked_sudoers(edited, tools)
@@ -1195,10 +1198,10 @@ def remove(
                 (policy.backup_root / node.name, policy.backup_root / ARCHIVE / name / node.name)
             )
     retention = places.retention / f"{cluster}.json"
-    if retention.exists():
+    if file_state.exists(retention):
         moves.append((retention, retention.parent / ARCHIVE / f"{name}.json"))
 
-    moves = [(source, destination) for source, destination in moves if source.exists()]
+    moves = [(source, destination) for source, destination in moves if file_state.exists(source)]
     #
     # Each directory this makes is recorded, so putting the change back takes
     # it away again: an empty archive left behind would read as an archived
@@ -1207,7 +1210,7 @@ def remove(
     created: list[Path] = []
     for _source, destination in moves:
         for parent in reversed(destination.parents):
-            if not parent.exists() and parent not in created:
+            if not file_state.exists(parent) and parent not in created:
                 created.append(parent)
     record = Record(
         "cluster removal", cluster, tuple(changes), moves=tuple(moves), created=tuple(created)

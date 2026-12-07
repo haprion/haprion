@@ -1,59 +1,40 @@
-"""Where code relies on a fault being raised, a path is not told with `Path.is_file` (B565, J1-04).
+"""The product asks whether a path is there through `file_state` only (B566).
 
-`Path.is_file`, `is_dir`, `exists` and `os.path.isfile`, `isdir`, `exists`, `lexists` answer
-False for every `OSError` from Python 3.14 on, and raise some of them before it. Code that
-names an unreadable file or directory (a `try` around the call that catches `OSError`, or a
-docstring or comment that says an unreadable one is not taken for an empty one) then
-reads a marker, a state file or a directory it cannot read as nothing, on one Python and
-not on the other. `haprion.file_state` (and `removal`'s copy in `install/`) answer False for a
-path that is not there and raise the rest.
-
-Every such call is either that, or listed here with why False is the right answer where it is.
+From Python 3.14 on, `Path.exists`, `is_file`, `is_dir` and `is_symlink` answer
+False for every `OSError`; up to 3.13 they raised every fault but a path that is
+not there. The code is written and tested on 3.13, and runs on 3.14. So no file
+of the product calls them, nor `os.path.exists` and its siblings, which answer
+False for every fault on every Python: every such question goes through
+`haprion.file_state`, which answers as 3.13 does. A file that runs with the
+standard library alone keeps a copy of its five questions as the class
+`file_state`, held here to the module.
 """
 
 from __future__ import annotations
 
 import ast
-import re
 import unittest
 from pathlib import Path
 
+from haprion import file_state
+
 BASE = Path(__file__).resolve().parents[1]
 ROOTS = ("src/haprion", "ui/src", "tools", "ui/tools", "install")
-CALLS = {"is_file", "is_dir", "exists", "is_symlink", "isfile", "isdir", "lexists", "is_mount"}
-SAFE_RECEIVERS = {"file_state"}
-OSERRORS = ("OSError", "PermissionError", "IOError", "FileNotFoundError", "EnvironmentError")
-PROMISE = re.compile(
-    r"cannot be read|can't be read|unreadable|not readable|cannot read|never taken|never treated"
-    r"|OSError|PermissionError|unable to read|fails? to read",
-    re.IGNORECASE,
-)
+QUESTIONS = frozenset({"exists", "is_file", "is_dir", "is_symlink"})
+OS_PATH = frozenset({"exists", "isfile", "isdir", "lexists", "islink"})
+COPIED = ("exists", "lexists", "is_file", "is_dir", "is_symlink")
 
-SAME = "the handler, or the line after, answers the same for a path that cannot be told as for one that is not there"
-KEPT: dict[str, str] = {
-    "install/node/haprion-node-status:read_authorities": "a file that cannot be read is left out, in the `except` beside it, as when it is not a file",
-    "install/node/haprion-node-status:read_blocklists": "a file that cannot be read is left out, in the `except` beside it, as when it is not a file",
-    "install/node/haprion-node-status:read_certificates": "a file that cannot be read is left out, in the `except` beside it, as when it is not a file",
-    "install/node/haprion-node-status:read_release": "a release file that cannot be read leaves every field None, as the `except` does",
-    "install/node/haprion-traffic-log-read:serve": "asked after the files were opened: False says a file was removed meanwhile, and the day is served empty",
-    "install/removal.py:remove": "an unlink is tried next and its `OSError` is reported as failed",
-    "install/removal.py:size_of": "a size for the plan line; an `OSError` is skipped in the loop",
-    "src/haprion/answer_receipt.py:_prune": "an entry that cannot be told is kept, by the `except` around it",
-    "src/haprion/backups.py:directories_to_make": "False makes no directory; the listing that follows reads the backups root and says what it cannot read",
-    "src/haprion/cert_inventory.py:coverage": "a root that cannot be read leaves every certificate unchecked, which the docstring says an absence is",
-    "src/haprion/cert_request_state.py:_bounded_json": SAME,
-    "src/haprion/cert_request_state.py:csr_is_pending": "unreadable is not pending, by the `except OSError: return False` beside it",
-    "src/haprion/change_journal.py:_leftovers": "a temporary that cannot be told is left where it is",
-    "src/haprion/cli/deploy_helper.py:main": "whether there is a blocklists directory to check before the deploy; the check itself reads it and says what it cannot",
-    "src/haprion/cli/managed_helper.py:_sweep_stale_check_objects": "a stale directory that cannot be told is not swept",
-    "src/haprion/ndes_state.py:_bounded_json": SAME,
-    "src/haprion/ndes_state.py:_read_renewal": SAME,
-    "src/haprion/ndes_state.py:request_record": SAME,
-    "src/haprion/status_collect.py:read_dns_names": SAME,
-    "src/haprion/traffic_collector.py:collect_node": "a count of the days still pending: a marker that cannot be told counts as pending",
-    "tools/install-release.py:prune_releases": "a directory that cannot be told keeps its mode, and the removal that follows raises and is warned about",
-    "tools/secret_scan.py:main": "a repository that cannot be told is `missing`, and the scan fails closed",
-    "ui/src/haprion_ui/templates.py:asset_token": "a file that cannot be told is left out of a cache token",
+#
+# The calls of those names whose receiver is not a path, by file and by the call
+# as written, each with what it is. `os.DirEntry` and `zipfile.ZipInfo` answer the
+# same on every Python.
+#
+NOT_A_PATH = {
+    (
+        "src/haprion/answer_receipt.py",
+        "entry.is_file(follow_symlinks=False)",
+    ): "an os.DirEntry from scandir",
+    ("tools/install-scep-client.py", "entry.is_dir()"): "a zipfile.ZipInfo of the bundle",
 }
 
 
@@ -61,7 +42,7 @@ def python_files() -> list[Path]:
     found = []
     for root in ROOTS:
         for path in sorted((BASE / root).rglob("*")):
-            if not path.is_file() or "__pycache__" in path.parts:
+            if not path.is_file() or "__pycache__" in path.parts or "tests" in path.parts:
                 continue
             if path.suffix == ".py":
                 found.append(path)
@@ -72,68 +53,139 @@ def python_files() -> list[Path]:
     return found
 
 
-def relied_on(source: str) -> set[str]:
-    """The functions with such a call where a fault is expected: in a `try` for it, or said in their text."""
+def is_os_path(node: ast.expr) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "path"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "os"
+    )
 
-    tree = ast.parse(source)
-    lines = source.splitlines()
-    parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if not (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in CALLS
-            and not (isinstance(node.func.value, ast.Name) and node.func.value.id in SAFE_RECEIVERS)
-        ):
-            continue
-        function: ast.FunctionDef | ast.AsyncFunctionDef | None = None
-        expected = False
-        child: ast.AST = node
-        while child in parent:
-            above = parent[child]
-            if isinstance(above, ast.Try) and child in above.body:
-                expected |= any(
-                    handler.type is None
-                    or any(name in ast.unparse(handler.type) for name in OSERRORS)
-                    for handler in above.handlers
-                )
-            if function is None and isinstance(above, ast.FunctionDef | ast.AsyncFunctionDef):
-                function = above
-            child = above
-        if function is not None:
-            text = ast.get_docstring(function) or ""
-            text += " ".join(
-                re.findall(r"#.*", "\n".join(lines[function.lineno - 1 : function.end_lineno]))
+
+def direct_questions(source: str) -> list[str]:
+    """Each call that asks a path directly, as written."""
+
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module in ("os.path", "posixpath"):
+            found.extend(
+                f"from {node.module} import {alias.name}"
+                for alias in node.names
+                if alias.name in OS_PATH
             )
-            expected |= PROMISE.search(text) is not None
-        if expected:
-            found.add(function.name if function is not None else "<module>")
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        receiver, name = node.func.value, node.func.attr
+        if is_os_path(receiver):
+            if name in OS_PATH:
+                found.append(ast.unparse(node))
+        elif name in QUESTIONS and not (
+            isinstance(receiver, ast.Name) and receiver.id == "file_state"
+        ):
+            found.append(ast.unparse(node))
     return found
 
 
-class AFaultIsNotTakenForAnAbsence(unittest.TestCase):
-    def test_every_such_call_is_file_state_or_is_kept_with_its_reason(self) -> None:
-        relied: set[str] = set()
+def copy_of(source: str) -> ast.ClassDef | None:
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.ClassDef) and node.name == "file_state":
+            return node
+    return None
+
+
+def body(function: ast.FunctionDef) -> str:
+    return "\n".join(ast.dump(statement) for statement in function.body)
+
+
+class ThePathsAreAskedThroughFileState(unittest.TestCase):
+    def test_no_file_asks_a_path_directly(self) -> None:
+        found = []
+        seen = set()
         for path in python_files():
-            name = str(path.relative_to(BASE))
-            relied |= {f"{name}:{function}" for function in relied_on(path.read_text())}
+            where = str(path.relative_to(BASE))
+            for call in direct_questions(path.read_text(encoding="utf-8")):
+                if (where, call) in NOT_A_PATH:
+                    seen.add((where, call))
+                else:
+                    found.append(f"{where}: {call}")
         self.assertEqual(
-            sorted(relied - set(KEPT)),
-            [],
-            "use haprion.file_state (install/removal.py in the installer), or list it in KEPT with why False is right",
+            found, [], "ask through haprion.file_state, or name a receiver that is no path"
         )
+        self.assertEqual(set(NOT_A_PATH) - seen, set(), "a named call that is gone")
+
+    def test_each_file_that_asks_has_the_module_or_its_copy(self) -> None:
+        for path in python_files():
+            source = path.read_text(encoding="utf-8")
+            if "file_state." not in source or path == BASE / "src/haprion/file_state.py":
+                continue
+            tree = ast.parse(source)
+            imported = any(
+                isinstance(node, ast.ImportFrom)
+                and node.module == "haprion"
+                and any(alias.name == "file_state" for alias in node.names)
+                for node in ast.walk(tree)
+            )
+            with self.subTest(path=str(path.relative_to(BASE))):
+                self.assertTrue(imported or copy_of(source) is not None)
+
+    def test_every_copy_is_the_module(self) -> None:
+        module = ast.parse((BASE / "src/haprion/file_state.py").read_text(encoding="utf-8"))
+        canon = {
+            node.name: node
+            for node in module.body
+            if isinstance(node, ast.FunctionDef) and node.name in COPIED
+        }
+        self.assertEqual(set(canon), set(COPIED))
+        copies = 0
+        for path in python_files():
+            copy = copy_of(path.read_text(encoding="utf-8"))
+            if copy is None:
+                continue
+            copies += 1
+            methods = {node.name: node for node in copy.body if isinstance(node, ast.FunctionDef)}
+            with self.subTest(path=str(path.relative_to(BASE))):
+                self.assertEqual(set(methods), set(COPIED))
+                for name in COPIED:
+                    self.assertEqual(body(methods[name]), body(canon[name]), name)
+                    self.assertEqual(
+                        [ast.unparse(each) for each in methods[name].decorator_list],
+                        ["staticmethod"],
+                    )
+        self.assertGreater(copies, 0)
+
+    def test_a_copy_is_where_the_module_cannot_be_imported(self) -> None:
+        # The node's restore agent runs with the target's own python3 and nothing installed.
+        source = (BASE / "src/haprion/restore_agent.py").read_text(encoding="utf-8")
+        self.assertIsNotNone(copy_of(source))
+        self.assertIsNotNone(file_state.exists)
+
+    def test_the_search_finds_each_spelling(self) -> None:
+        planted = """
+import os
+from os.path import isfile
+from pathlib import Path
+p = Path("x")
+p.exists(); p.is_file(); (p / "y").is_dir(); p.parent.is_symlink()
+os.path.exists(p); os.path.isdir(p); os.path.lexists(p); os.path.islink(p); isfile(p)
+file_state.exists(p)
+"""
         self.assertEqual(
-            sorted(set(KEPT) - relied),
-            [],
-            "these are no longer such a call: remove them from KEPT",
+            sorted(direct_questions(planted)),
+            sorted(
+                [
+                    "from os.path import isfile",
+                    "p.exists()",
+                    "p.is_file()",
+                    "(p / 'y').is_dir()",
+                    "p.parent.is_symlink()",
+                    "os.path.exists(p)",
+                    "os.path.isdir(p)",
+                    "os.path.lexists(p)",
+                    "os.path.islink(p)",
+                ]
+            ),
         )
 
-    def test_the_scan_finds_the_two_forms_and_not_the_helper(self) -> None:
-        tried = (
-            "def a(p):\n    try:\n        return p.is_file()\n    except OSError:\n        return None\n"
-            "def b(p):\n    '''An unreadable one is never taken for an empty one.'''\n    return p.exists()\n"
-            "def c(p):\n    return os.path.exists(p)\n"
-            "def d(p):\n    try:\n        return file_state.is_file(p)\n    except OSError:\n        return None\n"
-        )
-        self.assertEqual(relied_on(tried), {"a", "b"})
+
+if __name__ == "__main__":
+    unittest.main()

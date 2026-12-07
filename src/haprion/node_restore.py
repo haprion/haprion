@@ -248,7 +248,7 @@ def run_directory(root: Path, run: str) -> Path:
     if not restore_agent.RUN_ID.fullmatch(run):
         raise RestoreError("the run ID is not usable")
     directory = root / run
-    if not directory.is_dir():
+    if not file_state.is_dir(directory):
         raise RestoreError(f"there is no restore run {run}")
     _private_directory(directory)
     return directory
@@ -1699,7 +1699,7 @@ def discard(root: Path, run_id: str, *, fetch_access: FetchAccess | None = None)
     if not restore_agent.RUN_ID.fullmatch(run_id):
         raise RestoreError("the run ID is not usable")
     directory = root / run_id
-    if not directory.is_dir():
+    if not file_state.is_dir(directory):
         return False
     _private_directory(directory)
     try:
@@ -1732,7 +1732,7 @@ def status(root: Path, run_id: str) -> dict[str, Any]:
     if not restore_agent.RUN_ID.fullmatch(run_id):
         raise RestoreError("the run ID is not usable")
     directory = root / run_id
-    if not directory.is_dir():
+    if not file_state.is_dir(directory):
         raise RestoreError(
             f"there is no restore run {run_id}; a run's outcome is kept for "
             f"{RESULT_KEPT // 86400} days, and a discarded run is gone at once"

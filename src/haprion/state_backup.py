@@ -22,7 +22,7 @@ from time import monotonic, sleep
 from typing import BinaryIO, Literal, Protocol
 from uuid import uuid4
 
-from haprion import atomic_file, exit_codes, node_ssh, restore_runs
+from haprion import atomic_file, exit_codes, file_state, node_ssh, restore_runs
 from haprion.backup_archive import MAX_ARCHIVE_BYTES, ArchiveError, ArchiveFacts, validate
 from haprion.backup_retention import DEFAULT_RETENTION
 from haprion.backups import ARCHIVE
@@ -131,7 +131,7 @@ def _key_is_private(path: Path) -> bool:
         return False
     return (
         stat.S_ISREG(details.st_mode)
-        and not path.is_symlink()
+        and not file_state.is_symlink(path)
         and details.st_uid == 0
         and stat.S_IMODE(details.st_mode) & 0o077 == 0
     )
@@ -144,7 +144,7 @@ def _root_is_private(path: Path) -> bool:
         return False
     return (
         stat.S_ISDIR(details.st_mode)
-        and not path.is_symlink()
+        and not file_state.is_symlink(path)
         and details.st_uid == 0
         and stat.S_IMODE(details.st_mode) & 0o077 == 0
     )
@@ -157,7 +157,7 @@ def _directory_is_private(path: Path) -> bool:
         return False
     return (
         stat.S_ISDIR(details.st_mode)
-        and not path.is_symlink()
+        and not file_state.is_symlink(path)
         and details.st_uid == 0
         and stat.S_IMODE(details.st_mode) == 0o700
     )
@@ -200,7 +200,9 @@ def _retain(directory: Path, keep: int, held: frozenset[str] = frozenset()) -> N
         (
             path
             for path in directory.iterdir()
-            if path.is_file() and not path.is_symlink() and ARCHIVE.fullmatch(path.name) is not None
+            if file_state.is_file(path)
+            and not file_state.is_symlink(path)
+            and ARCHIVE.fullmatch(path.name) is not None
         ),
         key=lambda path: path.name,
         reverse=True,
@@ -231,7 +233,7 @@ def _one_node(
         return NodeResult(node.name, "failed", None, None, "backup_directory_insecure")
 
     final = directory / f"{version}.tar.gz"
-    if final.exists():
+    if file_state.exists(final):
         return NodeResult(node.name, "failed", None, None, "backup_version_exists")
     incoming = directory / f".incoming-{uuid4().hex}"
     try:

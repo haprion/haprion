@@ -23,6 +23,7 @@ from typing import Any
 from unittest import mock
 
 from haprion import certificates as manager
+from haprion import file_state
 from haprion.certificates import DELIMITER, bundle_fingerprint
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install" / "node" / "haprion-node-status"
@@ -51,6 +52,7 @@ class TheNodeCountsACaFileAsTheManagerDoes(unittest.TestCase):
         found = READER.search(SCRIPT.read_text())
         assert found, "the reader is no longer where the test extracts it from"
         namespace: dict[str, Any] = {
+            "file_state": file_state,
             "Path": lambda name: self.pending if "pending" in str(name) else Path(name),
             "CERTIFICATE_BLOCK": manager.CERTIFICATE_BLOCK,
             "CERTS_DIR": self.root,
@@ -114,6 +116,7 @@ class TheNodeReportsTheChainOfEachCertificate(unittest.TestCase):
         found = READER_ALL.search(SCRIPT.read_text())
         assert found, "the reader is no longer where the test extracts it from"
         namespace: dict[str, Any] = {
+            "file_state": file_state,
             "Path": lambda name: self.root / "none" if "pending" in str(name) else Path(name),
             "CERTIFICATE_BLOCK": manager.CERTIFICATE_BLOCK,
             "CERTS_DIR": self.root,
@@ -154,7 +157,7 @@ class TheNodeSaysAnUntoldMarkerIsAnIncompleteDeploy(unittest.TestCase):
             re.DOTALL | re.MULTILINE,
         )
         assert found, "the reader is no longer where the test extracts it from"
-        namespace: dict[str, Any] = {"DEPLOY_INCOMPLETE": self.marker}
+        namespace: dict[str, Any] = {"file_state": file_state, "DEPLOY_INCOMPLETE": self.marker}
         exec(found.group(0), namespace)  # noqa: S102 - the file under test, read from disk
         self.complete = namespace["deploy_complete"]
 

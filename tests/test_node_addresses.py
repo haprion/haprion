@@ -22,6 +22,8 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from haprion import file_state
+
 SCRIPT = Path(__file__).resolve().parents[1] / "install" / "node" / "haprion-node-status"
 READING = re.compile(r"^def address_list\(.*?(?=^def runtime_info\()", re.DOTALL | re.MULTILINE)
 
@@ -51,6 +53,7 @@ class WhatTheNodeReportsAboutItsAddresses(unittest.TestCase):
 
     def read(self) -> dict[str, Any]:
         namespace: dict[str, Any] = {
+            "file_state": file_state,
             "Path": Path,
             "hashlib": hashlib,
             "MAX_KEEPALIVED_BYTES": 1024 * 1024,
@@ -64,7 +67,7 @@ class WhatTheNodeReportsAboutItsAddresses(unittest.TestCase):
         return addresses
 
     def summary(self, addresses: dict[str, Any]) -> str:
-        namespace: dict[str, Any] = {"Path": Path, "hashlib": hashlib}
+        namespace: dict[str, Any] = {"file_state": file_state, "Path": Path, "hashlib": hashlib}
         exec(self.source, namespace)  # noqa: S102 - the file under test, read from disk
         return str(namespace["address_summary"](addresses))
 

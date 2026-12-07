@@ -40,7 +40,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from haprion import atomic_file, cert_registry, change_journal, exit_codes, labels
+from haprion import atomic_file, cert_registry, change_journal, exit_codes, file_state, labels
 from haprion.cert_lock import DEFAULT_LOCK_PATH as CERTIFICATE_LOCK
 from haprion.certificates import AUTHORITY_DIRECTORY, authority_path, certificate_path
 from haprion.change_journal import FileChange as Change
@@ -178,7 +178,7 @@ def plan(
 def _directory_like(parent: Path, directory: Path) -> None:
     """`directory`, made like `parent` if it is not there, as a publish makes it."""
 
-    if not directory.exists():
+    if not file_state.exists(directory):
         metadata = parent.lstat()
         directory.mkdir(mode=0o700)
         os.chmod(directory, stat.S_IMODE(metadata.st_mode) & 0o750)
@@ -191,7 +191,7 @@ def _directory_like(parent: Path, directory: Path) -> None:
 def _copied(source: Path, target: Path, gid: int) -> bool:
     """The shared copy into a cluster's directory, unless the cluster has its own already."""
 
-    if target.exists() or not source.is_file():
+    if file_state.exists(target) or not file_state.is_file(source):
         return False
     atomic_file.write(target, source.read_bytes(), mode=CLUSTER_MODE, uid=ROOT_UID, gid=gid)
     return True
@@ -203,7 +203,7 @@ def lay_out(policy: PathPolicy, runtime: RuntimeConfig, report: Report) -> None:
     root = policy.certificate_root
     if root is None or policy.certificate_registry is None:
         return
-    if AUTHORITY_DIRECTORY in runtime.clusters and (root / AUTHORITY_DIRECTORY).is_dir():
+    if AUTHORITY_DIRECTORY in runtime.clusters and file_state.is_dir(root / AUTHORITY_DIRECTORY):
         raise PullKeysError(
             f"a cluster is named {AUTHORITY_DIRECTORY!r}, which is also the directory the shared "
             "authorities are in; rename the cluster before the certificates are laid out"
@@ -235,9 +235,9 @@ def _shared(root: Path) -> Iterator[Path]:
     """The copies the clusters shared: the root's own `*.pem` and its authorities'."""
 
     for directory in (root, root / AUTHORITY_DIRECTORY):
-        if directory.is_dir() and not directory.is_symlink():
+        if file_state.is_dir(directory) and not file_state.is_symlink(directory):
             for path in sorted(directory.glob("*.pem")):
-                if path.is_file() and not path.is_symlink():
+                if file_state.is_file(path) and not file_state.is_symlink(path):
                     yield path
 
 
@@ -261,7 +261,11 @@ def clear_shared(
         path.unlink()
         removed += 1
     authorities = root / AUTHORITY_DIRECTORY
-    if authorities.is_dir() and not authorities.is_symlink() and not any(authorities.iterdir()):
+    if (
+        file_state.is_dir(authorities)
+        and not file_state.is_symlink(authorities)
+        and not any(authorities.iterdir())
+    ):
         authorities.rmdir()
     if removed:
         report.done.append(
@@ -282,7 +286,9 @@ def link_trees(
 
     for cluster in runtime.clusters:
         tree = config_root(policy, cluster)
-        if tree.is_dir() and ensure_pull_link(tree, tree.lstat().st_gid, change_owner=change_owner):
+        if file_state.is_dir(tree) and ensure_pull_link(
+            tree, tree.lstat().st_gid, change_owner=change_owner
+        ):
             report.done.append(f"{cluster}: {tree / cluster} -> .")
 
 

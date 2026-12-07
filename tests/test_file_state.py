@@ -5,13 +5,16 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
-from haprion import blocklist_store, file_state, path_lists
+from haprion import blocklist_store, cert_inventory, file_state, path_lists
+from haprion.config import Cluster
 
 
 def fails_for(path: Path) -> Any:
@@ -111,3 +114,55 @@ class TheStoredFilesAreNotTakenForAbsent(unittest.TestCase):
         with fails_for(self.root), self.assertRaises(OSError):
             blocklist_store.listing(directory=self.root)
         self.assertEqual(blocklist_store.listing(directory=self.root / "none"), [])
+
+
+class TheAnswersAreThoseOfPython313(unittest.TestCase):
+    """Each fault of `os.stat` gives the answer 3.13's `pathlib.Path` gives (B566); on 3.13 asked of it too."""
+
+    ABSENT = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
+    RAISED = (errno.EIO, errno.EACCES, errno.ESTALE, errno.EPERM)
+
+    def answers(self, fault: BaseException) -> dict[str, object]:
+        def failing(*_: Any, **__: Any) -> Any:
+            raise fault
+
+        found: dict[str, object] = {}
+        with mock.patch.object(os, "stat", failing), mock.patch.object(os, "lstat", failing):
+            for name in ("exists", "lexists", "is_file", "is_dir", "is_symlink"):
+                try:
+                    found[name] = getattr(file_state, name)("/somewhere")
+                except OSError as exc:
+                    found[name] = f"raised {exc.errno}"
+            if sys.version_info[:2] == (3, 13):
+                for name in ("exists", "is_file", "is_dir", "is_symlink"):
+                    try:
+                        found[f"pathlib {name}"] = getattr(Path("/somewhere"), name)()
+                    except OSError as exc:
+                        found[f"pathlib {name}"] = f"raised {exc.errno}"
+        return found
+
+    def test_a_path_that_is_not_there_is_false(self) -> None:
+        for code in self.ABSENT:
+            with self.subTest(errno=errno.errorcode[code]):
+                self.assertEqual(
+                    set(self.answers(OSError(code, os.strerror(code))).values()), {False}
+                )
+
+    def test_every_other_fault_is_raised(self) -> None:
+        for code in self.RAISED:
+            with self.subTest(errno=errno.errorcode[code]):
+                self.assertEqual(
+                    set(self.answers(OSError(code, os.strerror(code))).values()), {f"raised {code}"}
+                )
+
+    def test_a_name_the_system_cannot_take_is_false(self) -> None:
+        self.assertEqual(set(self.answers(ValueError("embedded null byte")).values()), {False})
+
+
+class TheCoverageCheckNeverRaises(unittest.TestCase):
+    def test_a_certificate_directory_that_cannot_be_told_about_is_not_checked(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(root.rmdir)
+        cluster = cast("Cluster", SimpleNamespace(certificate_ids=("shop",)))
+        with fails_for(root):
+            self.assertEqual(cert_inventory.coverage(root, cluster), {})

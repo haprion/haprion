@@ -11,7 +11,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from haprion import exit_codes
+from haprion import exit_codes, file_state
 
 GIT = "/usr/bin/git"
 
@@ -35,7 +35,7 @@ def _git_directories(repo: Path) -> list[Path] | None:
     """
 
     dot_git = repo / ".git"
-    if dot_git.is_dir():
+    if file_state.is_dir(dot_git):
         return [dot_git]
     try:
         text = dot_git.read_text(encoding="utf-8", errors="replace").strip()

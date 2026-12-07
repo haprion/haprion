@@ -39,11 +39,13 @@ first `Signed-By`, and a page that says how to add the source.
 from __future__ import annotations
 
 import argparse
+import errno
 import gzip
 import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import urllib.error
@@ -53,6 +55,79 @@ from datetime import UTC, datetime
 from email.utils import format_datetime
 from functools import cmp_to_key
 from pathlib import Path
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 SUITES = {"deb13": "Debian 13", "ubuntu26.04": "Ubuntu 26.04"}
 ARCHITECTURE = "amd64"
@@ -330,7 +405,7 @@ How to add the source: <a href="https://github.com/haprion/haprion/blob/main/doc
 def build(
     sources: list[Path], site: Path, key_file: Path, public_key: Path, keep: int, now: datetime
 ) -> dict[str, int]:
-    if site.exists() and any(site.iterdir()):
+    if file_state.exists(site) and any(site.iterdir()):
         raise RepoError(f"{site} is not empty")
     debs = [read(path) for source in sources for path in sorted(source.glob("*.deb"))]
     if not debs:
@@ -343,7 +418,7 @@ def build(
         for deb in kept:
             filename = pool_path(deb)
             target = site / filename
-            if not target.exists():
+            if not file_state.exists(target):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(deb.path, target)
             entries.append(stanza(deb, filename, target))

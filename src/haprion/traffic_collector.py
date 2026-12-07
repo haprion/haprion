@@ -356,7 +356,7 @@ def _safe_size(path: Path) -> int:
     try:
         return _regular(path).st_size
     except CollectorError:
-        if path.exists() or path.is_symlink():
+        if file_state.exists(path) or file_state.is_symlink(path):
             raise
         return 0
 
@@ -387,7 +387,7 @@ def _append(path: Path, payload: bytes) -> None:
 
 def _forget_checkpoint(config: CollectorConfig, part: Path) -> None:
     checkpoint = _database_checkpoint(config, part)
-    if checkpoint.exists() or checkpoint.is_symlink():
+    if file_state.exists(checkpoint) or file_state.is_symlink(checkpoint):
         _regular(checkpoint, maximum=32)
         checkpoint.unlink()
 
@@ -399,7 +399,7 @@ def _staged(config: CollectorConfig, target: NodeTarget, key: str) -> bool:
         part = _part(config, target, date.fromisoformat(key))
     except ValueError:
         return False
-    return os.path.lexists(part)
+    return file_state.lexists(part)
 
 
 def _forget_skipped(
@@ -843,7 +843,7 @@ def collect_node(
             if time.monotonic() >= deadline:
                 break
         pending_days = sum(
-            not (config.staging / f"{prefix}{wanted.isoformat()}.done").exists()
+            not file_state.exists(config.staging / f"{prefix}{wanted.isoformat()}.done")
             for wanted in days[:-1]
         )
         _write_meta(
@@ -997,7 +997,7 @@ def _staging_budget(
             ingested = imported == size
             _replace(part.with_name(part.name[: -len(".jsonl")] + ".done"), b"", 0o600)
             part.unlink()
-            if checkpoint.exists() or checkpoint.is_symlink():
+            if file_state.exists(checkpoint) or file_state.is_symlink(checkpoint):
                 _regular(checkpoint, maximum=32)
                 checkpoint.unlink()
             held -= size
@@ -1633,7 +1633,7 @@ def _waf_cursor(config: CollectorConfig, target: NodeTarget) -> str:
     """Where the node's journal was last imported to; `-` for its start."""
 
     path = _waf_cursor_path(config, target)
-    if not path.exists() and not path.is_symlink():
+    if not file_state.exists(path) and not file_state.is_symlink(path):
         return "-"
     raw = _read_small_file(path, 1024)
     try:
@@ -1912,7 +1912,7 @@ def _ingest_waf_page(
         # The node no longer knows the position: its journal was rotated
         # past it or replaced. Read it again from the start.
         #
-        if path.exists() or path.is_symlink():
+        if file_state.exists(path) or file_state.is_symlink(path):
             _regular(path, maximum=1024)
             path.unlink()
         return 0

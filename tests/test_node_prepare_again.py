@@ -21,7 +21,7 @@ from types import ModuleType
 from typing import Any
 from unittest import mock
 
-from haprion import accounts, config, node_package, restore_answers, restore_source
+from haprion import accounts, config, file_state, node_package, restore_answers, restore_source
 from tests.restore_fixture import FILES, NODE_CONF, build
 
 BASE = Path(__file__).resolve().parents[1]
@@ -471,6 +471,7 @@ def status_reader(record: Path, step: Path) -> dict[str, Any]:
     import hashlib
 
     namespace: dict[str, Any] = {
+        "file_state": file_state,
         "hashlib": hashlib,
         "Path": Path,
         "Any": Any,

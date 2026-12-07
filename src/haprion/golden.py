@@ -16,7 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from haprion import cluster_settings, ipvs_config, rsyslog_forward, safe_yaml
+from haprion import cluster_settings, file_state, ipvs_config, rsyslog_forward, safe_yaml
 from haprion.config import AbuseProtection, UnknownHost, Vip
 from haprion.generate import generate
 from haprion.geo import Countries
@@ -40,7 +40,7 @@ DEFAULT_VIPS = {"main": Vip(name="main", address="192.0.2.20")}
 
 
 def cases(root: Path = GOLDEN) -> list[Path]:
-    return sorted(path for path in root.iterdir() if path.is_dir())
+    return sorted(path for path in root.iterdir() if file_state.is_dir(path))
 
 
 def objects(case: Path) -> list[Proxy]:
@@ -57,7 +57,7 @@ def network(case: Path) -> tuple[dict[str, Vip], str]:
     """The addresses the case's cluster serves on."""
 
     path = case / NETWORK
-    if not path.exists():
+    if not file_state.exists(path):
         return dict(DEFAULT_VIPS), "main"
     document = safe_yaml.load(path.read_text())
     vips = {
@@ -86,7 +86,7 @@ DNS_FILES = ("dnsdist.conf",)
 
 
 def expected_dns(case: Path) -> dict[str, str]:
-    return {name: (case / name).read_text() for name in DNS_FILES if (case / name).exists()}
+    return {name: (case / name).read_text() for name in DNS_FILES if file_state.exists(case / name)}
 
 
 #
@@ -98,7 +98,9 @@ IPVS_FILES = (ipvs_config.FILE,)
 
 
 def expected_ipvs(case: Path) -> dict[str, str]:
-    return {name: (case / name).read_text() for name in IPVS_FILES if (case / name).exists()}
+    return {
+        name: (case / name).read_text() for name in IPVS_FILES if file_state.exists(case / name)
+    }
 
 
 #
@@ -109,7 +111,9 @@ RSYSLOG_FILES = (rsyslog_forward.FILE,)
 
 
 def expected_rsyslog(case: Path) -> dict[str, str]:
-    return {name: (case / name).read_text() for name in RSYSLOG_FILES if (case / name).exists()}
+    return {
+        name: (case / name).read_text() for name in RSYSLOG_FILES if file_state.exists(case / name)
+    }
 
 
 #
@@ -186,7 +190,7 @@ def arguments(case: Path) -> dict[str, Any]:
         # the metrics exporter (Fas 15). Parsed by the one parser there is.
         #
         "settings": cluster_settings.load_document(
-            (case / SETTINGS).read_bytes() if (case / SETTINGS).exists() else None
+            (case / SETTINGS).read_bytes() if file_state.exists(case / SETTINGS) else None
         ),
         "node_addresses": PEER_NODES,
         "countries": COUNTRIES,

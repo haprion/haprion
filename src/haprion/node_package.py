@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from haprion import file_state
 from haprion.debian_package import package, write
 
 PACKAGE = "haprion-node"
@@ -326,7 +327,7 @@ def _dpkg_deb(*arguments: str) -> bytes:
 def verify_package(deb: Path, expected_sha256: str | None = None) -> PackageFacts:
     """The package's facts, refused unless it is exactly a node package."""
 
-    if not deb.is_file() or deb.is_symlink():
+    if not file_state.is_file(deb) or file_state.is_symlink(deb):
         raise PackageError("package must be a regular non-symlink file")
     if deb.stat().st_size > MAX_PACKAGE_BYTES:
         raise PackageError("package exceeds its size limit")
@@ -423,7 +424,7 @@ def _release_record(release: Path) -> dict[str, object] | None:
     """The release's `node_package` record in INSTALLATION.json; None when there is none."""
 
     installation = release / "INSTALLATION.json"
-    if not installation.is_file():
+    if not file_state.is_file(installation):
         return None
     try:
         document = json.loads(installation.read_text(encoding="utf-8"))

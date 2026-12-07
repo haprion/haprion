@@ -1083,7 +1083,7 @@ def add(
     path = ca_file(endpoint, content, ca_directory)
     with locked():
         ca_directory.mkdir(mode=0o755, exist_ok=True)
-        existed = path.exists()
+        existed = file_state.exists(path)
         atomic_file.write(path, content, mode=0o644)
         try:
             text = policy_path.read_text()

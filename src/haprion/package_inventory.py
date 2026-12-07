@@ -27,6 +27,7 @@ from functools import cmp_to_key
 from pathlib import Path
 from typing import BinaryIO
 
+from haprion import file_state
 from haprion.haproxy_versions import compare
 
 DPKG_STATUS = Path("/var/lib/dpkg/status")
@@ -138,7 +139,7 @@ def _lists(directory: Path) -> list[Path]:
     return [
         path
         for path in entries
-        if path.name.endswith(("_Packages", "_Packages.gz")) and path.is_file()
+        if path.name.endswith(("_Packages", "_Packages.gz")) and file_state.is_file(path)
     ]
 
 

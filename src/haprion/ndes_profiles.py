@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from haprion import atomic_file
+from haprion import atomic_file, file_state
 from haprion.config import NdesPolicy
 from haprion.dns_profile_keys import (
     DnsProfilePrivateKey,
@@ -239,7 +239,7 @@ def materialize(policy: NdesPolicy, opened: OpenedProfile, *, require_secure: bo
         raise UnconfirmedServer
     path = record_path(policy, opened.profile_id)
     # Callers serialize profile applies with the certificate operation lock.
-    if path.exists() or path.is_symlink():
+    if file_state.exists(path) or file_state.is_symlink(path):
         previous = resolve(policy, opened.profile_id, require_secure=require_secure)
         if opened.revision < previous.revision or (
             opened.revision == previous.revision and opened != previous

@@ -30,17 +30,91 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import ipaddress
 import json
 import os
 import re
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import IO, Any, NoReturn
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
 
 
 def _digits(text: str, limit: int = 18) -> bool:
@@ -367,7 +441,7 @@ def local_addresses() -> set[str] | None:
     silently declines to probe.
     """
 
-    binary = next((path for path in IP_COMMANDS if os.path.exists(path)), "")
+    binary = next((path for path in IP_COMMANDS if file_state.exists(path)), "")
     if not binary:
         return None
     try:
@@ -562,7 +636,7 @@ def certificate_of(stream: socket.socket, timeout: float) -> dict[str, Any] | No
 def certificate_read(der: bytes | None, version: str, timeout: float) -> dict[str, Any] | None:
     """The certificate's DER read by openssl, with the TLS version the handshake settled on."""
 
-    binary = next((path for path in OPENSSL_COMMANDS if os.path.exists(path)), "")
+    binary = next((path for path in OPENSSL_COMMANDS if file_state.exists(path)), "")
     if not der or not binary:
         return None
     try:
@@ -661,7 +735,7 @@ def http2_check(target: dict[str, Any], timeout_ms: int, source: str | None) -> 
     """
 
     found: dict[str, Any] = {"status": None, "ok": False, "error": None}
-    binary = next((path for path in CURL_COMMANDS if os.path.exists(path)), "")
+    binary = next((path for path in CURL_COMMANDS if file_state.exists(path)), "")
     if not binary:
         found["error"] = "curl is not installed on this node"
         return found

@@ -261,7 +261,7 @@ def write(
     _secure_directory(directory, require_secure=require_secure)
     check_revision(stored.revision)
     path = directory / f"{stored.definition.name}{SUFFIX}"
-    if warnings is not None and path.exists():
+    if warnings is not None and file_state.exists(path):
         try:
             present = _read_one(path)
         except StoreError:
@@ -420,7 +420,7 @@ def _read_one(path: Path) -> Stored:
 def read_all(*, directory: Path = DEFINITIONS) -> tuple[Stored, ...]:
     """Every definition, by name; a directory not made yet holds none."""
 
-    if not directory.exists():
+    if not file_state.exists(directory):
         return ()
     found = sorted(
         p for p in directory.iterdir() if p.suffix == SUFFIX and not p.name.startswith(".")

@@ -55,7 +55,7 @@ from typing import Any
 
 import yaml
 
-from haprion import address_ranges, backups, change_journal, exit_codes, safe_yaml
+from haprion import address_ranges, backups, change_journal, exit_codes, file_state, safe_yaml
 from haprion.cert_receiver import resolve_forward
 from haprion.change_journal import FileChange as Change
 from haprion.change_journal import Record
@@ -743,7 +743,7 @@ def plan_add(
                 f"{cert_account}'s authorized_keys",
             )
         )
-    if locations.collector_config.exists():
+    if file_state.exists(locations.collector_config):
         collector = _read(locations.collector_config)
         changes.append(
             Change(
@@ -810,7 +810,7 @@ def plan_remove(
         changes.append(
             Change(path, keys, keys_without(keys, name, purpose), f"{account}'s authorized_keys")
         )
-    if locations.collector_config.exists():
+    if file_state.exists(locations.collector_config):
         collector = _read(locations.collector_config)
         changes.append(
             Change(
@@ -900,7 +900,7 @@ def plan_change_host(
                 f"{account}'s authorized_keys",
             )
         )
-    if locations.collector_config.exists():
+    if file_state.exists(locations.collector_config):
         collector = _read(locations.collector_config)
         changes.append(
             Change(
@@ -972,7 +972,7 @@ def join_document(
         for name, purpose in JOIN_PURPOSES.items()
         if (identity := getattr(policy, name)) is not None
     }
-    if collector_key is not None and os.path.isfile(collector_key):
+    if collector_key is not None and file_state.is_file(collector_key):
         keys[COLLECTOR_PURPOSE] = _public(collector_key)
     if not {"deploy", "status"} <= set(keys):
         raise EnrollmentError(

@@ -37,6 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from haprion import file_state
 from haprion.debian_package import package, write  # the path above comes first
 
 #
@@ -509,7 +510,7 @@ def build_crs(source_dir: Path, output_dir: Path, *, source: Source = CRS) -> Pa
         if not any(p.suffix == ".conf" for p in rules):
             raise ValueError("the rule set holds no rules")
         for path in rules:
-            if not path.is_file():
+            if not file_state.is_file(path):
                 raise ValueError(f"{path.name} is not a regular file")
             write(root, f"{share}/rules/{path.name}", path.read_bytes(), 0o644)
         write(

@@ -471,7 +471,7 @@ def remove_source(
 
     if kind == "acme":
         conf = renewal_directory / f"{lineage}.conf"
-        if not conf.exists():
+        if not file_state.exists(conf):
             return Layer(f"lineage {lineage}", "absent")
         code, output = run(certbot_delete_arguments(certbot, lineage))
         if code != 0:

@@ -1,72 +1,111 @@
-"""Whether a path is there, where a path that cannot be told about is not taken for one that is not.
+"""Whether a path is there, answered as Python 3.13's `pathlib.Path` answers it, on every Python.
 
-`Path.is_file`, `is_dir` and `exists` answer False for every `OSError` from Python 3.14
-on; before it, some of them (`EACCES`, `EIO`, `ESTALE`) were raised. The two Pythons
-the product runs on would then disagree on an unreadable marker, state file or
-directory: one names it, the other takes it for nothing. These answer False for a path
-that is not there (`FileNotFoundError`, or `NotADirectoryError` where a parent is not a
-directory) and raise the `OSError` for every other fault, on both.
+From Python 3.14 on, `Path.exists`, `is_file`, `is_dir` and `is_symlink` answer
+False for every `OSError`. Up to 3.13 they answered False only where the path is
+not there (`ENOENT`, `ENOTDIR`, `EBADF`, `ELOOP`, and a `ValueError` for a name
+the system cannot take) and raised every other fault: a directory that cannot be
+read, an I/O error. The code is written and tested on the oldest Python it
+supports, so on 3.14 a file that cannot be read would quietly be taken for one
+that is not there. These answer as 3.13 does, on both, and the product asks
+through them only (`tests/test_file_state_use.py`). `os.path.exists` and its
+siblings answer False for every fault on every Python; they are not used either.
+
+A file that runs with the standard library alone (a node's script, an installer
+that runs before the package is there) keeps a copy of the five questions as the
+class `file_state`, so that a question reads the same everywhere; the test holds
+each copy to these.
 """
 
 from __future__ import annotations
 
+import errno
+import os
 import stat
 from pathlib import Path
 
+StrPath = str | os.PathLike[str]
 
-def _mode(path: Path, *, follow: bool) -> int | None:
+
+def exists(path: StrPath) -> bool:
+    """`Path.exists`: something is there, a link followed."""
+
     try:
-        return (path.stat() if follow else path.lstat()).st_mode
-    except (FileNotFoundError, NotADirectoryError):
-        return None
+        os.stat(path)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+            return False
+        raise
+    except ValueError:
+        return False
+    return True
 
 
-def exists(path: Path) -> bool:
-    """`Path.exists`: something is there, a link followed; an `OSError` where it cannot be told."""
+def lexists(path: StrPath) -> bool:
+    """`os.path.lexists` as a question that raises: something is there, a link not followed."""
 
-    return _mode(path, follow=True) is not None
-
-
-def lexists(path: Path | str) -> bool:
-    """`os.path.lexists`: something is there, a link not followed (a dangling one is); `OSError` as above."""
-
-    return _mode(Path(path), follow=False) is not None
-
-
-def is_file(path: Path) -> bool:
-    """`Path.is_file`: a regular file, a link followed; an `OSError` where it cannot be told."""
-
-    mode = _mode(path, follow=True)
-    return mode is not None and stat.S_ISREG(mode)
+    try:
+        os.lstat(path)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+            return False
+        raise
+    except ValueError:
+        return False
+    return True
 
 
-def is_dir(path: Path) -> bool:
-    """`Path.is_dir`: a directory, a link followed; an `OSError` where it cannot be told."""
+def is_file(path: StrPath) -> bool:
+    """`Path.is_file`: a regular file, a link followed."""
 
-    mode = _mode(path, follow=True)
-    return mode is not None and stat.S_ISDIR(mode)
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+            return False
+        raise
+    except ValueError:
+        return False
 
 
-def is_symlink(path: Path) -> bool:
-    """`Path.is_symlink`; an `OSError` where it cannot be told."""
+def is_dir(path: StrPath) -> bool:
+    """`Path.is_dir`: a directory, a link followed."""
 
-    mode = _mode(path, follow=False)
-    return mode is not None and stat.S_ISLNK(mode)
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+            return False
+        raise
+    except ValueError:
+        return False
 
 
-def read_text_or_none(path: Path, encoding: str = "ascii") -> str | None:
+def is_symlink(path: StrPath) -> bool:
+    """`Path.is_symlink`."""
+
+    try:
+        return stat.S_ISLNK(os.lstat(path).st_mode)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+            return False
+        raise
+    except ValueError:
+        return False
+
+
+def read_text_or_none(path: StrPath, encoding: str = "ascii") -> str | None:
     """The file's text, or None where it is not there; an `OSError` where it cannot be read."""
 
     try:
-        return path.read_text(encoding=encoding)
+        return Path(path).read_text(encoding=encoding)
     except (FileNotFoundError, NotADirectoryError):
         return None
 
 
-def read_bytes_or_none(path: Path) -> bytes | None:
+def read_bytes_or_none(path: StrPath) -> bytes | None:
     """The file's bytes, or None where it is not there; an `OSError` where it cannot be read."""
 
     try:
-        return path.read_bytes()
+        return Path(path).read_bytes()
     except (FileNotFoundError, NotADirectoryError):
         return None

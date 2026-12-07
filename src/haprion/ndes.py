@@ -22,7 +22,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from haprion import exit_codes
+from haprion import exit_codes, file_state
 from haprion.cert_import import Material, assemble, check, split_blocks
 from haprion.config import (
     CERTIFICATE_ID,
@@ -199,7 +199,7 @@ def command(policy: NdesPolicy, directory: Path, arguments: Sequence[str]) -> st
 @contextmanager
 def instance(policy: NdesPolicy, directory: Path) -> Iterator[None]:
     socket = directory / "socket"
-    if socket.exists() or socket.is_symlink():
+    if file_state.exists(socket) or file_state.is_symlink(socket):
         if not stat.S_ISSOCK(socket.lstat().st_mode):
             raise NdesError("bad_input", "unexpected file at private socket path")
         socket.unlink()
@@ -229,7 +229,7 @@ def instance(policy: NdesPolicy, directory: Path) -> Iterator[None]:
         ) from None
     try:
         deadline = time.monotonic() + 5
-        while not (directory / "socket").exists():
+        while not file_state.exists(directory / "socket"):
             if process.poll() is not None or time.monotonic() >= deadline:
                 raise NdesError(
                     "dependency_unavailable",
@@ -342,7 +342,7 @@ def _enroll(
         if outside is not None:
             raise NdesError("bad_input", f"{NAMES_OUTSIDE}: {outside}")
     directory = request_directory(policy.state_root, certificate_id)
-    if directory.is_symlink() or policy.state_root.is_symlink():
+    if file_state.is_symlink(directory) or file_state.is_symlink(policy.state_root):
         raise NdesError("bad_input", "NDES state directories cannot be symlinks")
     #
     # A request the CA has answered is over: its certificate was imported
@@ -353,7 +353,11 @@ def _enroll(
     # the CA still holds, and that one is refused below (2026-09-21, job
     # 925: "resume it instead" about a certificate issued two days before).
     #
-    if not resume and (directory / "request.json").exists() and (directory / "cert.pem").exists():
+    if (
+        not resume
+        and file_state.exists(directory / "request.json")
+        and file_state.exists(directory / "cert.pem")
+    ):
         remove_request(policy.state_root, certificate_id)
     directory.mkdir(mode=0o700, exist_ok=True)
     info = directory.stat()
@@ -411,7 +415,7 @@ def _enroll(
                 "as it was made. Give it up with Abandon request under Certificates, or "
                 f"haprion-cert-scep --id {certificate_id} --abandon",
             )
-    elif record.exists():
+    elif file_state.exists(record):
         raise NdesError(
             "already_exists", "an NDES request exists; resume it instead of replacing its key"
         )

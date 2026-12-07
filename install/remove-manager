@@ -57,6 +57,8 @@ from removal import (  # noqa: E402 - after the path and the bytecode switch abo
     with_copies,
 )
 
+from haprion import file_state  # noqa: E402 - after the path above
+
 #
 # The fixed names (install/manager-accounts.sh, B266). A test holds these to it.
 #
@@ -189,7 +191,7 @@ class Unreadable(Exception):
 
 def read_yaml(host: Host, name: str) -> Any:
     path = host.path(name)
-    if not path.is_file():
+    if not file_state.is_file(path):
         return None
     if CLI_LIB not in sys.path:
         sys.path.insert(1, CLI_LIB)
@@ -210,7 +212,7 @@ def sysusers(host: Host) -> tuple[list[str], list[str]]:
     """The users and groups the fragment made, in its order."""
 
     path = host.path(SYSUSERS)
-    if not path.is_file():
+    if not file_state.is_file(path):
         return [], []
     users: list[str] = []
     groups: list[str] = []
@@ -272,9 +274,12 @@ def holds_only_directories(path: Path) -> bool:
     """Whether nothing but empty directories is under PATH: what certbot leaves in a webroot."""
 
     return (
-        path.is_dir()
-        and not path.is_symlink()
-        and all(entry.is_dir() and not entry.is_symlink() for entry in path.rglob("*"))
+        file_state.is_dir(path)
+        and not file_state.is_symlink(path)
+        and all(
+            file_state.is_dir(entry) and not file_state.is_symlink(entry)
+            for entry in path.rglob("*")
+        )
     )
 
 
@@ -408,7 +413,7 @@ def plan(host: Host, stamp: str) -> list[Step]:
             ran(host, ["/usr/bin/systemctl", "stop", unit], f"stopping {unit}", failed)
         enabled = [
             p.name for p in unit_files
-            if p.is_file() and "@." not in p.name and ".replaced-" not in p.name
+            if file_state.is_file(p) and "@." not in p.name and ".replaced-" not in p.name
         ]  # fmt: skip
         if enabled:
             host.run(["/usr/bin/systemctl", "disable", *enabled])
@@ -425,13 +430,15 @@ def plan(host: Host, stamp: str) -> list[Step]:
     certbot = (policy or {}).get("acme", {}).get("certbot") if isinstance(policy, dict) else None
     letsencrypt = Step("Let's Encrypt lineages Haprion issued, deleted with certbot")
     letsencrypt.found = [
-        name for name in lineages if host.path(f"/etc/letsencrypt/renewal/{name}.conf").is_file()
+        name
+        for name in lineages
+        if file_state.is_file(host.path(f"/etc/letsencrypt/renewal/{name}.conf"))
     ]
 
     def delete_lineages() -> list[str]:
         failed: list[str] = []
         for name in letsencrypt.found:
-            if certbot and host.path(certbot).is_file():
+            if certbot and file_state.is_file(host.path(certbot)):
                 ran(
                     host,
                     [certbot, "delete", "--non-interactive", "--cert-name", name],
@@ -468,7 +475,7 @@ def plan(host: Host, stamp: str) -> list[Step]:
     database.found += [f"role {name}" for name in drop_roles]
     for setting, name in pg_files.items():
         path = host.path(name)
-        if path.is_file() and PG_RULES[setting] in path.read_text(encoding="utf-8"):
+        if file_state.is_file(path) and PG_RULES[setting] in path.read_text(encoding="utf-8"):
             database.found.append(f"the rule step 2 added to {name}")
         database.found += [str(p) for p in sorted(path.parent.glob(path.name + ".pre-haprion-*"))]
 
@@ -484,7 +491,7 @@ def plan(host: Host, stamp: str) -> list[Step]:
                 failed.append(f"role {name}: {done.stderr.strip()}")
         for setting, name in pg_files.items():
             path = host.path(name)
-            if path.is_file():
+            if file_state.is_file(path):
                 text = path.read_text(encoding="utf-8")
                 path.write_text(without_rule(text, PG_RULES[setting]), encoding="utf-8")
             failed += remove(sorted(path.parent.glob(path.name + ".pre-haprion-*")))
@@ -502,7 +509,7 @@ def plan(host: Host, stamp: str) -> list[Step]:
     accounts.found += [f"group {name}" for name in groups if host.group_exists(name)]
     homes = [Path(known_users[name].pw_dir) for name in users if name in known_users]
     homes = [home for home in homes if str(home).startswith("/home/")]
-    accounts.found += [str(home) for home in homes if host.path(str(home)).is_dir()]
+    accounts.found += [str(home) for home in homes if file_state.is_dir(host.path(str(home)))]
 
     def remove_accounts() -> list[str]:
         failed: list[str] = []
@@ -524,8 +531,8 @@ def plan(host: Host, stamp: str) -> list[Step]:
     # A cluster's directory under a root already listed goes with the root.
     paths = [p for p in paths if not any(p != q and p.is_relative_to(q) for q in paths)]
     data = host.path(DATA)
-    emptied = data.is_dir() and host.is_mount(data)
-    if data.is_dir() and not emptied:
+    emptied = file_state.is_dir(data) and host.is_mount(data)
+    if file_state.is_dir(data) and not emptied:
         paths.append(data)
     files.found = [f"{p}{size_of(p)}" for p in paths]
     if emptied and any(data.iterdir()):
@@ -533,12 +540,12 @@ def plan(host: Host, stamp: str) -> list[Step]:
 
     identities = _policy_keys(policy)
     key_paths = [
-        p for k in identities for p in (host.path(k), host.path(k + ".pub")) if p.exists()
+        p for k in identities for p in (host.path(k), host.path(k + ".pub")) if file_state.exists(p)
     ]  # fmt: skip
     files.found += [str(p) for p in key_paths]
     hosts = node_hosts(clusters)
     known = host.path("/root/.ssh/known_hosts")
-    if hosts and known.is_file():
+    if hosts and file_state.is_file(known):
         files.found.append(f"{known}: the lines for {', '.join(hosts)}")
     config_root = (policy or {}).get("config_root") if isinstance(policy, dict) else None
     gitconfig = host.path("/root/.gitconfig")
@@ -552,7 +559,7 @@ def plan(host: Host, stamp: str) -> list[Step]:
     if safe:
         files.found.append(f"/root/.gitconfig: safe.directory for {len(safe)} repositories")
     dnsdist = host.path(f"{SYSTEMD}/dnsdist.service")
-    masked = dnsdist.is_symlink() and os.readlink(dnsdist) == "/dev/null"
+    masked = file_state.is_symlink(dnsdist) and os.readlink(dnsdist) == "/dev/null"
     if masked:
         files.found.append(f"{dnsdist}: the mask the steps set, undone; dnsdist left disabled")
     default = host.path("/etc/nginx/sites-enabled/default")
@@ -561,9 +568,9 @@ def plan(host: Host, stamp: str) -> list[Step]:
     # question, not its target's (a dangling one is still there).
     #
     restore_default = (
-        host.path("/etc/nginx/sites-available/default").is_file()
-        and not os.path.lexists(default)
-        and os.path.lexists(host.path("/etc/nginx/sites-enabled/haprion"))
+        file_state.is_file(host.path("/etc/nginx/sites-available/default"))
+        and not file_state.lexists(default)
+        and file_state.lexists(host.path("/etc/nginx/sites-enabled/haprion"))
     )
     if restore_default:
         files.found.append(f"{default}: put back, as the steps found it")
@@ -582,9 +589,9 @@ def plan(host: Host, stamp: str) -> list[Step]:
     webroot_goes = webroot is not None and holds_only_directories(webroot)
     if webroot_goes:
         files.found.append(f"{webroot}  (HTTP-01's webroot, empty)")
-    elif webroot is not None and webroot.is_symlink():
+    elif webroot is not None and file_state.is_symlink(webroot):
         files.found.append(f"{webroot}: kept, it is a link (HTTP-01's webroot)")
-    elif webroot is not None and webroot.exists():
+    elif webroot is not None and file_state.exists(webroot):
         files.found.append(f"{webroot}: kept, it holds files (HTTP-01's webroot)")
 
     def remove_files() -> list[str]:
@@ -602,13 +609,13 @@ def plan(host: Host, stamp: str) -> list[Step]:
             failed += remove(list(data.iterdir()))
         for parent in PARENTS:
             path = host.path(parent)
-            if path.is_dir() and not any(path.iterdir()):
+            if file_state.is_dir(path) and not any(path.iterdir()):
                 path.rmdir()
         for name in hosts:
-            if known.is_file():
+            if file_state.is_file(known):
                 host.run(["/usr/bin/ssh-keygen", "-R", name, "-f", str(known)])
         old = known.with_name("known_hosts.old")
-        if hosts and old.is_file():
+        if hosts and file_state.is_file(old):
             old.unlink()
         tidy_root_ssh(host)
         tidy_empty(host)
@@ -635,7 +642,7 @@ def plan(host: Host, stamp: str) -> list[Step]:
             (["/usr/sbin/sshd", "-t"], "ssh"),
         ):
             active = host.run(["/usr/bin/systemctl", "is-active", "--quiet", unit]).returncode == 0
-            if not active or not host.path(check[0]).is_file():
+            if not active or not file_state.is_file(host.path(check[0])):
                 continue
             if host.run(check).returncode == 0:
                 ran(host, ["/usr/bin/systemctl", "reload", unit], f"reloading {unit}", failed)
@@ -657,7 +664,7 @@ def plan(host: Host, stamp: str) -> list[Step]:
     kept.found = [
         str(host.path(name))
         for name in referenced(policy)
-        if host.path(name).exists()
+        if file_state.exists(host.path(name))
         and host.path(name) not in key_paths
         and not any(host.path(name).is_relative_to(p) for p in [*paths, *purged])
     ]
@@ -698,8 +705,10 @@ def closing(host: Host) -> list[str]:
     lines = []
     if installed:
         lines.append("Haprion's packages:  sudo apt purge " + " ".join(installed))
-    lines += [f"  and its apt source:  sudo rm {p}" for p in SOURCES if host.path(p).exists()]
-    shared = [p for p in SHARED_SOURCES if host.path(p).exists()]
+    lines += [
+        f"  and its apt source:  sudo rm {p}" for p in SOURCES if file_state.exists(host.path(p))
+    ]
+    shared = [p for p in SHARED_SOURCES if file_state.exists(host.path(p))]
     lines.append(
         "Kept, since something else may use them: " + ", ".join(SHARED_PACKAGES)
         + ". To remove them as well:  sudo apt purge <package>"

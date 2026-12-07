@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from haprion import file_state
 from haprion.config import Node
 
 #
@@ -79,7 +80,7 @@ def _archives(directory: Path) -> list[tuple[str, int, datetime]]:
     found: list[tuple[str, int, datetime]] = []
     for entry in directory.iterdir():
         matched = ARCHIVE.fullmatch(entry.name)
-        if matched is None or not entry.is_file() or entry.is_symlink():
+        if matched is None or not file_state.is_file(entry) or file_state.is_symlink(entry):
             continue
         stat = entry.stat()
         if stat.st_size < 1:
@@ -110,9 +111,9 @@ def directories_to_make(root: Path | None, names: Iterable[str]) -> tuple[Path, 
     exists - archives kept from a node joined before - is left as it is.
     """
 
-    if root is None or not root.is_dir():
+    if root is None or not file_state.is_dir(root):
         return ()
-    return tuple(root / name for name in names if not (root / name).exists())
+    return tuple(root / name for name in names if not file_state.exists(root / name))
 
 
 def node_backups(root: Path, node: Node, *, limit: int | None) -> NodeBackups:
@@ -156,7 +157,7 @@ def backup_list_result(
 ) -> tuple[dict[str, Any], tuple[NodeBackups, ...]]:
     """The result body, plus the per-node readings the caller has to judge."""
 
-    if not root.is_dir():
+    if not file_state.is_dir(root):
         raise BackupError(f"the backup root {root} is not a directory")
     return _listing(tuple(node_backups(root, node, limit=limit) for node in nodes), limit)
 

@@ -284,7 +284,7 @@ def read_dns_names(publish_path: Path, node_path: str) -> tuple[PublishedName, .
 
     path = publish_path / "current" / node_path / "dns" / dnsdist_config.FILE
     try:
-        if not path.is_file() or path.stat().st_size > MAX_DNS_CONF_BYTES:
+        if not file_state.is_file(path) or path.stat().st_size > MAX_DNS_CONF_BYTES:
             return ()
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):

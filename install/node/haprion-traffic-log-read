@@ -11,6 +11,7 @@ Two requests, one forced command (the collector's single key):
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -20,6 +21,79 @@ import sys
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 LOG_ROOT = Path("/var/log/haprion")
 REQUEST = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{1,12})$")
@@ -154,7 +228,7 @@ def serve(raw: str, root: Path, output: BinaryIO, *, today: date | None = None) 
         # Then the day is gone: served, the hours left would stand at the
         # offsets of the ones removed.
         #
-        if not opened or not all(os.path.lexists(path) for path in present):
+        if not opened or not all(file_state.lexists(path) for path in present):
             output.write(_empty(wanted, offset, reset=offset > 0))
             return 0
         size = sum(length for _, length in opened)
@@ -253,7 +327,7 @@ def serve_waf(
         except OSError:
             return 65
         journal = JOURNAL_ROOT / f"{machine}.{WAF_NAMESPACE}"
-    if not journal.is_dir():
+    if not file_state.is_dir(journal):
         # The engine has never run on this node: nothing to read, and nothing wrong.
         output.write(_header(cursor=cursor or "", eof=True, reset=False, sent=0))
         return 0

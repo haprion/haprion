@@ -315,13 +315,13 @@ def read_pkcs12(
         raise ImportError_("bad_input", "a PKCS#12 file and its bytes are two sources")
 
     if path is not None:
-        if not path.is_file():
+        if not file_state.is_file(path):
             raise ImportError_("bad_input", f"the PKCS#12 file does not exist: {path}")
         if path.stat().st_size > MAX_CERTIFICATE_BYTES:
             raise ImportError_("bad_input", f"the PKCS#12 file is implausibly large: {path}")
     if password_file is not None and password is not None:
         raise ImportError_("bad_input", "a password file and a password are two passwords")
-    if password_file is not None and not password_file.is_file():
+    if password_file is not None and not file_state.is_file(password_file):
         raise ImportError_("bad_input", f"the password file does not exist: {password_file}")
     last = ""
     for extra in ((), ("-legacy",)):
@@ -482,7 +482,7 @@ def stored_key(store: Path, certificate_id: str) -> str | None:
     """
 
     path = store / certificate_id / PRIVKEY
-    if not path.is_file():
+    if not file_state.is_file(path):
         return None
     try:
         return path.read_text(encoding="ascii")
@@ -583,7 +583,7 @@ def _recover_replaced(store: Path, certificate_id: str) -> None:
 
     final = store / certificate_id
     previous = store / f".{certificate_id}.replaced"
-    if previous.is_dir() and not final.exists():
+    if file_state.is_dir(previous) and not file_state.exists(final):
         atomic_file.move(previous, final)
 
 
@@ -592,7 +592,7 @@ def _swap_into_place(store: Path, certificate_id: str, staging: Path) -> None:
 
     final = store / certificate_id
     previous: Path | None = None
-    if final.is_dir():
+    if file_state.is_dir(final):
         previous = store / f".{certificate_id}.replaced"
         shutil.rmtree(previous, ignore_errors=True)
         atomic_file.move(final, previous)
@@ -1293,7 +1293,7 @@ def import_authority(
         )
     if not CERTIFICATE_ID.fullmatch(certificate_id):
         raise ImportError_("bad_input", f"invalid certificate ID: {certificate_id!r}")
-    if (live / certificate_id).exists():
+    if file_state.exists(live / certificate_id):
         raise ImportError_(
             "already_exists",
             f"certbot has a lineage named {certificate_id!r}; choose another ID.",

@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any, Literal, TextIO, cast
 from uuid import UUID
 
-from haprion import atomic_file, exit_codes
+from haprion import atomic_file, exit_codes, file_state
 
 ROOT = Path("/var/lib/haprion/answers")
 #
@@ -165,7 +165,11 @@ class Kept(io.TextIOBase):
                 os.close(devnull)
 
     def begin(self, request_id: str) -> None:
-        if self._directory is None or self._fd is not None or not self._directory.is_dir():
+        if (
+            self._directory is None
+            or self._fd is not None
+            or not file_state.is_dir(self._directory)
+        ):
             return
         name = _name(request_id)
         if name is None:
@@ -291,7 +295,7 @@ def read(request_id: str, directory: Path = ROOT) -> Receipt:
     """What the receipt for `request_id` says; never waits."""
 
     name = _name(request_id)
-    if name is None or not directory.is_dir():
+    if name is None or not file_state.is_dir(directory):
         return Receipt("unavailable")
     try:
         fd = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)

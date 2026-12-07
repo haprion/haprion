@@ -931,7 +931,11 @@ def coverage(root: Path, cluster: Cluster) -> dict[str, tuple[str, ...]]:
     was briefly unreadable.
     """
 
-    if not root.is_dir():
+    try:
+        if not file_state.is_dir(root):
+            return {}
+    except OSError:
+        # A directory that cannot be told about is not checked, as a certificate that cannot be read is not.
         return {}
 
     covered: dict[str, tuple[str, ...]] = {}
@@ -985,7 +989,9 @@ def cert_list_result(
     # that it holds nothing, which is an answer, not an error. The root it
     # would be made in is what must exist.
     #
-    if not root.is_dir() and not (registry is not None and root.parent.is_dir()):
+    if not file_state.is_dir(root) and not (
+        registry is not None and file_state.is_dir(root.parent)
+    ):
         raise CertInventoryError(f"the certificate root {root} is not a directory")
     clock = now or datetime.now(UTC)
     renewed = renewed_fingerprints(letsencrypt_root)
@@ -1074,7 +1080,7 @@ def manager_result(
     interface is served with is said either way.
     """
 
-    if not root.is_dir():
+    if not file_state.is_dir(root):
         raise CertInventoryError(f"the certificate root {root} is not a directory")
     result: dict[str, Any] = {
         "interface_served": dict(interface_served) if interface_served is not None else None

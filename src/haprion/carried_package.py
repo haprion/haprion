@@ -10,12 +10,88 @@ project builds, and the one file that makes it the package it says it is.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import os
 import re
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+
+class file_state:
+    """`haprion.file_state`'s five questions, which this file cannot import: Python 3.13's answers on every
+    Python. A copy, held to the module by `tests/test_file_state_use.py`."""
+
+    @staticmethod
+    def exists(path: str | os.PathLike[str]) -> bool:
+        """`Path.exists`: something is there, a link followed."""
+
+        try:
+            os.stat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def lexists(path: str | os.PathLike[str]) -> bool:
+        """`os.path.lexists` as a question that raises: something is there, a link not followed."""
+
+        try:
+            os.lstat(path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def is_file(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_file`: a regular file, a link followed."""
+
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_dir(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_dir`: a directory, a link followed."""
+
+        try:
+            return stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
+    @staticmethod
+    def is_symlink(path: str | os.PathLike[str]) -> bool:
+        """`Path.is_symlink`."""
+
+        try:
+            return stat.S_ISLNK(os.lstat(path).st_mode)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+                return False
+            raise
+        except ValueError:
+            return False
+
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
 DPKG_DEB = "/usr/bin/dpkg-deb"
@@ -70,7 +146,7 @@ def _dpkg_deb(*arguments: str) -> bytes:
 def verify(carried: Carried, deb: Path, expected_sha256: str | None = None) -> tuple[str, str]:
     """The package's version and SHA-256, refused unless it is the package `carried` names."""
 
-    if not deb.is_file() or deb.is_symlink():
+    if not file_state.is_file(deb) or file_state.is_symlink(deb):
         raise PackageError("package must be a regular non-symlink file")
     if deb.stat().st_size > carried.max_bytes:
         raise PackageError("package exceeds its size limit")
@@ -107,7 +183,7 @@ def in_release(carried: Carried, release: Path | None = None) -> ReleasePackage 
 
     release = release or Path(__file__).resolve().parents[2]
     installation = release / "INSTALLATION.json"
-    if not installation.is_file():
+    if not file_state.is_file(installation):
         return None
     try:
         document = json.loads(installation.read_text(encoding="utf-8"))

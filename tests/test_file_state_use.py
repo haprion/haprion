@@ -65,7 +65,7 @@ def is_os_path(node: ast.expr) -> bool:
 def direct_questions(source: str) -> list[str]:
     """Each call that asks a path directly, as written."""
 
-    found = []
+    found: list[str] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom) and node.module in ("os.path", "posixpath"):
             found.extend(

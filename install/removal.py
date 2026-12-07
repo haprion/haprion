@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import pwd
 import shutil
+import stat
 import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -62,12 +63,43 @@ def public_key(line: str) -> str:
     return ""
 
 
+def _mode(path: Path, *, follow: bool = True) -> int | None:
+    try:
+        return (path.stat() if follow else path.lstat()).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def is_file(path: Path) -> bool:
+    """`Path.is_file`, except that an `OSError` is raised: from Python 3.14 on `is_file` says False for any.
+
+    A removal saves what it is about to remove (the registry, the policy, the keys); a
+    path that cannot be told about, taken for one that is not there, would be removed unsaved.
+    """
+
+    mode = _mode(path)
+    return mode is not None and stat.S_ISREG(mode)
+
+
+def is_dir(path: Path) -> bool:
+    """`Path.is_dir`, with the `OSError` raised (see `is_file`)."""
+
+    mode = _mode(path)
+    return mode is not None and stat.S_ISDIR(mode)
+
+
+def lexists(path: Path) -> bool:
+    """`os.path.lexists`, with the `OSError` raised (see `is_file`)."""
+
+    return _mode(path, follow=False) is not None
+
+
 def with_copies(host: Host, name: str) -> list[Path]:
     """A file and the `.replaced-*` copies install_file kept beside it."""
 
     path = host.path(name)
-    found = [path] if path.exists() or path.is_symlink() else []
-    if path.parent.is_dir():
+    found = [path] if lexists(path) else []
+    if is_dir(path.parent):
         found += sorted(path.parent.glob(path.name + ".replaced-*"))
     return found
 

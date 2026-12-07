@@ -45,6 +45,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from removal import (  # noqa: E402 - after the path and the bytecode switch above
     Host,
     Step,
+    is_dir,
+    is_file,
     public_key,
     ran,
     remove,
@@ -355,27 +357,27 @@ def plan(host: Host, stamp: str) -> list[Step]:
             f"{receiver_ids.get(account.pw_name, account.pw_name)}: the public key in {keys}"
         )
     registry_dir = host.path(registry_name).parent
-    if registry_dir.is_dir():
+    if is_dir(registry_dir):
         keep.found.append(f"the registry, {registry_dir}")
     #
     # The policy holds what no answer renders - the ndes block, an operator's
     # own edits - and after prod's reinstall only a snapshot had it (F30).
     #
     policy_file = host.path(POLICY)
-    if policy_file.is_file():
+    if is_file(policy_file):
         keep.found.append(f"the runtime policy, {POLICY}")
 
     def save() -> list[str]:
         failed: list[str] = []
         try:
             (saved / "receivers").mkdir(parents=True, mode=0o700)
-            if registry_dir.is_dir():
+            if is_dir(registry_dir):
                 shutil.copytree(registry_dir, saved / "registry")
-            if policy_file.is_file():
+            if is_file(policy_file):
                 shutil.copy2(policy_file, saved / "runtime-policy.yaml")
             for account in receivers:
                 keys = host.path(account.pw_dir) / ".ssh" / "authorized_keys"
-                lines = keys.read_text(encoding="utf-8").splitlines() if keys.is_file() else []
+                lines = keys.read_text(encoding="utf-8").splitlines() if is_file(keys) else []
                 public = [key for key in map(public_key, lines) if key]
                 name = receiver_ids.get(account.pw_name, account.pw_name)
                 (saved / "receivers" / f"{name}.pub").write_text("\n".join(public) + "\n")

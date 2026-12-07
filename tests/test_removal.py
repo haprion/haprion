@@ -10,6 +10,7 @@ file left on somebody's machine.
 
 from __future__ import annotations
 
+import errno
 import importlib.machinery
 import importlib.util
 import os
@@ -21,6 +22,7 @@ import unittest
 from pathlib import Path, PurePath
 from types import ModuleType
 from typing import Any
+from unittest import mock
 
 from haprion import accounts, node_package
 
@@ -345,6 +347,23 @@ class AManager(unittest.TestCase):
             (saved / "receivers" / "lb-01.example.com.pub").read_text(), "ssh-ed25519 AAAAkey\n"
         )
         self.assertTrue((saved / "registry" / "certificates.yaml").is_file())
+
+    def test_a_registry_that_cannot_be_told_about_stops_the_removal_before_it_removes(self) -> None:
+        """J1-04: `Path.is_dir` says False for `EIO` from Python 3.14 on; the registry went unsaved."""
+
+        registry = self.machine.path("/etc/haprion/registry")
+        real = os.stat
+
+        def refused(path: Any, *rest: Any, **keywords: Any) -> Any:
+            if str(path) == str(registry):
+                raise OSError(errno.EIO, "Input/output error")
+            return real(path, *rest, **keywords)
+
+        with mock.patch.object(os, "stat", refused), self.assertRaises(OSError):
+            self.main("--yes")
+
+        self.assertTrue((registry / "certificates.yaml").is_file())
+        self.assertEqual(list(self.machine.path("/root").glob("haprion-removed-*")), [])
 
     def test_the_runtime_policy_is_kept_with_the_registry(self) -> None:
         #

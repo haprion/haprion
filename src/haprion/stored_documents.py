@@ -58,6 +58,7 @@ import base64
 import json
 import os
 import pwd
+import stat
 import subprocess
 import sys
 from collections.abc import Collection, Mapping, Sequence
@@ -1098,7 +1099,7 @@ def cli_items(
         if not asked(kind, cli=True):
             return
         try:
-            held = (directory / file).is_file() if file else holds(directory)
+            held = present(directory / file) if file else holds(directory)
         except OSError as exc:
             skipped.append(f"skipped {what} in {directory}: {exc.strerror or type(exc).__name__}")
             return
@@ -1111,7 +1112,7 @@ def cli_items(
         try:
             files = (
                 sorted(each for each in directory.iterdir() if each.suffix == ".json")
-                if directory.is_dir()
+                if present(directory, directory=True)
                 else []
             )
         except OSError as exc:
@@ -1151,7 +1152,22 @@ def cli_items(
 def holds(directory: Path) -> bool:
     """Whether a directory holds anything; an `OSError` if it cannot be read."""
 
-    return directory.is_dir() and any(directory.iterdir())
+    return present(directory, directory=True) and any(directory.iterdir())
+
+
+def present(path: Path, *, directory: bool = False) -> bool:
+    """Whether a file (or a directory) is there; an `OSError` where it cannot be told.
+
+    Only a path that is not there is absent. `Path.is_file` and `is_dir` say False for
+    every `OSError` from Python 3.14 on, and raise some of them before: a state file
+    or a directory the process cannot read would be taken for one that holds nothing.
+    """
+
+    try:
+        mode = path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISDIR(mode) if directory else stat.S_ISREG(mode)
 
 
 def limited(lines: Sequence[str], rest: str) -> list[str]:

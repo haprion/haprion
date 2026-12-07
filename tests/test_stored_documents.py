@@ -12,6 +12,7 @@ import argparse
 import ast
 import base64
 import contextlib
+import errno
 import functools
 import io
 import json
@@ -2477,6 +2478,49 @@ class TheBmcAccountsAreThoseTheRegistryNames(Fixture):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("skipped the BMC accounts in ", done.stdout)
         self.assertIn("outcome: partly", done.stdout)
+
+    def test_a_file_or_directory_that_fails_to_be_told_is_named_for_every_sort_on_every_python(
+        self,
+    ) -> None:
+        """J1-04: `Path.is_file` and `is_dir` say False for any `OSError` from Python 3.14 on."""
+
+        policy = self.committed(TREE)
+        self.blocklist_state()
+        self.bmc_state()
+        self.path_list()
+        self.bmc_account(policy)
+        args = argparse.Namespace(
+            path_lists=str(self.root / "path-lists"),
+            blocklists=str(self.root / "blocklists"),
+            blocklist_state=str(self.root / "blocklist-state"),
+            bmc_state=str(self.root / "bmc"),
+            bmc_accounts=str(self.root / "bmc-accounts"),
+        )
+        real = os.stat
+        for name, where, said in (
+            ("the blocklist state", "blocklist-state/state.json", "the blocklist state in "),
+            ("the BMC state", "bmc/state.json", "the BMC state in "),
+            ("the path lists", "path-lists", "path lists in "),
+            ("the BMC accounts", "bmc-accounts", "the BMC accounts in "),
+        ):
+            target = str(self.root / where)
+
+            def failing(path: Any, *rest: Any, _target: str = target, **keywords: Any) -> Any:
+                if str(path) == _target:
+                    raise OSError(errno.EIO, "Input/output error")
+                return real(path, *rest, **keywords)
+
+            with self.subTest(name), mock.patch.object(os, "stat", failing):
+                skipped: list[str] = []
+                items = stored_documents.cli_items(args, None, {"bmc-a.example.com"}, skipped)
+                self.assertTrue(
+                    any(
+                        line.startswith(f"skipped {said}") and "Input/output" in line
+                        for line in skipped
+                    ),
+                    skipped,
+                )
+                self.assertFalse(any(item.label.startswith(said) for item in items))
 
 
 class RefusedByBothIsDecidedFileByFile(Fixture):

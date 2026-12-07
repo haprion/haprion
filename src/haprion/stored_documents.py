@@ -31,13 +31,18 @@ reservations file, one of the command line's files. What it will refuse only
 when that document is published (a saved change that `load_written` or the
 address rules of a write refuse) is named, and the change goes on. What the
 running release refuses too is named and does not hold the way back: a way out
-of an incident is not closed for a document that is already unreadable. What
+of an incident is not closed for a document that is already unreadable. That is
+decided file by file for the sorts that are many files in one directory, so a
+file only the target refuses stops the change beside one both refuse. What
 could not be asked is said as that and never as a refusal of the document.
 
 The interface's processes (the rollback and the update) read the documents as
 the web account does, and are asked as that account (`--ask-as`). The
 installer runs as root, as the command line's helpers do, and the target reads
-the command line's files itself, by path: nothing secret crosses a process.
+the command line's files itself, by path: nothing secret crosses a process. Of
+the BMC accounts it is asked those of the BMCs in the certificate registry, the
+only ones the command line opens; another file in the directory is named as
+skipped, for nothing reads it.
 
 Exit codes: 0 everything asked was read (or skipped, named); 1 the target
 refuses a document; 2 the target refuses the runtime policy; 3 the target

@@ -2396,6 +2396,27 @@ class TheBmcAccountsAreThoseTheRegistryNames(Fixture):
         self.assertNotIn("BMC account", done.stdout.replace("no BMC in the registry", ""))
         self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"))
 
+    def test_a_file_that_is_gone_when_the_target_reads_it_is_skipped_and_not_refused(self) -> None:
+        """Between the counter's listing and the target's reading, a BMC and its account may be removed."""
+
+        policy = self.committed(TREE)
+        self.acme(policy)
+        directory = self.root / "bmc-accounts"
+        directory.mkdir()
+        item = stored_documents.Item(
+            "bmc_account",
+            "the BMC accounts",
+            "",
+            "",
+            json.dumps(["gone.example.com"]).encode(),
+            str(directory),
+        )
+        _, answers = stored_documents.ask(
+            str(self.interpreter()), "", policy, secure=False, items=[item]
+        )
+        self.assertEqual([answer[0] for answer in answers], ["skipped"])
+        self.assertIn("gone.example.com", answers[0][1])
+
     def test_a_registered_bmc_without_a_file_is_no_row_and_no_line(self) -> None:
         policy = self.committed(TREE)
         self.acme(policy)

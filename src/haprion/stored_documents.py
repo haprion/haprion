@@ -16,9 +16,13 @@ installer. It reads the runtime policy, the cluster file and the certificate
 registry, the trees of every cluster and, where it is asked to, the database and
 the command line's own files. Whether another release reads them is answered
 only by that release's own readers, run in the *target*'s interpreter by a
-program that imports nothing else (`ASSESSMENT`). The counter is the release
-that wrote last, so it counts the most; the target is asked about what its own
-processes read, and only that.
+program that imports nothing else (`ASSESSMENT`). In the update and the
+installer the release asked is the one that counts, so it counts what it reads
+itself; in the rollback the release the package installed counts, the newest on
+disk. The target is asked about what its own processes read, and only that: a
+sort is asked on a way only where the way's target has a process that reads it
+(`READ_BY`), and a target that has no module of its own for a sort does not read
+it, which is said and does not stop the change.
 
 What the target refuses stops the change only where the target could not open
 the document itself: an object, a draft, a network description, the settings, a
@@ -53,6 +57,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from haprion import admin_file, blocklist_store, bmc_targets, cluster_settings, path_lists
 from haprion.config import ConfigError, load_policy, load_runtime_config
@@ -72,7 +77,7 @@ DATABASE_SECONDS = 60
 SHOWN = 5
 ADMIN_FILE = "/etc/haprion/ui-admin.conf"
 
-OK, REFUSED, UNASKED, SKIPPED = "ok", "refused", "unasked", "skipped"
+OK, REFUSED, UNASKED, SKIPPED, ABSENT = "ok", "refused", "unasked", "skipped", "absent"
 
 #
 # What the target is asked, by kind: the reader that its own processes read the
@@ -85,19 +90,31 @@ OK, REFUSED, UNASKED, SKIPPED = "ok", "refused", "unasked", "skipped"
 #
 # The command line's own files (`--cli`, the installer) are read by the target
 # itself, by path: `path_list`, `blocklist`, `dns_profile`, `ndes_profile`,
-# `bmc_state` and `path_lists_copy` (the copy of the lists a version carries).
+# `bmc_state`, `bmc_account` (sealed, opened with the installation's keys in the
+# target's process, which says only what it refuses) and `path_lists_copy` (the
+# copy of the lists a version carries). `settings_saved` is the saved settings
+# as a publish reads them.
 #
-# One program, run with `-I` in the target's interpreter. A release that lacks a
-# reader for a kind that is stored answers `unasked` for that kind, naming it.
+# One program, run with `-I` in the target's interpreter. A release that has no
+# module of its own for a sort (`ENTRY`) does not read the sort: `absent`. One
+# that has the module and lacks the reader answers `unasked` for that kind,
+# naming it.
 #
 ASSESSMENT = """\
 import base64
+import importlib
 import json
 import sys
 from contextlib import nullcontext
 from pathlib import Path
 
 FAULTS = (ImportError, AttributeError, TypeError, NameError, OSError)
+SHOWN = 5
+
+
+class Unreadable(OSError):
+    # What the target could not open: said, and not a refusal.
+    pass
 
 
 def _proxy():
@@ -144,15 +161,30 @@ def _reservations():
     return lambda item, document: load_reservations(document)
 
 
+def _said(found):
+    shown = found[:SHOWN]
+    if len(found) > SHOWN:
+        shown.append(f"and {len(found) - SHOWN} more")
+    return "; ".join(shown)
+
+
 def _each(item, names, read):
-    # What the target's own reader says of each file, named; a fault stays a fault.
+    # What the target's own reader says of each file, named, every file of them;
+    # a fault stays a fault. A refusal says more than a file it could not open.
+    refused, unopened = [], []
     for name in names:
         try:
             read(name)
+        except OSError as exc:
+            unopened.append(f"{name}: {' '.join(str(exc).split()) or type(exc).__name__}")
         except FAULTS:
             raise
         except Exception as exc:
-            raise ValueError(f"{name}: {exc}") from exc
+            refused.append(f"{name}: {exc}")
+    if refused:
+        raise ValueError(_said(refused))
+    if unopened:
+        raise Unreadable(_said(unopened))
     return len(names)
 
 
@@ -175,11 +207,15 @@ def _path_lists_copy():
 def _blocklist():
     from haprion import blocklist_store
 
+    return lambda item, document: len(blocklist_store.read_all(directory=Path(item["path"])))
+
+
+def _blocklist_state():
+    from haprion import blocklist_store
+
     def read(item, document):
-        found = blocklist_store.read_all(directory=Path(item["path"]))
-        if item["state"]:
-            blocklist_store.read_state(directory=Path(item["state"]))
-        return len(found)
+        blocklist_store.read_state(directory=Path(item["path"]))
+        return 1
 
     return read
 
@@ -215,7 +251,61 @@ def _ndes_profile():
 def _bmc_state():
     from haprion import bmc_targets
 
-    return lambda item, document: len(bmc_targets.read_state(Path(item["path"])))
+    def read(item, document):
+        bmc_targets.read_state(Path(item["path"]))
+        return 1
+
+    return read
+
+
+def _bmc_account():
+    from haprion import bmc_targets
+    from haprion.dns_profile_keys import KeyFileError, open_sealed, read_private_key
+
+    def read(item, document):
+        directory = Path(item["path"])
+        profiles = getattr(getattr(loaded, "acme", None), "dns_profiles", None)
+        if profiles is None or not profiles.private_keys:
+            raise Unreadable("the runtime policy names no key that opens an account")
+        try:
+            keys = [read_private_key(Path(p), require_secure=False) for p in profiles.private_keys]
+        except KeyFileError as exc:
+            raise Unreadable(f"a key that opens the accounts cannot be read: {exc}") from exc
+
+        def one(name):
+            # Opened here and in no other process; nothing of the box is kept or said.
+            # What the target could not open is told from what it refuses by the error's code
+            # and by trying the key, never by the words of a message.
+            try:
+                key_id, box = bmc_targets.read_account(name, directory=directory, require_secure=False)
+            except FAULTS:
+                raise
+            except bmc_targets.TargetError as exc:
+                if exc.code == "account_unreadable":
+                    raise ValueError(str(exc)) from None
+                raise Unreadable(str(exc)) from None
+            except Exception as exc:
+                raise ValueError(type(exc).__name__) from None
+            key = next((each for each in keys if each.key_id == key_id), None)
+            if key is None:
+                raise Unreadable("the key the account was sealed with is not this installation's")
+            try:
+                open_sealed(key, box)
+            except (KeyFileError, ValueError, UnicodeError):
+                raise Unreadable("the sealed account could not be opened") from None
+            try:
+                bmc_targets.open_account(keys, key_id, box, receiver_id=name)
+            except FAULTS:
+                raise
+            except bmc_targets.TargetError as exc:
+                raise ValueError(str(exc)) from None
+            except Exception as exc:
+                raise ValueError(type(exc).__name__) from None
+
+        names = sorted(p.stem for p in directory.glob("*.json"))
+        return _each(item, names, one)
+
+    return read
 
 
 BUILDERS = {
@@ -228,11 +318,14 @@ BUILDERS = {
     "path_list": _path_list,
     "path_lists_copy": _path_lists_copy,
     "blocklist": _blocklist,
+    "blocklist_state": _blocklist_state,
     "dns_profile": _dns_profile,
     "ndes_profile": _ndes_profile,
     "bmc_state": _bmc_state,
+    "bmc_account": _bmc_account,
+    "settings_saved": _settings,
 }
-FILES = {"path_list", "blocklist", "dns_profile", "ndes_profile", "bmc_state"}
+FILES = {"path_list", "blocklist", "blocklist_state", "dns_profile", "ndes_profile", "bmc_state", "bmc_account"}
 
 from haprion.config import load_policy
 
@@ -254,10 +347,21 @@ for item in json.load(sys.stdin):
     kind = item["kind"]
     if kind not in readers:
         try:
+            importlib.import_module(item["module"])
             readers[kind] = BUILDERS[kind]()
+        except ModuleNotFoundError as exc:
+            # Only the sort's own module missing is a release that does not read the sort.
+            readers[kind] = (
+                ("absent", item["module"])
+                if exc.name == item["module"]
+                else f"{type(exc).__name__}: {exc}"
+            )
         except Exception as exc:
             readers[kind] = f"{type(exc).__name__}: {exc}"
     reader = readers[kind]
+    if isinstance(reader, tuple):
+        results.append(list(reader))
+        continue
     if isinstance(reader, str):
         results.append(["unasked", reader])
         continue
@@ -333,12 +437,70 @@ ASKED: dict[tuple[str, str], str] = {
     ("haprion.blocklist_store", "read_all"): "blocklist",
     ("haprion.blocklist_store", "listing"): "blocklist",
     ("haprion.blocklist_store", "write"): "blocklist",
-    ("haprion.blocklist_store", "read_state"): "blocklist",
+    ("haprion.blocklist_store", "read_state"): "blocklist_state",
     ("haprion.dns_profiles", "read_materialized"): "dns_profile",
     ("haprion.ndes_profiles", "resolve"): "ndes_profile",
     ("haprion.bmc_targets", "read_state"): "bmc_state",
+    ("haprion.bmc_targets", "open_account"): "bmc_account",
 }
-KINDS = frozenset(ASKED.values()) | {"written", "network_saved"}
+
+#
+# The sorts the target is asked, each with its entry: the (module, function) of
+# the target's own reader that the program calls. A target that has no such
+# module does not read the sort. `READ_BY` says which process reads each sort,
+# the interface's (`ui`, `ui/src`) or the command line's (`cli`,
+# `src/haprion/cli`): the readers of the sort, `ASKED` and the entry, are
+# reached by a call from a function of that process. A test derives the table
+# from the calls between the modules (`tests/call_graph.py`) and holds it to
+# this copy; what the modules import does not say it, for the interface imports
+# `haprion.reservations` for its constants and runs `changes_publish` in its own
+# process.
+#
+ENTRY: dict[str, tuple[str, str]] = {
+    "proxy": ("haprion.proxy_model", "load_proxy"),
+    "written": ("haprion.proxy_model", "load_written"),
+    "network": ("haprion.managed_network", "load_document"),
+    "network_saved": ("haprion.managed_network", "load_document"),
+    "settings": ("haprion.cluster_settings", "load_document"),
+    "settings_saved": ("haprion.cluster_settings", "load_document"),
+    "reservations": ("haprion.reservations", "load_reservations"),
+    "path_list": ("haprion.path_lists", "read_all"),
+    "path_lists_copy": ("haprion.path_lists", "load_snapshot"),
+    "blocklist": ("haprion.blocklist_store", "read_all"),
+    "blocklist_state": ("haprion.blocklist_store", "read_state"),
+    "dns_profile": ("haprion.dns_profiles", "read_materialized"),
+    "ndes_profile": ("haprion.ndes_profiles", "resolve"),
+    "bmc_state": ("haprion.bmc_targets", "read_state"),
+    "bmc_account": ("haprion.bmc_targets", "open_account"),
+}
+UI, CLI = "ui", "cli"
+_BOTH = frozenset({UI, CLI})
+_CLI = frozenset({CLI})
+READ_BY: dict[str, frozenset[str]] = {
+    "proxy": _BOTH,
+    "written": _BOTH,
+    "network": _BOTH,
+    "network_saved": _BOTH,
+    "settings": _BOTH,
+    "settings_saved": _BOTH,
+    "reservations": _CLI,
+    "path_list": _CLI,
+    "path_lists_copy": _CLI,
+    "blocklist": _CLI,
+    "blocklist_state": _CLI,
+    "dns_profile": _CLI,
+    "ndes_profile": _CLI,
+    "bmc_state": _CLI,
+    "bmc_account": _CLI,
+}
+KINDS = frozenset(ENTRY)
+
+
+def asked(kind: str, *, cli: bool) -> bool:
+    """Whether a way asks a sort: its target has a process that reads it."""
+
+    return (CLI if cli else UI) in READ_BY[kind]
+
 
 #
 # What is read and is not asked, and why. The manual's phrase is the second
@@ -357,7 +519,6 @@ NOT_ASKED: dict[tuple[str, str], tuple[str, str]] = {
         "node state archives",
     ),
     ("haprion.blocklist_store", "open_secret"): (_SEALED, ""),
-    ("haprion.bmc_targets", "open_account"): (_SEALED, ""),
     ("haprion.cert_import", "import_authority"): (
         "the operator's own files, read at the import",
         "",
@@ -436,6 +597,14 @@ class Unasked(Exception):
         self.trace = trace
 
 
+class DatabaseUnasked(Unasked):
+    """The database did not answer; `detail` is what it, or the way to it, said."""
+
+    def __init__(self, why: str, detail: str) -> None:
+        super().__init__(why)
+        self.detail = detail
+
+
 @dataclass(frozen=True)
 class Names:
     """The three releases a text can be about, as the caller names them."""
@@ -455,7 +624,6 @@ class Item:
     vip: str
     document: bytes
     path: str = ""
-    state: str = ""
 
     @property
     def publish_only(self) -> bool:
@@ -469,23 +637,31 @@ class Item:
             "name": self.name,
             "vip": self.vip,
             "path": self.path,
-            "state": self.state,
+            "module": ENTRY[self.kind][0],
             "document": base64.b64encode(self.document).decode("ascii"),
         }
 
 
-PUBLISH_KINDS = frozenset({"written", "network_saved"})
+PUBLISH_KINDS = frozenset({"written", "network_saved", "settings_saved"})
 
-TREE_SORTS = ("proxy", "network", "settings", "reservations")
+# The trees' documents, as they are counted: (kind, one).
+TREE_SORTS = (
+    ("proxy", "object"),
+    ("network", "network description"),
+    ("settings", "cluster settings file"),
+    ("reservations", "reservations file"),
+)
 
 # The command line's own files, as they are counted: (kind, one, many).
 FILE_SORTS = (
     ("path_list", "path list", "path lists"),
     ("path_lists_copy", "copy of the path lists", "copies of the path lists"),
     ("blocklist", "blocklist", "blocklists"),
+    ("blocklist_state", "blocklist state", "blocklist states"),
     ("dns_profile", "DNS profile", "DNS profiles"),
     ("ndes_profile", "NDES profile", "NDES profiles"),
     ("bmc_state", "BMC state file", "BMC state files"),
+    ("bmc_account", "BMC account", "BMC accounts"),
 )
 
 PLURALS = {
@@ -610,6 +786,19 @@ def ask(
     return (None if refused is None else str(refused)), results
 
 
+def tree_prefixes(*, cli: bool) -> tuple[str, ...]:
+    """The places in a cluster's tree that hold a sort the way asks."""
+
+    places = {
+        "proxy": PROXY_PREFIX,
+        "network": network_location(),
+        "settings": cluster_settings.LOCATION,
+        "reservations": RESERVATIONS_PATH,
+        "path_lists_copy": path_lists.SNAPSHOT,
+    }
+    return tuple(place for kind, place in places.items() if asked(kind, cli=cli))
+
+
 def tree_items(
     cluster_id: str, vip: str, files: dict[str, bytes], skipped: list[str], *, cli: bool
 ) -> list[Item]:
@@ -633,11 +822,11 @@ def tree_items(
             items.append(
                 Item("reservations", f"reservations of cluster {cluster_id}", "", vip, document)
             )
-        elif cli and path == path_lists.SNAPSHOT:
+        elif path == path_lists.SNAPSHOT:
             items.append(
                 Item("path_lists_copy", f"path lists of cluster {cluster_id}", "", vip, document)
             )
-    return items
+    return [item for item in items if asked(item.kind, cli=cli)]
 
 
 def row_items(
@@ -645,14 +834,21 @@ def row_items(
     vips: Mapping[str, str],
     skipped: list[str],
     names: Names,
+    *,
+    cli: bool,
 ) -> tuple[list[Item], int, int]:
     """The documents the database holds: drafts, saved objects, saved network and settings.
 
     Answers them, and how many are drafts and how many saved changes. A saved
     document is asked twice where a write is held to more than an open: as the
     editor opens it, which holds the change back, and as a publish writes it,
-    which only says that it will be refused.
+    which only says that it will be refused. The command line never opens a
+    saved change: it reads it at a publish, so there every row is only the
+    second.
     """
+
+    def wanted(kind: str) -> bool:
+        return asked(kind, cli=cli) and (kind in PUBLISH_KINDS or not cli)
 
     items: list[Item] = []
     drafts = saved = 0
@@ -665,12 +861,15 @@ def row_items(
             continue
         label = f"{name} in cluster {cluster_id} ({stage})"
         document = row["yaml"].encode()
-        items.append(Item("proxy", label, name, vips[cluster_id], document))
+        kinds = ["proxy"]
         if stage == "saved":
             saved += 1
-            items.append(Item("written", label, name, vips[cluster_id], document))
+            kinds.append("written")
         else:
             drafts += 1
+        items.extend(
+            Item(kind, label, name, vips[cluster_id], document) for kind in kinds if wanted(kind)
+        )
     for row in rows.get("changes", []):
         cluster_id, kind = row["cluster"], row["kind"]
         if cluster_id not in vips:
@@ -687,10 +886,22 @@ def row_items(
         saved += 1
         label = f"{kind} of cluster {cluster_id} (saved)"
         document = row["document"].encode()
-        items.append(Item(kind, label, "", vips[cluster_id], document))
-        if kind == "network":
-            items.append(Item("network_saved", label, "", vips[cluster_id], document))
+        # The interface opens a saved change as the editor does, and a saved network also as a
+        # publish writes it. The saved settings are read the same way in both, so one sort says it.
+        # The command line reads a saved change only at a publish.
+        sorts = (
+            (f"{kind}_saved",) if cli else (kind, "network_saved") if kind == "network" else (kind,)
+        )
+        items.extend(
+            Item(sort, label, "", vips[cluster_id], document) for sort in sorts if wanted(sort)
+        )
     return items, drafts, saved
+
+
+ROW_KEYS = {
+    "drafts": ("cluster", "name", "stage", "yaml"),
+    "changes": ("cluster", "kind", "document"),
+}
 
 
 def database_rows(args: argparse.Namespace) -> dict[str, list[dict[str, str]]] | None:
@@ -698,7 +909,8 @@ def database_rows(args: argparse.Namespace) -> dict[str, list[dict[str, str]]] |
 
     Only the installer may go without one: a manager without the interface has
     no database, and what it says is that it did not ask. Whoever else is asked
-    needs it.
+    needs it. What the database does not answer is a `DatabaseUnasked`, which
+    the installer reads as a database it did not ask (`rows_or_note`).
     """
 
     try:
@@ -707,11 +919,12 @@ def database_rows(args: argparse.Namespace) -> dict[str, list[dict[str, str]]] |
         if args.cli:
             return None
         raise Unasked(f"{args.admin_file} is not there") from None
-    except (OSError, admin_file.AdminFileError) as exc:
-        raise Unasked(one_line(str(exc))) from exc
+    except (OSError, ValueError) as exc:
+        raise DatabaseUnasked(one_line(str(exc)), one_line(str(exc))) from exc
     name, role = values.get("DB_NAME"), values.get("DB_ROLE")
     if not name or not role:
-        raise Unasked(f"DB_NAME or DB_ROLE is not set in {args.admin_file}")
+        why = f"DB_NAME or DB_ROLE is not set in {args.admin_file}"
+        raise DatabaseUnasked(why, why)
     command = [
         "psql",
         "-U",
@@ -725,6 +938,10 @@ def database_rows(args: argparse.Namespace) -> dict[str, list[dict[str, str]]] |
         rows_query(saved_only=args.cli),
     ]
     said = "the database did not say its drafts and saved changes"
+
+    def unasked(detail: str) -> DatabaseUnasked:
+        return DatabaseUnasked(f"{said}: {detail}" if detail else said, detail)
+
     try:
         completed = subprocess.run(  # noqa: S603 - psql on PATH, fixed query
             command,
@@ -735,19 +952,63 @@ def database_rows(args: argparse.Namespace) -> dict[str, list[dict[str, str]]] |
             cwd="/",
         )
     except subprocess.TimeoutExpired:
-        raise Unasked(f"{said}: no answer within {DATABASE_SECONDS} s") from None
-    except OSError as exc:
-        raise Unasked(f"{said}: {type(exc).__name__}: {exc}") from exc
+        raise unasked(f"no answer within {DATABASE_SECONDS} s") from None
+    except (OSError, ValueError) as exc:
+        raise unasked(f"{type(exc).__name__}: {one_line(str(exc))}") from exc
     if completed.returncode != 0:
         lines = [line for line in completed.stderr.splitlines() if line.strip()]
-        raise Unasked(f"{said}: {one_line(lines[-1])}" if lines else said)
+        raise unasked(
+            one_line(lines[-1]) if lines else f"psql ended with code {completed.returncode}"
+        )
     try:
         rows = json.loads(completed.stdout)
         if not isinstance(rows, dict):
             raise ValueError("not an object with drafts and changes")
+        for section, keys in ROW_KEYS.items():
+            found = rows.get(section, [])
+            if not isinstance(found, list) or not all(
+                isinstance(each, dict) and all(isinstance(each.get(key), str) for key in keys)
+                for each in found
+            ):
+                raise ValueError(f"the {section} are not rows of {', '.join(keys)}")
     except ValueError as exc:
-        raise Unasked(f"the rows from the database could not be read: {exc}") from exc
-    return rows
+        raise DatabaseUnasked(
+            f"the rows from the database could not be read: {exc}",
+            f"the rows could not be read: {one_line(str(exc))}",
+        ) from exc
+    return cast("dict[str, list[dict[str, str]]]", rows)
+
+
+def rows_or_note(
+    args: argparse.Namespace,
+) -> tuple[dict[str, list[dict[str, str]]] | None, str, str]:
+    """The rows, or why there are none: (rows, the note that the database has none, the note that it did not answer).
+
+    The installer goes on without a database that does not answer: the command
+    line reads a saved change only at a publish, which needs the database, and an
+    installation must not wait for something it does not itself use. The
+    interface's ways need it, and a database that does not answer stops them.
+    """
+
+    try:
+        rows = database_rows(args)
+    except DatabaseUnasked as exc:
+        if not args.cli:
+            raise
+        return None, "", f"not asked: saved changes (the database did not answer: {exc.detail})"
+    except Exception as exc:
+        if not args.cli:
+            raise
+        # Whatever else goes wrong in asking the database is no reason to stop an installation.
+        detail = f"{type(exc).__name__}: {one_line(str(exc))}"
+        return None, "", f"not asked: saved changes (the database did not answer: {detail})"
+    if rows is None:
+        return (
+            None,
+            "not asked: drafts and saved changes (no interface database on this manager)",
+            "",
+        )
+    return rows, "", ""
 
 
 def cli_items(args: argparse.Namespace, policy: object, skipped: list[str]) -> list[Item]:
@@ -758,20 +1019,22 @@ def cli_items(args: argparse.Namespace, policy: object, skipped: list[str]) -> l
 
     found: list[Item] = []
 
-    def place(kind: str, what: str, directory: Path, state: Path | None = None) -> None:
+    def place(kind: str, what: str, directory: Path) -> None:
+        if not asked(kind, cli=True):
+            return
         try:
-            held = holds(directory) or (state is not None and holds(state))
+            held = holds(directory)
         except OSError as exc:
             skipped.append(f"skipped {what} in {directory}: {exc.strerror or type(exc).__name__}")
             return
         if held:
-            found.append(
-                Item(kind, f"{what} in {directory}", "", "", b"", str(directory), str(state or ""))
-            )
+            found.append(Item(kind, f"{what} in {directory}", "", "", b"", str(directory)))
 
     place("path_list", "path lists", Path(args.path_lists))
-    place("blocklist", "blocklists", Path(args.blocklists), Path(args.blocklist_state))
+    place("blocklist", "blocklists", Path(args.blocklists))
+    place("blocklist_state", "the blocklist state", Path(args.blocklist_state))
     place("bmc_state", "the BMC state", Path(args.bmc_state))
+    place("bmc_account", "the BMC accounts", Path(args.bmc_accounts))
     acme = getattr(policy, "acme", None)
     dns = getattr(acme, "dns_profiles", None)
     if dns is not None:
@@ -796,23 +1059,34 @@ def limited(lines: Sequence[str], rest: str) -> list[str]:
 
 
 def counts_line(
-    tree: Mapping[str, int],
     items: Sequence[Item],
     results: Sequence[tuple[str, str]],
     clusters: int,
     rows: tuple[int | None, int] | None,
+    *,
+    trees: int,
+    cli: bool,
 ) -> str:
-    """What was read, by sort. A file's sort counts the documents the target found in it.
+    """What was read, by sort. A file's sort counts the files the target found, one for a sort that is one file.
 
-    `rows` is (drafts or None where the drafts are not asked, saved changes) when the database was.
+    The trees' documents are the first `trees` items, those the way asks and the
+    target read: a sort the target has no module for was not read. `rows` is
+    (drafts or None where the drafts are not asked, saved changes) when the
+    database was.
     """
 
-    line = (
-        f"read {plural(tree['proxy'], 'object')}, "
-        f"{plural(tree['network'], 'network description')}, "
-        f"{plural(tree['settings'], 'cluster settings file')} and "
-        f"{plural(tree['reservations'], 'reservations file')} in {plural(clusters, 'cluster')}"
-    )
+    read = [
+        plural(
+            sum(
+                item.kind == kind and state != SKIPPED
+                for item, (state, _) in list(zip(items, results, strict=False))[:trees]
+            ),
+            one,
+        )
+        for kind, one in TREE_SORTS
+        if asked(kind, cli=cli)
+    ]
+    line = f"read {', '.join(read[:-1])} and {read[-1]} in {plural(clusters, 'cluster')}"
     files = []
     for kind, one, many in FILE_SORTS:
         if not any(item.kind == kind for item in items):
@@ -850,17 +1124,14 @@ def check(args: argparse.Namespace) -> int:
         print("outcome: unasked")
         return 3
 
+    cli = bool(args.cli)
     rows: dict[str, list[dict[str, str]]] | None = None
-    database_noted = ""
+    database_noted = database_failed = ""
     if args.rows_from_database:
         try:
-            rows = database_rows(args)
+            rows, database_noted, database_failed = rows_or_note(args)
         except Unasked as exc:
             return unasked(str(exc))
-        if rows is None:
-            database_noted = (
-                "not asked: drafts and saved changes (no interface database on this manager)"
-            )
     try:
         path_policy = load_policy(policy, require_secure=secure)
         runtime = load_runtime_config(path_policy, require_secure=secure)
@@ -874,14 +1145,7 @@ def check(args: argparse.Namespace) -> int:
     skipped: list[str] = []
     items: list[Item] = []
     clusters = 0
-    prefixes: tuple[str, ...] = (
-        PROXY_PREFIX,
-        network_location(),
-        cluster_settings.LOCATION,
-        RESERVATIONS_PATH,
-    )
-    if args.cli:
-        prefixes = (*prefixes, path_lists.SNAPSHOT)
+    prefixes = tree_prefixes(cli=cli)
     for cluster_id, cluster in sorted(runtime.clusters.items()):
         repo = Path(cluster.config_path)
         try:
@@ -894,16 +1158,20 @@ def check(args: argparse.Namespace) -> int:
             )
             continue
         clusters += 1
-        items.extend(tree_items(cluster_id, cluster.vip, files, skipped, cli=bool(args.cli)))
-    tree = {kind: sum(item.kind == kind for item in items) for kind in TREE_SORTS}
+        items.extend(tree_items(cluster_id, cluster.vip, files, skipped, cli=cli))
+    trees = len(items)
     counted: tuple[int | None, int] | None = None
     if rows is not None:
         more, found, saved = row_items(
-            rows, {key: value.vip for key, value in runtime.clusters.items()}, skipped, names
+            rows,
+            {key: value.vip for key, value in runtime.clusters.items()},
+            skipped,
+            names,
+            cli=cli,
         )
         items.extend(more)
-        counted = (None if args.cli else found, saved)
-    if args.cli:
+        counted = (None if cli else found, saved)
+    if cli:
         items.extend(cli_items(args, path_policy, skipped))
 
     def lines(results: Sequence[tuple[str, str]], *more: str) -> list[str]:
@@ -918,12 +1186,16 @@ def check(args: argparse.Namespace) -> int:
             ],
             "skipped",
         )
-        said.append(counts_line(tree, items, results, clusters, counted))
+        said.append(counts_line(items, results, clusters, counted, trees=trees, cli=cli))
         if database_noted:
             said.append(database_noted)
+        elif database_failed:
+            said.extend(
+                [database_failed, "not asked: drafts; the interface's update and rollback ask them"]
+            )
         elif rows is None:
             said.append("not asked: drafts and saved changes")
-        elif args.cli:
+        elif cli:
             said.append("not asked: drafts; the interface's update and rollback ask them")
         return [*said, *more]
 
@@ -948,6 +1220,12 @@ def check(args: argparse.Namespace) -> int:
         if exc.trace:
             print(exc.trace, file=sys.stderr)
         return finish(3, "unasked", [f"could not be asked: {names.target}: {exc}"])
+    results = [
+        (SKIPPED, f"{names.target} has no {why} and does not read it")
+        if state == ABSENT
+        else (state, why)
+        for state, why in results
+    ]
     if why_policy is not None:
         return finish(
             2,
@@ -1018,7 +1296,13 @@ def check(args: argparse.Namespace) -> int:
     said = lines(results, *extra)
     if stopped:
         return finish(1, "refused", said)
-    anything = skipped or both or at_publish or any(state == SKIPPED for state, _ in results)
+    anything = (
+        skipped
+        or both
+        or at_publish
+        or database_failed
+        or any(state == SKIPPED for state, _ in results)
+    )
     if anything:
         return finish(0, "partly" if items else "skipped", said)
     return finish(0, "ok", said)
@@ -1057,6 +1341,7 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--blocklists", default=str(blocklist_store.DEFINITIONS))
     one.add_argument("--blocklist-state", default=str(blocklist_store.STATE))
     one.add_argument("--bmc-state", default=str(bmc_targets.STATE_DIRECTORY))
+    one.add_argument("--bmc-accounts", default=str(bmc_targets.ACCOUNTS))
     return top
 
 

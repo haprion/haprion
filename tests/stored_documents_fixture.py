@@ -24,6 +24,7 @@ from pathlib import Path
 import yaml
 
 import haprion
+from haprion import bmc_targets, dns_profile_keys
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path(haprion.__file__).resolve().parents[1]
@@ -151,7 +152,10 @@ FAKE_MODULES: dict[str, str] = {
 
 
 class Fixture(unittest.TestCase):
+    _public: dns_profile_keys.DnsProfilePublicKey | None = None
+
     def setUp(self) -> None:
+        self._public = None
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
@@ -333,21 +337,78 @@ class Fixture(unittest.TestCase):
 
         directory = self.root / "bmc"
         bmc_targets.write_state(
-            {"bmc-a": bmc_targets.TargetState(address="192.0.2.30", port=443)}, directory
+            {"bmc-a.example.com": bmc_targets.TargetState(address="192.0.2.30", port=443)},
+            directory,
         )
         if newer:
             document = json.loads((directory / "state.json").read_text())
-            document["targets"]["bmc-a"]["future_key"] = 1
+            document["targets"]["bmc-a.example.com"]["future_key"] = 1
             (directory / "state.json").write_text(json.dumps(document))
         return directory / "state.json"
 
-    def dns_profile(self, policy: Path, *, newer: bool = False) -> Path:
+    def installation_key(self) -> tuple[Path, dns_profile_keys.DnsProfilePublicKey]:
+        """The installation's key pair: the private key's file, which the policy names, and the public key."""
+
+        path = self.root / "installation.key"
+        if self._public is None:
+            private, public = dns_profile_keys.generate()
+            path.write_text(dns_profile_keys.render_private_key(private))
+            path.chmod(0o600)
+            self._public = public
+        return path, self._public
+
+    def acme(self, policy: Path) -> Path:
+        """The runtime policy's `acme.dns_profiles`: the profiles' directory and the installation's key."""
+
         directory = self.root / "dns-profiles"
         directory.mkdir(exist_ok=True)
+        path, _ = self.installation_key()
         self.add_to_policy(
             policy,
-            acme={"dns_profiles": {"directory": str(directory), "private_keys": ["/k/dns.key"]}},
+            acme={"dns_profiles": {"directory": str(directory), "private_keys": [str(path)]}},
         )
+        return directory
+
+    #: What a BMC account holds, made up; no output of the check may carry either.
+    BMC_USER = "known-user-example"
+    BMC_PHRASE = "known-phrase-example"
+
+    def bmc_account(
+        self,
+        policy: Path,
+        receiver: str = "bmc-a.example.com",
+        *,
+        newer: bool = False,
+        sealed_for: str | None = None,
+        other_key: bool = False,
+    ) -> Path:
+        """A BMC's account as the installation keeps it: sealed with its key, in a file of its own.
+
+        `newer` seals one more key into the box, as a newer release would;
+        `sealed_for` binds the box to another BMC; `other_key` seals it with a key
+        that is not the installation's.
+        """
+
+        self.acme(policy)
+        _, public = self.installation_key()
+        if other_key:
+            public = dns_profile_keys.generate()[1]
+        record: dict[str, object] = {
+            "schema_version": bmc_targets.ACCOUNT_SCHEMA,
+            "receiver_id": sealed_for or receiver,
+            "key_id": public.key_id,
+            "username": self.BMC_USER,
+            "password": self.BMC_PHRASE,
+        }
+        if newer:
+            record["future_key"] = 1
+        box = dns_profile_keys.seal(public, json.dumps(record).encode())
+        directory = self.root / "bmc-accounts"
+        bmc_targets.write_account(receiver, public.key_id, box, directory=directory)
+        return directory / f"{receiver}.json"
+
+    def dns_profile(self, policy: Path, *, newer: bool = False) -> Path:
+        directory = self.acme(policy)
         (directory / "main").write_text("credentials\n")
         document = {
             "schema_version": 1,
@@ -365,9 +426,9 @@ class Fixture(unittest.TestCase):
         directory = self.root / "ndes-profiles"
         directory.mkdir(exist_ok=True)
         endpoint = "https://ndes.example.com/certsrv/mscep/mscep.dll"
+        self.acme(policy)
         self.add_to_policy(
             policy,
-            acme={"dns_profiles": {"directory": str(self.root / "dns"), "private_keys": ["/k/a"]}},
             ndes={
                 "servers": [{"endpoint": endpoint, "issuing_ca": str(self.root / "ca.pem")}],
                 "client_root": str(self.root / "ndes-client"),
@@ -444,6 +505,8 @@ class Fixture(unittest.TestCase):
             str(self.root / "blocklist-state"),
             "--bmc-state",
             str(self.root / "bmc"),
+            "--bmc-accounts",
+            str(self.root / "bmc-accounts"),
             *extra,
         ]
         if running is not None:

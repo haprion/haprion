@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import functools
 import io
 import os
 import pwd
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -24,6 +26,7 @@ from unittest import mock
 
 from haprion import managed_publish, stored_documents
 from haprion.config import ConfigError
+from tests.call_graph import Graph, read_sources
 from tests.stored_documents_fixture import (
     NETWORK,
     NETWORK_PATH,
@@ -107,7 +110,9 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
     def test_each_is_refused_by_the_target_and_named(self) -> None:
         for what, (document, label) in self.IN_THE_TREE.items():
             with self.subTest(what):
-                done = self.check(self.committed({**TREE, **document}), rows_json())
+                # The reservations are read by the command line only: the installer asks them.
+                cli = label.startswith("reservations")
+                done = self.check(self.committed({**TREE, **document}), rows_json(), cli=cli)
                 self.assertRefused(done, label)
         for what, (rows, label) in self.IN_THE_DATABASE.items():
             with self.subTest(what):
@@ -131,10 +136,19 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
         self.assertEqual(
             done.stdout.splitlines(),
             [
-                "read 1 object, 1 network description, 1 cluster settings file and "
-                "1 reservations file in 1 cluster; 1 draft and 3 saved changes",
+                "read 1 object, 1 network description and 1 cluster settings file in 1 cluster; "
+                "1 draft and 3 saved changes",
                 "outcome: ok",
             ],
+        )
+        done = self.check(
+            self.committed({**TREE, RESERVATIONS_PATH: RESERVATIONS}), rows_json(), cli=True
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(
+            done.stdout.splitlines()[0],
+            "read 1 object, 1 network description, 1 cluster settings file and "
+            "1 reservations file in 1 cluster; 0 saved changes",
         )
 
     # --- G01: the command line's own files, asked by the installer ---------------------------------
@@ -142,10 +156,14 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
     NEWER_FILES = {
         "path list": ("path lists in ", "does not have the path list shape"),
         "blocklist": ("blocklists in ", "does not have the blocklist shape"),
-        "blocklist state": ("blocklists in ", "does not have its shape"),
+        "blocklist state": ("the blocklist state in ", "does not have its shape"),
         "BMC state": ("the BMC state in ", "is not the BMC state file"),
         "DNS profile": ("DNS profiles in ", "main: the DNS profile metadata has the wrong shape"),
         "NDES profile": ("NDES profiles in ", "main: NDES profile record has an invalid shape"),
+        "BMC account": (
+            "the BMC accounts in ",
+            "bmc-a.example.com: the opened account has an invalid shape",
+        ),
     }
 
     def command_line_files(self, policy: Path, *, newer: str = "") -> None:
@@ -155,6 +173,7 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
         self.blocklist(newer=newer == "blocklist")
         self.blocklist_state(newer=newer == "blocklist state")
         self.bmc_state(newer=newer == "BMC state")
+        self.bmc_account(policy, newer=newer == "BMC account")
         self.dns_profile(policy, newer=newer == "DNS profile")
         self.ndes_profile(policy, newer=newer == "NDES profile")
 
@@ -166,8 +185,8 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
         self.assertEqual(
             done.stdout.splitlines()[0],
             "read 1 object, 1 network description, 1 cluster settings file and 0 reservations "
-            "files in 1 cluster; 1 path list, 1 blocklist, 1 DNS profile, 1 NDES profile, "
-            "1 BMC state file; 0 saved changes",
+            "files in 1 cluster; 1 path list, 1 blocklist, 1 blocklist state, 1 DNS profile, 1 NDES profile, "
+            "1 BMC state file, 1 BMC account; 0 saved changes",
         )
         self.assertTrue(done.stdout.rstrip().endswith("outcome: ok"))
 
@@ -202,13 +221,29 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("refused path lists of cluster alpha:", done.stdout)
 
-    def test_a_target_without_the_reader_but_with_the_files_could_not_be_asked(self) -> None:
+    def test_a_target_without_the_module_of_a_sort_does_not_read_it_and_is_not_stopped(
+        self,
+    ) -> None:
         policy = self.committed(TREE)
         self.path_list()
         done = self.check(policy, rows_json(), cli=True, target=self.fake_target("target"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(
+            "skipped path lists in "
+            f"{self.root / 'path-lists'}: the target release has no haprion.path_lists "
+            "and does not read it",
+            done.stdout,
+        )
+        self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"))
+
+    def test_a_target_with_the_module_and_without_the_reader_could_not_be_asked(self) -> None:
+        policy = self.committed(TREE)
+        self.path_list()
+        target = self.fake_target("target", path_lists="def listing(directory):\n    return []\n")
+        done = self.check(policy, rows_json(), cli=True, target=target)
         self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
         self.assertIn("could not be asked: path lists in", done.stdout)
-        self.assertIn("path_lists", done.stdout)
+        self.assertIn("read_all", done.stdout)
 
     def test_a_target_without_the_reader_and_without_the_files_is_not_asked(self) -> None:
         done = self.check(self.committed(TREE), rows_json(), cli=True, target=self.fake_target("t"))
@@ -249,7 +284,11 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
         self.command_line_files(policy)
         done = self.check(policy, rows_json(), cli=True, target=last)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("1 path list, 1 blocklist, 1 DNS profile, 1 NDES profile", done.stdout)
+        self.assertIn(
+            "1 path list, 1 blocklist, 1 blocklist state, 1 DNS profile, 1 NDES profile, 1 BMC state file, "
+            "1 BMC account",
+            done.stdout,
+        )
         for newer, (label, _) in self.NEWER_FILES.items():
             with self.subTest(newer):
                 policy = self.committed(TREE)
@@ -296,6 +335,8 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
             "--path-lists",
             str(self.root / "none"),
             "--bmc-state",
+            str(self.root / "none"),
+            "--bmc-accounts",
             str(self.root / "none"),
             "--blocklist-state",
             str(self.root / "none"),
@@ -539,11 +580,29 @@ class OnlyARefusalByTheTargetsModelIsARefusal(Fixture):
 
     def test_a_model_function_the_target_lacks_for_a_stored_kind_is_named(self) -> None:
         policy = self.committed(TREE)
-        target = self.fake_target("target", managed_network=None)
+        target = self.fake_target("target", managed_network="def location():\n    return 'x'\n")
         done = self.check(policy, rows_json(), target=target)
         self.refused_as_unasked(done)
         self.assertIn("network of cluster alpha", done.stdout)
-        self.assertIn("managed_network", done.stdout)
+        self.assertIn("load_document", done.stdout)
+
+    def test_a_model_the_target_lacks_for_a_stored_kind_is_one_it_does_not_read(self) -> None:
+        policy = self.committed(TREE)
+        target = self.fake_target("target", managed_network=None)
+        done = self.check(policy, rows_json(), target=target)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(
+            "skipped network of cluster alpha: the target release has no haprion.managed_network "
+            "and does not read it",
+            done.stdout,
+        )
+        self.assertIn("outcome: partly", done.stdout)
+        # A module that is there and imports one that is not is not the sort's own module missing.
+        broken = self.fake_target(
+            "other",
+            managed_network="import haprion.not_a_module\ndef location():\n    return 'x'\n",
+        )
+        self.refused_as_unasked(self.check(policy, rows_json(), target=broken))
 
     def test_a_function_the_target_lacks_for_a_kind_nothing_stores_is_not_asked(self) -> None:
         policy = self.committed({PROXY + "shop.yaml": SHOP})
@@ -636,7 +695,7 @@ class OnlyARefusalByTheTargetsModelIsARefusal(Fixture):
         """What is known is said with what could not be asked, and not left for the next run."""
 
         policy = self.committed({**TREE, PROXY + "shop.yaml": NEWER})
-        target = self.fake_target("target", cluster_settings=None)
+        target = self.fake_target("target", cluster_settings="def other():\n    return 1\n")
         done = self.check(policy, rows_json(), target=target)
         self.assertEqual(done.returncode, 3, done.stdout)
         self.assertIn("refused shop in cluster alpha:", done.stdout)
@@ -677,10 +736,13 @@ class OnlyARefusalByTheTargetsModelIsARefusal(Fixture):
         for label in (
             "shop in cluster alpha:",
             "network of cluster alpha:",
-            "reservations of cluster alpha:",
             "a in cluster alpha (draft):",
         ):
             self.assertIn(f"refused {label}", done.stdout)
+        # The reservations are the installer's.
+        done = self.check(newer, rows_json(), target=last, cli=True)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("refused reservations of cluster alpha:", done.stdout)
         # What is stored in the database is asked in its own run: the lines are limited to five.
         done = self.check(self.committed(tree), newer_rows, target=last)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
@@ -944,6 +1006,8 @@ class TheDatabaseIsAskedByTheCommand(Fixture):
                 str(self.root / "blocklist-state"),
                 "--bmc-state",
                 str(self.root / "bmc"),
+                "--bmc-accounts",
+                str(self.root / "bmc-accounts"),
             ]
             with (
                 mock.patch.object(subprocess, "run", spy),
@@ -1118,8 +1182,8 @@ class WhatIsSaid(Fixture):
             [
                 "skipped cluster alpha: the repository is not on a branch. Publishing moves a "
                 "branch, so a branch must be checked out.",
-                "read 0 objects, 0 network descriptions, 0 cluster settings files and 0 reservations "
-                "files in 0 clusters; 0 drafts and 0 saved changes",
+                "read 0 objects, 0 network descriptions and 0 cluster settings files in 0 clusters; "
+                "0 drafts and 0 saved changes",
                 "outcome: skipped",
             ],
         )
@@ -1170,8 +1234,7 @@ class WhatIsSaid(Fixture):
         done = self.check(policy, rows_json())
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(
-            "read 0 objects, 0 network descriptions, 0 cluster settings files and 0 reservations "
-            "files in 0 clusters",
+            "read 0 objects, 0 network descriptions and 0 cluster settings files in 0 clusters",
             done.stdout,
         )
         self.assertTrue(done.stdout.rstrip().endswith("outcome: ok"))
@@ -1274,6 +1337,788 @@ class WhatIsSaid(Fixture):
         rows = rows_json(drafts=[row("alpha", "b", "saved", SHOP)])
         done = self.check(self.committed(TREE), rows)
         self.assertIn("0 drafts and 1 saved change", done.stdout)
+
+
+PROCESSES = {stored_documents.UI: ("haprion_ui",), stored_documents.CLI: ("haprion.cli",)}
+
+
+@functools.cache
+def base_graph() -> Graph:
+    return Graph(read_sources(ROOT / "src", ROOT / "ui/src"))
+
+
+def call_graph(extra: Mapping[str, str] | None = None) -> Graph:
+    """The calls between the modules of `src/haprion` and `ui/src`, with modules added to a copy."""
+
+    found = base_graph()
+    return found.extended(extra) if extra else found
+
+
+def readers_of(graph: Graph, kind: str) -> set[tuple[str, str]]:
+    """What reads a sort: the entry the target is asked through, and every reader `ASKED` names for it."""
+
+    entry = stored_documents.ENTRY[kind]
+    return {entry} | {key for key, sort in stored_documents.ASKED.items() if sort == kind}
+
+
+def derived_read_by(graph: Graph) -> dict[str, frozenset[str]]:
+    """For each sort, the processes with a function that reaches one of its readers."""
+
+    found: dict[str, frozenset[str]] = {}
+    for kind in stored_documents.ENTRY:
+        processes: set[str] = set()
+        for reader in readers_of(graph, kind):
+            processes |= graph.read_by(reader, PROCESSES)
+        found[kind] = frozenset(processes)
+    return found
+
+
+def unreached(graph: Graph, asked: Mapping[tuple[str, str], str]) -> list[tuple[str, str]]:
+    """The readers a table names under a sort that the sort's entry does not reach.
+
+    A reader is reached when the entry calls it, or the two are in one module and end
+    in the same strict check of the keys of a document (`read_all` and `listing` of a
+    store both end in its one reader of a file).
+    """
+
+    def strict(start: tuple[str, str]) -> set[tuple[str, str]]:
+        return {
+            node
+            for node in graph.reach(start)
+            if any(
+                EveryStrictReaderOfAStoredDocumentIsAskedOrNamed.is_strict(function)
+                for function in graph.functions.get(node, ())
+            )
+        }
+
+    lost = []
+    for key, kind in asked.items():
+        if kind == "policy":
+            continue
+        entry = stored_documents.ENTRY[kind]
+        if key not in graph.defined or not (
+            key == entry
+            or key in graph.reach(entry)
+            or (key[0] == entry[0] and strict(key) & strict(entry))
+        ):
+            lost.append(key)
+    return sorted(lost)
+
+
+class TheReaderColumnIsWhatTheCallsSay(unittest.TestCase):
+    """B564: which process reads a sort is derived from the calls between the modules, not held by hand."""
+
+    def test_every_sort_has_an_entry_a_reader_and_a_place_in_the_program(self) -> None:
+        found = re.search(r"BUILDERS = \{(.*?)\n\}", stored_documents.ASSESSMENT, re.DOTALL)
+        self.assertIsNotNone(found)
+        built = set(re.findall(r'^    "(\w+)":', found.group(1) if found else "", re.MULTILINE))
+        self.assertEqual(built, set(stored_documents.ENTRY))
+        self.assertEqual(set(stored_documents.READ_BY), set(stored_documents.ENTRY))
+        self.assertEqual(stored_documents.KINDS, frozenset(stored_documents.ENTRY))
+        graph = call_graph()
+        for kind, entry in stored_documents.ENTRY.items():
+            with self.subTest(kind):
+                self.assertIn(entry, graph.defined, "the entry is not a function of the module")
+
+    def test_the_table_is_the_one_the_calls_give_for_every_sort(self) -> None:
+        graph = call_graph()
+        derived = derived_read_by(graph)
+        for kind, processes in stored_documents.READ_BY.items():
+            with self.subTest(kind):
+                self.assertEqual(sorted(derived[kind]), sorted(processes))
+        # What the module imports do not say: the interface imports the reservations for constants.
+        self.assertEqual(stored_documents.READ_BY["reservations"], frozenset({"cli"}))
+        for kind in ("path_list", "blocklist", "dns_profile", "ndes_profile", "bmc_state"):
+            self.assertEqual(stored_documents.READ_BY[kind], frozenset({"cli"}), kind)
+        self.assertEqual(stored_documents.READ_BY["bmc_account"], frozenset({"cli"}))
+
+    def plant(self, process: str, kind: str, *, lazily: bool) -> dict[str, str]:
+        """A module of a process that calls the entry of a sort, as the code could spell it."""
+
+        module, function = stored_documents.ENTRY[kind]
+        spelled = (
+            f"def planted(argument):\n    from {module} import {function}\n    return {function}(argument)\n"
+            if lazily
+            else f"import {module} as reader\n\ndef planted(argument):\n    return reader.{function}(argument)\n"
+        )
+        return {f"{'haprion_ui' if process == 'ui' else 'haprion.cli'}.planted": spelled}
+
+    def test_a_caller_in_a_process_the_table_does_not_name_fails_the_test_for_every_sort(
+        self,
+    ) -> None:
+        for kind, processes in stored_documents.READ_BY.items():
+            for process in {"ui", "cli"} - processes:
+                for lazily in (True, False):
+                    with self.subTest(f"{kind} called from {process}, lazily={lazily}"):
+                        graph = call_graph(self.plant(process, kind, lazily=lazily))
+                        self.assertIn(process, derived_read_by(graph)[kind])
+                        self.assertNotEqual(derived_read_by(graph)[kind], processes)
+
+    def test_a_caller_through_another_module_is_followed_too(self) -> None:
+        module, function = stored_documents.ENTRY["reservations"]
+        graph = call_graph(
+            {
+                "haprion.middle": f"from {module} import {function} as get\n\ndef through(x):\n    return get(x)\n",
+                "haprion_ui.planted": "from haprion import middle\n\ndef planted(x):\n    return middle.through(x)\n",
+            }
+        )
+        self.assertIn("ui", derived_read_by(graph)["reservations"])
+
+    def test_every_asked_reader_is_reached_from_the_entry_of_its_sort(self) -> None:
+        graph = call_graph()
+        self.assertEqual(unreached(graph, stored_documents.ASKED), [])
+
+    def test_a_reader_under_the_wrong_sort_or_one_that_is_not_there_fails(self) -> None:
+        graph = call_graph()
+        wrong = {
+            **stored_documents.ASKED,
+            ("haprion.cluster_settings", "load_mapping"): "proxy",
+            ("haprion.foo", "load_x"): "network",
+        }
+        self.assertEqual(
+            unreached(graph, wrong),
+            [("haprion.cluster_settings", "load_mapping"), ("haprion.foo", "load_x")],
+        )
+
+
+class TheDatabaseNotAnsweringDoesNotStopTheInstaller(Fixture):
+    """H01: the command line needs nothing the interface keeps; the interface's ways need the database."""
+
+    def broken_admin_file(self, text: str) -> list[str]:
+        (self.root / "bad.conf").write_text(text)
+        return ["--rows-from-database", "--admin-file", str(self.root / "bad.conf")]
+
+    def failures(self) -> dict[str, tuple[str | None, bool, list[str]]]:
+        """Each way the database can fail to answer: (rows the stub answers, whether it fails, arguments)."""
+
+        directory = self.root / "a-directory"
+        directory.mkdir()
+        return {
+            "psql fails": (rows_json(), True, []),
+            "an answer that is not JSON": ("not json", False, []),
+            "an answer that is not an object": ("[]", False, []),
+            "an answer whose rows have no names": ('{"drafts": [{"cluster": "alpha"}]}', False, []),
+            "an answer whose changes are not a list": ('{"changes": 1}', False, []),
+            "an admin file that is not the grammar": (
+                None,
+                False,
+                self.broken_admin_file("DB_NAME=a b\n"),
+            ),
+            "an admin file without the names": (None, False, self.broken_admin_file("X=1\n")),
+            "an admin file that is a directory": (
+                None,
+                False,
+                ["--rows-from-database", "--admin-file", str(directory)],
+            ),
+            "an admin file that is no text": (
+                None,
+                False,
+                [
+                    *self.broken_admin_bytes(b"DB_NAME=\xff\xfe\n"),
+                ],
+            ),
+        }
+
+    def broken_admin_bytes(self, content: bytes) -> list[str]:
+        (self.root / "binary.conf").write_bytes(content)
+        return ["--rows-from-database", "--admin-file", str(self.root / "binary.conf")]
+
+    def test_every_way_the_database_fails_is_a_note_and_partly_for_the_installer(self) -> None:
+        policy = self.committed(TREE)
+        for what, (rows, fails, extra) in self.failures().items():
+            with self.subTest(what):
+                done = self.check(policy, rows, cli=True, fails=fails, extra=extra)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn(
+                    "not asked: saved changes (the database did not answer: ", done.stdout
+                )
+                self.assertIn(
+                    "not asked: drafts; the interface's update and rollback ask them", done.stdout
+                )
+                self.assertNotIn("saved change", done.stdout.split("\n")[0])
+                self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"), done.stdout)
+                self.assertNotIn("could not be asked", done.stdout)
+
+    def test_every_way_the_database_fails_stops_the_interfaces_ways(self) -> None:
+        policy = self.committed(TREE)
+        for what, (rows, fails, extra) in self.failures().items():
+            with self.subTest(what):
+                done = self.check(policy, rows, fails=fails, extra=extra)
+                self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+                self.assertIn("could not be asked: ", done.stdout)
+                self.assertTrue(done.stdout.rstrip().endswith("outcome: unasked"))
+
+    def test_a_database_that_does_not_answer_in_time_is_the_same(self) -> None:
+        policy = self.committed(TREE)
+        stub = self.root / "bin"
+        stub.mkdir(exist_ok=True)
+        (stub / "psql").write_text("#!/bin/bash\nsleep 20\n")
+        (stub / "psql").chmod(0o755)
+        (self.root / "ui-admin.conf").write_text("DB_NAME=d\nDB_ROLE=r\n")
+        for cli, code in ((True, 0), (False, 3)):
+            with self.subTest(f"cli={cli}"):
+                argv = [
+                    "check",
+                    "--target-python",
+                    str(self.interpreter()),
+                    "--policy",
+                    str(policy),
+                    "--plain",
+                    "--rows-from-database",
+                    "--admin-file",
+                    str(self.root / "ui-admin.conf"),
+                    "--path-lists",
+                    str(self.root / "none"),
+                    "--blocklists",
+                    str(self.root / "none"),
+                    "--blocklist-state",
+                    str(self.root / "none"),
+                    "--bmc-state",
+                    str(self.root / "none"),
+                    "--bmc-accounts",
+                    str(self.root / "none"),
+                    *(["--cli"] if cli else []),
+                ]
+                printed = io.StringIO()
+                with (
+                    mock.patch.object(stored_documents, "DATABASE_SECONDS", 1),
+                    mock.patch.dict(os.environ, {"PATH": f"{stub}:{os.environ['PATH']}"}),
+                    contextlib.redirect_stdout(printed),
+                ):
+                    self.assertEqual(stored_documents.main(argv), code, printed.getvalue())
+                self.assertIn("no answer within 1 s", printed.getvalue())
+
+    def test_a_psql_that_is_not_there_is_the_same(self) -> None:
+        policy = self.committed(TREE)
+        (self.root / "ui-admin.conf").write_text("DB_NAME=d\nDB_ROLE=r\n")
+        done = self.check(
+            policy,
+            extra=[
+                "--rows-from-database",
+                "--admin-file",
+                str(self.root / "ui-admin.conf"),
+                "--cli",
+            ],
+            env={**os.environ, "PATH": str(self.root / "empty")},
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("not asked: saved changes (the database did not answer: ", done.stdout)
+
+    def test_a_manager_without_the_interface_is_as_before(self) -> None:
+        done = self.check(
+            self.committed(TREE),
+            extra=["--rows-from-database", "--admin-file", str(self.root / "none.conf"), "--cli"],
+        )
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("(no interface database on this manager)", done.stdout)
+        self.assertTrue(done.stdout.rstrip().endswith("outcome: ok"))
+
+
+class AWayAsksOnlyTheSortsItsTargetReads(Fixture):
+    """B564, H02, H04: the sorts a way asks are those `READ_BY` names for it, and saved changes are the installer's to publish."""
+
+    def sorts_asked(self, *, cli: bool) -> set[str]:
+        """Every kind of document a way puts to the target, with each kind of stored document present."""
+
+        policy = self.committed(
+            {
+                **TREE,
+                RESERVATIONS_PATH: RESERVATIONS,
+                "managed/path-lists.yaml": "schema: 1\nlists: {}\n",
+            }
+        )
+        self.path_list()
+        self.blocklist()
+        self.blocklist_state()
+        self.bmc_state()
+        self.bmc_account(policy)
+        self.dns_profile(policy)
+        self.ndes_profile(policy)
+        rows = rows_json(
+            drafts=[row("alpha", "a", "draft", SHOP), row("alpha", "b", "saved", SHOP)],
+            changes=[change("alpha", "network", NETWORK), change("alpha", "settings", SETTINGS)],
+        )
+        asked: list[str] = []
+
+        def record(
+            python: str, path: str, policy: Path, **kwargs: Any
+        ) -> tuple[str | None, list[tuple[str, str]]]:
+            asked.extend(item.kind for item in kwargs["items"])
+            return None, [("ok", "")] * len(kwargs["items"])
+
+        done = io.StringIO()
+        with (
+            mock.patch.object(stored_documents, "ask", record),
+            mock.patch.dict(os.environ, self.database(rows)),
+            contextlib.redirect_stdout(done),
+        ):
+            code = stored_documents.main(
+                [
+                    "check",
+                    "--target-python",
+                    "x",
+                    "--policy",
+                    str(policy),
+                    "--plain",
+                    "--rows-from-database",
+                    "--admin-file",
+                    str(self.root / "ui-admin.conf"),
+                    "--path-lists",
+                    str(self.root / "path-lists"),
+                    "--blocklists",
+                    str(self.root / "blocklists"),
+                    "--blocklist-state",
+                    str(self.root / "blocklist-state"),
+                    "--bmc-state",
+                    str(self.root / "bmc"),
+                    "--bmc-accounts",
+                    str(self.root / "bmc-accounts"),
+                    *(["--cli"] if cli else []),
+                ]
+            )
+        self.assertEqual(code, 0, done.getvalue())
+        return set(asked)
+
+    def test_the_interfaces_ways_ask_the_sorts_the_interface_reads_and_no_other(self) -> None:
+        # The saved settings are read as the settings are on this way, so the one sort asks them.
+        wanted = {kind for kind, by in stored_documents.READ_BY.items() if "ui" in by} - {
+            "settings_saved"
+        }
+        self.assertEqual(self.sorts_asked(cli=False), wanted)
+        self.assertNotIn("reservations", wanted)
+
+    def test_the_installer_asks_the_sorts_the_command_line_reads_and_no_other(self) -> None:
+        wanted = {kind for kind, by in stored_documents.READ_BY.items() if "cli" in by}
+        self.assertEqual(self.sorts_asked(cli=True), wanted)
+        self.assertEqual(wanted, set(stored_documents.ENTRY))
+
+    def test_the_reservations_stop_only_the_installer(self) -> None:
+        policy = self.committed({**TREE, RESERVATIONS_PATH: NEWER_RESERVATIONS})
+        done = self.check(policy, rows_json())
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("reservations", done.stdout)
+        self.assertEqual(self.check(policy, rows_json(), cli=True).returncode, 1)
+
+    SAVED = {
+        "a saved object": (
+            drafts(("alpha", "blog", "saved", NEWER)),
+            "blog in cluster alpha (saved)",
+        ),
+        "a saved network": (
+            rows_json(changes=[change("alpha", "network", NEWER_NETWORK)]),
+            "network of cluster alpha (saved)",
+        ),
+        "saved settings": (
+            rows_json(changes=[change("alpha", "settings", NEWER_SETTINGS)]),
+            "settings of cluster alpha (saved)",
+        ),
+    }
+
+    def test_a_saved_change_the_command_line_reads_only_at_a_publish_does_not_stop_it(self) -> None:
+        for what, (rows, label) in self.SAVED.items():
+            with self.subTest(what):
+                done = self.check(self.committed(TREE), rows, cli=True)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn(f"will be refused at publish until corrected: {label}: ", done.stdout)
+                self.assertNotIn("\nrefused ", "\n" + done.stdout)
+                self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"))
+                self.assertEqual(done.stdout.count(label), 1)
+                again = self.check(self.committed(TREE), rows)
+                self.assertEqual(again.returncode, 1, again.stdout)
+                self.assertIn(f"refused {label}", again.stdout)
+
+    def test_a_draft_the_database_answers_is_not_the_installers(self) -> None:
+        done = self.check(self.committed(TREE), drafts(("alpha", "blog", "draft", NEWER)), cli=True)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertNotIn("blog", done.stdout)
+
+    def test_the_saved_settings_are_counted_on_both_ways_and_read_as_the_settings_are(self) -> None:
+        rows = rows_json(changes=[change("alpha", "settings", SETTINGS)])
+        for cli in (False, True):
+            done = self.check(self.committed(TREE), rows, cli=cli)
+            self.assertEqual(done.returncode, 0, done.stdout)
+            self.assertIn("1 saved change", done.stdout)
+
+
+class ASortTheTargetHasNoModuleFor(Fixture):
+    """B564: a target without the module of a sort does not read the sort, which is said and does not stop."""
+
+    def scenario(self, kind: str, policy: Path) -> tuple[str | None, bool, Path]:
+        """What makes the installed release hold a document of the sort: (rows, installer, policy)."""
+
+        tree = {
+            "proxy": {PROXY + "shop.yaml": SHOP},
+            "network": {NETWORK_PATH: NETWORK},
+            "settings": {SETTINGS_PATH: SETTINGS},
+            "reservations": {RESERVATIONS_PATH: RESERVATIONS},
+            "path_lists_copy": {"managed/path-lists.yaml": "schema: 1\nlists: {}\n"},
+        }
+        rows = {
+            "written": drafts(("alpha", "blog", "saved", SHOP)),
+            "network_saved": rows_json(changes=[change("alpha", "network", NETWORK)]),
+            "settings_saved": rows_json(changes=[change("alpha", "settings", SETTINGS)]),
+        }
+        files = {
+            "path_list": lambda: self.path_list(),
+            "blocklist": lambda: self.blocklist(),
+            "blocklist_state": lambda: self.blocklist_state(),
+            "dns_profile": lambda: self.dns_profile(policy),
+            "ndes_profile": lambda: self.ndes_profile(policy),
+            "bmc_state": lambda: self.bmc_state(),
+            "bmc_account": lambda: self.bmc_account(policy),
+        }
+        if kind in files:
+            files[kind]()
+        needs_cli = kind in files or kind in ("reservations", "path_lists_copy")
+        document = tree.get(kind, {})
+        return (
+            rows.get(kind, rows_json()),
+            needs_cli,
+            self.committed({**document}) if document else policy,
+        )
+
+    def test_every_sort_is_skipped_for_a_target_without_its_module(self) -> None:
+        for kind, (module, _) in stored_documents.ENTRY.items():
+            with self.subTest(kind):
+                policy = self.committed({PROXY + "keep.yaml": SHOP})
+                rows, cli, held = self.scenario(kind, self.committed({}))
+                if kind in ("dns_profile", "ndes_profile", "bmc_account"):
+                    held = policy = self.committed({})
+                    self.scenario(kind, policy)
+                held = held if held != policy else policy
+                short = module.removeprefix("haprion.")
+                done = self.check(
+                    held, rows, cli=cli, target=self.fake_target("target", **{short: None})
+                )
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn(f"has no {module} and does not read it", done.stdout)
+                self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"), done.stdout)
+                self.assertNotIn("could not be asked", done.stdout)
+                self.assertNotIn("refused", done.stdout)
+
+    def test_every_sort_is_unasked_for_a_target_that_has_the_module_and_not_the_reader(
+        self,
+    ) -> None:
+        for kind, (module, _) in stored_documents.ENTRY.items():
+            with self.subTest(kind):
+                policy = self.committed({})
+                rows, cli, held = self.scenario(kind, policy)
+                short = module.removeprefix("haprion.")
+                done = self.check(
+                    held, rows, cli=cli, target=self.fake_target("target", **{short: "pass\n"})
+                )
+                self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+                self.assertIn("could not be asked: ", done.stdout)
+                self.assertTrue(done.stdout.rstrip().endswith("outcome: unasked"), done.stdout)
+
+    def test_every_sort_has_a_scenario(self) -> None:
+        for kind in stored_documents.ENTRY:
+            with self.subTest(kind):
+                self.scenario(kind, self.committed({}))
+
+
+class TheBmcAccountsAreOpenedByTheTargetAndSayNothingOfWhatIsInThem(Fixture):
+    """H03: the accounts are stored sealed and opened at every install; the target opens them as root."""
+
+    def check_accounts(self, policy: Path, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return self.check(policy, rows_json(), cli=True, **kwargs)
+
+    def assert_silent(self, done: subprocess.CompletedProcess[str]) -> None:
+        for value in (self.BMC_USER, self.BMC_PHRASE):
+            self.assertNotIn(value, done.stdout + done.stderr)
+
+    def test_an_account_the_target_opens_is_counted(self) -> None:
+        policy = self.committed(TREE)
+        self.bmc_account(policy)
+        self.bmc_account(policy, "bmc-b.example.com")
+        done = self.check_accounts(policy)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("2 BMC accounts", done.stdout)
+        self.assertTrue(done.stdout.rstrip().endswith("outcome: ok"))
+        self.assert_silent(done)
+
+    def test_a_form_the_target_refuses_stops_it_and_names_the_file_and_not_the_account(
+        self,
+    ) -> None:
+        for what, flags, why in (
+            ("a newer form", {"newer": True}, "the opened account has an invalid shape"),
+            (
+                "another BMC's",
+                {"sealed_for": "bmc-z.example.com"},
+                "the sealed account belongs to another BMC",
+            ),
+        ):
+            with self.subTest(what):
+                policy = self.committed(TREE)
+                self.bmc_account(policy, **flags)
+                done = self.check_accounts(policy)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn(
+                    f"refused the BMC accounts in {self.root / 'bmc-accounts'}: bmc-a.example.com: {why}",
+                    done.stdout,
+                )
+                self.assertTrue(done.stdout.rstrip().endswith("outcome: refused"))
+                self.assert_silent(done)
+
+    def test_an_account_no_key_of_the_installation_opens_is_named_as_skipped(self) -> None:
+        policy = self.committed(TREE)
+        self.bmc_account(policy, other_key=True)
+        done = self.check_accounts(policy)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("skipped the BMC accounts in ", done.stdout)
+        self.assertIn(
+            "bmc-a.example.com: the key the account was sealed with is not this installation's",
+            done.stdout,
+        )
+        self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"))
+        self.assert_silent(done)
+
+    def test_a_policy_with_no_key_or_a_key_that_cannot_be_read_is_skipped_and_named(self) -> None:
+        policy = self.committed(TREE)
+        self.bmc_account(policy)
+        key, _ = self.installation_key()
+        for what, change_it in (
+            ("an unreadable key", lambda: key.write_text("not a key\n")),
+            ("no key file", lambda: key.unlink()),
+        ):
+            with self.subTest(what):
+                change_it()
+                done = self.check_accounts(policy)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn("skipped the BMC accounts in ", done.stdout)
+                self.assertIn("a key that opens the accounts cannot be read", done.stdout)
+                self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"))
+        shutil.rmtree(self.root / "bmc-accounts")
+        bare = self.committed(TREE)
+        done = self.check_accounts(bare)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertNotIn("BMC account", done.stdout)
+        self.assertIn("outcome: ok", done.stdout)
+
+    def test_a_policy_that_names_no_profiles_skips_the_accounts(self) -> None:
+        policy = self.committed(TREE)
+        self.bmc_account(policy)
+        import yaml
+
+        document = yaml.safe_load(policy.read_text())
+        del document["acme"]
+        policy.write_text(yaml.safe_dump(document))
+        done = self.check_accounts(policy)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("the runtime policy names no key that opens an account", done.stdout)
+        self.assertIn("outcome: partly", done.stdout)
+
+    def test_a_file_that_is_no_account_is_refused_and_a_name_that_is_no_bmc_is_skipped(
+        self,
+    ) -> None:
+        policy = self.committed(TREE)
+        directory = self.bmc_account(policy).parent
+        (directory / "bmc-b.example.com.json").write_text("not json")
+        done = self.check_accounts(policy)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("bmc-b.example.com: ", done.stdout)
+        self.assertIn("is not an account file", done.stdout)
+        (directory / "bmc-b.example.com.json").unlink()
+        (directory / "notes.json").write_text("x")
+        done = self.check_accounts(policy)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("notes: not a BMC's name or address", done.stdout)
+        self.assertIn("outcome: partly", done.stdout)
+
+    def test_what_the_target_cannot_open_is_told_by_the_code_and_not_by_the_words(self) -> None:
+        """An older release words its errors otherwise; the classification must not hang on the words."""
+
+        reworded = self.release_copy(
+            "reworded",
+            bmc_targets=(
+                "_read_account = read_account\n"
+                "def read_account(*args, **kwargs):\n"
+                "    try:\n"
+                "        return _read_account(*args, **kwargs)\n"
+                "    except TargetError as exc:\n"
+                "        raise TargetError(exc.code, 'worded otherwise') from None\n"
+                "_open_account = open_account\n"
+                "def open_account(*args, **kwargs):\n"
+                "    try:\n"
+                "        return _open_account(*args, **kwargs)\n"
+                "    except TargetError as exc:\n"
+                "        raise TargetError(exc.code, 'worded otherwise') from None\n"
+            ),
+        )
+        older = self.interpreter("reworded-python", source=reworded)
+        policy = self.committed(TREE)
+        directory = self.bmc_account(policy, newer=True).parent
+        (directory / "notes.json").write_text("x")
+        self.bmc_account(policy, "bmc-b.example.com", other_key=True)
+        done = self.check_accounts(policy, target=older)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("bmc-a.example.com: worded otherwise", done.stdout)
+        self.assertNotIn("bmc-b.example.com", done.stdout.split("refused")[-1])
+        (directory / "bmc-a.example.com.json").unlink()
+        done = self.check_accounts(policy, target=older)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("notes: worded otherwise", done.stdout)
+        self.assertIn("outcome: partly", done.stdout)
+        self.assert_silent(done)
+
+    def test_no_directory_or_an_empty_one_is_no_row(self) -> None:
+        policy = self.committed(TREE)
+        done = self.check_accounts(policy)
+        self.assertNotIn("BMC account", done.stdout)
+        (self.root / "bmc-accounts").mkdir()
+        self.assertNotIn("BMC account", self.check_accounts(policy).stdout)
+
+    def test_each_account_the_target_refuses_is_named_up_to_five_and_how_many_more(self) -> None:
+        policy = self.committed(TREE)
+        for number in range(7):
+            self.bmc_account(policy, f"bmc-{number}.example.com", newer=True)
+        done = self.check_accounts(policy)
+        line = next(line for line in done.stdout.splitlines() if line.startswith("refused the BMC"))
+        for number in range(5):
+            self.assertIn(f"bmc-{number}.example.com: ", line)
+        self.assertNotIn("bmc-5.example.com: ", line)
+        self.assertTrue(line.endswith("and 2 more"), line)
+        self.assertLess(line.index("bmc-0.example.com: "), line.index("bmc-1.example.com: "))
+        self.assert_silent(done)
+
+    def test_the_last_release_opens_what_this_one_keeps(self) -> None:
+        source = last_release()
+        if source is None:
+            self.skipTest("the tag v1.3.7 is not in this clone")
+        last = self.interpreter("last-python", source=source)
+        policy = self.committed(TREE)
+        self.bmc_account(policy)
+        done = self.check_accounts(policy, target=last)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("1 BMC account", done.stdout)
+        self.assert_silent(done)
+        self.bmc_account(policy, "bmc-b.example.com", newer=True)
+        done = self.check_accounts(policy, target=last)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("bmc-b.example.com: the opened account has an invalid shape", done.stdout)
+        self.assert_silent(done)
+
+    def test_the_account_is_opened_in_the_targets_process_and_nothing_secret_is_sent(self) -> None:
+        policy = self.committed(TREE)
+        self.bmc_account(policy)
+        key, _ = self.installation_key()
+        sent: list[str] = []
+        real = subprocess.run
+
+        def spy(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            sent.append(str(kwargs.get("input", "")) + " ".join(command[:5]))
+            return passed_on(real, command, kwargs)
+
+        argv = [
+            "check",
+            "--target-python",
+            str(self.interpreter()),
+            "--policy",
+            str(policy),
+            "--plain",
+            "--cli",
+            "--bmc-accounts",
+            str(self.root / "bmc-accounts"),
+            "--path-lists",
+            str(self.root / "none"),
+            "--blocklists",
+            str(self.root / "none"),
+            "--blocklist-state",
+            str(self.root / "none"),
+            "--bmc-state",
+            str(self.root / "none"),
+        ]
+        with mock.patch.object(subprocess, "run", spy), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(stored_documents.main(argv), 0)
+        joined = "".join(sent)
+        self.assertNotIn(self.BMC_USER, joined)
+        self.assertNotIn(self.BMC_PHRASE, joined)
+        self.assertNotIn(key.read_text().strip(), joined)
+        self.assertIn(str(self.root / "bmc-accounts"), joined)
+
+    def test_two_bmcs_in_the_state_file_are_one_state_file(self) -> None:
+        """H08: the label says files; the count is of files."""
+
+        from haprion import bmc_targets
+
+        policy = self.committed(TREE)
+        self.bmc_state()
+        bmc_targets.write_state(
+            {
+                "bmc-a.example.com": bmc_targets.TargetState(address="192.0.2.30", port=443),
+                "bmc-b.example.com": bmc_targets.TargetState(address="192.0.2.31", port=443),
+            },
+            self.root / "bmc",
+        )
+        done = self.check(policy, rows_json(), cli=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("1 BMC state file", done.stdout)
+        self.assertNotIn("2 BMC", done.stdout)
+
+
+class WhatTheFilesAreCountedAs(Fixture):
+    """Cosmetic: a refusal names each file of a sort, not the first only."""
+
+    def test_two_profiles_the_target_refuses_are_both_named(self) -> None:
+        policy = self.committed(TREE)
+        directory = self.dns_profile(policy, newer=True)
+        (directory / ".other.profile.json").write_text(
+            (directory / ".main.profile.json").read_text()
+        )
+        done = self.check(policy, rows_json(), cli=True)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        line = next(line for line in done.stdout.splitlines() if line.startswith("refused DNS"))
+        self.assertIn("main: ", line)
+        self.assertIn("other: ", line)
+        self.assertLess(line.index("main: "), line.index("other: "))
+
+
+class NoSealedBoxIsStoredWhereTheReasonSaysItIsNot(unittest.TestCase):
+    """H03: a reader that is named as not asked because its box is not stored must not have it stored."""
+
+    @staticmethod
+    def stores_a_box(source: str) -> bool:
+        """Whether a module has a function that writes a sealed box to a file."""
+
+        for function in ast.walk(ast.parse(source)):
+            if not isinstance(function, ast.FunctionDef) or not function.name.startswith("write"):
+                continue
+            names = {node.id for node in ast.walk(function) if isinstance(node, ast.Name)} | {
+                node.arg for node in ast.walk(function) if isinstance(node, ast.arg)
+            }
+            writes = any(
+                isinstance(node, ast.Call)
+                and getattr(node.func, "attr", "") in ("write", "write_bytes", "write_text")
+                for node in ast.walk(function)
+            )
+            if writes and "ciphertext" in names:
+                return True
+        return False
+
+    def sealed(self) -> list[tuple[str, str]]:
+        return sorted(
+            key
+            for key, (reason, _) in stored_documents.NOT_ASKED.items()
+            if reason == stored_documents._SEALED
+        )
+
+    def test_no_reader_named_for_a_sealed_box_is_in_a_module_that_stores_one(self) -> None:
+        sealed = self.sealed()
+        self.assertGreaterEqual(len(sealed), 4)
+        for module, function in sealed:
+            with self.subTest(f"{module}.{function}"):
+                path = ROOT / "src" / (module.replace(".", "/") + ".py")
+                self.assertFalse(self.stores_a_box(path.read_text()))
+
+    def test_the_scan_sees_a_module_that_stores_one(self) -> None:
+        text = (ROOT / "src/haprion/bmc_targets.py").read_text()
+        self.assertTrue(self.stores_a_box(text))
+        planted = (ROOT / "src/haprion/blocklist_store.py").read_text() + (
+            "\n\ndef write_box(path, ciphertext):\n    path.write_bytes(ciphertext)\n"
+        )
+        self.assertTrue(self.stores_a_box(planted))
+        self.assertNotIn(("haprion.bmc_targets", "open_account"), self.sealed())
+        self.assertIn(("haprion.bmc_targets", "open_account"), stored_documents.ASKED)
 
 
 class TheFileFilterIsOne(unittest.TestCase):

@@ -89,7 +89,7 @@ class TheInstallerAsksTheRelease(Fixture):
 
         with_what = [
             "--admin-file",
-            str(self.root / "ui-admin.conf"),
+            str(more.pop("admin_file", self.root / "ui-admin.conf")),
             "--path-lists",
             str(self.root / "path-lists"),
             "--blocklists",
@@ -98,6 +98,8 @@ class TheInstallerAsksTheRelease(Fixture):
             str(self.root / "blocklist-state"),
             "--bmc-state",
             str(self.root / "bmc"),
+            "--bmc-accounts",
+            str(self.root / "bmc-accounts"),
         ]
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             installer._verify_objects(
@@ -190,8 +192,8 @@ class TheInstallerAsksTheRelease(Fixture):
         self.assertIn("refused path lists in", said)
         self.assertIn("current is not moved", said)
 
-    def test_the_saved_changes_are_asked_where_the_interface_has_its_database(self) -> None:
-        """G01: a command-line downgrade on its own reads the saved changes with `load_written`."""
+    def test_a_saved_change_is_named_and_does_not_stop_the_install(self) -> None:
+        """H02: a command-line downgrade reads a saved change only at a publish, with `load_written`."""
 
         policy = self.committed(TREE)
         env = self.database(
@@ -199,12 +201,48 @@ class TheInstallerAsksTheRelease(Fixture):
                 drafts=[{"cluster": "alpha", "name": "blog", "stage": "saved", "yaml": NEWER}]
             )
         )
-        with (
-            mock.patch.dict(os.environ, {"PATH": env["PATH"]}),
-            self.assertRaises(installer.InstallError) as raised,
-        ):
-            self.ask(policy)
-        self.assertIn("refused blog in cluster alpha (saved)", str(raised.exception))
+        with mock.patch.dict(os.environ, {"PATH": env["PATH"]}):
+            printed = self.ask(policy)
+        self.assertIn(
+            "install-release: will be refused at publish until corrected: "
+            "blog in cluster alpha (saved)",
+            printed,
+        )
+        self.assertNotIn("refused blog", printed.replace("will be refused", ""))
+
+    def test_a_database_that_does_not_answer_does_not_stop_the_install(self) -> None:
+        """H01: the command line needs nothing the interface keeps; every way it can fail is a note."""
+
+        policy = self.committed(TREE)
+        broken = self.root / "bad.conf"
+        broken.write_text("X=1\n")
+        cases: dict[str, tuple[str, bool, Path | None]] = {
+            "psql fails": (rows_json(), True, None),
+            "an answer that is not JSON": ("not json", False, None),
+            "an admin file that is not the grammar": (rows_json(), False, broken),
+        }
+        for what, (rows, fails, admin) in cases.items():
+            with self.subTest(what):
+                env = self.database(rows, fails=fails)
+                with mock.patch.dict(os.environ, {"PATH": env["PATH"]}):
+                    printed = self.ask(policy, **({"admin_file": admin} if admin else {}))
+                self.assertIn(
+                    "install-release: not asked: saved changes (the database did not answer: ",
+                    printed,
+                )
+
+    def test_a_database_that_does_not_answer_in_time_does_not_stop_the_install(self) -> None:
+        stub = self.root / "bin"
+        stub.mkdir(exist_ok=True)
+        (stub / "psql").write_text("#!/bin/bash\nsleep 20\n")
+        (stub / "psql").chmod(0o755)
+        (self.root / "ui-admin.conf").write_text("DB_NAME=d\nDB_ROLE=r\n")
+        # The command is another process, so its time limit is set where it is read.
+        lib = self.release_copy("quick", stored_documents="DATABASE_SECONDS = 1\n")
+        env = {"PATH": f"{stub}:{os.environ['PATH']}"}
+        with mock.patch.dict(os.environ, env):
+            printed = self.ask(self.committed(TREE), lib=lib)
+        self.assertIn("the database did not answer: no answer within 1 s", printed)
 
     def test_a_document_the_running_release_refuses_too_does_not_hold_the_install_back(
         self,
@@ -396,7 +434,7 @@ class TheInterfaceRollbackAsksTheRelease(WhatTheCallersDoWithTheAnswer):
     def test_a_tree_and_rows_the_target_reads_let_the_rollback_go_on(self) -> None:
         done = self.run_step(self.committed(TREE), rows_json())
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("ok       the target reads the stored documents", done.stdout)
+        self.assertIn("ok       old reads the stored documents", done.stdout)
 
     def test_each_kind_of_document_the_target_refuses_stops_it_naming_it(self) -> None:
         """D01 on the rollback's own path: the tree and every kind of row."""
@@ -408,11 +446,6 @@ class TheInterfaceRollbackAsksTheRelease(WhatTheCallersDoWithTheAnswer):
                 {SETTINGS_PATH: NEWER_SETTINGS},
                 rows_json(),
                 "settings of cluster alpha",
-            ),
-            "the reservations": (
-                {RESERVATIONS_PATH: NEWER_RESERVATIONS},
-                rows_json(),
-                "reservations of cluster alpha",
             ),
             "a saved change": (
                 {},
@@ -441,6 +474,15 @@ class TheInterfaceRollbackAsksTheRelease(WhatTheCallersDoWithTheAnswer):
                 self.assertNotIn("back past", done.stderr)
                 for assumed in ASSUMPTIONS:
                     self.assertNotIn(assumed, done.stderr)
+
+    def test_the_reservations_are_not_the_interfaces_and_do_not_stop_its_rollback(self) -> None:
+        """H04: the interface's processes never read them; only the command line does."""
+
+        done = self.run_step(
+            self.committed({**TREE, RESERVATIONS_PATH: NEWER_RESERVATIONS}), rows_json()
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("reservations", done.stdout)
 
     def test_a_document_the_running_release_refuses_too_does_not_stop_it(self) -> None:
         policy = self.committed(TREE)

@@ -41,8 +41,8 @@ class TheManualIsCurrent(unittest.TestCase):
         rollback = rollback[: rollback.index("## What it does not do")]
         for sentence in (
             "a field in a stored document: one that a newer release added",
-            "as the account the web runs as: every object, the network description, the cluster "
-            "settings and the reservations file of each cluster, every saved change and every draft",
+            "as the account the web runs as: every object, the network description and the cluster "
+            "settings of each cluster, every saved change and every draft",
             "set *Observe* to *no* in the form and publish the object",
             "**What stops it:** a document the target cannot open",
             "naming each document and why",
@@ -54,19 +54,30 @@ class TheManualIsCurrent(unittest.TestCase):
             "named as skipped and the rollback goes on, saying *partly*",
             "the whole step is skipped and says so",
             "A policy the target refuses stops it, naming the runtime policy and the key",
-            "The cluster file and the certificate registry are not asked",
-            "the rollback stops and says that instead of naming a document",
+            "The cluster file, the certificate registry and the reservations file are not asked",
+            "or the database does not answer, the rollback stops and says that instead of naming a "
+            "document",
+            "so is a kind of document the target has no module for, which it does not read",
         ):
             with self.subTest(rollback=sentence):
                 self.assertIn(sentence, rollback)
         cli = text[text.index("### CLI rollback") : text.index("### Rolling a release back")]
+        # H05: the release that reads the file is the target, which is not installed; the advice goes
+        # to what can be done, not round in a circle.
+        self.assertNotIn("once more in a release that reads it", cli)
         for sentence in (
             "the runtime policy, the cluster file in force and the certificate registry",
             "what its committed tree stores: every object, the network description, the cluster "
             "settings, the reservations file and the copy of the path lists a version carries",
             "the command line's own files: path lists, blocklists and their state, DNS and NDES "
-            "profiles, and the BMC state",
+            "profiles, the BMC state and the BMC accounts",
             "the saved changes in the interface's database, where the manager has one",
+            "A file of the command line's own that the release cannot read has to go first: remove "
+            "the list or the profile, or the BMC (its account goes with it), or stay on the release "
+            "that runs",
+            "a kind of document the release has no module for, which it does not read",
+            "a BMC account that no key of the installation opens",
+            "a database that does not answer (*not asked: saved changes*)",
             "**What stops the install.** A document the release cannot open",
             "**What only warns.** The install goes on and the last line says *partly*",
             "(*refused by both*)",
@@ -82,7 +93,9 @@ class TheManualIsCurrent(unittest.TestCase):
         update = update[: update.index("`update-platform-release` does that whole order")]
         for sentence in (
             "Ask the candidate whether it reads what is stored",
-            "every saved change and every draft",
+            "the cluster settings of each cluster, every saved change and every draft",
+            "a database that does not answer is one of them",
+            "a kind of document the candidate has no module for, which it does not read",
             "It comes before the dump, so a refused update takes none",
             "**What stops it:** a document the candidate cannot open stops the update here, "
             "with the database as it was",
@@ -113,7 +126,13 @@ class TheManualIsCurrent(unittest.TestCase):
         for phrase in sorted(said):
             with self.subTest(phrase):
                 self.assertIn(phrase, section)
-        self.assertIn("runs that package's own check", section)
+        # H06: a package over a newer one, either of the two, runs its own check.
+        self.assertIn(
+            "A package installed over a newer one, the interface's (`haprion-ui`) or the command "
+            "line's (`haprion-cli`), runs its own check",
+            section,
+        )
+        self.assertIn("one from before the check asks nothing", section)
 
         # R09: the observed level finds and does not block; it does not log.
         self.assertNotIn("whose rules log and do not block", text)

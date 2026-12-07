@@ -346,13 +346,20 @@ def _verify_objects(
     The same question as for the configuration, and for the same reason: a
     field a newer release added to an object (`waf.observe`), to the cluster
     settings or to a file the command line keeps (a path list, a blocklist, a
-    profile) is refused by an older release's reader, which then cannot publish
-    the cluster or run the helper. The release counts what the committed trees,
-    the command line's files and the database's saved changes hold, and asks
-    its own readers; a document the release now running refuses too is named and
-    does not hold it back. Drafts are the interface's and are asked by its
-    update and rollback. Where no policy exists, or a cluster could not be
-    read, that is printed, never taken for a clean answer.
+    profile, a BMC's account) is refused by an older release's reader, which then
+    cannot publish the cluster or run the helper. The release counts what the
+    committed trees, the command line's files and the database's saved changes
+    hold, and asks its own readers; a document the release now running refuses
+    too is named and does not hold it back. A saved change is the command line's
+    to publish and only named; a database that does not answer is a note, not a
+    stop, since the command line needs nothing the interface keeps. Drafts are the
+    interface's and are asked by its update and rollback. Where no policy exists,
+    or a cluster could not be read, that is printed, never taken for a clean
+    answer.
+
+    `ask_with` is a seam for the tests: the command's own options (the
+    directories it reads, the database's admin file); the installation's are the
+    command's defaults.
     """
 
     if policy is None:

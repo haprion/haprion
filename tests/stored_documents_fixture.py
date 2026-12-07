@@ -118,6 +118,33 @@ def last_release() -> Path | None:
     return _LAST[0]
 
 
+_TAGS: dict[str, dict[str, str] | None] = {}
+
+
+def tag_sources(tag: str) -> dict[str, str] | None:
+    """The modules of `src/haprion` and `ui/src` as a tag has them, or None where the clone has not got the tag."""
+
+    from tests.call_graph import read_sources
+
+    if tag in _TAGS:
+        return _TAGS[tag]
+    archive = subprocess.run(
+        ["git", "-C", str(ROOT), "archive", tag, "src/haprion", "ui/src"],  # noqa: S607 - git on PATH
+        capture_output=True,
+        check=False,
+    )
+    if archive.returncode != 0:
+        _TAGS[tag] = None
+        return None
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar,
+    ):
+        tar.extractall(directory, filter="data")
+        _TAGS[tag] = read_sources(Path(directory) / "src", Path(directory) / "ui/src")
+    return _TAGS[tag]
+
+
 # A release's model as far as the target is asked: the functions the assessment imports, each
 # refusing a document that carries the marker a newer release would have added.
 FAKE_MODULES: dict[str, str] = {
@@ -159,6 +186,12 @@ class Fixture(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
+
+    def fresh(self) -> None:
+        """A directory of its own for what the next case makes, as a test of its own would have."""
+
+        self.root = Path(tempfile.mkdtemp(dir=self.root)).resolve()
+        self._public = None
 
     def committed(
         self,
@@ -257,6 +290,7 @@ class Fixture(unittest.TestCase):
         """
 
         lib = self.root / f"{name}-lib"
+        shutil.rmtree(lib, ignore_errors=True)
         shutil.copytree(
             SOURCE / "haprion", lib / "haprion", ignore=shutil.ignore_patterns("__pycache__")
         )
@@ -292,12 +326,12 @@ class Fixture(unittest.TestCase):
         document["future_key"] = 1
         path.write_text(json.dumps(document))
 
-    def path_list(self, *, newer: bool = False) -> Path:
+    def path_list(self, *, newer: bool = False, name: str = "scanners") -> Path:
         from haprion import path_lists
 
         (self.root / "path-lists").mkdir(exist_ok=True)
         written = path_lists.write(
-            path_lists.path_list("scanners", ["/.env"]),
+            path_lists.path_list(name, ["/.env"]),
             directory=self.root / "path-lists",
             require_secure=False,
         )
@@ -305,11 +339,11 @@ class Fixture(unittest.TestCase):
             self.newer_json(written)
         return written
 
-    def blocklist(self, *, newer: bool = False) -> Path:
+    def blocklist(self, *, newer: bool = False, name: str = "feed") -> Path:
         from haprion import blocklist_store, blocklists
 
         definition = blocklists.definition(
-            name="feed", url="https://example.com/feed.txt", every_hours=24
+            name=name, url="https://example.com/feed.txt", every_hours=24
         )
         (self.root / "blocklists").mkdir(exist_ok=True)
         written = blocklist_store.write(
@@ -369,6 +403,32 @@ class Fixture(unittest.TestCase):
         )
         return directory
 
+    def register(self, policy: Path, *receivers: str) -> Path:
+        """The certificate registry the runtime policy names, with these BMCs among its receivers."""
+
+        path = self.root / "certificates.yaml"
+        document = yaml.safe_load(path.read_text()) if path.exists() else {}
+        document.setdefault("schema_version", 1)
+        held = document.setdefault("receivers", {})
+        for receiver in receivers:
+            held[receiver] = {
+                "transport": "redfish",
+                "fingerprint_sha256": "0" * 64,
+                "username": "admin",
+            }
+        path.write_text(yaml.safe_dump(document))
+        document = yaml.safe_load(policy.read_text())
+        document["certificate_registry"] = str(path)
+        policy.write_text(yaml.safe_dump(document))
+        # With a registry the cluster file names no certificates: the registry does.
+        clusters_file = self.root / "clusters.yaml"
+        clusters = yaml.safe_load(clusters_file.read_text())
+        for each in clusters["clusters"].values():
+            each.pop("certificate_ids", None)
+            each.pop("default_certificate", None)
+        clusters_file.write_text(yaml.safe_dump(clusters))
+        return path
+
     #: What a BMC account holds, made up; no output of the check may carry either.
     BMC_USER = "known-user-example"
     BMC_PHRASE = "known-phrase-example"
@@ -381,15 +441,20 @@ class Fixture(unittest.TestCase):
         newer: bool = False,
         sealed_for: str | None = None,
         other_key: bool = False,
+        registered: bool = True,
     ) -> Path:
         """A BMC's account as the installation keeps it: sealed with its key, in a file of its own.
 
         `newer` seals one more key into the box, as a newer release would;
         `sealed_for` binds the box to another BMC; `other_key` seals it with a key
-        that is not the installation's.
+        that is not the installation's. The BMC is in the certificate registry,
+        as the command line opens an account only for a BMC that is, unless
+        `registered` is false.
         """
 
         self.acme(policy)
+        if registered:
+            self.register(policy, receiver)
         _, public = self.installation_key()
         if other_key:
             public = dns_profile_keys.generate()[1]
@@ -407,22 +472,22 @@ class Fixture(unittest.TestCase):
         bmc_targets.write_account(receiver, public.key_id, box, directory=directory)
         return directory / f"{receiver}.json"
 
-    def dns_profile(self, policy: Path, *, newer: bool = False) -> Path:
+    def dns_profile(self, policy: Path, *, newer: bool = False, name: str = "main") -> Path:
         directory = self.acme(policy)
-        (directory / "main").write_text("credentials\n")
+        (directory / name).write_text("credentials\n")
         document = {
             "schema_version": 1,
-            "profile": "main",
+            "profile": name,
             "provider": "azure",
             "key_id": "0123456789abcdef",
             "revision": 1,
         }
         if newer:
             document["future_key"] = 1
-        (directory / ".main.profile.json").write_text(json.dumps(document))
+        (directory / f".{name}.profile.json").write_text(json.dumps(document))
         return directory
 
-    def ndes_profile(self, policy: Path, *, newer: bool = False) -> Path:
+    def ndes_profile(self, policy: Path, *, newer: bool = False, name: str = "main") -> Path:
         directory = self.root / "ndes-profiles"
         directory.mkdir(exist_ok=True)
         endpoint = "https://ndes.example.com/certsrv/mscep/mscep.dll"
@@ -439,7 +504,7 @@ class Fixture(unittest.TestCase):
         document = {
             "profile_type": "ndes",
             "schema_version": 1,
-            "profile_id": "main",
+            "profile_id": name,
             "key_id": "0123456789abcdef",
             "revision": 1,
             "endpoint": endpoint,
@@ -447,7 +512,7 @@ class Fixture(unittest.TestCase):
         }
         if newer:
             document["future_key"] = 1
-        (directory / "main.json").write_text(json.dumps(document))
+        (directory / f"{name}.json").write_text(json.dumps(document))
         return directory
 
     def database(self, rows: str, *, fails: bool = False) -> dict[str, str]:

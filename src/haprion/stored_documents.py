@@ -22,7 +22,8 @@ itself; in the rollback the release the package installed counts, the newest on
 disk. The target is asked about what its own processes read, and only that: a
 sort is asked on a way only where the way's target has a process that reads it
 (`READ_BY`), and a target that has no module of its own for a sort does not read
-it, which is said and does not stop the change.
+it, which is said and does not stop the change. Only the rollback asks a release
+other than the one that counts, so only there can a target lack a sort's module.
 
 What the target refuses stops the change only where the target could not open
 the document itself: an object, a draft, a network description, the settings, a
@@ -54,10 +55,10 @@ import os
 import pwd
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple, cast
 
 from haprion import admin_file, blocklist_store, bmc_targets, cluster_settings, path_lists
 from haprion.config import ConfigError, load_policy, load_runtime_config
@@ -92,8 +93,10 @@ OK, REFUSED, UNASKED, SKIPPED, ABSENT = "ok", "refused", "unasked", "skipped", "
 # itself, by path: `path_list`, `blocklist`, `dns_profile`, `ndes_profile`,
 # `bmc_state`, `bmc_account` (sealed, opened with the installation's keys in the
 # target's process, which says only what it refuses) and `path_lists_copy` (the
-# copy of the lists a version carries). `settings_saved` is the saved settings
-# as a publish reads them.
+# copy of the lists a version carries). A saved change is asked under the sort the
+# target reads it with, `written` and `network_saved` where a publish reads it
+# otherwise than an editor does; `Item.publish_only` says that a refusal of it
+# holds nothing back.
 #
 # One program, run with `-I` in the target's interpreter. A release that has no
 # module of its own for a sort (`ENTRY`) does not read the sort: `absent`. One
@@ -113,8 +116,18 @@ SHOWN = 5
 
 
 class Unreadable(OSError):
-    # What the target could not open: said, and not a refusal.
-    pass
+    # What the target could not open: said, and not a refusal. `read` is how many files of the
+    # sort it did read, which the count says.
+    def __init__(self, why, read=0):
+        super().__init__(why)
+        self.read = read
+
+
+class Refused(ValueError):
+    # What the target refuses of the files of a sort, each file by its name.
+    def __init__(self, files):
+        super().__init__(_said([f"{name}: {why}" for name, why in files.items()]))
+        self.files = files
 
 
 def _proxy():
@@ -168,10 +181,10 @@ def _said(found):
     return "; ".join(shown)
 
 
-def _each(item, names, read):
+def _each(names, read):
     # What the target's own reader says of each file, named, every file of them;
     # a fault stays a fault. A refusal says more than a file it could not open.
-    refused, unopened = [], []
+    refused, unopened, counted = {}, [], 0
     for name in names:
         try:
             read(name)
@@ -180,18 +193,33 @@ def _each(item, names, read):
         except FAULTS:
             raise
         except Exception as exc:
-            refused.append(f"{name}: {exc}")
+            refused[name] = " ".join(str(exc).split()) or type(exc).__name__
+        else:
+            counted += 1
     if refused:
-        raise ValueError(_said(refused))
+        raise Refused(refused)
     if unopened:
-        raise Unreadable(_said(unopened))
-    return len(names)
+        raise Unreadable(_said(unopened), counted)
+    return counted
+
+
+def _stored(module, item):
+    # The files of a store as the target's own reader of one file reads each of them; a target
+    # that has no such reader reads them all at once, and says no more than its first refusal.
+    directory = Path(item["path"])
+    one = getattr(module, "_read_one", None)
+    if one is None:
+        return len(module.read_all(directory=directory))
+    names = sorted(
+        p.name for p in directory.iterdir() if p.suffix == module.SUFFIX and not p.name.startswith(".")
+    )
+    return _each(names, lambda name: one(directory / name))
 
 
 def _path_list():
     from haprion import path_lists
 
-    return lambda item, document: len(path_lists.read_all(directory=Path(item["path"])))
+    return lambda item, document: _stored(path_lists, item)
 
 
 def _path_lists_copy():
@@ -207,7 +235,7 @@ def _path_lists_copy():
 def _blocklist():
     from haprion import blocklist_store
 
-    return lambda item, document: len(blocklist_store.read_all(directory=Path(item["path"])))
+    return lambda item, document: _stored(blocklist_store, item)
 
 
 def _blocklist_state():
@@ -228,7 +256,7 @@ def _dns_profile():
         directory = Path(policy.directory)
         names = sorted(p.name[1:-len(".profile.json")] for p in directory.glob(".*.profile.json"))
         return _each(
-            item, names, lambda name: dns_profiles.read_materialized(policy, name, require_secure=False)
+            names, lambda name: dns_profiles.read_materialized(policy, name, require_secure=False)
         )
 
     return read
@@ -241,9 +269,7 @@ def _ndes_profile():
         policy = loaded.ndes
         directory = Path(policy.profiles.directory)
         names = sorted(p.stem for p in directory.glob("*.json") if not p.name.startswith("."))
-        return _each(
-            item, names, lambda name: ndes_profiles.resolve(policy, name, require_secure=False)
-        )
+        return _each(names, lambda name: ndes_profiles.resolve(policy, name, require_secure=False))
 
     return read
 
@@ -302,8 +328,8 @@ def _bmc_account():
             except Exception as exc:
                 raise ValueError(type(exc).__name__) from None
 
-        names = sorted(p.stem for p in directory.glob("*.json"))
-        return _each(item, names, one)
+        # The names are the counter's, from the registry: the accounts the command line opens.
+        return _each(json.loads(document), one)
 
     return read
 
@@ -323,7 +349,6 @@ BUILDERS = {
     "ndes_profile": _ndes_profile,
     "bmc_state": _bmc_state,
     "bmc_account": _bmc_account,
-    "settings_saved": _settings,
 }
 FILES = {"path_list", "blocklist", "blocklist_state", "dns_profile", "ndes_profile", "bmc_state", "bmc_account"}
 
@@ -369,13 +394,19 @@ for item in json.load(sys.stdin):
         counted = reader(item, base64.b64decode(item["document"]))
     except OSError as exc:
         if kind in FILES:
-            results.append(["skipped", " ".join(str(exc).split()) or type(exc).__name__])
+            said = " ".join(str(exc).split()) or type(exc).__name__
+            read = exc.read if isinstance(exc, Unreadable) else 0
+            results.append(["skipped", said, {"read": read}])
         else:
             results.append(["unasked", f"{type(exc).__name__}: {exc}"])
     except FAULTS as exc:
         results.append(["unasked", f"{type(exc).__name__}: {exc}"])
     except Exception as exc:
-        results.append(["refused", " ".join(str(exc).split()) or type(exc).__name__])
+        said = " ".join(str(exc).split()) or type(exc).__name__
+        if isinstance(exc, Refused):
+            results.append(["refused", said, {"files": exc.files}])
+        else:
+            results.append(["refused", said])
     else:
         results.append(["ok", str(counted) if isinstance(counted, int) else ""])
 print(json.dumps({"policy": None, "results": results}))
@@ -452,9 +483,9 @@ ASKED: dict[tuple[str, str], str] = {
 # `src/haprion/cli`): the readers of the sort, `ASKED` and the entry, are
 # reached by a call from a function of that process. A test derives the table
 # from the calls between the modules (`tests/call_graph.py`) and holds it to
-# this copy; what the modules import does not say it, for the interface imports
-# `haprion.reservations` for its constants and runs `changes_publish` in its own
-# process.
+# this copy, with the sorts of `EVER_UI` added to the interface's; what the
+# modules import does not say it, for the interface imports `haprion.reservations`
+# for its constants and runs `changes_publish` in its own process.
 #
 ENTRY: dict[str, tuple[str, str]] = {
     "proxy": ("haprion.proxy_model", "load_proxy"),
@@ -462,7 +493,6 @@ ENTRY: dict[str, tuple[str, str]] = {
     "network": ("haprion.managed_network", "load_document"),
     "network_saved": ("haprion.managed_network", "load_document"),
     "settings": ("haprion.cluster_settings", "load_document"),
-    "settings_saved": ("haprion.cluster_settings", "load_document"),
     "reservations": ("haprion.reservations", "load_reservations"),
     "path_list": ("haprion.path_lists", "read_all"),
     "path_lists_copy": ("haprion.path_lists", "load_snapshot"),
@@ -476,13 +506,22 @@ ENTRY: dict[str, tuple[str, str]] = {
 UI, CLI = "ui", "cli"
 _BOTH = frozenset({UI, CLI})
 _CLI = frozenset({CLI})
+#
+# What a released interface has read, from `v1.0.0` to `v1.3.7` (`git grep` of `ui/src` in each
+# tag): objects (`load_proxy`, and `load_written` from `v1.1.0`), the network description
+# (`load_document`) and the cluster settings (`load_mapping`, `load_document` from `v1.2.1`). No
+# release has read the reservations, the copy of the lists or any of the command line's files.
+# A sort named here stays the interface's in `READ_BY` after the code stops reading it: the
+# interface that is the target of a rollback may be older than the release that counts, and it
+# still reads what it read.
+#
+EVER_UI = frozenset({"proxy", "written", "network", "network_saved", "settings"})
 READ_BY: dict[str, frozenset[str]] = {
     "proxy": _BOTH,
     "written": _BOTH,
     "network": _BOTH,
     "network_saved": _BOTH,
     "settings": _BOTH,
-    "settings_saved": _BOTH,
     "reservations": _CLI,
     "path_list": _CLI,
     "path_lists_copy": _CLI,
@@ -605,6 +644,19 @@ class DatabaseUnasked(Unasked):
         self.detail = detail
 
 
+class Answer(NamedTuple):
+    """What the target says of one item: its state, why, and what more it says of the files of a sort.
+
+    `files` is, for a refusal, each file the target refuses and what it says of
+    it; `read` is, for a sort it could not open all of, how many files it did read.
+    """
+
+    state: str
+    why: str
+    files: Mapping[str, str] | None = None
+    read: int = 0
+
+
 @dataclass(frozen=True)
 class Names:
     """The three releases a text can be about, as the caller names them."""
@@ -624,12 +676,8 @@ class Item:
     vip: str
     document: bytes
     path: str = ""
-
-    @property
-    def publish_only(self) -> bool:
-        """Whether a refusal holds nothing back: the document is read, and refused at a write."""
-
-        return self.kind in PUBLISH_KINDS
+    publish_only: bool = False
+    """Whether a refusal holds nothing back: the document is read, and refused at a write."""
 
     def request(self) -> dict[str, str]:
         return {
@@ -642,7 +690,8 @@ class Item:
         }
 
 
-PUBLISH_KINDS = frozenset({"written", "network_saved", "settings_saved"})
+# The sorts that ask a saved change as a publish writes it, besides how an editor opens it.
+PUBLISH_KINDS = frozenset({"written", "network_saved"})
 
 # The trees' documents, as they are counted: (kind, one).
 TREE_SORTS = (
@@ -727,10 +776,10 @@ def ask(
     secure: bool,
     items: Sequence[Item],
     account: str = "",
-) -> tuple[str | None, list[tuple[str, str]]]:
+) -> tuple[str | None, list[Answer]]:
     """What the release behind `python` says of the policy and of each item.
 
-    Answers (why it refuses the policy or None, one (state, why) per item), and
+    Answers (why it refuses the policy or None, one `Answer` per item), and
     raises `Unasked` when the release did not answer at all. `account` is whom
     the question is asked as; the program is the release's own, and runs as the
     process of that release would that reads the document.
@@ -775,9 +824,20 @@ def ask(
     try:
         answer = json.loads(completed.stdout)
         refused = answer["policy"]
-        results = [(str(state), str(why)) for state, why in answer["results"]]
+        results = [
+            Answer(
+                str(state),
+                str(why),
+                {str(name): str(text) for name, text in extra["files"].items()}
+                if extra.get("files")
+                else None,
+                int(extra.get("read", 0)),
+            )
+            for state, why, *more in answer["results"]
+            for extra in [more[0] if more else {}]
+        ]
         unasked = answer.get("unasked")
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise Unasked(f"its answer could not be read: {type(exc).__name__}: {exc}") from exc
     if unasked is not None:
         raise Unasked(f"it could not read the runtime policy: {unasked}")
@@ -842,13 +902,16 @@ def row_items(
     Answers them, and how many are drafts and how many saved changes. A saved
     document is asked twice where a write is held to more than an open: as the
     editor opens it, which holds the change back, and as a publish writes it,
-    which only says that it will be refused. The command line never opens a
-    saved change: it reads it at a publish, so there every row is only the
-    second.
+    which only says that it will be refused (`publish_only`). The command line
+    never opens a saved change: it reads it at a publish, so there every row is
+    only the second.
     """
 
-    def wanted(kind: str) -> bool:
-        return asked(kind, cli=cli) and (kind in PUBLISH_KINDS or not cli)
+    def item(sort: str, label: str, name: str, vip: str, document: bytes) -> list[Item]:
+        # Each way asks a sort only where its target reads it, whichever the row.
+        if not asked(sort, cli=cli):
+            return []
+        return [Item(sort, label, name, vip, document, publish_only=cli or sort in PUBLISH_KINDS)]
 
     items: list[Item] = []
     drafts = saved = 0
@@ -861,15 +924,15 @@ def row_items(
             continue
         label = f"{name} in cluster {cluster_id} ({stage})"
         document = row["yaml"].encode()
-        kinds = ["proxy"]
+        # An open draft is the editor's: the command line reads a saved object only as a publish does.
+        kinds = [] if cli else ["proxy"]
         if stage == "saved":
             saved += 1
             kinds.append("written")
         else:
             drafts += 1
-        items.extend(
-            Item(kind, label, name, vips[cluster_id], document) for kind in kinds if wanted(kind)
-        )
+        for kind in kinds:
+            items.extend(item(kind, label, name, vips[cluster_id], document))
     for row in rows.get("changes", []):
         cluster_id, kind = row["cluster"], row["kind"]
         if cluster_id not in vips:
@@ -887,14 +950,13 @@ def row_items(
         label = f"{kind} of cluster {cluster_id} (saved)"
         document = row["document"].encode()
         # The interface opens a saved change as the editor does, and a saved network also as a
-        # publish writes it. The saved settings are read the same way in both, so one sort says it.
-        # The command line reads a saved change only at a publish.
-        sorts = (
-            (f"{kind}_saved",) if cli else (kind, "network_saved") if kind == "network" else (kind,)
-        )
-        items.extend(
-            Item(sort, label, "", vips[cluster_id], document) for sort in sorts if wanted(sort)
-        )
+        # publish writes it. The saved settings are read the same way in both. The command line
+        # reads a saved change only at a publish.
+        sorts = [kind]
+        if kind == "network":
+            sorts = ["network_saved"] if cli else ["network", "network_saved"]
+        for sort in sorts:
+            items.extend(item(sort, label, "", vips[cluster_id], document))
     return items, drafts, saved
 
 
@@ -1011,30 +1073,66 @@ def rows_or_note(
     return rows, "", ""
 
 
-def cli_items(args: argparse.Namespace, policy: object, skipped: list[str]) -> list[Item]:
+def cli_items(
+    args: argparse.Namespace, policy: object, registered: Collection[str], skipped: list[str]
+) -> list[Item]:
     """The command line's own files that hold something: a directory that is not there holds none.
 
     A directory that cannot be read is named as skipped, and never taken for an empty one.
+    `registered` are the BMCs of the certificate registry: the command line opens
+    the account of each of them, and of no other file.
     """
 
     found: list[Item] = []
 
-    def place(kind: str, what: str, directory: Path) -> None:
+    def place(
+        kind: str, what: str, directory: Path, *, file: str = "", document: bytes = b""
+    ) -> None:
+        # A state sort is a file, the one the command line writes, and a directory that holds
+        # only what sits beside it (a lock, the lists a blocklist keeps) holds no state.
         if not asked(kind, cli=True):
             return
         try:
-            held = holds(directory)
+            held = (directory / file).is_file() if file else holds(directory)
         except OSError as exc:
             skipped.append(f"skipped {what} in {directory}: {exc.strerror or type(exc).__name__}")
             return
         if held:
-            found.append(Item(kind, f"{what} in {directory}", "", "", b"", str(directory)))
+            found.append(Item(kind, f"{what} in {directory}", "", "", document, str(directory)))
+
+    def accounts(directory: Path) -> None:
+        if not asked("bmc_account", cli=True):
+            return
+        try:
+            files = (
+                sorted(each for each in directory.iterdir() if each.suffix == ".json")
+                if directory.is_dir()
+                else []
+            )
+        except OSError as exc:
+            skipped.append(
+                f"skipped the BMC accounts in {directory}: {exc.strerror or type(exc).__name__}"
+            )
+            return
+        names = [each.stem for each in files if each.stem in registered]
+        skipped.extend(
+            f"skipped {each.name} in {directory}: no BMC in the registry names it; nothing reads it"
+            for each in files
+            if each.stem not in registered
+        )
+        if names:
+            place("bmc_account", "the BMC accounts", directory, document=json.dumps(names).encode())
 
     place("path_list", "path lists", Path(args.path_lists))
     place("blocklist", "blocklists", Path(args.blocklists))
-    place("blocklist_state", "the blocklist state", Path(args.blocklist_state))
-    place("bmc_state", "the BMC state", Path(args.bmc_state))
-    place("bmc_account", "the BMC accounts", Path(args.bmc_accounts))
+    place(
+        "blocklist_state",
+        "the blocklist state",
+        Path(args.blocklist_state),
+        file=blocklist_store.STATE_FILE,
+    )
+    place("bmc_state", "the BMC state", Path(args.bmc_state), file=bmc_targets.STATE_FILE)
+    accounts(Path(args.bmc_accounts))
     acme = getattr(policy, "acme", None)
     dns = getattr(acme, "dns_profiles", None)
     if dns is not None:
@@ -1060,14 +1158,14 @@ def limited(lines: Sequence[str], rest: str) -> list[str]:
 
 def counts_line(
     items: Sequence[Item],
-    results: Sequence[tuple[str, str]],
+    results: Sequence[Answer],
     clusters: int,
     rows: tuple[int | None, int] | None,
     *,
     trees: int,
     cli: bool,
 ) -> str:
-    """What was read, by sort. A file's sort counts the files the target found, one for a sort that is one file.
+    """What was read, by sort. A file's sort counts the files the target read, one for a sort that is one file.
 
     The trees' documents are the first `trees` items, those the way asks and the
     target read: a sort the target has no module for was not read. `rows` is
@@ -1078,8 +1176,8 @@ def counts_line(
     read = [
         plural(
             sum(
-                item.kind == kind and state != SKIPPED
-                for item, (state, _) in list(zip(items, results, strict=False))[:trees]
+                item.kind == kind and answer.state != SKIPPED
+                for item, answer in list(zip(items, results, strict=False))[:trees]
             ),
             one,
         )
@@ -1091,10 +1189,12 @@ def counts_line(
     for kind, one, many in FILE_SORTS:
         if not any(item.kind == kind for item in items):
             continue
+        # The files read: all of them where the sort was read, the ones before the first that
+        # could not be opened where it was not.
         total = sum(
-            int(why or 1)
-            for item, (state, why) in zip(items, results, strict=False)
-            if item.kind == kind and state == OK
+            int(answer.why or 1) if answer.state == OK else answer.read
+            for item, answer in zip(items, results, strict=False)
+            if item.kind == kind and answer.state in (OK, SKIPPED)
         )
         files.append(plural(total, one, many))
     if files:
@@ -1104,6 +1204,42 @@ def counts_line(
         line += "; " if drafts is None else f"; {plural(drafts, 'draft')} and "
         line += plural(saved, "saved change")
     return line
+
+
+# One thing a refusal says: the item, the file of it that is refused (none for a document) and why.
+Finding = tuple[Item, str, str]
+
+
+def findings(item: Item, answer: Answer) -> list[Finding]:
+    """What a refusal says, file by file where the target named them."""
+
+    if answer.files:
+        return [(item, name, why) for name, why in answer.files.items()]
+    return [(item, "", answer.why)]
+
+
+def also_refused(found: Finding, running: Answer) -> bool:
+    """Whether the running release refuses what the target does: the same file, where files are named."""
+
+    item, name, _ = found
+    if running.state != REFUSED:
+        return False
+    return not name or (running.files is not None and name in running.files)
+
+
+def said_of(found: Sequence[Finding]) -> list[tuple[Item, str]]:
+    """The findings by item, in order, each item with the files it is refused for, at most `SHOWN`."""
+
+    grouped: dict[Item, list[str]] = {}
+    for item, name, why in found:
+        grouped.setdefault(item, []).append(f"{name}: {why}" if name else why)
+    said = []
+    for item, texts in grouped.items():
+        shown = texts[:SHOWN]
+        if len(texts) > SHOWN:
+            shown.append(f"and {len(texts) - SHOWN} more")
+        said.append((item, "; ".join(shown)))
+    return said
 
 
 def check(args: argparse.Namespace) -> int:
@@ -1172,16 +1308,19 @@ def check(args: argparse.Namespace) -> int:
         items.extend(more)
         counted = (None if cli else found, saved)
     if cli:
-        items.extend(cli_items(args, path_policy, skipped))
+        registry = runtime.registry
+        items.extend(
+            cli_items(args, path_policy, registry.bmcs if registry is not None else (), skipped)
+        )
 
-    def lines(results: Sequence[tuple[str, str]], *more: str) -> list[str]:
+    def lines(results: Sequence[Answer], *more: str) -> list[str]:
         said = limited(
             [
                 *skipped,
                 *(
-                    f"skipped {item.label}: {why}"
-                    for item, (state, why) in paired(results)
-                    if state == SKIPPED
+                    f"skipped {item.label}: {answer.why}"
+                    for item, answer in paired(results)
+                    if answer.state == SKIPPED
                 ),
             ],
             "skipped",
@@ -1199,7 +1338,7 @@ def check(args: argparse.Namespace) -> int:
             said.append("not asked: drafts; the interface's update and rollback ask them")
         return [*said, *more]
 
-    def paired(results: Sequence[tuple[str, str]]) -> list[tuple[Item, tuple[str, str]]]:
+    def paired(results: Sequence[Answer]) -> list[tuple[Item, Answer]]:
         return list(zip(items, results, strict=True))
 
     def finish(code: int, outcome: str, said: Sequence[str]) -> int:
@@ -1208,7 +1347,7 @@ def check(args: argparse.Namespace) -> int:
 
     account = args.ask_as or ""
     try:
-        why_policy, results = ask(
+        why_policy, answered = ask(
             args.target_python,
             args.target_path,
             policy,
@@ -1220,11 +1359,14 @@ def check(args: argparse.Namespace) -> int:
         if exc.trace:
             print(exc.trace, file=sys.stderr)
         return finish(3, "unasked", [f"could not be asked: {names.target}: {exc}"])
+    results = [Answer(*each) for each in answered]
     results = [
-        (SKIPPED, f"{names.target} has no {why} and does not read it")
-        if state == ABSENT
-        else (state, why)
-        for state, why in results
+        answer._replace(
+            state=SKIPPED, why=f"{names.target} has no {answer.why} and does not read it"
+        )
+        if answer.state == ABSENT
+        else answer
+        for answer in results
     ]
     if why_policy is not None:
         return finish(
@@ -1233,20 +1375,21 @@ def check(args: argparse.Namespace) -> int:
             [f"refused the runtime policy {policy}: {names.target} says {why_policy}"],
         )
     unasked_lines = [
-        f"{item.label}: {why}" for item, (state, why) in paired(results) if state == UNASKED
+        f"{item.label}: {answer.why}" for item, answer in paired(results) if answer.state == UNASKED
     ]
     stopped = [
-        (item, why)
-        for item, (state, why) in paired(results)
-        if state == REFUSED and not item.publish_only
+        found
+        for item, answer in paired(results)
+        if answer.state == REFUSED and not item.publish_only
+        for found in findings(item, answer)
     ]
-    stopped_labels = {item.label for item, _ in stopped}
+    stopped_labels = {item.label for item, _, _ in stopped}
     at_publish = [
-        (item, why)
-        for item, (state, why) in paired(results)
-        if state == REFUSED and item.publish_only and item.label not in stopped_labels
+        (item, answer.why)
+        for item, answer in paired(results)
+        if answer.state == REFUSED and item.publish_only and item.label not in stopped_labels
     ]
-    both: list[tuple[Item, str]] = []
+    both: list[Finding] = []
     comparison = ""
     if stopped and args.running_python:
         if identity(args.running_python, args.running_path) == identity(
@@ -1256,13 +1399,14 @@ def check(args: argparse.Namespace) -> int:
             both, stopped = stopped, []
             comparison = f"{names.target} is the running release; nothing to compare"
         else:
+            refused_items = list(dict.fromkeys(item for item, _, _ in stopped))
             try:
                 running_policy, again = ask(
                     args.running_python,
                     args.running_path,
                     policy,
                     secure=secure,
-                    items=[item for item, _ in stopped],
+                    items=refused_items,
                     account=account,
                 )
             except Unasked as exc:
@@ -1271,10 +1415,11 @@ def check(args: argparse.Namespace) -> int:
             if running_policy is not None:
                 comparison = f"not compared: {names.running} refuses the runtime policy too: {running_policy}"
             elif again:
-                for pair, (state, _) in zip(stopped, again, strict=True):
-                    if state == REFUSED:
-                        both.append(pair)
-                stopped = [pair for pair in stopped if pair not in both]
+                running = dict(zip(refused_items, (Answer(*each) for each in again), strict=True))
+                # What the running release refuses is decided file by file: a file only the target
+                # refuses holds the change back, whatever else of its sort both refuse.
+                both = [found for found in stopped if also_refused(found, running[found[0]])]
+                stopped = [found for found in stopped if found not in both]
     extra = [
         *limited(
             [
@@ -1284,11 +1429,14 @@ def check(args: argparse.Namespace) -> int:
             "will be refused at publish",
         ),
         *limited(
-            [f"refused by both, not held back: {item.label}: {why}" for item, why in both],
+            [
+                f"refused by both, not held back: {item.label}: {text}"
+                for item, text in said_of(both)
+            ],
             "not held back",
         ),
         *([comparison] if comparison else []),
-        *limited([f"refused {item.label}: {why}" for item, why in stopped], "refused"),
+        *limited([f"refused {item.label}: {text}" for item, text in said_of(stopped)], "refused"),
     ]
     if unasked_lines:
         extra += [f"could not be asked: {line}" for line in limited(unasked_lines, "not asked")]
@@ -1301,7 +1449,7 @@ def check(args: argparse.Namespace) -> int:
         or both
         or at_publish
         or database_failed
-        or any(state == SKIPPED for state, _ in results)
+        or any(answer.state == SKIPPED for answer in results)
     )
     if anything:
         return finish(0, "partly" if items else "skipped", said)

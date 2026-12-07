@@ -9,9 +9,11 @@ model functions are asked about what its processes read.
 from __future__ import annotations
 
 import ast
+import base64
 import contextlib
 import functools
 import io
+import json
 import os
 import pwd
 import re
@@ -24,9 +26,9 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from haprion import managed_publish, stored_documents
+from haprion import dns_profile_keys, managed_publish, stored_documents
 from haprion.config import ConfigError
-from tests.call_graph import Graph, read_sources
+from tests.call_graph import Graph, read_sources, unfollowed
 from tests.stored_documents_fixture import (
     NETWORK,
     NETWORK_PATH,
@@ -47,6 +49,7 @@ from tests.stored_documents_fixture import (
     last_release,
     row,
     rows_json,
+    tag_sources,
 )
 
 TREE = {PROXY + "shop.yaml": SHOP, NETWORK_PATH: NETWORK, SETTINGS_PATH: SETTINGS}
@@ -1340,6 +1343,8 @@ class WhatIsSaid(Fixture):
 
 
 PROCESSES = {stored_documents.UI: ("haprion_ui",), stored_documents.CLI: ("haprion.cli",)}
+# The releases of the interface, as tagged; an older one has no more to say than the first of its kind.
+RELEASED_INTERFACES = ("v1.0.0", "v1.1.0", "v1.2.0", "v1.2.1", "v1.3.2", "v1.3.7")
 
 
 @functools.cache
@@ -1376,9 +1381,11 @@ def derived_read_by(graph: Graph) -> dict[str, frozenset[str]]:
 def unreached(graph: Graph, asked: Mapping[tuple[str, str], str]) -> list[tuple[str, str]]:
     """The readers a table names under a sort that the sort's entry does not reach.
 
-    A reader is reached when the entry calls it, or the two are in one module and end
-    in the same strict check of the keys of a document (`read_all` and `listing` of a
-    store both end in its one reader of a file).
+    A reader is reached when the entry calls it, or the two are in one module, end in
+    the same strict check of the keys of a document (`read_all` and `listing` of a
+    store both end in its one reader of a file), and every strict check the reader
+    reaches is one that the entry of some sort reaches: a check of its own that no
+    entry reaches is a document the target is never asked (I09).
     """
 
     def strict(start: tuple[str, str]) -> set[tuple[str, str]]:
@@ -1391,6 +1398,9 @@ def unreached(graph: Graph, asked: Mapping[tuple[str, str], str]) -> list[tuple[
             )
         }
 
+    asked_by_some_entry: set[tuple[str, str]] = set()
+    for entry in set(stored_documents.ENTRY.values()):
+        asked_by_some_entry |= strict(entry)
     lost = []
     for key, kind in asked.items():
         if kind == "policy":
@@ -1399,7 +1409,11 @@ def unreached(graph: Graph, asked: Mapping[tuple[str, str], str]) -> list[tuple[
         if key not in graph.defined or not (
             key == entry
             or key in graph.reach(entry)
-            or (key[0] == entry[0] and strict(key) & strict(entry))
+            or (
+                key[0] == entry[0]
+                and strict(key) & strict(entry)
+                and strict(key) <= asked_by_some_entry
+            )
         ):
             lost.append(key)
     return sorted(lost)
@@ -1423,9 +1437,18 @@ class TheReaderColumnIsWhatTheCallsSay(unittest.TestCase):
     def test_the_table_is_the_one_the_calls_give_for_every_sort(self) -> None:
         graph = call_graph()
         derived = derived_read_by(graph)
+        ever = stored_documents.EVER_UI
+        self.assertLessEqual(ever, set(stored_documents.ENTRY))
         for kind, processes in stored_documents.READ_BY.items():
             with self.subTest(kind):
-                self.assertEqual(sorted(derived[kind]), sorted(processes))
+                # What the calls say, and the interface besides for a sort a release of it has read.
+                wanted = derived[kind] | ({stored_documents.UI} if kind in ever else frozenset())
+                self.assertEqual(sorted(wanted), sorted(processes))
+        # The interface's sorts are at least those it has read, and the rest are the graph's.
+        ui_sorts = {kind for kind, by in stored_documents.READ_BY.items() if "ui" in by}
+        self.assertGreaterEqual(ui_sorts, ever)
+        for kind in set(stored_documents.ENTRY) - ever:
+            self.assertEqual(stored_documents.READ_BY[kind], derived[kind], kind)
         # What the module imports do not say: the interface imports the reservations for constants.
         self.assertEqual(stored_documents.READ_BY["reservations"], frozenset({"cli"}))
         for kind in ("path_list", "blocklist", "dns_profile", "ndes_profile", "bmc_state"):
@@ -1479,6 +1502,134 @@ class TheReaderColumnIsWhatTheCallsSay(unittest.TestCase):
             unreached(graph, wrong),
             [("haprion.cluster_settings", "load_mapping"), ("haprion.foo", "load_x")],
         )
+
+    def test_a_sort_the_interface_has_read_stays_the_interfaces_when_the_code_stops(self) -> None:
+        """B565: a rollback's target may be an older interface, which reads what it read."""
+
+        without = Graph(read_sources(ROOT / "src"))
+        derived = derived_read_by(without)
+        for kind in stored_documents.EVER_UI:
+            with self.subTest(kind):
+                self.assertNotIn("ui", derived[kind])
+                self.assertIn("ui", stored_documents.READ_BY[kind])
+
+    def test_what_every_released_interface_read_is_the_frozen_set(self) -> None:
+        """B565: the graph of `ui/src` in each tag, from `v1.0.0` to `v1.3.7`, gives the set."""
+
+        found: set[str] = set()
+        read = 0
+        for tag in RELEASED_INTERFACES:
+            sources = tag_sources(tag)
+            if sources is None:
+                continue
+            read += 1
+            graph = Graph(sources)
+            found |= {
+                kind
+                for kind, processes in derived_read_by(graph).items()
+                if stored_documents.UI in processes
+            }
+        if not read:
+            self.skipTest("no release tag is in this clone")
+        self.assertEqual(found, set(stored_documents.EVER_UI))
+
+    def test_nothing_in_the_sources_is_spelled_so_that_the_graph_cannot_follow_it(self) -> None:
+        """I08: a reader reached by `getattr` or an import made at run time would be read as no process's."""
+
+        sources = read_sources(ROOT / "src", ROOT / "ui/src")
+        self.assertEqual(unfollowed(sources), [])
+
+    def test_the_guard_names_each_spelling_it_stands_for(self) -> None:
+        planted = {
+            "getattr of an import": (
+                "from haprion import reservations\n\n"
+                "def f(x):\n    return getattr(reservations, 'load_reservations')(x)\n"
+            ),
+            "getattr of an attribute of an import": (
+                "from haprion import reservations\n\n"
+                "def f(x):\n    return getattr(reservations.module, 'load')(x)\n"
+            ),
+            "import_module of the package": (
+                "import importlib\n\n"
+                "def f(x):\n    return importlib.import_module('haprion.reservations')\n"
+            ),
+            "__import__ of the package": "def f(x):\n    return __import__('haprion.reservations')\n",
+            "import_module of a computed name": (
+                "from importlib import import_module\n\n"
+                "def f(name):\n    return import_module(name)\n"
+            ),
+            "import_module under another name": (
+                "from importlib import import_module as load\n\n"
+                "def f():\n    return load('haprion.reservations')\n"
+            ),
+            "a name imported as two things": (
+                "from haprion.reservations import load_reservations\n\n"
+                "def f(x):\n    from haprion.other import load_reservations\n    return load_reservations(x)\n"
+            ),
+            "a name imported and defined": (
+                "from haprion.reservations import load_reservations\n\n"
+                "def load_reservations(x):\n    return x\n"
+            ),
+            "a name imported and assigned": (
+                "from haprion.reservations import load_reservations\n\nload_reservations = None\n"
+            ),
+        }
+        for what, text in planted.items():
+            with self.subTest(what):
+                self.assertTrue(unfollowed({"haprion_ui.planted": text}), what)
+        not_planted = {
+            "getattr of an object": "def f(row, name):\n    return getattr(row, name)\n",
+            "the version of a package": (
+                "from importlib import metadata\n\n"
+                "def f():\n    return metadata.version('haprion')\n"
+            ),
+            "import_module of another package": (
+                "import importlib\n\ndef f():\n    return importlib.import_module('json')\n"
+            ),
+        }
+        for what, text in not_planted.items():
+            with self.subTest(what):
+                self.assertEqual(unfollowed({"haprion_ui.planted": text}), [])
+
+    def test_a_default_that_names_the_reader_is_followed(self) -> None:
+        """I08: a parameter of the same name hides the import only inside the function."""
+
+        module, function = stored_documents.ENTRY["reservations"]
+        graph = call_graph(
+            {
+                "haprion_ui.planted": (
+                    f"from {module} import {function}\n\n"
+                    f"def planted(x, {function}={function}):\n    return {function}(x)\n"
+                )
+            }
+        )
+        self.assertIn("ui", derived_read_by(graph)["reservations"])
+
+    def test_a_parameter_of_the_name_of_an_import_is_not_the_import(self) -> None:
+        module, function = stored_documents.ENTRY["reservations"]
+        graph = call_graph(
+            {
+                "haprion_ui.planted": (
+                    f"from {module} import {function}\n\n"
+                    f"def planted({function}):\n    return {function}(1)\n"
+                )
+            }
+        )
+        self.assertNotIn("ui", derived_read_by(graph)["reservations"])
+
+    def test_a_reader_with_a_strict_check_no_entry_reaches_is_unreached(self) -> None:
+        """I09: E5, a reader that shares one check with its entry and has one of its own."""
+
+        sources = read_sources(ROOT / "src", ROOT / "ui/src")
+        sources["haprion.path_lists"] += (
+            "\n\ndef _parse_v2(document):\n    if set(document) != {'a'}:\n"
+            "        raise ValueError('unknown field')\n"
+            "\n\ndef read_v2(path):\n    _parse_v2({})\n    return _read_one(path)\n"
+        )
+        graph = Graph(sources)
+        planted = {**stored_documents.ASKED, ("haprion.path_lists", "read_v2"): "path_list"}
+        self.assertEqual(unreached(graph, planted), [("haprion.path_lists", "read_v2")])
+        self.assertEqual(unreached(graph, stored_documents.ASKED), [])
 
 
 class TheDatabaseNotAnsweringDoesNotStopTheInstaller(Fixture):
@@ -1680,10 +1831,7 @@ class AWayAsksOnlyTheSortsItsTargetReads(Fixture):
         return set(asked)
 
     def test_the_interfaces_ways_ask_the_sorts_the_interface_reads_and_no_other(self) -> None:
-        # The saved settings are read as the settings are on this way, so the one sort asks them.
-        wanted = {kind for kind, by in stored_documents.READ_BY.items() if "ui" in by} - {
-            "settings_saved"
-        }
+        wanted = {kind for kind, by in stored_documents.READ_BY.items() if "ui" in by}
         self.assertEqual(self.sorts_asked(cli=False), wanted)
         self.assertNotIn("reservations", wanted)
 
@@ -1732,6 +1880,45 @@ class AWayAsksOnlyTheSortsItsTargetReads(Fixture):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertNotIn("blog", done.stdout)
 
+    def test_there_is_no_sort_for_a_saved_change_that_only_a_publish_refuses(self) -> None:
+        """I07: "only at a publish" is a property of an item, which `row_items` sets, not a sort."""
+
+        for table in (
+            stored_documents.ENTRY,
+            stored_documents.READ_BY,
+            stored_documents.PUBLISH_KINDS,
+        ):
+            self.assertNotIn("settings_saved", table)
+        self.assertNotIn("settings_saved", stored_documents.ASSESSMENT)
+
+    def test_row_items_say_which_items_a_refusal_holds_nothing_back_for(self) -> None:
+        """Every sort of every row, on both ways: the sort asked by `READ_BY`, `publish_only` by the way."""
+
+        rows = {
+            "drafts": [row("alpha", "a", "draft", SHOP), row("alpha", "b", "saved", SHOP)],
+            "changes": [change("alpha", "network", NETWORK), change("alpha", "settings", SETTINGS)],
+        }
+        names = stored_documents.Names("the counter", "the target", "the running one")
+        for cli in (False, True):
+            with self.subTest(cli=cli):
+                items, drafts, saved = stored_documents.row_items(
+                    rows, {"alpha": "192.0.2.20"}, [], names, cli=cli
+                )
+                self.assertEqual((drafts, saved), (1, 3))
+                for item in items:
+                    self.assertTrue(stored_documents.asked(item.kind, cli=cli), item.kind)
+                    self.assertEqual(
+                        item.publish_only,
+                        cli or item.kind in ("written", "network_saved"),
+                        (cli, item.kind),
+                    )
+                self.assertEqual(
+                    {item.kind for item in items},
+                    {"written", "network_saved", "settings"}
+                    if cli
+                    else {"proxy", "written", "network", "network_saved", "settings"},
+                )
+
     def test_the_saved_settings_are_counted_on_both_ways_and_read_as_the_settings_are(self) -> None:
         rows = rows_json(changes=[change("alpha", "settings", SETTINGS)])
         for cli in (False, True):
@@ -1756,7 +1943,6 @@ class ASortTheTargetHasNoModuleFor(Fixture):
         rows = {
             "written": drafts(("alpha", "blog", "saved", SHOP)),
             "network_saved": rows_json(changes=[change("alpha", "network", NETWORK)]),
-            "settings_saved": rows_json(changes=[change("alpha", "settings", SETTINGS)]),
         }
         files = {
             "path_list": lambda: self.path_list(),
@@ -1913,6 +2099,7 @@ class TheBmcAccountsAreOpenedByTheTargetAndSayNothingOfWhatIsInThem(Fixture):
     ) -> None:
         policy = self.committed(TREE)
         directory = self.bmc_account(policy).parent
+        self.register(policy, "bmc-b.example.com")
         (directory / "bmc-b.example.com.json").write_text("not json")
         done = self.check_accounts(policy)
         self.assertEqual(done.returncode, 1, done.stdout)
@@ -1922,7 +2109,10 @@ class TheBmcAccountsAreOpenedByTheTargetAndSayNothingOfWhatIsInThem(Fixture):
         (directory / "notes.json").write_text("x")
         done = self.check_accounts(policy)
         self.assertEqual(done.returncode, 0, done.stdout)
-        self.assertIn("notes: not a BMC's name or address", done.stdout)
+        self.assertIn(
+            f"skipped notes.json in {directory}: no BMC in the registry names it; nothing reads it",
+            done.stdout,
+        )
         self.assertIn("outcome: partly", done.stdout)
 
     def test_what_the_target_cannot_open_is_told_by_the_code_and_not_by_the_words(self) -> None:
@@ -1948,7 +2138,6 @@ class TheBmcAccountsAreOpenedByTheTargetAndSayNothingOfWhatIsInThem(Fixture):
         older = self.interpreter("reworded-python", source=reworded)
         policy = self.committed(TREE)
         directory = self.bmc_account(policy, newer=True).parent
-        (directory / "notes.json").write_text("x")
         self.bmc_account(policy, "bmc-b.example.com", other_key=True)
         done = self.check_accounts(policy, target=older)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
@@ -1957,7 +2146,10 @@ class TheBmcAccountsAreOpenedByTheTargetAndSayNothingOfWhatIsInThem(Fixture):
         (directory / "bmc-a.example.com.json").unlink()
         done = self.check_accounts(policy, target=older)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("notes: worded otherwise", done.stdout)
+        self.assertIn(
+            "bmc-b.example.com: the key the account was sealed with is not this installation's",
+            done.stdout,
+        )
         self.assertIn("outcome: partly", done.stdout)
         self.assert_silent(done)
 
@@ -2054,6 +2246,375 @@ class TheBmcAccountsAreOpenedByTheTargetAndSayNothingOfWhatIsInThem(Fixture):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("1 BMC state file", done.stdout)
         self.assertNotIn("2 BMC", done.stdout)
+
+
+class TheBmcAccountsAreThoseTheRegistryNames(Fixture):
+    """I01: the command line opens the account of each BMC in the registry and no other file."""
+
+    POOL = ("bmc-a.example.com", "bmc-b.example.com", "bmc-c.example.com")
+
+    def put(self, policy: Path, registered: Collection[str], files: Collection[str]) -> None:
+        """The registry names `registered`, and the directory holds an account file for each of `files`."""
+
+        shutil.rmtree(self.root / "bmc-accounts", ignore_errors=True)
+        (self.root / "certificates.yaml").unlink(missing_ok=True)
+        self.register(policy)
+        for name in sorted(set(registered) | set(files)):
+            if name in files:
+                self.bmc_account(policy, name, registered=False)
+        if registered:
+            self.register(policy, *sorted(registered))
+
+    def counted(self, policy: Path) -> tuple[list[str], list[str]]:
+        """What the installer asks of the accounts, with the target put aside: (the names asked, the lines)."""
+
+        asked: list[str] = []
+
+        def record(
+            python: str, path: str, policy: Path, **kwargs: Any
+        ) -> tuple[str | None, list[tuple[str, str]]]:
+            for item in kwargs["items"]:
+                if item.kind == "bmc_account":
+                    asked.extend(json.loads(item.document))
+            return None, [("ok", "")] * len(kwargs["items"])
+
+        said = io.StringIO()
+        with mock.patch.object(stored_documents, "ask", record), contextlib.redirect_stdout(said):
+            code = stored_documents.main(
+                [
+                    "check",
+                    "--target-python",
+                    "x",
+                    "--policy",
+                    str(policy),
+                    "--plain",
+                    "--cli",
+                    "--path-lists",
+                    str(self.root / "none"),
+                    "--blocklists",
+                    str(self.root / "none"),
+                    "--blocklist-state",
+                    str(self.root / "none"),
+                    "--bmc-state",
+                    str(self.root / "none"),
+                    "--bmc-accounts",
+                    str(self.root / "bmc-accounts"),
+                ]
+            )
+        self.assertEqual(code, 0, said.getvalue())
+        return asked, said.getvalue().splitlines()
+
+    def test_a_file_is_asked_exactly_when_the_registry_names_its_bmc(self) -> None:
+        """Every registry over the pool against every directory over it, not the one case."""
+
+        policy = self.committed(TREE)
+        self.acme(policy)
+        subsets = [
+            {name for number, name in enumerate(self.POOL) if bits >> number & 1}
+            for bits in range(1 << len(self.POOL))
+        ]
+        for registered in subsets:
+            for files in subsets:
+                with self.subTest(registered=sorted(registered), files=sorted(files)):
+                    self.put(policy, registered, files)
+                    asked, lines = self.counted(policy)
+                    self.assertEqual(asked, sorted(registered & files))
+                    named = {
+                        line.split()[1].removesuffix(".json")
+                        for line in lines
+                        if line.startswith("skipped ") and "no BMC in the registry" in line
+                    }
+                    self.assertEqual(named, files - registered)
+                    for line in lines:
+                        self.assertNotIn("refused", line)
+
+    def test_a_schema_1_file_beside_a_registered_account_is_named_and_does_not_stop(self) -> None:
+        """E6: the file 1.3.4's migration leaves when the new one was already there."""
+
+        policy = self.committed(TREE)
+        directory = self.bmc_account(policy).parent
+        _, public = self.installation_key()
+        record = {
+            "schema_version": 1,
+            "certificate_id": "bmc-cert.example.com",
+            "address": "192.0.2.30",
+            "key_id": public.key_id,
+            "username": self.BMC_USER,
+            "password": self.BMC_PHRASE,
+        }
+        box = dns_profile_keys.seal(public, json.dumps(record).encode())
+        (directory / "bmc-cert.example.com.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "certificate_id": "bmc-cert.example.com",
+                    "key_id": public.key_id,
+                    "ciphertext": base64.b64encode(box).decode(),
+                }
+            )
+        )
+        done = self.check(policy, rows_json(), cli=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(
+            f"skipped bmc-cert.example.com.json in {directory}: no BMC in the registry names it; "
+            "nothing reads it",
+            done.stdout,
+        )
+        self.assertIn("1 BMC account", done.stdout)
+        self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"), done.stdout)
+        self.assertNotIn("refused", done.stdout)
+        self.assertNotIn(self.BMC_PHRASE, done.stdout)
+
+    def test_no_registry_names_no_bmc_and_every_file_is_named(self) -> None:
+        policy = self.committed(TREE)
+        self.bmc_account(policy, registered=False)
+        done = self.check(policy, rows_json(), cli=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("skipped bmc-a.example.com.json in ", done.stdout)
+        self.assertNotIn("BMC account", done.stdout.replace("no BMC in the registry", ""))
+        self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"))
+
+    def test_a_registered_bmc_without_a_file_is_no_row_and_no_line(self) -> None:
+        policy = self.committed(TREE)
+        self.acme(policy)
+        self.register(policy, "bmc-a.example.com")
+        done = self.check(policy, rows_json(), cli=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("bmc-a", done.stdout)
+        self.assertNotIn("BMC account", done.stdout)
+        self.assertTrue(done.stdout.rstrip().endswith("outcome: ok"))
+
+    def test_a_directory_that_cannot_be_read_is_named_for_the_accounts_too(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root reads every directory")
+        policy = self.committed(TREE)
+        written = self.bmc_account(policy)
+        written.parent.chmod(0)
+        self.addCleanup(written.parent.chmod, 0o700)
+        done = self.check(policy, rows_json(), cli=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("skipped the BMC accounts in ", done.stdout)
+        self.assertIn("outcome: partly", done.stdout)
+
+
+class RefusedByBothIsDecidedFileByFile(Fixture):
+    """I02: what is let through as refused by both is what the running release refuses too, file by file."""
+
+    ONLY, BOTH = "only", "both"
+
+    #
+    # Each sort of file that can hold several: how a file of it is made, and the running release's
+    # reader that refuses the file called `both` and reads the others (module, tail of its text).
+    #
+    def sorts(self, policy: Path) -> dict[str, tuple[str, Any, tuple[str, str]]]:
+        pardon = "name != 'both'"
+        return {
+            "path_list": (
+                "path lists in ",
+                lambda name, newer: self.path_list(newer=newer, name=name),
+                (
+                    "path_lists",
+                    "_read_one_ = _read_one\n"
+                    "def _read_one(path):\n"
+                    "    if path.name != 'both.json':\n        return None\n"
+                    "    return _read_one_(path)\n",
+                ),
+            ),
+            "blocklist": (
+                "blocklists in ",
+                lambda name, newer: self.blocklist(newer=newer, name=name),
+                (
+                    "blocklist_store",
+                    "_read_one_ = _read_one\n"
+                    "def _read_one(path):\n"
+                    "    if path.name != 'both.json':\n        return None\n"
+                    "    return _read_one_(path)\n",
+                ),
+            ),
+            "dns_profile": (
+                "DNS profiles in ",
+                lambda name, newer: self.dns_profile(policy, newer=newer, name=name),
+                (
+                    "dns_profiles",
+                    "_read_materialized = read_materialized\n"
+                    "def read_materialized(policy, name, require_secure=True):\n"
+                    f"    if {pardon}:\n        return None\n"
+                    "    return _read_materialized(policy, name, require_secure=require_secure)\n",
+                ),
+            ),
+            "ndes_profile": (
+                "NDES profiles in ",
+                lambda name, newer: self.ndes_profile(policy, newer=newer, name=name),
+                (
+                    "ndes_profiles",
+                    "_resolve = resolve\n"
+                    "def resolve(policy, name, require_secure=True):\n"
+                    f"    if {pardon}:\n        return None\n"
+                    "    return _resolve(policy, name, require_secure=require_secure)\n",
+                ),
+            ),
+            "bmc_account": (
+                "the BMC accounts in ",
+                lambda name, newer: self.bmc_account(policy, f"{name}.example.com", newer=newer),
+                (
+                    "bmc_targets",
+                    "_open_account = open_account\n"
+                    "def open_account(*args, receiver_id=None, **kwargs):\n"
+                    "    if receiver_id != 'both.example.com':\n        return None\n"
+                    "    return _open_account(*args, receiver_id=receiver_id, **kwargs)\n",
+                ),
+            ),
+        }
+
+    #: A sort that is one file in one item has nothing to decide file by file.
+    ONE_FILE = {"path_lists_copy", "blocklist_state", "bmc_state"}
+
+    def test_every_sort_of_file_is_either_one_file_or_decided_by_file(self) -> None:
+        held = set(self.sorts(self.committed(TREE))) | self.ONE_FILE
+        self.assertEqual(held, {kind for kind, _, _ in stored_documents.FILE_SORTS})
+
+    def running(self, kind: str, policy: Path) -> Path:
+        module, tail = self.sorts(policy)[kind][2]
+        return self.interpreter(
+            "running-python", source=self.release_copy("running", **{module: tail})
+        )
+
+    def put(self, kind: str, policy: Path, files: Mapping[str, bool]) -> None:
+        make = self.sorts(policy)[kind][1]
+        for name, newer in files.items():
+            make(name, newer)
+
+    def test_a_file_only_the_target_refuses_stops_it_beside_one_both_refuse(self) -> None:
+        for kind, (label, _, _) in self.sorts(self.committed(TREE)).items():
+            with self.subTest(kind):
+                self.fresh()
+                policy = self.committed(TREE)
+                self.put(kind, policy, {self.ONLY: True, self.BOTH: True})
+                done = self.check(policy, rows_json(), cli=True, running=self.running(kind, policy))
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                lines = done.stdout.splitlines()
+                stopped = [line for line in lines if line.startswith(f"refused {label}")]
+                both = [line for line in lines if line.startswith("refused by both")]
+                self.assertEqual(len(stopped), 1, done.stdout)
+                self.assertEqual(len(both), 1, done.stdout)
+                self.assertIn(f"{self.ONLY}", stopped[0])
+                self.assertNotIn(f"{self.BOTH}", stopped[0])
+                self.assertIn(f"{self.BOTH}", both[0])
+                self.assertNotIn(f"{self.ONLY}", both[0])
+                self.assertTrue(done.stdout.rstrip().endswith("outcome: refused"))
+
+    def test_files_both_refuse_do_not_stop_it(self) -> None:
+        for kind in self.sorts(self.committed(TREE)):
+            with self.subTest(kind):
+                self.fresh()
+                policy = self.committed(TREE)
+                self.put(kind, policy, {self.BOTH: True})
+                done = self.check(policy, rows_json(), cli=True, running=self.running(kind, policy))
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn("refused by both, not held back: ", done.stdout)
+                self.assertIn(f"{self.BOTH}", done.stdout)
+                self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"))
+
+    def test_every_file_the_target_alone_refuses_is_named_in_the_stop_line(
+        self,
+    ) -> None:
+        """The stop line names every file the target alone refuses, up to five."""
+
+        policy = self.committed(TREE)
+        for name in ("one", "two", self.BOTH):
+            self.path_list(newer=True, name=name)
+        done = self.check(policy, rows_json(), cli=True, running=self.running("path_list", policy))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        stopped = next(line for line in done.stdout.splitlines() if line.startswith("refused path"))
+        self.assertIn("one.json: ", stopped)
+        self.assertIn("two.json: ", stopped)
+        self.assertNotIn("both.json", stopped)
+
+    def test_a_target_without_the_reader_of_one_file_refuses_the_directory_as_before(self) -> None:
+        self.path_list()
+        target = self.fake_target(
+            "target", path_lists="def read_all(directory):\n    raise ValueError('not read')\n"
+        )
+        done = self.check(self.committed(TREE), rows_json(), cli=True, target=target)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"refused path lists in {self.root / 'path-lists'}: not read", done.stdout)
+
+
+class AFileTheTargetCannotOpenIsNotAFileItRead(Fixture):
+    """Cosmetic 2: a sort with files read and files not opened counts the files read."""
+
+    def test_the_files_read_are_counted_beside_the_one_not_opened(self) -> None:
+        for name in ("a", "b", "c"):
+            self.path_list(name=name)
+        target = self.fake_target(
+            "target",
+            path_lists="SUFFIX = '.json'\n"
+            "def _read_one(path):\n"
+            "    if path.name.startswith('b'):\n        raise PermissionError('denied')\n",
+        )
+        done = self.check(self.committed(TREE), rows_json(), cli=True, target=target)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("b.json: denied", done.stdout)
+        self.assertIn("2 path lists", done.stdout)
+        self.assertTrue(done.stdout.rstrip().endswith("outcome: partly"))
+
+    def test_the_profiles_and_accounts_are_counted_the_same_way(self) -> None:
+        policy = self.committed(TREE)
+        self.dns_profile(policy, name="a")
+        self.dns_profile(policy, name="b")
+        self.ndes_profile(policy, name="a")
+        self.ndes_profile(policy, name="b")
+        self.bmc_account(policy, "a.example.com")
+        self.bmc_account(policy, "b.example.com")
+        release = self.release_copy(
+            "denied",
+            dns_profiles=(
+                "_rm = read_materialized\n"
+                "def read_materialized(policy, name, require_secure=True):\n"
+                "    if name == 'b':\n        raise PermissionError('denied')\n"
+                "    return _rm(policy, name, require_secure=require_secure)\n"
+            ),
+            ndes_profiles=(
+                "_resolve = resolve\n"
+                "def resolve(policy, name, require_secure=True):\n"
+                "    if name == 'b':\n        raise PermissionError('denied')\n"
+                "    return _resolve(policy, name, require_secure=require_secure)\n"
+            ),
+            bmc_targets=(
+                "_read_account = read_account\n"
+                "def read_account(name, *args, **kwargs):\n"
+                "    if name == 'b.example.com':\n        raise PermissionError('denied')\n"
+                "    return _read_account(name, *args, **kwargs)\n"
+            ),
+        )
+        done = self.check(
+            policy,
+            rows_json(),
+            cli=True,
+            target=self.interpreter("denied-python", source=release),
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for counted in ("1 DNS profile,", "1 NDES profile,", "1 BMC account"):
+            self.assertIn(counted, done.stdout)
+
+
+class AStateDirectoryWithoutItsStateFileHoldsNoState(Fixture):
+    """I05: the count says what the label says."""
+
+    def test_a_lock_or_a_kept_list_is_no_state_file(self) -> None:
+        policy = self.committed(TREE)
+        (self.root / "bmc").mkdir()
+        (self.root / "bmc" / "install.lock").write_text("")
+        (self.root / "blocklist-state").mkdir()
+        (self.root / "blocklist-state" / "feed.lst").write_text("192.0.2.0/24\n")
+        done = self.check(policy, rows_json(), cli=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("state", done.stdout.replace("saved", ""))
+        self.assertTrue(done.stdout.rstrip().endswith("outcome: ok"))
+        self.blocklist_state()
+        self.bmc_state()
+        done = self.check(policy, rows_json(), cli=True)
+        self.assertIn("1 blocklist state, 1 BMC state file", done.stdout)
 
 
 class WhatTheFilesAreCountedAs(Fixture):

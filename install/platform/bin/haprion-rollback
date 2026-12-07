@@ -352,8 +352,8 @@ step "Can the target read the stored documents?"
 # release added to a stored document (waf.observe in an object, a setting in
 # the cluster settings) is refused by an older release's model, and the cluster
 # then cannot be published. The release the package installed counts what is
-# stored - the objects, network, settings and reservations of every cluster, the
-# drafts and the saved changes - and the target's own readers are asked, as the
+# stored - the objects, network and settings of every cluster, the drafts and
+# the saved changes - and the target's own readers are asked, as the
 # web account, about what its processes read; what the running release refuses
 # too does not hold it back. Asked here, after the wait and as close to the
 # switch as the script gets: what is saved while the worker's jobs finish is
@@ -378,8 +378,8 @@ case "$STORED_VERDICT" in
   The lines above say why." ;;
 esac
 case "$STORED_OUTCOME" in
-    ok)      log "  ok       the target reads the stored documents" ;;
-    partly)  log "  partly   the target reads what was asked; what is named above was not asked, or will be refused at publish, or both releases refuse it" ;;
+    ok)      log "  ok       ${target} reads the stored documents" ;;
+    partly)  log "  partly   ${target} reads what was asked; what is named above was not asked, or ${target} does not read it, or it will be refused at publish, or both releases refuse it" ;;
     skipped) log "  skipped  nothing was asked; what is named above was not" ;;
 esac
 

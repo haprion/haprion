@@ -2291,7 +2291,7 @@ that was blocked counts as blocked, and findings count per rule, so the figures 
 Make exceptions for the false alarms there, with *Allow*, as for any finding. Then raise `paranoia` to that
 level and remove `observe`; nothing moves up by itself. A finding keeps the level it matched under, so the
 week before the change still reads as observed. Observing a level costs what blocking at it costs: the
-engine runs the same rules. In the form, *Observe* offers only levels above *Strictness*.
+engine runs the same rules. In the form, *Observe level* offers only levels above *Strictness level*.
 
 **Exceptions** are as narrow as the finding allows.
 
@@ -6361,7 +6361,7 @@ interface down, for three reasons, none of them visible from the symlink:
   release counts them, and the target's own readers read each one. The question comes after the wait for
   the worker's jobs and just before the switch, so what was saved during the wait is asked too.
   **What stops it:** a document the target cannot open. It stops before switching, naming each document
-  and why. Remove the field first: set *Observe* to *no* in the form and publish the object, publish
+  and why. Remove the field first: set *Observe level* to *no* in the form and publish the object, publish
   the network or the settings without the setting, and publish or discard a saved change, or discard a
   draft, that still carries it. A policy the target refuses stops it, naming the runtime policy and the
   key: remove the key before rolling back. When the target cannot be asked at all, because it did not

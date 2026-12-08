@@ -43,7 +43,7 @@ class TheManualIsCurrent(unittest.TestCase):
             "a field in a stored document: one that a newer release added",
             "as the account the web runs as: every object, the network description and the cluster "
             "settings of each cluster, every saved change and every draft",
-            "set *Observe* to *no* in the form and publish the object",
+            "set *Observe level* to *no* in the form and publish the object",
             "**What stops it:** a document the target cannot open",
             "naming each document and why",
             "publish or discard a saved change, or discard a draft, that still carries it",

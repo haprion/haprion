@@ -51,7 +51,7 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
         self.assertEqual(written["exceptions"][0]["rule"], 942100)
 
     def test_a_non_number_in_observe_is_refused_by_the_field_s_name(self) -> None:
-        # Review 2026-12-06: the field is *Observe*, and the message called it "observed level".
+        # Review 2026-12-06: the message called it "observed level"; the field is *Observe level* (26-12-07).
         form = form_from_document(stored("waf:\n  mode: block\n  paranoia: 1\n"))
         with self.assertRaisesRegex(ValueError, "the WAF observe level must be 2, 3 or 4"):
             build_document({**form, "waf_observe": "x"})
@@ -262,15 +262,35 @@ class TheGroupOnTheEditor(EditorTestCase):
         text = self.page()
         self.assertIn('<select name="waf_mode"', text)
         self.assertIn('<textarea name="waf_large_bodies"', text)
-        self.assertIn("Strictness", text)
+        self.assertIn('<span class="field-title">Strictness level</span>', text)
         self.assertNotIn("is not installed", text)
 
-    def test_the_observed_level_is_found_and_not_logged(self) -> None:
-        """Review 2026-12-06 O1-06: the option said `logs`, the word B557 chose against."""
+    def test_both_levels_are_named_levels_and_observe_offers_plain_levels(self) -> None:
+        """26-12-07: *Strictness level* and *Observe level*; the observe options are the levels alone.
+
+        The text "found, does not block" sat on level 2 only, so it said nothing of 3 and 4, and
+        was hidden where the strictness is 2. Strictness keeps its scale's two ends.
+        """
 
         text = self.page()
-        self.assertIn("2 · found, does not block", text)
-        self.assertNotIn("logs, does not block", text)
+        self.assertIn('<span class="field-title">Strictness level</span>', text)
+        self.assertIn(
+            '<span class="field-title">Observe level <span class="optional">(optional)</span></span>',
+            text,
+        )
+        observe = text.split('<select name="waf_observe"', 1)[1].split("</select>", 1)[0]
+        labels = [part.split(">", 1)[1].split("<", 1)[0] for part in observe.split("<option")[1:]]
+        self.assertEqual(labels, ["no", "2", "3", "4"])
+        strictness = text.split('<select name="waf_paranoia"', 1)[1].split("</select>", 1)[0]
+        self.assertIn("1 · fewest false alarms", strictness)
+        self.assertIn("4 · strictest", strictness)
+
+    def test_a_strictness_that_is_not_a_level_is_refused_by_the_field_s_name(self) -> None:
+        """The form's own refusal is for what is not a number; a number out of range is the model's."""
+
+        form = form_from_document(stored("waf:\n  mode: block\n  paranoia: 1\n"))
+        with self.assertRaisesRegex(ValueError, "the WAF strictness level must be 1, 2, 3 or 4"):
+            build_document({**form, "waf_paranoia": "x"})
 
     def test_large_bodies_says_what_it_leaves_uninspected(self) -> None:
         """B333: the field is an exemption from full inspection, and says so where it is set."""

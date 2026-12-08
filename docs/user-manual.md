@@ -2296,9 +2296,9 @@ engine runs the same rules. In the form, *Observe* offers only levels above *Str
 **Exceptions** are as narrow as the finding allows.
 
 - `field` names the part of the request the rule reacted to, as the rule set's own log names it: `ARGS:q`
-  (a query or form field), `ARGS:json.q` (a field in a JSON body), `REQUEST_HEADERS:User-Agent`,
+  (a parameter in the address or a form), `ARGS:json.q` (a field in a JSON body), `REQUEST_HEADERS:User-Agent`,
   `REQUEST_COOKIES:session`. Only that part stops being inspected by that rule; the rest of the request
-  still is.
+  still is. *Allow* says it in words: *the parameter `q`*, *the header `User-Agent`*, *the cookie `session`*.
 - `paths` are compared exactly, after the engine decodes and normalises the path. `/%73earch` is `/search`,
   while `/search/`, `/search/x` and `/search/../admin` are not.
 - Without `field`, the rule is off for the whole request on those paths. Without `paths`, it is off on

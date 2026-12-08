@@ -123,6 +123,25 @@ class WhatIsShownAsAFinding(unittest.TestCase):
         )
 
 
+class TheFieldInWords(unittest.TestCase):
+    """26-12-08: *Allow…* names the kind of part a rule matched, not only its name."""
+
+    def test_each_kind_by_its_name(self) -> None:
+        for field, words in (
+            ("ARGS:c", ("parameter", "c")),
+            ("ARGS_GET:c", ("parameter", "c")),
+            ("ARGS_POST:json.user.name", ("parameter", "user.name")),
+            ("ARGS_NAMES:c", ("parameter name", "c")),
+            ("REQUEST_COOKIES:session", ("cookie", "session")),
+            ("REQUEST_HEADERS:User-Agent", ("header", "User-Agent")),
+            ("XML:/*", ("field", "/*")),
+            ("REQUEST_FILENAME", ("", "path")),
+            ("REQUEST_BODY", ("", "body")),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(waf.field_words(field), words)
+
+
 class AnExceptionThatDoesNotWork(unittest.TestCase):
     """Matches it covers after it reached the nodes are shown, not hidden (26-10-11).
 
@@ -520,6 +539,10 @@ class ThePage(EditorTestCase):
             "data-allow-cancel", text, "the dialog's Cancel closes it rather than leaving"
         )
         self.assertNotIn("/a b", text, "a path the engine could not be told exactly is not offered")
+        # 26-12-08: "the field q" said nothing about where q was.
+        self.assertIn("Only in the parameter <code>q</code>, on these paths", text)
+        self.assertIn("Only in the parameter <code>q</code>, on every path", text)
+        self.assertNotIn("the field", text)
 
     def test_allow_takes_a_cluster_id_of_any_length_the_engine_takes(self) -> None:
         """Code review 26-10-30 again, R13: the ID was cut at 32 characters, so a

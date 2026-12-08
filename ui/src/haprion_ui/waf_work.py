@@ -404,6 +404,7 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             "rule": rule,
             "field": field,
             "shown_field": waf.shown_field(field) if field else "",
+            "field_words": waf.field_words(field) if field else ("", ""),
             "paths": paths,
             "kind": kind,
             "explanation": explanation,

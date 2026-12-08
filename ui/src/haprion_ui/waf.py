@@ -431,6 +431,30 @@ def shown_field(field: str) -> str:
     return key
 
 
+def field_words(field: str) -> tuple[str, str]:
+    """The kind of part a field is and its name, as *Allow…* says them (26-12-08).
+
+    `("parameter", "c")` for `ARGS:c`, `("cookie", "session")`, `("header",
+    "User-Agent")`; a part without a name of its own is all name: `("", "path")`.
+    "The field c" said nothing about where c was.
+    """
+
+    collection, separator, key = field.partition(":")
+    if not separator:
+        return "", shown_field(field)
+    kind = {
+        "ARGS": "parameter",
+        "ARGS_GET": "parameter",
+        "ARGS_POST": "parameter",
+        "ARGS_NAMES": "parameter name",
+        "REQUEST_COOKIES": "cookie",
+        "REQUEST_COOKIES_NAMES": "cookie name",
+        "REQUEST_HEADERS": "header",
+        "REQUEST_HEADERS_NAMES": "header name",
+    }.get(collection, "field")
+    return kind, key.removeprefix("json.") if kind == "parameter" else key
+
+
 def _allow_href(cluster: str, name: str, row: Any) -> str:
     """Where the finding's exception is made; empty for a rule no exception takes."""
 
@@ -808,7 +832,7 @@ def without_form_exception(carried: str, index: int) -> str:
 def where(exception: ObjectException, name: str) -> str:
     """Where an exception applies, in words."""
 
-    field = shown_field(exception.field) if exception.field else ""
+    field = " ".join(filter(None, field_words(exception.field))) if exception.field else ""
     paths = ", ".join(exception.paths)
     if field and paths:
         return f"{field} on {paths}"

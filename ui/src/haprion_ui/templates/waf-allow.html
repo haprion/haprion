@@ -21,11 +21,13 @@
   <input type="hidden" name="matched" value="{{ matched }}">
   {% for path in paths %}<input type="hidden" name="path" value="{{ path }}">{% endfor %}
   {% macro path_choices() %}<div class="paths">{% for path in paths %}<label><input type="checkbox" name="chosen_path" value="{{ path }}" checked><code>{{ path }}</code></label>{% endfor %}</div>{% endmacro %}
+  {#- "the parameter c", "the cookie session", "the path" (26-12-08). -#}
+  {% macro field_part() %}{% if field_words[0] %}{{ field_words[0] }} <code>{{ field_words[1] }}</code>{% else %}{{ field_words[1] }}{% endif %}{% endmacro %}
   <fieldset>
     {% if field %}
-    <label><input type="radio" name="scope" value="field_paths"{% if scope == 'field_paths' %} checked{% endif %}{% if not paths %} disabled{% endif %}> Only in the field <code>{{ shown_field }}</code>, on these paths</label>
+    <label><input type="radio" name="scope" value="field_paths"{% if scope == 'field_paths' %} checked{% endif %}{% if not paths %} disabled{% endif %}> Only in the {{ field_part() }}, on these paths</label>
     {% if paths %}<div class="scope-sub">{{ path_choices() }}</div>{% endif %}
-    <label><input type="radio" name="scope" value="field"{% if scope == 'field' %} checked{% endif %}> Only in the field <code>{{ shown_field }}</code>, on every path</label>
+    <label><input type="radio" name="scope" value="field"{% if scope == 'field' %} checked{% endif %}> Only in the {{ field_part() }}, on every path</label>
     {% endif %}
     {% if paths %}
     <label><input type="radio" name="scope" value="paths"{% if scope == 'paths' %} checked{% endif %}> In the whole request, on {{ 'these paths' if field else 'these paths' }}</label>

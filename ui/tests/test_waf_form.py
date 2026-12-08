@@ -442,7 +442,7 @@ class TheGroupOnTheEditor(EditorTestCase):
             ).text
         rows = text.split('class="node-table form-exception-table"', 1)[1].split("</table>", 1)[0]
         self.assertIn("q on /search", rows)
-        self.assertIn("id, every path", rows)
+        self.assertIn("parameter id, every path", rows)
         self.assertEqual(rows.count("Not published"), 1, "only the exception not yet published")
         self.assertNotIn("status-critical", rows)
         self.assertNotIn("status-warning", rows)
@@ -463,7 +463,7 @@ class TheGroupOnTheEditor(EditorTestCase):
             ).text
         rows = text.split('class="node-table form-exception-table"', 1)[1].split("</table>", 1)[0]
         self.assertNotIn("q on /search", rows)
-        self.assertIn("id, every path", rows)
+        self.assertIn("parameter id, every path", rows)
         self.assertIn('value="0" class="secondary-button" formnovalidate>Remove', rows)
         carried = text.split('name="waf_exceptions" value="', 1)[1].split('"', 1)[0]
         self.assertEqual(json.loads(carried.replace("&#34;", '"').replace("&quot;", '"')), [other])

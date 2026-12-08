@@ -411,6 +411,31 @@ class ThePage(EditorTestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def test_the_row_above_is_the_same_in_every_view(self) -> None:
+        """26-12-08: Cluster and Show came and went with the view, and the row moved with them."""
+
+        for view in ("findings", "exceptions", "requests"):
+            with self.subTest(view=view):
+                text = self.editor().get(f"/waf?view={view}").text
+                start = text.index('class="page-ranges-sticky waf-strip"')
+                strip = text[start : text.index("</nav></div>", start)]
+                self.assertIn('aria-label="WAF views"', strip)
+                self.assertIn('<select name="cluster"', strip)
+                self.assertIn('aria-label="Show"', strip)
+                # One Cluster on the page: the row's.
+                self.assertEqual(text.count('<select name="cluster"'), 1)
+                if view == "exceptions":
+                    self.assertIn('class="waf-show is-disabled"', strip)
+                    self.assertNotIn("show=blocking", strip)
+                else:
+                    self.assertNotIn("is-disabled", strip)
+                    self.assertIn("show=blocking", strip)
+                if view == "requests":
+                    # Carried by the filter form below, so the other filters go with it.
+                    self.assertIn('form="waf-request-filters" data-log-submit-on-change', strip)
+                    if "data-log-filters" in text:
+                        self.assertIn('id="waf-request-filters"', text)
+
     def test_findings_per_object_with_allow(self) -> None:
         page = self.editor().get("/waf")
         self.assertEqual(page.status_code, 200)

@@ -244,6 +244,16 @@
       href.search = new URLSearchParams(new FormData(form)).toString();
       follow(href.href);
     });
+    //
+    // A filter kept outside its form (`form="…"`), as the WAF page's Cluster
+    // in the row with the views: chosen, it sends the whole filter form, the
+    // way the other views apply it at once (26-12-08).
+    //
+    document.addEventListener("change", (event) => {
+      const field = event.target;
+      if (!(field instanceof HTMLSelectElement) || !field.hasAttribute("data-log-submit-on-change")) return;
+      if (field.form?.matches("[data-log-filters]")) field.form.requestSubmit();
+    });
     document.addEventListener("click", (event) => {
       if (event.button !== 0 || event.defaultPrevented) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

@@ -200,6 +200,39 @@ class LogControlsInABrowser(unittest.TestCase):
         self.assertEqual(self.page.locator("[data-result]").inner_text(), "All rows")
         self.assertEqual(self.page.url, "https://example.test/logs")
 
+    def test_a_cluster_outside_the_form_sends_the_whole_filter_form(self) -> None:
+        """26-12-08: the WAF page's Cluster sits with the views, above its filter form."""
+
+        def markup(value: str) -> str:
+            return f"""
+            <html><body>
+              <div data-log-region>
+                <label>Cluster<select name="cluster" form="filters" data-log-submit-on-change>
+                  <option value="">All clusters</option><option value="alpha">alpha</option>
+                </select></label>
+                <form id="filters" action="/waf" data-log-filters>
+                  <input type="hidden" name="view" value="requests">
+                  <input name="q" value="needle"><button type="submit">Filter</button>
+                </form>
+                <p data-result>{value}</p>
+              </div>
+            </body></html>
+            """
+
+        def answer(route: Any) -> None:
+            url = route.request.url
+            value = "Filtered" if "cluster=alpha" in url and "q=needle" in url else "All rows"
+            route.fulfill(status=200, content_type="text/html", body=markup(value))
+
+        self.page.route("https://example.test/**", answer)
+        self.page.goto("https://example.test/waf?view=requests")
+        self.page.add_script_tag(path=str(STATIC_DIRECTORY / "logs.js"))
+        self.page.select_option("select[name=cluster]", "alpha")
+        self.page.wait_for_function(
+            "document.querySelector('[data-result]')?.textContent === 'Filtered'"
+        )
+        self.assertIn("view=requests", self.page.url)
+
     def test_the_warning_catches_up_on_its_own_and_stays_open(self) -> None:
         def warning(text: str) -> str:
             return (

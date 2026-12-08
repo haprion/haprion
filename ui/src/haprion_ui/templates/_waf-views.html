@@ -9,21 +9,31 @@
   <a href="/waf?view={{ value }}{% if show | default('all') != 'all' %}&amp;show={{ show }}{% endif %}{% if selected_cluster %}&amp;cluster={{ selected_cluster | urlencode }}{% endif %}"{% if current %} class="is-current" aria-current="true"{% endif %}><span>{{ label }}{% if count is not none %} <b>{{ count }}</b>{% endif %}</span><span class="segment-reserve" aria-hidden="true">{{ label }}{% if count is not none %} <b>{{ count }}</b>{% endif %}</span></a>
   {% endfor %}
 </nav>
-{#- Findings and Exceptions: the cluster filter beside the tabs, in the traffic log's form (26-10-31). Requests has it in its filter row. -#}
-{% if waf_cluster_filter | default(false) %}
+{#-
+  The same three controls in every view, in the same place, so that a view
+  changes the page below them and nothing in the row moves (26-12-08): the
+  tabs, Cluster and Show. One a view does not use is greyed, not left out.
+  Findings and Exceptions apply Cluster when it is chosen; Requests carries it
+  in its filter form (`form`), and logs.js sends that form when it changes.
+-#}
+{% set waf_view = view | default('requests') %}
+{% set cluster_choice = (clusters | default([])) | length > 1 %}
+{% if waf_view == 'requests' %}
+<div class="log-filters waf-filters">
+  <label>Cluster<select name="cluster" form="waf-request-filters" data-log-submit-on-change{% if not cluster_choice %} disabled{% endif %}><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>
+</div>
+{% else %}
 <form class="log-filters waf-filters" method="get" action="/waf">
-  <input type="hidden" name="view" value="{{ view }}">
+  <input type="hidden" name="view" value="{{ waf_view }}">
   {% if show | default('all') != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}
-  <label>Cluster<select name="cluster" data-submit-on-change><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>
+  <label>Cluster<select name="cluster" data-submit-on-change{% if not cluster_choice %} disabled{% endif %}><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>
 </form>
 {% endif %}
-{#- B557: Findings and Requests show every hit, the ones that count towards a refusal, or what an observed level found. -#}
-{% set waf_view = view | default('requests') %}
-{% if waf_view != 'exceptions' %}
-<div class="waf-show"><span class="waf-show-label">Show</span><nav class="traffic-ranges page-ranges" aria-label="Show">
+{#- B557: Findings and Requests show every hit, the ones that count towards a refusal, or what an observed level found; Exceptions has none of those. -#}
+{% set show_choice = waf_view != 'exceptions' %}
+<div class="waf-show{% if not show_choice %} is-disabled{% endif %}"><span class="waf-show-label">Show</span><nav class="traffic-ranges page-ranges" aria-label="Show"{% if not show_choice %} aria-disabled="true"{% endif %}>
   {% for value, label in (('all', 'All'), ('blocking', 'Blocking'), ('observed', 'Observed')) %}
-  <a href="/waf?view={{ waf_view }}{% if value != 'all' %}&amp;show={{ value }}{% endif %}{% if selected_cluster %}&amp;cluster={{ selected_cluster | urlencode }}{% endif %}{% for name, carried in (waf_filters | default({})).items() %}&amp;{{ name }}={{ carried | urlencode }}{% endfor %}"{% if value == show | default('all') %} class="is-current" aria-current="true"{% endif %}><span>{{ label }}</span><span class="segment-reserve" aria-hidden="true">{{ label }}</span></a>
+  {% if show_choice %}<a href="/waf?view={{ waf_view }}{% if value != 'all' %}&amp;show={{ value }}{% endif %}{% if selected_cluster %}&amp;cluster={{ selected_cluster | urlencode }}{% endif %}{% for name, carried in (waf_filters | default({})).items() %}&amp;{{ name }}={{ carried | urlencode }}{% endfor %}"{% if value == show | default('all') %} class="is-current" aria-current="true"{% endif %}><span>{{ label }}</span><span class="segment-reserve" aria-hidden="true">{{ label }}</span></a>{% else %}<a aria-disabled="true"{% if value == 'all' %} class="is-current"{% endif %}><span>{{ label }}</span><span class="segment-reserve" aria-hidden="true">{{ label }}</span></a>{% endif %}
   {% endfor %}
 </nav></div>
-{% endif %}
 </div>

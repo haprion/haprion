@@ -15,10 +15,11 @@
 
 {% if waf_page %}{% include "_waf-views.html" %}{% endif %}
 {% if enabled %}
-<form class="log-filters{% if not waf_page %} log-filters-waf{% endif %}" method="get" action="{{ '/waf' if waf_page else '/logs' }}" data-log-filters>
+<form class="log-filters{% if not waf_page %} log-filters-waf{% else %} waf-request-filters{% endif %}" method="get" action="{{ '/waf' if waf_page else '/logs' }}" data-log-filters{% if waf_page %} id="waf-request-filters"{% endif %}>
   {% if waf_page %}<input type="hidden" name="view" value="requests">{% if show | default('all') != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}{% endif %}
   {% if selected_object %}<input type="hidden" name="object" value="{{ selected_object }}">{% endif %}
-  <label>Cluster<select name="cluster"><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>
+  {#- The WAF page's Cluster is in the row above, with the views (`_waf-views.html`). -#}
+  {% if not waf_page %}<label>Cluster<select name="cluster"><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>{% endif %}
   <label>Status<select name="status"><option value="">All</option>{% for code in ['2xx', '3xx', '4xx', '5xx'] %}<option value="{{ code }}"{% if code == selected_status %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
   {% if not waf_page %}<label>WAF<select name="waf">{% for value, label in [('', 'All'), ('hits', 'Rule hits'), ('none', 'No rule hits')] %}<option value="{{ value }}"{% if value == selected_waf %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
   <label>Search<input name="q" value="{{ selected_query }}" maxlength="200" placeholder="host AND NOT /health" title="Finds text in the host, the path and the backend, a client address or network (192.0.2.0/24), a destination, a request ID, a protocol (HTTP/2, TLS 1.3), a rule, or a proxy. Use AND, OR, NOT, parentheses and quoted phrases. Operators are case-insensitive."></label>

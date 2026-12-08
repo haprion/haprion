@@ -7771,9 +7771,11 @@ The installer then makes the tree root-owned and read-only, and points `/opt/hap
 it.
 
 **The gate: a dry-run renewal.** Next, the step runs
-`haprion-cert-renew --certbot <new binary> --dry-run --run-deploy-hooks` against every certificate lineage
-on the host. That is the one gate a certbot upgrade has. If it fails, the step puts the previous release
-back before it stops.
+`haprion-cert-renew --certbot <new binary> --dry-run --run-deploy-hooks --one-per-method`. That is the one
+gate a certbot upgrade has. It renews one lineage for each way of renewing on the host: each ACME server,
+plugin, credentials file, hook and DNS profile. Lineages that renew the same way prove nothing more, and a
+DNS-01 dry run waits for propagation once per lineage. The output names the lineages each run stands for.
+The deploy hook runs once. If the dry run fails, the step puts the previous release back before it stops.
 
 **Only then does renewal move over.** The distribution's `certbot.timer` is masked, and
 `haprion-certbot-renew.timer` takes over: the same schedule, the release's certbot, the same

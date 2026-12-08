@@ -64,7 +64,7 @@ Step 14 makes the certbot environment the `haprion-certbot` package carries curr
 `/opt/haprion-certbot` – certbot and every DNS plugin the web interface offers – or, with
 `UV_BIN=/path/to/uv`, builds one from the lock. It installs the deploy hook that publishes a renewed
 certificate (`/etc/letsencrypt/renewal-hooks/deploy/50-haprion`), proves the environment with a dry-run
-renewal, and moves renewal onto its own timer. If the dry run fails, the previous environment is put back.
+renewal of one lineage per way of renewing, and moves renewal onto its own timer. If the dry run fails, the previous environment is put back.
 
 Step 15 makes the key pair that seals DNS provider credentials between the web
 interface and the root helper: private key under `/etc/haprion/ui-secrets/`,

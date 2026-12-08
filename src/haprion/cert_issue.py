@@ -533,6 +533,26 @@ def certbot_invocation(
     )
 
 
+def lineage_dns_profile(lineage: str, runtime: RuntimeConfig) -> str | None:
+    """The DNS profile the registry binds a certbot lineage to, or None."""
+
+    if runtime.registry is None:
+        raise IssueError(
+            "dependency_unavailable",
+            "no certificate registry is configured",
+            exit_code=exit_codes.CONFIG,
+        )
+    return next(
+        (
+            certificate.source.dns_profile
+            for certificate in runtime.registry.certificates.values()
+            if certificate.source.kind == "acme"
+            and (certificate.source.lineage or certificate.certificate_id) == lineage
+        ),
+        None,
+    )
+
+
 def renewal_invocation(
     lineage: str,
     policy: PathPolicy,
@@ -555,21 +575,7 @@ def renewal_invocation(
     is why the registry's `source.dns_profile` is materialised here.
     """
 
-    if runtime.registry is None:
-        raise IssueError(
-            "dependency_unavailable",
-            "no certificate registry is configured",
-            exit_code=exit_codes.CONFIG,
-        )
-    profile_id = next(
-        (
-            certificate.source.dns_profile
-            for certificate in runtime.registry.certificates.values()
-            if certificate.source.kind == "acme"
-            and (certificate.source.lineage or certificate.certificate_id) == lineage
-        ),
-        None,
-    )
+    profile_id = lineage_dns_profile(lineage, runtime)
     arguments = [
         binary or certbot_binary(policy),
         "-q",

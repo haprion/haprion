@@ -9,10 +9,10 @@
 # every DNS plugin the product offers, built from certbot/uv.lock - or, with
 # UV_BIN, builds one from the source tree's lock into an immutable release
 # under /opt/haprion-certbot;
-# proves it against this host's lineages with a dry-run renewal; and moves
-# renewal from the distribution's timer to one that runs the release. Rerun it
-# with a newer lock to upgrade: the same gate, and the previous release is
-# restored if it fails.
+# proves it with a dry-run renewal of one lineage per ACME server, plugin and
+# credentials on this host; and moves renewal from the distribution's timer to
+# one that runs the release. Rerun it with a newer lock to upgrade: the same
+# gate, and the previous release is restored if it fails.
 #
 # One certbot owns /etc/letsencrypt. `renew` walks every lineage and fails on
 # one whose plugin it cannot load, so a lineage issued through a plugin only the
@@ -128,12 +128,15 @@ fi
 
 step "Proving it against this host's lineages"
 #
-# A dry run renews every lineage against Let's Encrypt's staging server with
-# the release's certbot and plugins, and runs the deploy hook - which publishes
-# nothing, because no certificate changed. The one gate a certbot upgrade has.
+# A dry run renews against Let's Encrypt's staging server with the release's
+# certbot and plugins, and runs the deploy hook once - which publishes nothing,
+# because no certificate changed. The one gate a certbot upgrade has. One
+# lineage per ACME server, plugin, credentials and DNS profile proves what the
+# release changed; every lineage made the gate wait for DNS propagation once per
+# certificate (26-12-07).
 #
 if ! /opt/haprion/current/bin/haprion-cert-renew \
-    --certbot "$CERTBOT" --dry-run --run-deploy-hooks; then
+    --certbot "$CERTBOT" --dry-run --run-deploy-hooks --one-per-method; then
     restore_previous
     if [[ -n "$previous" && "$previous" != "$release" ]]; then
         die "the dry-run renewal failed with ${release##*/}; the previous environment is current again"
@@ -141,7 +144,7 @@ if ! /opt/haprion/current/bin/haprion-cert-renew \
     die "the dry-run renewal failed with ${release##*/}"
 fi
 if compgen -G "/etc/letsencrypt/renewal/*.conf" >/dev/null; then
-    log "  ok       renew --dry-run --run-deploy-hooks with ${release##*/}"
+    log "  ok       renew --dry-run, one lineage per method, with ${release##*/}"
 else
     log "  ok       no certificates from Let's Encrypt yet; nothing to renew"
 fi

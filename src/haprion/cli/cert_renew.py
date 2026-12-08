@@ -16,7 +16,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -27,6 +27,7 @@ from haprion.cert_issue import (
     CERTBOT_TIMEOUT,
     RENEWAL_DIRECTORY,
     IssueError,
+    lineage_dns_profile,
     renewal_invocation,
 )
 from haprion.cert_publish import DEFAULT_LOCK_PATH, Deployer, Installer, PublishError, publish
@@ -64,6 +65,88 @@ class Renewals:
     # (lineage, why) for each lineage whose command could not be built.
     #
     problems: tuple[tuple[str, str], ...]
+    #
+    # With one_per_method: (lineage, the other lineages its dry run stands
+    # for), one entry per command that stands for more than itself.
+    #
+    stands_for: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+
+#
+# What of certbot's renewal conf decides which code and which credentials a
+# renewal runs with: the ACME server, the plugin, the credentials file a DNS
+# plugin reads and the hooks the manual plugin and renew run.
+#
+_ROUTE_KEYS = ("server", "authenticator")
+_ROUTE_SUFFIXES = ("_credentials", "_hook")
+
+
+def renewal_route(conf: Path) -> tuple[tuple[str, str], ...] | None:
+    """What a dry run of the lineage proves, read off its renewal conf.
+
+    The `[renewalparams]` settings that choose the code and the credentials:
+    lineages with the same route renew through the same plugin with the same
+    secrets. None when the conf cannot be read or names no plugin; such a
+    lineage stands for nobody but itself.
+    """
+
+    try:
+        lines = conf.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    section = ""
+    route: list[tuple[str, str]] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            section = stripped
+            continue
+        key, separator, value = (part.strip() for part in stripped.partition("="))
+        if (
+            section == "[renewalparams]"
+            and separator
+            and (key in _ROUTE_KEYS or key.endswith(_ROUTE_SUFFIXES))
+        ):
+            route.append((key, value))
+    if not any(key == "authenticator" for key, _ in route):
+        return None
+    return tuple(sorted(route))
+
+
+def representatives(
+    renewals: Renewals, runtime: RuntimeConfig, renewal_directory: Path
+) -> Renewals:
+    """One dry run per route and DNS profile, the deploy hook in the first only.
+
+    The proof a new certbot environment needs (step 14) is that every plugin
+    and every set of credentials still works with it, not that every lineage
+    renews: a dry run waits for DNS propagation per lineage, so the gate grew
+    with the number of certificates. The first lineage of each group, in name
+    order, renews; the others are named as stood for. Problems stay problems.
+    """
+
+    groups: dict[object, list[RenewalInvocation]] = {}
+    for command in renewals.commands:
+        route = renewal_route(renewal_directory / f"{command.lineage}.conf")
+        key = (
+            ("lineage", command.lineage)
+            if route is None
+            else (route, lineage_dns_profile(command.lineage, runtime))
+        )
+        groups.setdefault(key, []).append(command)
+    chosen: list[RenewalInvocation] = []
+    stands_for: list[tuple[str, tuple[str, ...]]] = []
+    for members in groups.values():
+        first = members[0]
+        if chosen:
+            first = replace(
+                first,
+                arguments=tuple(a for a in first.arguments if a != "--run-deploy-hooks"),
+            )
+        chosen.append(first)
+        if len(members) > 1:
+            stands_for.append((first.lineage, tuple(m.lineage for m in members[1:])))
+    return Renewals(tuple(chosen), renewals.problems, tuple(stands_for))
 
 
 def invocations(
@@ -75,8 +158,12 @@ def invocations(
     dry_run: bool = False,
     run_deploy_hooks: bool = False,
     require_secure: bool = True,
+    one_per_method: bool = False,
 ) -> Renewals:
     """Build one bounded renewal command for every on-disk lineage.
+
+    With one_per_method, one command per route and DNS profile instead
+    (`representatives`): the upgrade gate's dry run.
 
     Certbot creates the renewal directory with its first certificate; until
     then there is nothing to renew, as for certbot itself and for the DNS
@@ -126,7 +213,10 @@ def invocations(
                 lineage, built.arguments, built.environment, built.redactions, built.timeout
             )
         )
-    return Renewals(tuple(commands), tuple(problems))
+    renewals = Renewals(tuple(commands), tuple(problems))
+    if one_per_method:
+        return representatives(renewals, runtime, renewal_directory)
+    return renewals
 
 
 def _scrub(text: str, values: Sequence[str]) -> str:
@@ -347,6 +437,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--run-deploy-hooks", action="store_true")
     parser.add_argument(
+        "--one-per-method",
+        action="store_true",
+        help="with --dry-run: renew one lineage per ACME server, plugin and credentials, "
+        "the deploy hook once; what proves a new certbot environment",
+    )
+    parser.add_argument(
         "--ndes-now",
         action="append",
         default=[],
@@ -366,6 +462,8 @@ def main(argv: list[str] | None = None) -> int:
         return _stopped(args, "not_root", "must run as root; run it with sudo", exit_codes.NOT_ROOT)
     if any(not CERTIFICATE_ID.fullmatch(item) for item in args.acme_now):
         return _stopped(args, "bad_input", "--acme-now takes a certificate ID", exit_codes.USAGE)
+    if args.one_per_method and not args.dry_run:
+        return _stopped(args, "bad_input", "--one-per-method needs --dry-run", exit_codes.USAGE)
     if args.certbot is not None and not Path(args.certbot).is_absolute():
         return _stopped(args, "bad_input", "--certbot must be an absolute path", exit_codes.USAGE)
     if any(not CERTIFICATE_ID.fullmatch(item) for item in args.ndes_now):
@@ -382,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
                 binary=args.certbot,
                 dry_run=args.dry_run,
                 run_deploy_hooks=args.run_deploy_hooks,
+                one_per_method=args.one_per_method,
             )
         )
     except ConfigError as exc:
@@ -392,7 +491,14 @@ def main(argv: list[str] | None = None) -> int:
     for lineage, problem in renewals.problems:
         print(f"ERROR: renewal of {lineage!r} could not be prepared: {problem}", file=sys.stderr)
         where.append(f"certbot {lineage}")
+    stood_for = dict(renewals.stands_for)
     for invocation in renewals.commands:
+        if invocation.lineage in stood_for:
+            print(
+                f"certbot: {invocation.lineage} stands for "
+                f"{', '.join(stood_for[invocation.lineage])}",
+                file=sys.stderr,
+            )
         try:
             completed = subprocess.run(  # noqa: S603 - fixed argv plus validated lineage/path
                 invocation.arguments,

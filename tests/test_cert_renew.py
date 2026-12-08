@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import json
 import subprocess
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -20,6 +22,8 @@ from haprion.config import ConfigError, load_policy, load_runtime_config
 from haprion.dns_profile_keys import generate, render_private_key
 from tests.contract_schema import assert_contract
 from tests.test_cert_publish import Fixture, issue
+
+BASE = Path(__file__).resolve().parents[1]
 
 
 def _commands(*args: Any, **kwargs: Any) -> tuple[cert_renew.RenewalInvocation, ...]:
@@ -191,6 +195,137 @@ class RenewalInvocations(Fixture):
                 require_secure=False,
             )
         self.assertIsNone(renewals)
+
+    def test_the_upgrade_gate_renews_one_lineage_per_method(self) -> None:
+        """26-12-07: the gate renewed every lineage and waited for DNS once per certificate."""
+
+        renewals = cert_renew.invocations(
+            self.policy,
+            self.runtime,
+            renewal_directory=self.renewal,
+            dry_run=True,
+            run_deploy_hooks=True,
+            require_secure=False,
+            one_per_method=True,
+        )
+        self.assertEqual(renewals.problems, ())
+        # example.com has its own DNS profile; the other two share plugin and settings.
+        self.assertEqual(
+            [command.lineage for command in renewals.commands], ["example.com", "legacy.example"]
+        )
+        self.assertEqual(renewals.stands_for, (("legacy.example", ("orphan.example",)),))
+        first, second = renewals.commands
+        self.assertIn("AWS_SHARED_CREDENTIALS_FILE", first.environment)
+        self.assertIn("--dry-run", second.arguments)
+        # The deploy hook once.
+        self.assertIn("--run-deploy-hooks", first.arguments)
+        self.assertNotIn("--run-deploy-hooks", second.arguments)
+
+    def test_another_server_credentials_or_hook_is_a_method_of_its_own(self) -> None:
+        confs = {
+            "a.example": "[renewalparams]\nauthenticator = dns-cloudflare\n",
+            "b.example": "[renewalparams]\nauthenticator = dns-cloudflare\n"
+            "dns_cloudflare_credentials = /etc/b.ini\n",
+            "c.example": "[renewalparams]\nauthenticator = dns-cloudflare\n"
+            "server = https://acme.example.net/directory\n",
+            "d.example": "[renewalparams]\nauthenticator = manual\nmanual_auth_hook = /bin/x\n",
+            "e.example": "[renewalparams]\nauthenticator = manual\nmanual_auth_hook = /bin/y\n",
+            "f.example": "[renewalparams]\nkey_type = ecdsa\n",
+            "g.example": "[renewalparams]\nauthenticator = webroot\n"
+            "[[webroot_map]]\ng.example = /var/www/acme\n",
+            "h.example": "[renewalparams]\nauthenticator = webroot\nkey_type = rsa\n"
+            "[[webroot_map]]\nh.example = /var/www/acme\n",
+        }
+        for path in self.renewal.glob("*.conf"):
+            path.unlink()
+        for lineage, text in confs.items():
+            (self.renewal / f"{lineage}.conf").write_text(text, encoding="utf-8")
+        (self.renewal / "f2.example.conf").write_text("[renewalparams]\n", encoding="utf-8")
+        renewals = cert_renew.invocations(
+            self.policy,
+            self.runtime,
+            renewal_directory=self.renewal,
+            dry_run=True,
+            require_secure=False,
+            one_per_method=True,
+        )
+        # A conf that names no plugin stands for nobody but itself.
+        self.assertEqual(
+            [command.lineage for command in renewals.commands],
+            [
+                "a.example",
+                "b.example",
+                "c.example",
+                "d.example",
+                "e.example",
+                "f.example",
+                "f2.example",
+                "g.example",
+            ],
+        )
+        # The webroot map and the key type are not the route.
+        self.assertEqual(renewals.stands_for, (("g.example", ("h.example",)),))
+
+    def test_the_route_is_read_from_the_renewal_params_only(self) -> None:
+        conf = self.root / "x.conf"
+        conf.write_text(
+            "version = 5.0.0\nauthenticator = top-level\n[renewalparams]\n"
+            "account = 0123\nserver = https://acme.example.net/directory\n"
+            "authenticator = dns-route53\nkey_type = ecdsa\npre_hook = /bin/pre\n"
+            "[[webroot_map]]\nx.example = /var/www/acme\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            cert_renew.renewal_route(conf),
+            (
+                ("authenticator", "dns-route53"),
+                ("pre_hook", "/bin/pre"),
+                ("server", "https://acme.example.net/directory"),
+            ),
+        )
+        self.assertIsNone(cert_renew.renewal_route(self.root / "absent.conf"))
+
+    def test_the_gate_says_which_lineage_stands_for_which(self) -> None:
+        ran: list[str] = []
+
+        def certbot(arguments: tuple[str, ...], **_: object) -> mock.Mock:
+            ran.append(arguments[arguments.index("--cert-name") + 1])
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        for argv, code_expected in (
+            (["--one-per-method"], exit_codes.USAGE),
+            (["--dry-run", "--one-per-method"], exit_codes.OK),
+        ):
+            ran.clear()
+            errors = io.StringIO()
+            with (
+                self.subTest(argv=argv),
+                mock.patch.object(
+                    cert_renew,
+                    "invocations",
+                    functools.partial(cert_renew.invocations, require_secure=False),
+                ),
+                mock.patch("os.geteuid", return_value=0),
+                mock.patch.object(cert_renew, "load_policy", return_value=self.policy),
+                mock.patch.object(cert_renew, "load_runtime_config", return_value=self.runtime),
+                mock.patch.object(cert_renew, "RENEWAL_DIRECTORY", self.renewal),
+                mock.patch("subprocess.run", side_effect=certbot),
+                mock.patch.object(cert_renew, "renew_ndes", return_value=False),
+                mock.patch.object(cert_renew, "redistribute", return_value=False),
+                contextlib.redirect_stderr(errors),
+            ):
+                code = cert_renew.main(argv)
+            self.assertEqual(code, code_expected, errors.getvalue())
+            if code_expected == exit_codes.OK:
+                self.assertEqual(ran, ["example.com", "legacy.example"])
+                self.assertIn("legacy.example stands for orphan.example", errors.getvalue())
+            else:
+                self.assertEqual(ran, [])
+                self.assertIn("--one-per-method needs --dry-run", errors.getvalue())
+
+    def test_the_upgrade_gate_asks_for_one_lineage_per_method(self) -> None:
+        step = (BASE / "install/platform/14-platform-certbot").read_text(encoding="utf-8")
+        self.assertIn("--dry-run --run-deploy-hooks --one-per-method", step)
 
     def test_scrubbing_is_literal_and_longest_first(self) -> None:
         self.assertEqual(
@@ -374,6 +509,7 @@ class TheDistributionIsRedone(Fixture):
             ["--json", "--acme-now", "Bad ID!"],
             ["--json", "--ndes-now", "Bad ID!"],
             ["--json", "--certbot", "relative/certbot"],
+            ["--json", "--one-per-method"],
         ):
             shown = io.StringIO()
             with (

@@ -37,6 +37,23 @@ fi
 # that moved is a refusal that names it, before anything is tested on it.
 #
 python3 "$base/tools/check_toolchain.py" --ui-python "$HAPRION_UI_PYTHON"
+#
+# Both environments import the engine they were installed with, editable from
+# one checkout. Run from another tree - a worktree - the suites and the
+# interface's types would be checked against that checkout's engine and pass or
+# fail for it: a gate run in a worktree failed on mypy for the main checkout's
+# engine, where its tests had been checking the wrong one all along (26-12-08).
+# Refused, naming both.
+#
+own=$(realpath "$base/src")
+for python in python3 "$HAPRION_UI_PYTHON"; do
+    found=$(cd / && "$python" -c 'import os, haprion; print(os.path.realpath(os.path.dirname(os.path.dirname(haprion.__file__))))')
+    if [ "$found" != "$own" ]; then
+        echo "run-tests: $python imports haprion from $found, not from this tree's $own;" \
+            "run the gate in the checkout the environments are installed from" >&2
+        exit 2
+    fi
+done
 
 python3 "$base/tools/secret_scan.py" \
     --worktree "$base" \

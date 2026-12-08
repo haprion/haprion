@@ -473,6 +473,7 @@ def status_reader(record: Path, step: Path) -> dict[str, Any]:
     namespace: dict[str, Any] = {
         "file_state": file_state,
         "hashlib": hashlib,
+        "re": re,
         "Path": Path,
         "Any": Any,
         "NODE_PREPARED": record,
@@ -495,16 +496,41 @@ class TheStatusSaysIt(TheRecordOfTheStep):
 
     def test_current_after_the_step_and_not_after_a_change(self) -> None:
         reader = status_reader(self.record, self.step)
-        self.assertEqual(reader["read_preparation"](), {"current": False})
+        self.assertEqual(reader["read_preparation"](), {"current": False, "last_run": None})
         self.assertEqual(self.bash("record_node_prepared"), 0)
-        self.assertEqual(reader["read_preparation"](), {"current": True})
+        recorded = self.record.read_text().strip()
+        self.assertEqual(reader["read_preparation"](), {"current": True, "last_run": recorded})
         (self.step / "04-node-prepare").write_text("step, changed\n")
-        self.assertEqual(reader["read_preparation"](), {"current": False})
+        # The step that last ran is still the one recorded (26-12-08).
+        self.assertEqual(reader["read_preparation"](), {"current": False, "last_run": recorded})
+
+    def test_a_record_that_is_not_a_digest_is_no_last_run(self) -> None:
+        self.record.parent.mkdir(parents=True, exist_ok=True)
+        self.record.write_text("not a digest\n")
+        reader = status_reader(self.record, self.step)
+        self.assertEqual(reader["read_preparation"](), {"current": False, "last_run": None})
+
+    def test_the_manager_digests_a_step_as_the_node_records_it(self) -> None:
+        """26-12-08: the release's record of the carried step is read against a node's last run."""
+
+        (self.step / "sysusers").mkdir(exist_ok=True)
+        (self.step / "sysusers" / "a-b.conf").write_text("x\n")
+        (self.step / "a_b").write_text("y\n")
+        self.assertEqual(self.bash("record_node_prepared"), 0)
+        files = {
+            str(path.relative_to(self.step)): path.read_bytes()
+            for path in self.step.rglob("*")
+            if path.is_file() and not path.is_symlink()
+        }
+        self.assertEqual(node_package.step_digest(files), self.record.read_text().strip())
 
     def test_an_unreadable_step_is_null(self) -> None:
         self.assertEqual(self.bash("record_node_prepared"), 0)
         reader = status_reader(self.record, self.root / "missing")
-        self.assertEqual(reader["read_preparation"](), {"current": False})
+        self.assertEqual(
+            reader["read_preparation"](),
+            {"current": False, "last_run": self.record.read_text().strip()},
+        )
         (self.step / "04-node-prepare").chmod(0)
         self.addCleanup((self.step / "04-node-prepare").chmod, 0o644)
         if os.geteuid() != 0:

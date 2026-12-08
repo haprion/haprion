@@ -250,6 +250,7 @@ class HelperFixture(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         version_reader = overrides.pop("version_reader", lambda: "3.2.9-1")
         package_reader = overrides.pop("package_reader", lambda: None)
+        step_reader = overrides.pop("step_reader", lambda: None)
         engine_reader = overrides.pop("engine_reader", lambda: None)
         code = status_helper.main(
             [],
@@ -261,6 +262,7 @@ class HelperFixture(unittest.TestCase):
             require_root=False,
             version_reader=version_reader,
             package_reader=package_reader,
+            step_reader=step_reader,
             engine_reader=engine_reader,
             node_reader=node_reader
             or self.reader(
@@ -1082,6 +1084,51 @@ class CallerTests(HelperFixture):
         assert_contract("haprion-status", payload)
         _, out, _ = self.run_caller(["-c", "alpha"], completed(payload))
         self.assertIn("Node package: 0.99.6 (0123abcd)\n", out)
+        self.assertIn(
+            "Node package: 0.99.5 (49d2aeb2)  OLDER than this host's 0.99.6 (0123abcd)"
+            " - run sudo apt upgrade on the node\n",
+            out,
+        )
+
+    def test_an_older_node_whose_step_differs_is_told_to_prepare_too(self) -> None:
+        """26-12-08: the step was said only after the upgrade, by the node."""
+
+        def installed(version: str | None) -> dict[str, object]:
+            return {"node_api": 1, "scripts_current": True, "scripts": {}, "version": version}
+
+        older = "0.99.5+git20261028210223.49d2aeb20207"
+        carried_step, other_step = "a" * 64, "b" * 64
+        payload = self.envelope(
+            node_reader=self.reader(
+                **{
+                    "node-a": node_status(
+                        "node-a",
+                        owner=True,
+                        release_hash=TARGET_HASH,
+                        installation=installed(older),
+                        preparation={"current": True, "last_run": other_step},
+                    ),
+                    "node-b": node_status(
+                        "node-b",
+                        owner=False,
+                        release_hash=TARGET_HASH,
+                        installation=installed(older),
+                        preparation={"current": True, "last_run": carried_step},
+                    ),
+                }
+            ),
+            package_reader=lambda: CARRIED,
+            step_reader=lambda: carried_step,
+        )
+        document = assert_contract("haprion-status", payload)
+        self.assertEqual(document["result"]["summary"]["node_package_step"], carried_step)
+        _, out, _ = self.run_caller(["-c", "alpha"], completed(payload))
+        self.assertIn(
+            "Node package: 0.99.5 (49d2aeb2)  OLDER than this host's 0.99.6 (0123abcd)"
+            " - run  sudo apt upgrade && sudo haprion-node-prepare  on the node\n",
+            out,
+        )
+        # The same step: the upgrade alone.
         self.assertIn(
             "Node package: 0.99.5 (49d2aeb2)  OLDER than this host's 0.99.6 (0123abcd)"
             " - run sudo apt upgrade on the node\n",

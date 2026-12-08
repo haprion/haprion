@@ -78,6 +78,7 @@ def main(
     node_reader: ReadNode | None = None,
     version_reader: Callable[[], str | None] | None = None,
     package_reader: Callable[[], str | None] | None = None,
+    step_reader: Callable[[], str | None] | None = None,
     engine_reader: Callable[[], str | None] | None = None,
 ) -> int:
     argv = sys.argv[1:] if argv is None else argv
@@ -178,6 +179,12 @@ def main(
     report.result["summary"]["node_package_version"] = (
         package_reader or node_package.carried_version
     )()
+    #
+    # And the digest of the preparation step that package installs: a node
+    # still to be upgraded whose last run of the step was another has to run
+    # it again after the upgrade, and is told both at once (26-12-08).
+    #
+    report.result["summary"]["node_package_step"] = (step_reader or node_package.carried_step)()
     #
     # And the newest WAF engine this host knows, installed or published in its
     # apt lists (the poller's source for what is waiting), which the nodes'

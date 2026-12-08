@@ -272,13 +272,18 @@ def step_digest(directory: Path) -> str:
     return hashlib.sha256(lines).hexdigest()
 
 
-def read_preparation() -> dict[str, bool] | None:
+def read_preparation() -> dict[str, Any] | None:
     """Whether the step this package brings is the one that last ran here (B363).
 
     An upgrade replaces the step and runs nothing; `apt upgrade` says so, but a
     node upgraded unattended is read by nobody. So the status says it, and
     the manager lists the node until `haprion-node-prepare` has run. A node
     with no record has not run this package's step. null when it cannot be read.
+
+    `last_run` is the digest of the step that last ran, null without a
+    record: the manager reads it against the step of the package it carries,
+    and tells a node still to be upgraded whether the upgrade asks for the
+    step too (26-12-08).
     """
 
     try:
@@ -286,7 +291,12 @@ def read_preparation() -> dict[str, bool] | None:
             recorded = NODE_PREPARED.read_text(encoding="ascii").strip()
         except (FileNotFoundError, NotADirectoryError):
             recorded = None
-        return {"current": recorded is not None and recorded == step_digest(NODE_STEP)}
+        if recorded is not None and not re.fullmatch(r"[0-9a-f]{64}", recorded):
+            recorded = None
+        return {
+            "current": recorded is not None and recorded == step_digest(NODE_STEP),
+            "last_run": recorded,
+        }
     except (OSError, ValueError):
         return None
 

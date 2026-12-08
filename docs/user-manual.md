@@ -8796,6 +8796,12 @@ sudo apt update && sudo apt upgrade                      # on that cluster's oth
 The dashboard shows which nodes an upgrade has not reached. Such a node says *Older node package* in its
 *Runtime* cell, and pointing at it gives both versions. *Needs attention* lists it until it runs the
 package the manager's release carries. `haprion-status` says the same on the node's `Node package:` line.
+Both say what to run. When the manager's package brings another preparation step than the one the node
+last ran (below), the line asks for both in one command:
+
+```text
+run  sudo apt upgrade && sudo haprion-node-prepare  on the node
+```
 
 The WAF engine is published apart from the releases, so a node can be left behind it on its own. Such a
 node says *Older WAF engine*, and *Needs attention* lists it until `sudo apt upgrade` has run on it.

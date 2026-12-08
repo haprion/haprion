@@ -204,6 +204,25 @@ class PackageFacts:
     # node running this package reports installed (B335).
     #
     scripts: dict[str, str] = field(default_factory=dict)
+    #
+    # The digest of the step directory the package installs, as a node
+    # records it when it runs the step (`step_digest`): what the manager reads
+    # a node's last run against (26-12-08).
+    #
+    step: str = ""
+
+
+def step_digest(files: dict[str, bytes]) -> str:
+    """`step_digest` in node-installation.sh over files given by their path in the step.
+
+    sha256sum's line for every file, in byte order of the path, digested: the
+    same digest a node records, held to the shell's by a test.
+    """
+
+    lines = b""
+    for name in sorted(files, key=lambda name: name.encode()):
+        lines += f"{hashlib.sha256(files[name]).hexdigest()}  ./{name}\n".encode()
+    return hashlib.sha256(lines).hexdigest()
 
 
 def sha256_file(path: Path) -> str:
@@ -346,6 +365,7 @@ def verify_package(deb: Path, expected_sha256: str | None = None) -> PackageFact
         raise PackageError("package version is not one this project builds")
     found: dict[str, int] = {}
     scripts: dict[str, str] = {}
+    step: dict[str, bytes] = {}
     build = b""
     try:
         with tarfile.open(fileobj=io.BytesIO(_dpkg_deb("--fsys-tarfile", str(deb)))) as tree:
@@ -365,6 +385,11 @@ def verify_package(deb: Path, expected_sha256: str | None = None) -> PackageFact
                 if name == BUILD_FILE:
                     extracted = tree.extractfile(member)
                     build = extracted.read() if extracted is not None else b""
+                if name.startswith(f"{INSTALL_DIR[1:]}/"):
+                    extracted = tree.extractfile(member)
+                    step[name.removeprefix(f"{INSTALL_DIR[1:]}/")] = (
+                        extracted.read() if extracted is not None else b""
+                    )
     except tarfile.TarError as exc:
         raise PackageError(f"cannot read the package's files: {exc}") from exc
     if found != FILES:
@@ -373,7 +398,11 @@ def verify_package(deb: Path, expected_sha256: str | None = None) -> PackageFact
     if recorded is None or not recorded.group(1).decode().startswith(version.group(3)):
         raise PackageError("package does not record the commit its version names")
     return PackageFacts(
-        version=fields["Version"], commit=recorded.group(1).decode(), sha256=actual, scripts=scripts
+        version=fields["Version"],
+        commit=recorded.group(1).decode(),
+        sha256=actual,
+        scripts=scripts,
+        step=step_digest(step),
     )
 
 
@@ -455,6 +484,23 @@ def carried_version(release: Path | None = None) -> str | None:
         return None
     version = record.get("version") if record is not None else None
     return version if isinstance(version, str) and VERSION.fullmatch(version) else None
+
+
+def carried_step(release: Path | None = None) -> str | None:
+    """The step digest of the node package the running release carries, as its record names it.
+
+    What a node's last run of the step is read against: a node still to be
+    upgraded that last ran another step has to run the new one after the
+    upgrade (26-12-08). None when the release carries no package, or was
+    installed before the record named the step.
+    """
+
+    try:
+        record = _release_record(release or Path(__file__).resolve().parents[2])
+    except PackageError:
+        return None
+    step = record.get("step_digest") if record is not None else None
+    return step if isinstance(step, str) and SHA256.fullmatch(step) else None
 
 
 #

@@ -175,7 +175,8 @@ time, starting with a node that does not hold the VIP: a new WAF engine restarts
 interface's package updates the running interface by itself.
 
 Publish a cluster again only once its nodes are updated and prepared: `sudo apt upgrade` on each node, then
-`sudo haprion-node-prepare` on it when the update asks for it. A release that logs the traffic stream to HAProxy's
+`sudo haprion-node-prepare` on it when the update asks for it. The dashboard and `haprion-status` say beforehand
+which nodes need both. A release that logs the traffic stream to HAProxy's
 socket is not sent to a node still on the old package. The deploy stops before it touches any node and names them
 (`traffic_stream_not_prepared`). A node whose HAProxy is older than 3.4.8 is deployed to with a warning
 (`haproxy_below_floor`): `sudo apt install --only-upgrade haproxy` on that node updates it. On a node that serves a

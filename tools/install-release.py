@@ -525,7 +525,7 @@ def _verify_objects(
 def _verify_node_package(
     python: Path, lib_dir: Path, package: Path, expected: str
 ) -> dict[str, str]:
-    """Verify the node package with the release's own verifier; answer its version and commit.
+    """Verify the node package with the release's own verifier; answer its version, commit and step.
 
     The wheel just extracted is the code that will later send this package to a
     restored node, so it is also the code that judges it now - one verifier,
@@ -538,7 +538,7 @@ def _verify_node_package(
         "from pathlib import Path;"
         "from haprion.node_package import verify_package;"
         "facts=verify_package(Path(sys.argv[1]),sys.argv[2]);"
-        "print(json.dumps({'version':facts.version,'commit':facts.commit}))"
+        "print(json.dumps({'version':facts.version,'commit':facts.commit,'step':facts.step}))"
     )
     try:
         completed = subprocess.run(  # noqa: S603 - validated interpreter, fixed code
@@ -554,7 +554,19 @@ def _verify_node_package(
         raise InstallError(f"node package verification failed: {detail[0]}") from exc
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         raise InstallError(f"node package verification failed: {exc}") from exc
-    return {"version": str(facts["version"]), "commit": str(facts["commit"]), "sha256": expected}
+    step = facts.get("step")
+    if not isinstance(step, str) or re.fullmatch(r"[0-9a-f]{64}", step) is None:
+        raise InstallError("node package verification failed: no step digest")
+    return {
+        "version": str(facts["version"]),
+        "commit": str(facts["commit"]),
+        "sha256": expected,
+        #
+        # The step the package installs, which the manager reads a node's
+        # last run of it against (26-12-08).
+        #
+        "step_digest": step,
+    }
 
 
 def _verify_carried_package(

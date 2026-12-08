@@ -173,18 +173,33 @@ class NodePackage(unittest.TestCase):
     CARRIED = "0.99.6+git20261029120000.0123abcd4567"
     OLDER = "0.99.5+git20261028210223.49d2aeb20207"
 
-    def nodes(self, installations: tuple[object, object], carried: object = CARRIED) -> Any:
+    def nodes(
+        self,
+        installations: tuple[object, object],
+        carried: object = CARRIED,
+        *,
+        last_runs: tuple[object, object] = (None, None),
+        carried_step: object = None,
+    ) -> Any:
         status = reading("done-single-owner.json")
         result = dict(status.result)
         nodes = [dict(node) for node in result["nodes"]]
-        for node, installation in zip(nodes, installations, strict=True):
+        for node, installation, last_run in zip(nodes, installations, last_runs, strict=True):
             node["status"] = {
-                key: value for key, value in node["status"].items() if key != "installation"
+                key: value
+                for key, value in node["status"].items()
+                if key not in ("installation", "preparation")
             }
             if installation is not None:
                 node["status"]["installation"] = installation
+            if last_run is not None:
+                node["status"]["preparation"] = {"current": True, "last_run": last_run}
         result["nodes"] = nodes
-        result["summary"] = {**result["summary"], "node_package_version": carried}
+        result["summary"] = {
+            **result["summary"],
+            "node_package_version": carried,
+            "node_package_step": carried_step,
+        }
         return build_dashboard(
             ("alpha",), (replace(status, result=result),), now=NOW, stale_after=timedelta(120)
         ).clusters[0]
@@ -234,6 +249,27 @@ class NodePackage(unittest.TestCase):
         older = "0.99.5+git20261028210223.49d2aeb20207"
         node = self.nodes((self.installed(older), self.installed(self.CARRIED))).nodes[0]
         self.assertIn("run sudo apt upgrade on the node", node.package_message or "")
+
+    def test_an_older_package_with_another_step_says_to_prepare_too(self) -> None:
+        """26-12-08: the step was said only after the upgrade; now the row gives both at once."""
+
+        step, other = "a" * 64, "b" * 64
+        cluster = self.nodes(
+            (self.installed(self.OLDER), self.installed(self.OLDER)),
+            last_runs=(other, step),
+            carried_step=step,
+        )
+        told, same = cluster.nodes
+        self.assertEqual(
+            told.package_message,
+            "haprion-node 0.99.5 (49d2aeb2) is installed; the manager's is 0.99.6 (0123abcd)"
+            " - run  sudo apt upgrade && sudo haprion-node-prepare  on the node",
+        )
+        self.assertEqual(
+            same.package_message,
+            "haprion-node 0.99.5 (49d2aeb2) is installed; the manager's is 0.99.6 (0123abcd)"
+            " - run sudo apt upgrade on the node",
+        )
 
     def test_a_newer_package_is_named_as_newer(self) -> None:
         newer = "0.99.7+git20261101090000.89abcdef0123"

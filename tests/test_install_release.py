@@ -143,6 +143,7 @@ class InstallReleaseTests(unittest.TestCase):
             )
             release = work / "target" / "releases" / release_id
             metadata = json.loads((release / "INSTALLATION.json").read_text())
+            step = node_package.verify_package(deb).step
             self.assertEqual(
                 metadata["node_package"],
                 {
@@ -150,8 +151,11 @@ class InstallReleaseTests(unittest.TestCase):
                     "version": f"0.1.0+git20260921141320.{COMMIT[:12]}",
                     "commit": COMMIT,
                     "sha256": deb_digest,
+                    "step_digest": step,
                 },
             )
+            # What the status summary reads a node's last run of the step against (26-12-08).
+            self.assertEqual(node_package.carried_step(release), step)
             found = node_package.release_package(release)
             assert found is not None
             self.assertEqual((found.commit, found.sha256), (COMMIT, deb_digest))

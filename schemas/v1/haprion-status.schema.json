@@ -611,7 +611,14 @@
           "description": "Whether the step 4 the node package brings is the one that last ran on the node (B363): false after an upgrade that changed it, until haprion-node-prepare has run. null when it could not be read; absent from nodes installed before it was reported.",
           "type": ["object", "null"],
           "required": ["current"],
-          "properties": { "current": { "type": "boolean" } },
+          "properties": {
+            "current": { "type": "boolean" },
+            "last_run": {
+              "description": "The digest of the step that last ran on the node, as it recorded it; null without a record. Absent from nodes older than the field (26-12-08).",
+              "type": ["string", "null"],
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
           "additionalProperties": false
         },
         "servers": {
@@ -763,6 +770,11 @@
           "description": "The version of the haprion-node package the management host's release carries, the one its nodes should run; null when the release carries none or its record cannot be read. Absent from an engine older than the field (26-10-29).",
           "type": ["string", "null"],
           "maxLength": 64
+        },
+        "node_package_step": {
+          "description": "The digest of the preparation step the node package the management host's release carries installs, the one its nodes' last run is read against; null when the release carries none or its record names no step. Absent from an engine older than the field (26-12-08).",
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$"
         },
         "waf_engine_newest": {
           "description": "The newest version of the haprion-coraza-spoa package the management host knows, installed on it or published in its apt lists, the engine its nodes' engines are read against; null when it knows none or cannot read dpkg's status and apt's lists. Absent from an engine older than the field.",

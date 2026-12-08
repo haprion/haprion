@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import unittest
 
+from haprion import haproxy_versions
 from haprion.haproxy_versions import (
     CONFIGURE_ON_THE_NODE,
     against_carried,
@@ -280,3 +281,30 @@ class TheWafEngine(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheUpgradeAdvice(unittest.TestCase):
+    """26-12-08: a node to be upgraded is told the step too when the carried one differs."""
+
+    STEP, OTHER = "a" * 64, "b" * 64
+
+    def test_another_step_asks_for_both_in_one_line(self) -> None:
+        self.assertEqual(
+            haproxy_versions.upgrade_advice({"current": True, "last_run": self.OTHER}, self.STEP),
+            "run  sudo apt upgrade && sudo haprion-node-prepare  on the node",
+        )
+
+    def test_the_same_step_or_a_digest_missing_is_the_upgrade_alone(self) -> None:
+        for preparation, carried in (
+            ({"current": True, "last_run": self.STEP}, self.STEP),
+            ({"current": True}, self.STEP),
+            ({"current": False, "last_run": None}, self.STEP),
+            (None, self.STEP),
+            ({"current": True, "last_run": self.OTHER}, None),
+            ("not a mapping", self.STEP),
+        ):
+            with self.subTest(preparation=preparation, carried=carried):
+                self.assertEqual(
+                    haproxy_versions.upgrade_advice(preparation, carried),
+                    haproxy_versions.UPGRADE_ON_THE_NODE,
+                )

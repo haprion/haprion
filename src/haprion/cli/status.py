@@ -216,7 +216,9 @@ def _forward_file_line(status: dict[str, Any]) -> str | None:
     return "BEHIND the release - run haprion-deploy"
 
 
-def _node_package_line(installation: object, carried: object) -> str | None:
+def _node_package_line(
+    installation: object, carried: object, preparation: object = None, carried_step: object = None
+) -> str | None:
     """The node's haprion-node, read against the one this host's release carries (26-10-29).
 
     None for a node that reports no version while this host names none: there
@@ -235,7 +237,7 @@ def _node_package_line(installation: object, carried: object) -> str | None:
     words = "OLDER" if standing.kind == "older" else "NEWER"
     said = f"{words} than this host's {node_package.short_version(str(carried))}"
     if standing.kind == "older":
-        said += f" - {haproxy_versions.UPGRADE_ON_THE_NODE}"
+        said += f" - {haproxy_versions.upgrade_advice(preparation, carried_step)}"
     return f"{shown}  {said}" if shown else said
 
 
@@ -313,7 +315,10 @@ def _render(envelope: dict[str, Any], writer: TextIO) -> None:
         writer.write(f"  HAProxy ver:  {running}{f'  ({note})' if note else ''}\n")
         writer.write(f"  Version:      {_release_line(node, (target or {}).get('version'))}\n")
         package = _node_package_line(
-            status.get("installation"), summary.get("node_package_version")
+            status.get("installation"),
+            summary.get("node_package_version"),
+            status.get("preparation"),
+            summary.get("node_package_step"),
         )
         if package is not None:
             writer.write(f"  Node package: {package}\n")

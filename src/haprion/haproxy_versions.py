@@ -49,6 +49,7 @@ FLOOR = "3.4.8"
 __all__ = [
     "CONFIGURE_ON_THE_NODE",
     "FLOOR",
+    "UPGRADE_AND_PREPARE_ON_THE_NODE",
     "UPGRADE_ON_THE_NODE",
     "PACKAGES",
     "NodePackageStanding",
@@ -58,6 +59,7 @@ __all__ = [
     "engine_behind",
     "engine_published",
     "newest",
+    "upgrade_advice",
     "node_package_standing",
     "notes",
     "package_notes",
@@ -281,6 +283,12 @@ def against_carried(installation: object, carried: object) -> tuple[str | None, 
 # reinstall it (review 26-10-29, AAA04).
 #
 UPGRADE_ON_THE_NODE = "run sudo apt upgrade on the node"
+#
+# When the package the node is to be upgraded to brings another preparation
+# step than the one last run there, the step too, in one line to copy
+# (26-12-08): the upgrade says so only after it.
+#
+UPGRADE_AND_PREPARE_ON_THE_NODE = "run  sudo apt upgrade && sudo haprion-node-prepare  on the node"
 CONFIGURE_ON_THE_NODE = (
     "run sudo dpkg --configure -a on the node, or, if dpkg leaves it unconfigured, "
     "sudo apt install --reinstall haprion-node"
@@ -346,3 +354,19 @@ def engine_behind(engine: object, known: object) -> str | None:
     if not isinstance(installed, str) or not installed or compare(installed, known) >= 0:
         return None
     return installed
+
+
+def upgrade_advice(preparation: object, carried_step: object) -> str:
+    """What to run on a node behind the manager's node package.
+
+    `preparation` is the node status's, `carried_step` the status summary's
+    `node_package_step`. The upgrade, and the step with it when the carried
+    package's step differs from the one the node last ran. Without either
+    digest - a node or a manager older than them - the upgrade alone, and the
+    node asks for the step after it.
+    """
+
+    last_run = preparation.get("last_run") if isinstance(preparation, dict) else None
+    if isinstance(last_run, str) and isinstance(carried_step, str) and last_run != carried_step:
+        return UPGRADE_AND_PREPARE_ON_THE_NODE
+    return UPGRADE_ON_THE_NODE

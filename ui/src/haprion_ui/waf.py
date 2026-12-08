@@ -9,6 +9,7 @@ with an exception that becomes a draft of the object.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -18,11 +19,13 @@ from urllib.parse import urlencode
 from haprion import crs
 from haprion.generate import waf_counter_ids
 from haprion.proxy_model import (
+    WAF_PATH_ANY,
     ModelError,
     WafException,
     dump_document,
     load_proxy,
     read_document,
+    waf_path_covers,
     waf_rule_refusal,
 )
 
@@ -284,7 +287,9 @@ class ObjectException:
 
         if rule != self.rule or (self.field and self.field != field):
             return False
-        return not self.paths or set(paths) <= set(self.paths)
+        return not self.paths or all(
+            any(waf_path_covers(pattern, path) for pattern in self.paths) for path in paths
+        )
 
 
 def object_exceptions(document: str) -> tuple[ObjectException, ...] | None:
@@ -453,6 +458,64 @@ def field_words(field: str) -> tuple[str, str]:
         "REQUEST_HEADERS_NAMES": "header name",
     }.get(collection, "field")
     return kind, key.removeprefix("json.") if kind == "parameter" else key
+
+
+#
+# A path segment that names one thing among many (26-12-08): a UUID, a hex
+# digest or a number. Immich's thumbnails are /api/assets/<uuid>/thumbnail, and
+# an exception on the paths seen covered those pictures and no other.
+#
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_HEX = re.compile(r"(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{8,}")
+_NUMBER = re.compile(r"[0-9]+")
+
+
+def _plainly_an_id(segment: str) -> bool:
+    """An ID wherever it stands: a UUID, or hex long enough to be a digest."""
+
+    return _UUID.fullmatch(segment) is not None or (
+        len(segment) >= 16 and _HEX.fullmatch(segment) is not None
+    )
+
+
+def _an_id(segment: str) -> bool:
+    return (
+        _plainly_an_id(segment)
+        or _HEX.fullmatch(segment) is not None
+        or _NUMBER.fullmatch(segment) is not None
+    )
+
+
+def path_patterns(paths: Iterable[str]) -> tuple[str, ...]:
+    """The paths *Allow…* offers: each ID segment as `*`, when that is what was seen.
+
+    A segment becomes `*` when it is plainly an ID, or an ID that varies among
+    the paths seen with the rest the same. Anything else stays as it was seen,
+    so a path without IDs is offered exactly. Sorted, each once.
+    """
+
+    seen = sorted(set(paths))
+    split = [path.split("/") for path in seen]
+    shown: set[str] = set()
+    for segments in split:
+        pattern = list(segments)
+        for index, segment in enumerate(segments):
+            if not segment or not _an_id(segment):
+                continue
+            if _plainly_an_id(segment) or any(
+                len(other) == len(segments)
+                and other[index] != segment
+                and _an_id(other[index])
+                and all(
+                    o == s
+                    for i, (o, s) in enumerate(zip(other, segments, strict=True))
+                    if i != index
+                )
+                for other in split
+            ):
+                pattern[index] = WAF_PATH_ANY
+        shown.add("/".join(pattern))
+    return tuple(sorted(shown))
 
 
 def _allow_href(cluster: str, name: str, row: Any) -> str:

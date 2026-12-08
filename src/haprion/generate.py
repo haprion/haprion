@@ -63,6 +63,7 @@ from haprion.proxy_model import (
     OUTSIDE_HAPROXY,
     OWN_PORT,
     URL_PLACEHOLDER,
+    WAF_PATH_ANY,
     Advanced,
     Backend,
     DynamicBlock,
@@ -1056,12 +1057,16 @@ def _regex_literal(path: str) -> str:
 def _waf_path_pattern(path: str) -> str:
     """One exception path as a regular expression of the engine's normalised path.
 
-    The root is `//?`, as `_waf_path_operator` says.
+    The root is `//?`, as `_waf_path_operator` says. A segment that is `*`
+    is any one segment (`proxy_model.waf_path_covers`).
     """
 
     if path == "/":
         return "//?"
-    return _regex_literal(path)
+    return "/".join(
+        "[^/]+" if segment == WAF_PATH_ANY else _regex_literal(segment)
+        for segment in path.split("/")
+    )
 
 
 def _waf_path_operator(path: str) -> str:
@@ -1072,10 +1077,15 @@ def _waf_path_operator(path: str) -> str:
     matched and an exception on the root let nothing through - measured
     26-10-11 against the engine the nodes run. Only the root becomes `//`, so
     both spellings are accepted for it: the exception still holds the day the
-    engine stops doing that, and still covers no other path.
+    engine stops doing that, and still covers no other path. A path with a `*`
+    segment is the pattern `_waf_path_pattern` makes, whole (26-12-08).
     """
 
-    return "@rx ^//?$" if path == "/" else f"@streq {path}"
+    if path == "/":
+        return "@rx ^//?$"
+    if WAF_PATH_ANY in path.split("/"):
+        return f"@rx ^{_waf_path_pattern(path)}$"
+    return f"@streq {path}"
 
 
 def _waf_files(

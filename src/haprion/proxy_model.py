@@ -3506,6 +3506,27 @@ def _waf_path(value: Any, location: str) -> str:
     return value
 
 
+#
+# An exception's path may stand `*` for one whole segment (26-12-08):
+# `/api/assets/*/thumbnail` covers every asset's thumbnail, where the paths a
+# finding was seen on each carry an ID of their own and an exact list covered
+# only those seen. A `*` inside a segment is the character itself.
+#
+WAF_PATH_ANY = "*"
+
+
+def waf_path_covers(pattern: str, path: str) -> bool:
+    """Whether an exception's path covers a request path: the same, or `*` for any one segment."""
+
+    wanted = pattern.split("/")
+    if WAF_PATH_ANY not in wanted:
+        return pattern == path
+    given = path.split("/")
+    return len(wanted) == len(given) and all(
+        w == g or (w == WAF_PATH_ANY and g != "") for w, g in zip(wanted, given, strict=True)
+    )
+
+
 def waf_rule_refusal(rule: int) -> str:
     """Why an exception may not name this rule, or an empty string when it may."""
 
@@ -3612,6 +3633,11 @@ def _waf(value: Any, location: str) -> Waf | None:
             f"{location}.large_bodies must list at most {MAX_WAF_EXCEPTION_PATHS} paths"
         )
     bodies = tuple(_waf_path(path, f"{location}.large_bodies").rstrip("/") or "/" for path in large)
+    if any(WAF_PATH_ANY in body.split("/") for body in bodies):
+        raise ModelError(
+            f"{location}.large_bodies names exact paths: * stands for a segment only in an "
+            "exception's paths"
+        )
     if len(set(bodies)) != len(bodies):
         raise ModelError(f"{location}.large_bodies names the same path twice")
     return Waf(

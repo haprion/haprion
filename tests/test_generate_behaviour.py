@@ -4246,6 +4246,27 @@ class TheWafLayerIsWrittenOnlyWhereItIsUsed(unittest.TestCase):
             layer.configuration["1000-frontends.cfg"],
         )
 
+    def test_a_star_segment_is_any_one_segment_and_a_star_in_a_name_is_itself(self) -> None:
+        """26-12-08: Immich's thumbnails carry an ID each; an exact list covered the pictures seen."""
+
+        engine = self.layer(
+            "  exceptions:\n"
+            "    - {rule: 942100, field: ARGS:c, paths: ['/api/assets/*/thumbnail', '/a*b']}"
+        ).waf_files["coraza.yaml"]
+        self.assertIn(
+            'SecRule REQUEST_FILENAME "@rx ^/api/assets/[^/]+/thumbnail$" "id:210001,phase:1,'
+            'pass,nolog,t:none,t:urlDecodeUni,t:normalisePath,ctl:ruleRemoveTargetById=942100;ARGS:c"',
+            engine,
+        )
+        self.assertIn('SecRule REQUEST_FILENAME "@streq /a*b" "id:210000,', engine)
+        # The exception's counter narrows to the same paths.
+        from haprion import generate as generator
+
+        self.assertEqual(
+            [generator._waf_path_pattern(p) for p in ("/a*b", "/api/assets/*/thumbnail", "/")],
+            ["/a[*]b", "/api/assets/[^/]+/thumbnail", "//?"],
+        )
+
     def test_exceptions_on_paths_come_before_the_rule_set_and_on_every_path_after(self) -> None:
         engine = self.layer(
             "  exceptions:\n"

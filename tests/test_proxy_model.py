@@ -936,6 +936,34 @@ class TheWafEngineOnAnObject(unittest.TestCase):
         for paths in ("[/a%20b]", "[/a/../b]", "[a]", "[/x, /x/]"):
             with self.subTest(paths), self.assertRaises(ModelError):
                 self.load(f"waf:\n  large_bodies: {paths}")
+        # 26-12-08: a `*` segment is a pattern only in an exception's paths.
+        with self.assertRaisesRegex(ModelError, "large_bodies names exact paths"):
+            self.load("waf:\n  large_bodies: ['/api/*/upload']")
+
+    def test_an_exception_s_star_segment_covers_any_one_segment(self) -> None:
+        """26-12-08: /api/assets/*/thumbnail, for the thumbnail of every picture."""
+
+        from haprion.proxy_model import waf_path_covers
+
+        waf = self.load(
+            "waf:\n  exceptions:\n    - {rule: 942100, field: ARGS:c, paths: ['/api/assets/*/thumbnail']}"
+        ).waf
+        self.assertEqual(waf.exceptions[0].paths, ("/api/assets/*/thumbnail",))
+        pattern = "/api/assets/*/thumbnail"
+        for path, covered in (
+            ("/api/assets/012b96b7-21cb-4edd-90d5-458e91be5ffb/thumbnail", True),
+            ("/api/assets/x/thumbnail", True),
+            ("/api/assets//thumbnail", False),
+            ("/api/assets/a/b/thumbnail", False),
+            ("/api/assets/a/original", False),
+            ("/api/assets/*/thumbnail", True),
+        ):
+            with self.subTest(path=path):
+                self.assertIs(waf_path_covers(pattern, path), covered)
+        # Without a `*` segment the comparison is exact, a `*` inside a name included.
+        self.assertTrue(waf_path_covers("/a*b", "/a*b"))
+        self.assertFalse(waf_path_covers("/a*b", "/axb"))
+        self.assertFalse(waf_path_covers("/search", "/search/"))
 
     def test_a_new_engine_only_looks_refuses_on_error_and_starts_at_level_one(self) -> None:
         waf = self.load("waf: {}").waf

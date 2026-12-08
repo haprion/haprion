@@ -25,12 +25,12 @@
   {% macro field_part() %}{% if field_words[0] %}{{ field_words[0] }} <code>{{ field_words[1] }}</code>{% else %}{{ field_words[1] }}{% endif %}{% endmacro %}
   <fieldset>
     {% if field %}
-    <label><input type="radio" name="scope" value="field_paths"{% if scope == 'field_paths' %} checked{% endif %}{% if not paths %} disabled{% endif %}> Only in the {{ field_part() }}, on these paths</label>
+    <label><input type="radio" name="scope" value="field_paths"{% if scope == 'field_paths' %} checked{% endif %}{% if not paths %} disabled{% endif %}> Only in the {{ field_part() }}, on {{ 'this path' if paths | length == 1 else 'these paths' }}</label>
     {% if paths %}<div class="scope-sub">{{ path_choices() }}</div>{% endif %}
     <label><input type="radio" name="scope" value="field"{% if scope == 'field' %} checked{% endif %}> Only in the {{ field_part() }}, on every path</label>
     {% endif %}
     {% if paths %}
-    <label><input type="radio" name="scope" value="paths"{% if scope == 'paths' %} checked{% endif %}> In the whole request, on {{ 'these paths' if field else 'these paths' }}</label>
+    <label><input type="radio" name="scope" value="paths"{% if scope == 'paths' %} checked{% endif %}> In the whole request, on {{ 'this path' if paths | length == 1 else 'these paths' }}</label>
     {% if not field %}<div class="scope-sub">{{ path_choices() }}</div>{% endif %}
     {% endif %}
     <label><input type="radio" name="scope" value="object"{% if scope == 'object' %} checked{% endif %}> Everywhere on {{ name }}</label>

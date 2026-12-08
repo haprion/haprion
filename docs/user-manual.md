@@ -2256,7 +2256,7 @@ waf:
   exceptions:              # false alarms let through, each as narrow as it can be
     - rule: 942100         # a CRS rule ID
       field: ARGS:q        # optional: one part of the request; absent = all of it
-      paths: [/search]     # optional: exact paths; absent = every path
+      paths: [/search]     # optional: exact paths, * for one whole segment; absent = every path
       reason: SQL examples in the docs  # optional: why, one line of at most 200 characters
       by: admin            # who made it, and when (the WAF page fills these in)
       at: 2026-10-03T09:10:00Z
@@ -2301,6 +2301,11 @@ engine runs the same rules. In the form, *Observe* offers only levels above *Str
   still is. *Allow* says it in words: *the parameter `q`*, *the header `User-Agent`*, *the cookie `session`*.
 - `paths` are compared exactly, after the engine decodes and normalises the path. `/%73earch` is `/search`,
   while `/search/`, `/search/x` and `/search/../admin` are not.
+- A segment that is only `*` stands for any one segment: `/api/assets/*/thumbnail` covers the thumbnail of
+  every asset, but not `/api/assets/a/b/thumbnail` or `/api/assets/a/original`. A `*` inside a segment is
+  the character itself. *Allow* offers such a path by itself when the paths a rule was seen on differ only in
+  an ID - a UUID, a hex string or a number - so that the next one is covered too. `large_bodies` takes exact
+  paths only.
 - Without `field`, the rule is off for the whole request on those paths. Without `paths`, it is off on
   every path. Without either, it is off on the whole object.
 - A field name with characters other than letters, digits and `_ . - [ ]` cannot be named. Except the path

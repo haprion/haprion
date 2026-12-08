@@ -142,6 +142,49 @@ class TheFieldInWords(unittest.TestCase):
                 self.assertEqual(waf.field_words(field), words)
 
 
+class ThePathsOffered(unittest.TestCase):
+    """26-12-08: Immich's thumbnails, /api/assets/<uuid>/thumbnail: an exact list covered the pictures seen."""
+
+    UUIDS = (
+        "012b96b7-21cb-4edd-90d5-458e91be5ffb",
+        "130b192a-3791-4ea1-9b16-fb500ec0a38b",
+    )
+
+    def test_an_id_segment_is_offered_as_a_star(self) -> None:
+        for seen, offered in (
+            (tuple(f"/api/assets/{u}/thumbnail" for u in self.UUIDS), ("/api/assets/*/thumbnail",)),
+            ((f"/api/assets/{self.UUIDS[0]}/thumbnail",), ("/api/assets/*/thumbnail",)),
+            (("/v1/orders/12", "/v1/orders/13"), ("/v1/orders/*",)),
+            (("/files/3f9a1c2e", "/files/7b2d4e6f"), ("/files/*",)),
+            (("/blobs/9f86d081884c7d659a2feaa0c55ad015",), ("/blobs/*",)),
+        ):
+            with self.subTest(seen=seen):
+                self.assertEqual(waf.path_patterns(seen), offered)
+
+    def test_a_path_without_ids_is_offered_as_seen(self) -> None:
+        for seen in (
+            ("/search",),
+            ("/v1/orders/12",),
+            ("/blog/2024/a", "/blog/2025/b"),
+            ("/catalog/shoes", "/catalog/hats"),
+            ("/",),
+        ):
+            with self.subTest(seen=seen):
+                self.assertEqual(waf.path_patterns(seen), tuple(sorted(seen)))
+
+    def test_a_pattern_offered_again_stays_as_it_is(self) -> None:
+        self.assertEqual(
+            waf.path_patterns(("/api/assets/*/thumbnail",)), ("/api/assets/*/thumbnail",)
+        )
+
+    def test_an_exception_with_a_star_covers_every_path_it_stands_for(self) -> None:
+        made = waf.ObjectException(942100, "ARGS:c", ("/api/assets/*/thumbnail",), "admin", "")
+        seen = [f"/api/assets/{u}/thumbnail" for u in self.UUIDS]
+        self.assertTrue(made.covers(942100, "ARGS:c", seen))
+        self.assertFalse(made.covers(942100, "ARGS:c", [*seen, "/api/assets/x/original"]))
+        self.assertFalse(made.covers(942100, "ARGS:q", seen))
+
+
 class AnExceptionThatDoesNotWork(unittest.TestCase):
     """Matches it covers after it reached the nodes are shown, not hidden (26-10-11).
 
@@ -540,9 +583,28 @@ class ThePage(EditorTestCase):
         )
         self.assertNotIn("/a b", text, "a path the engine could not be told exactly is not offered")
         # 26-12-08: "the field q" said nothing about where q was.
-        self.assertIn("Only in the parameter <code>q</code>, on these paths", text)
+        self.assertIn("Only in the parameter <code>q</code>, on this path", text)
         self.assertIn("Only in the parameter <code>q</code>, on every path", text)
         self.assertNotIn("the field", text)
+
+    def test_allow_offers_the_thumbnails_of_every_picture(self) -> None:
+        """26-12-08: twenty IDs were twenty checkboxes, and the next picture was not covered."""
+
+        seen = "&".join(
+            f"path=/api/assets/{uuid}/thumbnail"
+            for uuid in (
+                "012b96b7-21cb-4edd-90d5-458e91be5ffb",
+                "130b192a-3791-4ea1-9b16-fb500ec0a38b",
+            )
+        )
+        text = (
+            self.editor()
+            .get(f"/waf/allow?cluster=alpha&object=shop&rule=942100&field=ARGS:c&{seen}")
+            .text
+        )
+        self.assertIn('value="/api/assets/*/thumbnail" checked', text)
+        self.assertNotIn("012b96b7", text)
+        self.assertIn("Only in the parameter <code>c</code>, on this path", text)
 
     def test_allow_takes_a_cluster_id_of_any_length_the_engine_takes(self) -> None:
         """Code review 26-10-30 again, R13: the ID was cut at 32 characters, so a

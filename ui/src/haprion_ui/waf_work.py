@@ -347,8 +347,16 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
     #
     # A path the engine could not be told exactly - percent-encoded, with an
     # empty segment - is not offered; the object or the field still is.
+    # The paths seen are offered with their IDs as `*` (26-12-08): the
+    # thumbnails of twenty pictures are offered as /api/assets/*/thumbnail,
+    # which covers the next picture too. Offered again on the answer, a
+    # pattern stays as it is.
     #
-    paths = [path for path in dict.fromkeys(offered) if proxy_model.WAF_PATH.fullmatch(path)]
+    paths = list(
+        waf.path_patterns(
+            path for path in dict.fromkeys(offered) if proxy_model.WAF_PATH.fullmatch(path)
+        )
+    )
     #
     # Why, in one line (26-10-10): a pasted line break becomes a space, and
     # the engine refuses whatever else a note may not hold, in its own words.

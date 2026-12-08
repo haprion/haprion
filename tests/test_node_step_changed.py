@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
+
+from tests.needs_tags import absent
 
 BASE = Path(__file__).resolve().parents[1]
 TOOL = BASE / "tools" / "node-step-changed"
@@ -25,16 +29,26 @@ CONTENTS = {
 
 
 #
-# The node status script as the node digests with it: the function, between the
-# two markers the tool cuts it by.
+# The node status script as the node digests with it: the function, a helper it
+# names, and code around them the tool leaves alone.
 #
 STATUS = """\
 import hashlib
+import os
+
+NODE_STEP = "/usr/share/haprion-node/install"
+UNUSED = os.environ["HAPRION_NO_SUCH_VARIABLE"]
+
+
+class file_state:
+    @staticmethod
+    def is_file(path):
+        return path.is_file()
 
 
 def step_digest(directory):
     lines = b""
-    for path in sorted(p for p in directory.rglob("*") if p.is_file()):
+    for path in sorted(p for p in directory.rglob("*") if file_state.is_file(p)):
         name = "./" + str(path.relative_to(directory))
         lines += f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\\n".encode()
     return hashlib.sha256(lines).hexdigest()
@@ -52,6 +66,38 @@ def load_tool() -> Any:
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+def shell_and_tool_digest(tool: Any) -> tuple[str, str]:
+    """HEAD's step as node-installation.sh's step_digest and as the tool digest it."""
+
+    files = tool.step_files("HEAD")
+    digest = tool.digest_of(files, tool.step_digest_function("HEAD"))
+    with tempfile.TemporaryDirectory() as raw:
+        for name, content in files.items():
+            path = Path(raw) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        done = subprocess.run(  # fixed interpreter, the repository's library
+            [
+                "/bin/bash",
+                "-c",
+                f'source "{BASE / "install/node-installation.sh"}"; step_digest "$1"',
+                "-",
+                raw,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    return done.stdout.strip(), digest
+
+
+def run_main(tool: Any, *revisions: str) -> tuple[int, str]:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = tool.main(list(revisions))
+    return code, out.getvalue()
 
 
 class TheNodeStepBetweenTwoRevisions(unittest.TestCase):
@@ -99,13 +145,7 @@ class TheNodeStepBetweenTwoRevisions(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def run_tool(self, *revisions: str) -> tuple[int, str]:
-        import contextlib
-        import io
-
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = self.tool.main(list(revisions))
-        return code, out.getvalue()
+        return run_main(self.tool, *revisions)
 
     def test_a_file_outside_the_step_changes_nothing(self) -> None:
         first = self.git("rev-parse", "HEAD")
@@ -131,6 +171,44 @@ class TheNodeStepBetweenTwoRevisions(unittest.TestCase):
             self.tool.digest_of({"a": b"x"}, self.tool.step_digest_function(first)),
             self.tool.digest_of({"a": b"x"}, self.tool.step_digest_function(second)),
         )
+
+    def test_a_changed_helper_of_the_function_is_a_changed_function(self) -> None:
+        """26-12-07: what step_digest names comes from the same revision as the function."""
+
+        first = self.git("rev-parse", "HEAD")
+        self.write(
+            "install/node/haprion-node-status",
+            STATUS.replace(
+                "return path.is_file()", "return path.is_file() and path.name != 'accounts.sh'"
+            ),
+        )
+        second = self.commit("two")
+        code, out = self.run_tool(first, second)
+        self.assertEqual(code, 1, out)
+        self.assertIn("changed  the digest function", out)
+        self.assertNotEqual(
+            self.tool.digest_of({"accounts.sh": b"x"}, self.tool.step_digest_function(first)),
+            self.tool.digest_of({"accounts.sh": b"x"}, self.tool.step_digest_function(second)),
+        )
+
+    def test_a_script_without_the_function_is_an_error_not_an_answer(self) -> None:
+        self.write("install/node/haprion-node-status", "import hashlib\n")
+        self.commit("two")
+        code, out = self.run_tool("HEAD")
+        self.assertEqual(code, 2)
+        self.assertIn("has no step_digest", out)
+
+    def test_a_function_that_fails_is_an_error_not_an_answer(self) -> None:
+        """What 3.14's file_state did to the cut: a name the function cannot reach."""
+
+        self.write(
+            "install/node/haprion-node-status",
+            STATUS.replace("file_state.is_file(p)", "missing_helper(p)"),
+        )
+        self.commit("two")
+        code, out = self.run_tool("HEAD")
+        self.assertEqual(code, 2, out)
+        self.assertIn("step_digest failed: NameError", out)
 
     def test_a_changed_file_in_the_step_is_named(self) -> None:
         first = self.git("rev-parse", "HEAD")
@@ -177,24 +255,7 @@ class TheNodeStepBetweenTwoRevisions(unittest.TestCase):
         self.assertEqual(self.run_tool()[0], 2)
 
     def test_the_digest_is_the_one_a_node_computes(self) -> None:
-        files = self.tool.step_files("HEAD")
-        digest = self.tool.digest_of(files, self.tool.step_digest_function("HEAD"))
-        with tempfile.TemporaryDirectory() as raw:
-            for name, content in files.items():
-                (Path(raw) / name).write_bytes(content)
-            done = subprocess.run(  # fixed interpreter, the repository's library
-                [
-                    "/bin/bash",
-                    "-c",
-                    f'source "{BASE / "install/node-installation.sh"}"; step_digest "$1"',
-                    "-",
-                    raw,
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-        self.assertEqual(done.stdout.strip(), digest)
+        self.assertEqual(*shell_and_tool_digest(self.tool))
 
 
 class TheRealTable(unittest.TestCase):
@@ -203,6 +264,26 @@ class TheRealTable(unittest.TestCase):
         files = tool.step_files("HEAD")
         self.assertIn("04-node-prepare", files)
         self.assertIn("node-lib.sh", files)
+
+    def test_this_checkout_s_digest_is_the_one_a_node_computes(self) -> None:
+        self.assertEqual(*shell_and_tool_digest(load_tool()))
+
+    def test_head_is_told_apart_from_the_last_release(self) -> None:
+        """26-12-07: the step_digest cut out of the script named file_state, which the cut left behind."""
+
+        tags = subprocess.run(  # fixed executable, this checkout
+            ["/usr/bin/git", "-C", str(BASE), "tag", "--list", "v*", "--sort=-v:refname"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.split()
+        if not tags:
+            absent(self, "no release tag in this checkout")
+        tool = load_tool()
+        for revisions, answers in (((tags[0], "HEAD"), (0, 1)), (("HEAD", "HEAD"), (0,))):
+            with self.subTest(revisions=revisions):
+                code, out = run_main(tool, *revisions)
+                self.assertIn(code, answers, out)
 
 
 if __name__ == "__main__":

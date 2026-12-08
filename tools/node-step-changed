@@ -8,12 +8,12 @@ A node records a digest of the step directory the package installs
 asks to run it again when the package brings a step with another digest. This
 computes that digest for two revisions of the repository: the files the
 revision's node_package.CONTENTS puts in the step directory, digested by the
-step_digest of the node's status script as that same revision has it (cut from
-`git show <rev>:install/node/haprion-node-status`, not written a second time
-and not read from the working tree): a node digests with the script of the
-package it runs, so a revision that changed the algorithm itself is told apart
-from one that did not. Used by the release notes: do the nodes have to
-prepare again?
+step_digest of the node's status script as that same revision has it (taken
+from `git show <rev>:install/node/haprion-node-status` with its imports and
+every definition it names, not written a second time and not read from the
+working tree): a node digests with the script of the package it runs, so a
+revision that changed the algorithm itself is told apart from one that did not.
+Used by the release notes: do the nodes have to prepare again?
 
 Prints "unchanged", or "changed" and the files that differ, one per line.
 Exit 0: unchanged. Exit 1: changed. Exit 2: could not be told.
@@ -22,7 +22,6 @@ Exit 0: unchanged. Exit 1: changed. Exit 2: could not be told.
 from __future__ import annotations
 
 import ast
-import hashlib
 import subprocess
 import sys
 import tempfile
@@ -46,23 +45,77 @@ def git(*arguments: str) -> bytes:
     return done.stdout
 
 
-def step_digest_source(revision: str) -> str:
-    """The node status script's step_digest as that revision has it."""
+def step_digest_parts(revision: str) -> tuple[list[ast.stmt], list[str]]:
+    """The node status script's step_digest as that revision has it.
+
+    Its imports, the function, and every top-level definition it names, as
+    far down as they name others, in the script's order: what the function
+    needs to run, and nothing of the script that does work. Returns the
+    statements and the source of the definitions.
+    """
 
     text = git("show", f"{revision}:{STATUS_SCRIPT}").decode("utf-8")
     try:
-        return text[text.index("def step_digest(") : text.index("def read_preparation(")]
-    except ValueError as error:
-        raise Failed(f"{revision}:{STATUS_SCRIPT} has no step_digest") from error
+        body = ast.parse(text).body
+    except SyntaxError as error:
+        raise Failed(f"{revision}:{STATUS_SCRIPT} cannot be read: {error}") from error
+    defined: dict[str, ast.stmt] = {}
+    for statement in body:
+        if isinstance(statement, (ast.FunctionDef, ast.ClassDef)):
+            defined[statement.name] = statement
+        elif isinstance(statement, ast.Assign):
+            for target in statement.targets:
+                if isinstance(target, ast.Name):
+                    defined[target.id] = statement
+        elif isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
+            defined[statement.target.id] = statement
+    if not isinstance(defined.get("step_digest"), ast.FunctionDef):
+        raise Failed(f"{revision}:{STATUS_SCRIPT} has no step_digest")
+    needed: set[int] = set()
+    waiting = [defined["step_digest"]]
+    while waiting:
+        statement = waiting.pop()
+        if id(statement) in needed:
+            continue
+        needed.add(id(statement))
+        waiting.extend(
+            defined[node.id]
+            for node in ast.walk(statement)
+            if isinstance(node, ast.Name) and node.id in defined
+        )
+    kept = [
+        statement
+        for statement in body
+        if isinstance(statement, (ast.Import, ast.ImportFrom)) or id(statement) in needed
+    ]
+    sources = [
+        ast.get_source_segment(text, statement) or ""
+        for statement in kept
+        if not isinstance(statement, (ast.Import, ast.ImportFrom))
+    ]
+    return kept, sources
+
+
+def step_digest_source(revision: str) -> list[str]:
+    """The source of step_digest and what it names, as that revision has them."""
+
+    return step_digest_parts(revision)[1]
 
 
 def step_digest_function(revision: str) -> Any:
-    """The node status script's step_digest of a revision, cut from its source."""
+    """The node status script's step_digest of a revision, with what it names."""
 
-    namespace: dict[str, Any] = {"hashlib": hashlib, "Path": Path}
-    exec(  # noqa: S102 - the repository's own code
-        compile(step_digest_source(revision), f"{revision}:{STATUS_SCRIPT}", "exec"), namespace
-    )
+    statements, _ = step_digest_parts(revision)
+    namespace: dict[str, Any] = {}
+    try:
+        exec(  # noqa: S102 - the repository's own code, imports and definitions only
+            compile(
+                ast.Module(body=statements, type_ignores=[]), f"{revision}:{STATUS_SCRIPT}", "exec"
+            ),
+            namespace,
+        )
+    except Exception as error:
+        raise Failed(f"{revision}:{STATUS_SCRIPT}'s step_digest cannot be run: {error}") from error
     return namespace["step_digest"]
 
 
@@ -114,7 +167,10 @@ def digest_of(files: dict[str, bytes], step_digest: Any) -> str:
             path = Path(raw) / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-        return str(step_digest(Path(raw)))
+        try:
+            return str(step_digest(Path(raw)))
+        except Exception as error:
+            raise Failed(f"step_digest failed: {type(error).__name__}: {error}") from error
 
 
 def main(argv: list[str]) -> int:

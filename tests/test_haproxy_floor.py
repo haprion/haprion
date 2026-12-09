@@ -53,6 +53,18 @@ class TheFloorIsOneValue(unittest.TestCase):
         self.assertIn('HAPROXY_BRANCH="${HAPROXY_FLOOR%.*}"\n', lib)
         self.assertNotRegex(lib, r'HAPROXY_BRANCH="\d')
 
+    def test_ci_installs_the_floors_branch(self) -> None:
+        #
+        # CI read a literal HAPROXY_BRANCH line after it became derived, got an
+        # empty branch and a PPA that answers 403 (26-12-09).
+        #
+        ci = (BASE / ".github" / "workflows" / "ci.yml").read_text()
+        self.assertIn(
+            """floor=$(sed -n 's/^HAPROXY_FLOOR="\\([0-9.]*\\)"$/\\1/p' install/node-lib.sh)""", ci
+        )
+        self.assertIn('branch="${floor%.*}"', ci)
+        self.assertNotIn("HAPROXY_BRANCH=", ci)
+
     def test_the_installation_compares_with_the_floor_not_the_branch(self) -> None:
         lib = (BASE / "install" / "node-lib.sh").read_text()
         self.assertNotIn('ge "${HAPROXY_BRANCH}~"', lib)

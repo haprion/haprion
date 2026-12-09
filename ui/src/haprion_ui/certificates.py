@@ -42,11 +42,24 @@ type Tone = Literal["healthy", "warning", "critical", "unknown", "info"]
 STATIC_WARNING = timedelta(days=30)
 
 #
-# Certbot renews at thirty days remaining and tries twice a day. A little slack
-# below that is the renewal timer's own lag; five days below it is ten failed
-# attempts, and that is a fact about the automation rather than about the
-# calendar. It is the case this page exists to catch, because nothing else
-# reports it.
+# Certbot does not renew at a fixed number of days. It renews when the CA's
+# renewal information (ARI) says so and, without it, two thirds into the
+# certificate's life - half way for one shorter than ten days (certbot 5.9.0,
+# `renewal._default_renewal_time`). Let's Encrypt advises the same two thirds,
+# and its lifetimes shrink: 64 days from 2027-02-10, 45 from 2028-02-16
+# (26-12-09). A fixed count would flag every renewed certificate for days
+# before each renewal. So the warning follows the certificate's life: a little
+# past the renewal point is the timer's own lag; five days past it is ten
+# failed attempts at two a day, and that is a fact about the automation rather
+# than about the calendar. It is the case this page exists to catch, because
+# nothing else reports it. A short certificate gets at most half of what is
+# left at the renewal point, so it still warns before it is critical.
+#
+ACME_RENEWAL_SLACK = timedelta(days=5)
+ACME_SHORT_LIFETIME = timedelta(days=10)
+#
+# Without a readable start the life is unknown; a 90-day certificate is assumed,
+# which is what the slack above gives for one: renewed at 30 days, warned at 25.
 #
 ACME_WARNING = timedelta(days=25)
 
@@ -670,12 +683,25 @@ def _remaining(expires_at: datetime, now: datetime) -> str:
     return f"in {days} day{'' if days == 1 else 's'}"
 
 
+def _acme_windows(issued_at: datetime | None, expires_at: datetime) -> tuple[timedelta, timedelta]:
+    """How much life is left when a certbot certificate warns, and when it turns critical."""
+
+    lifetime = expires_at - issued_at if issued_at is not None else None
+    if lifetime is None or lifetime <= timedelta(0):
+        return ACME_WARNING, CRITICAL_WINDOW
+    renewed_with = lifetime / 2 if lifetime < ACME_SHORT_LIFETIME else lifetime / 3
+    warn_after = renewed_with - min(ACME_RENEWAL_SLACK, renewed_with / 2)
+    critical_after = min(CRITICAL_WINDOW, max(warn_after - timedelta(days=1), NDES_LAST_HOURS))
+    return warn_after, critical_after
+
+
 def _expiry_state(
     expires_at: datetime | None,
     *,
     lifecycle: str,
     now: datetime,
     ndes_renew_days: int | None = None,
+    issued_at: datetime | None = None,
 ) -> tuple[str, str, Tone]:
     """The expiry column: the date, the phrase beside it, and the tone."""
 
@@ -685,8 +711,11 @@ def _expiry_state(
     left = expires_at - now
     if left <= timedelta(0):
         return date, "Expired", "critical"
-    warn_after = ACME_WARNING if lifecycle == "acme" else STATIC_WARNING
-    critical_after = CRITICAL_WINDOW
+    warn_after, critical_after = (
+        _acme_windows(issued_at, expires_at)
+        if lifecycle == "acme"
+        else (STATIC_WARNING, CRITICAL_WINDOW)
+    )
     if ndes_renew_days is not None:
         #
         # Late, not merely due: the warning sits `NDES_RENEWAL_SLACK` below the
@@ -749,7 +778,10 @@ def _certificate_view(value: Any, *, now: datetime) -> CertificateView | None:
         )
 
     expires, expiry_label, tone = _expiry_state(
-        _expiry(entry.get("not_after")), lifecycle=lifecycle, now=now
+        _expiry(entry.get("not_after")),
+        lifecycle=lifecycle,
+        now=now,
+        issued_at=_expiry(entry.get("not_before")),
     )
     return CertificateView(
         identifier=identifier,
@@ -1620,6 +1652,7 @@ def _registry_certificate(
             )
             if isinstance(source.get("ndes_profile"), str)
             else None,
+            issued_at=_expiry(entry.get("not_before")),
         )
     else:
         #

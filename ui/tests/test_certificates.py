@@ -40,8 +40,11 @@ def certificate(
     fingerprint: str | None = None,
     validation_error: str | None = None,
     renewed_days_ago: int = 1,
+    lifetime_days: int | None = None,
 ) -> dict[str, object]:
     not_after = NOW + timedelta(days=days_left)
+    if lifetime_days is not None:
+        renewed_days_ago = lifetime_days - days_left
     return {
         "id": identifier,
         "fingerprint_sha256": fingerprint or ("c" * 64),
@@ -105,8 +108,11 @@ def registered(
     fingerprint: str | None = None,
     sans: list[str] | None = None,
     renewed_days_ago: int = 1,
+    lifetime_days: int | None = None,
 ) -> dict[str, Any]:
     not_after = NOW + timedelta(days=days_left)
+    if lifetime_days is not None:
+        renewed_days_ago = lifetime_days - days_left
     if distribution is None and clusters:
         distribution = {"published_at": _stamp(NOW - timedelta(days=1)), "current": True}
     return {
@@ -188,12 +194,62 @@ class ExpiryTests(unittest.TestCase):
         for days, expected in ((27, "healthy"), (20, "warning")):
             with self.subTest(days=days):
                 acme = overview(
-                    reading(certificates=[certificate(days_left=days, lifecycle="acme")])
+                    reading(
+                        certificates=[
+                            certificate(days_left=days, lifecycle="acme", lifetime_days=90)
+                        ]
+                    )
                 )
                 self.assertEqual(acme.clusters[0].certificates[0].tone, expected)
 
         static = overview(reading(certificates=[certificate(days_left=27, lifecycle="static")]))
         self.assertEqual(static.clusters[0].certificates[0].tone, "warning")
+
+    def test_a_certbot_warning_follows_the_certificates_life(self) -> None:
+        """26-12-09: certbot renews two thirds in (half for under ten days), not at 30 days.
+
+        Let's Encrypt's default goes to 64 days on 2027-02-10 and 45 on
+        2028-02-16; a fixed 25-day warning would flag each certificate for days
+        before every renewal. Not yet late at the renewal point, a warning five
+        days past it (at most half of what is left there), critical a day later
+        and never before the last twelve hours.
+        """
+
+        cases = (
+            # lifetime, days left, tone
+            (90, 26, "healthy"),
+            (90, 24, "warning"),
+            (90, 6, "critical"),
+            (64, 21, "healthy"),
+            (64, 17, "healthy"),
+            (64, 16, "warning"),
+            (45, 15, "healthy"),
+            (45, 11, "healthy"),
+            (45, 10, "warning"),
+            (45, 8, "warning"),
+            (45, 6, "critical"),
+            (6, 3, "healthy"),
+            (6, 2, "healthy"),
+            (6, 1, "warning"),
+        )
+        for lifetime, days, expected in cases:
+            with self.subTest(lifetime=lifetime, days=days):
+                listed = certificate(days_left=days, lifecycle="acme", lifetime_days=lifetime)
+                entry = registered(days_left=days, lifetime_days=lifetime)
+                on_node = overview(reading(certificates=[listed])).clusters[0]
+                in_registry = registry_of(overview(with_registry(reading(), entry)))
+                self.assertEqual(on_node.certificates[0].tone, expected)
+                self.assertEqual(in_registry.certificates[0].tone, expected)
+
+    def test_a_certbot_certificate_without_a_readable_start_keeps_the_ninety_day_warning(
+        self,
+    ) -> None:
+        for days, expected in ((26, "healthy"), (24, "warning")):
+            with self.subTest(days=days):
+                entry = certificate(days_left=days, lifecycle="acme")
+                entry["not_before"] = "not a time"
+                view = overview(reading(certificates=[entry])).clusters[0].certificates[0]
+                self.assertEqual(view.tone, expected)
 
     def test_an_ndes_certificate_warns_below_the_day_the_timer_renews_it(self) -> None:
         """26-11-05, C04: not on the very day the scheduled renewal is due."""
@@ -266,7 +322,11 @@ class ExpiryTests(unittest.TestCase):
         for lifecycle in ("acme", "static"):
             with self.subTest(lifecycle=lifecycle):
                 view = overview(
-                    reading(certificates=[certificate(days_left=5, lifecycle=lifecycle)])
+                    reading(
+                        certificates=[
+                            certificate(days_left=5, lifecycle=lifecycle, lifetime_days=90)
+                        ]
+                    )
                 )
                 entry = view.clusters[0].certificates[0]
                 self.assertEqual(entry.tone, "critical")
@@ -460,12 +520,15 @@ class OrderAndCountTests(unittest.TestCase):
                 reading(
                     certificates=[
                         certificate("a.example.com.pem", days_left=90, fingerprint="a" * 64),
-                        certificate("b.example.com.pem", days_left=3, fingerprint="b" * 64),
+                        certificate(
+                            "b.example.com.pem", days_left=3, fingerprint="b" * 64, lifetime_days=90
+                        ),
                         certificate(
                             "c.example.com.pem",
                             days_left=20,
                             lifecycle="acme",
                             fingerprint="c" * 64,
+                            lifetime_days=90,
                         ),
                     ]
                 ),

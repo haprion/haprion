@@ -101,8 +101,9 @@ from haprion.config import (
 #
 # The same margin the hand-built publishers used: a certificate this close to
 # expiry is not published, because publishing it would replace a working file
-# with one about to fail, and certbot renews thirty days out - so reaching
-# this margin means renewal has been failing for weeks and needs a person.
+# with one about to fail, and certbot renews a third of a certificate's life
+# before its end - so reaching this margin means renewal has been failing for
+# a week or more and needs a person.
 #
 MIN_REMAINING = timedelta(days=7)
 

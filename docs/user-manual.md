@@ -4968,9 +4968,10 @@ box is not shown.
 **What is listed:**
 
 - **Certificates** that are running out, cannot be read, or are not where they should be - the
-  interface's own included. A certificate renewed by hand is a warning with 30 days left; one from ACME
-  with 25 days left (certbot renews at 30, so 25 means renewal is failing). Under seven days it is
-  critical, unless it has no targets and is not
+  interface's own included. A certificate renewed by hand is a warning with 30 days left. One from ACME
+  is a warning five days after certbot should have renewed it, which means renewal is failing. Certbot
+  renews two thirds into a certificate's life, so a 90-day certificate warns with 25 days left and a
+  45-day one with 10. Under seven days it is critical, unless it has no targets and is not
   for installing by hand: nothing runs on it, so it stays a warning.
 - **Jobs**: the latest job of an operation on a cluster that failed, partly worked, was blocked or ended
   *unknown* - until a later run of the same operation on the same thing works, however long that takes.

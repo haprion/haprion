@@ -1075,6 +1075,22 @@ class TheWafEngineOnAnObject(unittest.TestCase):
                 assert proxy.waf is not None
                 self.assertEqual(proxy.waf.observe, observe)
 
+    def test_an_object_may_name_an_application_the_rule_set_has_exceptions_for(self) -> None:
+        # B569: the three whose plugins pass their own tests through the engine (B573).
+        plain = self.load("waf: {mode: block}")
+        assert plain.waf is not None
+        self.assertIsNone(plain.waf.application)
+        for name in ("nextcloud", "phpmyadmin", "wordpress"):
+            with self.subTest(name):
+                proxy = self.load(f"waf: {{mode: block, application: {name}}}")
+                assert proxy.waf is not None
+                self.assertEqual(proxy.waf.application, name)
+        # Kept with the engine off, as the strictness is.
+        off = self.load("waf: {mode: off, application: wordpress}")
+        assert off.waf is not None
+        self.assertEqual(off.waf.application, "wordpress")
+        self.assertIsNone(off.inspected)
+
     def test_values_outside_their_range_are_refused_by_name(self) -> None:
         for block, field in (
             ("waf: {mode: deny}", "mode"),
@@ -1086,6 +1102,12 @@ class TheWafEngineOnAnObject(unittest.TestCase):
             ("waf: {observe: 5}", "observe"),
             ("waf: {observe: true}", "observe"),
             ("waf: {observe: '2'}", "observe"),
+            ("waf: {application: drupal}", "application must be one of: nextcloud, phpmyadmin"),
+            ("waf: {application: Nextcloud}", "application"),
+            ("waf: {application: [nextcloud]}", "application"),
+            ("waf: {application: {nextcloud: 1}}", "application"),
+            ("waf: {application: 1}", "application"),
+            ("waf: {application: ''}", "application"),
             ("waf: {paranoia: 2, observe: 2}", "higher than the strictness"),
             ("waf: {paranoia: 3, observe: 2}", "higher than the strictness"),
             ("waf: {exceptions: {rule: 942100}}", "exceptions"),

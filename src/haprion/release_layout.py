@@ -121,7 +121,8 @@ WAF_LAYER = "managed/waf"
 WAF_TARGET = "waf"
 WAF_NAME = re.compile(
     r"^(coraza\.yaml|spoe\.conf|crs/crs-setup\.conf|crs/VERSION"
-    r"|crs/rules/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(conf|data))$"
+    r"|crs/rules/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(conf|data)"
+    r"|crs/plugins/[a-z0-9]{1,32}-rule-exclusions-(config|before|after)\.conf)$"
 )
 
 #

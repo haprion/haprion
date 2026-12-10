@@ -25,6 +25,11 @@ ROOT = Path("/usr/share/haprion/crs")
 # Bounded so a damaged or substituted tree is refused rather than published.
 #
 RULE_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(conf|data)$")
+#
+# The rule set's exclusion plugins for an application (B569): its
+# configuration, what it runs before the rule set and, for some, after it.
+#
+PLUGIN_FILE = re.compile(r"^([a-z0-9]{1,32})-rule-exclusions-(config|before|after)\.conf$")
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 MAX_FILES = 128
 MAX_BYTES = 3 * 1024 * 1024
@@ -38,7 +43,37 @@ class RuleSetError(ConfigError):
 class RuleSet:
     version: str
     files: dict[str, bytes]
-    """Paths relative to `waf/crs/`: `crs-setup.conf`, `VERSION`, `rules/<file>`."""
+    """Paths relative to `waf/crs/`: `crs-setup.conf`, `VERSION`, `rules/<file>`, `plugins/<file>`."""
+
+
+@dataclass(frozen=True, slots=True)
+class Plugin:
+    """An application's exclusion plugin, as paths relative to `waf/crs/`.
+
+    `ahead` is its configuration and what it runs before the rule set, in that
+    order; `after` what it runs after the rule set, where it has any.
+    """
+
+    ahead: tuple[str, ...]
+    after: tuple[str, ...]
+
+
+def plugin(rule_set: RuleSet, application: str) -> Plugin | None:
+    """The application's plugin in the rule set, or None where it carries none.
+
+    One without its configuration or its rules is none: half a plugin is not
+    run (an older package's tree, or a damaged one).
+    """
+
+    def path(part: str) -> str:
+        return f"plugins/{application}-rule-exclusions-{part}.conf"
+
+    if path("config") not in rule_set.files or path("before") not in rule_set.files:
+        return None
+    return Plugin(
+        ahead=(path("config"), path("before")),
+        after=(path("after"),) if path("after") in rule_set.files else (),
+    )
 
 
 def installed(root: Path = ROOT) -> RuleSet | None:
@@ -73,6 +108,18 @@ def installed(root: Path = ROOT) -> RuleSet | None:
         files[f"rules/{name}"] = _read(rules / name)
     if not any(name.endswith(".conf") for name in names):
         raise RuleSetError(f"{rules} holds no rules")
+    #
+    # The plugins beside the rules, where the package has any (an older one
+    # has none). Counted with the rules: one bound for what a release carries.
+    #
+    plugins = root / "plugins"
+    found = sorted(path.name for path in plugins.iterdir()) if file_state.exists(plugins) else []
+    if len(names) + len(found) > MAX_FILES:
+        raise RuleSetError(f"{root} holds more files than a rule set does")
+    for name in found:
+        if not PLUGIN_FILE.fullmatch(name):
+            raise RuleSetError(f"{plugins}/{name} is not a plugin's rule file")
+        files[f"plugins/{name}"] = _read(plugins / name)
     if sum(len(content) for content in files.values()) > MAX_BYTES:
         raise RuleSetError(f"{root} is larger than a rule set is")
     return RuleSet(version=version, files=files)

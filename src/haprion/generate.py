@@ -63,6 +63,7 @@ from haprion.proxy_model import (
     OUTSIDE_HAPROXY,
     OWN_PORT,
     URL_PLACEHOLDER,
+    WAF_APPLICATIONS,
     WAF_PATH_ANY,
     Advanced,
     Backend,
@@ -540,6 +541,7 @@ def generate(
     node_addresses: Sequence[tuple[str, str]] = (),
     held_ports: Mapping[tuple[str, int], Sequence[tuple[str, str | None]]] | None = None,
     rule_definitions: Mapping[int, crs.Definition] | None = None,
+    waf_plugins: Mapping[str, crs.Plugin] | None = None,
     blocklists: Collection[str] = (),
     path_lists: Mapping[str, Sequence[str]] | None = None,
 ) -> GeneratedLayer:
@@ -735,7 +737,7 @@ def generate(
             **_country_files(ordered, countries),
             **_path_list_files(ordered, path_lists or {}),
         },
-        waf_files=_waf_files(guarded, rule_definitions or {}),
+        waf_files=_waf_files(guarded, rule_definitions or {}, waf_plugins or {}),
         dns_files=dns.files,
         rsyslog_files=rsyslog_forward.render(settings.log_targets, traffic_logging=traffic_logging),
         ipvs=ipvs.file,
@@ -1088,8 +1090,26 @@ def _waf_path_operator(path: str) -> str:
     return f"@streq {path}"
 
 
+#
+# A body no parser claims, read whole into REQUEST_BODY on an object that runs
+# an application's plugin (B573). The rule set asks the engine to fill that
+# variable for such a body (901340); Coraza then parses it as form fields
+# (corazawaf/coraza#1628), where ModSecurity, which the plugins are written
+# for, leaves it whole - and a plugin's exclusions for REQUEST_BODY miss.
+# Measured 26-12-10: Nextcloud's tests 364/375 without, 373/375 with; the rule
+# set's own 4987 the same either way. After the XML and JSON choices above it,
+# and before the plugin, whose own choice of a parser then stands.
+#
+WAF_RAW_BODY = (
+    'SecRule REQBODY_PROCESSOR "!@rx (?:URLENCODED|MULTIPART|XML|JSON)" '
+    '"id:200010,phase:1,t:none,pass,nolog,ctl:requestBodyProcessor=RAW"'
+)
+
+
 def _waf_files(
-    guarded: Sequence[Proxy], definitions: Mapping[int, crs.Definition]
+    guarded: Sequence[Proxy],
+    definitions: Mapping[int, crs.Definition],
+    plugins: Mapping[str, crs.Plugin],
 ) -> dict[str, str]:
     """`coraza.yaml` - one application per object - and the SPOE configuration."""
 
@@ -1100,6 +1120,23 @@ def _waf_files(
     for proxy in guarded:
         assert proxy.waf is not None  # noqa: S101 - `guarded` holds only these
         before, after = _waf_exception_directives(proxy.waf.exceptions)
+        plugin_ahead: list[str] = []
+        plugin_after: list[str] = []
+        if proxy.waf.application is not None:
+            plugin = plugins.get(proxy.waf.application)
+            if plugin is None:
+                raise GeneratorError(
+                    f"{proxy.name}: the rule set on the manager has no exceptions for "
+                    f"{WAF_APPLICATIONS[proxy.waf.application]}; install the current "
+                    "haprion-crs package"
+                )
+            #
+            # Where the rule set's own documentation puts a plugin: its
+            # configuration and its before-rules after the setup and before
+            # the rules, its after-rules after them.
+            #
+            plugin_ahead = [WAF_RAW_BODY, *(f"Include {crs}/{path}" for path in plugin.ahead)]
+            plugin_after = [f"Include {crs}/{path}" for path in plugin.after]
         directives = [
             *WAF_BASE,
             *WAF_PARSE,
@@ -1124,6 +1161,7 @@ def _waf_files(
             # setup template gives the switch.
             #
             'SecAction "id:900510,phase:1,pass,t:none,nolog,setvar:tx.crs_xml_attr_inspect=1"',
+            *plugin_ahead,
             #
             # The counters after the rule set's initialisation and before its
             # rules: a counter reads what 901 sets (911100 compares the method
@@ -1134,6 +1172,7 @@ def _waf_files(
             *(f"Include {crs}/rules/{pattern}" for pattern in WAF_RULES_BEFORE_COUNTERS),
             *_waf_counter_directives(proxy.waf.exceptions, definitions),
             *(f"Include {crs}/rules/{pattern}" for pattern in WAF_RULES_AFTER_COUNTERS),
+            *plugin_after,
             *after,
         ]
         applications.append(_waf_application(proxy.name, directives))

@@ -1246,6 +1246,12 @@ class Waf:
     are the paths where such a body is expected - an upload, a large JSON call
     - and is let through with what fitted inspected; each covers itself and
     what lies under it. In `log` the body is only marked `waf-body:log`.
+
+    `application` runs the rule set's own exclusions for that application
+    (B569) - its plugin, with what it takes away from the rule set for the
+    application's ordinary requests - on this object only. A body no parser
+    claims is then read whole, as the plugin expects, rather than as form
+    fields (B573).
     """
 
     mode: str = "log"
@@ -1254,6 +1260,7 @@ class Waf:
     exceptions: tuple[WafException, ...] = ()
     large_bodies: tuple[str, ...] = ()
     observe: int | None = None
+    application: str | None = None
 
     @property
     def inspecting(self) -> bool:
@@ -3431,6 +3438,12 @@ def _body_size(value: Any, location: str) -> int | None:
 WAF_MODES = ("log", "block", "off")
 WAF_ENGINE_ERRORS = ("allow", "deny")
 #
+# The applications the rule set has exclusion plugins for that the package
+# carries (B569, B573), by the name the plugin's files carry, and how a person
+# reads it. Only those whose own regression tests pass through the engine.
+#
+WAF_APPLICATIONS = {"nextcloud": "Nextcloud", "phpmyadmin": "phpMyAdmin", "wordpress": "WordPress"}
+#
 # The CRS rule files an exception may name: the ones that detect, 911xxx to
 # 944xxx for requests and 950xxx to 956xxx for responses. A whitelist (B450,
 # X02): the files around them are the engine's own machinery - 901 sets the
@@ -3588,7 +3601,15 @@ def _waf(value: Any, location: str) -> Waf | None:
         )
     _only_keys(
         data,
-        {"mode", "on_engine_error", "paranoia", "observe", "exceptions", "large_bodies"},
+        {
+            "mode",
+            "on_engine_error",
+            "paranoia",
+            "observe",
+            "application",
+            "exceptions",
+            "large_bodies",
+        },
         location,
     )
     mode = data.get("mode", "log")
@@ -3616,6 +3637,11 @@ def _waf(value: Any, location: str) -> Waf | None:
             f"{location}.observe must be higher than the strictness, paranoia {paranoia}; "
             "at or below it the rules already block"
         )
+    application = data.get("application")
+    if application is not None and (
+        not isinstance(application, str) or application not in WAF_APPLICATIONS
+    ):
+        raise ModelError(f"{location}.application must be one of: {', '.join(WAF_APPLICATIONS)}")
     listed = data.get("exceptions", [])
     if not isinstance(listed, list) or len(listed) > MAX_WAF_EXCEPTIONS:
         raise ModelError(f"{location}.exceptions must list at most {MAX_WAF_EXCEPTIONS} exceptions")
@@ -3647,6 +3673,7 @@ def _waf(value: Any, location: str) -> Waf | None:
         exceptions=exceptions,
         large_bodies=tuple(sorted(bodies)),
         observe=None if observe is None else int(observe),
+        application=None if application is None else str(application),
     )
 
 

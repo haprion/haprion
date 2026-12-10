@@ -469,6 +469,13 @@ class Packages(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "needs govulncheck"):
             self.tool.build_coraza(self.sources, self.root, out, source=self.coraza_source())
 
+    def test_the_package_carries_a_plugin_for_every_application_an_object_may_name(self) -> None:
+        """B569: the model's names and the package's plugins are one list, held here."""
+
+        from haprion.proxy_model import WAF_APPLICATIONS
+
+        self.assertEqual(sorted(self.tool.PLUGINS), sorted(WAF_APPLICATIONS))
+
     def test_the_pinned_sources_are_well_formed(self) -> None:
         for name, plugin in self.tool.PLUGINS.items():
             with self.subTest(plugin=name):

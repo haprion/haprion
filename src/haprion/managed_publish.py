@@ -24,7 +24,14 @@ from haprion.managed_network import location as network_location
 from haprion.object_manifest import REPOSITORY_PATH as MANIFEST_PATH
 from haprion.object_manifest import build as build_manifest
 from haprion.object_manifest import render as render_manifest
-from haprion.proxy_model import NAME, NAME_RULE, Proxy, load_proxy, name_refusal
+from haprion.proxy_model import (
+    NAME,
+    NAME_RULE,
+    WAF_APPLICATIONS,
+    Proxy,
+    load_proxy,
+    name_refusal,
+)
 from haprion.reservations import RESERVATIONS_PATH, load_reservations
 
 MANAGED_PREFIX = "managed/"
@@ -276,6 +283,19 @@ def managed_files(
         blocklists=blocklists,
         path_lists=lists,
         rule_definitions=crs.definitions(rules) if rules is not None else None,
+        #
+        # The applications' plugins this rule set carries; an object that
+        # names one it does not is refused by the generator, by name.
+        #
+        waf_plugins=(
+            {
+                name: plugin
+                for name in WAF_APPLICATIONS
+                if (plugin := crs.plugin(rules, name)) is not None
+            }
+            if rules is not None
+            else None
+        ),
     )
     result.update(
         {

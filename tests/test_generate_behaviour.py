@@ -3105,6 +3105,35 @@ BLOCKS_WITH_EXCEPTIONS = """  mode: block
   large_bodies: [/upload]"""
 
 
+#
+# An application's plugin, made up for the test (B569): the real ones are the
+# rule set's, run by tools/crs-regression. This one turns the engine off on one
+# path, so whether it is included, and only on its object, shows in a status.
+#
+EXAMPLE_PLUGIN = crs.Plugin(
+    ahead=(
+        "plugins/nextcloud-rule-exclusions-config.conf",
+        "plugins/nextcloud-rule-exclusions-before.conf",
+    ),
+    after=(),
+)
+EXAMPLE_PLUGIN_FILES = {
+    "plugins/nextcloud-rule-exclusions-config.conf": (
+        'SecAction "id:9599001,phase:1,pass,nolog,setvar:tx.example_plugin_enabled=1"\n'
+    ),
+    "plugins/nextcloud-rule-exclusions-before.conf": (
+        'SecRule REQUEST_FILENAME "@streq /plugin-off" '
+        '"id:9599010,phase:1,pass,nolog,ctl:ruleEngine=Off"\n'
+    ),
+}
+DAV = """  mode: block
+  on_engine_error: deny
+  exceptions:
+    - rule: 920420
+      paths: [/dav/cal.ics]"""
+CALENDAR = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nEND:VCALENDAR\r\n"
+
+
 FORM = "application/x-www-form-urlencoded"
 # What a browser sends; without them 920320 and 920300 (level 2) match every request.
 CLIENT_HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)", "Accept": "text/html"}
@@ -3166,6 +3195,9 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             "  exceptions:\n    - rule: 942440\n      field: ARGS:c",
             # Review 2026-12-06 R01: logs, and observes what the next level finds.
             "observelog": "  mode: log\n  on_engine_error: allow\n  observe: 2",
+            # B569, B573: the same calendar upload, without and with an application.
+            "dav": DAV,
+            "app": f"{DAV}\n  application: nextcloud",
         }
         installed = crs.installed(WAF_RULES)
         assert installed is not None
@@ -3178,6 +3210,7 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             default_vip="main",
             ports={"http": cls.port},
             rule_definitions=crs.definitions(installed),
+            waf_plugins={"nextcloud": EXAMPLE_PLUGIN},
             traffic_logging=True,
         )
         waf_files = layer.waf_files
@@ -3206,6 +3239,9 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             (root / "waf" / name).write_text(local(text))
         shutil.copy(WAF_RULES / "crs-setup.conf.example", root / "waf" / "crs" / "crs-setup.conf")
         shutil.copytree(WAF_RULES / "rules", root / "waf" / "crs" / "rules")
+        (root / "waf" / "crs" / "plugins").mkdir()
+        for path, text in EXAMPLE_PLUGIN_FILES.items():
+            (root / "waf" / "crs" / path).write_text(text)
         arguments = write_release(root, layer)
         #
         # The traffic record as the nodes write it, read from a socket: the
@@ -3309,6 +3345,40 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             )
         finally:
             connection.close()
+
+    def test_an_application_reads_a_body_no_parser_claims_whole(self) -> None:
+        """B573: a calendar upload's lines as form fields are 921150 at level 1; read whole, nothing."""
+
+        calendar = "text/calendar; charset=utf-8"
+        status, _rule, rules = self.ask(
+            "/dav/cal.ics", name="dav", body=CALENDAR, headers=CLIENT_HEADERS, content_type=calendar
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("921150", rules)
+        self.assertEqual(
+            self.ask(
+                "/dav/cal.ics",
+                name="app",
+                body=CALENDAR,
+                headers=CLIENT_HEADERS,
+                content_type=calendar,
+            ),
+            (200, "", ""),
+        )
+
+    def test_an_application_runs_its_plugin_on_its_object_only_and_attacks_are_still_refused(
+        self,
+    ) -> None:
+        """B569: the example plugin turns the engine off on one path; elsewhere level 1 still refuses."""
+
+        self.assertEqual(
+            self.ask(f"/plugin-off?q={ATTACK}", name="app", headers=CLIENT_HEADERS)[0], 200
+        )
+        self.assertEqual(
+            self.ask(f"/plugin-off?q={ATTACK}", name="dav", headers=CLIENT_HEADERS)[0], 403
+        )
+        status, rule, _rules = self.ask(SQLI, name="app", headers=CLIENT_HEADERS)
+        self.assertEqual((status, rule), (403, "crs:deny"))
 
     def test_an_ordinary_request_is_served_and_named_by_nothing(self) -> None:
         for name in ("looks", "blocks", "closed"):
@@ -3740,6 +3810,14 @@ class WafEngineThatDoesNotAnswer(WafEngineAnswersInTheRealHaproxy):
     def test_what_the_engine_could_not_read_is_judged_as_the_rule_set_judges(self) -> None:
         self.skipTest("the engine is not running")
 
+    def test_an_application_reads_a_body_no_parser_claims_whole(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_an_application_runs_its_plugin_on_its_object_only_and_attacks_are_still_refused(
+        self,
+    ) -> None:
+        self.skipTest("the engine is not running")
+
     def test_a_body_cut_on_a_large_body_path_is_not_refused_as_unreadable(self) -> None:
         self.skipTest("the engine is not running")
 
@@ -4150,6 +4228,77 @@ class TheWafLayerIsWrittenOnlyWhereItIsUsed(unittest.TestCase):
             [n for n in names if fnmatch.fnmatchcase(n, WAF_RULES_BEFORE_COUNTERS[0])],
             ["REQUEST-901-INITIALIZATION.conf"],
         )
+
+    PLUGIN = crs.Plugin(
+        ahead=(
+            "plugins/nextcloud-rule-exclusions-config.conf",
+            "plugins/nextcloud-rule-exclusions-before.conf",
+        ),
+        after=("plugins/nextcloud-rule-exclusions-after.conf",),
+    )
+
+    def engine_directives(self, layer: GeneratedLayer) -> list[str]:
+        """The one object's directives in `coraza.yaml`, in order."""
+
+        lines = layer.waf_files["coraza.yaml"].splitlines()
+        start = lines.index("  - name: shop") + 2
+        end = next(i for i, line in enumerate(lines) if line.startswith("    response_check"))
+        return [line.strip() for line in lines[start:end]]
+
+    def test_an_application_runs_its_plugin_around_the_rule_set_and_reads_other_bodies_whole(
+        self,
+    ) -> None:
+        """B569, B573: setup, then the raw body choice and the plugin, then the rules, then its after-rules."""
+
+        layer = self.layer(
+            "  mode: block\n  application: nextcloud\n  exceptions: [{rule: 942100}]",
+            waf_plugins={"nextcloud": self.PLUGIN},
+        )
+        directives = self.engine_directives(layer)
+        crs_dir = "/etc/haproxy/waf/crs"
+
+        def at(text: str) -> int:
+            return next(i for i, line in enumerate(directives) if text in line)
+
+        raw = at("ctl:requestBodyProcessor=RAW")
+        self.assertLess(at("ctl:requestBodyProcessor=JSON"), raw)
+        self.assertLess(at(f"Include {crs_dir}/crs-setup.conf"), raw)
+        self.assertLess(at("id:900510"), raw)
+        self.assertEqual(
+            directives[raw + 1 : raw + 3],
+            [
+                f"Include {crs_dir}/plugins/nextcloud-rule-exclusions-config.conf",
+                f"Include {crs_dir}/plugins/nextcloud-rule-exclusions-before.conf",
+            ],
+        )
+        self.assertEqual(directives[raw + 3], f"Include {crs_dir}/rules/REQUEST-90[01]-*.conf")
+        after = at("nextcloud-rule-exclusions-after.conf")
+        self.assertLess(at("RESPONSE-*.conf"), after)
+        self.assertIn("id:200010,", directives[raw])
+
+    def test_an_object_without_an_application_reads_bodies_as_before(self) -> None:
+        """B573: the raw body and the plugin are the chosen object's alone; today's objects are unchanged."""
+
+        plain = self.layer("  mode: block", waf_plugins={"nextcloud": self.PLUGIN})
+        text = plain.waf_files["coraza.yaml"]
+        self.assertNotIn("requestBodyProcessor=RAW", text)
+        self.assertNotIn("plugins/", text)
+        self.assertEqual(text, self.layer("  mode: block").waf_files["coraza.yaml"])
+
+    def test_an_application_the_rule_set_does_not_carry_is_refused_by_name(self) -> None:
+        for plugins in ({}, {"wordpress": self.PLUGIN}):
+            with (
+                self.subTest(plugins=list(plugins)),
+                self.assertRaisesRegex(
+                    GeneratorError,
+                    "shop: the rule set on the manager has no exceptions for Nextcloud",
+                ),
+            ):
+                self.layer("  mode: log\n  application: nextcloud", waf_plugins=plugins)
+
+    def test_an_application_on_an_object_with_the_engine_off_writes_nothing(self) -> None:
+        layer = self.layer("  mode: off\n  application: nextcloud", waf_plugins={})
+        self.assertEqual(layer.waf_files, {})
 
     def engine_error_lines(self, on_engine_error: str) -> list[str]:
         frontend = self.layer(f"  mode: block\n  on_engine_error: {on_engine_error}")

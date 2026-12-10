@@ -448,9 +448,57 @@ class TheWafLayerTravelsWithTheRelease(unittest.TestCase):
 
         self.assertIn("haprion-crs", str(raised.exception))
 
+    def test_an_object_with_an_application_brings_its_plugin_with_the_rule_set(self) -> None:
+        """B569: the package's plugins go with the rule set; the object's are included."""
+
+        rules = crs.RuleSet(
+            version=self.RULES.version,
+            files={
+                **self.RULES.files,
+                "plugins/nextcloud-rule-exclusions-config.conf": b"# config\n",
+                "plugins/nextcloud-rule-exclusions-before.conf": b"# before\n",
+            },
+        )
+        files = self.publish(
+            PROXY.replace(b"routes:", b"waf: {mode: block, application: nextcloud}\nroutes:"),
+            rule_set=lambda: rules,
+        )
+
+        self.assertIn(
+            b"Include /etc/haproxy/waf/crs/plugins/nextcloud-rule-exclusions-before.conf",
+            files["managed/waf/coraza.yaml"],
+        )
+        artifact = build_node_artifact(
+            {**files, "core/haproxy.cfg": b"global\n", "manual/reservations.yaml": b"{}\n"}
+        )
+        self.assertIn("waf/crs/plugins/nextcloud-rule-exclusions-config.conf", artifact)
+        self.assertIn("waf/crs/plugins/nextcloud-rule-exclusions-before.conf", artifact)
+
+    def test_an_application_the_installed_rule_set_lacks_is_refused_by_object_and_name(
+        self,
+    ) -> None:
+        with self.assertRaises(ConfigError) as raised:
+            self.publish(
+                PROXY.replace(b"routes:", b"waf: {mode: log, application: wordpress}\nroutes:")
+            )
+
+        self.assertIn(
+            "shop: the rule set on the manager has no exceptions for WordPress",
+            str(raised.exception),
+        )
+        self.assertIn("haprion-crs", str(raised.exception))
+
     def test_the_waf_layer_takes_its_shapes_only(self) -> None:
         base = {"core/haproxy.cfg": b"global\n", "manual/reservations.yaml": b"{}\n"}
-        for name in ("run.sh", "crs/rules/x.sh", "crs/other/x.conf", "coraza.yml"):
+        for name in (
+            "run.sh",
+            "crs/rules/x.sh",
+            "crs/other/x.conf",
+            "coraza.yml",
+            "crs/plugins/README.md",
+            "crs/plugins/x-rule-exclusions-extra.conf",
+            "crs/plugins/sub/x-rule-exclusions-config.conf",
+        ):
             with self.subTest(name), self.assertRaises(LayoutError):
                 build_node_artifact({**base, f"managed/waf/{name}": b"x\n"})
 

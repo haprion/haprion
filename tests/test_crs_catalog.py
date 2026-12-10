@@ -212,3 +212,102 @@ class ADamagedRuleSet(unittest.TestCase):
         self.assertEqual(rule_set.version, "4.1.0")
         self.assertEqual(set(rule_set.files), {"VERSION", "rules/REQUEST-901-INITIALIZATION.conf"})
         self.assertIsNone(crs.from_tree({"managed/proxies/shop.yaml": b"name: shop\n"}))
+
+
+class TheApplicationsPlugins(unittest.TestCase):
+    """B569: the rule set's exclusion plugins, read beside the rules and carried with them."""
+
+    def package(self, root: Path, plugins: dict[str, bytes]) -> Path:
+        (root / "rules").mkdir()
+        (root / "VERSION").write_text("4.25.2\n")
+        (root / "crs-setup.conf.example").write_text("# setup\n")
+        (root / "rules" / "REQUEST-901-INITIALIZATION.conf").write_text("# rules\n")
+        if plugins:
+            (root / "plugins").mkdir()
+        for name, content in plugins.items():
+            (root / "plugins" / name).write_bytes(content)
+        return root
+
+    def test_the_installed_rule_set_carries_its_plugins(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.package(
+                Path(raw),
+                {
+                    "alpha-rule-exclusions-config.conf": b"# config\n",
+                    "alpha-rule-exclusions-before.conf": b"# before\n",
+                },
+            )
+            rule_set = crs.installed(root)
+        assert rule_set is not None
+        self.assertEqual(rule_set.files["plugins/alpha-rule-exclusions-before.conf"], b"# before\n")
+        self.assertIn("plugins/alpha-rule-exclusions-config.conf", rule_set.files)
+
+    def test_an_older_package_without_plugins_still_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            rule_set = crs.installed(self.package(Path(raw), {}))
+        assert rule_set is not None
+        self.assertFalse(any(name.startswith("plugins/") for name in rule_set.files))
+
+    def test_a_file_that_is_not_a_plugins_is_refused_by_name(self) -> None:
+        for name in (
+            "README.md",
+            "alpha-rule-exclusions-extra.conf",
+            "Alpha-rule-exclusions-before.conf",
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as raw:
+                root = self.package(Path(raw), {name: b"#\n"})
+                with self.assertRaisesRegex(crs.RuleSetError, f"plugins/{re.escape(name)} is not"):
+                    crs.installed(root)
+
+    def test_plugins_count_towards_the_bound_on_files(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.package(
+                Path(raw),
+                {f"p{index}-rule-exclusions-config.conf": b"#\n" for index in range(crs.MAX_FILES)},
+            )
+            with self.assertRaisesRegex(crs.RuleSetError, "more files than a rule set does"):
+                crs.installed(root)
+
+    def test_an_applications_plugin_is_its_configuration_and_rules_in_order(self) -> None:
+        both = rule_set(
+            {
+                "plugins/alpha-rule-exclusions-before.conf": b"#\n",
+                "plugins/alpha-rule-exclusions-config.conf": b"#\n",
+                "plugins/beta-rule-exclusions-config.conf": b"#\n",
+                "plugins/beta-rule-exclusions-before.conf": b"#\n",
+                "plugins/beta-rule-exclusions-after.conf": b"#\n",
+            }
+        )
+        self.assertEqual(
+            crs.plugin(both, "alpha"),
+            crs.Plugin(
+                ahead=(
+                    "plugins/alpha-rule-exclusions-config.conf",
+                    "plugins/alpha-rule-exclusions-before.conf",
+                ),
+                after=(),
+            ),
+        )
+        beta = crs.plugin(both, "beta")
+        assert beta is not None
+        self.assertEqual(beta.after, ("plugins/beta-rule-exclusions-after.conf",))
+
+    def test_half_a_plugin_or_none_is_no_plugin(self) -> None:
+        for files in (
+            {},
+            {"plugins/alpha-rule-exclusions-config.conf": b"#\n"},
+            {"plugins/alpha-rule-exclusions-before.conf": b"#\n"},
+        ):
+            with self.subTest(files=list(files)):
+                self.assertIsNone(crs.plugin(rule_set(files), "alpha"))
+
+    def test_a_versions_tree_carries_the_plugins_it_was_published_with(self) -> None:
+        carried = crs.from_tree(
+            {
+                "managed/waf/crs/VERSION": b"4.25.2\n",
+                "managed/waf/crs/plugins/alpha-rule-exclusions-config.conf": b"#\n",
+                "managed/waf/crs/plugins/alpha-rule-exclusions-before.conf": b"#\n",
+            }
+        )
+        assert carried is not None
+        self.assertIsNotNone(crs.plugin(carried, "alpha"))

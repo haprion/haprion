@@ -1054,7 +1054,9 @@ def _read_small_file(path: Path, maximum: int) -> bytes:
         os.close(descriptor)
 
 
-def _database_row(cluster: str, node: str, line: bytes) -> tuple[Any, ...]:
+def _record(line: bytes) -> dict[str, Any]:
+    """A record of the structured stream, read and held to its schema."""
+
     if not line or len(line) > MAX_RECORD_BYTES:
         raise CollectorError("traffic record exceeds its size limit")
     try:
@@ -1063,6 +1065,23 @@ def _database_row(cluster: str, node: str, line: bytes) -> tuple[Any, ...]:
         raise CollectorError("traffic record is not JSON") from exc
     if not isinstance(value, dict) or value.get("schema") != 1:
         raise CollectorError("traffic record has an unsupported schema")
+    return value
+
+
+def _record_row(cluster: str, node: str, line: bytes) -> tuple[str, tuple[Any, ...]]:
+    """`traffic` and a `traffic_log` row, or `error` and a `connection_error` row (B570)."""
+
+    value = _record(line)
+    if value.get("event") == "error":
+        return "error", _error_row(cluster, node, line, value)
+    return "traffic", _database_row(cluster, node, line, value)
+
+
+def _database_row(
+    cluster: str, node: str, line: bytes, value: dict[str, Any] | None = None
+) -> tuple[Any, ...]:
+    if value is None:
+        value = _record(line)
 
     def number(name: str, *, low: int = -1, high: int = 2**63 - 1) -> int:
         item = value.get(name)
@@ -1150,6 +1169,126 @@ def _database_row(cluster: str, node: str, line: bytes) -> tuple[Any, ...]:
 
 
 #
+# A connection that failed before it carried a request (B570, B575): its own
+# record, `event: error`, into `connection_error` (migration 0130). Read as
+# the requests are - a field HAProxy wrote is required, what a client chose is
+# cut to its column - and what the client offered is kept only in the form
+# HAProxy writes it, or not at all.
+#
+OFFERED_VERSIONS = re.compile(r"(?:[0-9A-F]{4}){0,32}")
+OFFERED_CIPHER = re.compile(r"[A-Za-z0-9_.,-]*")
+MAX_OFFERED_CIPHERS = 8192
+#
+# At most this many a minute per node are kept (B570, mock v2): a scanner can
+# fail thousands of handshakes a minute, and the requests the log is for must
+# not be pushed out by them. The rest are counted, per node and minute, in
+# `connection_error_minute`, which the page reads to say how many it left out.
+#
+CONNECTION_ERRORS_PER_MINUTE = 600
+
+
+def _error_row(cluster: str, node: str, line: bytes, value: dict[str, Any]) -> tuple[Any, ...]:
+    def number(name: str, *, low: int, high: int) -> int:
+        item = value.get(name)
+        if not isinstance(item, int) or isinstance(item, bool) or not low <= item <= high:
+            raise CollectorError(f"connection error record {name} is invalid")
+        return item
+
+    def text(name: str, maximum: int, *, cut: bool = False) -> str:
+        item = value.get(name)
+        if cut and isinstance(item, str):
+            item = item[:maximum]
+        if not isinstance(item, str) or len(item) > maximum or "\0" in item:
+            raise CollectorError(f"connection error record {name} is invalid")
+        try:
+            item.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise CollectorError(f"connection error record {name} is invalid") from exc
+        return item
+
+    stamp = number("at", low=0, high=MAX_TIMESTAMP)
+    versions = value.get("offered_versions")
+    ciphers = value.get("offered_ciphers")
+    identity = hashlib.sha256(cluster.encode() + b"\0" + node.encode() + b"\0" + line).digest()
+    return (
+        identity,
+        cluster,
+        node,
+        datetime.fromtimestamp(stamp, UTC),
+        text("client", 64),
+        number("client_port", low=0, high=65535),
+        text("frontend", 128),
+        text("address", 64),
+        number("port", low=0, high=65535),
+        #
+        # The name the client asked for is the client's choice: cut, not refused.
+        #
+        text("name", 255, cut=True),
+        text("error", 128, cut=True),
+        number("error_code", low=0, high=65535),
+        text("tls_error", 256, cut=True),
+        number("handshake_time", low=-1, high=2**31 - 1),
+        #
+        # -1, no answer sent, as in the traffic log: kept as 0.
+        #
+        max(number("status", low=-1, high=999), 0),
+        _termination(value.get("termination")),
+        versions if isinstance(versions, str) and OFFERED_VERSIONS.fullmatch(versions) else "",
+        ciphers[:MAX_OFFERED_CIPHERS]
+        if isinstance(ciphers, str) and OFFERED_CIPHER.fullmatch(ciphers)
+        else "",
+    )
+
+
+_ERROR_COPY = """
+copy connection_error
+    (event_id, cluster, node, occurred_at, client, client_port, frontend, address, port, name,
+     error, error_code, tls_error, handshake_time, status, termination, offered_versions,
+     offered_ciphers)
+from stdin
+"""
+
+
+def _store_errors(
+    connection: psycopg.Connection[Any], target: NodeTarget, rows: list[tuple[Any, ...]]
+) -> None:
+    """The node's connection errors, at most CONNECTION_ERRORS_PER_MINUTE a minute.
+
+    The count per minute is the table's, read under a row lock, so a minute
+    split between two runs is held to the same number; what is not kept is
+    counted there too. A row the duplicate trigger turns away (a part read
+    again) has been counted as kept, which can only keep fewer.
+    """
+
+    minutes: dict[datetime, list[tuple[Any, ...]]] = {}
+    for row in rows:
+        minutes.setdefault(row[3].replace(second=0, microsecond=0), []).append(row)
+    kept: list[tuple[Any, ...]] = []
+    with connection.cursor() as cursor:
+        for minute, listed in sorted(minutes.items()):
+            cursor.execute(
+                "select kept from connection_error_minute"
+                " where cluster = %s and node = %s and minute = %s for update",
+                (target.cluster, target.node, minute),
+            )
+            found = cursor.fetchone()
+            room = max(CONNECTION_ERRORS_PER_MINUTE - (found[0] if found else 0), 0)
+            taking = listed[:room]
+            cursor.execute(
+                "insert into connection_error_minute as counted (cluster, node, minute, kept, dropped)"
+                " values (%s, %s, %s, %s, %s)"
+                " on conflict (cluster, node, minute) do update"
+                " set kept = counted.kept + excluded.kept, dropped = counted.dropped + excluded.dropped",
+                (target.cluster, target.node, minute, len(taking), len(listed) - len(taking)),
+            )
+            kept.extend(taking)
+        if kept:
+            with cursor.copy(_ERROR_COPY) as copy:
+                for row in kept:
+                    copy.write_row(row)
+
+
+#
 # What the WAF engine found (migration 0051, B233). Read leniently, unlike the
 # fields above: a record is the traffic a site received, and an odd value in
 # what the engine said about it is no reason to lose the record. A field that
@@ -1212,10 +1351,14 @@ def _waf_id(item: Any) -> str:
 
 #
 # How the session ended, HAProxy's `%ts` (migration 0106): who ended it, then
-# in which state - `--` normally. Read as leniently as the WAF's fields: a
-# record from before the field, or an odd value, is kept with it empty.
+# in which state - `--` normally (configuration.txt, "Session state at
+# disconnection"). The first letter is lowercase where a side's timeout ran
+# out (`cD`, `sH`); those were refused here until 26-12-10 and kept as no
+# termination at all (0130 widens the column's check to match). Read as
+# leniently as the WAF's fields: a record from before the field, or an odd
+# value, is kept with it empty.
 #
-TERMINATION = re.compile(r"[A-Z-]{2}")
+TERMINATION = re.compile(r"[A-Za-z-][A-Z-]")
 
 
 def _termination(item: Any) -> str:
@@ -1274,19 +1417,39 @@ def _ingest_part(
     target: NodeTarget,
     part: Path,
     window: tuple[datetime, datetime] | None = None,
+    error_window: tuple[datetime, datetime] | None = None,
 ) -> int:
     """Import one staging part, and answer how many records it had to skip.
 
     A record outside `window`, the moments the partitions take, is skipped as
-    an unreadable one is: offered, it would have the whole batch refused.
+    an unreadable one is: offered, it would have the whole batch refused. A
+    connection error is held to `error_window`, its own table's (B570).
     """
 
     metadata = _regular(part)
     checkpoint = _database_checkpoint(config, part)
     offset = _checkpoint_offset(checkpoint, size=metadata.st_size)
     rows: list[tuple[Any, ...]] = []
+    errors: list[tuple[Any, ...]] = []
     end = offset
     skipped = 0
+
+    def write() -> None:
+        #
+        # Both kinds before the checkpoint moves past them: a checkpoint ahead
+        # of a record never written loses it for good.
+        #
+        if rows:
+            with connection.cursor() as cursor, cursor.copy(_TRAFFIC_COPY) as copy:
+                for row in rows:
+                    copy.write_row(row)
+        if errors:
+            _store_errors(connection, target, errors)
+        connection.commit()
+        _replace(checkpoint, f"{end}\n".encode(), 0o600)
+        rows.clear()
+        errors.clear()
+
     with part.open("rb") as stream:
         stream.seek(offset)
         while line := stream.readline(MAX_RECORD_BYTES + 1):
@@ -1314,8 +1477,13 @@ def _ingest_part(
                 #
                 break
             try:
-                row = _database_row(target.cluster, target.node, line[:-1])
-                if _within_window(row, window):
+                kind, row = _record_row(target.cluster, target.node, line[:-1])
+                if kind == "error":
+                    if _within_window(row, error_window):
+                        errors.append(row)
+                    else:
+                        skipped += 1
+                elif _within_window(row, window):
                     rows.append(row)
                 else:
                     skipped += 1
@@ -1332,19 +1500,10 @@ def _ingest_part(
                 #
                 skipped += 1
             end = stream.tell()
-            if len(rows) == DATABASE_BATCH_ROWS:
-                with connection.cursor() as cursor, cursor.copy(_TRAFFIC_COPY) as copy:
-                    for row in rows:
-                        copy.write_row(row)
-                connection.commit()
-                _replace(checkpoint, f"{end}\n".encode(), 0o600)
-                rows.clear()
-        if rows:
-            with connection.cursor() as cursor, cursor.copy(_TRAFFIC_COPY) as copy:
-                for row in rows:
-                    copy.write_row(row)
-            connection.commit()
-            _replace(checkpoint, f"{end}\n".encode(), 0o600)
+            if len(rows) + len(errors) >= DATABASE_BATCH_ROWS:
+                write()
+        if rows or errors:
+            write()
         elif end > offset:
             #
             # Nothing to commit, but the reader did move: a tail of records this
@@ -1525,6 +1684,7 @@ def _ingest_database(
         ) as connection:
             days = _database_days(connection)
             window = _database_window(connection)
+            error_window = _database_window(connection, "connection_error")
             for target in config.nodes:
                 prefix = f"{target.cluster}--{target.node}--"
                 for part in sorted(config.staging.glob(f"{prefix}*.jsonl")):
@@ -1547,7 +1707,9 @@ def _ingest_database(
                             expired += 1
                         continue
                     try:
-                        stepped = _ingest_part(config, connection, target, part, window)
+                        stepped = _ingest_part(
+                            config, connection, target, part, window, error_window
+                        )
                         skipped += stepped
                         if counts is not None and stepped:
                             key = (target.cluster, target.node, day)

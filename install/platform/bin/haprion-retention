@@ -364,9 +364,10 @@ account_history() {
 #
 # The day-partitioned record tables share one window: the traffic log and,
 # since 0052, the WAF engine's matches, which are read beside the requests they
-# came from. Each has its own `<table>_partition(day)` from its migration.
+# came from, and since 0130 the connections that failed before a request.
+# Each has its own `<table>_partition(day)` from its migration.
 #
-TRAFFIC_TABLES=(traffic_log waf_match)
+TRAFFIC_TABLES=(traffic_log waf_match connection_error)
 
 #
 # What the traffic and WAF partitions may hold of the volume PostgreSQL writes
@@ -398,7 +399,7 @@ DATABASE_BUDGET_MARK=.database-budget
 # D1; PostgreSQL 16, "Updating Planner Statistics"). Held to the schema by a
 # database test, so a new partitioned table cannot be left out.
 #
-PARTITIONED_TABLES=(traffic_log waf_match metric_frontend metric_backend_member)
+PARTITIONED_TABLES=(traffic_log waf_match connection_error metric_frontend metric_backend_member)
 
 statistics() {
     local table
@@ -493,6 +494,25 @@ traffic_partitions() {
 }
 
 #
+# The per-minute count of connection errors kept and not kept (0130): a row per
+# node and minute that had any, read beside the partitions above and cleared in
+# the same window.
+#
+connection_error_minutes() {
+    local old
+    [[ "$(psql_as -c "select to_regclass('public.connection_error_minute') is not null")" == "t" ]] || return 0
+    local where="minute < current_date - ${TRAFFIC_KEEP_DAYS} + 1"
+    if [[ "$dry_run" -eq 1 ]]; then
+        old="$(psql_as -c "select count(*) from connection_error_minute where ${where}")"
+        log "  connection_error_minute: $(counted "${old}" row) past the window, none removed"
+        return 0
+    fi
+    old="$(psql_as -c "with gone as (delete from connection_error_minute where ${where} returning 1)
+                       select count(*) from gone")"
+    log "  connection_error_minute: removed $(counted "${old}" row)"
+}
+
+#
 # Autosummarize queues 256 requests and drops the rest under a burst, so the
 # ranges that fell out stay unsummarized until a vacuum. Today's index is the
 # only one still being written to; a run summarizes what it has not yet. The
@@ -551,7 +571,7 @@ traffic_budget() {
     capacity=$((blocks * size))
     free=$((available * size))
     held="$(psql_as -c "$(traffic_held_query)")"
-    log "  traffic and WAF partitions: ${held} bytes of ${capacity} (at most ${TRAFFIC_SPACE_PERCENT} %), ${free} free"
+    log "  traffic, WAF and connection error partitions: ${held} bytes of ${capacity} (at most ${TRAFFIC_SPACE_PERCENT} %), ${free} free"
     mapfile -t days < <(psql_as -c "$(traffic_days_query)")
     for entry in "${days[@]}"; do
         (( held * 100 > capacity * TRAFFIC_SPACE_PERCENT || free * 100 < capacity * TRAFFIC_FREE_PERCENT )) || break
@@ -563,7 +583,7 @@ traffic_budget() {
             for table in "${TRAFFIC_TABLES[@]}"; do
                 psql_as -c "drop table if exists \"${table}_${day}\""
             done
-            warn "  dropped the traffic and WAF partitions of ${day} before their time: they are over their space budget"
+            warn "  dropped the traffic, WAF and connection error partitions of ${day} before their time: they are over their space budget"
         fi
         held=$((held - bytes))
         free=$((free + bytes))
@@ -965,6 +985,7 @@ main() {
             #
             metric_partitions_prepare
             traffic_partitions
+            connection_error_minutes
             traffic_summarize
             waf_findings
             metric_hours

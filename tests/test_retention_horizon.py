@@ -125,7 +125,7 @@ class TheBudgetDropsTheOldestFinishedDays(unittest.TestCase):
         )
         return done, record.read_text()
 
-    def test_over_its_share_the_oldest_days_go_with_both_tables(self) -> None:
+    def test_over_its_share_the_oldest_days_go_with_all_three_tables(self) -> None:
         done, statements = self.run_budget()
 
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -135,7 +135,7 @@ class TheBudgetDropsTheOldestFinishedDays(unittest.TestCase):
             [
                 f"{table}_{day}"
                 for day in ("20260901", "20260902", "20260903")
-                for table in ("traffic_log", "waf_match")
+                for table in ("traffic_log", "waf_match", "connection_error")
             ],
         )
         self.assertEqual(done.stderr.count("before their time"), 3)

@@ -15,7 +15,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
 import psycopg
@@ -484,12 +484,142 @@ class TrafficCollectorTests(unittest.TestCase):
             )
 
         self.assertEqual(ended(base), "")
-        for kept in ("--", "CD", "SH", "PR"):
+        #
+        # A lowercase first letter is a timeout on that side (`cD`, `sH`, `cR`).
+        #
+        for kept in ("--", "CD", "SH", "PR", "cD", "sH", "cR"):
             with self.subTest(kept=kept):
                 self.assertEqual(ended(base | {"termination": kept}), kept)
-        for odd in ("", "cd", "CDX", "C", 7, None, "C;"):
+        for odd in ("", "cd", "Cd", "CDX", "C", 7, None, "C;"):
             with self.subTest(odd=odd):
                 self.assertEqual(ended(base | {"termination": odd}), "")
+
+    def test_the_termination_has_one_form_in_the_collector_and_the_column(self) -> None:
+        from haprion.traffic_collector import TERMINATION
+
+        migration = (
+            Path(__file__).resolve().parents[1]
+            / "ui"
+            / "migrations"
+            / "versions"
+            / "0130_connection_errors.py"
+        ).read_text()
+        self.assertIn(f"'^({TERMINATION.pattern})?$'", migration)
+
+    ERROR_RECORD: ClassVar[dict[str, object]] = {
+        "schema": 1,
+        "node": "node-a",
+        "event": "error",
+        "at": 1_700_000_000,
+        "client": "192.0.2.1",
+        "client_port": 50000,
+        "frontend": "fe",
+        "address": "198.51.100.1",
+        "port": 443,
+        "name": "a.example.test",
+        "error": "SSL handshake failure",
+        "error_code": 34,
+        "tls_error": "error:0A0000C1:SSL routines::no shared cipher",
+        "handshake_time": 3,
+        "status": -1,
+        "termination": "CR",
+        "offered_versions": "03040303",
+        "offered_ciphers": "NULL-SHA256,AES128-SHA",
+    }
+
+    def test_a_connection_error_is_kept_apart_from_the_requests(self) -> None:
+        """B570: `event: error` is a `connection_error` row; anything else is a request."""
+
+        from haprion.traffic_collector import _record_row
+
+        kind, row = _record_row("alpha", "node-a", json.dumps(self.ERROR_RECORD).encode())
+        self.assertEqual(kind, "error")
+        self.assertEqual(len(row), 18)
+        self.assertEqual(row[1:3], ("alpha", "node-a"))
+        self.assertEqual(row[3], datetime.fromtimestamp(1_700_000_000, UTC))
+        self.assertEqual(
+            row[4:],
+            (
+                "192.0.2.1",
+                50000,
+                "fe",
+                "198.51.100.1",
+                443,
+                "a.example.test",
+                "SSL handshake failure",
+                34,
+                "error:0A0000C1:SSL routines::no shared cipher",
+                3,
+                0,
+                "CR",
+                "03040303",
+                "NULL-SHA256,AES128-SHA",
+            ),
+        )
+        request = {
+            "schema": 1,
+            "at": 1_700_000_000,
+            "client": "192.0.2.1",
+            "method": "GET",
+            "host": "a.example.test",
+            "path": "/",
+            "frontend": "fe",
+            "backend": "be",
+            "server": "s1",
+            "status": 200,
+            "request_time": 0,
+            "queue_time": 0,
+            "connect_time": 0,
+            "response_time": 0,
+            "total_time": 0,
+            "bytes": 0,
+        }
+        self.assertEqual(_record_row("alpha", "node-a", json.dumps(request).encode())[0], "traffic")
+
+    def test_what_a_client_chose_is_cut_and_what_it_offered_is_kept_only_in_its_form(
+        self,
+    ) -> None:
+        from haprion.traffic_collector import MAX_OFFERED_CIPHERS, _record_row
+
+        def row(**change: object) -> tuple[object, ...]:
+            record = json.dumps(self.ERROR_RECORD | change).encode()
+            return _record_row("alpha", "node-a", record)[1]
+
+        self.assertEqual(row(name="n" * 300)[9], "n" * 255)
+        self.assertEqual(row(tls_error="e" * 300)[12], "e" * 256)
+        self.assertEqual(
+            row(offered_ciphers="A" * (MAX_OFFERED_CIPHERS + 10))[17], "A" * MAX_OFFERED_CIPHERS
+        )
+        for odd in ("0304 0303", "030", "zz", 7, None):
+            with self.subTest(versions=odd):
+                self.assertEqual(row(offered_versions=odd)[16], "")
+        for odd in ("A B", "A;B", 7, None):
+            with self.subTest(ciphers=odd):
+                self.assertEqual(row(offered_ciphers=odd)[17], "")
+        self.assertEqual(row(termination="cD")[15], "cD")
+        self.assertEqual(row(handshake_time=-1)[13], -1)
+
+    def test_a_connection_error_haproxy_did_not_write_is_refused(self) -> None:
+        from haprion.traffic_collector import _record_row
+
+        for name, odd in (
+            ("at", None),
+            ("at", 2**62),
+            ("client_port", 70000),
+            ("client_port", True),
+            ("port", "443"),
+            ("error_code", -1),
+            ("handshake_time", -2),
+            ("status", 1000),
+            ("client", "c" * 65),
+            ("frontend", "f\0"),
+            ("address", None),
+            ("name", None),
+        ):
+            with self.subTest(name=name, odd=odd):
+                record = json.dumps(self.ERROR_RECORD | {name: odd}).encode()
+                with self.assertRaises(CollectorError):
+                    _record_row("alpha", "node-a", record)
 
     def test_the_request_id_has_one_form_in_the_generator_the_collector_and_the_column(
         self,

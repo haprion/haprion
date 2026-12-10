@@ -782,6 +782,15 @@ class ConnectionsThatFailBeforeARequest(unittest.TestCase):
             found.append(json.loads(datagram[datagram.index("{") :]))
         return found
 
+    def stored(self, record: dict[str, object]) -> tuple[object, ...]:
+        """The row the collector keeps for a record HAProxy wrote: the two read one form."""
+
+        from haprion.traffic_collector import _record_row
+
+        kind, row = _record_row("alpha", "node-a", json.dumps(record).encode())
+        self.assertEqual(kind, "error", record)
+        return row
+
     def client(self, ciphers: str) -> ssl.SSLContext:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
@@ -821,6 +830,10 @@ class ConnectionsThatFailBeforeARequest(unittest.TestCase):
         self.assertEqual(record["offered_ciphers"], "NULL-SHA256")
         self.assertEqual(record["port"], self.https_port)
         self.assertNotIn("method", record)
+        row = self.stored(record)
+        self.assertEqual(
+            (row[9], row[10], row[17]), (HOSTNAME, "SSL handshake failure", "NULL-SHA256")
+        )
 
     def test_a_request_haproxy_cannot_read_is_recorded_with_its_status(self) -> None:
         self.records(0.3)
@@ -833,6 +846,8 @@ class ConnectionsThatFailBeforeARequest(unittest.TestCase):
         self.assertEqual(
             (found[0]["event"], found[0]["status"], found[0]["error_code"]), ("error", 400, 0)
         )
+        row = self.stored(found[0])
+        self.assertEqual((row[9], row[14], row[16], row[17]), ("", 400, "", ""))
 
     def test_a_connection_that_sends_nothing_leaves_no_record(self) -> None:
         """B575: browsers drop the connections they opened ahead; `http-ignore-probes`."""
@@ -849,6 +864,8 @@ class ConnectionsThatFailBeforeARequest(unittest.TestCase):
         ]
         # A TLS connection closed before its hello is still a connection error; plain http is not.
         self.assertEqual([r for r in found if r not in tls_closed], [])
+        for record in tls_closed:
+            self.assertEqual(self.stored(record)[10], "Connection closed during SSL handshake")
 
 
 @unittest.skipUnless(

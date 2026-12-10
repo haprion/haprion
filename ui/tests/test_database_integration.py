@@ -3586,6 +3586,88 @@ class ARealDatabase(unittest.TestCase):
             cursor.execute("select count(*) from traffic_log_read where host = 'copy.example.com'")
             self.assertEqual(cursor.fetchone(), (1,))
 
+    def test_connection_errors_are_kept_apart_and_held_to_their_limit_per_minute(self) -> None:
+        """B570, B575: an error record goes to `connection_error`, at most the limit a minute
+        per node over two runs, the rest counted; a timeout's lowercase ending is kept."""
+
+        from haprion import traffic_collector
+
+        now = datetime.now(UTC).replace(second=10, microsecond=0)
+
+        def error(number: int) -> str:
+            record = {
+                "schema": 1, "node": "node-b", "event": "error", "at": int(now.timestamp()),
+                "client": "192.0.2.40", "client_port": 40000 + number, "frontend": "mgd-main-https",
+                "address": "192.0.2.1", "port": 443, "name": "app.example.com",
+                "error": "SSL handshake failure", "error_code": 34,
+                "tls_error": "error:0A0000C1:SSL routines::no shared cipher",
+                "handshake_time": 0, "status": 0, "termination": "",
+                "offered_versions": "03040303", "offered_ciphers": "AES128-SHA,AES256-SHA",
+            }  # fmt: skip
+            return json.dumps(record, separators=(",", ":")) + "\n"
+
+        request = {
+            "schema": 1, "at": int(now.timestamp()), "request": 78, "client": "192.0.2.41",
+            "method": "GET", "host": "timeout.example.com", "path": "/slow",
+            "frontend": "mgd-main-http", "backend": "mgd-app-primary", "server": "s1",
+            "status": 504, "request_time": 0, "queue_time": 0, "connect_time": 1,
+            "response_time": -1, "total_time": 3, "bytes": 0, "termination": "sH",
+        }  # fmt: skip
+        limit = 3
+        with (
+            mock.patch.object(traffic_collector, "CONNECTION_ERRORS_PER_MINUTE", limit),
+            tempfile.TemporaryDirectory() as temporary,
+        ):
+            root = Path(temporary)
+            part = root / f"alpha--node-b--{now:%Y-%m-%d}.jsonl"
+            part.write_text(
+                "".join(error(n) for n in range(2))
+                + json.dumps(request, separators=(",", ":"))
+                + "\n"
+            )
+            target = NodeTarget("alpha", "node-b", "node-b.example.com")
+            config = CollectorConfig(
+                "svc-logread", root / "key", root / "known_hosts", root, root, (target,),
+                "haprion", "/run/postgresql",
+            )  # fmt: skip
+            with self.connect("HAPRION_UI_TEST_COLLECTOR_ROLE") as connection:
+                window = traffic_collector._database_window(connection, "connection_error")
+                self.assertEqual(_ingest_part(config, connection, target, part, None, window), 0)
+                # A second run in the same minute: one more fits, two do not.
+                with part.open("a") as more:
+                    more.write("".join(error(n) for n in range(2, 5)))
+                self.assertEqual(_ingest_part(config, connection, target, part, None, window), 0)
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "select client_port, name, tls_error, offered_versions, offered_ciphers"
+                " from connection_error_read where node = 'node-b' order by client_port"
+            )
+            rows = cursor.fetchall()
+            self.assertEqual([row[0] for row in rows], [40000, 40001, 40002])
+            self.assertEqual(
+                rows[0][1:],
+                (
+                    "app.example.com",
+                    "error:0A0000C1:SSL routines::no shared cipher",
+                    "03040303",
+                    "AES128-SHA,AES256-SHA",
+                ),
+            )
+            cursor.execute(
+                "select kept, dropped from connection_error_minute"
+                " where cluster = 'alpha' and node = 'node-b' and minute = %s",
+                (now.replace(second=0),),
+            )
+            self.assertEqual(cursor.fetchone(), (3, 2))
+            cursor.execute(
+                "select termination from traffic_log_read where host = 'timeout.example.com'"
+            )
+            self.assertEqual(cursor.fetchone(), ("sH",))
+            cursor.execute(
+                "select count(*) from traffic_log_read where frontend = 'mgd-main-https'"
+            )
+            self.assertEqual(cursor.fetchone(), (0,))
+
     def test_the_waf_engine_s_matches_are_stored_once_and_the_cursor_follows(self) -> None:
         """Fas 21 steg 4a: what the collector role may write into waf_match is
         what the parser builds, a repeat of the same journal lines stores
@@ -13157,6 +13239,22 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             ).fetchone()
             definition = row[0] if row else ""
         self.assertIn("rule_id, field, hour, path, observed)", definition)
+
+    def test_a_dump_at_0129_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0130 adds the connection errors, their count a minute and the web's view of
+        # them (B570), and lets the termination code start with a lower-case letter.
+        self.restored_from("0129", grants_differ="0129 has no connection errors (0130)")
+        with self.scratch() as connection:
+            row = connection.execute(
+                "select pg_get_constraintdef(oid) from pg_constraint"
+                " where conname = 'traffic_log_termination_shape'"
+            ).fetchone()
+            termination = row[0] if row else ""
+            partition = connection.execute(
+                "select to_regclass('public.connection_error_' || to_char(current_date, 'YYYYMMDD'))"
+            ).fetchone()
+        self.assertIn("[A-Za-z-]", termination)
+        self.assertIsNotNone(partition and partition[0], "today's partition was not made")
 
     def test_0128_gives_the_days_that_exist_the_search_indexes_and_keeps_the_others(self) -> None:
         """A partition made at 0127 has the four by the head; the ones it had stay (R04)."""

@@ -574,7 +574,8 @@ management host already reaches every node over SSH for configuration, status
 and certificates, so this adds one key on a path the product already requires.
 
 **The collector is not one of the three application accounts and joins no filesystem group.**
-Its database role can only insert traffic rows and WAF matches; it has no sudo rule and cannot read
+Its database role can only insert traffic rows, WAF matches and connection errors, and keep the count of
+connection errors per node and minute; it has no sudo rule and cannot read
 `ui-secrets/`, `ui.toml`, the dumps or any other identity's key. What it owns is one SSH key whose far
 end is a forced command that can do nothing but return one node's traffic log for a validated day, or
 the WAF engine's journal lines after a cursor. The step proves that boundary rather than describing it, with traversal

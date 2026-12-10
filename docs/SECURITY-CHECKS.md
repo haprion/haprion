@@ -133,7 +133,7 @@ The temporary accounts deliberately mirror the installed privilege model:
 | `app_web` | no | fixed contract role for web grants |
 | `app_worker` | no | fixed contract role for worker grants |
 | `app_poller` | no | fixed contract role for poller grants |
-| `app_collector` | no | fixed contract role that may only insert traffic-log rows and WAF matches |
+| `app_collector` | no | fixed contract role that may only insert traffic-log rows, WAF matches and connection errors, and keep the per-minute count of connection errors |
 | `hm_test_web` | yes | inherits only `app_web`; exercises browser-facing SQL |
 | `hm_test_worker` | yes | inherits only `app_worker`; exercises job SQL |
 | `hm_test_poller` | yes | inherits only `app_poller`; exercises cache and metric writes |

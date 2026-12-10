@@ -873,6 +873,10 @@ On *Network*, a VIP's row in edit mode has *Strict SNI*, off by default. On, a T
 server name, or one that no certificate on the VIP covers, is refused with a TLS alert instead of being
 given a certificate. This holds for HTTP/3 as well as TCP.
 
+In the traffic log, under [*Show: Connection errors*](#connections-that-failed-before-a-request), such a
+refusal reads *SSL handshake failure · callback failed*, HAProxy's own words: the check that refused it runs
+as a callback during the handshake. *Name asked for* shows the name the client sent, or *none sent*.
+
 A client that connects to the VIP's IP address, such as a script or a monitor, sends no name and stops
 working. Point it at a hostname the VIP serves before turning this on.
 
@@ -4491,9 +4495,9 @@ sudo haprion-retention prune               # what the daily timer runs
 sudo haprion-retention budget --dry-run    # which traffic days the hourly budget would drop
 ```
 
-**The traffic and WAF tables also have a space budget.** Their retention is counted in days, and a flood
-can fill a volume well within them. So every hour `haprion-retention budget` (its own timer) drops the
-oldest finished days of both tables while either is true:
+**The traffic, WAF and connection error tables also have a space budget.** Their retention is counted in
+days, and a flood can fill a volume well within them. So every hour `haprion-retention budget` (its own
+timer) drops the oldest finished days of all three tables while either is true:
 
 - they hold more than a quarter of the volume PostgreSQL writes to;
 - less than a tenth of that volume is free.
@@ -4593,7 +4597,8 @@ the metrics cards offer at most 30 days, and a longer interval would need a read
 ### A basic log viewer, on purpose
 
 The *Traffic logs* page answers one question: what did the recent requests look like? It is kept simple
-on purpose.
+on purpose. *Show*, first in the filter row, switches between the requests and the
+[connections that failed before a request](#connections-that-failed-before-a-request).
 
 **Filtering.** You can filter by cluster, by status class (2xx to 5xx), by whether the WAF matched a rule
 (*Rule hits* or *No rule hits*), by a search text and by a from/to time. The search finds text in the host,
@@ -4650,8 +4655,8 @@ when it came once and is 1 to 128 of the characters `A-Z a-z 0-9 . _ : = + / -`.
 is not sent back to the client.
 
 TLS and HTTP are what the client used towards this cluster. Behind another proxy they describe that proxy's
-connection, not the visitor's. A connection that failed its TLS handshake made no request, and is not in the
-traffic log; see [Query strings](#mirroring-node-traffic-logs) for where it is logged.
+connection, not the visitor's. A connection that failed its TLS handshake made no request; it is under
+[*Show: Connection errors*](#connections-that-failed-before-a-request).
 
 What a client chooses is cut in the log, not left out of it: a method after 16 characters, a host after 253
 bytes and a path (without its query) after 512 bytes. The path is the one the client asked for, as the
@@ -4680,6 +4685,51 @@ arrive a minute or two late, because the collector fetches for at most thirty se
 minute. Until they have arrived, the page's warning says *catching up*. How many requests, which statuses
 and from where, over time, is the work of the [exporter](#sending-the-traffic-log-elsewhere-and-metrics)
 and a log platform. Set them up before they are needed.
+
+### Connections that failed before a request
+
+*Show: Connection errors* lists the connections a node refused or lost before any request: a TLS handshake
+that did not complete, and an HTTP request the node could not read. They are kept apart from the requests,
+so the request views, the dashboard and the metrics count only requests. *Status* and *WAF* are greyed: they
+say nothing about a connection that made no request.
+
+**What a row shows.** The time, the cluster and node, the client, the VIP and port it reached, the name it
+asked for in its TLS hello (*none sent* when it sent none) and *What happened*. *What happened* is HAProxy's
+own words, with the TLS library's reason after a dot where it gave one. They are not reworded, so they can be
+searched for elsewhere. A request the node could not read shows its status and what that means instead.
+
+| What happened | Usually means |
+|---|---|
+| SSL handshake failure · callback failed | [Strict SNI](#strict-sni) refused it: no name sent, or one no certificate on the VIP covers |
+| SSL handshake failure · unsupported protocol | the client offered only TLS versions the VIP does not take |
+| SSL handshake failure · no shared cipher | the client offered no cipher the VIP takes |
+| SSL handshake failure · http request | plain HTTP sent to an https port |
+| Connection closed during SSL handshake | the client gave up before the handshake completed |
+| Timeout during SSL handshake | the client went quiet during the handshake |
+| 400 Bad Request | a request the node could not read |
+| 408 Request Timeout | a request that did not arrive in time |
+| 431 Request Header Fields Too Large | a request whose headers were too large |
+
+A browser often opens a connection ahead and closes it unused. Once its TLS handshake is done, such a
+connection is neither answered nor logged; one closed before its hello is *Connection closed during SSL
+handshake*.
+
+**The details.** The arrow opens the handshake's time (*never completed* when it did not), the client's port
+and what its hello offered: the TLS versions and the ciphers. *No client hello* means none arrived. A client
+that offers only TLS 1.1 or older sends no version list, so only its ciphers show.
+
+**At most 600 a minute per node are kept.** A scanner can fail thousands of handshakes a minute, and they must
+not push the requests out of the database. The rest are counted, and a line above the table says how many in
+the time range were not kept.
+
+**Search and export.** The search finds the name asked for, what happened, a client address or network, a
+status (`400`) and a proxy: `Proxy public-web` finds the connections that asked for one of its names on its
+VIP. AND, OR, NOT, parentheses and quoted phrases work as for the requests. The headings sort, and
+*Export selected (.csv)* writes these columns to `connection-errors-….csv`. The API has the same list:
+[`/clusters/{cluster}/connection-errors`](#the-api).
+
+They are kept as long as the requests and count against the same space. A log receiver gets them too
+([Sending the traffic log elsewhere](#sending-the-traffic-log-elsewhere-and-metrics)).
 
 ### From a request to its proxy
 
@@ -4768,7 +4818,9 @@ sudo haprion-cluster-settings apply -c alpha cluster.yaml --check --json
 
 **The log** is the same structured record the node's own file gets
 ([Mirroring node traffic logs](#mirroring-node-traffic-logs)), with `node`: the host name of the node
-that wrote it. The path is:
+that wrote it. A connection that failed before a request is a record of its own, marked
+`"event": "error"`; every one is sent, also past the
+[600 a minute](#connections-that-failed-before-a-request) the manager keeps. The path is:
 
 1. HAProxy writes one line per request to the node's syslog socket.
 2. The node's rsyslog writes it to the day file and sends it to each receiver as syslog over TCP
@@ -5547,6 +5599,7 @@ What a token can read:
 | `/clusters/{cluster}/objects/{name}/blocks` | The addresses blocked on the object now, with `block_for` (how long a block lasts; null where the object has no dynamic blocking), the time left and `reason` (`requests`, `errors`, `connections`, `manual` for an address placed through the API, `rule` for a deny rule in block mode, `paths` for denied paths in block mode, or null where the block does not say), and `read`: true where every node has lately reported its blocks, so an empty list means nothing is blocked, false where a node did not say or the reading is old. A *Block* token reads this too, for the proxies it may block on |
 | `/certificates` | The certificates, when they end and where they are (`limit`). `registry` says what the list is: `read` (the registry), `unreadable` (the registry could not be read, or not yet: the list is what the clusters say they serve, `stale` is true and an empty list says nothing) or `none` (the installation declares no registry: the clusters' own lists). |
 | `/clusters/{cluster}/traffic` | The traffic log (`from`, `to`, `inserted_after`, `status`, `q`, `object`, `waf`, `limit`, `before`). `waf=hits` keeps the requests a rule met - an access rule, dynamic blocking or the WAF, including one served because only an observed WAF level found something (`rule` is `crs:observe`, `rule_action` is `observed`) - `waf=blocking` those a rule refused or would have refused, `waf=observed` only the observed ones, and `waf=none` the rest; a request its client cancelled while the WAF was checking it is under `none`. `q` is the page's search, as [described](#a-basic-log-viewer-on-purpose) for the page. Without `from` it reads the hour before `to`, or before now; the answer says the `from` and `to` it read. Both ends are included. When `truncated` is true, `next` is where the next page begins: pass it as `before`, with the same other parameters, and each request is listed once even where several share a time. The place also holds the window the first page was read from, so a later page stays in it when the call named no `from`. Each request's `proxy` is the object it belongs to, as the page's row says, or empty where that is not certain |
+| `/clusters/{cluster}/connection-errors` | The connections that failed before a request (`from`, `to`, `inserted_after`, `q`, `limit`, `before`), as [the page](#connections-that-failed-before-a-request) shows them, newest first, read and paged as the traffic log is. `error` and `tls_error` are HAProxy's and the TLS library's own words, `status` the answer to a request HAProxy could not read, `happened` what the page says, and `offered_versions` and `offered_ciphers` what the client's hello offered. `dropped` is how many in the window were not kept |
 | `/clusters/{cluster}/waf/findings`, `…/waf/exceptions` | What the WAF found, and what its exceptions let through, over the last `days` days (in the answer). The newest findings are given, blocking and observed ones counted apart, so observed ones never push out what blocks; `truncated` says when older ones were left out of either class, `truncated_blocking` when older ones that block were, and `truncated_observed` when older observed ones were. The exceptions answer carries `truncated` too: where it is true, `not_working` is read from the newest findings only, so a false is not an answer. The exceptions and findings include what an admin has drafted and not yet published (`in_draft`). Per object, `observe` is the level it observes and `requests_observed` and `clients_observed` count what only that level found, and `application` names the application whose ready-made exceptions it runs (or is null); per finding, `observed` says it matched above the strictness and `level` is the rule's |
 | `/jobs`, `/jobs/{job_id}` | Jobs and how they went (`cluster`, `state`, `limit`); a `cluster` that does not exist and has no jobs is a 404 |
 
@@ -6587,9 +6640,9 @@ in the section linked.
   checked against the certificate, and no separate name can be given for it. A server given by its address
   cannot be verified: give it a DNS name the certificate covers, or write the pool by hand
   ([A pool over HTTPS](#a-pool-over-https)).
-- **A connection refused before HTTP is not in the traffic log.** A failed TLS handshake, such as a client
-  without SNI under Strict SNI, made no request. The node's classic log has it
-  ([Query strings](#mirroring-node-traffic-logs)).
+- **A failed HTTP/3 handshake is not in the traffic log.** HAProxy writes no record for a QUIC connection
+  that fails before a request, so only the TCP ones are under *Show: Connection errors*
+  ([Connections that failed before a request](#connections-that-failed-before-a-request)).
 - **The session cookie has a name and nothing else.** HAProxy sets it without `Secure`, `HttpOnly` or
   `SameSite`. A pool that needs them is written by hand
   ([An http or https object, field by field](#an-http-or-https-object-field-by-field)).
@@ -6932,7 +6985,15 @@ under `defaults` to get HTTP request lines there from what you wrote by hand. Wi
 out: HAProxy warns on every load about a log format with nowhere to go. The traffic log sets its own format
 either way. A generated frontend that writes the traffic log sends your `log` line HAProxy's HTTP format with
 the path in place of the request target, so no query string: the same requests as the traffic log, and the
-failed TLS handshakes and malformed requests the traffic log leaves out.
+failed TLS handshakes and malformed requests, which the traffic log shows apart under
+[*Show: Connection errors*](#connections-that-failed-before-a-request).
+
+**Leave two `global` keywords to the generated configuration.** It writes its own `global` section, ahead of
+the frontends, with `ssl-dh-param-file`, the Diffie-Hellman parameters the three `DHE-` ciphers in the list
+above need (`ffdhe2048`, RFC 7919, as Mozilla's configuration has them), and `tune.ssl.capture-buffer-size`,
+which keeps what a client's hello offered for the connection errors. Without the parameters HAProxy offers no
+`DHE-` cipher at all. A `core/` that sets either keyword is refused at publish, with the line to remove: two
+values would leave it to the order HAProxy read them in.
 
 **An HTTPS object may override its VIP's TLS policy.** The generated certificate list then has an explicit
 row, filtered by SNI, for every object, so several names can use the same wildcard certificate with
@@ -9576,7 +9637,7 @@ For manual dumps, restore checks and recovery, see
 #### Retention installation
 
 `install/platform/11-platform-retention` installs a daily timer for `haprion-retention` (which comes with
-the `haprion-ui` package) and the hourly space budget for the traffic and WAF partitions. It is part of every installation, because creating
+the `haprion-ui` package) and the hourly space budget for the traffic, WAF and connection error partitions. It is part of every installation, because creating
 the coming days' partitions is its work too. It is a separate step from the backup because it is the
 only part of the platform that deletes recorded history from live tables (the poller only replaces
 rows it derived itself). **The step itself deletes nothing.** It reports what the first run would
@@ -9613,7 +9674,8 @@ new.
 
 **A fourth account, with one narrow way into the database.** The collector is not a member of the
 configuration group and has no sudoers rule. Its `app_collector` contract role can only insert
-traffic rows and WAF match rows. It cannot select, update or delete them. It owns one SSH key, and
+traffic rows, WAF match rows and connection errors, and keep the count of connection errors per node and
+minute. It cannot select, update or delete the rows. It owns one SSH key, and
 on the node that key runs one forced command, which can return only:
 
 - one node's traffic log, from a validated day and byte offset; or
@@ -9661,8 +9723,7 @@ collector's installed node list differs.
 stream, which is mirrored to the manager and shown in the interface, records the path. HAProxy's ordinary log
 gets lines only where the cluster's `core/haproxy.cfg` has a `log` line of its own under `global`; a generated
 frontend then writes HAProxy's HTTP format there with the path in place of the request target, and also the
-failed TLS handshakes and malformed requests that the structured stream leaves out. A frontend you wrote by
-hand in `core/` logs as you wrote it.
+failed TLS handshakes and malformed requests. A frontend you wrote by hand in `core/` logs as you wrote it.
 
 **How the collector imports.** It loads complete records with PostgreSQL `COPY` and moves its local
 checkpoint forward only after the database transaction commits. Repeating a batch is safe, because

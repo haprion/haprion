@@ -122,7 +122,11 @@ class TheFormBecomesTheObjectTheEngineReads(unittest.TestCase):
         self.assertIsNone(result.problem)
         self.assertIn("schema: 1", result.document)
         self.assertIn("certificate: wildcard-example-com", result.document)
-        self.assertEqual(sorted(result.files), ["1000-frontends.cfg", "1001-app.cfg"])
+        # The generated `global` first (B576): an https object needs the DH parameters.
+        self.assertEqual(
+            sorted(result.files), ["1000-cluster.cfg", "1000-frontends.cfg", "1001-app.cfg"]
+        )
+        self.assertIn("ssl-dh-param-file", result.files["1000-cluster.cfg"])
 
     def test_the_generated_configuration_is_the_engine_s(self) -> None:
         result = check(form(hsts=True, hsts_subdomains=True))

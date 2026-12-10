@@ -34,7 +34,7 @@ from pathlib import Path
 from haprion.config import Vip
 from haprion.generate import generate
 from haprion.proxy_model import load_proxy
-from haprion.traffic_collector import _database_row
+from haprion.traffic_collector import _database_row, _record_row
 
 ROOT = Path(__file__).resolve().parents[2]
 ENABLE = ROOT / "install" / "node" / "haprion-traffic-log-enable"
@@ -311,7 +311,7 @@ class TheStreamThroughRealHAProxyAndRealRsyslog(unittest.TestCase):
     def classic_text(self) -> str:
         return self.classic().read_text() if self.classic().exists() else ""
 
-    def test_one_request_is_one_record_and_everything_else_is_classic(self) -> None:
+    def test_one_request_is_one_record_a_bad_one_an_error_and_the_rest_classic(self) -> None:
         started = datetime.now(UTC)
         connection = HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
@@ -343,9 +343,18 @@ class TheStreamThroughRealHAProxyAndRealRsyslog(unittest.TestCase):
         self.assertEqual(len(files), 1, files)
         self.assertIn(files[0].name, hours)
         lines = files[0].read_bytes().splitlines()
-        self.assertEqual(len(lines), 1, lines)
-        self.assertTrue(lines[0].startswith(b"{"), lines[0])
-        self.assertNotIn(b"must-not-appear", lines[0])
+        #
+        # The request, and the malformed one as a connection error of its own
+        # (B575): a record the collector keeps apart, never a request.
+        #
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(all(line.startswith(b"{") for line in lines), lines)
+        self.assertNotIn(b"must-not-appear", b"".join(lines))
+        kinds = [_record_row("alpha", "node-a", line) for line in lines]
+        self.assertEqual(sorted(kind for kind, _ in kinds), ["error", "traffic"])
+        error = next(row for kind, row in kinds if kind == "error")
+        self.assertEqual((error[10], error[11], error[14]), ("Success", 0, 400))
+        lines = [line for line, (kind, _) in zip(lines, kinds, strict=True) if kind == "traffic"]
 
         entry = _database_row("alpha", "node-a", lines[0])
         host, path, status = entry[7], entry[8], entry[12]

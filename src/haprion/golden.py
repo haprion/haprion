@@ -231,6 +231,12 @@ def produced_waf(case: Path) -> dict[str, str]:
     return generate(objects(case), **arguments(case)).waf_files
 
 
+def produced_tls(case: Path) -> dict[str, str]:
+    """The DH parameters a case with a TLS listener carries (B576): not golden, but the nodes load them."""
+
+    return generate(objects(case), **arguments(case)).tls_files
+
+
 def produced_maps(case: Path) -> dict[str, str]:
     """The map files a case writes beside the configuration (country and path lists).
 

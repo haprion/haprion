@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 from haprion.generate import GENERATOR_LEVEL
-from haprion.golden import cases, produced_lists, produced_maps, produced_waf
+from haprion.golden import cases, produced_lists, produced_maps, produced_tls, produced_waf
 from haprion.object_manifest import BASELINE_LEVEL
 
 BASE = Path(__file__).resolve().parents[1]
@@ -28,8 +28,8 @@ RECORD = BASE / "tests" / "generator_level.json"
 def golden_digest() -> str:
     """The golden output, every file but the objects it is made from, and the files beside it.
 
-    The engine's `coraza.yaml` and SPOE file, the certificate lists and the map
-    files are not golden files (only the configuration is), but the nodes load
+    The engine's `coraza.yaml` and SPOE file, the certificate lists, the map
+    files and the DH parameters are not golden files (only the configuration is), but the nodes load
     them, so what the generator writes for them is part of what the level decides.
     """
 
@@ -51,6 +51,8 @@ def golden_digest() -> str:
             take(f"{case.name}/crt-lists/{name}", text.encode())
         for name, text in sorted(produced_maps(case).items()):
             take(f"{case.name}/maps/{name}", text.encode())
+        for name, text in sorted(produced_tls(case).items()):
+            take(f"{case.name}/tls/{name}", text.encode())
     return digest.hexdigest()
 
 

@@ -341,6 +341,10 @@ def write_release(root: Path, layer: GeneratedLayer, certificates: Path | None =
     (root / "maps").mkdir(exist_ok=True)
     for name, content in layer.map_files.items():
         (root / "maps" / name).write_text(content)
+    if layer.tls_files:
+        (root / "tls").mkdir(exist_ok=True)
+        for name, content in layer.tls_files.items():
+            (root / "tls" / name).write_text(content)
     return ["-f", str(root / "haproxy.cfg"), "-f", str(root / "conf.d")]
 
 
@@ -674,6 +678,177 @@ backends:
 """
 
 CERTIFICATE = "example-com"
+
+
+@unittest.skipUnless(
+    shutil.which("haproxy") and shutil.which("openssl"),
+    "haproxy or openssl is not installed here",
+)
+class ConnectionsThatFailBeforeARequest(unittest.TestCase):
+    """B570, B571, B575, B576: the record of a connection that carried no request, and DHE.
+
+    A generated release with the traffic record written to a socket, as the
+    nodes write it: a TLS handshake that fails and an HTTP request HAProxy
+    cannot read each leave a record marked `event: error`, with HAProxy's
+    reason and, for TLS, what the client offered; a connection that sends
+    nothing leaves none. A client that offers only a DHE cipher is served,
+    which it was not without the generated `global`.
+    """
+
+    haproxy: subprocess.Popen[bytes]
+    directory: tempfile.TemporaryDirectory[str]
+    sink: socket.socket
+    http_port: int
+    https_port: int
+
+    @classmethod
+    @spawned.retry_on_taken_port
+    def setUpClass(cls) -> None:
+        cls.directory = tempfile.TemporaryDirectory()
+        root = Path(cls.directory.name)
+        certificates = root / "certs"
+        certificates.mkdir()
+        openssl = shutil.which("openssl")
+        assert openssl is not None
+        subprocess.run(
+            [
+                openssl,
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-keyout",
+                str(certificates / "key.pem"),
+                "-out",
+                str(certificates / "cert.pem"),
+                "-days",
+                "1",
+                "-nodes",
+                "-subj",
+                f"/CN={HOSTNAME}",
+            ],
+            capture_output=True,
+            check=True,
+        )
+        (certificates / f"{CERTIFICATE}.pem").write_bytes(
+            (certificates / "cert.pem").read_bytes() + (certificates / "key.pem").read_bytes()
+        )
+        cls.http_port = free_port()
+        cls.https_port = free_port()
+        layer = generate(
+            [
+                load_proxy(
+                    "app",
+                    HTTPS_OBJECT.format(
+                        hostname=HOSTNAME, certificate=CERTIFICATE, web=free_port()
+                    ).encode(),
+                )
+            ],
+            vips={"main": Vip(name="main", address="127.0.0.1")},
+            default_vip="main",
+            certificates=(CERTIFICATE,),
+            ports={"http": cls.http_port, "https": cls.https_port},
+            traffic_logging=True,
+        )
+        arguments = write_release(root, layer, certificates)
+        cls.sink = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        cls.sink.bind(str(root / "log.sock"))
+        cls.sink.settimeout(0.2)
+        frontends = root / "conf.d" / "1000-frontends.cfg"
+        frontends.write_text(
+            frontends.read_text().replace(
+                "log /var/lib/haproxy/dev/haprion-traffic ", f"log {root / 'log.sock'} "
+            )
+        )
+        binary = shutil.which("haproxy")
+        assert binary is not None
+        cls.haproxy = start_haproxy(binary, arguments, cls.https_port)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.haproxy.terminate()
+        cls.haproxy.wait(timeout=5)
+        cls.sink.close()
+        cls.directory.cleanup()
+
+    def records(self, wait: float = 1.5) -> list[dict[str, object]]:
+        found: list[dict[str, object]] = []
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            try:
+                datagram = self.sink.recv(65536).decode()
+            except TimeoutError:
+                continue
+            found.append(json.loads(datagram[datagram.index("{") :]))
+        return found
+
+    def client(self, ciphers: str) -> ssl.SSLContext:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        context.set_ciphers(ciphers)
+        return context
+
+    def test_a_client_offering_only_dhe_is_served(self) -> None:
+        """B571: without parameters OpenSSL offers no DHE cipher; the list names three."""
+
+        self.records(0.3)
+        with (
+            socket.create_connection(("127.0.0.1", self.https_port), timeout=5) as raw,
+            self.client("DHE-RSA-AES128-GCM-SHA256").wrap_socket(
+                raw, server_hostname=HOSTNAME
+            ) as tls,
+        ):
+            cipher = tls.cipher()
+            assert cipher is not None
+            self.assertEqual(cipher[0], "DHE-RSA-AES128-GCM-SHA256")
+
+    def test_a_failed_handshake_is_recorded_with_its_reason_and_what_was_offered(self) -> None:
+        self.records(0.3)
+        with socket.create_connection(("127.0.0.1", self.https_port), timeout=5) as raw:
+            port = raw.getsockname()[1]
+            with self.assertRaises(ssl.SSLError):
+                self.client("NULL-SHA256:@SECLEVEL=0").wrap_socket(raw, server_hostname=HOSTNAME)
+        found = [r for r in self.records() if r.get("client_port") == port]
+        self.assertEqual(len(found), 1, found)
+        record = found[0]
+        self.assertEqual(record["event"], "error")
+        self.assertEqual(record["schema"], 1)
+        self.assertEqual(record["error"], "SSL handshake failure")
+        self.assertTrue(str(record["tls_error"]).endswith("::no shared cipher"), record)
+        self.assertEqual(record["name"], HOSTNAME)
+        self.assertEqual(record["offered_ciphers"], "NULL-SHA256")
+        self.assertEqual(record["port"], self.https_port)
+        self.assertNotIn("method", record)
+
+    def test_a_request_haproxy_cannot_read_is_recorded_with_its_status(self) -> None:
+        self.records(0.3)
+        with socket.create_connection(("127.0.0.1", self.http_port), timeout=5) as raw:
+            port = raw.getsockname()[1]
+            raw.sendall(b"GARBAGE\r\n\r\n")
+            raw.recv(4096)
+        found = [r for r in self.records() if r.get("client_port") == port]
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(
+            (found[0]["event"], found[0]["status"], found[0]["error_code"]), ("error", 400, 0)
+        )
+
+    def test_a_connection_that_sends_nothing_leaves_no_record(self) -> None:
+        """B575: browsers drop the connections they opened ahead; `http-ignore-probes`."""
+
+        self.records(0.3)
+        ports = []
+        for port in (self.http_port, self.https_port):
+            raw = socket.create_connection(("127.0.0.1", port), timeout=5)
+            ports.append(raw.getsockname()[1])
+            raw.close()
+        found = [r for r in self.records() if r.get("client_port") in ports]
+        tls_closed = [
+            r for r in found if r.get("error") == "Connection closed during SSL handshake"
+        ]
+        # A TLS connection closed before its hello is still a connection error; plain http is not.
+        self.assertEqual([r for r in found if r not in tls_closed], [])
 
 
 @unittest.skipUnless(

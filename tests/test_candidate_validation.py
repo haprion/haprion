@@ -168,18 +168,22 @@ class TheWafLayerIsValidatedByTheEngine(unittest.TestCase):
         "waf/crs/crs-setup.conf": "# setup\n",
         "waf/crs/rules/REQUEST-901-INITIALIZATION.conf": "# rules\n",
         "waf/crs/plugins/alpha-rule-exclusions-before.conf": "# before\n",
+        "tls/ffdhe2048.pem": "-----BEGIN DH PARAMETERS-----\n",
     }
 
     def test_the_waf_shapes_cross_and_nothing_else_under_waf(self) -> None:
         parsed = parse_candidate({"files": self.FILES}).files
         self.assertIn("waf/coraza.yaml", parsed)
         self.assertIn("waf/crs/plugins/alpha-rule-exclusions-before.conf", parsed)
+        self.assertIn("tls/ffdhe2048.pem", parsed)
         for path in (
             "waf/run.sh",
             "waf/crs/rules/x.sh",
             "waf/crs/x/y.conf",
             "waf/../haproxy.cfg",
             "waf/crs/plugins/alpha.sh",
+            "tls/dh.pem",
+            "tls/sub/ffdhe2048.pem",
         ):
             with self.subTest(path), self.assertRaises(HelperProtocolError):
                 parse_candidate({"files": {"haproxy.cfg": "x", path: "x"}})

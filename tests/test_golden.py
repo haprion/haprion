@@ -21,11 +21,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from haprion import advanced
+from haprion import advanced, tls_policy
 from haprion import generate as generate_module
 from haprion.candidate_validation import peer_arguments
 from haprion.config import TLS_POLICY_NAMES, AbuseProtection, Vip
 from haprion.generate import (
+    ERROR_TRAFFIC_LOG_FORMAT,
     HTTP_TRAFFIC_LOG_FORMAT,
     NODE_CERTIFICATE_DIR,
     TRAFFIC_LOG_PROFILE,
@@ -191,22 +192,23 @@ class EveryCaseMatchesItsGoldenFiles(unittest.TestCase):
         self.assertIn(f"format local profile {TRAFFIC_LOG_PROFILE} local2", enabled)
         self.assertNotIn("format rfc3164", enabled)
 
-    def test_the_profile_drops_the_error_step(self) -> None:
-        """An SSL handshake failure is logged at the error step, in plain text.
+    def test_the_profile_records_the_error_step_as_its_own_record(self) -> None:
+        """A connection that fails before a request is logged at the error step (B570).
 
-        Every log target of the frontend receives it, so without this line it
-        lands in the structured file as a record nothing can parse. The
-        classic log still carries it through the global target.
+        Every log target of the frontend receives it; without a format of its
+        own it landed in the structured file as plain text nothing could
+        parse. With one it is a JSON record marked `event: error`.
         """
 
         case = GOLDEN / "minimal"
         enabled = generate(objects(case), **arguments(case), traffic_logging=True).configuration[
             "1000-frontends.cfg"
         ]
-
         profile = enabled[enabled.index("log-profile ") :].split("\n\n", 1)[0]
-        self.assertIn("    on error drop", profile)
-        self.assertLess(profile.index("on error drop"), profile.index("on close format"))
+        self.assertIn(f"    on error format {ERROR_TRAFFIC_LOG_FORMAT}", profile)
+        self.assertNotIn("on error drop", profile)
+        self.assertLess(profile.index("on error format"), profile.index("on close format"))
+        self.assertIn("%(event)[str(error)]", ERROR_TRAFFIC_LOG_FORMAT)
 
     def test_every_traffic_record_carries_a_field_that_differs_per_request(self) -> None:
         """rsyslog collapses consecutive identical lines, so records must differ.
@@ -368,6 +370,12 @@ def _haproxy_check(
             (root / "crt-lists").mkdir()
             for name, content in listings.items():
                 (root / "crt-lists" / name).write_text(local(content))
+        #
+        # The DH parameters the generated `global` reads (B576), where a case
+        # has a TLS listener; written always, as a release with one carries it.
+        #
+        (root / "tls").mkdir()
+        (root / "tls" / tls_policy.DH_PARAMS_FILE).write_text(tls_policy.FFDHE2048)
 
         arguments = [
             *peer_arguments(root / "conf.d"),

@@ -50,6 +50,11 @@ GENERATED_PREFIX = "managed/generated/"
 KEEPALIVED_PREFIX = "managed/keepalived/"
 CRT_LIST_PREFIX = "managed/crt-lists/"
 #
+# The TLS files the generated `global` reads (B576): the Diffie-Hellman
+# parameters. The node's `tls/`; absent when the cluster has no TLS listener.
+#
+TLS_PREFIX = "managed/tls/"
+#
 # The countries objects name, one network list each (B228). The node's `maps/`,
 # which it already fetches and validates against.
 #
@@ -183,6 +188,7 @@ def managed_files(
                 GENERATED_PREFIX,
                 KEEPALIVED_PREFIX,
                 CRT_LIST_PREFIX,
+                TLS_PREFIX,
                 MAPS_PREFIX,
                 WAF_PREFIX,
                 DNS_PREFIX,
@@ -344,6 +350,12 @@ def managed_files(
         {
             f"{CRT_LIST_PREFIX}{name}": content.encode("utf-8")
             for name, content in generated.certificate_lists.items()
+        }
+    )
+    result.update(
+        {
+            f"{TLS_PREFIX}{name}": content.encode("utf-8")
+            for name, content in generated.tls_files.items()
         }
     )
     #

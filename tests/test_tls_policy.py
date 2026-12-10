@@ -11,6 +11,8 @@ So one test pins what is there and the other pins when it was last looked at.
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import unittest
 from datetime import date, timedelta
 from hashlib import sha256
@@ -131,6 +133,19 @@ class WhatCoreIsHeldTo(unittest.TestCase):
         self.assertIsNotNone(message)
         assert message is not None
         self.assertIn("does not set ssl-default-bind-ciphers at all", message)
+
+    def test_a_core_that_sets_what_the_generated_global_sets_is_stopped(self) -> None:
+        """B576: two values, and which counts depends on which file HAProxy read last."""
+
+        for line in ("ssl-dh-param-file /etc/haproxy/dh.pem", "tune.ssl.capture-buffer-size 128"):
+            with self.subTest(line):
+                message = self.problem(self.correct() + f"  {line}\n")
+                assert message is not None
+                keyword = line.split()[0]
+                self.assertIn(f"core/haproxy.cfg sets {keyword}", message)
+                self.assertIn(f"remove the {keyword} line", message)
+        # A comment that names it is no setting.
+        self.assertIsNone(self.problem(self.correct() + "  # ssl-dh-param-file was here\n"))
 
     def test_a_cluster_without_the_path_rule_is_stopped_first(self) -> None:
         """Said before the ciphers, because it fails later and harder.
@@ -419,3 +434,25 @@ class EnoughStickCountersForWhatIsGenerated(unittest.TestCase):
 
         self.assertEqual(tls_policy.PATH_LIMIT_SLOT, generate.PATH_LIMIT_COUNTER)
         self.assertEqual(advanced.PATH_LIMIT_SLOT, generate.PATH_LIMIT_COUNTER)
+
+
+class TheDiffieHellmanParameters(unittest.TestCase):
+    """B571: RFC 7919's ffdhe2048, read back by OpenSSL as that named group."""
+
+    def test_the_parameters_are_the_named_group(self) -> None:
+        openssl = shutil.which("openssl")
+        if openssl is None:
+            self.skipTest("openssl is not installed here")
+        done = subprocess.run(
+            [openssl, "pkeyparam", "-text", "-noout"],
+            input=tls_policy.FFDHE2048.encode(),
+            capture_output=True,
+            check=True,
+        )
+        self.assertIn("GROUP: ffdhe2048", done.stdout.decode())
+        self.assertIn("(2048 bit)", done.stdout.decode())
+
+    def test_the_file_name_is_the_one_the_release_takes(self) -> None:
+        from haprion.release_layout import TLS_NAME
+
+        self.assertRegex(tls_policy.DH_PARAMS_FILE, TLS_NAME)

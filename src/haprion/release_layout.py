@@ -147,6 +147,16 @@ CRT_LIST_TARGET = "crt-lists"
 CRT_LIST_ALLOWED_SUFFIX = ".list"
 
 #
+# The TLS files a `global` line reads (B576): the Diffie-Hellman parameters,
+# one file, the same in every release that has a TLS listener. Not in `conf.d`,
+# which HAProxy loads as configuration; reached from the generated `global` by
+# a path relative to `conf.d`, as the certificate lists are.
+#
+TLS_LAYER = "managed/tls"
+TLS_TARGET = "tls"
+TLS_NAME = re.compile(r"^ffdhe2048\.pem$")
+
+#
 # The three layers flatten into one `conf.d`, and HAProxy reads that directory
 # in ALPHABETICAL order - measured on 2026-08-27, where `100-a.cfg` sorted
 # before `20-b.cfg`. Fixed width with leading zeroes is the only thing that
@@ -319,6 +329,14 @@ def build_node_artifact(files: Mapping[str, bytes]) -> dict[str, bytes]:
             raise LayoutError(f"file not allowed in {CRT_LIST_LAYER}: {relative}")
         artifact[f"{CRT_LIST_TARGET}/{relative}"] = content
         origin[f"{CRT_LIST_TARGET}/{relative}"] = GENERATED_LAYER
+
+    for relative, content in _children(files, TLS_LAYER):
+        if relative.rsplit("/", 1)[-1] == PLACEHOLDER:
+            continue
+        if not TLS_NAME.fullmatch(relative):
+            raise LayoutError(f"file not allowed in {TLS_LAYER}: {relative}")
+        artifact[f"{TLS_TARGET}/{relative}"] = content
+        origin[f"{TLS_TARGET}/{relative}"] = GENERATED_LAYER
 
     for relative, content in _children(files, WAF_LAYER):
         if relative.rsplit("/", 1)[-1] == PLACEHOLDER:

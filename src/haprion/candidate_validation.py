@@ -26,6 +26,8 @@ from haprion.release_layout import (
     KEEPALIVED_TARGET,
     RSYSLOG_NAME,
     RSYSLOG_TARGET,
+    TLS_NAME,
+    TLS_TARGET,
     WAF_NAME,
     WAF_TARGET,
 )
@@ -233,6 +235,13 @@ def _allowed_path(raw: str) -> str:
         and path.parts[0] == CRT_LIST_TARGET
         and path.suffix == CRT_LIST_ALLOWED_SUFFIX
     ):
+        return raw
+    #
+    # The Diffie-Hellman parameters the generated `global` reads (B576), one
+    # file. Part of the validation like the certificate lists: HAProxy refuses
+    # to start on a parameter file it cannot read.
+    #
+    if len(path.parts) == 2 and path.parts[0] == TLS_TARGET and TLS_NAME.fullmatch(path.parts[1]):
         return raw
     #
     # The WAF engine's directory: its shapes, the release layout's own rule -

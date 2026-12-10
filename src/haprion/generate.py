@@ -35,7 +35,15 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from haprion import address_ranges, crs, dnsdist_config, geo, ipvs_config, rsyslog_forward
+from haprion import (
+    address_ranges,
+    crs,
+    dnsdist_config,
+    geo,
+    ipvs_config,
+    rsyslog_forward,
+    tls_policy,
+)
 from haprion import advanced as advanced_config
 from haprion.certificates import AUTHORITY_DIRECTORY
 from haprion.check_policy import check_speaks_tls
@@ -85,7 +93,7 @@ from haprion.proxy_model import (
     wildcard_expression,
     wildcard_matches,
 )
-from haprion.release_layout import CRT_LIST_TARGET
+from haprion.release_layout import CRT_LIST_TARGET, TLS_TARGET
 from haprion.reservations import NOTHING_RESERVED, Reservations
 from haprion.route_match import order_routes
 from haprion.tls_policy import BACKEND_POLICIES, TLS_POLICIES
@@ -292,7 +300,11 @@ RETRIES = 3
 # are carried across a reload on HAProxy 3.4.8 and newer; the fallback and
 # HTTP-01 challenge backends and their server have one for the first time.
 #
-GENERATOR_LEVEL = 5
+# 6 (B570, B571, B575, B576): a generated `global` with the DH parameters, so the
+# TLS 1.2 list's DHE ciphers are offered; a record for each connection that fails
+# before a request; a connection that sends nothing is neither answered nor logged.
+#
+GENERATOR_LEVEL = 6
 
 # A second, opt-in stream. The ordinary `option httplog` output is deliberately
 # untouched: this profile applies only to the additional per-frontend log
@@ -431,6 +443,25 @@ HTTP_TRAFFIC_LOG_FORMAT = (
 HTTP_TRAFFIC_LOG_FORMAT = HTTP_TRAFFIC_LOG_FORMAT.replace(
     "%(schema)[int(1)] ", "%(schema)[int(1)] %(node)H ", 1
 )
+#
+# A connection that failed before it carried a request (B570, B575): a TLS
+# handshake that did not complete, or an HTTP request HAProxy could not read.
+# Its own record in the same stream, marked `event: error`, so the collector
+# keeps it apart from the requests. HAProxy's reason is `fc_err_str`; the TLS
+# library's, where it gave one, `ssl_fc_err_str`; an HTTP-level failure has
+# neither (`fc_err` 0, "Success") and is told by its status: 400, 408 or 431.
+# What the client offered is kept through `tune.ssl.capture-buffer-size` in
+# the generated `global`. `ssl_fc_protocol` is not here: it reads TLSv1.3 on a
+# connection that never got as far as a hello (measured 26-12-10).
+#
+ERROR_TRAFFIC_LOG_FORMAT = (
+    '"%{+json}o %(schema)[int(1)] %(node)H %(event)[str(error)] %(at)Ts %(client)ci '
+    "%(client_port)cp %(frontend)f %(address)fi %(port)fp %(name)[ssl_fc_sni] "
+    "%(error)[fc_err_str] %(error_code)[fc_err] %(tls_error)[ssl_fc_err_str] "
+    "%(handshake_time)Th %(status)ST %(termination)ts "
+    "%(offered_versions)[ssl_fc_supported_versions_bin,hex] "
+    '%(offered_ciphers)[ssl_fc_cipherlist_str]"'
+)
 
 HEADER = (
     "#",
@@ -455,6 +486,9 @@ class GeneratedLayer:
 
     map_files: dict[str, str] = field(default_factory=dict)
     """`managed/maps/`, and `maps/` on the node: one network list per country (B228)."""
+
+    tls_files: dict[str, str] = field(default_factory=dict)
+    """`managed/tls/`, and `tls/` on the node: the DH parameters the generated `global` reads (B576)."""
 
     waf_files: dict[str, str] = field(default_factory=dict)
     """`managed/waf/`, and `waf/` on the node: the engine's and SPOE's configuration.
@@ -702,8 +736,11 @@ def generate(
             [(vip, proxy) for vip, proxy in everything if proxy.listen.protocol == "dns"],
         )
     }
-    if settings.metrics is not None or peers:
-        files[CLUSTER_FILE] = _cluster_file(settings, peers, node_addresses)
+    serves_tls = any(proxy.listen.protocol == "https" for _vip, proxy in placed)
+    structured = traffic_logging or bool(settings.log_targets)
+    globals_ = _global_lines(serves_tls=serves_tls, structured=structured)
+    if settings.metrics is not None or peers or globals_:
+        files[CLUSTER_FILE] = _cluster_file(settings, peers, node_addresses, globals_)
     guarded = [proxy for proxy in ordered if proxy.inspected is not None]
     if guarded:
         _refuse_loopback_port(WAF_ENGINE_PORT, "the WAF engine", settings, reservations)
@@ -738,6 +775,7 @@ def generate(
             **_path_list_files(ordered, path_lists or {}),
         },
         waf_files=_waf_files(guarded, rule_definitions or {}, waf_plugins or {}),
+        tls_files={tls_policy.DH_PARAMS_FILE: tls_policy.FFDHE2048} if serves_tls else {},
         dns_files=dns.files,
         rsyslog_files=rsyslog_forward.render(settings.log_targets, traffic_logging=traffic_logging),
         ipvs=ipvs.file,
@@ -1239,18 +1277,39 @@ def _waf_application(name: str, directives: Sequence[str]) -> str:
     )
 
 
+def _global_lines(*, serves_tls: bool, structured: bool) -> list[str]:
+    """The generated `global` section, or nothing (B576).
+
+    The Diffie-Hellman parameters where something listens with TLS (B571), and
+    what HAProxy keeps of a ClientHello where the structured record of a
+    failed handshake is written (B575). First in the first file that sorts
+    before the frontends: HAProxy reads the parameters as it reads each bind
+    line, so a `global` after them leaves DHE unoffered (measured 26-12-10).
+    The file is reached from `conf.d` by a relative path, as the certificate
+    lists are (`default-path config`, which the core is held to).
+    """
+
+    lines = []
+    if serves_tls:
+        lines.append(f"    ssl-dh-param-file ../{TLS_TARGET}/{tls_policy.DH_PARAMS_FILE}")
+        if structured:
+            lines.append(f"    tune.ssl.capture-buffer-size {tls_policy.CAPTURE_BUFFER_SIZE}")
+    return ["", "global", *lines] if lines else []
+
+
 def _cluster_file(
     settings: ClusterSettings,
     peers: Sequence[str] = (),
     nodes: Sequence[tuple[str, str]] = (),
+    globals_: Sequence[str] = (),
 ) -> str:
-    """The metrics exporter and the peers section.
+    """The generated `global`, the metrics exporter and the peers section.
 
     The external log receivers are not here: rsyslog on the node sends to them
     with a queue on disk (B286), written beside this as `rsyslog/forward.conf`.
     """
 
-    body: list[str] = []
+    body: list[str] = [*globals_]
     if settings.metrics is not None:
         body.extend(_metrics_frontend(settings.metrics, nodes))
     body.extend(peers)
@@ -2226,13 +2285,12 @@ def _frontend_file(
                 '    log-tag "haproxy-traffic"',
                 #
                 # A connection that dies before a request - an SSL handshake
-                # failure, a malformed request - is logged at the error step
-                # with the plain-text error format, on every log target the
-                # frontend has, including this one. Measured on a node: it
-                # landed in the JSONL file as text. The classic stream keeps
-                # it through the global target; this stream is transactions.
+                # failure, a malformed request - is logged at the error step,
+                # on every log target the frontend has. Without a format of its
+                # own here it landed in the JSONL file as text (measured on a
+                # node); with one it is a record like the others (B570).
                 #
-                "    on error drop",
+                f"    on error format {ERROR_TRAFFIC_LOG_FORMAT}",
                 f"    on close format {record}",
             )
         )
@@ -2258,6 +2316,13 @@ def _frontend_file(
             f" guid-prefix {listener_guid_prefix(identity)}",
             *_quic(vip, protocol, ports, identity, listing),
             "    mode http",
+            #
+            # A connection that closes, or times out, without sending a byte is
+            # neither answered nor logged (B575): browsers open connections
+            # ahead of time and drop the ones they did not use, and each was a
+            # 400 or a 408 in the record of connection errors.
+            #
+            "    option http-ignore-probes",
             #
             # One line, whether it is for the node's own file, the external
             # receivers or both: rsyslog takes it from there (B286, B287).

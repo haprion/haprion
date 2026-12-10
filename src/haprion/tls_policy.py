@@ -157,6 +157,40 @@ _CORE_KEYWORDS = ("ssl-default-bind-ciphers", "ssl-default-bind-ciphersuites")
 #
 DEFAULT_PATH_LINE = "default-path config"
 
+#
+# Diffie-Hellman parameters for the DHE ciphers on the TLS 1.2 list (B571):
+# RFC 7919's ffdhe2048, as Mozilla's guideline sets them. Without any, OpenSSL
+# offers no DHE cipher at all, and the three on the list were never offered
+# (measured 26-12-09 on HAProxy 3.4.9: a client offering only
+# DHE-RSA-AES128-GCM-SHA256 got a handshake failure). Written by `openssl
+# genpkey -genparam -algorithm DH -pkeyopt group:ffdhe2048` (OpenSSL 3.5.5); a
+# test reads it back as that group. Public, the same for everyone, and carried
+# in the release (`tls/`), so a node needs nothing installed for it (B576).
+#
+DH_PARAMS_FILE = "ffdhe2048.pem"
+FFDHE2048 = """-----BEGIN DH PARAMETERS-----
+MIIBCAKCAQEA//////////+t+FRYortKmq/cViAnPTzx2LnFg84tNpWp4TZBFGQz
++8yTnc4kmz75fS/jY2MMddj2gbICrsRhetPfHtXV/WVhJDP1H18GbtCFY2VVPe0a
+87VXE15/V8k1mE8McODmi3fipona8+/och3xWKE2rec1MKzKT0g6eXq8CrGCsyT7
+YdEIqUuyyOP7uWrat2DX9GgdT0Kj3jlN9K5W7edjcrsZCwenyO4KbXCeAvzhzffi
+7MA0BM0oNC9hkXL+nOmFg/+OTxIy7vKBg8P+OxtMb61zO7X8vC7CIAXFjvGDfRaD
+ssbzSibBsu/6iGtCOGEoXJf//////////wIBAg==
+-----END DH PARAMETERS-----
+"""
+#
+# How much of each TLS connection's ClientHello HAProxy keeps for the record of
+# a failed handshake: what the client offered (B570, B575). One buffer per TLS
+# connection. 96 bytes kept the ciphers and lost the versions; 512 kept both
+# for every client measured (26-12-10).
+#
+CAPTURE_BUFFER_SIZE = 512
+#
+# The `global` keywords the generated layer sets itself (B576). A core that sets
+# one too is refused: two values, and which one counts depends on which file
+# HAProxy read last.
+#
+GENERATED_GLOBAL_KEYWORDS = ("ssl-dh-param-file", "tune.ssl.capture-buffer-size")
+
 
 def _stated(core_cfg: str, keyword: str) -> str | None:
     """What `core/` sets this keyword to, or None if it does not set it."""
@@ -206,6 +240,24 @@ def core_defaults_problem(core_cfg: bytes, *, cluster: str, config_path: str) ->
             f"  configuration writes absolute paths throughout, so read your `manual/` and\n"
             f"  `core/conf.d` files for a relative `crt`, `map` or `errorfile` before adding\n"
             f"  it - there were none in either cluster here when this was written.\n"
+            f"\n"
+            f"  A revert is never stopped by this."
+        )
+    for keyword in GENERATED_GLOBAL_KEYWORDS:
+        if _stated(text, keyword) is None:
+            continue
+        return (
+            f"{cluster}: core/haproxy.cfg sets {keyword}, which the generated configuration\n"
+            f"sets itself.\n"
+            f"\n"
+            f"  Fix it, then publish again:\n"
+            f"    sudoedit {config_path}/core/haproxy.cfg\n"
+            f"    remove the {keyword} line from the `global` section\n"
+            f"\n"
+            f"  Why this stops a publish: the generated configuration sets the\n"
+            f"  Diffie-Hellman parameters the TLS 1.2 list needs and what HAProxy keeps\n"
+            f"  of a failed handshake for the traffic log. With a second value in core/,\n"
+            f"  which one counts depends on which file HAProxy read last.\n"
             f"\n"
             f"  A revert is never stopped by this."
         )

@@ -301,6 +301,49 @@ class CertificateListsAreRebuiltEveryTime(unittest.TestCase):
         self.assertFalse([name for name in artifact if name.startswith("crt-lists/")])
 
 
+class TheDiffieHellmanParametersTravelWithTheRelease(unittest.TestCase):
+    """B576: `tls/ffdhe2048.pem` where something listens with TLS, and nowhere else."""
+
+    HTTPS = PROXY.replace(b"protocol: http\n", b"protocol: https\n  certificate: example-com\n")
+    BASE = {"core/haproxy.cfg": b"global\n", "manual/reservations.yaml": b"{}\n"}
+
+    def publish(self, document: bytes, *carried: str) -> dict[str, bytes]:
+        from dataclasses import replace
+
+        return managed_files(
+            {
+                "managed/network.yaml": NETWORK,
+                "managed/proxies/shop.yaml": document,
+                **{path: b"stale\n" for path in carried},
+                **self.BASE,
+            },
+            network_document=NETWORK,
+            cluster=replace(cluster(), certificate_ids=("example-com",)),
+        )
+
+    def test_a_tls_listener_brings_the_parameters_and_the_global_that_reads_them(self) -> None:
+        from haprion import tls_policy
+
+        files = self.publish(self.HTTPS)
+        self.assertEqual(files["managed/tls/ffdhe2048.pem"], tls_policy.FFDHE2048.encode())
+        self.assertIn(
+            b"ssl-dh-param-file ../tls/ffdhe2048.pem", files["managed/generated/1000-cluster.cfg"]
+        )
+        artifact = build_node_artifact({**files, **self.BASE})
+        self.assertEqual(artifact["tls/ffdhe2048.pem"], tls_policy.FFDHE2048.encode())
+
+    def test_without_a_tls_listener_the_file_is_gone_from_the_snapshot_and_the_node(self) -> None:
+        files = self.publish(PROXY, "managed/tls/ffdhe2048.pem")
+        self.assertFalse([name for name in files if name.startswith("managed/tls/")])
+        artifact = build_node_artifact({**files, **self.BASE})
+        self.assertFalse([name for name in artifact if name.startswith("tls/")])
+
+    def test_the_tls_layer_takes_its_one_file_only(self) -> None:
+        for name in ("dh.pem", "ffdhe2048.pem.bak", "sub/ffdhe2048.pem", "ffdhe4096.pem"):
+            with self.subTest(name), self.assertRaises(LayoutError):
+                build_node_artifact({**self.BASE, f"managed/tls/{name}": b"x\n"})
+
+
 if __name__ == "__main__":
     unittest.main()
 

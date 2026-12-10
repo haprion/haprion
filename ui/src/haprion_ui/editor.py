@@ -486,6 +486,7 @@ FIELD_LABELS: dict[str, str] = {
     "waf_engine_error": "WAF engine not answering",
     "waf_paranoia": "WAF strictness",
     "waf_observe": "WAF observe",
+    "waf_application": "WAF application exceptions",
     "waf_exceptions": "WAF exceptions",
     "waf_large_bodies": "WAF large bodies",
 }
@@ -744,6 +745,7 @@ class ObjectForm(BaseModel):
     waf_engine_error: Annotated[str, StringConstraints(max_length=8)] = WAF_ENGINE_ERROR_DEFAULT
     waf_paranoia: Annotated[str, StringConstraints(max_length=1)] = "1"
     waf_observe: Annotated[str, StringConstraints(max_length=1)] = ""
+    waf_application: Annotated[str, StringConstraints(max_length=32)] = ""
     waf_exceptions: Annotated[str, StringConstraints(max_length=MAX_TEXT)] = ""
     waf_large_bodies: Annotated[str, StringConstraints(max_length=MAX_TEXT)] = ""
 

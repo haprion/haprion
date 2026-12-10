@@ -53,6 +53,17 @@ class WafCase(ApiTestCase):
         )
 
 
+class TheFindingsOfAnObjectWithAnApplication(WafCase):
+    """B569: the application whose rule set exceptions the object runs, by its code."""
+
+    document = LOGGING.replace("waf:\n", "waf:\n  application: nextcloud\n")
+
+    def test_the_object_names_its_application(self) -> None:
+        self.assertIn("application: nextcloud", self.document)
+        objects = self.get("findings").json()["result"]["objects"]
+        self.assertEqual(objects[0]["application"], "nextcloud")
+
+
 class TheFindings(WafCase):
     def test_findings_per_object_and_rule(self) -> None:
         response = self.get("findings")
@@ -75,6 +86,7 @@ class TheFindings(WafCase):
                         "observe": None,
                         "requests_observed": 0,
                         "clients_observed": 0,
+                        "application": None,
                         "findings": [
                             {
                                 "rule": 942100,

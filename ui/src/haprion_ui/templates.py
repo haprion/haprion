@@ -20,7 +20,7 @@ from uuid import uuid4
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 from haprion import file_state
-from haprion.proxy_model import DEFAULT_RULE_BLOCK_FOR
+from haprion.proxy_model import DEFAULT_RULE_BLOCK_FOR, WAF_APPLICATIONS
 from markupsafe import Markup, escape
 from starlette.templating import _TemplateResponse
 
@@ -130,6 +130,13 @@ TEMPLATES.env.globals["form_groups"] = form_groups
 TEMPLATES.env.globals["default_rule_block_for"] = DEFAULT_RULE_BLOCK_FOR
 TEMPLATES.env.globals["waf_exception_count"] = waf_exception_count
 TEMPLATES.env.globals["waf_where"] = waf.where
+#
+# The applications the rule set has exclusions for (B569), as a person reads
+# them, in the order they read them in.
+#
+TEMPLATES.env.globals["waf_applications"] = sorted(
+    WAF_APPLICATIONS.items(), key=lambda item: item[1].lower()
+)
 TEMPLATES.env.globals["health_rows"] = health_rows
 TEMPLATES.env.globals["feature_on"] = features.is_on
 TEMPLATES.env.filters["accent_class"] = cluster_identity.accent_class

@@ -414,6 +414,24 @@ class WhatAnObservedLevelFound(EditorTestCase):
         self.assertEqual(text.count(">Observed · 2</span>"), 1)
         self.assertIn("Findings <b>2</b>", text)
 
+    def test_the_card_names_the_application_in_grey_after_the_mode(self) -> None:
+        """B569, mock v3: a grey badge with the application as a person reads it."""
+
+        with mock.patch(
+            "haprion_ui.db.cluster_objects",
+            return_value=objects(OBSERVING + "  application: phpmyadmin\n"),
+        ):
+            text = self.editor().get("/waf").text
+        badge = (
+            '<span class="status-badge status-badge-unknown" '
+            'title="The rule set\'s exceptions for phpMyAdmin">phpMyAdmin</span>'
+        )
+        self.assertIn(badge, text.replace("&#39;", "'"))
+        self.assertLess(text.index(">Observing 2</span>"), text.index(">phpMyAdmin</span>"))
+        self.assertNotIn(
+            'status-badge-unknown" title="The rule set', self.editor().get("/waf").text
+        )
+
     def test_the_figures_say_what_they_count_and_none_says_logged(self) -> None:
         """B558: the card's count has its meaning in a title; R06: no tooltip says `logged`."""
 

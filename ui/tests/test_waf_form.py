@@ -65,6 +65,43 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
         self.assertEqual(plain["waf_observe"], "")
         self.assertNotIn("observe", yaml.safe_load(build_document(plain))["waf"])
 
+    def test_an_application_opens_and_is_written_back_and_none_writes_nothing(self) -> None:
+        # B569: the rule set's exceptions for an application; an object without one gets no key.
+        form = form_from_document(stored("waf:\n  mode: block\n  application: nextcloud\n"))
+        self.assertEqual(form["waf_application"], "nextcloud")
+        self.assertEqual(yaml.safe_load(build_document(form))["waf"]["application"], "nextcloud")
+        plain = form_from_document(stored("waf:\n  mode: block\n"))
+        self.assertEqual(plain["waf_application"], "")
+        self.assertNotIn("application", yaml.safe_load(build_document(plain))["waf"])
+        # Kept with the engine off, as the strictness is.
+        off = form_from_document(stored("waf:\n  mode: off\n  application: wordpress\n"))
+        self.assertEqual(yaml.safe_load(build_document(off))["waf"]["application"], "wordpress")
+
+    def test_a_raw_port_writes_no_waf_whatever_the_hidden_fields_hold(self) -> None:
+        """26-12-10: a strictness, observe level or application left from http was a `waf`
+        block the model refuses on a raw port, and the object could not be saved."""
+
+        from haprion.proxy_model import load_proxy
+
+        from haprion_ui.preview import shown_only
+
+        form = dict(
+            DEFAULTS,
+            name="db",
+            protocol="tcp",
+            tcp_port="5432",
+            servers="192.0.2.10:5432",
+            waf_mode="block",
+            waf_engine_error="allow",
+            waf_paranoia="2",
+            waf_observe="3",
+            waf_application="nextcloud",
+            waf_large_bodies="/upload",
+        )
+        document = build_document(shown_only(form))
+        self.assertNotIn("waf", yaml.safe_load(document))
+        load_proxy("db", document.encode())
+
     def test_defaults_left_unsaid_and_an_unquoted_off_are_the_same_settings(self) -> None:
         form = form_from_document(stored("waf:\n  mode: off\n  exceptions: [{rule: 920350}]\n"))
         self.assertEqual(form["waf_mode"], "off")
@@ -151,6 +188,20 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
         self.assertEqual(line(waf_exceptions=json.dumps([EXCEPTION])), ("Off · 1 exception", ()))
         self.assertEqual(
             line(waf_mode="block", waf_observe="2")[0], "Blocking · strictness 1 · observing 2"
+        )
+        # B569, mock v3: the application by the name a person reads.
+        self.assertEqual(
+            line(waf_mode="log", waf_application="wordpress")[0],
+            "Logging · strictness 1 · WordPress",
+        )
+        self.assertEqual(
+            line(
+                waf_mode="block",
+                waf_observe="2",
+                waf_application="phpmyadmin",
+                waf_exceptions=json.dumps([EXCEPTION]),
+            )[0],
+            "Blocking · strictness 1 · observing 2 · phpMyAdmin · 1 exception",
         )
 
 
@@ -292,6 +343,44 @@ class TheGroupOnTheEditor(EditorTestCase):
         with self.assertRaisesRegex(ValueError, "the WAF strictness level must be 1, 2, 3 or 4"):
             build_document({**form, "waf_paranoia": "x"})
 
+    def test_the_application_is_first_on_the_second_row_with_the_three_by_name(self) -> None:
+        """B569, mock v3: *Application exceptions (optional)* between Observe level and Large bodies."""
+
+        text = self.page(stored("waf:\n  mode: block\n  application: phpmyadmin\n"))
+        self.assertIn(
+            '<span class="field-title">Application exceptions <span class="optional">(optional)</span></span>',
+            text,
+        )
+        self.assertLess(text.index('name="waf_observe"'), text.index('name="waf_application"'))
+        self.assertLess(text.index('name="waf_application"'), text.index('name="waf_large_bodies"'))
+        chosen = text.split('<select name="waf_application"', 1)[1].split("</select>", 1)[0]
+        options = [
+            (part.split('value="', 1)[1].split('"', 1)[0], part.split(">", 1)[1].split("<", 1)[0])
+            for part in chosen.split("<option")[1:]
+        ]
+        self.assertEqual(
+            options,
+            [
+                ("", "none"),
+                ("nextcloud", "Nextcloud"),
+                ("phpmyadmin", "phpMyAdmin"),
+                ("wordpress", "WordPress"),
+            ],
+        )
+        self.assertIn('<option value="phpmyadmin" selected>', chosen)
+
+    def test_an_application_is_saved_and_one_there_is_none_for_is_refused(self) -> None:
+        response = self.post(waf_mode="block", waf_application="wordpress")
+        self.assertEqual(response.status_code, 303, response.text)
+        self.assertIn("application: wordpress", self.saved[0]["yaml"])
+        refused = self.post(waf_mode="block", waf_application="drupal")
+        self.assertEqual(refused.status_code, 200, refused.text)
+        self.assertIn(
+            "<code>shop.waf.application</code> must be one of: nextcloud, phpmyadmin, wordpress",
+            refused.text,
+        )
+        self.assertEqual(len(self.saved), 1)
+
     def test_large_bodies_says_what_it_leaves_uninspected(self) -> None:
         """B333: the field is an exemption from full inspection, and says so where it is set."""
 
@@ -330,6 +419,17 @@ class TheGroupOnTheEditor(EditorTestCase):
         text = self.page()
         self.assertNotIn('<select name="waf_mode"', text)
         self.assertIn('<input type="hidden" name="waf_mode" value="off">', text)
+
+    def test_with_the_switch_off_what_an_unused_engine_keeps_is_carried(self) -> None:
+        """26-12-10: large bodies were not carried there, and a save dropped them."""
+
+        self.switch_off()
+        text = self.page(
+            stored("waf:\n  mode: off\n  application: nextcloud\n  large_bodies: [/upload]\n")
+        )
+        self.assertNotIn('<select name="waf_mode"', text)
+        self.assertIn('<input type="hidden" name="waf_application" value="nextcloud">', text)
+        self.assertIn('<input type="hidden" name="waf_large_bodies" value="/upload">', text)
 
     def test_an_object_that_uses_it_shows_it_whatever_the_switch_says(self) -> None:
         self.switch_off()

@@ -22,6 +22,7 @@ from typing import Any
 
 from haprion.config import DEFAULT_ABUSE_WINDOW
 from haprion.digits import is_digits
+from haprion.proxy_model import WAF_APPLICATIONS
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +205,7 @@ def _waf(form: Mapping[str, Any]) -> str:
             mode,
             f"strictness {_text(form, 'waf_paranoia') or '1'}",
             f"observing {observe}" if observe else "",
+            WAF_APPLICATIONS.get(_text(form, "waf_application"), ""),
             exceptions,
         ],
         "",
@@ -386,7 +388,14 @@ GROUPS: Mapping[str, FormGroup] = {
     ),
     "waf": FormGroup(
         "WAF",
-        ("waf_mode", "waf_engine_error", "waf_paranoia", "waf_observe", "waf_large_bodies"),
+        (
+            "waf_mode",
+            "waf_engine_error",
+            "waf_paranoia",
+            "waf_observe",
+            "waf_application",
+            "waf_large_bodies",
+        ),
         _waf,
         _waf_badges,
     ),

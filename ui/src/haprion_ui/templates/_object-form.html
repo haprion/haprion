@@ -265,6 +265,7 @@
     <input type="hidden" name="waf_engine_error" value="{{ form.waf_engine_error }}">
     <input type="hidden" name="waf_paranoia" value="{{ form.waf_paranoia }}">
     <input type="hidden" name="waf_observe" value="{{ form.waf_observe }}">
+    <input type="hidden" name="waf_application" value="{{ form.waf_application }}">
     <input type="hidden" name="waf_large_bodies" value="{{ form.waf_large_bodies }}">
     {% else %}
     <div class="form-grid">
@@ -273,6 +274,8 @@
       <label><span class="field-title">Strictness level</span><select name="waf_paranoia" class="single-select">{% for value, label in (('1', '1 · fewest false alarms'), ('2', '2'), ('3', '3'), ('4', '4 · strictest')) %}<option value="{{ value }}"{% if form.waf_paranoia == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
       {#- B557: a level above the strictness, whose rules run beside the blocking ones and do not block. -#}
       <label><span class="field-title">Observe level <span class="optional">(optional)</span></span><select name="waf_observe" class="single-select{% if form.waf_observe and form.waf_observe <= (form.waf_paranoia or '1') %} field-idle{% endif %}"><option value="">no</option>{% for value, label in (('2', '2'), ('3', '3'), ('4', '4')) %}<option value="{{ value }}"{% if form.waf_observe == value %} selected{% endif %}{% if value <= (form.waf_paranoia or '1') and form.waf_observe != value %} disabled{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      {#- B569: the rule set's own exclusions for a known application, first on the second row (mock v3). -#}
+      <label><span class="field-title">Application exceptions <span class="optional">(optional)</span></span><select name="waf_application" class="single-select"><option value="">none</option>{% for value, label in waf_applications %}<option value="{{ value }}"{% if form.waf_application == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
       <label><span class="field-title">Large bodies on <span class="optional">(optional)</span></span><textarea name="waf_large_bodies" rows="2" placeholder="/upload">{{ form.waf_large_bodies }}</textarea><small>One path per line. Inspects the first 15 kB only.</small></label>
       {#
         What Save and publish would send, listed rather than counted, so a
@@ -303,6 +306,9 @@
     <input type="hidden" name="waf_engine_error" value="{{ form.waf_engine_error }}">
     <input type="hidden" name="waf_paranoia" value="{{ form.waf_paranoia }}">
     <input type="hidden" name="waf_observe" value="{{ form.waf_observe }}">
+    <input type="hidden" name="waf_application" value="{{ form.waf_application }}">
+    {#- 26-12-10: carried too, or a save without the engine offered dropped them. -#}
+    <input type="hidden" name="waf_large_bodies" value="{{ form.waf_large_bodies }}">
     {% endif %}
 
     {% call group(groups.maintenance, when('protocol', 'http https')) %}

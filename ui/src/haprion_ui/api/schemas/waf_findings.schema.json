@@ -15,7 +15,7 @@
       "description": "The objects with findings, by name.",
       "items": {
         "type": "object",
-        "required": ["object", "mode", "requests_judged", "clients", "observe", "requests_observed", "clients_observed", "findings"],
+        "required": ["object", "mode", "requests_judged", "clients", "observe", "requests_observed", "clients_observed", "application", "findings"],
         "properties": {
           "object": { "type": "string", "description": "Value. The object's name." },
           "mode": { "enum": ["log", "block"], "description": "Code. What the WAF does on a match: log it or block the request." },
@@ -24,6 +24,7 @@
           "observe": { "type": ["integer", "null"], "description": "Value. The level the object observes above its strictness, whose rules run beside the blocking ones and do not block (2-4); null where it observes none." },
           "requests_observed": { "type": "integer", "minimum": 0, "description": "Value. Requests let through in the period that only the observed level found something in." },
           "clients_observed": { "type": "integer", "minimum": 0, "description": "Value. The clients those requests came from." },
+          "application": { "enum": ["nextcloud", "phpmyadmin", "wordpress", null], "description": "Code. The application whose rule set exceptions the object runs; null where it runs none." },
           "findings": {
             "type": "array",
             "description": "The findings, one per rule and field.",

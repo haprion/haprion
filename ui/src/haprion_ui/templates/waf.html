@@ -27,6 +27,7 @@
       {% if card.observed %}<span class="finding-verdict" title="Requests served where only the observed level found something. A request that was blocked counts as blocked, and a finding counts per rule, so the figures differ.">Observed <strong>{{ card.observed }} request{{ 's' if card.observed != 1 }}</strong> from <strong>{{ card.observed_clients }} client{{ 's' if card.observed_clients != 1 }}</strong></span>{% endif %}
       {% if card.mode == 'block' %}<span class="status-badge status-badge-critical">Blocking</span>{% elif card.mode == 'log' %}<span class="status-badge status-badge-warning">Logging</span>{% else %}<span class="status-badge status-badge-unknown">Off</span>{% endif %}
       {% if card.observe and card.mode != 'off' %}<span class="status-badge status-badge-info" title="Runs the rules of level {{ card.observe }} beside the blocking ones: what they find is not counted">Observing {{ card.observe }}</span>{% endif %}
+      {% if card.application_name %}<span class="status-badge status-badge-unknown" title="The rule set's exceptions for {{ card.application_name }}">{{ card.application_name }}</span>{% endif %}
       {% if can_write %}<a class="secondary-button" href="{{ card.edit_href }}">Edit proxy</a>{% endif %}
     </div>
   </header>

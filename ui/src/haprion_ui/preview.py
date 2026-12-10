@@ -260,6 +260,7 @@ DEFAULTS = {
     "waf_engine_error": WAF_ENGINE_ERROR_DEFAULT,
     "waf_paranoia": "1",
     "waf_observe": "",
+    "waf_application": "",
     "waf_exceptions": "",
     "waf_large_bodies": "",
 }
@@ -577,7 +578,16 @@ HIDDEN_FOR: Mapping[str, tuple[str, ...]] = {
         "response_headers",
         "redirect_path",
         "redirect_location",
+        #
+        # Every WAF field, not only the mode: a strictness left from an http
+        # object wrote a `waf` block the model refuses on a raw port, and the
+        # object could not be saved (26-12-10).
+        #
         "waf_mode",
+        "waf_engine_error",
+        "waf_paranoia",
+        "waf_observe",
+        "waf_application",
         "waf_exceptions",
         "waf_large_bodies",
     ),
@@ -1048,6 +1058,7 @@ def build_document(form: dict[str, object]) -> str:
         str(form.get("waf_exceptions", "") or ""),
         str(form.get("waf_large_bodies", "") or ""),
         text("waf_observe"),
+        text("waf_application"),
     )
     if waf is not None:
         document["waf"] = waf
@@ -1134,11 +1145,13 @@ def waf_block(
     exceptions: str,
     large_bodies: str = "",
     observe: str = "",
+    application: str = "",
 ) -> dict[str, Any] | None:
     """The `waf` block the form's fields describe; `large_bodies` one path per line.
 
     `observe` empty is none (B557); the model says whether the level is above
     the strictness, so the form and a document refuse it in the same words.
+    `application` empty is none (B569); the model names the ones there are.
     """
 
     try:
@@ -1157,6 +1170,7 @@ def waf_block(
             "on_engine_error": engine_error,
             "paranoia": int(paranoia),
             **({"observe": int(observe)} if observe else {}),
+            **({"application": application} if application else {}),
             "exceptions": listed,
             "large_bodies": [line.strip() for line in large_bodies.splitlines() if line.strip()],
         }
@@ -1174,6 +1188,7 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
             "waf_engine_error": WAF_ENGINE_ERROR_DEFAULT,
             "waf_paranoia": "1",
             "waf_observe": "",
+            "waf_application": "",
             "waf_exceptions": "",
             "waf_large_bodies": "",
         }
@@ -1184,6 +1199,7 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
         "waf_engine_error": str(block.get("on_engine_error", WAF_ENGINE_ERROR_DEFAULT)),
         "waf_paranoia": str(block.get("paranoia", 1)),
         "waf_observe": "" if block.get("observe") is None else str(block.get("observe")),
+        "waf_application": str(block.get("application") or ""),
         "waf_exceptions": json.dumps(listed, separators=(",", ":")) if listed else "",
         "waf_large_bodies": "\n".join(str(path) for path in large)
         if isinstance(large, list)

@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 from haprion import crs
 from haprion.generate import waf_counter_ids
 from haprion.proxy_model import (
+    WAF_APPLICATIONS,
     WAF_PATH_ANY,
     ModelError,
     WafException,
@@ -338,6 +339,18 @@ def object_observe(document: str) -> int | None:
     return level if isinstance(level, int) and not isinstance(level, bool) else None
 
 
+def object_application(document: str) -> str | None:
+    """The application whose rule set exceptions the object runs (B569), None for none."""
+
+    try:
+        data = read_document("object", document.encode())
+    except (ModelError, UnicodeError):
+        return None
+    block = canonical_waf(data.get("waf"))
+    name = block.get("application") if isinstance(block, Mapping) else None
+    return name if isinstance(name, str) and name in WAF_APPLICATIONS else None
+
+
 def object_mode(document: str) -> str:
     """`log`, `block` or `off`, as the object says; `off` without WAF settings."""
 
@@ -388,6 +401,13 @@ class ObjectFindings:
     observed: int = 0
     """Requests let through that only the observed level found something in, and their clients."""
     observed_clients: int = 0
+    application: str | None = None
+    """The application whose rule set exceptions the object runs (B569); None for none."""
+
+    @property
+    def application_name(self) -> str:
+        """The application as a person reads it; empty for none."""
+        return WAF_APPLICATIONS.get(self.application or "", "")
 
 
 #
@@ -696,6 +716,7 @@ def build_findings(
                 observe=object_observe(document),
                 observed=seen,
                 observed_clients=seen_clients,
+                application=object_application(document),
             )
         )
     return cards

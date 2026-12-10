@@ -54,6 +54,7 @@ def _object(card: ObjectFindings) -> dict[str, Any]:
         "observe": card.observe,
         "requests_observed": card.observed,
         "clients_observed": card.observed_clients,
+        "application": card.application,
         "findings": [_finding(finding) for finding in card.findings],
     }
 

@@ -827,13 +827,19 @@ class ConnectionsThatFailBeforeARequest(unittest.TestCase):
         self.assertEqual(record["error"], "SSL handshake failure")
         self.assertTrue(str(record["tls_error"]).endswith("::no shared cipher"), record)
         self.assertEqual(record["name"], HOSTNAME)
-        self.assertEqual(record["offered_ciphers"], "NULL-SHA256")
+        #
+        # The one cipher asked for, and whatever signalling value the client's
+        # TLS library adds: Ubuntu's OpenSSL under Python 3.14 sends
+        # TLS_EMPTY_RENEGOTIATION_INFO_SCSV, uv's 3.13 build does not.
+        #
+        offered = str(record["offered_ciphers"]).split(",")
+        self.assertEqual(offered[0], "NULL-SHA256", record)
+        self.assertTrue(all(cipher.endswith("_SCSV") for cipher in offered[1:]), record)
         self.assertEqual(record["port"], self.https_port)
         self.assertNotIn("method", record)
         row = self.stored(record)
-        self.assertEqual(
-            (row[9], row[10], row[17]), (HOSTNAME, "SSL handshake failure", "NULL-SHA256")
-        )
+        self.assertEqual((row[9], row[10]), (HOSTNAME, "SSL handshake failure"))
+        self.assertEqual(row[17], record["offered_ciphers"])
 
     def test_a_request_haproxy_cannot_read_is_recorded_with_its_status(self) -> None:
         self.records(0.3)

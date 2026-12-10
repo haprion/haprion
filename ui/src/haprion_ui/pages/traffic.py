@@ -22,6 +22,7 @@ from haprion.proxy_model import (
     ModelError,
     load_proxy,
 )
+from haprion.traffic_collector import CONNECTION_ERRORS_PER_MINUTE
 
 from haprion_ui import (
     auth,
@@ -650,6 +651,14 @@ def build_router(config: Config) -> APIRouter:
         if not waf_page and selected_waf not in ("", "hits", "none"):
             selected_waf = ""
         #
+        # The traffic log's *Show* (B570): the requests, or the connections that
+        # failed before one. Status and WAF say nothing of the latter.
+        #
+        errors_view = not waf_page and request.query_params.get("show") == "errors"
+        if errors_view:
+            selected_status = ""
+            selected_waf = ""
+        #
         # One object (26-10-10), from its own page: only with its cluster, as a
         # name is an object only within one.
         #
@@ -712,28 +721,53 @@ def build_router(config: Config) -> APIRouter:
                 request, config
             )  # before the connection: a read holds one at a time
             with request.app.state.pool.connection() as connection:
-                reading = traffic_logs.read_database(
-                    connection,
-                    config.traffic_logs.directory,
-                    listed,
-                    limit=config.traffic_logs.max_lines,
-                    cluster=selected_cluster,
-                    status=selected_status,
-                    substring=selected_query,
-                    from_at=from_at,
-                    to_at=to_at,
-                    server_addresses=server_addresses,
-                    waf=selected_waf,
-                    owned=owned,
-                    owners=owners,
-                )
+                if errors_view:
+                    #
+                    # Without a From, the window the page offers: the count of
+                    # what was not kept is then that of the days the log holds.
+                    #
+                    reading = traffic_logs.read_connection_errors(
+                        connection,
+                        config.traffic_logs.directory,
+                        listed,
+                        limit=config.traffic_logs.max_lines,
+                        cluster=selected_cluster,
+                        substring=selected_query,
+                        from_at=from_at or earliest,
+                        to_at=to_at,
+                        owned=owned,
+                        owners=owners,
+                    )
+                else:
+                    reading = traffic_logs.read_database(
+                        connection,
+                        config.traffic_logs.directory,
+                        listed,
+                        limit=config.traffic_logs.max_lines,
+                        cluster=selected_cluster,
+                        status=selected_status,
+                        substring=selected_query,
+                        from_at=from_at,
+                        to_at=to_at,
+                        server_addresses=server_addresses,
+                        waf=selected_waf,
+                        owned=owned,
+                        owners=owners,
+                    )
         else:
             reading = traffic_logs.Reading((), (), 0, False)
         if time_filter_error is not None:
-            reading = replace(reading, entries=(), filter_error=time_filter_error)
-        table = traffic_log_table.WAF_TABLE if waf_page else traffic_log_table.TABLE
-        sort, asked = table.chosen(request)
-        reading = replace(reading, entries=tuple(table.ordered(reading.entries, sort)))
+            reading = replace(
+                reading, entries=(), errors=(), dropped=0, filter_error=time_filter_error
+            )
+        if errors_view:
+            table = traffic_log_table.ERRORS_TABLE
+            sort, asked = table.chosen(request)
+            reading = replace(reading, errors=tuple(table.ordered(reading.errors, sort)))
+        else:
+            table = traffic_log_table.WAF_TABLE if waf_page else traffic_log_table.TABLE
+            sort, asked = table.chosen(request)
+            reading = replace(reading, entries=tuple(table.ordered(reading.entries, sort)))
         #
         # A heading keeps the filter: sorting reorders the matches the filter
         # found, it does not start a new reading.
@@ -748,7 +782,7 @@ def build_router(config: Config) -> APIRouter:
                 ("to", selected_to),
                 ("waf", "" if waf_page else selected_waf),
                 ("view", "requests" if waf_page else ""),
-                ("show", show if show != "all" else ""),
+                ("show", "errors" if errors_view else show if show != "all" else ""),
                 ("object", selected_object),
             )
             if value
@@ -782,6 +816,11 @@ def build_router(config: Config) -> APIRouter:
                 "csrf_token": auth.csrf_token(token),
                 "section": "waf" if waf_page else "logs",
                 "waf_page": waf_page,
+                "errors_view": errors_view,
+                "error_limit": CONNECTION_ERRORS_PER_MINUTE,
+                "export_columns": traffic_log_table.ERROR_EXPORT_COLUMNS
+                if errors_view
+                else traffic_log_table.EXPORT_COLUMNS,
                 "selected_waf": selected_waf,
                 "selected_object": selected_object,
                 "all_objects": ("/waf?" if waf_page else "/logs?")

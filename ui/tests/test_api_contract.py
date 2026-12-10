@@ -47,6 +47,7 @@ from tests.test_api_certificates import entry as certificate_entry
 from tests.test_api_certificates import registry as certificate_registry
 from tests.test_api_changes import SECOND, SHOP_CHANGED, ChangesTestCase, saved_row
 from tests.test_api_clusters_objects import ReadingTestCase, renamed
+from tests.test_api_connection_errors import failed as failed_connection
 from tests.test_api_jobs import REQUEST, JobsApiTestCase, a_job, failed_job
 from tests.test_api_pool import forbid_nesting, with_traffic_log
 from tests.test_api_servers import KEY as WRITE_KEY
@@ -638,6 +639,40 @@ class TheTrafficRoute(Checked):
             mock.patch(
                 "haprion_ui.traffic_logs.read_database",
                 return_value=Reading(rows, (NODE,), 0, False),
+            ),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def call(self, path: str, secret: str) -> Any:
+        config = replace(
+            configuration(),
+            clusters=("alpha", "beta"),
+            traffic_logs=TrafficLogs(
+                enabled=True, directory=Path(self.directory.name), max_lines=500
+            ),
+        )
+        return self.client(config).get(
+            "/api/v1" + path, headers={"Authorization": f"Bearer {secret}"}
+        )
+
+
+class TheConnectionErrorRoute(Checked):
+    CALLS = {"connection_error_list": ("/clusters/alpha/connection-errors",)}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        rows = (
+            failed_connection(),
+            failed_connection(error="Success", error_code=0, tls_error="", status=400, name=""),
+        )
+        for patch in (
+            mock.patch("haprion_ui.db.cluster_objects", side_effect=lambda _c, **_kw: [OBJECTS]),
+            mock.patch(
+                "haprion_ui.traffic_logs.read_connection_errors",
+                return_value=Reading((), (NODE,), 0, False, errors=rows, dropped=3),
             ),
         ):
             patch.start()

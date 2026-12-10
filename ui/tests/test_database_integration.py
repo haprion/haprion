@@ -3668,6 +3668,105 @@ class ARealDatabase(unittest.TestCase):
             )
             self.assertEqual(cursor.fetchone(), (0,))
 
+    def test_the_page_reads_the_connection_errors_through_its_search_and_counts_the_rest(
+        self,
+    ) -> None:
+        """B570: the web's reading of `connection_error_read`, its search and its count."""
+
+        from haprion import traffic_collector
+
+        now = datetime.now(UTC).replace(second=30, microsecond=0)
+        records = (
+            ("198.51.100.7", "app.example.com", "SSL handshake failure", 34,
+             "error:0A0000C1:SSL routines::no shared cipher", 0),
+            ("203.0.113.9", "", "Connection closed during SSL handshake", 23, "", 0),
+            ("203.0.113.10", "www.example.org", "SSL handshake failure", 34,
+             "error:0A000102:SSL routines::unsupported protocol", 0),
+            ("192.0.2.77", "", "Success", 0, "", 400),
+            ("192.0.2.78", "", "Success", 0, "", 400),
+            ("192.0.2.79", "", "Success", 0, "", 400),
+        )  # fmt: skip
+        lines = "".join(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "node": "node-c",
+                    "event": "error",
+                    "at": int(now.timestamp()) - number,
+                    "client": client,
+                    "client_port": 41000 + number,
+                    "frontend": "mgd-main-https",
+                    "address": "192.0.2.1",
+                    "port": 443,
+                    "name": name,
+                    "error": error,
+                    "error_code": code,
+                    "tls_error": tls,
+                    "handshake_time": 1,
+                    "status": status,
+                    "termination": "",
+                    "offered_versions": "",
+                    "offered_ciphers": "",
+                },
+                separators=(",", ":"),
+            )  # fmt: skip
+            + "\n"
+            for number, (client, name, error, code, tls, status) in enumerate(records)
+        )
+        with (
+            mock.patch.object(traffic_collector, "CONNECTION_ERRORS_PER_MINUTE", 4),
+            tempfile.TemporaryDirectory() as temporary,
+        ):
+            root = Path(temporary)
+            part = root / f"gamma--node-c--{now:%Y-%m-%d}.jsonl"
+            part.write_text(lines)
+            target = NodeTarget("gamma", "node-c", "node-c.example.com")
+            config = CollectorConfig(
+                "svc-logread", root / "key", root / "known_hosts", root, root, (target,),
+                "haprion", "/run/postgresql",
+            )  # fmt: skip
+            with self.connect("HAPRION_UI_TEST_COLLECTOR_ROLE") as connection:
+                window = traffic_collector._database_window(connection, "connection_error")
+                self.assertEqual(_ingest_part(config, connection, target, part, None, window), 0)
+            with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+
+                def read(**asked: Any) -> traffic_logs.Reading:
+                    return traffic_logs.read_connection_errors(
+                        connection, root, ("gamma",), **asked
+                    )
+
+                def ports(**asked: Any) -> list[int]:
+                    return [error.client_port for error in read(**asked).errors]
+
+                everything = read()
+                self.assertEqual(
+                    [error.client_port for error in everything.errors], [41000, 41001, 41002, 41003]
+                )
+                self.assertEqual(everything.dropped, 2)
+                self.assertEqual(
+                    everything.errors[0].happened, "SSL handshake failure · no shared cipher"
+                )
+                self.assertEqual(everything.errors[3].happened, "400 Bad Request")
+                self.assertEqual(ports(substring="203.0.113.0/24"), [41001, 41002])
+                self.assertEqual(ports(substring="198.51.100.7"), [41000])
+                self.assertEqual(ports(substring='"no shared cipher"'), [41000])
+                self.assertEqual(ports(substring="400"), [41003])
+                self.assertEqual(ports(substring="unsupported AND www.example"), [41002])
+                self.assertEqual(ports(substring="NOT 203.0.113.0/24"), [41000, 41003])
+                claim = traffic_logs.Claim(
+                    "gamma", (), (), (("mgd-main-https", ("APP.example.com",)),)
+                )
+                self.assertEqual(ports(owned=[claim]), [41000])
+                self.assertEqual(ports(owned=[]), [])
+                first = everything.errors[0]
+                self.assertEqual(
+                    ports(before=(first.at, first.node, first.event)), [41001, 41002, 41003]
+                )
+                later = now + timedelta(minutes=2)
+                self.assertEqual(read(from_at=later).dropped, 0)
+                self.assertEqual(read(from_at=now - timedelta(minutes=1), to_at=now).dropped, 2)
+                self.assertEqual(read(cluster="alpha").errors, ())
+
     def test_the_waf_engine_s_matches_are_stored_once_and_the_cursor_follows(self) -> None:
         """Fas 21 steg 4a: what the collector role may write into waf_match is
         what the parser builds, a repeat of the same journal lines stores

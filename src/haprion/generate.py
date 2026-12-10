@@ -2029,6 +2029,20 @@ def _frontend_name(vip: Vip, protocol: str) -> str:
     return f"{PREFIX}-{vip.name}-{protocol}"
 
 
+_GENERATED_FRONTEND = re.compile(rf"{PREFIX}-(.+)-(?:https?|tcp-[0-9]+)")
+
+
+def frontend_vip(frontend: str) -> str:
+    """The VIP a generated frontend serves, read back from `_frontend_name`; empty for any other.
+
+    A connection that failed before a request names only its frontend, and a
+    reader knows the VIP (B570).
+    """
+
+    found = _GENERATED_FRONTEND.fullmatch(frontend)
+    return found.group(1) if found else ""
+
+
 def _listeners(proxy: Proxy) -> list[tuple[str, str]]:
     """The (protocol, role) listeners an object's routing is written into (B553).
 

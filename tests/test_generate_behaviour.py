@@ -849,6 +849,20 @@ class ConnectionsThatFailBeforeARequest(unittest.TestCase):
         row = self.stored(found[0])
         self.assertEqual((row[9], row[14], row[16], row[17]), ("", 400, "", ""))
 
+    def test_the_vip_is_read_back_from_a_generated_frontend_and_from_no_other(self) -> None:
+        """B570: a failed connection names its frontend; the page says the VIP."""
+
+        from haprion.generate import _frontend_name, frontend_vip
+
+        for name in ("main", "public-2", "edge-https"):
+            for protocol in ("http", "https", "tcp-8443"):
+                with self.subTest(name=name, protocol=protocol):
+                    vip = Vip(name=name, address="192.0.2.1")
+                    self.assertEqual(frontend_vip(_frontend_name(vip, protocol)), name)
+        for other in ("stats", "mgd-main", "mgd--https", "mgd-main-quic", "fe-main-https"):
+            with self.subTest(other=other):
+                self.assertEqual(frontend_vip(other), "")
+
     def test_a_connection_that_sends_nothing_leaves_no_record(self) -> None:
         """B575: browsers drop the connections they opened ahead; `http-ignore-probes`."""
 

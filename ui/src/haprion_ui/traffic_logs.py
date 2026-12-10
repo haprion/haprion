@@ -18,11 +18,12 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from haprion.digits import is_digits
-from haprion.generate import WAF_INTERRUPTED, WAF_OBSERVED, backend_name
+from haprion.generate import WAF_INTERRUPTED, WAF_OBSERVED, backend_name, frontend_vip
 from haprion.proxy_model import NAME, Proxy, server_name, wildcard_expression, wildcard_matches
 from psycopg import Connection, sql
 from psycopg.rows import class_row
@@ -207,6 +208,100 @@ def ended_in_words(termination: str) -> str:
     return said + _ENDED_WHILE.get(where, "")
 
 
+#
+# A connection that failed before it carried a request (B570, B575), as the
+# collector stored it (`connection_error`, 0130). The reasons are HAProxy's
+# own words, never reworded: `error` is its `fc_err_str`, and `tls_error` the
+# TLS library's, of which the part after `::` is the reason itself
+# (`error:0A0000C1:SSL routines::no shared cipher`). A request HAProxy could
+# not read has no error of its own (`fc_err` 0, "Success") and is told by its
+# status.
+#
+_TLS_VERSIONS = {
+    "0304": "TLS 1.3",
+    "0303": "TLS 1.2",
+    "0302": "TLS 1.1",
+    "0301": "TLS 1.0",
+    "0300": "SSL 3.0",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class FailedConnection:
+    cluster: str
+    node: str
+    at: datetime
+    client: str
+    client_port: int
+    frontend: str
+    address: str
+    port: int
+    name: str
+    """The name the client asked for (SNI); empty when it sent none."""
+    error: str
+    error_code: int
+    tls_error: str
+    handshake_time: int
+    """HAProxy's %Th in milliseconds; -1 where the handshake never completed."""
+    status: int
+    termination: str
+    offered_versions: str
+    """The versions the client's hello offered, as HAProxy writes them: four hex digits each."""
+    offered_ciphers: str
+    """The ciphers the client's hello offered, by name, comma-separated."""
+    event: builtins.bytes = b""
+    inserted_at: datetime | None = None
+
+    @property
+    def vip(self) -> str:
+        """The VIP the client reached, from its generated frontend; the frontend's name otherwise."""
+
+        return frontend_vip(self.frontend) or self.frontend
+
+    @property
+    def is_http(self) -> bool:
+        """An HTTP request HAProxy could not read, rather than a connection that failed (B575)."""
+
+        return self.error_code == 0 and self.status > 0
+
+    @property
+    def reason(self) -> str:
+        """The TLS library's reason, without the codes before it; empty when it gave none."""
+
+        return self.tls_error.rpartition("::")[2] if "::" in self.tls_error else self.tls_error
+
+    @property
+    def happened(self) -> str:
+        """What happened, in HAProxy's words: `SSL handshake failure · no shared cipher`, `400 Bad Request`."""
+
+        if self.is_http:
+            try:
+                return f"{self.status} {HTTPStatus(self.status).phrase}"
+            except ValueError:
+                return str(self.status)
+        return " · ".join(part for part in (self.error, self.reason) if part)
+
+    @property
+    def handshake(self) -> str:
+        """How long the handshake took, or that it never completed."""
+
+        return "never completed" if self.handshake_time < 0 else shown_duration(self.handshake_time)
+
+    @property
+    def versions(self) -> tuple[str, ...]:
+        """The versions offered, as a reader names them; a value nobody uses (GREASE) left out."""
+
+        found = (
+            self.offered_versions[at : at + 4].lower()
+            for at in range(0, len(self.offered_versions), 4)
+        )
+        return tuple(_TLS_VERSIONS[value] for value in found if value in _TLS_VERSIONS)
+
+    @property
+    def ciphers(self) -> tuple[str, ...]:
+        return tuple(cipher for cipher in self.offered_ciphers.split(",") if cipher)
+
+
 LASTING_RUNS = 5
 #
 # The collector's JOINING_SECONDS: a node never reached and first tried less
@@ -347,6 +442,10 @@ class Reading:
     malformed: int
     unavailable: bool
     filter_error: str | None = None
+    errors: tuple[FailedConnection, ...] = ()
+    """The connections that failed before a request, when those were read (B570)."""
+    dropped: int = 0
+    """How many of those the collector did not keep in the window read, over its limit a minute."""
 
 
 class SearchSyntaxError(ValueError):
@@ -1321,6 +1420,176 @@ def read_database(
         )
 
     return replace(read_freshness(directory, tuple(wanted)), entries=entries)
+
+
+#
+# The text a term is looked for in among the connection errors: byte for byte
+# the expression 0130's per-partition trigram index holds, or the planner
+# cannot use it.
+#
+ERROR_SEARCHABLE = "(name || ' ' || error || ' ' || tls_error)"
+#
+# The name the client asked for in ASCII lower case, as a hostname is compared.
+#
+NAME_PART = "translate(name, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
+
+
+def _named_sql(claimed: Sequence[Claim], parameters: list[Any]) -> sql.Composable:
+    """The connection errors that asked an object for one of its names, in a frontend it is in.
+
+    A failed connection reached no backend, so only the name it asked for can
+    say whose it was: the hostnames `Owners.claims` gives, compared as
+    `_owned_sql` compares a request's host.
+    """
+
+    pieces: list[sql.Composable] = []
+    for claim in claimed:
+        for frontend, hosts in claim.frontends:
+            names = [fold_host(host) for host in hosts if not host.startswith(("!", "*."))]
+            excluded = [fold_host(host[1:]) for host in hosts if host.startswith("!")]
+            patterns = [
+                wildcard_expression(fold_host(host)) for host in hosts if host.startswith("*.")
+            ]
+            parameters.extend((claim.cluster, frontend, names, patterns, excluded))
+            pieces.append(
+                sql.SQL(
+                    "(cluster = %s and frontend = %s and ({name} = any(%s)"
+                    " or ({name} ~ any(%s) and not {name} = any(%s))))"
+                ).format(name=sql.SQL(NAME_PART))
+            )
+    return sql.SQL("({})").format(sql.SQL(" or ").join(pieces)) if pieces else sql.SQL("false")
+
+
+def _error_search_sql(
+    expression: _Expression, parameters: list[Any], owners: Owners | None
+) -> sql.Composable:
+    """The search over the connection errors: the name asked for, the reason, the client, a status."""
+
+    if isinstance(expression, _Term) and expression.proxy:
+        wanted = expression.value
+        return _named_sql(owners.claims(lambda name: name == wanted) if owners else [], parameters)
+    if isinstance(expression, _Term):
+        if not expression.value:
+            return sql.SQL("true")
+        parameters.append(like_pattern(expression.value))
+        found: list[sql.Composable] = [sql.SQL(f"{ERROR_SEARCHABLE} ilike %s")]
+        client = client_match(expression.value)
+        if client is not None:
+            if client[0] == "address":
+                found.append(sql.SQL("traffic_log_client_inet(client) = any(%s::inet[])"))
+                parameters.append(client[1])
+            else:
+                found.append(
+                    sql.SQL("({})").format(
+                        sql.SQL(" or ").join(
+                            sql.SQL("traffic_log_client_inet(client) <<= %s::inet")
+                            for _ in client[1]
+                        )
+                    )
+                )
+                parameters.extend(client[1])
+        #
+        # A request HAProxy could not read is shown by its status (B575): 400
+        # finds it, as the row says it.
+        #
+        if is_digits(expression.value) and len(expression.value) == 3:
+            found.append(sql.SQL("(error_code = 0 and status = %s)"))
+            parameters.append(int(expression.value))
+        folded = expression.value.casefold()
+        claimed = owners.claims(lambda name: folded in name) if owners else []
+        if claimed:
+            found.append(_named_sql(claimed, parameters))
+        return sql.SQL("({})").format(sql.SQL(" or ").join(found))
+    if isinstance(expression, _Not):
+        return sql.SQL("not ({})").format(_error_search_sql(expression.value, parameters, owners))
+    operator = sql.SQL(" and " if isinstance(expression, _And) else " or ")
+    return sql.SQL("(({}){}({}))").format(
+        _error_search_sql(expression.left, parameters, owners),
+        operator,
+        _error_search_sql(expression.right, parameters, owners),
+    )
+
+
+def read_connection_errors(
+    connection: Connection[Any],
+    directory: Path,
+    clusters: tuple[str, ...],
+    *,
+    limit: int = 500,
+    cluster: str = "",
+    substring: str = "",
+    from_at: datetime | None = None,
+    to_at: datetime | None = None,
+    owned: Sequence[Claim] | None = None,
+    before: tuple[datetime, str, bytes] | None = None,
+    inserted_after: datetime | None = None,
+    owners: Owners | None = None,
+) -> Reading:
+    """The connections that failed before a request, newest first, and how many were not kept (B570).
+
+    Read as `read_database` reads the requests: the same clusters, search
+    language, window and freshness. `owned` narrows to the names one object
+    serves (`_named_sql`). `before` is the place a page ended at - a row's
+    time, node and own identity. `dropped` is what the collector counted and
+    did not keep, over its limit a minute, in the clusters and window read.
+    """
+
+    wanted = (cluster,) if cluster else clusters
+    if cluster and cluster not in clusters:
+        return Reading((), (), 0, False)
+    try:
+        expression = _Parser(_tokens(substring[:200])).parse()
+    except SearchSyntaxError as exc:
+        return Reading((), (), 0, False, str(exc))
+    conditions: list[sql.Composable] = [sql.SQL("cluster = any(%s)")]
+    parameters: list[Any] = [list(wanted)]
+    if substring:
+        try:
+            conditions.append(_error_search_sql(expression, parameters, owners))
+        except SearchSyntaxError as exc:
+            return Reading((), (), 0, False, str(exc))
+    if owned is not None:
+        conditions.append(_named_sql(owned, parameters))
+    window: list[sql.Composable] = []
+    window_parameters: list[Any] = []
+    if from_at is not None:
+        conditions.append(sql.SQL("occurred_at >= %s"))
+        parameters.append(from_at)
+        window.append(sql.SQL("minute >= date_trunc('minute', %s::timestamptz)"))
+        window_parameters.append(from_at)
+    if to_at is not None:
+        conditions.append(sql.SQL("occurred_at <= %s"))
+        parameters.append(to_at)
+        window.append(sql.SQL("minute <= %s"))
+        window_parameters.append(to_at)
+    if inserted_after is not None:
+        conditions.append(sql.SQL("inserted_at > %s"))
+        parameters.append(inserted_after)
+    if before is not None:
+        conditions.append(sql.SQL("(occurred_at, node, event_id) < (%s, %s, %s)"))
+        parameters.extend(before)
+    parameters.append(min(max(limit, 1), 10_000))
+    statement = sql.SQL("""
+        select cluster, node, occurred_at as at, client, client_port, frontend, address, port,
+               name, error, error_code, tls_error, handshake_time, status, termination,
+               offered_versions, offered_ciphers, event_id as event, inserted_at
+          from connection_error_read
+         where {}
+         order by occurred_at desc, node desc, event_id desc
+         limit %s
+    """).format(sql.SQL(" and ").join(conditions))
+    counted = sql.SQL(
+        "select coalesce(sum(dropped), 0)::bigint from connection_error_minute"
+        " where cluster = any(%s){}"
+    ).format(sql.SQL("").join(sql.SQL(" and ") + piece for piece in window))
+    with connection.cursor(row_factory=class_row(FailedConnection)) as cursor:
+        cursor.execute(statement, parameters)
+        errors = tuple(cursor.fetchall())
+    with connection.cursor() as cursor:
+        cursor.execute(counted, [list(wanted), *window_parameters])
+        row = cursor.fetchone()
+    dropped = int(row[0]) if row else 0
+    return replace(read_freshness(directory, tuple(wanted)), errors=errors, dropped=dropped)
 
 
 def read_freshness(directory: Path, clusters: tuple[str, ...]) -> Reading:

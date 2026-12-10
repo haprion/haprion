@@ -123,40 +123,14 @@
       showPage();
     });
     button?.addEventListener("click", () => {
-      const headings = [
-        "Time",
-        "Cluster",
-        "Node",
-        "Client",
-        "Method",
-        "Host",
-        "Path",
-        "Status",
-        "Destination",
-        "Bytes",
-        "Rule",
-        "Mode",
-        "Protocol",
-        "Request ID",
-        "Proxy",
-      ];
-      const fields = [
-        "exportTime",
-        "exportCluster",
-        "exportNode",
-        "exportClient",
-        "exportMethod",
-        "exportHost",
-        "exportPath",
-        "exportStatus",
-        "exportDestination",
-        "exportBytes",
-        "exportRule",
-        "exportMode",
-        "exportProtocol",
-        "exportRequestId",
-        "exportProxy",
-      ];
+      //
+      // The columns are the table's own (B570): the requests' and the
+      // connection errors' differ, and each row carries its values as
+      // `data-export-*`.
+      //
+      const columns = JSON.parse(root.querySelector("[data-log-export-columns]")?.dataset.logExportColumns || "[]");
+      const headings = columns.map(([heading]) => heading);
+      const fields = columns.map(([, field]) => `export${field[0].toUpperCase()}${field.slice(1)}`);
       const lines = [headings.map(csvCell).join(",")];
       selectedRows().forEach((row) => {
         lines.push(fields.map((field) => csvCell(row.dataset[field])).join(","));
@@ -171,9 +145,12 @@
       // Named for the page it came from (review 26-10-24, 04-09): the WAF
       // page's export was a traffic-logs file without the rule it was about.
       //
-      const kind = document.querySelector(REGION)?.dataset.logKind === "waf" ? "waf" : "traffic";
+      const kind = {
+        waf: "waf-logs",
+        errors: "connection-errors",
+      }[document.querySelector(REGION)?.dataset.logKind] || "traffic-logs";
       link.download =
-        `${kind}-logs-${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-` +
+        `${kind}-${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-` +
         `${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}.csv`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(link.href), 0);

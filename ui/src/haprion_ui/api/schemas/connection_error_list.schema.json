@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/haprion/schemas/v1/api/connection_error_list.schema.json",
+  "title": "GET /api/v1/clusters/{cluster}/connection-errors: result",
+  "description": "Connections that failed before a request, newest first, as the Traffic logs page shows them under Show: Connection errors. A row names the client whose connection failed.",
+  "type": "object",
+  "required": ["enabled", "from", "to", "errors", "truncated", "next", "limit", "dropped", "nodes"],
+  "properties": {
+    "enabled": { "type": "boolean", "description": "Value. False where this installation keeps no traffic log; the list is then empty." },
+    "from": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. The start of the window read, itself included: as asked, or an hour before to; where inserted_after is given and from is not, the start of time (1970-01-01)." },
+    "to": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. The end of the window read, itself included: as asked, or now." },
+    "errors": {
+      "type": "array",
+      "description": "The connection errors in the window, newest first.",
+      "items": {
+        "type": "object",
+        "required": ["time", "inserted_at", "node", "client", "client_port", "frontend", "vip", "address", "port", "name", "error", "error_code", "tls_error", "status", "happened", "handshake_time", "termination", "offered_versions", "offered_ciphers"],
+        "properties": {
+          "time": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. When the connection was accepted." },
+          "inserted_at": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When the row reached the manager's database. Give it as inserted_after to read what arrived since. Null only for a row read without it." },
+          "node": { "type": "string", "description": "Value. The node that took the connection." },
+          "client": { "type": "string", "description": "Value. The client's address." },
+          "client_port": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Value. The client's port." },
+          "frontend": { "type": "string", "description": "Value. HAProxy's frontend that took the connection." },
+          "vip": { "type": "string", "description": "Value. The VIP the frontend serves; empty for a frontend this installation did not generate." },
+          "address": { "type": "string", "description": "Value. The address the client reached." },
+          "port": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Value. The port the client reached." },
+          "name": { "type": "string", "description": "Value. The name the client asked for in its TLS hello (SNI); empty where it sent none." },
+          "error": { "type": "string", "description": "Text. HAProxy's own words for what went wrong, such as SSL handshake failure; Success for an HTTP request HAProxy could not read, which status then tells. Its values are HAProxy's, not this API's." },
+          "error_code": { "type": "integer", "minimum": 0, "description": "Value. HAProxy's number for error (fc_err); 0 for an HTTP request it could not read. Its values are HAProxy's, not this API's." },
+          "tls_error": { "type": "string", "description": "Text. The TLS library's own words, such as error:0A0000C1:SSL routines::no shared cipher; empty where it gave none." },
+          "status": { "type": "integer", "description": "Value. The HTTP status HAProxy answered an unreadable request with (400, 408 or 431); 0 where it answered nothing." },
+          "happened": { "type": "string", "description": "Text. What the page says happened: error and the TLS library's reason, or the status and its meaning. Match on error, tls_error or status instead." },
+          "handshake_time": { "type": "integer", "minimum": -1, "description": "Value. Milliseconds the TLS handshake took; -1 where it never completed." },
+          "termination": { "type": "string", "pattern": "^[A-Za-z-]{0,4}$", "description": "Code. HAProxy's termination state; empty where not recorded. Its values are HAProxy's, not this API's." },
+          "offered_versions": { "type": "array", "items": { "type": "string" }, "description": "Value. The TLS versions the client's hello offered, such as TLS 1.3; empty where it sent none or no hello arrived." },
+          "offered_ciphers": { "type": "array", "items": { "type": "string" }, "description": "Value. The ciphers the client's hello offered, by name; empty where no hello arrived." }
+        },
+        "additionalProperties": true
+      }
+    },
+    "truncated": { "type": "boolean", "description": "Value. True where more connection errors match than were listed." },
+    "next": { "type": ["string", "null"], "description": "Value. Where the next page begins, to give as before; null where truncated is false. An opaque string." },
+    "limit": { "type": "integer", "minimum": 1, "description": "Value. The most this answer lists, as asked or the default." },
+    "dropped": { "type": "integer", "minimum": 0, "description": "Value. How many connection errors in the window were not kept: each node keeps a fixed number a minute, and counts the rest." },
+    "nodes": {
+      "type": "array",
+      "description": "How fresh the log is, node by node, as in the traffic route.",
+      "items": {
+        "type": "object",
+        "required": ["node", "last_attempt", "last_success", "outcome", "catching_up"],
+        "properties": {
+          "node": { "type": "string", "description": "Value. The node's name." },
+          "last_attempt": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When the manager last tried to fetch the node's log; null where it never did." },
+          "last_success": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When it last succeeded; null where it never did." },
+          "outcome": { "enum": ["ok", "ssh", "protocol", "disk", "budget", "database", "clock", "unknown"], "description": "Code. How the last attempt ended, as in the traffic route." },
+          "catching_up": { "type": "boolean", "description": "Value. True where the manager has not yet fetched everything the node holds, so the newest rows may be missing." }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

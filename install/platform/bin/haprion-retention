@@ -521,10 +521,14 @@ connection_error_minutes() {
 traffic_summarize() {
     [[ "$dry_run" -eq 0 ]] || return 0
     [[ "$(psql_as -c "select to_regclass('public.traffic_log') is not null")" == "t" ]] || return 0
-    psql_as -c "select brin_summarize_new_values(
-                    to_regclass('traffic_log_' || to_char(current_date, 'YYYYMMDD') || '_inserted'))" \
-        >/dev/null
-    log "  traffic_log: today's insert-time index summarized"
+    local table
+    for table in traffic_log connection_error; do
+        [[ "$(psql_as -c "select to_regclass('public.${table}') is not null")" == "t" ]] || continue
+        psql_as -c "select brin_summarize_new_values(
+                        to_regclass('${table}_' || to_char(current_date, 'YYYYMMDD') || '_inserted'))" \
+            >/dev/null
+        log "  ${table}: today's insert-time index summarized"
+    done
 }
 
 traffic_tables_in() {

@@ -2688,6 +2688,19 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .waf-table th:nth-child(9), .waf-table td:nth-child(9) { width: 220px; }
 .log-filters.log-filters-waf { grid-template-columns: minmax(120px, .6fr) minmax(90px, .4fr) minmax(120px, .5fr) minmax(200px, 1.3fr) minmax(175px, .8fr) minmax(175px, .8fr) auto auto; }
 @media (max-width: 1000px) { .log-filters.log-filters-waf { grid-template-columns: 1fr 1fr; } }
+/* The traffic log's Show first (B570): nine fields on one row. */
+.log-filters.log-filters-waf.log-filters-show { grid-template-columns: minmax(172px, .7fr) minmax(110px, .45fr) minmax(80px, .3fr) minmax(100px, .4fr) minmax(170px, 1.2fr) minmax(150px, .7fr) minmax(150px, .7fr) auto auto; }
+@media (max-width: 1000px) { .log-filters.log-filters-waf.log-filters-show { grid-template-columns: 1fr 1fr; } }
+/* A filter that says nothing in the view shown, greyed as a form's is. */
+.log-filters label:has(select.field-idle) { opacity: 0.5; }
+/* The connection errors (B570): what was not kept, a name not sent, and their own columns. */
+.log-kept { margin: 0 0 10px; font-size: 13px; color: var(--text-secondary); }
+.log-none { color: var(--text-secondary); }
+.conn-table th:nth-child(4), .conn-table td:nth-child(4) { width: 215px; }
+.conn-table th:nth-child(5), .conn-table td:nth-child(5) { width: 132px; }
+.conn-table th:nth-child(6), .conn-table td:nth-child(6) { width: 120px; }
+.conn-table th:nth-child(7), .conn-table td:nth-child(7) { width: 180px; }
+.conn-table th:nth-child(8), .conn-table td:nth-child(8) { width: auto; }
 .log-table .log-rule { margin-right: 4px; }
 .form-group-badge { flex: none; }
 .form-group-icon { width: 24px; justify-content: center; padding: 0; }

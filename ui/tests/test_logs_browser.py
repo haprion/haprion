@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import unittest
+from html import escape
 from typing import Any, ClassVar
 
 from haprion_ui.templates import STATIC_DIRECTORY
+from haprion_ui.traffic_log_table import ERROR_EXPORT_COLUMNS, EXPORT_COLUMNS
 
 if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
     raise RuntimeError(
@@ -14,6 +17,12 @@ if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
     )
 
 from playwright.sync_api import sync_playwright
+
+
+def columns(listed: tuple[tuple[str, str], ...]) -> str:
+    """A table's export columns as the page writes them, for an attribute."""
+
+    return escape(json.dumps(listed))
 
 
 class LogControlsInABrowser(unittest.TestCase):
@@ -90,7 +99,7 @@ class LogControlsInABrowser(unittest.TestCase):
             <button type="button" data-log-export disabled>Export selected (.csv)</button>
             <span data-log-selected-count></span>
             <input type="checkbox" data-log-select-all>
-            <table><tbody>
+            <table data-log-export-columns="{columns(EXPORT_COLUMNS)}"><tbody>
               <tr data-log-row data-export-time="26-09-10 20:00:00"
                   data-export-cluster="alpha" data-export-node="node-a"
                   data-export-client="192.0.2.5" data-export-method="GET"
@@ -118,16 +127,54 @@ class LogControlsInABrowser(unittest.TestCase):
         self.assertNotIn("/not-selected", content)
         self.assertEqual(len(content.splitlines()), 2)
 
+    def test_a_connection_error_export_has_its_own_columns_and_name(self) -> None:
+        """B570: the connection errors' columns, in a file named for them."""
+
+        self.load(
+            f"""
+            <div data-log-region data-log-kind="errors">
+            <button type="button" data-log-export disabled>Export selected (.csv)</button>
+            <span data-log-selected-count></span>
+            <input type="checkbox" data-log-select-all>
+            <table data-log-export-columns="{columns(ERROR_EXPORT_COLUMNS)}"><tbody>
+              <tr data-log-row data-export-time="26-12-10 12:00:00"
+                  data-export-cluster="alpha" data-export-node="node-a"
+                  data-export-client="192.0.2.5" data-export-client-port="50000"
+                  data-export-vip="main" data-export-port="443" data-export-name=""
+                  data-export-happened="SSL handshake failure · no shared cipher"
+                  data-export-handshake="3 ms" data-export-offered="TLS 1.3, TLS 1.2"
+                  data-export-ciphers="AES128-SHA"
+                  ><td><input type="checkbox" data-log-select></td></tr>
+            </tbody></table>
+            </div>
+            """
+        )
+
+        self.page.locator("[data-log-select]").first.check()
+        with self.page.expect_download() as pending:
+            self.page.click("[data-log-export]")
+        content = pending.value.path().read_text(encoding="utf-8-sig").splitlines()
+
+        self.assertTrue(pending.value.suggested_filename.startswith("connection-errors-"))
+        self.assertEqual(
+            content[0], ",".join(f'"{heading}"' for heading, _ in ERROR_EXPORT_COLUMNS)
+        )
+        self.assertEqual(
+            content[1],
+            '"26-12-10 12:00:00","alpha","node-a","192.0.2.5","50000","main","443","",'
+            '"SSL handshake failure · no shared cipher","3 ms","TLS 1.3, TLS 1.2","AES128-SHA"',
+        )
+
     def test_a_waf_export_carries_the_rule_and_is_named_for_the_waf(self) -> None:
         """Review 26-10-24, 04-09: the WAF page's export had no rule and said traffic-logs."""
 
         self.load(
-            """
+            f"""
             <div data-log-region data-log-kind="waf">
             <button type="button" data-log-export disabled>Export selected (.csv)</button>
             <span data-log-selected-count></span>
             <input type="checkbox" data-log-select-all>
-            <table><tbody>
+            <table data-log-export-columns="{columns(EXPORT_COLUMNS)}"><tbody>
               <tr data-log-row data-export-time="26-09-10 20:00:00"
                   data-export-cluster="alpha" data-export-node="node-a"
                   data-export-client="192.0.2.5" data-export-method="GET"

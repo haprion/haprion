@@ -128,6 +128,26 @@ create function public.connection_error_partition(day date) returns text
             'create index if not exists %I on %I (cluster, node, occurred_at)',
             partition || '_node', partition
         );
+        --
+        -- The search, as the traffic log's (0030, 0111, 0117): the text a term
+        -- is looked for in, byte for byte the expression `traffic_logs` asks
+        -- with; the client's address; the time a row was stored, for a read
+        -- that follows the log.
+        --
+        execute format(
+            'create index if not exists %I on %I using gin '
+            '((name || '' '' || error || '' '' || tls_error) gin_trgm_ops)',
+            partition || '_search', partition
+        );
+        execute format(
+            'create index if not exists %I on %I (traffic_log_client_inet(client))',
+            partition || '_client', partition
+        );
+        execute format(
+            'create index if not exists %I on %I using brin (inserted_at) '
+            'with (autosummarize = on)',
+            partition || '_inserted', partition
+        );
         return partition;
     end;
     $$;

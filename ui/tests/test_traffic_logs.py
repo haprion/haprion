@@ -1863,3 +1863,178 @@ class EveryRuleTheGeneratorNamesHasItsSetting(unittest.TestCase):
         self.assertEqual(
             rule_setting("dynamic-block:deny", False), ("Blocked addresses", "#blocked")
         )
+
+
+class TheConnectionErrorView(LoginTestCase):
+    """*Show: Connection errors* (B570, mock v2): its own table, and what a filter means there."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.asked: list[dict[str, Any]] = []
+
+    def page(self, query: str = "?show=errors", *, reading: Reading | None = None) -> str:
+        from tests.test_api_connection_errors import failed
+
+        config = replace(
+            configuration(),
+            clusters=("alpha",),
+            traffic_logs=TrafficLogs(enabled=True, directory=self.root, max_lines=500),
+        )
+        client = self.client(config)
+        self.sign_in(client)
+        shown = reading or Reading(
+            (),
+            (),
+            0,
+            False,
+            errors=(
+                failed(),
+                failed(client_port=2, name="", tls_error="", handshake_time=-1, offered_versions="",
+                       offered_ciphers="", error="Timeout during SSL handshake"),
+                failed(client_port=3, name="<script>x</script>", error="Success", error_code=0,
+                       tls_error="", status=400, offered_versions="", offered_ciphers=""),
+            ),
+            dropped=1412,
+        )  # fmt: skip
+
+        def read(*_args: Any, **kwargs: Any) -> Reading:
+            self.asked.append(kwargs)
+            return shown
+
+        with (
+            patch("haprion_ui.db.cluster_objects", return_value=[]),
+            patch("haprion_ui.traffic_logs.read_connection_errors", side_effect=read),
+            patch("haprion_ui.traffic_logs.read_database", side_effect=AssertionError("requests")),
+        ):
+            response = client.get(f"/logs{query}")
+        self.assertEqual(response.status_code, 200)
+        return str(response.text)
+
+    def test_show_comes_first_and_applies_at_once(self) -> None:
+        page = self.page()
+        form = page[page.index("data-log-filters") :]
+        self.assertLess(form.index('name="show"'), form.index('name="cluster"'))
+        self.assertIn('<select name="show" data-log-submit-on-change>', page)
+        self.assertIn('<option value="errors" selected>Connection errors</option>', page)
+        self.assertIn("Connections refused before a request, mirrored from each node.", page)
+
+    def test_status_and_waf_are_greyed_and_not_asked(self) -> None:
+        page = self.page("?show=errors&status=5xx&waf=hits")
+        self.assertIn('<select name="status" class="field-idle" disabled>', page)
+        self.assertIn('<select name="waf" class="field-idle" disabled>', page)
+        self.assertNotIn("status", self.asked[0])
+        self.assertNotIn("waf", self.asked[0])
+        # A heading keeps the view, and leaves the filters this view does not take.
+        self.assertIn('href="/logs?show=errors&amp;sort=', page)
+        self.assertNotIn("status=5xx", page)
+
+    def test_each_row_says_the_vip_the_name_and_what_happened(self) -> None:
+        page = self.page()
+        self.assertIn(">main · 443</td>", page)
+        self.assertIn('<code title="shop.example.com">shop.example.com</code>', page)
+        self.assertIn('<span class="log-none">none sent</span>', page)
+        self.assertIn(">SSL handshake failure · no shared cipher</td>", page)
+        self.assertIn(">Timeout during SSL handshake</td>", page)
+        self.assertIn(">400 Bad Request</td>", page)
+        # What the client wrote is text, never markup.
+        self.assertNotIn("<script>x</script>", page)
+        self.assertIn("&lt;script&gt;x&lt;/script&gt;", page)
+
+    def test_the_details_are_the_handshake_and_what_the_hello_offered(self) -> None:
+        page = self.page()
+        self.assertIn("<em>Handshake</em>3 ms", page)
+        self.assertIn("<em>Offered</em>TLS 1.3, TLS 1.2", page)
+        self.assertIn("<em>Ciphers offered</em>NULL-SHA256, AES128-SHA", page)
+        self.assertIn("<em>Handshake</em>never completed", page)
+        self.assertEqual(page.count("no client hello"), 1)
+        # A request HAProxy could not read had no handshake to tell.
+        self.assertEqual(page.count("<em>Handshake</em>"), 2)
+
+    def test_what_was_not_kept_is_said_and_only_when_something_was(self) -> None:
+        self.assertIn(
+            "At most 600 a minute per node are kept; 1412 in this range were not.", self.page()
+        )
+        self.assertNotIn("log-kept", self.page(reading=Reading((), (), 0, False)))
+
+    def exported(self, page: str) -> list[list[str]]:
+        """The table's export columns, and that each row carries a value for every one."""
+
+        found = re.search(r"data-log-export-columns='([^']*)'", page)
+        if found is None:
+            self.fail("the table names no export columns")
+        columns: list[list[str]] = json.loads(found.group(1).replace("&#34;", '"'))
+        rows = re.findall(r"<tr data-log-row([^>]*)>", page)
+        self.assertTrue(rows)
+        for _, field in columns:
+            attribute = "data-export-" + re.sub(r"[A-Z]", lambda m: "-" + m.group(0).lower(), field)
+            for row in rows:
+                with self.subTest(field=field):
+                    self.assertIn(f" {attribute}=", row)
+        return columns
+
+    def test_the_export_takes_this_view_s_columns(self) -> None:
+        from haprion_ui.traffic_log_table import ERROR_EXPORT_COLUMNS, EXPORT_COLUMNS
+        from tests.test_api_traffic import entry
+
+        self.assertEqual(self.exported(self.page()), [list(pair) for pair in ERROR_EXPORT_COLUMNS])
+        config = replace(
+            configuration(),
+            clusters=("alpha",),
+            traffic_logs=TrafficLogs(enabled=True, directory=self.root, max_lines=500),
+        )
+        client = self.client(config)
+        self.sign_in(client)
+        with (
+            patch("haprion_ui.db.cluster_objects", return_value=[]),
+            patch(
+                "haprion_ui.traffic_logs.read_database",
+                return_value=Reading((entry(),), (), 0, False),
+            ),
+        ):
+            page = client.get("/logs").text
+        self.assertEqual(self.exported(page), [list(pair) for pair in EXPORT_COLUMNS])
+
+    def test_an_empty_view_says_what_it_searched(self) -> None:
+        page = self.page(reading=Reading((), (), 0, False))
+        self.assertIn("No matching connection errors", page)
+
+    def test_requests_stay_the_default(self) -> None:
+        config = replace(
+            configuration(),
+            clusters=("alpha",),
+            traffic_logs=TrafficLogs(enabled=True, directory=self.root, max_lines=500),
+        )
+        client = self.client(config)
+        self.sign_in(client)
+        with (
+            patch("haprion_ui.db.cluster_objects", return_value=[]),
+            patch("haprion_ui.traffic_logs.read_database", return_value=Reading((), (), 0, False)),
+            patch(
+                "haprion_ui.traffic_logs.read_connection_errors",
+                side_effect=AssertionError("errors"),
+            ),
+        ):
+            page = client.get("/logs").text
+        self.assertIn(
+            '<option value="">Requests</option><option value="errors">Connection errors</option>',
+            page,
+        )
+        self.assertNotIn("field-idle", page)
+        self.assertIn("Recent HTTP requests, mirrored from each node.", page)
+
+
+class TheErrorSearchIsTheIndexedExpression(unittest.TestCase):
+    """0130's trigram index serves the search only for the same expression, byte for byte."""
+
+    def test_the_migration_indexes_what_the_reader_asks(self) -> None:
+        migration = (
+            Path(__file__).resolve().parents[1] / "migrations/versions/0130_connection_errors.py"
+        ).read_text()
+        # Quoted once more inside the migration's `format` string.
+        quoted = traffic_logs.ERROR_SEARCHABLE.replace("'", "''")
+        self.assertIn(
+            f"using gin ({quoted} gin_trgm_ops)", migration.replace("'\n            '", "")
+        )

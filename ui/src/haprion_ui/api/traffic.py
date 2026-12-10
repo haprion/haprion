@@ -1,9 +1,9 @@
 """The traffic log. Its rows carry visitors' addresses.
 
 Every request row names the client that made it, its address in `client` and
-what it asked for in `host` and `path`. A token that reads this route reads
-what the Traffic logs page shows, so it is issued as
-carefully as a login.
+what it asked for in `host` and `path`, and every connection error the client
+whose connection failed. A token that reads these routes reads what the
+Traffic logs page shows, so it is issued as carefully as a login.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
+from haprion.generate import frontend_vip
 from haprion.proxy_model import NAME_BODY
 
 from haprion_ui import objects, traffic_logs
@@ -259,6 +260,130 @@ def traffic_list(
             if len(reading.entries) > limit
             else None,
             "limit": limit,
+            "nodes": [_node(item) for item in reading.nodes],
+        },
+        cluster=cluster,
+    )
+
+
+def _error_cursor(error: traffic_logs.FailedConnection, from_shown: datetime) -> str:
+    """The place after a connection error, as `_cursor` gives one after a request: no request number."""
+
+    text = f"{moment(from_shown)}|{moment(error.at)}|{error.node}|{error.event.hex()}"
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+def _error_place(cursor: str | None) -> tuple[datetime, tuple[datetime, str, bytes]] | None:
+    """The window start and the place an error cursor holds; a 400 for anything this log did not give."""
+
+    if cursor is None:
+        return None
+    try:
+        text = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+        start, at, node, event = text.split("|")
+        if not traffic_logs.NODE_ID.fullmatch(node) or not EVENT_ID.fullmatch(event):
+            raise ValueError(node)
+        started, placed = datetime.fromisoformat(start), datetime.fromisoformat(at)
+        for moment_ in (started, placed):
+            if not EARLIEST <= (_utc(moment_) or EARLIEST) < LATEST:
+                raise ValueError(moment_)
+        return started, (placed, node, bytes.fromhex(event))
+    except ValueError:
+        raise Refusal(400, "bad_input", "before is not a place this log gave.") from None
+
+
+def _failed(error: traffic_logs.FailedConnection) -> dict[str, Any]:
+    return {
+        "time": moment(error.at),
+        "inserted_at": moment(error.inserted_at) if error.inserted_at is not None else None,
+        "node": error.node,
+        "client": error.client,
+        "client_port": error.client_port,
+        "frontend": error.frontend,
+        "vip": frontend_vip(error.frontend),
+        "address": error.address,
+        "port": error.port,
+        "name": error.name,
+        "error": error.error,
+        "error_code": error.error_code,
+        "tls_error": error.tls_error,
+        "status": error.status,
+        "happened": error.happened,
+        "handshake_time": error.handshake_time,
+        "termination": error.termination,
+        "offered_versions": list(error.versions),
+        "offered_ciphers": list(error.ciphers),
+    }
+
+
+@router.get(
+    "/clusters/{cluster}/connection-errors",
+    name="connection_error_list",
+    responses=contract.responses("connection_error_list"),
+)
+def connection_error_list(
+    request: Request,
+    cluster: str,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    from_: Annotated[datetime | None, Query(alias="from")] = None,
+    to: datetime | None = None,
+    inserted_after: datetime | None = None,
+    before: Annotated[str | None, Query(max_length=300)] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+    caller: Caller = Depends(needs("read")),  # noqa: B008
+) -> JSONResponse:
+    """Newest first: connections that failed before a request (B570). The window is read as the traffic's."""
+
+    in_scope(caller, cluster)
+    known_cluster(request, cluster)
+    config = request.app.state.config
+    from_at, to_at, stored_after = _utc(from_), _utc(to), _utc(inserted_after)
+    for name, at in (("from", from_at), ("to", to_at), ("inserted_after", stored_after)):
+        if at is not None and not EARLIEST <= at < LATEST:
+            raise Refusal(400, "bad_input", f"{name} is not a time the log can hold.")
+    if from_at is not None and to_at is not None and from_at > to_at:
+        raise Refusal(400, "bad_input", "from must be earlier than to.")
+    held = _error_place(before)
+    to_shown = to_at or _now()
+    from_shown = (
+        from_at
+        or (_utc(held[0]) if held else None)
+        or (EARLIEST if stored_after else to_shown - DEFAULT_WINDOW)
+    )
+    reading = traffic_logs.Reading((), (), 0, False)
+    if config.traffic_logs.enabled:
+        _, object_rows = read_source(request, config, OBJECTS_SOURCE, cluster=cluster)
+        _, _, owners = log_scope(object_rows, cluster=cluster, selected_object="")
+        clusters = listed_clusters(request, config)
+        with request.app.state.pool.connection() as connection:
+            reading = traffic_logs.read_connection_errors(
+                connection,
+                config.traffic_logs.directory,
+                clusters,
+                limit=limit + 1,
+                cluster=cluster,
+                substring=q or "",
+                from_at=from_shown,
+                to_at=to_at,
+                before=held[1] if held else None,
+                inserted_after=stored_after,
+                owners=owners,
+            )
+        if reading.filter_error is not None:
+            raise Refusal(400, "bad_input", reading.filter_error)
+    return answer(
+        request,
+        {
+            "enabled": config.traffic_logs.enabled,
+            "from": moment(from_shown),
+            "to": moment(to_shown),
+            "errors": [_failed(error) for error in reading.errors[:limit]],
+            "truncated": len(reading.errors) > limit,
+            "next": _error_cursor(reading.errors[limit - 1], from_shown)
+            if len(reading.errors) > limit
+            else None,
+            "limit": limit,
+            "dropped": reading.dropped,
             "nodes": [_node(item) for item in reading.nodes],
         },
         cluster=cluster,

@@ -68,3 +68,57 @@ TABLE = sorting.Table(
 # order is remembered apart from the traffic page's.
 #
 WAF_TABLE = replace(TABLE, cookie="haprion_ui_waf_sort", path="/waf")
+
+#
+# The connection errors' own (B570): their columns, and their order remembered
+# apart from the requests'.
+#
+ERRORS_TABLE = sorting.Table(
+    columns=(
+        sorting.Column("time", lambda row, _: row.at, descending_first=True),
+        sorting.Column("node", lambda row, _: (row.cluster.casefold(), row.node.casefold())),
+        sorting.Column("client", lambda row, _: _address(row.client)),
+        sorting.Column("vip", lambda row, _: (row.vip.casefold(), row.port)),
+        sorting.Column("name", lambda row, _: row.name.casefold()),
+        sorting.Column("happened", lambda row, _: row.happened.casefold()),
+    ),
+    cookie="haprion_ui_errors_sort",
+    path="/logs",
+)
+
+#
+# What *Export selected (.csv)* writes, per view: a heading, and the row's
+# `data-export-*` value it is read from (logs.js). Here rather than in the
+# script, so the page's two tables and the tests read one list (B570).
+#
+EXPORT_COLUMNS = (
+    ("Time", "time"),
+    ("Cluster", "cluster"),
+    ("Node", "node"),
+    ("Client", "client"),
+    ("Method", "method"),
+    ("Host", "host"),
+    ("Path", "path"),
+    ("Status", "status"),
+    ("Destination", "destination"),
+    ("Bytes", "bytes"),
+    ("Rule", "rule"),
+    ("Mode", "mode"),
+    ("Protocol", "protocol"),
+    ("Request ID", "requestId"),
+    ("Proxy", "proxy"),
+)
+ERROR_EXPORT_COLUMNS = (
+    ("Time", "time"),
+    ("Cluster", "cluster"),
+    ("Node", "node"),
+    ("Client", "client"),
+    ("Client port", "clientPort"),
+    ("VIP", "vip"),
+    ("Port", "port"),
+    ("Name asked for", "name"),
+    ("What happened", "happened"),
+    ("Handshake", "handshake"),
+    ("Offered", "offered"),
+    ("Ciphers offered", "ciphers"),
+)

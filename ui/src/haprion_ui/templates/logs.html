@@ -4,35 +4,57 @@
 {% block title %}{{ "WAF logs" if waf_page else "Traffic logs" }} — Haprion{% endblock %}
 {% block head_extra %}<script defer src="{{ url_for('static', path='/date-picker.js') }}?v={{ asset_token }}"></script><script defer src="{{ url_for('static', path='/logs.js') }}?v={{ asset_token }}"></script>{% endblock %}
 {% block content %}
-<div data-log-region data-log-kind="{{ 'waf' if waf_page else 'traffic' }}">
+{%- set rows = reading.errors if errors_view else reading.entries -%}
+<div data-log-region data-log-kind="{{ 'waf' if waf_page else 'errors' if errors_view else 'traffic' }}">
 <section class="page-heading{% if waf_page %} waf-heading{% endif %}">
-  <div class="heading-title">{% if waf_page %}<h1>WAF logs</h1><p class="page-lede">Requests an access rule or the WAF engine met or refused.</p>{% else %}<h1>Traffic logs</h1><p class="page-lede">Recent HTTP requests, mirrored from each node.</p>{% endif %}</div>
+  <div class="heading-title">{% if waf_page %}<h1>WAF logs</h1><p class="page-lede">Requests an access rule or the WAF engine met or refused.</p>{% else %}<h1>Traffic logs</h1><p class="page-lede">{% if errors_view %}Connections refused before a request, mirrored from each node.{% else %}Recent HTTP requests, mirrored from each node.{% endif %}</p>{% endif %}</div>
   <div class="heading-badges">
-    {% if enabled and reading.entries %}<div class="log-export"><button class="secondary-button" type="button" data-log-export disabled>Export selected (.csv)</button><span data-log-selected-count>No rows selected</span></div>{% endif %}
+    {% if enabled and rows %}<div class="log-export"><button class="secondary-button" type="button" data-log-export disabled>Export selected (.csv)</button><span data-log-selected-count>No rows selected</span></div>{% endif %}
     {% include "_log-warning.html" %}
   </div>
 </section>
 
 {% if waf_page %}{% include "_waf-views.html" %}{% endif %}
 {% if enabled %}
-<form class="log-filters{% if not waf_page %} log-filters-waf{% else %} waf-request-filters{% endif %}" method="get" action="{{ '/waf' if waf_page else '/logs' }}" data-log-filters{% if waf_page %} id="waf-request-filters"{% endif %}>
+<form class="log-filters{% if not waf_page %} log-filters-waf log-filters-show{% else %} waf-request-filters{% endif %}" method="get" action="{{ '/waf' if waf_page else '/logs' }}" data-log-filters{% if waf_page %} id="waf-request-filters"{% endif %}>
   {% if waf_page %}<input type="hidden" name="view" value="requests">{% if show | default('all') != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}{% endif %}
   {% if selected_object %}<input type="hidden" name="object" value="{{ selected_object }}">{% endif %}
   {#- The WAF page's Cluster is in the row above, with the views (`_waf-views.html`). -#}
+  {#- What the log shows (B570): chosen, it applies at once, as the WAF page's views do. -#}
+  {% if not waf_page %}<label>Show<select name="show" data-log-submit-on-change><option value="">Requests</option><option value="errors"{% if errors_view %} selected{% endif %}>Connection errors</option></select></label>{% endif %}
   {% if not waf_page %}<label>Cluster<select name="cluster"><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>{% endif %}
-  <label>Status<select name="status"><option value="">All</option>{% for code in ['2xx', '3xx', '4xx', '5xx'] %}<option value="{{ code }}"{% if code == selected_status %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
-  {% if not waf_page %}<label>WAF<select name="waf">{% for value, label in [('', 'All'), ('hits', 'Rule hits'), ('none', 'No rule hits')] %}<option value="{{ value }}"{% if value == selected_waf %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
-  <label>Search<input name="q" value="{{ selected_query }}" maxlength="200" placeholder="host AND NOT /health" title="Finds text in the host, the path and the backend, a client address or network (192.0.2.0/24), a destination, a request ID, a protocol (HTTP/2, TLS 1.3), a rule, or a proxy. Use AND, OR, NOT, parentheses and quoted phrases. Operators are case-insensitive."></label>
+  <label>Status<select name="status"{% if errors_view %} class="field-idle" disabled{% endif %}><option value="">All</option>{% for code in ['2xx', '3xx', '4xx', '5xx'] %}<option value="{{ code }}"{% if code == selected_status %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
+  {% if not waf_page %}<label>WAF<select name="waf"{% if errors_view %} class="field-idle" disabled{% endif %}>{% for value, label in [('', 'All'), ('hits', 'Rule hits'), ('none', 'No rule hits')] %}<option value="{{ value }}"{% if value == selected_waf %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
+  {% if errors_view %}<label>Search<input name="q" value="{{ selected_query }}" maxlength="200" placeholder="203.0.113.0/24 OR no shared cipher" title="Finds the name asked for, what happened, a client address or network (192.0.2.0/24), a status (400), or a proxy. Use AND, OR, NOT, parentheses and quoted phrases. Operators are case-insensitive."></label>
+  {% else %}<label>Search<input name="q" value="{{ selected_query }}" maxlength="200" placeholder="host AND NOT /health" title="Finds text in the host, the path and the backend, a client address or network (192.0.2.0/24), a destination, a request ID, a protocol (HTTP/2, TLS 1.3), a rule, or a proxy. Use AND, OR, NOT, parentheses and quoted phrases. Operators are case-insensitive."></label>{% endif %}
   {{ date_time_picker('from', 'From', selected_from, time_min, time_min, time_max) }}
   {{ date_time_picker('to', 'To', selected_to, time_max, time_min, time_max) }}
-  <button class="secondary-button" type="submit">Filter</button><a class="text-link" href="{{ '/waf?view=requests' if waf_page else '/logs' }}" data-log-clear-filters>Clear</a>
+  <button class="secondary-button" type="submit">Filter</button><a class="text-link" href="{{ '/waf?view=requests' if waf_page else '/logs?show=errors' if errors_view else '/logs' }}" data-log-clear-filters>Clear</a>
 </form>
 
 {#- One object, from its own page (26-10-10): said, with the way back to all of them. -#}
 {% if selected_object %}<p class="log-object-filter">Only <strong>{{ selected_object }}</strong> · <a href="{{ all_objects }}">All proxies</a></p>{% endif %}
 {% if reading.filter_error %}<p class="preview-notice form-problem" role="alert"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ reading.filter_error }}</strong></p>{% endif %}
+{% if errors_view %}{#- What the collector did not keep (B570): said, so a scanner cannot hide that it crowded the rest out. -#}
+{% if reading.dropped %}<p class="log-kept">At most {{ error_limit }} a minute per node are kept; {{ reading.dropped }} in this range were not.</p>{% endif %}
 <div class="table-scroll log-table-wrap">
-  <table class="node-table log-table{% if waf_page %} waf-table{% endif %}">
+  <table class="node-table log-table conn-table" data-log-export-columns='{{ export_columns | tojson }}'>
+    <thead><tr><th class="log-select"><input type="checkbox" data-log-select-all aria-label="Select all visible connections"></th><th class="log-open">{% if rows %}<button type="button" class="log-open-button" data-log-open-all aria-expanded="false" aria-label="Details of every connection"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 6 4 4-4 4"></path></svg></button>{% else %}<span class="visually-hidden">Details</span>{% endif %}</th>{{ sort.heading(log_sorts.time, 'Time') }}{{ sort.heading(log_sorts.node, 'Cluster / node') }}{{ sort.heading(log_sorts.client, 'Client') }}{{ sort.heading(log_sorts.vip, 'VIP') }}{{ sort.heading(log_sorts.name, 'Name asked for') }}{{ sort.heading(log_sorts.happened, 'What happened') }}</tr></thead>
+    <tbody>{% for error in rows %}<tr data-log-row data-export-time="{{ error.at | shown_at }}" data-export-cluster="{{ error.cluster }}" data-export-node="{{ error.node }}" data-export-client="{{ error.client }}" data-export-client-port="{{ error.client_port }}" data-export-vip="{{ error.vip }}" data-export-port="{{ error.port }}" data-export-name="{{ error.name }}" data-export-happened="{{ error.happened }}" data-export-handshake="{{ '' if error.is_http else error.handshake }}" data-export-offered="{{ error.versions | join(', ') }}" data-export-ciphers="{{ error.ciphers | join(', ') }}">
+      <td class="log-select"><input type="checkbox" data-log-select aria-label="Select connection at {{ error.at | shown_at }}"></td>
+      <td class="log-open"><button type="button" class="log-open-button" data-log-open aria-expanded="false" aria-controls="log-timings-{{ loop.index }}" aria-label="Details of the connection at {{ error.at | shown_at }}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 6 4 4-4 4"></path></svg></button></td>
+      <td><time datetime="{{ error.at.isoformat() }}">{{ error.at | shown_at }}</time></td>
+      <td title="{{ error.cluster }} / {{ error.node }}"><strong>{{ error.cluster }}</strong><span> / {{ error.node }}</span></td>
+      <td><code title="{{ error.client }}">{{ error.client }}</code></td>
+      <td title="{{ error.frontend }}">{{ error.vip }} · {{ error.port }}</td>
+      <td>{% if error.name %}<code title="{{ error.name }}">{{ error.name }}</code>{% else %}<span class="log-none">none sent</span>{% endif %}</td>
+      <td title="{{ error.happened }}{% if error.tls_error and error.tls_error != error.reason %} ({{ error.tls_error }}){% endif %}">{{ error.happened }}</td>
+    </tr>
+    {#- The handshake and what the client's hello offered (B570); a request HAProxy could not read had no handshake to tell. -#}
+    <tr class="log-timings" id="log-timings-{{ loop.index }}" data-log-timings hidden><td></td><td></td><td colspan="6"><div class="log-timing-line">{% if not error.is_http %}<span><em>Handshake</em>{{ error.handshake }}</span>{% endif %}<span><em>Client port</em>{{ error.client_port }}</span>{% if not error.is_http %}{% if error.versions %}<span><em>Offered</em>{{ error.versions | join(', ') }}</span>{% endif %}{% if error.ciphers %}<span><em>Ciphers offered</em>{{ error.ciphers | join(', ') }}</span>{% endif %}{% if not error.versions and not error.ciphers %}<span><em>Offered</em><span class="log-none">no client hello</span></span>{% endif %}{% endif %}</div></td></tr>{% else %}<tr><td colspan="8"><div class="empty-state"><div><strong>No matching connection errors</strong><span>A filter searches every stored connection error; the view shows at most the {{ max_lines }} newest matches.</span></div></div></td></tr>{% endfor %}</tbody>
+  </table>
+</div>{% else %}<div class="table-scroll log-table-wrap">
+  <table class="node-table log-table{% if waf_page %} waf-table{% endif %}" data-log-export-columns='{{ export_columns | tojson }}'>
     <thead><tr><th class="log-select"><input type="checkbox" data-log-select-all aria-label="Select all visible requests"></th><th class="log-open">{% if reading.entries %}<button type="button" class="log-open-button" data-log-open-all aria-expanded="false" aria-label="Timings of every request"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 6 4 4-4 4"></path></svg></button>{% else %}<span class="visually-hidden">Timings</span>{% endif %}</th>{{ sort.heading(log_sorts.time, 'Time') }}{{ sort.heading(log_sorts.node, 'Cluster / node') }}{{ sort.heading(log_sorts.client, 'Client') }}{{ sort.heading(log_sorts.request, 'Request') }}{{ sort.heading(log_sorts.status, 'Status') }}{{ sort.heading(log_sorts.destination, 'Destination') }}{% if waf_page %}{{ sort.heading(log_sorts.rule, 'Rule') }}{% else %}{{ sort.heading(log_sorts.bytes, 'Bytes') }}{% endif %}</tr></thead>
     <tbody>{% for entry in reading.entries %}<tr data-log-row data-export-time="{{ entry.at | shown_at }}" data-export-cluster="{{ entry.cluster }}" data-export-node="{{ entry.node }}" data-export-client="{{ entry.client }}" data-export-method="{{ entry.method }}" data-export-host="{{ entry.host }}" data-export-path="{{ entry.path }}" data-export-status="{{ entry.status or '' }}" data-export-destination="{{ entry.server if entry.server and entry.server != '<NOSRV>' else '—' }}" data-export-bytes="{{ entry.bytes }}" data-export-rule="{{ entry.rule.partition(':')[0] if entry.rule else '' }}" data-export-mode="{{ rule_action(entry.rule) }}" data-export-protocol="{{ entry.protocol }}" data-export-request-id="{{ entry.request_id }}" data-export-proxy="{{ entry.proxy }}">
       <td class="log-select"><input type="checkbox" data-log-select aria-label="Select request at {{ entry.at | shown_at }}"></td>
@@ -49,11 +71,11 @@
     {#- The request's timings (B496, 1), under its row until the arrow opens them; logs.js keeps the two together across pages. First its proxy, where certain, and the setting its rule answers to (B550). -#}
     <tr class="log-timings" id="log-timings-{{ loop.index }}" data-log-timings hidden><td></td><td></td><td colspan="7"><div class="log-timing-line">{% if entry.proxy %}{% set proxy_page = '/proxies/' ~ entry.cluster ~ '/' ~ entry.proxy %}{% set setting = rule_setting(entry.rule, editable) %}<span class="log-owner"><span><em>Proxy</em><a class="text-link" href="{{ proxy_page }}">{{ entry.proxy }}</a></span>{% if setting %}<a class="text-link" href="{{ proxy_page }}{{ setting[1] }}">{{ setting[0] }}</a>{% endif %}</span>{% endif %}{% for label, value in entry.timings %}<span><em>{{ label }}</em>{{ value }}</span>{% endfor %}{% if entry.ended %}<span class="log-ended">{{ entry.ended }}</span>{% endif %}{% if entry.protocol %}<span>{{ entry.protocol }}</span>{% endif %}{% if entry.request_id %}<span><em>ID</em><span class="log-request-id">{{ entry.request_id }}</span></span>{% endif %}</div></td></tr>{% else %}<tr><td colspan="9"><div class="empty-state"><div><strong>No matching requests</strong><span>A filter searches every stored request; the view shows at most the {{ max_lines }} newest matches.</span></div></div></td></tr>{% endfor %}</tbody>
   </table>
-</div>
-{% if reading.entries %}<nav class="log-pagination" aria-label="Traffic log pages">
+</div>{% endif %}
+{% if rows %}<nav class="log-pagination" aria-label="Traffic log pages">
   <label>Rows per page <select data-log-page-size><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select></label>
-  <span data-log-page-range aria-live="polite">1–{{ [reading.entries | length, 50] | min }} of {{ reading.entries | length }}</span>
-  <div><button class="secondary-button" type="button" data-log-page-previous disabled>Previous</button><button class="secondary-button" type="button" data-log-page-next{% if reading.entries | length <= 50 %} disabled{% endif %}>Next</button></div>
+  <span data-log-page-range aria-live="polite">1–{{ [rows | length, 50] | min }} of {{ rows | length }}</span>
+  <div><button class="secondary-button" type="button" data-log-page-previous disabled>Previous</button><button class="secondary-button" type="button" data-log-page-next{% if rows | length <= 50 %} disabled{% endif %}>Next</button></div>
 </nav>{% endif %}
 {% else %}
 <div class="empty-page"><h2>Traffic logging is off</h2><p>Turned off by <code>[traffic_logs]</code> in the platform configuration, or platform step 13 has not run.</p></div>

@@ -130,12 +130,73 @@ class TheRig(unittest.TestCase):
         with self.assertRaises(RIG.RegressionError):
             RIG.rig_version("FROM ghcr.io/coreruleset/go-ftw:latest", "go-ftw", where="x")
 
-    def test_our_list_is_a_mapping_of_test_to_reason(self) -> None:
-        ours = yaml.safe_load((BASE / RIG.OUR_IGNORES).read_text()) or {}
-        self.assertIsInstance(ours, dict)
-        for test, reason in ours.items():
-            self.assertRegex(test, r"^\d{6}-\d+$")
-            self.assertTrue(str(reason).strip())
+    def test_our_list_is_a_mapping_of_test_to_reason_per_suite(self) -> None:
+        ours_crs, ours_plugins = RIG.expected_failures((BASE / RIG.OUR_IGNORES).read_text())
+        engine = load("crs_regression_engine", RIG.ENGINE_TOOL)
+        self.assertLessEqual(set(ours_plugins), set(engine.PLUGINS))
+        for test, reason in [
+            *ours_crs.items(),
+            *(i for o in ours_plugins.values() for i in o.items()),
+        ]:
+            with self.subTest(test):
+                self.assertRegex(test, r"^\d{6,7}-\d+$")
+                self.assertTrue(reason.strip())
+
+    def test_a_list_of_another_shape_is_refused(self) -> None:
+        for text in (
+            "941100-1: a reason\n",
+            "crs: []\n",
+            "plugins: {nextcloud: [9508118-1]}\n",
+            "crs: {}\nother: {}\n",
+        ):
+            with self.subTest(text), self.assertRaises(RIG.RegressionError):
+                RIG.expected_failures(text)
+        self.assertEqual(RIG.expected_failures(""), ({}, {}))
+
+    def test_a_plugin_runs_where_the_generator_includes_it(self) -> None:
+        """B569, B573: after the setup and the XML attribute switch, the raw body, then the plugin."""
+
+        self.setup_file(3, 4, 5)
+        text = RIG.engine_configuration(
+            ENGINE,
+            self.crs,
+            self.work,
+            (
+                ["plugins/a-rule-exclusions-config.conf", "plugins/a-rule-exclusions-before.conf"],
+                ["plugins/a-rule-exclusions-after.conf"],
+            ),
+        )
+        lines = [line.strip() for line in text.splitlines()]
+        at = lines.index(f"Include {self.crs}/crs-setup.conf.example")
+        self.assertIn("setvar:tx.crs_xml_attr_inspect=1", lines[at + 1])
+        self.assertEqual(
+            lines[at + 2 : at + 5],
+            [
+                RIG.RAW_BODY,
+                f"Include {self.crs}/plugins/a-rule-exclusions-config.conf",
+                f"Include {self.crs}/plugins/a-rule-exclusions-before.conf",
+            ],
+        )
+        rules = lines.index(f"Include {self.crs}/rules/*.conf")
+        self.assertEqual(
+            lines[rules + 1], f"Include {self.crs}/plugins/a-rule-exclusions-after.conf"
+        )
+        self.assertNotIn("RAW", RIG.engine_configuration(ENGINE, self.crs, self.work))
+
+    def test_the_raw_body_is_the_generators(self) -> None:
+        from haprion.generate import WAF_RAW_BODY
+
+        self.assertEqual(RIG.RAW_BODY, WAF_RAW_BODY)
+
+    def test_the_tests_of_ours_that_passed_are_read_from_go_ftws_summary(self) -> None:
+        output = (
+            '{"level":"notice","message":"running"}\n'
+            '{"run":2,"success":["9508111-1"],"failed":["9508118-1"],"skipped":[],"ignored":[]}\n'
+        )
+        self.assertEqual(RIG.passed_of_ours(output), ["9508111-1"])
+        self.assertEqual(RIG.passed_of_ours('{"run":1,"success":null,"failed":["x-1"]}'), [])
+        with self.assertRaises(RIG.RegressionError):
+            RIG.passed_of_ours("nothing here\n")
 
 
 if __name__ == "__main__":

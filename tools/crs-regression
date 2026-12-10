@@ -3,6 +3,7 @@
 
     tools/crs-regression --source <tree> --packages <dir> --cache <dir>
                          [--haproxy /usr/sbin/haproxy] [--include <regex>]
+                         [--suite crs|<plugin> ...]
 
 The engine package's binary, the rule set package's rules and the installed
 HAProxy, with go-ftw sending each of the rule set's test requests through them
@@ -20,8 +21,16 @@ patched around. The tests come from the rule set's full source at the pinned
 version, checked against its signature. go-ftw and the backend are built with
 the pinned Go, at the versions the rig names.
 
+Then each exclusion plugin the rule set package carries (B569): its own
+regression tests from its pinned archive, through the plugin's files as the
+package has them, included where the generator includes them, with the body
+no parser claims read whole as the generator has it (B573). One run per
+plugin, as an object runs one.
+
 What we expect to fail beyond upstream's list is in tests/crs-regression.yml,
-each with its reason. A failure in neither list fails the run.
+each with its reason: the rule set's under `crs`, a plugin's under its name.
+A failure in neither list fails the run, and so does one of ours that passes:
+those are run again on their own, and a list nobody prunes says nothing.
 """
 
 from __future__ import annotations
@@ -29,6 +38,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import json
 import os
 import re
 import shutil
@@ -132,6 +142,15 @@ DPKG_DEB = "/usr/bin/dpkg-deb"
 #
 USER_AGENT = "haprion-crs-regression"
 # Ports of their own: 8080 is the management interface's on a manager.
+#
+# The generator's directive for a body no parser claims on an object with an
+# application (`generate.WAF_RAW_BODY`), which this file cannot import; held to
+# it by tests/test_crs_regression.py.
+#
+RAW_BODY = (
+    'SecRule REQBODY_PROCESSOR "!@rx (?:URLENCODED|MULTIPART|XML|JSON)" '
+    '"id:200010,phase:1,t:none,pass,nolog,ctl:requestBodyProcessor=RAW"'
+)
 HAPROXY_PORT = 18080
 BACKEND_PORT = 18081
 ENGINE_PORT = 19000
@@ -216,22 +235,39 @@ def go_install(go: Path, module: str, bin_dir: Path, cache: Path, work: Path) ->
     )
 
 
-def engine_configuration(rig: str, crs: Path, work: Path) -> str:
+def engine_configuration(
+    rig: str, crs: Path, work: Path, plugin: tuple[list[str], list[str]] | None = None
+) -> str:
+    """Upstream's engine configuration on our rules, and a plugin's around them.
+
+    `plugin` is a plugin's files relative to `crs`: what runs ahead of the
+    rules (its configuration, then its before-rules) and what runs after.
+    """
     where = "ftw/coraza-spoa.yaml"
     text = replaced(rig, "bind: 0.0.0.0:9000", f"bind: 127.0.0.1:{ENGINE_PORT}", where=where)
+    ahead, after = plugin or ([], [])
     #
     # The rule set's own test setup turns on what its LTS line ships off: the
     # inspection of XML attribute values (GHSA-6jp8-c2w2-x7wr; its tests/
     # docker-compose.yml, id 900511), which its tests of that advisory expect.
+    # The generator turns it on for every object (900510, B338); a plugin
+    # follows it, as there.
     #
     text = replaced(
         text,
         "Include @crs-setup.conf.example",
         f"Include {crs}/crs-setup.conf.example\n"
-        '      SecAction "id:900511,phase:1,pass,nolog,setvar:tx.crs_xml_attr_inspect=1"',
+        '      SecAction "id:900511,phase:1,pass,nolog,setvar:tx.crs_xml_attr_inspect=1"'
+        + "".join(f"\n      {line}" for line in ([RAW_BODY] if plugin else []))
+        + "".join(f"\n      Include {crs}/{path}" for path in ahead),
         where=where,
     )
-    text = replaced(text, "Include @owasp_crs/*.conf", f"Include {crs}/rules/*.conf", where=where)
+    text = replaced(
+        text,
+        "Include @owasp_crs/*.conf",
+        f"Include {crs}/rules/*.conf" + "".join(f"\n      Include {crs}/{path}" for path in after),
+        where=where,
+    )
     #
     # The rig sets the later phases' default actions for the rule set compiled
     # into the engine, whose setup does not; ours sets them itself, and the
@@ -312,7 +348,113 @@ def running(command: list[str], log: Path, port: int) -> Iterator[None]:
                 process.kill()
 
 
-def run(source: Path, packages: Path, cache: Path, haproxy: Path, include: str | None) -> int:
+def expected_failures(text: str) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """Ours, read from tests/crs-regression.yml: the rule set's, and each plugin's."""
+    data = yaml.safe_load(text) or {}
+    if not isinstance(data, dict) or set(data) - {"crs", "plugins"}:
+        raise RegressionError(f"{OUR_IGNORES} holds `crs` and `plugins` and nothing else")
+    crs = {} if data.get("crs") is None else data["crs"]
+    plugins = {} if data.get("plugins") is None else data["plugins"]
+    if not isinstance(crs, dict) or not isinstance(plugins, dict):
+        raise RegressionError(f"{OUR_IGNORES}: `crs` and `plugins` are mappings")
+    for name, listed in plugins.items():
+        if not isinstance(listed, dict):
+            raise RegressionError(f"{OUR_IGNORES}: plugins.{name} is a mapping of test to reason")
+    return (
+        {str(k): str(v) for k, v in crs.items()},
+        {str(n): {str(k): str(v) for k, v in listed.items()} for n, listed in plugins.items()},
+    )
+
+
+def passed_of_ours(output: str) -> list[str]:
+    """The tests go-ftw's JSON summary, its last line of the kind, names as passed."""
+    for line in reversed(output.splitlines()):
+        line = line.strip()
+        if line.startswith("{") and '"success"' in line:
+            stats = json.loads(line)
+            return sorted(str(test) for test in stats.get("success") or [])
+    raise RegressionError(f"go-ftw gave no summary:\n{output[-2000:]}")
+
+
+def suite(
+    name: str,
+    tests: Path,
+    engine_text: str,
+    ours: dict[str, str],
+    *,
+    rig: Path,
+    work: Path,
+    binary: Path,
+    haproxy: Path,
+    go_ftw: Path,
+    include: str | None,
+) -> list[str]:
+    """One run of go-ftw over `tests`; what was wrong with it, nothing when nothing was."""
+    (work / "coraza-spoa.yaml").write_text(engine_text)
+    for log in ("ftw.log", "ftw-audit.log", "ftw-spoa.log"):
+        (work / log).write_text("")
+
+    def ftw(ignores: dict[str, str], extra: list[str]) -> subprocess.CompletedProcess[str]:
+        (work / "ftw.yml").write_text(
+            ftw_configuration((rig / "ftw.yml").read_text(), ignores, work)
+        )
+        command = [
+            str(go_ftw),
+            "run",
+            "-d",
+            str(tests),
+            "--config",
+            str(work / "ftw.yml"),
+            "--show-failures-only",
+            "--read-timeout=10s",
+            "--max-marker-retries=50",
+            *extra,
+        ]
+        print("+", name, " ".join(command), flush=True)
+        return subprocess.run(  # noqa: S603 - built here
+            command, check=False, cwd=work, capture_output=True, text=True
+        )
+
+    problems = []
+    with (
+        running(
+            [str(binary), "--config", str(work / "coraza-spoa.yaml")],
+            work / f"engine-{name}.log",
+            ENGINE_PORT,
+        ),
+        running(
+            [str(haproxy), "-db", "-f", str(work / "haproxy.cfg")],
+            work / f"haproxy-{name}.log",
+            HAPROXY_PORT,
+        ),
+    ):
+        done = ftw(ours, ["-i", include] if include else [])
+        print(done.stdout + done.stderr, flush=True)
+        if done.returncode != 0:
+            problems.append(f"{name}: go-ftw exited {done.returncode}")
+        #
+        # Ours once more, alone and not ignored: each must still fail, or the
+        # reason given for it no longer holds.
+        #
+        chosen = sorted(t for t in ours if include is None or re.search(include, t))
+        if chosen:
+            again = ftw(
+                {},
+                ["-i", "^(?:" + "|".join(re.escape(t) for t in chosen) + ")$", "-o", "json"],
+            )
+            for test in passed_of_ours(again.stdout):
+                problems.append(f"{name}: {test} passes; remove it from {OUR_IGNORES}")
+    return problems
+
+
+def run(
+    source: Path,
+    packages: Path,
+    cache: Path,
+    haproxy: Path,
+    include: str | None,
+    only: list[str] | None = None,
+) -> int:
     source = source.resolve(strict=True)
     cache = cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
@@ -323,6 +465,9 @@ def run(source: Path, packages: Path, cache: Path, haproxy: Path, include: str |
     work.mkdir(mode=0o700)
     sources = cache / "sources"
     sources.mkdir(exist_ok=True)
+    unknown = sorted(set(only or ()) - {"crs", *engine.PLUGINS})
+    if unknown:
+        raise RegressionError(f"no suite named {', '.join(unknown)}")
 
     # The packages under test.
     binary = (
@@ -368,50 +513,75 @@ def run(source: Path, packages: Path, cache: Path, haproxy: Path, include: str |
         go_install(go, f"github.com/coreruleset/go-ftw/v2@v{ftw_version}", bin_dir, cache, work)
         go_install(go, f"github.com/coreruleset/albedo@v{backend_version}", bin_dir, cache, work)
 
-    ours = yaml.safe_load((source / OUR_IGNORES).read_text()) or {}
-    (work / "coraza-spoa.yaml").write_text(
-        engine_configuration((rig / "coraza-spoa.yaml").read_text(), crs, work)
-    )
+    ours_crs, ours_plugins = expected_failures((source / OUR_IGNORES).read_text())
+    strays = sorted(set(ours_plugins) - set(engine.PLUGINS))
+    if strays:
+        raise RegressionError(f"{OUR_IGNORES} names plugins the package has not: {strays}")
     (work / "haproxy.cfg").write_text(
         haproxy_configuration((rig / "haproxy/haproxy.cfg").read_text(), work)
     )
     shutil.copy(rig / "haproxy/coraza.cfg", work / "coraza.cfg")
-    (work / "ftw.yml").write_text(ftw_configuration((rig / "ftw.yml").read_text(), ours, work))
-    for log in ("ftw.log", "ftw-audit.log", "ftw-spoa.log"):
-        (work / log).touch()
 
-    command = [
-        str(bin_dir / "go-ftw"),
-        "run",
-        "-d",
-        str(tests),
-        "--config",
-        str(work / "ftw.yml"),
-        "--show-failures-only",
-        "--read-timeout=10s",
-        "--max-marker-retries=50",
+    # The suites: the rule set's, then each plugin's with the plugin's files.
+    suites: list[tuple[str, Path, str, dict[str, str]]] = [
+        (
+            "crs",
+            tests,
+            engine_configuration((rig / "coraza-spoa.yaml").read_text(), crs, work),
+            ours_crs,
+        )
     ]
-    if include:
-        command += ["-i", include]
-    with (
-        running(
-            [str(bin_dir / "albedo"), "--port", str(BACKEND_PORT)],
-            work / "backend.log",
-            BACKEND_PORT,
-        ),
-        running(
-            [str(binary), "--config", str(work / "coraza-spoa.yaml")],
-            work / "engine.log",
-            ENGINE_PORT,
-        ),
-        running(
-            [str(haproxy), "-db", "-f", str(work / "haproxy.cfg")],
-            work / "haproxy.log",
-            HAPROXY_PORT,
-        ),
+    for name, pinned in sorted(engine.PLUGINS.items()):
+        if only and name not in only:
+            continue
+        files = [f"plugins/{name}-rule-exclusions-{part}.conf" for part in engine.PLUGIN_PARTS]
+        present = [path for path in files if file_state.is_file(crs / path)]
+        for part in engine.PLUGIN_REQUIRED:
+            if f"plugins/{name}-rule-exclusions-{part}.conf" not in present:
+                raise RegressionError(
+                    f"the rule set package has no {name}-rule-exclusions-{part}.conf"
+                )
+        plugin_archive = release.fetched(sources, pinned.file, pinned.url, pinned.sha256)
+        plugin_tests = (
+            unpack(plugin_archive, pinned.top, work / f"plugin-{name}") / "tests/regression"
+        )
+        if not file_state.is_dir(plugin_tests) or not any(plugin_tests.rglob("*.yaml")):
+            raise RegressionError(f"the {name} plugin's archive holds no tests/regression")
+        ahead = [path for path in present if not path.endswith("-after.conf")]
+        after = [path for path in present if path.endswith("-after.conf")]
+        suites.append(
+            (
+                name,
+                plugin_tests,
+                engine_configuration(
+                    (rig / "coraza-spoa.yaml").read_text(), crs, work, (ahead, after)
+                ),
+                ours_plugins.get(name, {}),
+            )
+        )
+    if only and "crs" not in only:
+        suites = suites[1:]
+
+    problems: list[str] = []
+    with running(
+        [str(bin_dir / "albedo"), "--port", str(BACKEND_PORT)], work / "backend.log", BACKEND_PORT
     ):
-        print("+", " ".join(command), flush=True)
-        return subprocess.run(command, check=False, cwd=work).returncode  # noqa: S603 - built here
+        for name, suite_tests, engine_text, ours in suites:
+            problems += suite(
+                name,
+                suite_tests,
+                engine_text,
+                ours,
+                rig=rig,
+                work=work,
+                binary=binary,
+                haproxy=haproxy,
+                go_ftw=bin_dir / "go-ftw",
+                include=include,
+            )
+    for problem in problems:
+        print(f"crs-regression: {problem}", file=sys.stderr)
+    return 1 if problems else 0
 
 
 def download(url: str, path: Path) -> None:
@@ -440,9 +610,14 @@ def main() -> int:
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--haproxy", type=Path, default=Path("/usr/sbin/haproxy"))
     parser.add_argument("--include", help="only the tests whose ids match this expression")
+    parser.add_argument(
+        "--suite",
+        action="append",
+        help="only this suite: crs, or a plugin's name (nextcloud ...); may be given again",
+    )
     args = parser.parse_args()
     try:
-        return run(args.source, args.packages, args.cache, args.haproxy, args.include)
+        return run(args.source, args.packages, args.cache, args.haproxy, args.include, args.suite)
     except (RegressionError, OSError, subprocess.CalledProcessError, ValueError) as exc:
         parser.exit(2, f"crs-regression: {exc}\n")
 

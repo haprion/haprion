@@ -2253,6 +2253,7 @@ waf:
   on_engine_error: deny    # deny (the default) or allow
   paranoia: 1              # CRS paranoia level, 1 to 4
   observe: 2               # optional: a higher level whose rules run beside the blocking ones and do not block, 2 to 4
+  application: nextcloud   # optional: the rule set's own exceptions for nextcloud, phpmyadmin or wordpress
   exceptions:              # false alarms let through, each as narrow as it can be
     - rule: 942100         # a CRS rule ID
       field: ARGS:q        # optional: one part of the request; absent = all of it
@@ -2292,6 +2293,23 @@ Make exceptions for the false alarms there, with *Allow*, as for any finding. Th
 level and remove `observe`; nothing moves up by itself. A finding keeps the level it matched under, so the
 week before the change still reads as observed. Observing a level costs what blocking at it costs: the
 engine runs the same rules. In the form, *Observe level* offers only levels above *Strictness level*.
+
+**Ready-made exceptions for a known application.** Nextcloud, WordPress and phpMyAdmin send requests the
+rule set takes for attacks: file sync, calendars and contacts, editors, imports. The rule set's own project
+keeps exceptions for each of them, as a plugin. Choose the application under *Application exceptions* in the
+object's WAF group, or write `application:` in the object. The exceptions then apply to that object only, and
+its card on *WAF logs* names the application.
+
+A plugin takes rules away only for the application's own requests. Everything else is inspected as before,
+at the object's paranoia level and with its own exceptions. A false alarm the plugin does not cover is
+handled with an exception, as on any object.
+
+On such an object, a body that is not a form, JSON or XML - a calendar, a contact card, a plain-text file -
+is inspected as one piece of text, which is what the plugins expect. Without an application, the engine reads
+such a body as form fields: stricter, and with more false alarms.
+
+The plugins come with the rule set package (`haprion-crs`). Each is pinned and checked like the rules: its
+own tests run through the engine before a new version is taken.
 
 **Exceptions** are as narrow as the finding allows.
 
@@ -5529,7 +5547,7 @@ What a token can read:
 | `/clusters/{cluster}/objects/{name}/blocks` | The addresses blocked on the object now, with `block_for` (how long a block lasts; null where the object has no dynamic blocking), the time left and `reason` (`requests`, `errors`, `connections`, `manual` for an address placed through the API, `rule` for a deny rule in block mode, `paths` for denied paths in block mode, or null where the block does not say), and `read`: true where every node has lately reported its blocks, so an empty list means nothing is blocked, false where a node did not say or the reading is old. A *Block* token reads this too, for the proxies it may block on |
 | `/certificates` | The certificates, when they end and where they are (`limit`). `registry` says what the list is: `read` (the registry), `unreadable` (the registry could not be read, or not yet: the list is what the clusters say they serve, `stale` is true and an empty list says nothing) or `none` (the installation declares no registry: the clusters' own lists). |
 | `/clusters/{cluster}/traffic` | The traffic log (`from`, `to`, `inserted_after`, `status`, `q`, `object`, `waf`, `limit`, `before`). `waf=hits` keeps the requests a rule met - an access rule, dynamic blocking or the WAF, including one served because only an observed WAF level found something (`rule` is `crs:observe`, `rule_action` is `observed`) - `waf=blocking` those a rule refused or would have refused, `waf=observed` only the observed ones, and `waf=none` the rest; a request its client cancelled while the WAF was checking it is under `none`. `q` is the page's search, as [described](#a-basic-log-viewer-on-purpose) for the page. Without `from` it reads the hour before `to`, or before now; the answer says the `from` and `to` it read. Both ends are included. When `truncated` is true, `next` is where the next page begins: pass it as `before`, with the same other parameters, and each request is listed once even where several share a time. The place also holds the window the first page was read from, so a later page stays in it when the call named no `from`. Each request's `proxy` is the object it belongs to, as the page's row says, or empty where that is not certain |
-| `/clusters/{cluster}/waf/findings`, `…/waf/exceptions` | What the WAF found, and what its exceptions let through, over the last `days` days (in the answer). The newest findings are given, blocking and observed ones counted apart, so observed ones never push out what blocks; `truncated` says when older ones were left out of either class, `truncated_blocking` when older ones that block were, and `truncated_observed` when older observed ones were. The exceptions answer carries `truncated` too: where it is true, `not_working` is read from the newest findings only, so a false is not an answer. The exceptions and findings include what an admin has drafted and not yet published (`in_draft`). Per object, `observe` is the level it observes and `requests_observed` and `clients_observed` count what only that level found; per finding, `observed` says it matched above the strictness and `level` is the rule's |
+| `/clusters/{cluster}/waf/findings`, `…/waf/exceptions` | What the WAF found, and what its exceptions let through, over the last `days` days (in the answer). The newest findings are given, blocking and observed ones counted apart, so observed ones never push out what blocks; `truncated` says when older ones were left out of either class, `truncated_blocking` when older ones that block were, and `truncated_observed` when older observed ones were. The exceptions answer carries `truncated` too: where it is true, `not_working` is read from the newest findings only, so a false is not an answer. The exceptions and findings include what an admin has drafted and not yet published (`in_draft`). Per object, `observe` is the level it observes and `requests_observed` and `clients_observed` count what only that level found, and `application` names the application whose ready-made exceptions it runs (or is null); per finding, `observed` says it matched above the strictness and `level` is the rule's |
 | `/jobs`, `/jobs/{job_id}` | Jobs and how they went (`cluster`, `state`, `limit`); a `cluster` that does not exist and has no jobs is a 404 |
 
 Times are ISO 8601 with their offset, and `from` and `to` take the same. A time without an offset is read as UTC, not as the manager's own zone. A `+` in an offset must be URL-encoded as `%2B`, or it reaches the manager as a space and the call is refused; `curl --data-urlencode` does it. A time before 1970 or after year 9998 is refused. A query parameter a call does not take, such as `since` for `from`, is refused with `bad_input` naming it, never ignored. A server's check is given as a
@@ -6540,6 +6558,15 @@ in the section linked.
   replaced are put back. Install the newer package again, then `haprion-rollback` switches to an older
   release that runs on the schema; for one that does not, the way back is the dump taken before the update
   ([Rolling a release back](#rolling-a-release-back)).
+- **Ready-made WAF exceptions exist for Nextcloud, WordPress and phpMyAdmin only.** The rule set's project
+  has them for Drupal, DokuWiki, phpBB, XenForo and cPanel too, but those have no tests of their own, so
+  nothing shows they work through this engine. Each is added once it has tests that pass
+  ([The WAF engine](#the-waf-engine)).
+- **A few of an application's requests are still found with its exceptions.** With Nextcloud, a WebDAV
+  search is found by rule 942432 at paranoia 4: attribute values in XML bodies are inspected too, and the
+  plugin does not expect that. With phpMyAdmin, importing a compressed SQL dump (`.sql.gz`, `.sql.zip` and the
+  like) is found by rule 932180 at every level: the engine does not name an upload by its field, so the plugin's exception for that field never
+  applies. Let them through with an exception on *WAF logs* ([The WAF engine](#the-waf-engine)).
 - **A request the WAF engine could not read cannot be excepted.** A broken body, a malformed upload or
   arguments past the limit are judged by the object's mode, like a rule set match. But no exception lets
   one through: what was not read cannot be narrowed to a field

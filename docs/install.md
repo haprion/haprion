@@ -163,7 +163,7 @@ ending in `ubuntu26.04_amd64.deb` or `deb13_amd64.deb`. To build the packages yo
 | `haprion-cli` | the manager | the command-line engine, the commands and their sudo rules, and a copy of the node package |
 | `haprion-certbot` | the manager | certbot and the DNS plugins the interface offers |
 | `haprion-scep` | the manager | the SCEP client for certificates from Microsoft AD CS over NDES: Certmonger's programs and their source, from the distribution's own package |
-| `haprion-crs` | the manager | the WAF rules; each release carries them on to the nodes |
+| `haprion-crs` | the manager | the WAF rules, with the rule set's ready-made exceptions for three applications; each release carries them on to the nodes |
 | `haprion-node` | each node | the node's scripts and its preparation step |
 | `haprion-coraza-spoa` | the manager and the nodes | the WAF engine; the CLI release carries a copy, so a node restored onto a new VM gets it back |
 | `haprion-archive-keyring` | the manager and the nodes | the key the repository is signed with |
@@ -686,8 +686,8 @@ pinned version, unless `tools/scep-advisories-accepted.json` records its CVE, wi
 the client as Haprion runs it. One entry covers every distribution's record of that CVE. The build names each
 such entry, and it stops again once the record names a fixed version.
 
-The WAF engine (Coraza SPOA with the OWASP Core Rule Set) is built from pinned upstream sources, and building the
-same version twice gives the same bytes. Before the build, govulncheck checks the source with the pinned Go: the
+The WAF engine (Coraza SPOA with the OWASP Core Rule Set, and the rule set's exclusion plugins for three
+applications) is built from pinned upstream sources, and building the same version twice gives the same bytes. Before the build, govulncheck checks the source with the pinned Go: the
 build stops if the engine can reach a known vulnerability, in its modules or in Go's standard library. A
 vulnerability only in code the engine never calls is reported but does not stop it. Then upstream's own tests run
 – the engine's, Coraza's and the SPOE library's – and the build stops if any fails.

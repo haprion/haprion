@@ -250,9 +250,10 @@ not a design working as written is fixed in the code.
 
 ## Upstream watch
 
-The WAF packages are built from four pins in `tools/build-coraza-package.py` and
+The WAF packages are built from the pins in `tools/build-coraza-package.py` and
 `tools/build-release-packages`: the Coraza SPOA engine (a commit), the OWASP Core Rule Set (an LTS
-release), the Go that compiles the engine and the govulncheck that reads it. Every night
+release), the rule set's exclusion plugins the package carries (each release by the commit its tag
+names), the Go that compiles the engine and the govulncheck that reads it. Every night
 `.github/workflows/upstream-watch.yml`:
 
 1. runs govulncheck on the pinned engine and asks OSV about the SCEP client's pinned certmonger
@@ -265,12 +266,17 @@ release), the Go that compiles the engine and the govulncheck that reads it. Eve
    affected by any more
 2. asks upstream what is newer (`tools/upstream-watch check`), verifies it - the rule set's signature
    against `keys/upstream/coreruleset.asc`, the Go archive against go.dev's digest, the engine by the
-   commit its release tag names - and rewrites the pins on the branch `upstream-watch`, with one pull
-   request open for it. A major update is never written: it opens an issue that needs a decision
+   commit its release tag names, a plugin likewise - and rewrites the pins on the branch
+   `upstream-watch`, with one pull request open for it. A major update is never written: it opens an
+   issue that needs a decision. The same run reads the newest release of each official plugin the
+   package leaves out for want of tests of its own (`WAITING_FOR_TESTS`); one that now carries tests
+   opens an issue, for a person to run them through `tools/crs-regression` first
 3. has that pull request merged once every check on it passed - among them the rule set's own regression
    tests (`tools/crs-regression`: go-ftw through the built engine and rules behind the HAProxy branch
    the nodes run, in the rig the engine's source carries, with its list of tests known to fail
-   through HAProxy and ours in `tests/crs-regression.yml`), and the installation test on the latest
+   through HAProxy and ours in `tests/crs-regression.yml`; then each carried plugin's own tests, with
+   the plugin's files from the built package included where the generator includes them, and each of
+   our expected failures run again alone, failing the run if it passes), and the installation test on the latest
    release's packages with the proposal's engine and rules in place of the release's, which is what
    the repository serves once it is merged - each upstream release is two days old, and it is not
    labelled `hold`. The label `no-cooldown` lifts the wait; nothing lifts the major rule.
@@ -283,8 +289,9 @@ release), the Go that compiles the engine and the govulncheck that reads it. Eve
    no upgrade clears - no fixed version yet, or one the project's own constraints keep out - opens
    an issue; until the lock moves, the gate fails on it on every pull request
 
-What counts as major: for the engine a `0.y` step, for the rule set a new LTS line, for Go a new
-line, for govulncheck a new major version.
+What counts as major: for the engine a `0.y` step, for the rule set a new LTS line, for a plugin and
+for govulncheck a new major version, for Go a new line. A plugin's new release moves the rule set
+package's revision, since the rule set's version stays.
 
 The merges are `.github/workflows/upstream-merge.yml`'s, every hour, so a proposal goes in within the
 hour its checks pass rather than the next night. The same workflow merges Dependabot's updates of the

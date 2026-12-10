@@ -130,7 +130,8 @@ the machines must reach. The [user manual](docs/user-manual.md) covers everythin
   nodes without a deploy; private networks are never refused, and a failed fetch keeps the last good list
 - Strict SNI per virtual address: a TLS client that names no host a certificate there covers is refused
 - a WAF engine (Coraza with the OWASP Core Rule Set), in log or block mode per object, with
-  exceptions made from the findings
+  exceptions made from the findings, and the rule set's own ready-made ones for Nextcloud, WordPress
+  and phpMyAdmin
 - an advanced configuration layer per object, behind a feature switch, for what the forms do not
   cover
 

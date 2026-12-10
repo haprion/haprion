@@ -52,6 +52,13 @@ def listing(deb: Path) -> dict[str, str]:
     return rows
 
 
+def data_member(deb: Path) -> bytes:
+    """The package's file tree, uncompressed, as dpkg-deb gives it."""
+    return subprocess.run(  # fixed reader, test package
+        ["/usr/bin/dpkg-deb", "--fsys-tarfile", str(deb)], check=True, capture_output=True
+    ).stdout
+
+
 def field(deb: Path, name: str) -> str:
     return subprocess.run(  # fixed reader, test package
         ["/usr/bin/dpkg-deb", "--field", str(deb), name], check=True, capture_output=True, text=True
@@ -93,6 +100,35 @@ class Packages(unittest.TestCase):
         )
         return self.tool.Source(
             "crs.tar.gz", digest, "coreruleset-9.9.9", "9.9.9", "https://example.org/r"
+        )
+
+    def plugin_source(self, name: str, members: dict[str, bytes] | None = None) -> Any:
+        top = f"{name}-rule-exclusions-plugin-{'a' * 40}"
+        members = (
+            {
+                f"{top}/LICENSE": f"{name} licence\n".encode(),
+                f"{top}/plugins/{name}-rule-exclusions-config.conf": b"# config\n",
+                f"{top}/plugins/{name}-rule-exclusions-before.conf": b"# before\n",
+                f"{top}/tests/regression/{name}/1.yaml": b"tests: []\n",
+            }
+            if members is None
+            else {f"{top}/{path}": data for path, data in members.items()}
+        )
+        digest = archive(self.sources / f"{top}.tar.gz", members)
+        return self.tool.Source(
+            f"{top}.tar.gz", digest, top, "1.0.0", f"https://example.org/{name}"
+        )
+
+    def build_rules(self, plugins: dict[str, Any] | None = None, output: str = "out") -> Path:
+        out = self.root / output
+        out.mkdir()
+        return Path(
+            self.tool.build_crs(
+                self.sources,
+                out,
+                source=self.crs_source(),
+                plugins={"alpha": self.plugin_source("alpha")} if plugins is None else plugins,
+            )
         )
 
     def build_coraza(self, source: Any, output: str) -> Path:
@@ -202,9 +238,7 @@ class Packages(unittest.TestCase):
         self.assertIn("no bind port", done.stderr)
 
     def test_the_rule_set_package_holds_rules_and_setup_but_not_docs(self) -> None:
-        out = self.root / "out"
-        out.mkdir()
-        deb = self.tool.build_crs(self.sources, out, source=self.crs_source())
+        deb = self.build_rules()
         self.assertEqual(deb.name, f"haprion-crs_9.9.9-{self.tool.CRS_REVISION}_all.deb")
         rows = listing(deb)
         share = "/usr/share/haprion/crs"
@@ -215,13 +249,104 @@ class Packages(unittest.TestCase):
             f"{share}/VERSION",
         ):
             self.assertIn(path, rows)
-        self.assertFalse(any("/docs/" in p or "/plugins/" in p for p in rows))
+        self.assertFalse(any("/docs/" in p or p.endswith("/README.md") for p in rows))
+
+    def test_the_rule_set_package_holds_each_plugins_rule_files_and_licence(self) -> None:
+        plugins = {
+            "alpha": self.plugin_source("alpha"),
+            "beta": self.plugin_source(
+                "beta",
+                {
+                    "LICENSE": b"beta licence\n",
+                    "plugins/beta-rule-exclusions-config.conf": b"# config\n",
+                    "plugins/beta-rule-exclusions-before.conf": b"# before\n",
+                    "plugins/beta-rule-exclusions-after.conf": b"# after\n",
+                },
+            ),
+        }
+        rows = listing(self.build_rules(plugins))
+        share = "/usr/share/haprion/crs/plugins"
+        self.assertEqual(
+            sorted(p for p in rows if p.startswith(f"{share}/") and not p.endswith("/")),
+            [
+                f"{share}/alpha-rule-exclusions-before.conf",
+                f"{share}/alpha-rule-exclusions-config.conf",
+                f"{share}/beta-rule-exclusions-after.conf",
+                f"{share}/beta-rule-exclusions-before.conf",
+                f"{share}/beta-rule-exclusions-config.conf",
+            ],
+        )
+        for name in plugins:
+            self.assertIn(
+                f"/usr/share/doc/haprion-crs/{name}-rule-exclusions-plugin/copyright", rows
+            )
+        # The plugin's tests stay out: they are for tools/crs-regression, not the nodes.
+        self.assertFalse(any("/tests/" in p for p in rows))
+
+    def test_a_plugin_file_of_another_kind_is_refused(self) -> None:
+        for extra in ("plugins/README.md", "plugins/beta-rule-exclusions-before.conf"):
+            with self.subTest(extra=extra):
+                plugin = self.plugin_source(
+                    "alpha",
+                    {
+                        "LICENSE": b"x\n",
+                        "plugins/alpha-rule-exclusions-config.conf": b"#\n",
+                        "plugins/alpha-rule-exclusions-before.conf": b"#\n",
+                        extra: b"#\n",
+                    },
+                )
+                with self.assertRaisesRegex(ValueError, "is not one of the plugin's files"):
+                    self.build_rules({"alpha": plugin}, output=f"out-{len(extra)}")
+
+    def test_a_plugin_without_its_configuration_or_its_rules_is_refused(self) -> None:
+        for part in ("config", "before"):
+            with self.subTest(missing=part):
+                kept = "before" if part == "config" else "config"
+                plugin = self.plugin_source(
+                    "alpha",
+                    {"LICENSE": b"x\n", f"plugins/alpha-rule-exclusions-{kept}.conf": b"#\n"},
+                )
+                with self.assertRaisesRegex(ValueError, f"no alpha-rule-exclusions-{part}.conf"):
+                    self.build_rules({"alpha": plugin}, output=f"out-{part}")
+
+    def test_a_plugin_archive_that_is_not_the_pinned_one_is_refused(self) -> None:
+        plugin = self.plugin_source("alpha")
+        (self.sources / plugin.file).write_bytes(b"something else")
+        with self.assertRaisesRegex(ValueError, "pinned SHA-256"):
+            self.build_rules({"alpha": plugin})
+
+    def test_the_rule_set_package_is_the_same_bytes_twice(self) -> None:
+        plugins = {"alpha": self.plugin_source("alpha")}
+        first = self.build_rules(plugins, output="a")
+        second = self.build_rules(plugins, output="b")
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+
+    def test_a_newer_plugin_dates_the_package(self) -> None:
+        top = f"alpha-rule-exclusions-plugin-{'a' * 40}"
+        digest = archive(
+            self.sources / "alpha.tar.gz",
+            {
+                f"{top}/LICENSE": b"x\n",
+                f"{top}/plugins/alpha-rule-exclusions-config.conf": b"#\n",
+                f"{top}/plugins/alpha-rule-exclusions-before.conf": b"#\n",
+            },
+            mtime=1_800_000_000,
+        )
+        plugin = self.tool.Source("alpha.tar.gz", digest, top, "1.0.0", "https://example.org/a")
+        deb = self.build_rules({"alpha": plugin})
+        with tarfile.open(fileobj=io.BytesIO(data_member(deb))) as tar:
+            self.assertEqual(max(m.mtime for m in tar.getmembers()), 1_800_000_000)
 
     def test_no_package_claims_another_packages_files(self) -> None:
         out = self.root / "out"
         out.mkdir()
         engine = self.build_coraza(self.coraza_source(), "alone")
-        rules = self.tool.build_crs(self.sources, out, source=self.crs_source())
+        rules = self.tool.build_crs(
+            self.sources,
+            out,
+            source=self.crs_source(),
+            plugins={"alpha": self.plugin_source("alpha")},
+        )
         for deb in (engine, rules):
             with self.subTest(package=deb.name):
                 self.assertEqual(field(deb, "Conflicts"), "")
@@ -345,7 +470,18 @@ class Packages(unittest.TestCase):
             self.tool.build_coraza(self.sources, self.root, out, source=self.coraza_source())
 
     def test_the_pinned_sources_are_well_formed(self) -> None:
-        for source in (self.tool.CORAZA, self.tool.CRS):
+        for name, plugin in self.tool.PLUGINS.items():
+            with self.subTest(plugin=name):
+                # By the commit its tag names, as the engine: the releases are not signed.
+                self.assertRegex(plugin.top, rf"^{name}-rule-exclusions-plugin-[0-9a-f]{{40}}$")
+                self.assertEqual(plugin.file, f"{plugin.top}.tar.gz")
+                self.assertEqual(
+                    plugin.url,
+                    f"https://github.com/coreruleset/{name}-rule-exclusions-plugin/archive/"
+                    f"{plugin.top.rsplit('-', 1)[1]}.tar.gz",
+                )
+                self.assertRegex(plugin.version, r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        for source in (self.tool.CORAZA, self.tool.CRS, *self.tool.PLUGINS.values()):
             self.assertRegex(source.sha256, "^[0-9a-f]{64}$")
             # The release's version, or the full commit it was built from (S04).
             self.assertRegex(source.file, rf"{re.escape(source.version)}|[0-9a-f]{{40}}")

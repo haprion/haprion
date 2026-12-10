@@ -6,9 +6,11 @@ Two Debian packages, one tool (B229):
     coraza  haprion-coraza-spoa  the Coraza SPOA engine, built from source
                                          with a pinned Go; installed on the manager
                                          (validation only) and on every node
-    crs     haprion-crs          the OWASP Core Rule Set files; installed on
-                                         the manager only - releases carry the rules
-                                         to the nodes (managed/waf)
+    crs     haprion-crs          the OWASP Core Rule Set files, and the rule
+                                         set's official exclusion plugins for three
+                                         applications; installed on the manager only -
+                                         releases carry the rules to the nodes
+                                         (managed/waf)
 
 Every input is pinned by SHA-256 below, the Go toolchain by version, and the Go
 modules by the source's own go.sum. The same inputs give the same package bytes:
@@ -45,7 +47,7 @@ from haprion.debian_package import package, write  # the path above comes first
 # changes (the unit, the build), not when the other package does.
 #
 CORAZA_REVISION = "3"
-CRS_REVISION = "1"
+CRS_REVISION = "2"
 GO_VERSION = "go1.27.4"
 GOVULNCHECK_VERSION = "v1.10.0"
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
@@ -158,6 +160,48 @@ CRS = Source(
     url="https://github.com/coreruleset/coreruleset/releases/download/v4.25.2/"
     "coreruleset-4.25.2-minimal.tar.gz",
 )
+#
+# The rule set's official exclusion plugins for an application (B569, B573),
+# each its own repository and release. The releases are not signed, so each is
+# pinned by the commit its tag names, as the engine is. Only those whose own
+# regression tests run through the engine here (tools/crs-regression); the
+# registry's others have none to run (26-12-10). Proposed by tools/upstream-watch.
+#
+NEXTCLOUD_PLUGIN = Source(
+    file="nextcloud-rule-exclusions-plugin-7a61167690fd69af95b64e34d39c8737f4ddca96.tar.gz",
+    sha256="12b0c04c85c0bfffad1f256ab66f692b50dea210e79dc7d16345d3367289b5fe",
+    top="nextcloud-rule-exclusions-plugin-7a61167690fd69af95b64e34d39c8737f4ddca96",
+    version="1.8.1",
+    url="https://github.com/coreruleset/nextcloud-rule-exclusions-plugin/archive/"
+    "7a61167690fd69af95b64e34d39c8737f4ddca96.tar.gz",
+)
+PHPMYADMIN_PLUGIN = Source(
+    file="phpmyadmin-rule-exclusions-plugin-6629e888b9f9fee9ae8288a335233e2f37a5c0a5.tar.gz",
+    sha256="a8de682a5bac8514aab1e2b805e51bc228073b5575f79370a23c807ae847a9e1",
+    top="phpmyadmin-rule-exclusions-plugin-6629e888b9f9fee9ae8288a335233e2f37a5c0a5",
+    version="1.1.0",
+    url="https://github.com/coreruleset/phpmyadmin-rule-exclusions-plugin/archive/"
+    "6629e888b9f9fee9ae8288a335233e2f37a5c0a5.tar.gz",
+)
+WORDPRESS_PLUGIN = Source(
+    file="wordpress-rule-exclusions-plugin-161bb90bb0d543f805fc6cd966a7c53a2e5b08de.tar.gz",
+    sha256="a4e231ed760b119fb21d0afd3f669260c1d6cd7fa93fd501d2ededfce1595e2a",
+    top="wordpress-rule-exclusions-plugin-161bb90bb0d543f805fc6cd966a7c53a2e5b08de",
+    version="1.2.0",
+    url="https://github.com/coreruleset/wordpress-rule-exclusions-plugin/archive/"
+    "161bb90bb0d543f805fc6cd966a7c53a2e5b08de.tar.gz",
+)
+#
+# By the name an object chooses (`waf.application`), which is also the plugin's
+# file prefix: `<name>-rule-exclusions-config.conf` and so on.
+#
+PLUGINS = {
+    "nextcloud": NEXTCLOUD_PLUGIN,
+    "phpmyadmin": PHPMYADMIN_PLUGIN,
+    "wordpress": WORDPRESS_PLUGIN,
+}
+PLUGIN_PARTS = ("config", "before", "after")
+PLUGIN_REQUIRED = ("config", "before")
 
 #
 # The engine reads a configuration only a release provides, so the unit stays
@@ -491,8 +535,15 @@ def build_coraza(
         )
 
 
-def build_crs(source_dir: Path, output_dir: Path, *, source: Source = CRS) -> Path:
+def build_crs(
+    source_dir: Path,
+    output_dir: Path,
+    *,
+    source: Source = CRS,
+    plugins: dict[str, Source] | None = None,
+) -> Path:
     archive = verified(source_dir, source)
+    plugins = PLUGINS if plugins is None else plugins
     with tempfile.TemporaryDirectory(prefix="crs-package-") as directory:
         work = Path(directory)
         tree, epoch = unpack(archive, source, work / "src")
@@ -519,6 +570,19 @@ def build_crs(source_dir: Path, output_dir: Path, *, source: Source = CRS) -> Pa
             (tree / "LICENSE").read_bytes(),
             0o644,
         )
+        for name, plugin in sorted(plugins.items()):
+            files, licence, plugin_epoch = plugin_files(
+                verified(source_dir, plugin), plugin, name, work / f"plugin-{name}"
+            )
+            epoch = max(epoch, plugin_epoch)
+            for file_name, content in files.items():
+                write(root, f"{share}/plugins/{file_name}", content, 0o644)
+            write(
+                root,
+                f"usr/share/doc/haprion-crs/{name}-rule-exclusions-plugin/copyright",
+                licence,
+                0o644,
+            )
         write(root, f"{share}/VERSION", f"{source.version}\n".encode(), 0o644)
         return package(
             root,
@@ -530,11 +594,43 @@ def build_crs(source_dir: Path, output_dir: Path, *, source: Source = CRS) -> Pa
                 "Priority": "optional",
                 "Homepage": "https://coreruleset.org",
                 "Description": "OWASP Core Rule Set for Haprion\n"
-                " The rule files the manager copies into each published cluster release.",
+                " The rule files the manager copies into each published cluster release,\n"
+                " with the rule set's exclusion plugins for " + ", ".join(sorted(plugins)) + ".",
             },
             output_dir,
             epoch,
         )
+
+
+def plugin_files(
+    archive: Path, source: Source, name: str, into: Path
+) -> tuple[dict[str, bytes], bytes, int]:
+    """A plugin's rule files by name, its licence and its newest file time.
+
+    Only the files a plugin is made of - its configuration, and what it runs
+    before and after the rule set - and the first two always: a file of
+    another kind is refused rather than carried unread.
+    """
+
+    tree, epoch = unpack(archive, source, into)
+    directory = tree / "plugins"
+    if not file_state.is_dir(directory):
+        raise ValueError(f"{source.file} holds no plugins/ directory")
+    allowed = {f"{name}-rule-exclusions-{part}.conf" for part in PLUGIN_PARTS}
+    files: dict[str, bytes] = {}
+    for path in sorted(directory.iterdir()):
+        if path.name not in allowed:
+            raise ValueError(f"{source.file}: plugins/{path.name} is not one of the plugin's files")
+        if not file_state.is_file(path):
+            raise ValueError(f"{source.file}: plugins/{path.name} is not a regular file")
+        files[path.name] = path.read_bytes()
+    for part in PLUGIN_REQUIRED:
+        if f"{name}-rule-exclusions-{part}.conf" not in files:
+            raise ValueError(f"{source.file} holds no {name}-rule-exclusions-{part}.conf")
+    licence = tree / "LICENSE"
+    if not file_state.is_file(licence):
+        raise ValueError(f"{source.file} holds no LICENSE")
+    return files, licence.read_bytes(), epoch
 
 
 def main() -> int:

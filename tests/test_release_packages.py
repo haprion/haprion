@@ -71,7 +71,9 @@ class TheToolchainIsPinned(unittest.TestCase):
             os.chdir(directory)
             with (
                 unittest.mock.patch.object(
-                    RELEASE, "engine_tool", return_value=SimpleNamespace(CORAZA=pin, CRS=pin)
+                    RELEASE,
+                    "engine_tool",
+                    return_value=SimpleNamespace(CORAZA=pin, CRS=pin, PLUGINS={}),
                 ),
                 unittest.mock.patch.object(RELEASE, "fetched", side_effect=fetched),
                 self.assertRaises(Stop),
@@ -147,7 +149,9 @@ class TheToolchainIsPinned(unittest.TestCase):
             raise Stop
 
         pin = SimpleNamespace(file="x", url="https://example.org/x", sha256="0" * 64)
-        tool = SimpleNamespace(CORAZA=pin, CRS=pin, scanner_dir=lambda cache: cache / "scanner")
+        tool = SimpleNamespace(
+            CORAZA=pin, CRS=pin, PLUGINS={}, scanner_dir=lambda cache: cache / "scanner"
+        )
         with (
             tempfile.TemporaryDirectory() as directory,
             unittest.mock.patch.object(RELEASE, "engine_tool", return_value=tool),
@@ -157,6 +161,39 @@ class TheToolchainIsPinned(unittest.TestCase):
             tree = self.committed_tree(Path(directory))
             RELEASE.build(tree, Path(directory) / "a", Path("uv"), Path(directory) / "c", "podman")
         self.assertEqual(held, [True])
+
+    def test_every_pinned_archive_is_fetched_the_plugins_too(self) -> None:
+        """B569: the rule set package is built from the plugins' archives as well."""
+
+        class Stop(Exception):
+            pass
+
+        names: list[str] = []
+
+        def fetched(sources: Path, name: str, *_: str) -> Path:
+            names.append(name)
+            return sources / name
+
+        def pin(name: str) -> SimpleNamespace:
+            return SimpleNamespace(file=name, url=f"https://example.org/{name}", sha256="0" * 64)
+
+        tool = SimpleNamespace(
+            CORAZA=pin("engine"),
+            CRS=pin("rules"),
+            PLUGINS={"alpha": pin("alpha"), "beta": pin("beta")},
+            GO_VERSION="go0",
+            scanner_dir=lambda cache: cache / "scanner",
+        )
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            unittest.mock.patch.object(RELEASE, "engine_tool", return_value=tool),
+            unittest.mock.patch.object(RELEASE, "fetched", side_effect=fetched),
+            unittest.mock.patch.object(RELEASE, "go_root", side_effect=Stop),
+            self.assertRaises(Stop),
+        ):
+            tree = self.committed_tree(Path(directory))
+            RELEASE.build(tree, Path(directory) / "a", Path("uv"), Path(directory) / "c", "podman")
+        self.assertEqual(names, ["engine", "rules", "alpha", "beta"])
 
     def test_a_dead_builds_scratch_goes_and_the_builds_own_after_it(self) -> None:
         class Stop(Exception):

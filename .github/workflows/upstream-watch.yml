@@ -8,7 +8,9 @@ name: upstream watch
 #   propose          tools/upstream-watch rewrites the pins on the branch
 #                    `upstream-watch` and keeps one pull request open for it;
 #                    a major update is an issue that needs a decision, never a change;
-#                    an unchanged proposal's failed checks run again
+#                    an unchanged proposal's failed checks run again;
+#                    a rule set plugin left out for want of tests (B573) whose
+#                    newer release has some is an issue for a person
 #   locks            the Python locks against today's advisories (B353): every
 #                    package an advisory names a fix for is upgraded on the
 #                    branch `dependency-watch`, in a pull request of its own that
@@ -37,6 +39,7 @@ env:
   BRANCH: upstream-watch
   VULNERABLE_TITLE: "A pinned upstream component has a known vulnerability"
   MAJOR_TITLE: "Major upstream updates of the WAF packages need a decision"
+  TESTS_TITLE: "A WAF application plugin left out for want of tests now has some"
   LOCKS_BRANCH: dependency-watch
   HELD_TITLE: "A locked dependency has a known vulnerability no upgrade clears"
 
@@ -180,6 +183,40 @@ jobs:
             fi
           elif [[ -n "${open}" ]]; then
             gh issue close "${open}" --comment "No major upstream update is waiting."
+          fi
+
+      # The plugins the package leaves out for want of tests of their own
+      # (B573): a newer release that has some is named, for a person to run
+      # through tools/crs-regression. One that could not be asked tonight
+      # leaves the issue as it is.
+      - name: Report the application plugins that now have tests, or close the report
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NOTIFY: ${{ vars.UPSTREAM_WATCH_NOTIFY }}
+        run: |
+          set -euo pipefail
+          proposal="${RUNNER_TEMP}/proposal.json"
+          jq -r '.tests.unasked[] | "::warning::\(.plugin): \(.reason)"' "${proposal}"
+          open=$(gh issue list --state open --search "in:title \"${TESTS_TITLE}\"" \
+            --json number,title --jq "map(select(.title == env.TESTS_TITLE))[0].number // empty")
+          if [[ "$(jq '.tests.found | length' "${proposal}")" -gt 0 ]]; then
+            body="${RUNNER_TEMP}/tests.md"
+            { echo "Left out of the rule set package because their releases had no regression tests"
+              echo "to run through the engine. Each now has a release that does: run its tests"
+              echo "through tools/crs-regression, then carry the plugin, or move the release it was"
+              echo "looked at in WAITING_FOR_TESTS (tools/upstream-watch)."
+              echo; echo "| Plugin | Looked at | Release | Released | Tests |"; echo "|---|---|---|---|---|"
+              jq -r '.tests.found[] | "| \(.plugin) | \(.looked_at) | \(.release) | \(.released_at) | \(.tests) |"' "${proposal}"
+            } > "${body}"
+            if [[ -n "${open}" ]]; then
+              gh issue edit "${open}" --body-file "${body}"
+            else
+              gh issue create --title "${TESTS_TITLE}" --body-file "${body}" \
+                ${NOTIFY:+--assignee "${NOTIFY}"}
+            fi
+          elif [[ "$(jq '.tests.unasked | length' "${proposal}")" -eq 0 && -n "${open}" ]]; then
+            gh issue close "${open}" --comment "No plugin left out for want of tests has a release with some."
           fi
 
       # One branch, one pull request: what is newer today, on top of main. It

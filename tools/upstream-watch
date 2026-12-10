@@ -9,9 +9,10 @@
     tools/upstream-watch locks --source <tree> [--apply] [--report <file>]
     tools/upstream-watch dependabot --commits <file>
 
-Four pins, all in the tree: the Coraza SPOA engine (a commit), the OWASP Core
-Rule Set (an LTS release), the Go that compiles the engine, and the
-govulncheck that reads it. `check` asks upstream what is newer, verifies what
+The pins, all in the tree: the Coraza SPOA engine (a commit), the OWASP Core
+Rule Set (an LTS release), the rule set's exclusion plugins the rule set
+package carries (each a release, by the commit its tag names; B569), the Go
+that compiles the engine, and the govulncheck that reads it. `check` asks upstream what is newer, verifies what
 it would pin - the rule set's signature against the key in keys/upstream/, the
 Go archive's digest as go.dev publishes it, the engine's archive by the commit
 its release tag names - and with `--apply` writes the new pins into the tree.
@@ -39,9 +40,15 @@ for. A package the upgrade does not clear - no fix yet, or one the project's
 own constraints keep out - is reported as held, for a person. An advisory
 failed every pull request until somebody moved the lock (PR #4, 26-10-23).
 
+`check` also reports the registry's official plugins the package leaves out
+for want of tests of their own (B573): a release newer than the one last
+looked at that carries regression tests is named for a person, who runs them
+through tools/crs-regression before the plugin may be carried.
+
 What counts as major, by component:
     coraza       0.x: a 0.y step (an 0.x minor may break); then semver
     crs          a new LTS line; releases outside the LTS line are not candidates
+    <name>-plugin  semver; a new release moves the rule set package's revision
     go           a new Go line (1.27 after 1.26)
     govulncheck  semver
 """
@@ -52,6 +59,7 @@ import argparse
 import contextlib
 import errno
 import hashlib
+import io
 import json
 import os
 import re
@@ -64,7 +72,7 @@ import tempfile
 import tomllib
 import urllib.request
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -149,6 +157,22 @@ RELEASE_TOOL = "tools/build-release-packages"
 CRS_KEY = "keys/upstream/coreruleset.asc"
 CORAZA_REPOSITORY = "corazawaf/coraza-spoa"
 CRS_REPOSITORY = "coreruleset/coreruleset"
+PLUGIN_REPOSITORY = "coreruleset/{name}-rule-exclusions-plugin"
+#
+# The registry's official exclusion plugins the package leaves out: their
+# releases carried no regression tests to run through the engine here
+# (26-12-10, B573). Each with the release last looked at; a person who has
+# looked at a newer one and decided moves it here, or carries the plugin
+# (tools/build-coraza-package.py) and takes it out of this list.
+#
+WAITING_FOR_TESTS = {
+    "cpanel": "1.0.0",
+    "dokuwiki": "1.0.0",
+    "drupal": "1.0.0",
+    "phpbb": "1.0.0",
+    "xenforo": "1.0.0",
+}
+TEST_CASE = re.compile(rb"^\s*(?:-\s*)?test_id:", re.MULTILINE)
 GO_REPOSITORY = "golang/go"
 VULN_REPOSITORY = "golang/vuln"
 GITHUB_API = "https://api.github.com"
@@ -283,6 +307,8 @@ class Pins:
     crs_version: str
     go: str
     govulncheck: str
+    plugins: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """By name: the plugin's version and the commit it is pinned at."""
 
 
 def read_pins(tree: Path) -> Pins:
@@ -290,12 +316,21 @@ def read_pins(tree: Path) -> Pins:
     match = re.fullmatch(r"coraza-spoa-([0-9a-f]{40})", tool.CORAZA.top)
     if match is None:
         raise WatchError("the engine is not pinned by commit")
+    plugins = {}
+    for name, source in getattr(tool, "PLUGINS", {}).items():
+        pinned = re.fullmatch(
+            rf"{re.escape(name)}-rule-exclusions-plugin-([0-9a-f]{{40}})", source.top
+        )
+        if pinned is None:
+            raise WatchError(f"the {name} plugin is not pinned by commit")
+        plugins[name] = (source.version, pinned.group(1))
     return Pins(
         coraza_commit=match.group(1),
         coraza_version=tool.CORAZA.version,
         crs_version=tool.CRS.version,
         go=tool.GO_VERSION,
         govulncheck=tool.GOVULNCHECK_VERSION,
+        plugins=plugins,
     )
 
 
@@ -505,6 +540,127 @@ def govulncheck_candidates(upstream: Upstream, pins: Pins) -> list[Candidate]:
 # Each answers every newer release, oldest first.
 # Go before the engine: a new engine release starts its revision over after
 # a Go bump in the same proposal has raised it.
+def plugin_candidates(name: str) -> Callable[[Upstream, Pins], list[Candidate]]:
+    """A plugin's newer releases, each pinned by the commit its tag names."""
+
+    repository = PLUGIN_REPOSITORY.format(name=name)
+
+    def candidates(upstream: Upstream, pins: Pins) -> list[Candidate]:
+        pinned = pins.plugins[name][0]
+        current = version(pinned)
+        found = []
+        for release in upstream.releases(repository):
+            try:
+                proposed = version(release["tag_name"])
+            except WatchError:
+                continue
+            if proposed > current:
+                found.append((proposed, release))
+        listed = []
+        for proposed, release in sorted(found, key=lambda item: item[0]):
+            text = ".".join(map(str, proposed))
+            change = Change(
+                f"{name}-plugin",
+                pinned,
+                text,
+                kind(current, proposed, zero_minor=False),
+                release["published_at"],
+            )
+
+            def write(tree: Path, text: str = text, tag: str = release["tag_name"]) -> None:
+                commit = upstream.tag_commit(repository, tag)
+                url = f"https://github.com/{repository}/archive/{commit}.tar.gz"
+                archive = upstream.download(url)
+                top = f"{name}-rule-exclusions-plugin-{commit}"
+                single_tree(archive, top)
+                path = tree / ENGINE_TOOL
+                #
+                # The rule set's version stays: the package moves by its own
+                # revision, or apt would not take the new plugin.
+                #
+                next_revision(path, "CRS_REVISION")
+                replace_source(
+                    path,
+                    f"{name.upper()}_PLUGIN",
+                    revision=None,
+                    file=f"{top}.tar.gz",
+                    sha256=hashlib.sha256(archive).hexdigest(),
+                    top=top,
+                    version=text,
+                    url=url,
+                )
+
+            listed.append(Candidate(change, write))
+        return listed
+
+    return candidates
+
+
+def components(pins: Pins) -> dict[str, Callable[[Upstream, Pins], list[Candidate]]]:
+    """The tree's components: the fixed ones, then each plugin the package carries."""
+    return {
+        **COMPONENTS,
+        **{f"{name}-plugin": plugin_candidates(name) for name in sorted(pins.plugins)},
+    }
+
+
+def count_tests(archive: bytes) -> int:
+    """The regression test cases a plugin's release carries under tests/regression/."""
+    total = 0
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        for member in tar.getmembers():
+            if not member.isfile() or "/tests/regression/" not in member.name:
+                continue
+            if not member.name.endswith((".yaml", ".yml")):
+                continue
+            handle = tar.extractfile(member)
+            if handle is not None:
+                total += len(TEST_CASE.findall(handle.read()))
+    return total
+
+
+def waiting_for_tests(upstream: Upstream) -> dict[str, list[dict[str, Any]]]:
+    """The plugins left out for want of tests whose newest release now has some.
+
+    One that could not be asked is said as that, never as one without tests.
+    """
+
+    found: list[dict[str, Any]] = []
+    unasked: list[dict[str, Any]] = []
+    for name, looked_at in sorted(WAITING_FOR_TESTS.items()):
+        repository = PLUGIN_REPOSITORY.format(name=name)
+        try:
+            newer = []
+            for release in upstream.releases(repository):
+                try:
+                    proposed = version(release["tag_name"])
+                except WatchError:
+                    continue
+                if proposed > version(looked_at):
+                    newer.append((proposed, release))
+            if not newer:
+                continue
+            proposed, release = max(newer, key=lambda item: item[0])
+            tag = release["tag_name"]
+            tests = count_tests(
+                upstream.download(f"https://github.com/{repository}/archive/refs/tags/{tag}.tar.gz")
+            )
+        except (WatchError, OSError, KeyError, ValueError, tarfile.TarError) as exc:
+            unasked.append({"plugin": name, "reason": str(exc)})
+            continue
+        if tests:
+            found.append(
+                {
+                    "plugin": name,
+                    "looked_at": looked_at,
+                    "release": ".".join(map(str, proposed)),
+                    "released_at": release["published_at"],
+                    "tests": tests,
+                }
+            )
+    return {"found": found, "unasked": unasked}
+
+
 COMPONENTS: dict[str, Callable[[Upstream, Pins], list[Candidate]]] = {
     "go": go_candidates,
     "govulncheck": govulncheck_candidates,
@@ -597,12 +753,14 @@ def replace_source(
     path: Path,
     name: str,
     *,
-    revision: tuple[str, str],
+    revision: tuple[str, str] | None,
     comment: str | None = None,
     **fields: str,
 ) -> None:
-    # A new upstream version starts the package's own revision over.
-    replace_constant(path, *revision)
+    # A new upstream version starts the package's own revision over; a
+    # plugin's moves it on instead (its package's version stays).
+    if revision is not None:
+        replace_constant(path, *revision)
     body = "".join(f'    {key}="{value}",\n' for key, value in fields.items())
     statement = f"{name} = Source(\n{body})"
     if comment is None:
@@ -618,13 +776,11 @@ def replace_source(
 # --------------------------------------------------------------------------
 
 
-def check(
-    tree: Path, upstream: Upstream, *, apply: bool, security_only: bool
-) -> dict[str, list[dict[str, str]]]:
+def check(tree: Path, upstream: Upstream, *, apply: bool, security_only: bool) -> dict[str, Any]:
     pins = read_pins(tree)
     proposed: list[Change] = []
     held: list[Change] = []
-    for component, candidates in COMPONENTS.items():
+    for component, candidates in components(pins).items():
         for candidate in newest(candidates(upstream, pins)):
             if candidate.change.kind == "major":
                 held.append(candidate.change)
@@ -636,17 +792,27 @@ def check(
             if apply:
                 candidate.write(tree)
             proposed.append(candidate.change)
-    return {"proposed": [asdict(c) for c in proposed], "held": [asdict(c) for c in held]}
+    return {
+        "proposed": [asdict(c) for c in proposed],
+        "held": [asdict(c) for c in held],
+        "tests": waiting_for_tests(upstream),
+    }
 
 
 def changes_between(base: Path, head: Path, upstream: Upstream) -> list[Change]:
     """What the head tree changes, read again from upstream rather than trusted."""
     before, after = read_pins(base), read_pins(head)
+    if set(before.plugins) != set(after.plugins):
+        raise WatchError("the head carries other plugins than the base: not the watch's change")
     changes = []
-    for component, candidates in COMPONENTS.items():
+    for component, candidates in components(before).items():
         if component == "coraza":
             moved = before.coraza_commit != after.coraza_commit
             target = after.coraza_version
+        elif component.endswith("-plugin"):
+            name = component.removesuffix("-plugin")
+            moved = before.plugins[name] != after.plugins[name]
+            target = after.plugins[name][0]
         else:
             field = {"crs": "crs_version", "go": "go", "govulncheck": "govulncheck"}[component]
             moved = getattr(before, field) != getattr(after, field)
@@ -660,6 +826,19 @@ def changes_between(base: Path, head: Path, upstream: Upstream) -> list[Change]:
             CORAZA_REPOSITORY, f"v{target}"
         ):
             raise WatchError(f"coraza {target} is pinned at a commit its tag does not name")
+        if component.endswith("-plugin"):
+            name = component.removesuffix("-plugin")
+            tags = [
+                release["tag_name"]
+                for release in upstream.releases(PLUGIN_REPOSITORY.format(name=name))
+                if release["tag_name"].lstrip("v") == target
+            ]
+            if not tags or after.plugins[name][1] != upstream.tag_commit(
+                PLUGIN_REPOSITORY.format(name=name), tags[0]
+            ):
+                raise WatchError(
+                    f"{component} {target} is pinned at a commit its tag does not name"
+                )
         changes.append(match[0])
     return changes
 

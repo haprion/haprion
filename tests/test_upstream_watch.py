@@ -39,13 +39,22 @@ def load(name: str, relative: Path) -> Any:
 WATCH = load("upstream_watch", BASE / "tools" / "upstream-watch")
 
 
-def archive(top: str) -> bytes:
+def archive(top: str, members: dict[str, bytes] | None = None) -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        info = tarfile.TarInfo(f"{top}/README")
-        info.size = 2
-        tar.addfile(info, io.BytesIO(b"x\n"))
+        for name, data in (members or {"README": b"x\n"}).items():
+            info = tarfile.TarInfo(f"{top}/{name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
     return buffer.getvalue()
+
+
+TESTS = b"""tests:
+  - test_id: 1
+    stages: []
+  - test_id: 2
+    stages: []
+"""
 
 
 class Upstream:
@@ -60,14 +69,23 @@ class Upstream:
         self.tag_commits: dict[str, str] = {}
         self.containing: set[str] = set()
         self.files: dict[str, bytes] = {}
+        self.plugins: dict[str, list[dict[str, Any]]] = {}
+        self.plugin_tag_commits: dict[tuple[str, str], str] = {}
+        self.unanswered: set[str] = set()
 
     def releases(self, repository: str) -> list[dict[str, Any]]:
+        if repository in self.unanswered:
+            raise OSError("HTTP Error 502: Bad Gateway")
+        if repository.startswith("coreruleset/") and repository.endswith("-plugin"):
+            return self.plugins.get(repository, [])
         return {WATCH.CORAZA_REPOSITORY: self.coraza, WATCH.CRS_REPOSITORY: self.crs}[repository]
 
     def contains(self, repository: str, tag: str, commit: str) -> bool:
         return tag in self.containing
 
     def tag_commit(self, repository: str, tag: str) -> str:
+        if (repository, tag) in self.plugin_tag_commits:
+            return self.plugin_tag_commits[(repository, tag)]
         return self.tag_commits.get(tag, LATER_COMMIT)
 
     def commit_date(self, repository: str, commit: str) -> str:
@@ -108,6 +126,24 @@ class Upstream:
         data = archive(f"coreruleset-{text}")
         self.files[url] = data
         self.files[url + ".asc"] = self.signer.sign(data if signed else data + b"tampered")
+
+    def plugin_release(
+        self, name: str, text: str, *, commit: str = LATER_COMMIT, tests: bytes | None = None
+    ) -> None:
+        repository = WATCH.PLUGIN_REPOSITORY.format(name=name)
+        tag = f"v{text}"
+        self.plugins.setdefault(repository, []).append(
+            {"tag_name": tag, "published_at": "2026-12-01T00:00:00Z"}
+        )
+        self.plugin_tag_commits[(repository, tag)] = commit
+        top = f"{name}-rule-exclusions-plugin-{commit}"
+        self.files[f"https://github.com/{repository}/archive/{commit}.tar.gz"] = archive(top)
+        members = {"plugins/README.md": b"x\n"}
+        if tests is not None:
+            members[f"tests/regression/{name}-plugin/9500100.yaml"] = tests
+        self.files[f"https://github.com/{repository}/archive/refs/tags/{tag}.tar.gz"] = archive(
+            f"{name}-rule-exclusions-plugin-{text}", members
+        )
 
     def go_release(self, name: str) -> None:
         self.go.append(
@@ -211,9 +247,9 @@ class TheWatch(unittest.TestCase):
     def release(self) -> Any:
         return WATCH.load(self.tree / "tools" / "build-release-packages", "test_release")
 
-    def check(self, **kwargs: bool) -> dict[str, list[dict[str, str]]]:
+    def check(self, **kwargs: bool) -> dict[str, Any]:
         options = {"apply": True, "security_only": False, **kwargs}
-        result: dict[str, list[dict[str, str]]] = WATCH.check(self.tree, self.upstream, **options)
+        result: dict[str, Any] = WATCH.check(self.tree, self.upstream, **options)
         return result
 
     def test_nothing_newer_proposes_nothing(self) -> None:
@@ -221,7 +257,9 @@ class TheWatch(unittest.TestCase):
         self.upstream.crs_release("4.25.2")
         self.upstream.go_release("go1.26.9")
         self.upstream.vuln.append("v1.8.0")
-        self.assertEqual(self.check(), {"proposed": [], "held": []})
+        self.assertEqual(
+            self.check(), {"proposed": [], "held": [], "tests": {"found": [], "unasked": []}}
+        )
 
     def test_an_engine_release_with_the_pinned_commit_is_pinned_by_its_commit(self) -> None:
         self.upstream.coraza_release("v0.9.1")
@@ -312,6 +350,87 @@ class TheWatch(unittest.TestCase):
         before = (self.tree / "tools" / "build-coraza-package.py").read_bytes()
         self.assertEqual(len(self.check(apply=False)["proposed"]), 1)
         self.assertEqual((self.tree / "tools" / "build-coraza-package.py").read_bytes(), before)
+
+    def test_a_plugin_release_is_pinned_by_its_commit_and_moves_the_package_revision(
+        self,
+    ) -> None:
+        """B569: the rule set's version stays, so the package moves by its own revision."""
+
+        self.upstream.plugin_release("nextcloud", "1.8.2")
+        self.upstream.plugin_release("nextcloud", "2.0.0")
+        result = self.check()
+        self.assertEqual(
+            [(c["component"], c["proposed"], c["kind"]) for c in result["proposed"]],
+            [("nextcloud-plugin", "1.8.2", "patch")],
+        )
+        self.assertEqual(
+            [(c["component"], c["proposed"]) for c in result["held"]],
+            [("nextcloud-plugin", "2.0.0")],
+        )
+        engine = self.engine()
+        self.assertEqual(engine.NEXTCLOUD_PLUGIN.version, "1.8.2")
+        self.assertEqual(
+            engine.NEXTCLOUD_PLUGIN.top, f"nextcloud-rule-exclusions-plugin-{LATER_COMMIT}"
+        )
+        self.assertIs(engine.PLUGINS["nextcloud"], engine.NEXTCLOUD_PLUGIN)
+        self.assertEqual((engine.CRS.version, engine.CRS_REVISION), ("4.25.2", "2"))
+        # The others are left as they were.
+        self.assertEqual(
+            repr(engine.WORDPRESS_PLUGIN),
+            repr(WATCH.load(BASE / WATCH.ENGINE_TOOL, "unchanged_engine").WORDPRESS_PLUGIN),
+        )
+
+    def test_a_rule_set_and_a_plugin_together_start_the_revision_over_once(self) -> None:
+        self.upstream.crs_release("4.25.3")
+        self.upstream.plugin_release("wordpress", "1.2.1")
+        self.check()
+        engine = self.engine()
+        self.assertEqual((engine.CRS.version, engine.CRS_REVISION), ("4.25.3", "2"))
+
+    def test_a_plugin_proposal_is_read_again_from_upstream(self) -> None:
+        base = self.tree
+        self.upstream.plugin_release("phpmyadmin", "1.1.1")
+        head = Path(tempfile.mkdtemp(prefix="head-", dir=self.work))
+        shutil.copytree(base, head, dirs_exist_ok=True)
+        WATCH.check(head, self.upstream, apply=True, security_only=False)
+        changes = WATCH.changes_between(base, head, self.upstream)
+        self.assertEqual(
+            [(c.component, c.proposed) for c in changes], [("phpmyadmin-plugin", "1.1.1")]
+        )
+        repository = WATCH.PLUGIN_REPOSITORY.format(name="phpmyadmin")
+        self.upstream.plugin_tag_commits[(repository, "v1.1.1")] = OUTSIDE_COMMIT
+        with self.assertRaisesRegex(WATCH.WatchError, "does not name"):
+            WATCH.changes_between(base, head, self.upstream)
+
+    def test_a_security_proposal_leaves_the_plugins_out(self) -> None:
+        self.upstream.go_release("go1.26.10")
+        self.upstream.plugin_release("nextcloud", "1.8.2")
+        result = self.check(security_only=True)
+        self.assertEqual([c["component"] for c in result["proposed"]], ["go"])
+        self.assertEqual(self.engine().NEXTCLOUD_PLUGIN.version, "1.8.1")
+
+    def test_a_plugin_left_out_for_want_of_tests_is_named_once_a_release_has_them(self) -> None:
+        """26-12-10: we hear of it when the plugins without tests get some."""
+
+        self.upstream.plugin_release("drupal", "1.1.0", tests=TESTS)
+        self.upstream.plugin_release("phpbb", "1.1.0", tests=None)  # newer, still no tests
+        self.upstream.plugin_release("xenforo", "1.0.0", tests=TESTS)  # the one looked at
+        self.upstream.unanswered.add(WATCH.PLUGIN_REPOSITORY.format(name="cpanel"))
+        report = self.check(apply=False)["tests"]
+        self.assertEqual(
+            report["found"],
+            [
+                {
+                    "plugin": "drupal",
+                    "looked_at": "1.0.0",
+                    "release": "1.1.0",
+                    "released_at": "2026-12-01T00:00:00Z",
+                    "tests": 2,
+                }
+            ],
+        )
+        self.assertEqual([entry["plugin"] for entry in report["unasked"]], ["cpanel"])
+        self.assertIn("502", report["unasked"][0]["reason"])
 
     def test_the_change_between_trees_is_read_again_from_upstream(self) -> None:
         base = self.tree
@@ -445,6 +564,15 @@ class ThePinsInTheTree(unittest.TestCase):
             self.assertRegex(text, rf'(?m)^{name} = "[^"]+"$')
         for name in ("CORAZA", "CRS"):
             self.assertRegex(text, rf"(?ms)^{name} = Source\(\n.*?^\)$")
+        engine = WATCH.load(BASE / WATCH.ENGINE_TOOL, "pins_engine")
+        self.assertEqual(set(pins.plugins), set(engine.PLUGINS))
+        for name in engine.PLUGINS:
+            self.assertRegex(text, rf"(?ms)^{name.upper()}_PLUGIN = Source\(\n.*?^\)$")
+            self.assertIs(engine.PLUGINS[name], getattr(engine, f"{name.upper()}_PLUGIN"))
+
+    def test_a_plugin_carried_is_not_also_waiting_for_tests(self) -> None:
+        engine = WATCH.load(BASE / WATCH.ENGINE_TOOL, "waiting_engine")
+        self.assertFalse(set(engine.PLUGINS) & set(WATCH.WAITING_FOR_TESTS))
         release = (BASE / "tools" / "build-release-packages").read_text()
         self.assertRegex(release, r"(?ms)^GO_ARCHIVES = \{\n.*?^\}$")
 

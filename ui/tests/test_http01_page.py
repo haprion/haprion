@@ -143,6 +143,7 @@ class ThePages(SettingsClusterTestCase):
         self.assertTrue(settings.log_targets[1].tls)
         self.assertEqual(settings.metrics.port, 8405)  # type: ignore[union-attr]
         self.assertEqual(settings.peers.port, 10000)  # type: ignore[union-attr]
+        self.assertEqual([profile.name for profile in settings.tls_profiles], ["tls13-chacha"])
         self.assertEqual((change["base_hash"], change["updated_by"]), ("a" * 40, "operator"))
 
     def test_off_removes_only_the_challenge(self) -> None:
@@ -227,10 +228,47 @@ class ThePages(SettingsClusterTestCase):
 
         self.assertEqual(response.status_code, 303, response.text)
         (change,) = self.saved_changes
-        self.assertEqual(
-            load_document(change["document"].encode()).acme_challenge,
-            AcmeChallenge("192.0.2.5", 80),
+        settings = load_document(change["document"].encode())
+        self.assertEqual(settings.acme_challenge, AcmeChallenge("192.0.2.5", 80))
+        #
+        # B579: the TLS profiles are another card's, and a save here keeps them.
+        #
+        self.assertEqual([profile.name for profile in settings.tls_profiles], ["tls13-chacha"])
+        self.assertEqual(settings.tls_profiles[0].curves, ("X25519MLKEM768", "X25519"))
+
+    def test_saving_logs_and_metrics_keeps_a_saved_draft_s_profiles(self) -> None:
+        draft = mock.Mock(
+            document=(
+                "tls_profiles:\n  saved-only:\n    versions: tls13\n"
+                "    tls13_suites: [TLS_AES_256_GCM_SHA384]\n"
+            ),
+            revision=3,
+            updated_by="operator",
         )
+        client = self.client_for()
+        token = client.cookies[auth.SESSION_COOKIE]
+        with mock.patch(
+            "haprion_ui.pages.settings.settled_changes", return_value={"settings": draft}
+        ):
+            response = client.post(
+                "/settings/clusters/edge-demo",
+                data={
+                    auth.CSRF_FIELD: auth.csrf_token(token),
+                    "expected_head": "a" * 40,
+                    "saved_revision": "3",
+                    "target_name": ["", ""],
+                    "target_address": ["", ""],
+                    "target_port": ["", ""],
+                    "target_disk": ["", ""],
+                    "target_tls": ["no", "no"],
+                },
+                follow_redirects=False,
+            )
+
+        self.assertEqual(response.status_code, 303, response.text)
+        (change,) = self.saved_changes
+        settings = load_document(change["document"].encode())
+        self.assertEqual([profile.name for profile in settings.tls_profiles], ["saved-only"])
 
 
 class TheCertificatePages(SettingsClusterTestCase):

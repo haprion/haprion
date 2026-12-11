@@ -137,6 +137,9 @@ def cluster_settings_text(reading: Mapping[str, Any]) -> str:
         if reading.get(key):
             document[key] = reading[key]
     try:
+        profiles = cluster_settings.profiles_document(reading.get("tls_profiles"))
+        if profiles:
+            document["tls_profiles"] = profiles
         parsed = cluster_settings.load_mapping(document)
     except ConfigError as exc:
         raise ExportError(f"cluster settings: {exc}", exit_codes.UNAVAILABLE) from exc

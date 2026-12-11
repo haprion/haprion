@@ -14,6 +14,7 @@ new listens.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -366,6 +367,42 @@ def _tls_profiles(raw: Any) -> tuple[TlsProfile, ...]:
     if len(entries) > MAX_PROFILES:
         raise ConfigError(f"{LOCATION} names more than {MAX_PROFILES} TLS profiles")
     return tuple(_tls_profile(name, entries[name]) for name in sorted(entries, key=str))
+
+
+def profiles_document(raw: Any) -> dict[str, dict[str, Any]]:
+    """A reading's `tls_profiles` list as the file writes the profiles, for the parser to judge.
+
+    The one way back from what `document_result` reports to the file: the
+    export and every page that saves the settings and does not edit the
+    profiles carry them over through here, so none of them drops them (B579).
+    An empty list is left out, as the file leaves out a list its versions do
+    not use.
+    """
+
+    if raw is None:
+        return {}
+    if not isinstance(raw, list):
+        raise ConfigError(f"{LOCATION} tls_profiles must be a list of profiles")
+    document: dict[str, dict[str, Any]] = {}
+    for entry in raw:
+        if not isinstance(entry, Mapping) or not isinstance(entry.get("name"), str):
+            raise ConfigError(f"{LOCATION} tls_profiles has an entry without a name")
+        name = entry["name"]
+        if name in document:
+            raise ConfigError(f"{LOCATION} tls_profiles names {name} twice")
+        document[name] = {
+            key: entry[key]
+            for key in ("description", "versions", "tls13_suites", "tls12_ciphers", "curves")
+            if entry.get(key) not in (None, "", [])
+        }
+    return document
+
+
+def profiles_from_result(result: Any) -> tuple[TlsProfile, ...]:
+    """The profiles a reading reports, checked by the parser as a file's would be."""
+
+    raw = result.get("tls_profiles") if isinstance(result, Mapping) else None
+    return _tls_profiles(profiles_document(raw))
 
 
 def load_mapping(raw: Any) -> ClusterSettings:

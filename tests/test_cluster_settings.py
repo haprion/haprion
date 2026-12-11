@@ -25,6 +25,7 @@ from haprion.cluster_settings import (
     document_result,
     dump_document,
     load_document,
+    profiles_from_result,
 )
 from haprion.config import ConfigError
 from haprion.generate import (
@@ -472,3 +473,27 @@ class TheClusterSOwnTlsProfiles(unittest.TestCase):
                 }
             ],
         )
+
+    def test_a_reading_s_profiles_come_back_as_the_file_had_them(self) -> None:
+        """B579: the way back the export and the pages that keep the profiles share."""
+
+        settings = load_document(self.CHACHA)
+
+        self.assertEqual(profiles_from_result(document_result(settings)), settings.tls_profiles)
+        self.assertEqual(profiles_from_result({}), ())
+        self.assertEqual(profiles_from_result(None), ())
+
+    def test_a_reading_that_cannot_be_a_file_is_refused_not_dropped(self) -> None:
+        for raw, word in (
+            ("chacha", "list of profiles"),
+            ([{"versions": "tls13"}], "without a name"),
+            (
+                [{"name": "a", "versions": "tls13", "tls13_suites": ["TLS_AES_128_GCM_SHA256"]}]
+                * 2,
+                "twice",
+            ),
+            ([{"name": "a", "versions": "tls13"}], "tls13_suites"),
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ConfigError) as raised:
+                profiles_from_result({"tls_profiles": raw})
+            self.assertIn(word, str(raised.exception))

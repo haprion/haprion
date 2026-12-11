@@ -171,6 +171,62 @@ class SettingsPublicationTests(SettingsPublishFixture):
             self.assertEqual((self.repo / LOCATION).read_text(), CANONICAL)
             self.assertIn("managed/generated/1000-cluster.cfg", git(self.repo, "ls-files"))
 
+    PROFILE = (
+        "tls_profiles:\n  chacha:\n    versions: tls13\n"
+        "    tls13_suites: [TLS_CHACHA20_POLY1305_SHA256]\n"
+    )
+
+    def network_naming(self, profile: str) -> str:
+        from tests.test_changes_publish_network import NETWORK
+
+        return NETWORK.replace(
+            "    source: 192.0.2.25\n", f"    source: 192.0.2.25\n    tls: {profile}\n"
+        )
+
+    def test_a_vip_that_names_a_profile_the_cluster_does_not_have_is_refused(self) -> None:
+        """B579, felväg 1: the generator reads both files and says which is missing."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            before = git(self.repo, "rev-parse", "HEAD")
+
+            code, document, _err = self.publish_network(
+                policy, self.request(network=self.network_naming("chacha"))
+            )
+
+            self.assertEqual(code, 65, document)
+            self.assertIn("the VIP main names the TLS profile chacha", document["error"]["message"])
+            self.assertEqual(git(self.repo, "rev-parse", "HEAD"), before)
+
+    def test_a_profile_and_the_vip_that_names_it_publish_together(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+
+            code, document, err = self.publish_network(
+                policy,
+                self.request(network=self.network_naming("chacha"), settings=self.PROFILE),
+            )
+
+            self.assertEqual((code, err), (0, ""), document)
+            self.assertIn("tls_profiles:", (self.repo / LOCATION).read_text())
+
+    def test_a_profile_a_vip_uses_cannot_be_removed(self) -> None:
+        """B579, felväg 2: settings alone, as `haprion-cluster-settings apply` sends them."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.publish_network(
+                policy,
+                self.request(network=self.network_naming("chacha"), settings=self.PROFILE),
+            )
+            before = git(self.repo, "rev-parse", "HEAD")
+
+            code, document, _err = self.publish_settings(policy, self.settings_request())
+
+            self.assertEqual(code, 65, document)
+            self.assertIn("the VIP main names the TLS profile chacha", document["error"]["message"])
+            self.assertEqual(git(self.repo, "rev-parse", "HEAD"), before)
+
     def request_network_with_a_source(self) -> str:
         from tests.test_changes_publish_network import NETWORK
 

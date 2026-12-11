@@ -155,7 +155,15 @@ def settings_in_effect(
 
     if saved_document is not None:
         return cluster_settings.load_document(saved_document.encode("utf-8"))
-    return with_challenge(settings_from_form(form_from_result(result)), challenge_of(result))
+    #
+    # The form reads what Logs & metrics shows; the challenge and the TLS
+    # profiles are other pages' fields of the same file, carried over as the
+    # reading has them (PL17, B579).
+    #
+    return replace(
+        with_challenge(settings_from_form(form_from_result(result)), challenge_of(result)),
+        tls_profiles=cluster_settings.profiles_from_result(result),
+    )
 
 
 def with_challenge(

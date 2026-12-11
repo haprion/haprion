@@ -20,6 +20,7 @@ from uuid import UUID, uuid5
 
 from fastapi import Request
 from haprion.cli import changes_publish
+from haprion.cluster_settings import ClusterSettings
 from haprion.cluster_settings import load_document as load_settings_document
 from haprion.config import ConfigError
 from haprion.managed_network import load_document as load_network_document
@@ -464,15 +465,22 @@ def pending_package(request: Request, config: Config, cluster: str) -> Package:
     )
 
 
+#
+# Where the TLS profiles are edited: their card on Settings (B579).
+#
+TLS_PROFILES_LINK = "/settings#tls-profiles"
+
+
 def _settings_label(
     request: Request, config: Config, cluster: str, document: str
 ) -> tuple[str, str]:
     """What a saved settings document changes, named as the pages that change it are.
 
     Compared with the published reading, which the pages draw their forms from:
-    only the challenge address is *HTTP-01*, anything else *Logs & metrics*, and both
-    names both. A reading or a document that cannot be read is *Logs & metrics*,
-    the page every settings change used to be named after.
+    the challenge address is *HTTP-01*, the TLS profiles are *TLS profiles* (B579),
+    anything else *Logs & metrics*, and a change to several names each of them,
+    linked to *Logs & metrics* when it is one of them. A reading or a document that cannot be read is *Logs &
+    metrics*, the page every settings change used to be named after.
     """
 
     logs, logs_link = "Logs & metrics", f"/settings/clusters/{cluster}"
@@ -485,13 +493,28 @@ def _settings_label(
         published = settings_in_effect(row.result, None)
     except (ConfigError, FormProblem):
         return logs, logs_link
-    challenge = draft.acme_challenge != published.acme_challenge
-    rest = replace(draft, acme_challenge=None) != replace(published, acme_challenge=None)
-    if challenge and not rest:
-        return "HTTP-01", f"/http01/{quote(cluster, safe='')}"
-    if challenge:
-        return f"HTTP-01 and {logs}", logs_link
-    return logs, logs_link
+
+    def rest(settings: ClusterSettings) -> ClusterSettings:
+        return replace(settings, acme_challenge=None, tls_profiles=())
+
+    pages = [
+        (name, link)
+        for name, link, changed in (
+            (
+                "HTTP-01",
+                f"/http01/{quote(cluster, safe='')}",
+                draft.acme_challenge != published.acme_challenge,
+            ),
+            ("TLS profiles", TLS_PROFILES_LINK, draft.tls_profiles != published.tls_profiles),
+            (logs, logs_link, rest(draft) != rest(published)),
+        )
+        if changed
+    ]
+    if not pages:
+        return logs, logs_link
+    names = [name for name, _link in pages]
+    said = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return said, logs_link if logs in names else pages[0][1]
 
 
 def _kib(size: int, *, up: bool = False) -> str:

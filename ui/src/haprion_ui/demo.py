@@ -834,6 +834,20 @@ def settings_rows(now: datetime | None = None) -> tuple[ClusterSettingsRow, ...]
                 "metrics": {"port": 8405, "sources": ["192.0.2.0/24", "198.51.100.7/32"]},
                 "peers": {"port": 10000},
                 "acme_challenge": {"address": "192.0.2.5", "port": 80},
+                #
+                # One profile of the cluster's own (B579), so the pages that
+                # save the same file can be seen to keep it.
+                #
+                "tls_profiles": [
+                    {
+                        "name": "tls13-chacha",
+                        "description": "ChaCha20 only, for the partner VIP",
+                        "versions": "tls13",
+                        "tls13_suites": ["TLS_CHACHA20_POLY1305_SHA256"],
+                        "tls12_ciphers": [],
+                        "curves": ["X25519MLKEM768", "X25519"],
+                    }
+                ],
             },
             warnings=[],
             error=None,
@@ -851,6 +865,7 @@ def settings_rows(now: datetime | None = None) -> tuple[ClusterSettingsRow, ...]
                 "metrics": None,
                 "peers": None,
                 "acme_challenge": None,
+                "tls_profiles": [],
             },
             warnings=[],
             error=None,

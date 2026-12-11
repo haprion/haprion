@@ -20,6 +20,7 @@ from haprion import cluster_settings as cluster_settings_module
 from haprion.blocklist_check import CheckError
 from haprion.config import CLUSTER_ID, ConfigError
 from haprion.digits import is_digits
+from haprion.tls_policy import TlsProfile
 
 from haprion_ui import (
     api_token_apply,
@@ -579,6 +580,21 @@ def build_router(config: Config) -> APIRouter:
                 ).acme_challenge
         return http01_page.challenge_of(row.result)
 
+    def _current_profiles(request: Request, cluster: str, row: Any) -> tuple[TlsProfile, ...]:
+        """The cluster's TLS profiles now: the saved draft's, else the published ones (B579).
+
+        Raises `ConfigError` when the published reading's cannot be read: a
+        save that went on without them would remove every profile.
+        """
+
+        saved = _saved_settings(request, cluster, row)
+        if saved is not None:
+            with contextlib.suppress(ConfigError):
+                return cluster_settings_module.load_document(
+                    saved.document.encode("utf-8")
+                ).tls_profiles
+        return cluster_settings_module.profiles_from_result(row.result)
+
     @router.get("/settings/clusters/{cluster}", response_class=HTMLResponse)
     def cluster_settings_edit(request: Request, cluster: str) -> Response:
         gate = admin_write_gate(config, request)
@@ -712,6 +728,23 @@ def build_router(config: Config) -> APIRouter:
         settings = http01_page.with_challenge(
             settings, _current_challenge(request, cluster, reading_row)
         )
+        #
+        # Nor are the TLS profiles, which have their own card: kept as they
+        # are, or the save would remove them (B579).
+        #
+        try:
+            profiles = _current_profiles(request, cluster, reading_row)
+        except ConfigError as exc:
+            return _cluster_settings_page(
+                request,
+                gate,
+                cluster,
+                head=expected_head,
+                form=form,
+                problem=cluster_settings_page.sentence(str(exc)),
+                status_code=409,
+            )
+        settings = replace(settings, tls_profiles=profiles)
         #
         # The document is built here, from named fields, and in the engine's
         # canonical form; the helper parses it again and is the authority.

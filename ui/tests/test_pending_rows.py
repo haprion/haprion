@@ -66,6 +66,61 @@ class ASavedSettingsChangeIsNamedAfterWhatItChanges(unittest.TestCase):
             ("HTTP-01 and Logs & metrics", "/settings/clusters/alpha"),
         )
 
+    PROFILE = (
+        "tls_profiles:\n  chacha:\n    versions: tls13\n"
+        "    tls13_suites: [TLS_CHACHA20_POLY1305_SHA256]\n"
+    )
+
+    def test_only_a_tls_profile_changed(self) -> None:
+        """B579: the profiles have their own card, and the row says so."""
+
+        self.assertEqual(
+            self.name_of(self.PUBLISHED_DOCUMENT + self.PROFILE),
+            ("TLS profiles", "/settings#tls-profiles"),
+        )
+
+    def test_a_profile_published_and_saved_unchanged_is_not_named(self) -> None:
+        published = {
+            **PUBLISHED,
+            "tls_profiles": [
+                {
+                    "name": "chacha",
+                    "description": "",
+                    "versions": "tls13",
+                    "tls13_suites": ["TLS_CHACHA20_POLY1305_SHA256"],
+                    "tls12_ciphers": [],
+                    "curves": None,
+                }
+            ],
+        }
+        document = self.PUBLISHED_DOCUMENT.replace("10000", "10001") + self.PROFILE
+
+        self.assertEqual(
+            self.name_of(document, result=published),
+            ("Logs & metrics", "/settings/clusters/alpha"),
+        )
+        self.assertEqual(
+            self.name_of(self.PUBLISHED_DOCUMENT, result=published),
+            ("TLS profiles", "/settings#tls-profiles"),
+        )
+
+    def test_three_changed_names_all_three_and_links_logs_and_metrics(self) -> None:
+        document = (
+            self.PUBLISHED_DOCUMENT.replace("10000", "10001").replace("192.0.2.5,", "192.0.2.9,")
+            + self.PROFILE
+        )
+
+        self.assertEqual(
+            self.name_of(document),
+            ("HTTP-01, TLS profiles and Logs & metrics", "/settings/clusters/alpha"),
+        )
+        self.assertEqual(
+            self.name_of(
+                self.PUBLISHED_DOCUMENT.replace("192.0.2.5,", "192.0.2.9,") + self.PROFILE
+            ),
+            ("HTTP-01 and TLS profiles", "/http01/alpha"),
+        )
+
     def test_an_unreadable_reading_or_document_is_logs_and_metrics_as_before(self) -> None:
         expected = ("Logs & metrics", "/settings/clusters/alpha")
         self.assertEqual(self.name_of(self.PUBLISHED_DOCUMENT, result=None), expected)

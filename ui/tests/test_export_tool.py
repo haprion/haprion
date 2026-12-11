@@ -48,6 +48,27 @@ SETTINGS: dict[str, Any] = {
     "metrics": {"port": 8405, "sources": ["192.0.2.0/24"]},
     "peers": None,
     "acme_challenge": {"address": "192.0.2.5", "port": 8080},
+    #
+    # B579: dropped by the export, an `apply` of it would remove the profiles.
+    #
+    "tls_profiles": [
+        {
+            "name": "old-client",
+            "description": "",
+            "versions": "tls12",
+            "tls13_suites": [],
+            "tls12_ciphers": ["ECDHE-RSA-AES128-GCM-SHA256"],
+            "curves": None,
+        },
+        {
+            "name": "tls13-chacha",
+            "description": "ChaCha20 only",
+            "versions": "tls13",
+            "tls13_suites": ["TLS_CHACHA20_POLY1305_SHA256"],
+            "tls12_ciphers": [],
+            "curves": ["X25519MLKEM768", "X25519"],
+        },
+    ],
 }
 
 

@@ -371,21 +371,22 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: python3 tools/upstream-watch ran --repository "${REPOSITORY}"
 
-      # The hourly merges (B354): GitHub drops a scheduled run now and then, so
-      # twelve hours, not one, before it is called stopped.
-      - name: A scheduled merge run inside the last 12 hours
+      # The hourly merges (B354): GitHub drops most scheduled runs here - six in
+      # three days, 12 to 18 hours apart (26-12-11) - so a day, not one hour,
+      # before it is called stopped.
+      - name: A scheduled merge run inside the last 24 hours
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-        run: python3 tools/upstream-watch ran --repository "${REPOSITORY}" --workflow upstream-merge.yml --hours 12
+        run: python3 tools/upstream-watch ran --repository "${REPOSITORY}" --workflow upstream-merge.yml --hours 24
 
       # The automatic release (B507). CI starts it too, so its schedule is the
       # safety net: runs started that way are not counted, only the schedule's.
-      - name: A scheduled release run inside the last 12 hours
+      - name: A scheduled release run inside the last 24 hours
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-        run: python3 tools/upstream-watch ran --repository "${REPOSITORY}" --workflow auto-release.yml --hours 12
+        run: python3 tools/upstream-watch ran --repository "${REPOSITORY}" --workflow auto-release.yml --hours 24
 
   # The branch rule requires this name. A matrix job reports one check per
   # Python, so this one stands for both and passes only when both did.

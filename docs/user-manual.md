@@ -471,6 +471,8 @@ the name metrics use. *Servers* is one server per line, with weights and backup 
 - *Status* is 301 unless changed; 302, 303, 307 and 308 are the others. On a 301 or 302 a browser may turn a
   redirected POST into a GET; on a 307 or 308 it does not.
 - *Path* and *To* go together. *Status* is greyed out until both are written.
+- A redirect whose *To* leads back to itself is refused. A route ignores a trailing slash, so `/docs` to
+  `https://<the site>/docs/` would send the browser round until it gave up. The scheme does not matter.
 
 **Headers.** *Request headers* are changed on the way to the servers, and *Response headers* on the way
 back. Write one per line:
@@ -6586,6 +6588,9 @@ in the section linked.
 - **A TLS profile is chosen per VIP, not per object.** An object's *Specific TLS for this proxy only*
   chooses among the three built-in profiles. A site that needs a profile of its own gets a VIP of its own
   ([TLS profiles](#tls-profiles)).
+- **A redirect does not add a trailing slash.** A route reads `/docs` and `/docs/` as one path, so the
+  redirect would answer its own target. The application adds the slash
+  ([An http or https object, field by field](#an-http-or-https-object-field-by-field)).
 - **A deny rule or a path limit takes a path, never a pattern.** A regular expression in front of every
   request is easy to get wrong and hard to read back. A route, a rule and a limit say *prefix* or *exact*
   instead ([Access rules](#access-rules), [Path limits](#path-limits)).

@@ -1855,6 +1855,85 @@ class ARouteMayAnswerInsteadOfForwarding(unittest.TestCase):
         self.assertIn("absolute", str(raised.exception))
 
 
+class ARedirectMayNotLeadBackToItself(unittest.TestCase):
+    """A route ignores a trailing slash, so `/docs` -> `/docs/` is a loop (B577)."""
+
+    def routes(self, body: str, hostnames: str = "[shop.example.com]") -> bytes:
+        return with_lines(
+            ("hostnames: [shop.example.com]", f"hostnames: {hostnames}"),
+            ("  - path: /\n    backend: web\n", f"  - path: /\n    backend: web\n{body}"),
+        )
+
+    @staticmethod
+    def redirect(path: str, location: str, match: str = "exact") -> str:
+        return f"  - path: {path}\n    match: {match}\n    redirect:\n      location: {location}\n"
+
+    def assert_loop(self, document: bytes) -> None:
+        with self.assertRaises(ModelError) as raised:
+            load_proxy("shop", document)
+        self.assertIn("redirect loop", str(raised.exception))
+
+    def test_an_added_trailing_slash_on_the_own_name_is_refused(self) -> None:
+        self.assert_loop(self.routes(self.redirect("/docs", "https://shop.example.com/docs/")))
+
+    def test_the_scheme_and_the_case_of_the_name_do_not_matter(self) -> None:
+        for location in ("http://shop.example.com/docs/", "https://SHOP.example.com:443/docs"):
+            with self.subTest(location):
+                self.assert_loop(self.routes(self.redirect("/docs", location)))
+
+    def test_a_name_the_wildcard_answers_for_is_an_own_name(self) -> None:
+        self.assert_loop(
+            self.routes(
+                self.redirect("/docs", "https://a.example.com/docs/"),
+                hostnames="[shop.example.com, '*.example.com']",
+            )
+        )
+
+    def test_a_prefix_route_sending_below_itself_is_refused(self) -> None:
+        self.assert_loop(
+            self.routes(self.redirect("/old", "https://shop.example.com/old/new", "prefix"))
+        )
+
+    def test_two_redirects_sending_to_each_other_are_refused(self) -> None:
+        self.assert_loop(
+            self.routes(
+                self.redirect("/a", "https://shop.example.com/b")
+                + self.redirect("/b", "https://shop.example.com/a")
+            )
+        )
+
+    def test_root_exact_to_a_deeper_path_loads(self) -> None:
+        """The form the redirects in use have: the pool's `/` takes the deeper path."""
+
+        proxy = load_proxy("shop", self.routes(self.redirect("/", "https://shop.example.com/app/")))
+
+        self.assertEqual(len(proxy.routes), 2)
+
+    def test_a_deeper_route_that_wins_the_target_is_no_loop(self) -> None:
+        load_proxy(
+            "shop",
+            self.routes(
+                self.redirect("/old", "https://shop.example.com/old/app", "prefix")
+                + "  - path: /old/app\n    backend: web\n"
+            ),
+        )
+
+    def test_another_name_and_a_query_alone_are_no_loop(self) -> None:
+        for location in (
+            "https://example.net/docs/",
+            "https://a.b.example.com/docs",
+            "https://shop.example.com/elsewhere?from=/docs",
+        ):
+            with self.subTest(location):
+                load_proxy(
+                    "shop",
+                    self.routes(
+                        self.redirect("/docs", location),
+                        hostnames="[shop.example.com, '*.example.com']",
+                    ),
+                )
+
+
 TCP = b"""
 schema: 1
 name: db

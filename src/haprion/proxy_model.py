@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import encodings.idna
 import re
+import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -2029,6 +2030,56 @@ def _route(value: Any, location: str, backends: set[str]) -> Route:
     )
 
 
+def _refuse_redirect_loops(
+    routes: tuple[Route, ...], hostnames: tuple[str, ...], name: str
+) -> None:
+    """A redirect that leads back to the route that gave it is refused (B577).
+
+    Routes compare paths without a trailing slash, so `/docs` exact sends
+    `/docs/` to itself, and the browser goes round until it gives up. Nothing
+    later can see it: the generator writes what it is given, and `haproxy -c`
+    reads a valid file. So the model follows each redirect that names one of
+    the object's own hostnames, a wildcard included, to the route that wins
+    for its path, and on through every further redirect of the same kind. The
+    scheme and a port are not consulted: a redirect to http comes back through
+    *Redirect HTTP* to the same path, and http and https are the cluster's
+    ports, which an object does not know.
+    """
+
+    #
+    # Imported here because `route_match` reads `Route` from this module. The
+    # matching rules stay in one place rather than being written again here.
+    #
+    from haprion import route_match
+
+    ordered = route_match.order_routes(routes)
+    for index, route in enumerate(routes):
+        seen: list[Route] = []
+        current: Route | None = route
+        while current is not None and current.redirect is not None and current not in seen:
+            seen.append(current)
+            path = _own_path(current.redirect.location, hostnames)
+            current = None if path is None else route_match.select(ordered, path)
+            if current is route:
+                raise ModelError(
+                    f"{name}.routes[{index}].redirect.location leads back to this route, "
+                    f"{route.path}: a redirect loop (a route ignores a trailing slash)"
+                )
+
+
+def _own_path(location: str, hostnames: tuple[str, ...]) -> str | None:
+    """The path of a redirect's target when its host is one of the object's names."""
+
+    try:
+        parts = urllib.parse.urlsplit(location)
+        host = ascii_hostname(parts.hostname or "")
+    except ValueError:
+        return None
+    if not host or not any(host == own or wildcard_matches(own, host) for own in hostnames):
+        return None
+    return parts.path or "/"
+
+
 def _redirect(value: Any, location: str) -> Redirect | None:
     if value is None:
         return None
@@ -2243,6 +2294,7 @@ def _load_proxy(name: str, document: bytes) -> Proxy:
         paths = [(item.path, item.match) for item in routes]
         if len(set(paths)) != len(paths):
             raise ModelError(f"{name}.routes matches the same path twice")
+        _refuse_redirect_loops(routes, hostnames, name)
         used = {item.backend for item in routes if item.backend is not None}
 
     #

@@ -581,6 +581,20 @@ class ARouteMayRedirect(unittest.TestCase):
         self.assertIsNone(result.problem)
         self.assertNotIn("match:", result.document)
 
+    def test_a_redirect_that_leads_back_to_itself_is_refused_as_the_engine_refuses_it(self) -> None:
+        """A route ignores a trailing slash, so `/docs` -> `/docs/` is a loop (B577)."""
+
+        result = check(
+            form(
+                redirect_path="/docs",
+                redirect_match="exact",
+                redirect_location="https://app.example.com/docs/",
+            ),
+        )
+
+        self.assertEqual(result.problem_field, "app.routes[1].redirect.location")
+        self.assertIn("redirect loop", result.problem_text)
+
     def test_no_redirect_leaves_the_object_with_one_route(self) -> None:
         result = check(form())
 

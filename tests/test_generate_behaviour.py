@@ -795,6 +795,12 @@ class ConnectionsThatFailBeforeARequest(unittest.TestCase):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
+        #
+        # TLS 1.2 exactly: the ciphers below are 1.2's, and a floor said out
+        # loud rather than left to the library's default (CodeQL
+        # py/insecure-protocol, 26-12-11).
+        #
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.maximum_version = ssl.TLSVersion.TLSv1_2
         context.set_ciphers(ciphers)
         return context

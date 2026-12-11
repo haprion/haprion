@@ -17,6 +17,7 @@ during a publish rather than here.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -240,10 +241,18 @@ DEFAULTS = {
     "unavailable_message": "",
     "request_headers": "",
     "response_headers": "",
-    "redirect_path": "",
-    "redirect_match": "prefix",
-    "redirect_location": "",
-    "redirect_status": "301",
+    #
+    # Routes (B578): a card each, seven parallel lists in page order; and the
+    # pools after the first, one mapping each.
+    #
+    "route_path": [],
+    "route_match": [],
+    "route_to": [],
+    "route_strip": [],
+    "route_add": [],
+    "route_location": [],
+    "route_status": [],
+    "pools": [],
     #
     # Carried, not shown (Fas 17, B223, B224): the object's advanced config is
     # edited in its own dialog, and the form only has to hand it back unchanged.
@@ -410,6 +419,12 @@ def suggested_cookie(name: str) -> str:
     return f"hap_{name}" if name else "hap_site"
 
 
+#
+# A refusal about one route card: `<object>.routes[i]`, `i` from 1 (B578).
+#
+ROUTE_INDEX = re.compile(r"^[^.]+\.routes\[([1-9][0-9]*)\]")
+
+
 @dataclass(frozen=True, slots=True)
 class Preview:
     """What the page shows: the object, the configuration, or what is wrong.
@@ -460,6 +475,17 @@ class Preview:
             return ""
         head = self.problem.split(" ", 1)[0]
         return head if "." in head and head[0].isalnum() else ""
+
+    @property
+    def route_position(self) -> int:
+        """The route card a refusal is about: `i` in `<object>.routes[i]…`, or 0 (B578).
+
+        The form writes `/` first and the cards after it in the order they are
+        drawn, so `routes[i]` is the card at position `i`.
+        """
+
+        found = ROUTE_INDEX.search(self.problem_field)
+        return int(found.group(1)) if found else 0
 
     @property
     def problem_text(self) -> str:
@@ -576,8 +602,18 @@ HIDDEN_FOR: Mapping[str, tuple[str, ...]] = {
         "unavailable_message",
         "request_headers",
         "response_headers",
-        "redirect_path",
-        "redirect_location",
+        #
+        # Routes and further pools are an http or https object's (B578): a raw
+        # port has one backend.
+        #
+        "route_path",
+        "route_match",
+        "route_to",
+        "route_strip",
+        "route_add",
+        "route_location",
+        "route_status",
+        "pools",
         #
         # Every WAF field, not only the mode: a strictness left from an http
         # object wrote a `waf` block the model refuses on a raw port, and the
@@ -712,62 +748,22 @@ def _blocking_document(form: Mapping[str, object], protocol: str) -> dict[str, o
     return block
 
 
-def build_document(form: dict[str, object]) -> str:
-    """The YAML the object would be stored as.
+def _pool_document(
+    pool: Mapping[str, object],
+    protocol: str,
+    *,
+    proxy_protocol: bool = False,
+    handwritten: bool = False,
+) -> dict[str, object]:
+    """One pool as the document says it: the first pool's fields, or a further pool's (B578).
 
-    Built as data and dumped, never assembled as text: a hostname or a cookie
-    name typed into a form is not trusted to be YAML-safe, and quoting it by
-    hand is how an input ends up meaning something structural.
+    One function for every pool, so a second pool cannot be written by other
+    rules than the first. `pool` holds the pool's fields under their plain
+    names, whichever names they were posted under.
     """
 
-    form = shown_only(form)
-
     def text(key: str) -> str:
-        return str(form.get(key, "") or "").strip()
-
-    def flag(key: str) -> bool:
-        return bool(form.get(key))
-
-    protocol = text("protocol")
-    listen: dict[str, object] = {"protocol": protocol}
-    if protocol == "tcp":
-        port = text("tcp_port")
-        if not is_digits(port):
-            raise ValueError("a tcp proxy must name the port it is served on")
-        listen["port"] = int(port)
-    if protocol in OWN_PORTS:
-        #
-        # The protocol's own port unless another is written: the model
-        # requires the number, and the usual one is what an empty field means.
-        #
-        port = text("tcp_port") or str(OWN_PORTS[protocol])
-        if not is_digits(port):
-            raise ValueError("the port must be a number")
-        listen["port"] = int(port)
-    if text("vip"):
-        listen["vip"] = text("vip")
-    if text("source"):
-        listen["source"] = text("source")
-    if protocol == "https":
-        if text("certificate"):
-            listen["certificate"] = text("certificate")
-        #
-        # Only when the site asked for terms of its own. An empty field means
-        # the VIP decides, and a key written for every object would move every
-        # site off its VIP's policy the moment somebody opened its page.
-        #
-        if text("listen_tls_policy"):
-            listen["tls"] = text("listen_tls_policy")
-        if flag("redirect_http"):
-            listen["redirect_http"] = True
-        if flag("hsts"):
-            max_age = text("hsts_max_age")
-            if not is_digits(max_age):
-                raise ValueError("the HSTS lifetime must be a number of seconds")
-            listen["hsts"] = {
-                "max_age": int(max_age),
-                "include_subdomains": flag("hsts_subdomains"),
-            }
+        return str(pool.get(key, "") or "").strip()
 
     #
     # One box on the form, two fields in the document. `check_kind` and
@@ -863,7 +859,7 @@ def build_document(form: dict[str, object]) -> str:
     backend: dict[str, object] = {
         "balance": text("balance"),
         "health": health,
-        "servers": [] if flag("handwritten_pool") else _servers(text("servers")),
+        "servers": [] if handwritten else _servers(text("servers")),
     }
     if text("balance_key"):
         backend["balance_key"] = text("balance_key")
@@ -883,11 +879,7 @@ def build_document(form: dict[str, object]) -> str:
         if policy and policy != DEFAULT_BACKEND_POLICY:
             backend_tls_box["policy"] = policy
         backend["tls"] = backend_tls_box
-    #
-    # A tcp pool's (B279); the box is not drawn for anything else, but a
-    # protocol changed after ticking it would still post it.
-    #
-    if protocol == "tcp" and flag("proxy_protocol"):
+    if proxy_protocol:
         backend["proxy_protocol"] = "v2"
     #
     # HTTP/2 to the servers (B517 p. 14), an http or https object's alone;
@@ -904,12 +896,83 @@ def build_document(form: dict[str, object]) -> str:
         backend["server_timeout"] = text("server_timeout")
     if text("slow_start"):
         backend["slow_start"] = text("slow_start")
+    return backend
+
+
+def build_document(form: dict[str, object]) -> str:
+    """The YAML the object would be stored as.
+
+    Built as data and dumped, never assembled as text: a hostname or a cookie
+    name typed into a form is not trusted to be YAML-safe, and quoting it by
+    hand is how an input ends up meaning something structural.
+    """
+
+    form = shown_only(form)
+
+    def text(key: str) -> str:
+        return str(form.get(key, "") or "").strip()
+
+    def flag(key: str) -> bool:
+        return bool(form.get(key))
+
+    protocol = text("protocol")
+    listen: dict[str, object] = {"protocol": protocol}
+    if protocol == "tcp":
+        port = text("tcp_port")
+        if not is_digits(port):
+            raise ValueError("a tcp proxy must name the port it is served on")
+        listen["port"] = int(port)
+    if protocol in OWN_PORTS:
+        #
+        # The protocol's own port unless another is written: the model
+        # requires the number, and the usual one is what an empty field means.
+        #
+        port = text("tcp_port") or str(OWN_PORTS[protocol])
+        if not is_digits(port):
+            raise ValueError("the port must be a number")
+        listen["port"] = int(port)
+    if text("vip"):
+        listen["vip"] = text("vip")
+    if text("source"):
+        listen["source"] = text("source")
+    if protocol == "https":
+        if text("certificate"):
+            listen["certificate"] = text("certificate")
+        #
+        # Only when the site asked for terms of its own. An empty field means
+        # the VIP decides, and a key written for every object would move every
+        # site off its VIP's policy the moment somebody opened its page.
+        #
+        if text("listen_tls_policy"):
+            listen["tls"] = text("listen_tls_policy")
+        if flag("redirect_http"):
+            listen["redirect_http"] = True
+        if flag("hsts"):
+            max_age = text("hsts_max_age")
+            if not is_digits(max_age):
+                raise ValueError("the HSTS lifetime must be a number of seconds")
+            listen["hsts"] = {
+                "max_age": int(max_age),
+                "include_subdomains": flag("hsts_subdomains"),
+            }
+
+    handwritten = flag("handwritten_pool")
+    backend = _pool_document(
+        form,
+        protocol,
+        #
+        # A tcp pool's (B279); the box is not drawn for anything else, but a
+        # protocol changed after ticking it would still post it.
+        #
+        proxy_protocol=protocol == "tcp" and flag("proxy_protocol"),
+        handwritten=handwritten,
+    )
     #
     # A pool the advanced config writes is `servers: []` and nothing else (B224).
     # The form shows no pool fields for it, so whatever they still hold is not
     # something anybody chose for this object.
     #
-    if flag("handwritten_pool"):
+    if handwritten:
         backend = {"servers": []}
 
     hostnames = [name.strip() for name in text("hostnames").replace(",", "\n").splitlines()]
@@ -945,14 +1008,20 @@ def build_document(form: dict[str, object]) -> str:
     else:
         document["hostnames"] = written
         document["listen"] = listen
-        document["routes"] = _routes(
-            text("redirect_path"),
-            text("redirect_match"),
-            text("redirect_location"),
-            text("redirect_status"),
-            backend_name,
-        )
-    document["backends"] = {backend_name: backend}
+        document["routes"] = _routes(form, {**pool_names(form), "0": backend_name})
+    backends: dict[str, object] = {backend_name: backend}
+    #
+    # Further pools (B578), an http or https object's: `shown_only` has emptied
+    # them for the shapes with one backend.
+    #
+    for further_name, further in _further_pools(form, protocol):
+        if further_name in backends:
+            raise ValueError(
+                f"{text('name')}.backends: two backends are named {further_name}; "
+                "a backend's name must be unique"
+            )
+        backends[further_name] = further
+    document["backends"] = backends
     selected = form.get("allow_from", ())
     allowed = (
         [str(name) for name in selected if str(name).strip()]
@@ -1207,57 +1276,261 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-def _routes(
-    path: str, match: str, location: str, status: str, backend_name: str
-) -> list[dict[str, object]]:
-    """The object's routes: the backend, plus one redirect where the form asks.
+ROUTE_FIELDS = ("path", "match", "to", "strip", "add", "location", "status")
+#
+# Where a route sends what it matches: `pool:<key>` (the first pool is `0`) or
+# a redirect. The key, not the name, so renaming a pool moves no route.
+#
+FIRST_POOL = "pool:0"
+REDIRECT = "redirect"
+#
+# The form's own bound on what it shows (B578): a guard against an absurd post,
+# kept in step with `editor.MAX_ROUTES` and `editor.MAX_EXTRA_POOLS`. An
+# object past them is one the form cannot open.
+#
+FORM_MAX_ROUTES = 64
+FORM_MAX_EXTRA_POOLS = 31
 
-    The preview builds one backend and one route, which is what the page is for -
-    seeing what a shape produces. A redirect is the second route rather than a
-    replacement for the first, because a redirect that took the whole object
-    would be a site with nowhere to send anything.
 
-    The redirect carries its own match mode, and that is not a detail. The
-    field was first written for a path that had moved - `/old` sends you to
-    `/new`, and the backend keeps everything else - where a prefix match is the
-    obvious reading. The other shape is at least as common: the site root
-    answers with a redirect to the entry point the application actually uses,
-    and the rest of the site proxies as normal. That one needs `exact`, because
-    a prefix redirect on `/` would swallow the very address it points at, and
-    because two prefix routes on `/` are the same route twice - which the
-    engine refuses, in its own words, rather than guessing which was meant.
+def pool_names(form: Mapping[str, Any]) -> dict[str, str]:
+    """Each pool's key and the name it is written under, first pool first.
 
-    The backend's own route stays a prefix on `/`: it is the catch-all the object
-    is built around, and a redirect sorts ahead of it by `order_routes` when it
-    is exact.
+    An empty name is the object's own for the first pool, as it always was, and
+    `<object>-<n+1>` for a further one - the placeholder its field shows.
     """
 
-    routes: list[dict[str, object]] = [{"path": "/", "backend": backend_name}]
-    if not path and not location:
-        return routes
-    if not (path and location):
-        raise ValueError("a redirect needs both a path and a location")
-    if not is_digits(status):
-        raise ValueError("the redirect status must be a number")
-    #
-    # Named here, in the form's own words, rather than left to the engine. The
-    # engine's answer - "routes matches the same path twice" - is true and
-    # unhelpful: it describes a document the person never saw, and does not
-    # name the field that fixes it. This is the shape somebody reaches for when
-    # a site's root sends visitors on to the page the application starts at,
-    # which is common enough that meeting it with a puzzle is the wrong answer.
-    #
-    if path == routes[0]["path"] and match != "exact":
-        raise ValueError(
-            "the redirect and the backend are both on this path; set the redirect's match to "
-            "exact so it answers that one address and the backend keeps the rest"
-        )
-    redirect: dict[str, object] = {"path": path}
-    if match == "exact":
-        redirect["match"] = match
-    redirect["redirect"] = {"location": location, "status": int(status)}
-    routes.append(redirect)
+    proxy = str(form.get("name", "") or "").strip()
+    names = {"0": str(form.get("backend", "") or "").strip() or proxy}
+    pools = form.get("pools", ())
+    for pool in pools if isinstance(pools, (list, tuple)) else ():
+        if not isinstance(pool, Mapping):
+            continue
+        key = str(pool.get("key", "") or "")
+        names[key] = str(pool.get("backend", "") or "").strip() or f"{proxy}-{int(key or 0) + 1}"
+    return names
+
+
+def _route_path_key(path: str) -> str:
+    return path.strip().rstrip("/") or "/"
+
+
+def route_cards(form: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The form's routes as one mapping each, in the order they are written (B578).
+
+    Read from the parallel lists the page posts, as `path_limits` reads its
+    limits; a list shorter than the others reads as empty for that row, and the
+    refusal says what is missing. Sorted by path and match - the order the
+    document is written in and the cards are drawn in - so a refusal about
+    `routes[i]` is about card `i - 1`. `/` everything else is not a card.
+    """
+
+    def column(name: str) -> list[str]:
+        value = form.get(f"route_{name}", ())
+        return [str(item) for item in value] if isinstance(value, (list, tuple)) else []
+
+    columns = {name: column(name) for name in ROUTE_FIELDS}
+    rows = max((len(values) for values in columns.values()), default=0)
+    names = pool_names(form)
+    cards: list[dict[str, Any]] = []
+    for position in range(rows):
+        card: dict[str, Any] = {
+            name: (values[position].strip() if position < len(values) else "")
+            for name, values in columns.items()
+        }
+        card["match"] = card["match"] or "prefix"
+        card["to"] = card["to"] or FIRST_POOL
+        card["status"] = card["status"] or "301"
+        cards.append(card)
+    cards.sort(key=lambda card: (_route_path_key(card["path"]), card["match"]))
+    for index, card in enumerate(cards, start=1):
+        card["position"] = index
+        card["summary"] = route_summary(card, names)
+    return cards
+
+
+def route_summary(card: Mapping[str, Any], names: Mapping[str, str]) -> str:
+    """The line a folded route shows beside its path."""
+
+    if card["to"] == REDIRECT:
+        return f"{card['match']} · {card['status']} to {card['location'] or '?'}"
+    target = names.get(str(card["to"]).removeprefix("pool:"), "?")
+    rewritten = " · path rewritten" if card["strip"] or card["add"] else ""
+    return f"{card['match']} → {target}{rewritten}"
+
+
+def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str, object]]:
+    """The object's routes: `/` to the first pool, then each card (B578).
+
+    The first pool's own route stays a prefix on `/`: it is the catch-all the
+    object is built around, and a route sorts ahead of it by `order_routes`
+    when it is deeper or exact.
+
+    A refusal here names `<object>.routes[i]`, as the model's do, so the page
+    shows it on the card. A card's greyed fields are not written: a redirect's
+    path rewrite and a pool route's address stay on the page, untouched, in
+    case the choice is changed back.
+    """
+
+    proxy = str(form.get("name", "") or "").strip()
+    routes: list[dict[str, object]] = [{"path": "/", "backend": names["0"]}]
+    for card in route_cards(form):
+        where = f"{proxy}.routes[{card['position']}]"
+        path, match = card["path"], card["match"]
+        if not path:
+            raise ValueError(f"{where}.path is required")
+        route: dict[str, object] = {"path": path}
+        if match == "exact":
+            route["match"] = match
+        if card["to"] == REDIRECT:
+            if not card["location"]:
+                raise ValueError(f"{where}.redirect.location is required")
+            if not is_digits(card["status"]):
+                raise ValueError(f"{where}.redirect.status must be a number")
+            route["redirect"] = {"location": card["location"], "status": int(card["status"])}
+        else:
+            key = str(card["to"]).removeprefix("pool:")
+            if not str(card["to"]).startswith("pool:") or key not in names:
+                raise ValueError(f"{where}.backend names a backend that is no longer on the form")
+            route["backend"] = names[key]
+            if card["strip"]:
+                route["strip_prefix"] = card["strip"]
+            if card["add"]:
+                route["add_prefix"] = card["add"]
+        #
+        # Named here, in the form's own words, rather than left to the engine.
+        # The engine's answer - "routes matches the same path twice" - is true
+        # and describes a document the person never saw. `/` everything else is
+        # the backend's, so a route of its own on `/` has to be exact: the site
+        # root answering with a redirect to the page the application starts at
+        # is common enough that meeting it with a puzzle is the wrong answer.
+        #
+        if _route_path_key(path) == "/" and match != "exact":
+            raise ValueError(
+                f"{where}.match must be exact: / and everything else already goes to the first "
+                "backend, so this route can answer only that one address"
+            )
+        routes.append(route)
     return routes
+
+
+def _further_pools(form: Mapping[str, Any], protocol: str) -> list[tuple[str, dict[str, object]]]:
+    """Each further pool's name and document, in page order (B578)."""
+
+    names = pool_names(form)
+    pools = form.get("pools", ())
+    return [
+        (names[str(pool.get("key", "") or "")], _pool_document(pool, protocol))
+        for pool in (pools if isinstance(pools, (list, tuple)) else ())
+        if isinstance(pool, Mapping)
+    ]
+
+
+def _route_fields(data: Mapping[str, Any]) -> dict[str, Any]:
+    """The object's routes and further pools as the form's fields (B578).
+
+    `first` is the pool the `/` prefix route sends to, or "" where there is
+    none (a tcp object, or one the form cannot express - the round trip then
+    says what). Every other pool is a further pool, in the document's order;
+    every other route a card.
+    """
+
+    columns: dict[str, Any] = {f"route_{name}": [] for name in ROUTE_FIELDS}
+    raw_routes = data.get("routes")
+    routes = (
+        [route for route in raw_routes if isinstance(route, Mapping)]
+        if isinstance(raw_routes, list)
+        else []
+    )
+    first = ""
+    rest: list[Mapping[str, Any]] = []
+    for route in routes:
+        if (
+            not first
+            and _route_path_key(str(route.get("path", "") or "")) == "/"
+            and route.get("match", "prefix") == "prefix"
+            and isinstance(route.get("backend"), str)
+            and "strip_prefix" not in route
+            and "add_prefix" not in route
+        ):
+            first = str(route["backend"])
+        else:
+            rest.append(route)
+    if routes and not first:
+        raise ValueError(
+            "routes: the form sends everything else to its first backend with a / prefix route, "
+            "and this proxy has none"
+        )
+    backends = _sub(data, "backends")
+    further = [str(name) for name in backends if str(name) != first] if first else []
+    if len(rest) > FORM_MAX_ROUTES or len(further) > FORM_MAX_EXTRA_POOLS:
+        raise ValueError(
+            f"routes: the form shows at most {FORM_MAX_ROUTES} routes and "
+            f"{FORM_MAX_EXTRA_POOLS + 1} backends"
+        )
+    keys = {name: str(index) for index, name in enumerate(further, start=1)}
+    #
+    # In the order the form writes them and draws its cards in, so a refusal
+    # about `routes[i]` is about card `i - 1` from the first time the page opens.
+    #
+    rest.sort(
+        key=lambda route: (
+            _route_path_key(str(route.get("path", "") or "")),
+            str(route.get("match", "prefix") or "prefix"),
+        )
+    )
+    for route in rest:
+        redirect = _sub(route, "redirect")
+        backend = route.get("backend")
+        columns["route_path"].append(str(route.get("path", "") or ""))
+        columns["route_match"].append(str(route.get("match", "prefix") or "prefix"))
+        columns["route_to"].append(
+            REDIRECT
+            if redirect
+            else FIRST_POOL
+            if backend == first
+            else f"pool:{keys.get(str(backend), '')}"
+        )
+        columns["route_strip"].append(str(route.get("strip_prefix", "") or ""))
+        columns["route_add"].append(str(route.get("add_prefix", "") or ""))
+        columns["route_location"].append(str(redirect.get("location", "") or ""))
+        columns["route_status"].append(str(redirect.get("status", "") or "301"))
+    pools = [{"key": keys[name], **_pool_fields(_sub(backends, name), name)} for name in further]
+    return {"first": first, **columns, "pools": pools}
+
+
+def _with_routes_in_form_order(data: Any) -> Any:
+    """The stored object's routes as the form writes them: `/` first, the rest by path (B578).
+
+    The order is the author's and carries no meaning - the generator decides
+    it (`order_routes`). So do a `match: prefix` and a redirect without its
+    status, which are the model's defaults: the same routes, read as the same.
+    """
+
+    if not isinstance(data, Mapping) or not isinstance(data.get("routes"), list):
+        return data
+    said: list[Any] = []
+    for route in data["routes"]:
+        if not isinstance(route, Mapping):
+            said.append(route)
+            continue
+        route = {
+            key: value for key, value in route.items() if not (key == "match" and value == "prefix")
+        }
+        if isinstance(route.get("redirect"), Mapping) and "status" not in route["redirect"]:
+            route["redirect"] = {**route["redirect"], "status": 301}
+        said.append(route)
+
+    def place(route: Any) -> tuple[int, str, str]:
+        if not isinstance(route, Mapping):
+            return (2, "", "")
+        path = _route_path_key(str(route.get("path", "") or ""))
+        match = str(route.get("match", "prefix"))
+        default = path == "/" and match == "prefix" and "backend" in route
+        return (0 if default else 1, path, match)
+
+    first_default = next((route for route in said if place(route)[0] == 0), None)
+    ordered = sorted((route for route in said if route is not first_default), key=place)
+    return {**data, "routes": ([first_default] if first_default is not None else []) + ordered}
 
 
 def _ascii(hostname: str) -> str:
@@ -1877,7 +2150,9 @@ def form_from_document(document: str, *, networks: Collection[str] = ()) -> dict
                     _with_normalised_advanced(
                         _with_normalised_pool_defaults(
                             _without_a_redundant_check_protocol(
-                                _with_an_unwritten_check_said(_without_saved_addresses(data))
+                                _with_an_unwritten_check_said(
+                                    _with_routes_in_form_order(_without_saved_addresses(data))
+                                )
                             )
                         )
                     )
@@ -1922,59 +2197,15 @@ def _without_saved_addresses(data: Mapping[str, Any]) -> dict[str, Any]:
     return copy
 
 
-def _form_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[str, Any]:
-    listen = _sub(data, "listen")
-    backends = _sub(data, "backends")
-    #
-    # Whatever the object's one backend is called. Reading `web` unconditionally
-    # would refuse every object whose backend is named after what it serves, and
-    # would refuse it while pointing at a path the file does not contain.
-    #
-    backend_name = next(iter(backends), "web")
-    backend = _sub(backends, backend_name)
+def _pool_fields(backend: Mapping[str, Any], backend_name: str) -> dict[str, Any]:
+    """One pool as the form's fields, under their plain names (B578).
+
+    The first pool's are merged into the form; a further pool's become one
+    entry of `pools`. One reading for both, as `_pool_document` is one writing.
+    """
+
     health = _sub(backend, "health")
-    hsts = _sub(listen, "hsts")
-    headers = _sub(data, "headers")
-    rate = _sub(data, "rate_limit")
-    protocol = str(listen.get("protocol", "") or "")
-
-    hostnames = data.get("hostnames")
-    written = [str(entry) for entry in hostnames] if isinstance(hostnames, list) else []
-
-    allowed = data.get("allow_from")
-    allowed = [str(entry) for entry in allowed] if isinstance(allowed, list) else []
-    groups = [entry for entry in allowed if entry in set(networks)]
-    ranges = [entry for entry in allowed if entry not in set(networks)]
-
-    #
-    # The second route is the form's redirect. The first is the backend, which the
-    # form does not show because it has no choice to offer about it - every
-    # object the form can express sends everything else to `web`.
-    #
-    routes = data.get("routes")
-    routes = routes if isinstance(routes, list) else []
-    redirect = _sub(routes[1], "redirect") if len(routes) > 1 else {}
-
     return {
-        "name": str(data.get("name", "") or ""),
-        "description": str(data.get("description", "") or ""),
-        "hostnames": ", ".join(written),
-        "protocol": protocol,
-        "tcp_port": str(listen.get("port", "") or ""),
-        "vip": str(listen.get("vip", "") or ""),
-        "source": str(listen.get("source", "") or ""),
-        "certificate": str(listen.get("certificate", "") or ""),
-        "listen_tls_policy": str(listen.get("tls", "") or ""),
-        "redirect_http": listen.get("redirect_http") is True,
-        "hsts": bool(hsts),
-        #
-        # Falls back to the offered lifetime for an object that sends no HSTS.
-        # The value only reaches the document when the box is ticked, so a
-        # suggestion costs nothing - and the alternative is an empty field that
-        # refuses the moment somebody ticks the box beside it.
-        #
-        "hsts_max_age": str(hsts.get("max_age", "") or "") or str(DEFAULTS["hsts_max_age"]),
-        "hsts_subdomains": hsts.get("include_subdomains") is True,
         "balance": str(backend.get("balance", "") or ""),
         "balance_key": str(backend.get("balance_key", "") or ""),
         "cookie": str(backend.get("cookie", "") or ""),
@@ -2014,11 +2245,61 @@ def _form_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[str
         "backend_tls": str(_sub(backend, "tls").get("verify", "") or ""),
         "backend_tls_policy": str(_sub(backend, "tls").get("policy", "") or ""),
         "backend_tls_ca": str(_sub(backend, "tls").get("ca", "") or ""),
-        "proxy_protocol": backend.get("proxy_protocol") == "v2",
         "backend_http_version": "2" if str(backend.get("http_version", "")) == "2" else "",
         "max_connections": str(backend.get("max_connections", "") or ""),
         "server_timeout": str(backend.get("server_timeout", "") or ""),
         "slow_start": str(backend.get("slow_start", "") or ""),
+    }
+
+
+def _form_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[str, Any]:
+    listen = _sub(data, "listen")
+    backends = _sub(data, "backends")
+    #
+    # Whatever the object's first backend is called: the one its `/` route
+    # sends everything else to, or for tcp its one backend. Reading `web`
+    # unconditionally would refuse every object whose backend is named after
+    # what it serves, and would refuse it while pointing at a path the file
+    # does not contain.
+    #
+    routing = _route_fields(data)
+    backend_name = routing.pop("first") or next(iter(backends), "web")
+    backend = _sub(backends, backend_name)
+    hsts = _sub(listen, "hsts")
+    headers = _sub(data, "headers")
+    rate = _sub(data, "rate_limit")
+    protocol = str(listen.get("protocol", "") or "")
+
+    hostnames = data.get("hostnames")
+    written = [str(entry) for entry in hostnames] if isinstance(hostnames, list) else []
+
+    allowed = data.get("allow_from")
+    allowed = [str(entry) for entry in allowed] if isinstance(allowed, list) else []
+    groups = [entry for entry in allowed if entry in set(networks)]
+    ranges = [entry for entry in allowed if entry not in set(networks)]
+
+    return {
+        "name": str(data.get("name", "") or ""),
+        "description": str(data.get("description", "") or ""),
+        "hostnames": ", ".join(written),
+        "protocol": protocol,
+        "tcp_port": str(listen.get("port", "") or ""),
+        "vip": str(listen.get("vip", "") or ""),
+        "source": str(listen.get("source", "") or ""),
+        "certificate": str(listen.get("certificate", "") or ""),
+        "listen_tls_policy": str(listen.get("tls", "") or ""),
+        "redirect_http": listen.get("redirect_http") is True,
+        "hsts": bool(hsts),
+        #
+        # Falls back to the offered lifetime for an object that sends no HSTS.
+        # The value only reaches the document when the box is ticked, so a
+        # suggestion costs nothing - and the alternative is an empty field that
+        # refuses the moment somebody ticks the box beside it.
+        #
+        "hsts_max_age": str(hsts.get("max_age", "") or "") or str(DEFAULTS["hsts_max_age"]),
+        "hsts_subdomains": hsts.get("include_subdomains") is True,
+        **_pool_fields(backend, backend_name),
+        "proxy_protocol": backend.get("proxy_protocol") == "v2",
         "allow_from": tuple(groups),
         "allow_ranges": "\n".join(ranges),
         "rate_limit": str(
@@ -2032,12 +2313,7 @@ def _form_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[str
         "unavailable_message": str(_sub(data, "unavailable").get("message", "") or ""),
         "request_headers": _header_lines(headers.get("request")),
         "response_headers": _header_lines(headers.get("response")),
-        "redirect_path": str(routes[1].get("path", "") or "") if redirect else "",
-        "redirect_match": (
-            str(routes[1].get("match", "prefix") or "prefix") if redirect else "prefix"
-        ),
-        "redirect_location": str(redirect.get("location", "") or ""),
-        "redirect_status": str(redirect.get("status", "") or ""),
+        **routing,
         #
         # Text only. Anything else is left out here, so the round trip finds the
         # difference and the object is refused rather than saved without it.

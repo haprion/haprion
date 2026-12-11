@@ -24,6 +24,7 @@ from haprion.health_probe import Certificate
 
 from haprion_ui import auth, db, editor_flow, health, objects
 from haprion_ui import editor as editor_module
+from haprion_ui import preview as preview_module
 from haprion_ui import probe as probe_module
 from haprion_ui.advanced_dialog import UNREAD_CERTIFICATES
 from haprion_ui.db import (
@@ -36,6 +37,7 @@ from haprion_ui.db import (
     ProxyDraft,
 )
 from tests.test_login import LoginTestCase, configuration
+from tests.test_preview import PREVIEW_EDITOR
 
 OBSERVED = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
 COMMIT = "a" * 40
@@ -266,7 +268,6 @@ class EditorTestCase(LoginTestCase):
             "balance": "roundrobin",
             "health_type": "disabled",
             "servers": "192.0.2.10:8080",
-            "redirect_status": "301",
             #
             # The stored object's pool, as the page fills it in. Left out, the
             # pool would take the object's name - a rename nobody asked for.
@@ -624,18 +625,22 @@ class SavingADraft(EditorTestCase):
         self.assertEqual(answer.status_code, 303)
         self.assertIsNone(self.saved[0]["expected_revision"])
 
-    def test_the_match_choice_is_dimmed_rather_than_disabled(self) -> None:
-        """A disabled select is not submitted, and this one's default decides.
+    def test_a_route_card_greys_its_fields_rather_than_disabling_them(self) -> None:
+        """A disabled field is not submitted, and a card posts parallel lists (B578).
 
-        Left disabled, a form where somebody filled in a redirect but the
-        script had not run would post no match mode at all and fall back to
-        `prefix` - the one answer that makes a redirect on the site root
-        collide with the backend. The cue must not change what gets saved.
+        Left disabled, a pool route's greyed address would post nothing and the
+        next card's address would land on this one. The cue must not change what
+        gets saved.
         """
 
         page = self.editor().get("/proxies/alpha/new").text
+        card = page.split("<template data-route-template>")[1].split("</template>")[0]
 
-        self.assertNotIn("disabled", page.split('name="redirect_match"')[1].split(">")[0])
+        for name in ("route_location", "route_status", "route_strip", "route_add"):
+            with self.subTest(name):
+                tag = card.split(f'name="{name}"')[1].split(">")[0]
+                self.assertNotIn("disabled", tag)
+        self.assertIn("readonly", card.split('name="route_location"')[1].split(">")[0])
 
     def test_a_new_object_s_pool_is_offered_a_check(self) -> None:
         """7-3: a new pool started with no check, so a server that went away kept its share."""
@@ -1768,7 +1773,8 @@ class WhereTheFormOpens(EditorTestCase):
         script = self.script()
 
         self.assertIn('const STAYS_ON_THIS_PAGE = ["check", "recheck"]', script)
-        self.assertIn("STAYS_ON_THIS_PAGE.includes(pressed)", script)
+        self.assertIn('STAYS_ON_THIS_PAGE.includes(String(value).split(":")[0])', script)
+        self.assertIn("if (pressed && staysHere(pressed))", script)
         self.assertIn("removeItem(POSITION)", script)
 
     def test_the_position_is_still_consumed_once(self) -> None:
@@ -1814,8 +1820,9 @@ class Duplicating(EditorTestCase):
         page = self.opened()
 
         self.assertIn(
-            "Copied from shop as it is stored. Name, host names, description and servers are "
-            "empty. Advanced config and the WAF&#39;s exceptions and large-body paths are not copied.",
+            "Copied from shop as it is stored. Name, host names, description, backend names and "
+            "servers are empty. Advanced config and the WAF&#39;s exceptions and large-body paths "
+            "are not copied.",
             page,
         )
         self.assertRegex(page, r'<input[^>]*name="name"[^>]*value=""')
@@ -1880,6 +1887,32 @@ class Duplicating(EditorTestCase):
         self.assertIs(fields["handwritten_pool"], False)
         self.assertEqual(fields["balance"], "leastconn")
         self.assertEqual(fields["waf_mode"], "block")
+
+    def test_the_copy_does_not_take_the_original_s_backend_names(self) -> None:
+        """A backend's name is unique in the cluster (B250): the original's refused the copy."""
+
+        stored = SHOP.replace(
+            "- path: /\n  backend: web\n",
+            "- path: /\n  backend: web\n- path: /api\n  backend: api\n",
+        ).replace(
+            "backends:\n  web:",
+            "backends:\n  api:\n    balance: roundrobin\n    health:\n      type: disabled\n"
+            "    servers:\n    - host: 192.0.2.11\n      port: 9000\n  web:",
+        )
+        fields: dict[str, Any] = editor_flow.duplicated(preview_module.form_from_document(stored))
+        fields |= {
+            "name": "shop2",
+            "hostnames": "shop2.example.com",
+            "servers": "192.0.2.12:8080",
+            "pools": [{**fields["pools"][0], "servers": "192.0.2.13:9000"}],
+        }
+
+        result = editor_module.check(
+            editor_module.ObjectForm(**fields).fields(), PREVIEW_EDITOR, others=[("shop", stored)]
+        )
+
+        self.assertIsNone(result.problem)
+        self.assertEqual([pool["backend"] for pool in fields["pools"]], [""])
 
 
 class WhatEnterDoes(EditorTestCase):

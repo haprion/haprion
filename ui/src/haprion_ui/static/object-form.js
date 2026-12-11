@@ -2,6 +2,16 @@
   "use strict";
 
   //
+  // A pool's fields (B578): the first pool's under their plain names, a further
+  // pool's as `pool-<n>-<name>`. Each pool's cards sit in one `[data-pool]`
+  // that says its prefix, so a function about a pool is handed that element and
+  // finds its own fields, never the first pool's.
+  //
+  const pools = () => Array.from(document.querySelectorAll("form [data-pool]"));
+  const poolField = (root, name) =>
+    root.querySelector(`[name='${CSS.escape((root.dataset.poolPrefix || "") + name)}']`);
+
+  //
   // One field on the object form has no meaning outside tcp, dns and syslog: the
   // port. It is disabled with its label hidden, and its example follows the
   // protocol (`5432` for tcp; `53` for dns and `514` for syslog, which is also
@@ -57,16 +67,16 @@
     apply();
   };
 
-  const wireBackendTlsPolicy = () => {
-    const tls = document.querySelector("select[name='backend_tls']");
-    const policy = document.querySelector("select[name='backend_tls_policy']");
+  const wireBackendTlsPolicy = (root) => {
+    const tls = poolField(root, "backend_tls");
+    const policy = poolField(root, "backend_tls_policy");
     if (!tls || !policy) return;
 
     const label = policy.closest("label");
     //
     // The CA a pool is verified against (B276): only with that choice.
     //
-    const authority = document.querySelector("select[name='backend_tls_ca']");
+    const authority = poolField(root, "backend_tls_ca");
     const authorityLabel = authority && authority.closest("label");
     const apply = () => {
       policy.disabled = !tls.value;
@@ -144,10 +154,10 @@
   // Greyed out for the same reason the port is - the field stays where it is
   // and says the choice above decided it.
   //
-  const wireBalanceKey = () => {
-    const balance = document.querySelector("select[name='balance']");
-    const label = document.querySelector(".keyed-only");
-    const key = label && label.querySelector("input[name='balance_key']");
+  const wireBalanceKey = (root) => {
+    const balance = poolField(root, "balance");
+    const label = root.querySelector(".keyed-only");
+    const key = label && poolField(root, "balance_key");
     if (!balance || !key) return;
 
     const keyed = (label.dataset.balances || "").split(" ").filter(Boolean);
@@ -155,42 +165,6 @@
       key.disabled = !keyed.includes(balance.value);
     };
     balance.addEventListener("change", apply);
-    apply();
-  };
-
-  //
-  // And the redirect's own choices - its match mode and its status code -
-  // which mean nothing until there is a redirect. Both text fields have to
-  // carry something before one is written, so both are watched - and `input`
-  // rather than `change`, so the choices stop being greyed out as the location
-  // is typed rather than when the field is finally left.
-  //
-  // The two choices wait for different things, because they are about
-  // different fields. The match mode says how the path is read, so a path is
-  // all it needs - waiting for the target as well would grey out the choice
-  // while somebody is still deciding what the path is. The status code is the
-  // answer sent to the target, and has nothing to mean until there is one.
-  //
-  const wireRedirectStatus = () => {
-    const path = document.querySelector("input[name='redirect_path']");
-    const location = document.querySelector("input[name='redirect_location']");
-    const match = document.querySelector("select[name='redirect_match']");
-    const status = document.querySelector("select[name='redirect_status']");
-    if (!path || !location || !match || !status) return;
-
-    const apply = () => {
-      const written = path.value.trim();
-      //
-      // Dimmed, not disabled. A disabled select is not submitted at all, so
-      // the form would fall back to its default - and for the match mode that
-      // default is precisely the answer that makes this shape collide. A cue
-      // that quietly changes what gets saved is worse than no cue.
-      //
-      match.classList.toggle("field-idle", !written);
-      status.disabled = !(written && location.value.trim());
-    };
-    path.addEventListener("input", apply);
-    location.addEventListener("input", apply);
     apply();
   };
 
@@ -222,6 +196,10 @@
   // the bottom of. The list is held by a test rather than by memory.
   //
   const STAYS_ON_THIS_PAGE = ["check", "recheck"];
+  //
+  // A further pool's test names its pool: `recheck:<n>` (B578).
+  //
+  const staysHere = (value) => STAYS_ON_THIS_PAGE.includes(String(value).split(":")[0]);
 
   const keepPosition = () => {
     const form = document.querySelector("form.preview-form");
@@ -235,7 +213,7 @@
       if (event.defaultPrevented) return;
       const pressed = event.submitter && event.submitter.value;
       try {
-        if (STAYS_ON_THIS_PAGE.includes(pressed)) {
+        if (pressed && staysHere(pressed)) {
           sessionStorage.setItem(POSITION, String(window.scrollY));
         } else {
           sessionStorage.removeItem(POSITION);
@@ -285,9 +263,9 @@
   // a hint that describes a value the reader can see is wrong is worse than no
   // hint, because it is read as the rule rather than as a stale echo.
   //
-  const wireSlowStartHint = () => {
-    const interval = document.querySelector("input[name='health_interval']");
-    const shown = document.querySelector(".slow-start-interval");
+  const wireSlowStartHint = (root) => {
+    const interval = poolField(root, "health_interval");
+    const shown = root.querySelector(".slow-start-interval");
     if (!interval || !shown) return;
 
     const apply = () => {
@@ -311,8 +289,8 @@
       return [field, (values || "").split(" ")];
     });
 
-  const wireShownWhen = () => {
-    const shaped = Array.from(document.querySelectorAll("[data-show-when]"));
+  const wireShownWhen = (scope = document) => {
+    const shaped = Array.from(scope.querySelectorAll("[data-show-when]"));
     const watched = new Set();
     const apply = () => {
       for (const element of shaped) {
@@ -329,7 +307,7 @@
       // option went away moves to its first one still offered - and says so to
       // whatever follows that list in turn.
       //
-      for (const select of document.querySelectorAll("select")) {
+      for (const select of scope.querySelectorAll("select")) {
         const chosen = select.selectedOptions[0];
         if (!chosen || !chosen.hidden) continue;
         const offered = Array.from(select.options).find((option) => !option.hidden);
@@ -365,13 +343,13 @@
   // an object opened as it was written keeps what it says. A new object's
   // first pool arrives with the offer (`data-proposed`, the value offered).
   //
-  const wireCheckProposal = () => {
+  const wireCheckProposal = (root) => {
     const protocol = document.querySelector("select[name='protocol']");
-    const check = document.querySelector("select[name='health_type']");
+    const check = poolField(root, "health_type");
     if (!protocol || !check) return;
-    const tls = document.querySelector("select[name='backend_tls']");
-    const path = document.querySelector("input[name='health_path']");
-    const status = document.querySelector("input[name='health_expect_status']");
+    const tls = poolField(root, "backend_tls");
+    const path = poolField(root, "health_path");
+    const status = poolField(root, "health_expect_status");
     const offers = (value) => Boolean(check.querySelector(`option[value='${value}']`));
     const offer = (value) => {
       if (!offers(value)) return;
@@ -411,8 +389,8 @@
   // on screen, and a closed group would then say the wrong thing about itself -
   // so it says it has changed instead, until the next Validate writes it anew.
   //
-  const wireGroupSummaries = () => {
-    for (const group of document.querySelectorAll("details.form-group")) {
+  const wireGroupSummaries = (scope = document) => {
+    for (const group of scope.querySelectorAll("details.form-group")) {
       const line = group.querySelector("[data-group-summary]");
       if (!line) continue;
       const mark = () => {
@@ -444,8 +422,9 @@
     let fallback = false;
     form.addEventListener("submit", (event) => {
       const button = event.submitter;
-      if (fallback || !button || button.value !== "recheck") return;
-      const here = form.querySelector(".node-health");
+      if (fallback || !button || String(button.value).split(":")[0] !== "recheck") return;
+      const pool = button.closest("[data-pool]");
+      const here = pool && pool.querySelector(".node-health");
       if (!here) return;
       event.preventDefault();
 
@@ -476,7 +455,9 @@
         .then((text) => {
           const fresh = new DOMParser()
             .parseFromString(text, "text/html")
-            .querySelector("form.preview-form .node-health");
+            .querySelector(
+              `form.preview-form [data-pool='${CSS.escape(pool.dataset.pool)}'] .node-health`,
+            );
           if (!fresh) throw new Error("shape");
           here.replaceWith(document.importNode(fresh, true));
           restore();
@@ -810,6 +791,180 @@
     apply();
   };
 
+  //
+  // What a pool needs once its cards are on the page: the first pool's at
+  // load, a further pool's again when *Add backend* draws it.
+  //
+  const wirePool = (root) => {
+    wireBalanceKey(root);
+    wireBackendTlsPolicy(root);
+    wireCheckProposal(root);
+    wireSlowStartHint(root);
+  };
+
+  //
+  // Routes and further pools (B578). A route card posts seven parallel lists,
+  // so the fields its *Goes to* does not use are greyed `readonly` - never
+  // disabled, which would post nothing and move the next card's value onto
+  // this one - and nothing on the card moves. *Goes to* posts a pool's key and
+  // shows its name, so the names follow the *Backend name* fields as they are
+  // typed, and a pool a route goes to cannot be removed.
+  //
+  const wireRoutes = () => {
+    const card = document.querySelector("[data-routes]");
+    if (!card) return;
+    const list = card.querySelector(".route-list");
+    const routeTemplate = card.querySelector("template[data-route-template]");
+    const poolTemplate = document.querySelector("template[data-pool-template]");
+    const poolsEnd = document.querySelector("[data-pools-end]");
+    const first = card.querySelector("[data-first-backend]");
+    //
+    // A card or a pool added or removed is a change nobody typed: said to the
+    // form as one, so leaving the page warns about it (`wireUnsaved`).
+    //
+    const changed = () => card.dispatchEvent(new Event("change", { bubbles: true }));
+
+    //
+    // Every *Goes to*, the template's included, so a card added later offers
+    // the pools as they are now.
+    //
+    const targets = () => [
+      ...list.querySelectorAll("select[data-route-to]"),
+      ...(routeTemplate ? routeTemplate.content.querySelectorAll("select[data-route-to]") : []),
+    ];
+    const nameOf = (root) => {
+      const input = root.querySelector("input[data-pool-name]");
+      return input ? input.value.trim() || input.placeholder : "";
+    };
+    const used = (key) =>
+      Array.from(list.querySelectorAll("select[data-route-to]")).some(
+        (select) => select.value === `pool:${key}`,
+      );
+
+    const refreshRemovals = () => {
+      for (const root of pools()) {
+        const remove = root.querySelector("[data-remove-pool]");
+        if (!remove) continue;
+        remove.disabled = used(root.dataset.pool);
+        remove.title = remove.disabled ? "A route goes to it" : "";
+      }
+    };
+
+    const showName = (root) => {
+      const name = nameOf(root);
+      for (const title of root.querySelectorAll("[data-pool-title]")) title.textContent = name;
+      if (root.dataset.pool === "0" && first) first.textContent = name || "the first backend";
+      for (const select of targets()) {
+        const option = select.querySelector(`option[value='pool:${CSS.escape(root.dataset.pool)}']`);
+        if (option) option.textContent = name;
+      }
+    };
+
+    const wireName = (root) => {
+      const input = root.querySelector("input[data-pool-name]");
+      if (input) input.addEventListener("input", () => showName(root));
+    };
+
+    const wireCard = (route) => {
+      const to = route.querySelector("select[data-route-to]");
+      const path = route.querySelector("input[name='route_path']");
+      const title = route.querySelector("[data-route-title]");
+      const apply = () => {
+        const redirect = to.value === "redirect";
+        for (const field of route.querySelectorAll("[data-route-pool]")) idle(field, redirect);
+        for (const field of route.querySelectorAll("[data-route-redirect]")) idle(field, !redirect);
+        refreshRemovals();
+      };
+      to.addEventListener("change", apply);
+      path.addEventListener("input", () => {
+        title.textContent = path.value.trim() || "New route";
+      });
+      const summary = route.querySelector("[data-route-summary]");
+      const mark = () => {
+        if (!summary) return;
+        summary.textContent = "Changed — validate to see the result";
+        summary.classList.add("changed");
+      };
+      route.addEventListener("input", mark, { once: true });
+      route.addEventListener("change", mark, { once: true });
+      route.querySelector("[data-remove-route]").addEventListener("click", () => {
+        route.remove();
+        refreshRemovals();
+        changed();
+      });
+      apply();
+    };
+
+    //
+    // Greyed and left as it was: a choice changed back finds what was written.
+    //
+    const idle = (field, quiet) => {
+      field.classList.toggle("field-idle", quiet);
+      if (field.tagName === "INPUT") field.readOnly = quiet;
+      field.tabIndex = quiet ? -1 : 0;
+    };
+
+    for (const route of list.querySelectorAll("details[data-route]")) wireCard(route);
+    for (const root of pools()) wireName(root);
+
+    const addRoute = card.querySelector("[data-add-route]");
+    if (addRoute && routeTemplate) {
+      addRoute.addEventListener("click", () => {
+        routeTemplate.insertAdjacentHTML("beforebegin", routeTemplate.innerHTML);
+        const added = routeTemplate.previousElementSibling;
+        wireCard(added);
+        changed();
+        added.querySelector("input[name='route_path']").focus();
+      });
+    }
+
+    const removePool = (root) => {
+      const remove = root.querySelector("[data-remove-pool]");
+      if (!remove) return;
+      remove.addEventListener("click", () => {
+        if (used(root.dataset.pool)) return;
+        for (const select of targets()) {
+          const option = select.querySelector(`option[value='pool:${CSS.escape(root.dataset.pool)}']`);
+          if (option) option.remove();
+        }
+        root.remove();
+        changed();
+      });
+    };
+    for (const root of pools()) removePool(root);
+
+    const addPool = card.querySelector("[data-add-pool]");
+    if (addPool && poolTemplate && poolsEnd) {
+      let next = Math.max(0, ...pools().map((root) => Number(root.dataset.pool) || 0)) + 1;
+      addPool.addEventListener("click", () => {
+        const key = String(next);
+        next += 1;
+        poolsEnd.insertAdjacentHTML("beforebegin", poolTemplate.innerHTML.replaceAll("__pool__", key));
+        const root = poolsEnd.previousElementSibling;
+        const name = root.querySelector("input[data-pool-name]");
+        const proxy = document.querySelector("input[name='name']");
+        if (name) name.placeholder = `${(proxy && proxy.value.trim()) || "shop"}-${Number(key) + 1}`;
+        for (const select of targets()) {
+          const option = document.createElement("option");
+          option.value = `pool:${key}`;
+          select.insertBefore(option, select.querySelector("option[value='redirect']"));
+        }
+        wireShownWhen(root);
+        wireGroupSummaries(root);
+        wirePool(root);
+        wireName(root);
+        removePool(root);
+        showName(root);
+        refreshRemovals();
+        changed();
+        root.scrollIntoView({ block: "start" });
+        const servers = poolField(root, "servers");
+        if (servers) servers.focus({ preventScroll: true });
+      });
+    }
+    refreshRemovals();
+  };
+
   window.addEventListener("DOMContentLoaded", () => {
     wireUnsaved();
     wireEmptyChoices();
@@ -819,19 +974,16 @@
     wireFocus();
     wireRecheck();
     wireShownWhen();
-    wireCheckProposal();
+    for (const root of pools()) wirePool(root);
     wireGroupSummaries();
+    wireRoutes();
     wire();
-    wireBalanceKey();
-    wireBackendTlsPolicy();
     wireProxyProtocol();
     wireOpenDns();
     wireOpenEverywhere();
     wireListenTlsPolicy();
-    wireRedirectStatus();
     keepPosition();
     wireOwnSource();
-    wireSlowStartHint();
     wireObserveLevel();
   });
 })();

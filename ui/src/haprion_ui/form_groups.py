@@ -270,13 +270,6 @@ def _connections(form: Mapping[str, Any]) -> str:
     )
 
 
-def _redirect(form: Mapping[str, Any]) -> str:
-    path, location = _text(form, "redirect_path"), _text(form, "redirect_location")
-    if not path and not location:
-        return "None"
-    return f"{path or '?'} → {location or '?'} ({_text(form, 'redirect_status') or '301'})"
-
-
 def _headers(form: Mapping[str, Any]) -> str:
     request, response = _lines(form, "request_headers"), _lines(form, "response_headers")
     return _joined(
@@ -423,11 +416,6 @@ GROUPS: Mapping[str, FormGroup] = {
         ),
         _connections,
     ),
-    "redirect": FormGroup(
-        "Redirect",
-        ("redirect_path", "redirect_match", "redirect_location", "redirect_status"),
-        _redirect,
-    ),
     "headers": FormGroup("Headers", ("request_headers", "response_headers"), _headers),
     "check": FormGroup(
         "Check details",
@@ -474,11 +462,53 @@ ALWAYS_SHOWN = (
 )
 
 #
+# The Routes card's (B578): a card per route, each folded with its own line
+# (`preview.route_summary`), and the pools after the first, each drawn as the
+# first pool's cards are.
+#
+ROUTES = (
+    "route_path",
+    "route_match",
+    "route_to",
+    "route_strip",
+    "route_add",
+    "route_location",
+    "route_status",
+    "pools",
+)
+
+#
+# The groups a further pool has (B578): the first pool's, drawn again in its own
+# cards. Not the source address, which is the object's and stays on the first.
+#
+POOL_GROUPS = ("connections", "check", "timing")
+
+#
 # Never drawn as fields: handed back unchanged in hidden inputs (Fas 17). The
 # advanced config is edited in the object's own dialog, and a pool it writes
 # has no fields on this form.
 #
 CARRIED = ("advanced", "handwritten_pool", "waf_exceptions")
+
+
+def pool_groups(form: Mapping[str, Any], pool: Mapping[str, Any]) -> dict[str, GroupState]:
+    """A further pool's groups and their closed lines (B578).
+
+    Read as the first pool's are, from the pool's fields over the object's -
+    the protocol says which fields mean anything - without the source address,
+    which is the object's and is said on the first pool's line.
+    """
+
+    merged = {**form, **pool, "source": ""}
+    return {
+        key: GroupState(
+            title=GROUPS[key].title,
+            summary=GROUPS[key].summary(merged),
+            badges=GROUPS[key].badges(merged),
+            key=f"pool-{pool.get('key', '')}-{key}",
+        )
+        for key in POOL_GROUPS
+    }
 
 
 def form_groups(

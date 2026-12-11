@@ -21,11 +21,13 @@ PAGE = """<!doctype html>
 <form method="post" action="/proxies/alpha/shop/edit" class="preview-form">
   <input type="hidden" name="csrf_token" value="token">
   <input name="name" value="shop">
-  <button type="submit" name="action" value="recheck">Test health check</button>
-  <div class="node-health"><p>before</p></div>
+  <div data-pool="0" data-pool-prefix="">
+    <button type="submit" name="action" value="recheck">Test health check</button>
+    <div class="node-health"><p>before</p></div>
+  </div>
 </form>"""
 ANSWER = """<!doctype html>
-<form class="preview-form"><div class="node-health"><p>tested now</p></div></form>"""
+<form class="preview-form"><div data-pool="0"><div class="node-health"><p>tested now</p></div></div></form>"""
 
 
 class TheTestAnswersInPlace(unittest.TestCase):

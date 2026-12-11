@@ -31,6 +31,7 @@ PAGE = """<!doctype html>
   </select>
   <label class="tcp-only" data-protocol="tcp dns syslog" data-show-when="protocol:tcp dns syslog">Port
     <input name="tcp_port" placeholder="5432" data-placeholders="tcp:5432 dns:53 syslog:514"></label>
+  <div data-pool="0" data-pool-prefix="">
   <select name="health_type">
     <option value="disabled" data-show-when="protocol:http https tcp dns syslog" selected>disabled</option>
     <option value="tcp" data-show-when="protocol:http https tcp syslog">tcp</option>
@@ -39,6 +40,7 @@ PAGE = """<!doctype html>
   </select>
   <label data-show-when="health_type:tcp tcp-tls;protocol:http https tcp" hidden>Send<input name="health_send"></label>
   <label data-show-when="protocol:http https tcp dns">Rise<input name="health_rise"></label>
+  </div>
 </form>"""
 
 

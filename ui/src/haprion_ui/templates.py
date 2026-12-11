@@ -38,8 +38,9 @@ from haprion_ui import (
     update_check,
     waf,
 )
-from haprion_ui.form_groups import GROUPS, form_groups, waf_exception_count
+from haprion_ui.form_groups import GROUPS, form_groups, pool_groups, waf_exception_count
 from haprion_ui.health_rows import health_rows
+from haprion_ui.preview import pool_names
 
 
 class TimedTemplates(Jinja2Templates):
@@ -127,6 +128,8 @@ TEMPLATES.env.globals["new_request_key"] = lambda: str(uuid4())
 #
 TEMPLATES.env.globals["check_phrase"] = health.check_phrase
 TEMPLATES.env.globals["form_groups"] = form_groups
+TEMPLATES.env.globals["pool_groups"] = pool_groups
+TEMPLATES.env.globals["pool_names"] = pool_names
 TEMPLATES.env.globals["default_rule_block_for"] = DEFAULT_RULE_BLOCK_FOR
 TEMPLATES.env.globals["waf_exception_count"] = waf_exception_count
 TEMPLATES.env.globals["waf_where"] = waf.where

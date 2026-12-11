@@ -136,8 +136,14 @@ class EditorState:
     available: bool
 
 
-def _published_servers(stored: objects.ObjectView | None, networks: Collection[str]) -> list[str]:
-    """The server addresses of the object as published, in their order, or none."""
+def _published_servers(
+    stored: objects.ObjectView | None, networks: Collection[str], backend: str = ""
+) -> list[str]:
+    """The server addresses of a pool of the object as published, in their order, or none.
+
+    The first pool's unless `backend` names a further one (B578), found by its
+    name: its key is the page's, and the published object has none.
+    """
 
     if stored is None:
         return []
@@ -145,7 +151,34 @@ def _published_servers(stored: objects.ObjectView | None, networks: Collection[s
         fields = preview_module.form_from_document(stored.document, networks=networks)
     except preview_module.Unexpressible:
         return []
+    if backend and backend != fields.get("backend"):
+        pools = [pool for pool in fields.get("pools", ()) if pool.get("backend") == backend]
+        return str(pools[0].get("servers", "")).splitlines() if pools else []
     return str(fields.get("servers", "")).splitlines()
+
+
+def _recheck(action: str) -> str:
+    """The pool *Test health check* was pressed for: "0" for the first, or its key; "" otherwise."""
+
+    head, _, key = action.partition(":")
+    if head != "recheck":
+        return ""
+    return key if key.isdigit() and key != "0" else "0"
+
+
+def pool_view(fields: Mapping[str, Any], key: str) -> dict[str, Any] | None:
+    """The form as one further pool would have it: its fields over the object's (B578).
+
+    What the health reading and the probe are given, so each reads a pool the
+    way it has always read the first one. None for a key the form has no pool
+    under.
+    """
+
+    names = preview_module.pool_names(fields)
+    pools = [pool for pool in fields.get("pools", ()) if str(pool.get("key", "")) == key]
+    if not pools or key not in names:
+        return None
+    return {**fields, **pools[0], "backend": names[key]}
 
 
 def _published_check_hostless(stored: objects.ObjectView | None) -> bool:
@@ -327,7 +360,9 @@ def object_backend(
         # in the logs somebody will read next.
         #
         addresses=str(fields.get("servers", "")).splitlines(),
-        deployed=_published_servers(stored, state.choices.group_names),
+        deployed=_published_servers(
+            stored, state.choices.group_names, str(fields.get("backend", "")).strip()
+        ),
         held_only=fields.get("protocol") in SENDERS_ADDRESS,
         hostless_check=_published_check_hostless(stored),
     )
@@ -343,7 +378,12 @@ def probe_report(
     the node holding the VIP, as the rows above it are (Fas 19b B5).
     """
 
-    report = probe_module.run(state.cluster, fields, editor_module.choices(state.choices))
+    report = probe_module.run(
+        state.cluster,
+        fields,
+        editor_module.choices(state.choices),
+        backend=backend.backend,
+    )
     if fields.get("protocol") in SENDERS_ADDRESS and backend.held_by:
         report = replace(
             report, nodes=tuple(node for node in report.nodes if node.node in backend.held_by)
@@ -404,7 +444,8 @@ SAVED_NOTICE = "Saved."
 # Nothing ties the copy to the original afterwards.
 #
 DUPLICATE_NOTICE = (
-    "Copied from {name} as it is stored. Name, host names, description and servers are empty. "
+    "Copied from {name} as it is stored. Name, host names, description, backend names and "
+    "servers are empty. "
     "Advanced config and the WAF's exceptions and large-body paths are not copied."
 )
 DUPLICATE_UNEXPRESSIBLE = (
@@ -414,6 +455,11 @@ DUPLICATE_EMPTIED = (
     "name",
     "hostnames",
     "description",
+    #
+    # A backend's name is unique in the cluster (B250): the original's would
+    # refuse the copy. Empty, it is the copy's own name (26-12-11).
+    #
+    "backend",
     "servers",
     "advanced",
     "waf_exceptions",
@@ -432,6 +478,16 @@ def duplicated(fields: Mapping[str, object]) -> dict[str, object]:
     # form; with the text left behind, the copy's pool is the form's again.
     #
     copied["handwritten_pool"] = False
+    #
+    # Each further pool the same way (B578): its name and servers are the
+    # original's, and its name defaults to the copy's.
+    #
+    pools = fields.get("pools", ())
+    copied["pools"] = [
+        {**pool, "backend": "", "servers": ""}
+        for pool in (pools if isinstance(pools, (list, tuple)) else ())
+        if isinstance(pool, Mapping)
+    ]
     return copied
 
 
@@ -445,7 +501,7 @@ def editor_page(
     action: str = "check",
     draft_revision: str = "",
     notice: str = "",
-    probe_asked: bool = False,
+    probe_pool: str | None = None,
     open_group: str = "",
     focus_field: str = "",
     answered: bool = True,
@@ -495,7 +551,7 @@ def editor_page(
     # the nodes about the backend, and a page that answered it with a verdict on
     # the document would be reporting on work the person did not ask about.
     #
-    submitted = form is not None and form.action != "recheck" and answered
+    submitted = form is not None and not _recheck(form.action) and answered
     if form is None:
         #
         # Opened rather than submitted. A draft is what the person was last
@@ -573,7 +629,28 @@ def editor_page(
     # would have every visit reach out to two nodes and to whatever they can
     # connect to, which is a lot of traffic for a page somebody is reading.
     #
-    report = probe_report(state, fields, backend) if probe_asked else None
+    report = probe_report(state, fields, backend) if probe_pool == "0" else None
+    #
+    # Each further pool's reading, and the probe of the one whose button was
+    # pressed (B578): the same two calls, given that pool's view of the form.
+    #
+    pool_health: dict[str, health.BackendHealth] = {}
+    pool_probes: dict[str, probe_module.ProbeReport] = {}
+    pools = fields.get("pools", ())
+    for pool in pools if isinstance(pools, (list, tuple)) else ():
+        if not isinstance(pool, Mapping):
+            continue
+        key = str(pool.get("key", ""))
+        view = pool_view(fields, key)
+        if view is None:
+            continue
+        pool_health[key] = object_backend(status_rows, state, stored, view, name)
+        if probe_pool == key:
+            #
+            # The whole form, as the first pool's test sends it: the object is
+            # read as written, and the pool named is the one tried.
+            #
+            pool_probes[key] = probe_report(state, fields, pool_health[key])
     result = editor_module.check(
         fields,
         state.choices,
@@ -683,6 +760,8 @@ def editor_page(
                 read_source(request, config, OBJECTS_SOURCE)[1], status_rows
             ).unavailable(cluster),
             "backend_health": backend,
+            "pool_health": pool_health,
+            "pool_probes": pool_probes,
             "open_group": open_group,
             "focus_field": focus_field,
             "waf_exceptions": waf.form_exceptions(
@@ -945,7 +1024,7 @@ def editor_submit(
     # woken as well, because what it reports about a deployed backend is the other
     # half of the same question and it costs one notification.
     #
-    if form.action == "recheck":
+    if _recheck(form.action):
         with request.app.state.pool.connection() as connection:
             db.wake_poller(connection)
         return editor_page(
@@ -955,7 +1034,7 @@ def editor_submit(
             name,
             form,
             draft_revision=form.expected_revision,
-            probe_asked=True,
+            probe_pool=_recheck(form.action),
         )
 
     state = editor_state(request, config, cluster)

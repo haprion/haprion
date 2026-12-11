@@ -45,7 +45,6 @@ def form(**fields: object) -> dict[str, object]:
         "protocol": "http",
         "hostnames": "shop.example.com",
         "balance": "roundrobin",
-        "redirect_status": "301",
         "servers": "198.51.100.10:8080\n198.51.100.11:8080",
         "health_type": "http",
         "health_path": "/healthz",
@@ -284,6 +283,46 @@ class WhetherTheVerdictIsTheChecksOwn(unittest.TestCase):
         )
         self.assertFalse(report.ran)
         self.assertIn("no health check", str(report.problem))
+
+
+class EachPoolIsTestedOnItsOwn(unittest.TestCase):
+    """A pool's *Test health check* asks about that pool, not the others (B578)."""
+
+    def asked(self, backend: str) -> list[str]:
+        requests: list[object] = []
+        written = form(
+            pools=[
+                {
+                    "key": "1",
+                    "backend": "api",
+                    "servers": "198.51.100.20:9000",
+                    "balance": "roundrobin",
+                    "health_type": "tcp",
+                }
+            ],
+            route_path=["/api"],
+            route_match=["prefix"],
+            route_to=["pool:1"],
+            route_strip=[""],
+            route_add=[""],
+            route_location=[""],
+            route_status=["301"],
+        )
+
+        def call(request: object, *_a: object, **_k: object) -> str:
+            requests.append(request)
+            return answered([])
+
+        run("alpha", written, CHOICES, backend=backend, call=call)
+        self.assertEqual(len(requests), 1)
+        targets = json.loads(json.dumps(requests[0]))["parameters"]["targets"]
+        return [f"{target['host']}:{target['port']}" for target in targets]
+
+    def test_the_first_pool_s_button_tries_the_first_pool(self) -> None:
+        self.assertEqual(self.asked("shop"), ["198.51.100.10:8080", "198.51.100.11:8080"])
+
+    def test_a_further_pool_s_button_tries_that_pool(self) -> None:
+        self.assertEqual(self.asked("api"), ["198.51.100.20:9000"])
 
 
 class TheCertificateUnderATestedServer(unittest.TestCase):

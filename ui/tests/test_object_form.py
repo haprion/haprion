@@ -92,9 +92,13 @@ class ReadingAnObjectBackIntoTheForm(unittest.TestCase):
             unavailable_message="No server answered for %URL%",
             request_headers="X-Tenant: acme\n+X-Trace: 1\n-X-Debug",
             response_headers="X-Frame-Options: DENY\n-Server",
-            redirect_path="/old",
-            redirect_location="https://example.net/new",
-            redirect_status="308",
+            route_path=["/old"],
+            route_match=["prefix"],
+            route_to=["redirect"],
+            route_strip=[""],
+            route_add=[""],
+            route_location=["https://example.net/new"],
+            route_status=["308"],
         )
         document = build_document(filled)
 
@@ -179,7 +183,35 @@ hostnames: [shop.example.com]
 
         self.assertEqual(form_from_document(reordered)["name"], "shop")
 
-    def test_a_second_backend_is_refused_rather_than_dropped(self) -> None:
+    def test_a_second_backend_and_its_route_open_and_are_written_back(self) -> None:
+        """Several pools and routes (B578): opened, and the same object comes back."""
+
+        document = SHOP.replace(
+            "  - path: /\n    backend: web",
+            "  - path: /\n    backend: web\n  - path: /api\n    backend: api\n"
+            "    strip_prefix: /api\n  - path: /health\n    match: exact\n    backend: web",
+        ).replace(
+            "backends:\n  web:",
+            "backends:\n  api:\n    balance: leastconn\n"
+            "    health:\n      type: tcp\n"
+            "    servers:\n      - host: 192.0.2.11\n        port: 9000\n  web:",
+        )
+
+        form = form_from_document(document)
+
+        self.assertEqual(form["backend"], "web")
+        self.assertEqual(
+            [(pool["key"], pool["backend"], pool["servers"]) for pool in form["pools"]],
+            [("1", "api", "192.0.2.11:9000")],
+        )
+        self.assertEqual(form["route_path"], ["/api", "/health"])
+        self.assertEqual(form["route_to"], ["pool:1", "pool:0"])
+        self.assertEqual(form["route_strip"], ["/api", ""])
+        self.assertEqual(yaml.safe_load(build_document(form)), yaml.safe_load(document))
+
+    def test_a_backend_no_route_uses_opens_as_a_pool(self) -> None:
+        """The form does not decide what the model refuses: saving it is refused there."""
+
         document = SHOP.replace(
             "backends:\n  web:",
             "backends:\n  api:\n    balance: roundrobin\n"
@@ -187,23 +219,17 @@ hostnames: [shop.example.com]
             "    servers:\n      - host: 192.0.2.11\n        port: 8080\n  web:",
         )
 
-        #
-        # Which path the refusal names is not pinned. The form reads one backend,
-        # so the round trip fails at whichever key first disagrees - the backend
-        # it did not read, or the route pointing at it. What matters is that it
-        # fails rather than opening with one of the two silently gone.
-        #
-        with self.assertRaises(Unexpressible):
+        form = form_from_document(document)
+
+        self.assertEqual([pool["backend"] for pool in form["pools"]], ["api"])
+
+    def test_an_object_without_a_root_route_to_a_backend_is_refused(self) -> None:
+        document = SHOP.replace("  - path: /\n    backend: web", "  - path: /app\n    backend: web")
+
+        with self.assertRaises(Unexpressible) as raised:
             form_from_document(document)
 
-    def test_a_second_route_is_refused_rather_than_dropped(self) -> None:
-        document = SHOP.replace(
-            "  - path: /\n    backend: web",
-            "  - path: /\n    backend: web\n  - path: /api\n    backend: web",
-        )
-
-        with self.assertRaises(Unexpressible):
-            form_from_document(document)
+        self.assertIn("routes", str(raised.exception))
 
     def test_a_document_that_is_not_an_object_is_refused(self) -> None:
         with self.assertRaises(Unexpressible):

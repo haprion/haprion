@@ -323,26 +323,38 @@
     </div>
   </section>
 
+{#
+  One pool's two cards, Backend and Health check (B578). The first pool's
+  fields keep their plain names, so nothing that names them moved; a further
+  pool's are `pool-<n>-<name>`, and so are the choices its fields are shown by
+  (`pw`). The source address, the PROXY header and the headers are the
+  object's, and are drawn on the first pool only.
+#}
+{% macro pw(pool, p, field, values, also=none, also_values='') %} data-show-when="{{ p if field in pool else '' }}{{ field }}:{{ values }}{% if also %};{{ p if also in pool else '' }}{{ also }}:{{ also_values }}{% endif %}"{% if (pool if field in pool else form)[field] not in values.split() or (also and (pool if also in pool else form)[also] not in also_values.split()) %} hidden{% endif %}{% endmacro %}
+{% macro pool_cards(pool, p, first, gs, bh, pr, used=()) %}
+{% set default_name = form.name or 'shop-web' if first else (form.name or 'shop') ~ '-' ~ ((pool.key | int) + 1) %}
+<div class="pool-cards" data-pool="{{ pool.key if not first else '0' }}" data-pool-prefix="{{ p }}">
   <section class="cluster-card object-card {{ accent | accent_class }}">
-    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Backend</h3></div></div></header>
+    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Backend{% if not first %} · <span data-pool-title>{{ pool.backend or default_name }}</span>{% endif %}</h3></div></div>{% if not first %}<button type="button" class="secondary-button" data-remove-pool{% if used %} disabled title="{{ used | join(', ') }} goes to it"{% endif %}>Remove backend</button>{% endif %}</header>
     <div class="form-grid">
-      <label>Backend name<input name="backend" value="{{ form.backend }}" placeholder="{{ form.name or 'shop-web' }}"><small>Unique per cluster. Default: the proxy's name.<br>This name is used by metrics.</small></label>
-      {% if form.handwritten_pool %}
+      <label>Backend name<input name="{{ p }}backend" value="{{ pool.backend }}" placeholder="{{ default_name }}" data-pool-name><small>{% if first %}Unique per cluster. Default: the proxy's name.{% else %}Unique per cluster.{% endif %}<br>This name is used by metrics.</small></label>
+      {% if first and form.handwritten_pool %}
       <div class="field"><span class="field-title">Servers</span><small>Written in the advanced config, with balancing and checks.</small></div>
       {% else %}
-      <label>Servers<textarea name="servers" rows="3" placeholder="198.51.100.10:8080">{{ form.servers }}</textarea><small{{ when('protocol', 'http https tcp') }}>One <code>address</code> or <code>hostname:port</code> per line. Add <code>weight N</code> (1–256) or <code>backup</code> after one.</small><small{{ when('protocol', 'dns') }}>One <code>address</code> or <code>hostname:port</code> per line. Names are looked up when saved.</small><small{{ when('protocol', 'syslog') }}>One <code>address:port</code> per line.</small></label>
+      <label>Servers<textarea name="{{ p }}servers" rows="3" placeholder="198.51.100.10:8080">{{ pool.servers }}</textarea><small{{ when('protocol', 'http https tcp') }}>One <code>address</code> or <code>hostname:port</code> per line. Add <code>weight N</code> (1–256) or <code>backup</code> after one.</small><small{{ when('protocol', 'dns') }}>One <code>address</code> or <code>hostname:port</code> per line. Names are looked up when saved.</small><small{{ when('protocol', 'syslog') }}>One <code>address:port</code> per line.</small></label>
       <label>Balancing
-        <select name="balance">
-          {% for algorithm, protocols in choices.balances %}<option value="{{ algorithm }}"{{ when('protocol', protocols) }}{% if form.balance == algorithm %} selected{% endif %}>{{ algorithm }}</option>{% endfor %}
+        <select name="{{ p }}balance">
+          {% for algorithm, protocols in choices.balances %}<option value="{{ algorithm }}"{{ when('protocol', protocols) }}{% if pool.balance == algorithm %} selected{% endif %}>{{ algorithm }}</option>{% endfor %}
         </select>
       </label>
-      <label class="keyed-only" data-balances="hdr url_param"{{ when('balance', 'hdr url_param') }}>Balancing key<input name="balance_key" value="{{ form.balance_key }}" placeholder="X-Tenant"{% if form.balance not in ["hdr", "url_param"] %} disabled{% endif %}><small>The header or query parameter that picks the server.</small></label>
+      <label class="keyed-only" data-balances="hdr url_param"{{ pw(pool, p, 'balance', 'hdr url_param') }}>Balancing key<input name="{{ p }}balance_key" value="{{ pool.balance_key }}" placeholder="X-Tenant"{% if pool.balance not in ["hdr", "url_param"] %} disabled{% endif %}><small>The header or query parameter that picks the server.</small></label>
       {% endif %}
     </div>
 
     <div class="form-groups">
-    {% call group(groups.connections, when('protocol', 'http https tcp dns')) %}
+    {% call group(gs.connections, when('protocol', 'http https tcp dns')) %}
     <div class="form-grid">
+      {% if first %}
       <label>Source address
         <select name="source">
           {% set own = choices.vip_sources.get(form.vip or choices.default_vip, '') %}
@@ -351,135 +363,113 @@
         </select>
         <small>Which address it connects out from.</small>
       </label>
-      {% if not form.handwritten_pool %}
+      {% endif %}
+      {% if not (first and form.handwritten_pool) %}
       <label{{ when('protocol', 'http https tcp') }}>Backend TLS
-        <select name="backend_tls">
-          <option value=""{% if not form.backend_tls %} selected{% endif %}>Plain HTTP</option>
-          <option value="system"{% if form.backend_tls == 'system' %} selected{% endif %}>HTTPS, verify the certificate</option>
-          <option value="ca"{% if form.backend_tls == 'ca' %} selected{% endif %}>HTTPS, verify against a CA</option>
-          <option value="none"{% if form.backend_tls == 'none' %} selected{% endif %}>HTTPS, do not verify</option>
+        <select name="{{ p }}backend_tls">
+          <option value=""{% if not pool.backend_tls %} selected{% endif %}>Plain HTTP</option>
+          <option value="system"{% if pool.backend_tls == 'system' %} selected{% endif %}>HTTPS, verify the certificate</option>
+          <option value="ca"{% if pool.backend_tls == 'ca' %} selected{% endif %}>HTTPS, verify against a CA</option>
+          <option value="none"{% if pool.backend_tls == 'none' %} selected{% endif %}>HTTPS, do not verify</option>
         </select>
         <small>Verified backends need DNS names in Servers.</small>
       </label>
-      <label data-backend-ca="1"{% if form.backend_tls != 'ca' %} hidden{% endif %}>CA
-        <select name="backend_tls_ca"{% if form.backend_tls != 'ca' %} disabled{% endif %}>
-          {% if form.backend_tls_ca and form.backend_tls_ca not in choices.authorities %}<option value="{{ form.backend_tls_ca }}" selected>{{ form.backend_tls_ca }}</option>{% endif %}
-          {% for authority in choices.authorities %}<option value="{{ authority }}"{% if form.backend_tls_ca == authority %} selected{% endif %}>{{ authority }}</option>{% endfor %}
+      <label data-backend-ca="1"{% if pool.backend_tls != 'ca' %} hidden{% endif %}>CA
+        <select name="{{ p }}backend_tls_ca"{% if pool.backend_tls != 'ca' %} disabled{% endif %}>
+          {% if pool.backend_tls_ca and pool.backend_tls_ca not in choices.authorities %}<option value="{{ pool.backend_tls_ca }}" selected>{{ pool.backend_tls_ca }}</option>{% endif %}
+          {% for authority in choices.authorities %}<option value="{{ authority }}"{% if pool.backend_tls_ca == authority %} selected{% endif %}>{{ authority }}</option>{% endfor %}
         </select>
         {% if not choices.authorities %}<small>Import a CA certificate under Certificates first.</small>{% endif %}
       </label>
       <label{{ when('protocol', 'http https') }}>Protocol to the servers
-        <select name="backend_http_version">
-          <option value=""{% if form.backend_http_version != '2' %} selected{% endif %}>HTTP/1.1</option>
-          <option value="2"{% if form.backend_http_version == '2' %} selected{% endif %}>HTTP/2</option>
+        <select name="{{ p }}backend_http_version">
+          <option value=""{% if pool.backend_http_version != '2' %} selected{% endif %}>HTTP/1.1</option>
+          <option value="2"{% if pool.backend_http_version == '2' %} selected{% endif %}>HTTP/2</option>
         </select>
       </label>
-      <label class="tls-only" data-backend-tls="1"{% if not form.backend_tls %} hidden{% endif %}>Specific TLS for this backend only
-        <select name="backend_tls_policy"{% if not form.backend_tls %} disabled{% endif %}>
-          <option value=""{% if not form.backend_tls_policy %} selected{% endif %}>Use default settings (TLS 1.2 and 1.3)</option>
-          <option value="modern"{% if form.backend_tls_policy == 'modern' %} selected{% endif %}>TLS 1.3 only</option>
-          <option value="legacy"{% if form.backend_tls_policy == 'legacy' %} selected{% endif %}>TLS 1.1 and up — for old equipment</option>
+      <label class="tls-only" data-backend-tls="1"{% if not pool.backend_tls %} hidden{% endif %}>Specific TLS for this backend only
+        <select name="{{ p }}backend_tls_policy"{% if not pool.backend_tls %} disabled{% endif %}>
+          <option value=""{% if not pool.backend_tls_policy %} selected{% endif %}>Use default settings (TLS 1.2 and 1.3)</option>
+          <option value="modern"{% if pool.backend_tls_policy == 'modern' %} selected{% endif %}>TLS 1.3 only</option>
+          <option value="legacy"{% if pool.backend_tls_policy == 'legacy' %} selected{% endif %}>TLS 1.1 and up — for old equipment</option>
         </select>
       </label>
+      {% if first %}
       <div class="form-checks field-wide"{{ when('protocol', 'tcp') }}>
         <label class="check"><input type="checkbox" name="proxy_protocol" data-proxy-protocol{% if form.proxy_protocol %} checked{% endif %}> Send the client address (PROXY protocol v2)</label>
         <small class="warning-text" data-proxy-protocol-note{% if not form.proxy_protocol %} hidden{% endif %}>The servers must accept PROXY protocol, or every connection is refused.</small>
       </div>
-      <label{{ when('protocol', 'http https') }}><span class="field-title">Session cookie <span class="optional">(optional)</span></span><input name="cookie" value="{{ form.cookie }}" placeholder="{{ suggested_cookie }}"><small>Empty means no persistence.</small></label>
-      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Connections per server <span class="optional">(optional)</span></span><input name="max_connections" value="{{ form.max_connections }}" size="10" placeholder="50"><small>The rest queue for 5 s.</small></label>
-      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Server timeout <span class="optional">(optional)</span></span><input name="server_timeout" value="{{ form.server_timeout }}" size="10" placeholder="50s"><small>Up to 99m.</small></label>
-      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Slow start <span class="optional">(optional)</span></span><input name="slow_start" value="{{ form.slow_start }}" size="10" placeholder="30s"><small>Needs a health check; longer than the <span class="slow-start-interval" data-default="{{ check_interval }}">{{ form.health_interval or check_interval }}</span> check interval.</small></label>
+      {% endif %}
+      <label{{ when('protocol', 'http https') }}><span class="field-title">Session cookie <span class="optional">(optional)</span></span><input name="{{ p }}cookie" value="{{ pool.cookie }}" placeholder="{{ suggested_cookie }}"><small>Empty means no persistence.</small></label>
+      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Connections per server <span class="optional">(optional)</span></span><input name="{{ p }}max_connections" value="{{ pool.max_connections }}" size="10" placeholder="50"><small>The rest queue for 5 s.</small></label>
+      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Server timeout <span class="optional">(optional)</span></span><input name="{{ p }}server_timeout" value="{{ pool.server_timeout }}" size="10" placeholder="50s"><small>Up to 99m.</small></label>
+      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Slow start <span class="optional">(optional)</span></span><input name="{{ p }}slow_start" value="{{ pool.slow_start }}" size="10" placeholder="30s"><small>Needs a health check; longer than the <span class="slow-start-interval" data-default="{{ check_interval }}">{{ pool.health_interval or check_interval }}</span> check interval.</small></label>
       {% endif %}
     </div>
     {% endcall %}
 
-    {% call group(groups.redirect, when('protocol', 'http https')) %}
-    <div class="form-grid">
-      {#
-        One setting in three boxes, not three settings. The status is greyed
-        out until the pair carries something, because until then there is no
-        redirect for it to be the status of.
-      #}
-      <div class="field field-wide">
-        <div class="field-row">
-          <label class="sub-field"><span>Path</span><input name="redirect_path" value="{{ form.redirect_path }}" placeholder="/old"></label>
-          <label class="sub-field redirect-only"><span>Match</span>
-            <select name="redirect_match" class="{% if not form.redirect_path %}field-idle{% endif %}">
-              {% for mode in ['prefix', 'exact'] %}<option value="{{ mode }}"{% if form.redirect_match == mode %} selected{% endif %}>{{ mode }}</option>{% endfor %}
-            </select>
-          </label>
-          <label class="sub-field"><span>To</span><input name="redirect_location" value="{{ form.redirect_location }}" placeholder="https://example.net/new"></label>
-          <label class="sub-field redirect-only"><span>Status</span>
-            <select name="redirect_status"{% if not (form.redirect_path and form.redirect_location) %} disabled{% endif %}>
-              {% for code in ['301', '302', '303', '307', '308'] %}<option value="{{ code }}"{% if form.redirect_status == code %} selected{% endif %}>{{ code }}</option>{% endfor %}
-            </select>
-          </label>
-        </div>
-        <small>Answered instead of reaching the backend; the URL replaces the whole address. 301 and 302 may turn a POST into a GET; 307 and 308 do not.</small>
-      </div>
-    </div>
-    {% endcall %}
-
+    {% if first %}
     {% call group(groups.headers, when('protocol', 'http https')) %}
     <div class="form-grid">
       <label><span class="field-title">Request headers <span class="optional">(optional)</span></span><textarea name="request_headers" rows="3" placeholder="X-Tenant: acme&#10;+X-Trace: 1&#10;-X-Debug">{{ form.request_headers }}</textarea><small>One per line. <code>Name: value</code> sets, <code>+Name: value</code> adds one more, <code>-Name</code> removes.</small></label>
       <label><span class="field-title">Response headers <span class="optional">(optional)</span></span><textarea name="response_headers" rows="3" placeholder="X-Frame-Options: DENY&#10;-Server">{{ form.response_headers }}</textarea><small>Same three shapes, on the way back out.</small></label>
     </div>
     {% endcall %}
+    {% endif %}
     </div>
   </section>
 
-  {% if not form.handwritten_pool %}
+  {% if not (first and form.handwritten_pool) %}
   <section class="cluster-card object-card {{ accent | accent_class }}">
     <header class="cluster-header">
-      <div class="cluster-identity"><div class="section-title"><h3>Health check <span class="optional">(optional)</span></h3></div></div>
-      {% if backend_health is defined %}<button type="submit" name="action" value="recheck" class="secondary-button">Test health check</button>{% endif %}
+      <div class="cluster-identity"><div class="section-title"><h3>Health check{% if not first %} · <span data-pool-title>{{ pool.backend or default_name }}</span>{% endif %} <span class="optional">(optional)</span></h3></div></div>
+      {% if bh is not none %}<button type="submit" name="action" value="recheck{% if not first %}:{{ pool.key }}{% endif %}" class="secondary-button">Test health check</button>{% endif %}
     </header>
     <div class="form-grid">
       <label>Type
-        <select name="health_type"{% if form.health_type in ('http', 'https') and form.health_path == '/' and form.health_expect_status == '200-499' %} data-proposed="{{ form.health_type }}"{% endif %}>
-          {% for value, label in choices.health_types %}<option value="{{ value }}"{{ when('protocol', check_protocols.get(value, 'http https tcp')) }}{% if form.health_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        <select name="{{ p }}health_type"{% if pool.health_type in ('http', 'https') and pool.health_path == '/' and pool.health_expect_status == '200-499' %} data-proposed="{{ pool.health_type }}"{% endif %}>
+          {% for value, label in choices.health_types %}<option value="{{ value }}"{{ when('protocol', check_protocols.get(value, 'http https tcp')) }}{% if pool.health_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </label>
-      <label{{ when('health_type', 'dns') }}><span class="field-title">Query name <span class="optional">(optional)</span></span><input name="health_query_name" value="{{ form.health_query_name }}" placeholder="a.root-servers.net."><small>Asked of every server.</small></label>
-      <label{{ when('health_type', 'dns') }}>Query type
-        <select name="health_query_type">
-          {% for value, label in choices.query_types %}<option value="{{ value }}"{% if form.health_query_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      <label{{ pw(pool, p, 'health_type', 'dns') }}><span class="field-title">Query name <span class="optional">(optional)</span></span><input name="{{ p }}health_query_name" value="{{ pool.health_query_name }}" placeholder="a.root-servers.net."><small>Asked of every server.</small></label>
+      <label{{ pw(pool, p, 'health_type', 'dns') }}>Query type
+        <select name="{{ p }}health_query_type">
+          {% for value, label in choices.query_types %}<option value="{{ value }}"{% if pool.health_query_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </label>
-      <label{{ when('health_type', 'http https') }}><span class="field-title">Path <span class="optional">(optional)</span></span><input name="health_path" value="{{ form.health_path }}" placeholder="/healthz"></label>
-      <label{{ when('health_type', 'http https') }}><span class="field-title">Expected status <span class="optional">(optional)</span></span><input name="health_expect_status" value="{{ form.health_expect_status }}" size="10" placeholder="any 2xx or 3xx"><small>Such as <code>204</code>.</small></label>
-      <label{{ when('health_type', 'tcp tcp-tls', 'protocol', 'http https tcp') }}><span class="field-title">Send <span class="optional">(optional)</span></span><input name="health_send" value="{{ form.health_send }}" placeholder="PING\r\n"><small>Written once the connection is up.</small></label>
-      <label{{ when('health_type', 'tcp tcp-tls', 'protocol', 'http https tcp') }}><span class="field-title">Expect <span class="optional">(optional)</span></span><input name="health_expect" value="{{ form.health_expect }}" placeholder="PONG"><small>Text the answer must contain.</small></label>
+      <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Path <span class="optional">(optional)</span></span><input name="{{ p }}health_path" value="{{ pool.health_path }}" placeholder="/healthz"></label>
+      <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Expected status <span class="optional">(optional)</span></span><input name="{{ p }}health_expect_status" value="{{ pool.health_expect_status }}" size="10" placeholder="any 2xx or 3xx"><small>Such as <code>204</code>.</small></label>
+      <label{{ pw(pool, p, 'health_type', 'tcp tcp-tls', 'protocol', 'http https tcp') }}><span class="field-title">Send <span class="optional">(optional)</span></span><input name="{{ p }}health_send" value="{{ pool.health_send }}" placeholder="PING\r\n"><small>Written once the connection is up.</small></label>
+      <label{{ pw(pool, p, 'health_type', 'tcp tcp-tls', 'protocol', 'http https tcp') }}><span class="field-title">Expect <span class="optional">(optional)</span></span><input name="{{ p }}health_expect" value="{{ pool.health_expect }}" placeholder="PONG"><small>Text the answer must contain.</small></label>
     </div>
 
     <div class="form-groups">
-    {% call group(groups.check, when('health_type', 'http https tcp tcp-tls')) %}
+    {% call group(gs.check, pw(pool, p, 'health_type', 'http https tcp tcp-tls')) %}
     <div class="form-grid">
-      <label{{ when('health_type', 'http https') }}>Method
-        <select name="health_method">
-          {% for value, label in choices.health_methods %}<option value="{{ value }}"{% if form.health_method == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      <label{{ pw(pool, p, 'health_type', 'http https') }}>Method
+        <select name="{{ p }}health_method">
+          {% for value, label in choices.health_methods %}<option value="{{ value }}"{% if pool.health_method == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </label>
-      <label><span class="field-title">Port <span class="optional">(optional)</span></span><input name="health_port" value="{{ form.health_port }}" placeholder="the server's own"></label>
-      <label{{ when('health_type', 'http https') }}><span class="field-title">Host header <span class="optional">(optional)</span></span><input name="health_host" value="{{ form.health_host }}" placeholder="app.example.com"><small>When the backend serves several names.</small></label>
-      <label{{ when('health_type', 'http https') }}><span class="field-title">Expected body <span class="optional">(optional)</span></span><input name="health_expect_body" value="{{ form.health_expect_body }}" placeholder="ok"><small>Checked as well as the status.</small></label>
+      <label><span class="field-title">Port <span class="optional">(optional)</span></span><input name="{{ p }}health_port" value="{{ pool.health_port }}" placeholder="the server's own"></label>
+      <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Host header <span class="optional">(optional)</span></span><input name="{{ p }}health_host" value="{{ pool.health_host }}" placeholder="app.example.com"><small>When the backend serves several names.</small></label>
+      <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Expected body <span class="optional">(optional)</span></span><input name="{{ p }}health_expect_body" value="{{ pool.health_expect_body }}" placeholder="ok"><small>Checked as well as the status.</small></label>
     </div>
     {% endcall %}
 
-    {% call group(groups.timing, when('health_type', 'http https tcp tcp-tls dns udp')) %}
+    {% call group(gs.timing, pw(pool, p, 'health_type', 'http https tcp tcp-tls dns udp')) %}
     <div class="form-grid">
-      <label><span class="field-title">Check interval <span class="optional">(optional)</span></span><input name="health_interval" value="{{ form.health_interval }}" size="10" placeholder="{{ check_interval }}"></label>
-      <label{{ when('protocol', 'http https tcp dns') }}><span class="field-title">Checks to rise <span class="optional">(optional)</span></span><input name="health_rise" value="{{ form.health_rise }}" size="10" placeholder="{{ check_rise }}"><small>Good answers before a server is used again.</small></label>
-      <label><span class="field-title">Checks to fall <span class="optional">(optional)</span></span><input name="health_fall" value="{{ form.health_fall }}" size="10" placeholder="{{ check_fall }}"><small>Failures before a server is taken out.</small></label>
+      <label><span class="field-title">Check interval <span class="optional">(optional)</span></span><input name="{{ p }}health_interval" value="{{ pool.health_interval }}" size="10" placeholder="{{ check_interval }}"></label>
+      <label{{ when('protocol', 'http https tcp dns') }}><span class="field-title">Checks to rise <span class="optional">(optional)</span></span><input name="{{ p }}health_rise" value="{{ pool.health_rise }}" size="10" placeholder="{{ check_rise }}"><small>Good answers before a server is used again.</small></label>
+      <label><span class="field-title">Checks to fall <span class="optional">(optional)</span></span><input name="{{ p }}health_fall" value="{{ pool.health_fall }}" size="10" placeholder="{{ check_fall }}"><small>Failures before a server is taken out.</small></label>
     </div>
     {#
       How often the check runs while a server changes state: HAProxy's
       `fastinter` and `downinter`, a pair of their own under the three above.
     #}
-    <div class="form-grid"{{ when('health_type', 'http https tcp tcp-tls', 'protocol', 'http https tcp') }}>
-      <label><span class="field-title">Fast interval <span class="optional">(optional)</span></span><input name="health_fast_interval" value="{{ form.health_fast_interval }}" size="10" placeholder="{{ check_fast_interval }}"><small>While a server goes up or down.</small></label>
-      <label><span class="field-title">Down interval <span class="optional">(optional)</span></span><input name="health_down_interval" value="{{ form.health_down_interval }}" size="10" placeholder="{{ check_down_interval }}"><small>While a server is down.</small></label>
+    <div class="form-grid"{{ pw(pool, p, 'health_type', 'http https tcp tcp-tls', 'protocol', 'http https tcp') }}>
+      <label><span class="field-title">Fast interval <span class="optional">(optional)</span></span><input name="{{ p }}health_fast_interval" value="{{ pool.health_fast_interval }}" size="10" placeholder="{{ check_fast_interval }}"><small>While a server goes up or down.</small></label>
+      <label><span class="field-title">Down interval <span class="optional">(optional)</span></span><input name="{{ p }}health_down_interval" value="{{ pool.health_down_interval }}" size="10" placeholder="{{ check_down_interval }}"><small>While a server is down.</small></label>
     </div>
     {% endcall %}
     </div>
@@ -492,10 +482,10 @@
       screen, once, now; its answers replace the rows they are about until the
       poller reads the nodes again.
     #}
-    {% if backend_health is defined or probe %}
-    {% set rows = health_rows(backend_health if backend_health is defined else none, probe) %}
+    {% if bh is not none or pr %}
+    {% set rows = health_rows(bh, pr) %}
     <div class="node-health">
-      <h4><span class="subsection-title">What the nodes report{% if backend_health is defined %} <span class="optional">{{ backend_health.backend }}{% if backend_health.backend and backend_health.held_by %} · {% endif %}{% if backend_health.held_by %}VIP on {{ backend_health.held_by|join(' and ') }}{% endif %}</span>{% endif %}</span></h4>
+      <h4><span class="subsection-title">What the nodes report{% if bh is not none %} <span class="optional">{{ bh.backend }}{% if bh.backend and bh.held_by %} · {% endif %}{% if bh.held_by %}VIP on {{ bh.held_by|join(' and ') }}{% endif %}</span>{% endif %}</span></h4>
       {% if rows %}
       <table class="node-health-table">
         <colgroup><col><col><col><col></colgroup>
@@ -521,15 +511,65 @@
           {% endif %}{% endfor %}
         </tbody>
       </table>
-      {% elif backend_health is defined and not backend_health.nodes %}
+      {% elif bh is not none and not bh.nodes %}
       <p class="node-health-note">No node has been read yet.</p>
       {% else %}
       <p class="node-health-note">The nodes know nothing about this backend. It is checked once it has been deployed.</p>
       {% endif %}
-      {% if probe and not probe.ran %}<p class="node-health-note">The test did not run: {{ probe.problem }}</p>{% endif %}
-      {% if probe and probe.ran %}<p class="node-health-note">Rows marked <em>tested</em> were tried{% if probe.tested_at %} at {{ probe.tested_at | shown_time }}{% endif %}{% if probe.source %} from {{ probe.source }}{% endif %}, with the check as it stands on screen.</p>{% for caveat in probe.caveats %}<p class="node-health-note">{{ caveat }}</p>{% endfor %}{% endif %}
-      {% if backend_health is defined and backend_health.observed_at %}<p class="node-health-note">Read {{ backend_health.observed_at | shown_time }}.</p>{% endif %}
+      {% if pr and not pr.ran %}<p class="node-health-note">The test did not run: {{ pr.problem }}</p>{% endif %}
+      {% if pr and pr.ran %}<p class="node-health-note">Rows marked <em>tested</em> were tried{% if pr.tested_at %} at {{ pr.tested_at | shown_time }}{% endif %}{% if pr.source %} from {{ pr.source }}{% endif %}, with the check as it stands on screen.</p>{% for caveat in pr.caveats %}<p class="node-health-note">{{ caveat }}</p>{% endfor %}{% endif %}
+      {% if bh is not none and bh.observed_at %}<p class="node-health-note">Read {{ bh.observed_at | shown_time }}.</p>{% endif %}
     </div>
     {% endif %}
   </section>
   {% endif %}
+</div>
+{% endmacro %}
+
+{#
+  Routes (B578): `/` everything else goes to the first backend and is not a
+  card; every other route is one, folded with a line saying where it goes. A
+  card posts seven parallel lists, so a field that does not apply to the
+  choice is greyed `readonly`, never `disabled`, and nothing on the card moves.
+  A refusal about `routes[i]` opens card `i` and is said on it.
+#}
+{% set refused_at = result.route_position if (submitted is defined and submitted and result is defined and result.problem) else 0 %}
+{% macro route_card(route, names, open=False, problem='') %}
+{% set redirect = route.to == 'redirect' %}
+<details class="rule-card"{% if open %} open{% endif %} data-route>
+  <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title" data-route-title>{{ route.path or 'New route' }}</span>{% if problem %}<span class="status-badge status-badge-critical">{{ 'Redirect loop' if 'redirect loop' in problem else 'Refused' }}</span>{% endif %}<span class="form-group-summary" data-route-summary>{{ route.summary }}</span></summary>
+  <div class="form-grid">
+    <label><span class="field-title">Path</span><input name="route_path" value="{{ route.path }}" placeholder="/api"></label>
+    <label><span class="field-title">Match</span><select name="route_match">{% for match in ('prefix', 'exact') %}<option{% if route.match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}</select></label>
+    <label><span class="field-title">Goes to</span><select name="route_to" data-route-to>{% for key, name in names.items() %}<option value="pool:{{ key }}"{% if route.to == 'pool:' ~ key %} selected{% endif %}>{{ name }}</option>{% endfor %}<option value="redirect"{% if redirect %} selected{% endif %}>Redirect</option></select></label>
+  </div>
+  <div class="form-grid">
+    <label><span class="field-title">Remove prefix <span class="optional">(optional)</span></span><input name="route_strip" value="{{ route.strip }}" placeholder="/api" data-route-pool{% if redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
+    <label><span class="field-title">Add prefix <span class="optional">(optional)</span></span><input name="route_add" value="{{ route.add }}" placeholder="/v2" data-route-pool{% if redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
+    <label><span class="field-title">To</span><input name="route_location" value="{{ route.location }}" placeholder="https://example.net/new" data-route-redirect{% if not redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
+    <label><span class="field-title">Status</span><select name="route_status" data-route-redirect{% if not redirect %} class="field-idle" tabindex="-1"{% endif %}>{% for code in ('301', '302', '303', '307', '308') %}<option{% if route.status == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
+    {% if problem %}<p class="route-refusal">{{ problem }}</p>{% endif %}
+  </div>
+  <div class="rule-foot"><button type="button" class="secondary-button" data-remove-route>Remove route</button></div>
+</details>
+{% endmacro %}
+{% set names = pool_names(form) %}
+{% set new_route = {'path': '', 'match': 'prefix', 'to': 'pool:0', 'strip': '', 'add': '', 'location': '', 'status': '301', 'summary': 'prefix → ' ~ names['0']} %}
+
+  <section class="cluster-card object-card {{ accent | accent_class }}"{{ when('protocol', 'http https') }} data-routes>
+    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Routes <span class="optional">(optional)</span></h3></div></div></header>
+    <div class="rule-list route-list">
+      <div class="rule-card route-default"><span class="form-group-title">/</span><span class="form-group-summary">everything else → <span data-first-backend>{{ names['0'] or 'the first backend' }}</span></span></div>
+      {% for route in form.routes %}{{ route_card(route, names, open=refused_at == route.position, problem=result.problem_text if refused_at == route.position else '') }}{% endfor %}
+      <template data-route-template>{{ route_card(new_route, names, open=True) }}</template>
+      <div class="rule-list-foot"><button type="button" class="secondary-button" data-add-route>Add route</button><button type="button" class="secondary-button" data-add-pool{% if form.handwritten_pool %} disabled title="The advanced config writes this proxy's only backend"{% endif %}>Add backend</button></div>
+    </div>
+  </section>
+
+{{ pool_cards(form, '', true, groups, backend_health if backend_health is defined else none, probe if probe is defined else none) }}
+{% for pool in form.pools %}{% set used = form.routes | selectattr('to', 'equalto', 'pool:' ~ pool.key) | map(attribute='path') | list %}
+{{ pool_cards(pool, 'pool-' ~ pool.key ~ '-', false, pool_groups(form, pool), (pool_health or {}).get(pool.key) if pool_health is defined else none, (pool_probes or {}).get(pool.key) if pool_probes is defined else none, used) }}
+{% endfor %}
+<div data-pools-end></div>
+{% set new_pool = {'key': '__pool__', 'backend': '', 'servers': '', 'balance': 'roundrobin', 'balance_key': '', 'cookie': '', 'health_type': 'http', 'health_path': '/', 'health_host': '', 'health_port': '', 'health_interval': '', 'health_fast_interval': '', 'health_down_interval': '', 'health_rise': '', 'health_fall': '', 'health_expect_status': '200-499', 'health_expect_body': '', 'health_method': '', 'health_send': '', 'health_expect': '', 'health_query_name': '', 'health_query_type': '', 'backend_tls': '', 'backend_tls_policy': '', 'backend_tls_ca': '', 'backend_http_version': '', 'max_connections': '', 'server_timeout': '', 'slow_start': ''} %}
+<template data-pool-template>{{ pool_cards(new_pool, 'pool-__pool__-', false, pool_groups(form, new_pool), none, none) }}</template>

@@ -29,6 +29,7 @@ PAGE = """<!doctype html>
     <option value="http">HTTP</option>
     <option value="tcp">TCP</option>
   </select>
+  <div data-pool="0" data-pool-prefix="">
   <select name="backend_tls">
     <option value="" selected>Plain HTTP</option>
     <option value="system">HTTPS, verify the certificate</option>
@@ -41,6 +42,7 @@ PAGE = """<!doctype html>
   </select>
   <input name="health_path" value="%s">
   <input name="health_expect_status" value="%s">
+  </div>
 </form>"""
 NEW_POOL = PAGE % (' data-proposed="http"', " selected", "/", "200-499")
 UNCHECKED = PAGE % ("", "", "", "")

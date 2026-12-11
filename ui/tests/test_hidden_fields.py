@@ -26,8 +26,6 @@ from tests.test_editor_page import EditorTestCase
 DEPENDENT = {
     "hsts_max_age": "hsts",
     "hsts_subdomains": "hsts",
-    "redirect_match": "redirect_path",
-    "redirect_status": "redirect_path",
     "deny_mode": "deny_from",
     "rule_header": "access rules",
     "rule_header_match": "access rules",
@@ -66,12 +64,21 @@ class _Fields(HTMLParser):
             condition.startswith("protocol:")
             and self.protocol not in condition.split(":", 1)[1].split()
         )
-        here = "hidden" in found
+        #
+        # A `<template>` is never shown: the page copies it when a card is added.
+        #
+        here = "hidden" in found or tag == "template"
         above, above_protocol = (
             (self.stack[-1][1], self.stack[-1][2]) if self.stack else (False, False)
         )
         hidden, protocol = above or here, above_protocol or here_protocol
         name = found.get("name")
+        #
+        # A further pool's fields are `pool-<n>-<name>` (B578), all of them
+        # `pools` to the document.
+        #
+        if name and name.startswith("pool-"):
+            name = "pools"
         if tag in ("input", "select", "textarea") and name and found.get("type") != "hidden":
             self.hidden[name] = self.hidden.get(name, True) and hidden
             self.by_protocol[name] = self.by_protocol.get(name, True) and protocol

@@ -21,9 +21,10 @@ than none.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Annotated
+from typing import Annotated, Any
 
 from haprion.cluster_settings import NOTHING as NO_SETTINGS
 from haprion.cluster_settings import ClusterSettings
@@ -39,7 +40,7 @@ from haprion.proxy_model import (
     load_written,
 )
 from haprion.reservations import NOTHING_RESERVED, Reservations
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from haprion_ui.advanced_dialog import MAX_TEXT, unread_certificates_problem
 from haprion_ui.certificates import CertificateClusterView
@@ -56,6 +57,7 @@ from haprion_ui.preview import (
     form_from_document,
     named_addresses,
     path_limits,
+    route_cards,
     saved_document,
     unchecked_countries,
     vip_sources,
@@ -476,10 +478,14 @@ FIELD_LABELS: dict[str, str] = {
     "unavailable_message": "Unavailable message",
     "request_headers": "Request headers",
     "response_headers": "Response headers",
-    "redirect_path": "Redirect path",
-    "redirect_match": "Redirect match",
-    "redirect_location": "Redirect to",
-    "redirect_status": "Redirect status",
+    "route_path": "Routes",
+    "route_match": "Routes",
+    "route_to": "Routes",
+    "route_strip": "Routes",
+    "route_add": "Routes",
+    "route_location": "Routes",
+    "route_status": "Routes",
+    "pools": "Backends",
     "advanced": "Advanced config",
     "handwritten_pool": "Handwritten pool",
     "waf_mode": "WAF mode",
@@ -492,11 +498,13 @@ FIELD_LABELS: dict[str, str] = {
 }
 RULES = "Rules"
 LIMITS = "Path limits"
+ROUTES = "Routes"
+POOLS = "Backends"
 #
 # The fields that are rows of one list, each named once by what tells its rows
 # apart: a rule by its name, a limit by its path.
 #
-LISTED = {RULES: "rule_name", LIMITS: "limit_path"}
+LISTED = {RULES: "rule_name", LIMITS: "limit_path", ROUTES: "route_path"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -539,7 +547,7 @@ def moved(before: str, after: str, *, networks: Collection[str] = ()) -> tuple[M
         return (Moved("Settings the form does not show", "", "Changed"),)
     lines: list[Moved] = []
     for key, label in FIELD_LABELS.items():
-        if label in LISTED:
+        if label in LISTED or label == POOLS:
             continue
         if old.get(key) != new.get(key):
             lines.append(Moved(label, _shown(old.get(key)), _shown(new.get(key))))
@@ -547,7 +555,22 @@ def moved(before: str, after: str, *, networks: Collection[str] = ()) -> tuple[M
         keys = [key for key, label in FIELD_LABELS.items() if label == listed]
         if any(old.get(key) != new.get(key) for key in keys):
             lines.append(Moved(listed, _shown(old.get(named)), _shown(new.get(named))))
+    #
+    # The pools after the first (B578), each a mapping of its fields: named by
+    # their backends, as a rule is by its name.
+    #
+    if old.get("pools") != new.get("pools"):
+        lines.append(Moved(POOLS, _shown(_pool_names(old)), _shown(_pool_names(new))))
     return tuple(lines) or (Moved("Settings the form does not show", "", "Changed"),)
+
+
+def _pool_names(form: Mapping[str, object]) -> list[str]:
+    pools = form.get("pools", ())
+    return [
+        str(pool.get("backend", "") or "")
+        for pool in (pools if isinstance(pools, (list, tuple)) else ())
+        if isinstance(pool, Mapping)
+    ]
 
 
 def sequence(values: Sequence[str]) -> tuple[str, ...]:
@@ -590,21 +613,17 @@ LimitList = Annotated[
 ]
 
 
-class ObjectForm(BaseModel):
+class PoolFields(BaseModel):
+    """One pool's fields: the first pool's on the form, and each further pool's (B578).
+
+    One definition of what a pool's fields may hold, so a second pool cannot be
+    held to other limits than the first. `ObjectForm` takes the first pool's
+    under their plain names; a further pool posts the same names as
+    `pool-<n>-<name>` and is read into `ExtraPool`.
+    """
+
     model_config = ConfigDict(extra="ignore")
 
-    name: Annotated[str, StringConstraints(max_length=64)] = ""
-    description: Annotated[str, StringConstraints(max_length=200)] = ""
-    hostnames: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
-    protocol: Annotated[str, StringConstraints(max_length=8)] = "https"
-    tcp_port: Annotated[str, StringConstraints(max_length=5)] = ""
-    vip: Annotated[str, StringConstraints(max_length=64)] = ""
-    source: Annotated[str, StringConstraints(max_length=64)] = ""
-    certificate: Annotated[str, StringConstraints(max_length=255)] = ""
-    redirect_http: bool = False
-    hsts: bool = False
-    hsts_max_age: Annotated[str, StringConstraints(max_length=16)] = ""
-    hsts_subdomains: bool = False
     balance: Annotated[str, StringConstraints(max_length=16)] = "roundrobin"
     balance_key: Annotated[str, StringConstraints(max_length=64)] = ""
     cookie: Annotated[str, StringConstraints(max_length=32)] = ""
@@ -637,13 +656,6 @@ class ObjectForm(BaseModel):
     health_query_name: Annotated[str, StringConstraints(max_length=254)] = ""
     health_query_type: Annotated[str, StringConstraints(max_length=8)] = ""
     backend_tls: Annotated[str, StringConstraints(max_length=16)] = ""
-    listen_tls_policy: Annotated[str, StringConstraints(max_length=16)] = ""
-    """Terms this site's own certificate is held to, overriding its VIP's.
-
-    Empty means the VIP decides, which is the normal case and what every object
-    written before this field existed says.
-    """
-
     backend_tls_policy: Annotated[str, StringConstraints(max_length=16)] = ""
     """How old a handshake to this backend may be. Empty means the default.
 
@@ -652,12 +664,65 @@ class ObjectForm(BaseModel):
     default" is belongs in one place, and that place is `tls_policy`.
     """
     backend_tls_ca: Annotated[str, StringConstraints(max_length=255)] = ""
-    proxy_protocol: bool = False
     backend_http_version: Annotated[str, StringConstraints(max_length=8)] = ""
     """`2` for HTTP/2 to the servers (B517 p. 14); empty is HTTP/1.1, which is not written."""
     max_connections: Annotated[str, StringConstraints(max_length=8)] = ""
     server_timeout: Annotated[str, StringConstraints(max_length=8)] = ""
     slow_start: Annotated[str, StringConstraints(max_length=8)] = ""
+
+
+class ExtraPool(PoolFields):
+    """A pool after the first, as its `pool-<n>-…` fields posted it.
+
+    Unknown names are refused rather than dropped: a field this form does not
+    draw for a further pool is one somebody wrote by hand, and keeping quiet
+    about it would save a pool without it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,2}$")]
+    """Where the pool's fields sit on the page: `n` in `pool-<n>-…`. Fixed while
+    the page is open, and what a route's *Goes to* posts, so renaming a pool
+    moves no route. Not stored."""
+
+
+#
+# The pools and routes the form shows (B578): a guard against an absurd post,
+# not a rule about objects. The model has no such limit; an object past it is
+# one the form cannot open, and the round trip says so.
+#
+MAX_EXTRA_POOLS = 31
+MAX_ROUTES = 64
+POOL_FIELD = re.compile(r"^pool-([1-9][0-9]{0,2})-([a-z_]+)$")
+RouteList = Annotated[
+    list[Annotated[str, StringConstraints(max_length=FORM_TEXT)]], Field(max_length=MAX_ROUTES)
+]
+
+
+class ObjectForm(PoolFields):
+    model_config = ConfigDict(extra="ignore")
+
+    name: Annotated[str, StringConstraints(max_length=64)] = ""
+    description: Annotated[str, StringConstraints(max_length=200)] = ""
+    hostnames: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
+    protocol: Annotated[str, StringConstraints(max_length=8)] = "https"
+    tcp_port: Annotated[str, StringConstraints(max_length=5)] = ""
+    vip: Annotated[str, StringConstraints(max_length=64)] = ""
+    source: Annotated[str, StringConstraints(max_length=64)] = ""
+    certificate: Annotated[str, StringConstraints(max_length=255)] = ""
+    redirect_http: bool = False
+    hsts: bool = False
+    hsts_max_age: Annotated[str, StringConstraints(max_length=16)] = ""
+    hsts_subdomains: bool = False
+    listen_tls_policy: Annotated[str, StringConstraints(max_length=16)] = ""
+    """Terms this site's own certificate is held to, overriding its VIP's.
+
+    Empty means the VIP decides, which is the normal case and what every object
+    written before this field existed says.
+    """
+
+    proxy_protocol: bool = False
     allow_from: list[Annotated[str, StringConstraints(max_length=64)]] = Field(default_factory=list)
     allow_ranges: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
     rate_limit: Annotated[str, StringConstraints(max_length=8)] = ""
@@ -727,10 +792,21 @@ class ObjectForm(BaseModel):
     unavailable_message: Annotated[str, StringConstraints(max_length=200)] = ""
     request_headers: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
     response_headers: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
-    redirect_path: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
-    redirect_match: Annotated[str, StringConstraints(max_length=8)] = "prefix"
-    redirect_location: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
-    redirect_status: Annotated[str, StringConstraints(max_length=3)] = "301"
+    #
+    # Routes (B578): a card per route, seven parallel lists in page order. A
+    # greyed field is `readonly` and still posts, so the lists stay in step.
+    # `route_to` is `pool:<key>` (`pool:0` the first pool) or `redirect`.
+    #
+    route_path: RouteList = Field(default_factory=list)
+    route_match: RouteList = Field(default_factory=list)
+    route_to: RouteList = Field(default_factory=list)
+    route_strip: RouteList = Field(default_factory=list)
+    route_add: RouteList = Field(default_factory=list)
+    route_location: RouteList = Field(default_factory=list)
+    route_status: RouteList = Field(default_factory=list)
+    pools: Annotated[list[ExtraPool], Field(max_length=MAX_EXTRA_POOLS)] = Field(
+        default_factory=list
+    )
     #
     # Carried through unchanged (Fas 17): edited in the object's own dialog, not
     # here. Bounded well inside the draft's own limit.
@@ -773,6 +849,31 @@ class ObjectForm(BaseModel):
     object_fingerprint: Annotated[str, StringConstraints(max_length=64)] = ""
     csrf_token: Annotated[str, StringConstraints(max_length=128)] = ""
 
+    @model_validator(mode="before")
+    @classmethod
+    def _gather_pools(cls, data: Any) -> Any:
+        """`pool-<n>-<name>` as posted, gathered into `pools` in `n` order.
+
+        A name under `pool-` that is not a pool field reaches `ExtraPool` and
+        is refused there, not dropped.
+        """
+
+        if not isinstance(data, Mapping) or "pools" in data:
+            return data
+        gathered: dict[int, dict[str, Any]] = {}
+        rest: dict[str, Any] = {}
+        for name, value in data.items():
+            found = POOL_FIELD.fullmatch(str(name))
+            if found is None:
+                if str(name).startswith("pool-"):
+                    raise ValueError(f"{name} is not a field of a pool")
+                rest[name] = value
+                continue
+            pool = gathered.setdefault(int(found.group(1)), {"key": found.group(1)})
+            pool[found.group(2)] = value
+        rest["pools"] = [gathered[key] for key in sorted(gathered)]
+        return rest
+
     def fields(self) -> dict[str, object]:
         """What `build_document` and the template both read.
 
@@ -797,4 +898,5 @@ class ObjectForm(BaseModel):
         values["block_exempt_from"] = tuple(entry for entry in self.block_exempt_from if entry)
         values["deny_rules"] = access_rules(values)
         values["path_limits"] = path_limits(values)
+        values["routes"] = route_cards(values)
         return values

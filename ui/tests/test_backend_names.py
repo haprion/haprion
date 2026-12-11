@@ -222,9 +222,14 @@ class TheFormSaysWhatTheNameIsFor(unittest.TestCase):
             / "templates"
             / "_object-form.html"
         ).read_text()
-        field = template.split('<input name="backend"', 1)[1].split("</label>", 1)[0]
+        #
+        # Every pool's name field, the first's and a further pool's (B578):
+        # unique, and the name metrics use. The default is the first pool's.
+        #
+        field = template.split('<input name="{{ p }}backend"', 1)[1].split("</label>", 1)[0]
 
         self.assertIn("Unique per cluster. Default: the proxy's name.", field)
+        self.assertIn("Unique per cluster.{% endif %}", field)
         self.assertIn("This name is used by metrics.", field)
 
 

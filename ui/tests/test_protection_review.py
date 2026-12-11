@@ -9,7 +9,7 @@ from haprion.proxy_model import load_proxy
 
 from haprion_ui.db import ReviewAck, ReviewView
 from haprion_ui.objects import ObjectView
-from haprion_ui.protection_review import gone, review, row_keys, weaknesses
+from haprion_ui.protection_review import gone, review, row_keys, unverified_pool, weaknesses
 from haprion_ui.proxies import ProxyView
 
 SITE = """schema: 1
@@ -145,6 +145,28 @@ class WhatCountsAsWeaker(unittest.TestCase):
 
         self.assertIn("backend-tls-unverified", found)
         self.assertEqual(found[-1], "advanced")
+
+    def test_the_unverified_pool_is_the_one_the_link_opens(self) -> None:
+        """A further pool is `pool-<n>-` on the form, in the document's order (B578)."""
+
+        document = SITE.replace(
+            "  - path: /\n    backend: web",
+            "  - path: /\n    backend: web\n  - path: /a\n    backend: a\n"
+            "  - path: /b\n    backend: b",
+        ).replace(
+            "backends:\n",
+            "backends:\n"
+            + "".join(
+                f"  {name}:\n    balance: roundrobin\n    health:\n      type: disabled\n"
+                f"{tls}    servers:\n      - host: 192.0.2.1{index}\n        port: 8080\n"
+                for index, (name, tls) in enumerate(
+                    (("a", ""), ("b", "    tls:\n      verify: none\n"))
+                )
+            ),
+        )
+
+        self.assertEqual(unverified_pool(load_proxy("shop", document.encode())), "pool-2-")
+        self.assertEqual(unverified_pool(load_proxy("shop", SITE.encode())), "")
 
     def test_a_raw_port_has_only_what_a_raw_port_has(self) -> None:
         self.assertEqual(

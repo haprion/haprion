@@ -344,7 +344,7 @@ One word per thing, the same on every page:
 
 ### An http or https object, field by field
 
-The editor's form has three parts: *Frontend*, *Backend* and *Health check*. It shows only the fields that
+The editor's form has four parts: *Frontend*, *Routes*, *Backend* and *Health check*. It shows only the fields that
 mean something for the chosen *Protocol*. *Certificate* and *TLS and HSTS* appear for https only, and the
 fields of other protocols are hidden.
 
@@ -422,6 +422,25 @@ spaces and the characters `% # . , : ; ! ? ( ) ' / @ + $ -`, and nothing else - 
 backslashes and no letters such as å, ä or é. `%URL%` becomes the site's first exact hostname. No other
 `%...%` is accepted.
 
+**Routes.** Everything goes to the first backend unless a route says otherwise. That is the fixed line
+`/` *everything else*, which follows the first backend's name. Each other route is a card of its own:
+
+- *Path* and *Match*. `prefix` is the path and everything under it, `exact` that one address. A route
+  ignores a trailing slash: `/docs` and `/docs/` are the same path. A route of its own on `/` must be
+  `exact`, since the first backend has the rest.
+- *Goes to* is a backend, by the name it has on the form, or *Redirect*.
+- To a backend, *Remove prefix* and *Add prefix* change the path the servers are sent. *Remove prefix* must
+  be the start of the route's own path.
+- *Redirect* answers with *To* and never reaches a backend. *To* is an absolute `http://` or `https://`
+  URL and replaces the whole address. *Status* is 301 unless changed; 302, 303, 307 and 308 are the others.
+  On a 301 or 302 a browser may turn a redirected POST into a GET; on a 307 or 308 it does not.
+- The fields a card's *Goes to* does not use are greyed out and keep what was written in them.
+- A redirect whose *To* leads back to itself is refused, also through another redirect. `/docs` to
+  `https://<the site>/docs/` would send the browser round until it gave up. The scheme does not matter.
+
+The most specific route wins, whatever order the cards are in: the deepest path first, and an exact route
+before a prefix route of the same depth. A refusal about a route is shown on its card.
+
 **Backend.** *Backend name* is the object's name when empty. It must be unique in the cluster, and it is
 the name metrics use. *Servers* is one server per line, with weights and backup servers as described in
 [A pool's servers](#a-pools-servers).
@@ -438,6 +457,13 @@ the name metrics use. *Servers* is one server per line, with weights and backup 
   server. `random` picks at random.
 - `hdr` and `url_param` hash the value of one request header or one query parameter, named in *Balancing
   key*. The key is required with these two and refused with the others.
+
+*Add backend* under *Routes* adds another backend and its health check below the first, and *Goes to*
+offers it at once. Its name is the object's name and a number when empty, and must be unique in the
+cluster like the first. *Remove backend* is greyed out while a route goes to it. The source address,
+the PROXY header and *Headers* belong to the whole object and are set on the first backend only. A backend
+the advanced config writes ([Features and advanced configuration](#features-and-advanced-configuration))
+is the object's only one.
 
 **Connections.**
 
@@ -461,18 +487,6 @@ the name metrics use. *Servers* is one server per line, with weights and backup 
   over again. It never applies when HAProxy starts. It needs a health check, and must be longer than the
   check interval, since the ramp moves one step per check. The hint under the field shows the current
   interval.
-
-**Redirect.** *Path*, *Match*, *To* and *Status* make one redirect. A request for *Path* is answered with
-*To* and never reaches the backend.
-
-- *To* is an absolute `http://` or `https://` URL. It replaces the whole address.
-- *Match* is `prefix` (the path and everything under it) or `exact`. A redirect of `/` itself must be
-  `exact`, so the backend keeps the rest of the site.
-- *Status* is 301 unless changed; 302, 303, 307 and 308 are the others. On a 301 or 302 a browser may turn a
-  redirected POST into a GET; on a 307 or 308 it does not.
-- *Path* and *To* go together. *Status* is greyed out until both are written.
-- A redirect whose *To* leads back to itself is refused. A route ignores a trailing slash, so `/docs` to
-  `https://<the site>/docs/` would send the browser round until it gave up. The scheme does not matter.
 
 **Headers.** *Request headers* are changed on the way to the servers, and *Response headers* on the way
 back. Write one per line:
@@ -550,7 +564,8 @@ Rise and fall are 1 to 10. Intervals are written as `500ms`, `5s` or `1m`.
 
 *Test health check*, in the editor, asks the node holding the object's address to try the check as it
 stands on screen, once, now. It sends the same request as HAProxy's check. *What the nodes report* lists each node's verdict on each server. The rows
-the test tried are marked *tested*, and pointing at *Last check* shows HAProxy's own code.
+the test tried are marked *tested*, and pointing at *Last check* shows HAProxy's own code. Each backend has
+its own *Health check* card with its own button, which tries that backend's check only.
 
 A node that runs an older node package cannot test a *HEAD* or *OPTIONS* check or an HTTP/2 pool. It
 refuses, and the test names it: *node-a runs an older node package that cannot test HEAD, OPTIONS or HTTP/2

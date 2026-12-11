@@ -25,6 +25,7 @@ from haprion_ui.preview import (
     DEFAULTS,
     PREVIEW_CERTIFICATE_SANS,
     PREVIEW_CLUSTER,
+    ROUTE_FIELDS,
     Preview,
     Unexpressible,
     build_document,
@@ -495,14 +496,26 @@ def response_headers_form() -> dict[str, object]:
     return form(response_headers="X-Frame-Options: DENY\n-Server")
 
 
+def routes(*cards: dict[str, str]) -> dict[str, list[str]]:
+    """Route cards as the page posts them: seven parallel lists (B578)."""
+
+    lists: dict[str, list[str]] = {f"route_{name}": [] for name in ROUTE_FIELDS}
+    for card in cards:
+        for name in ROUTE_FIELDS:
+            lists[f"route_{name}"].append(card.get(name, ""))
+    return lists
+
+
+def redirect(
+    path: str, location: str, *, match: str = "prefix", status: str = "301"
+) -> dict[str, str]:
+    return {"path": path, "match": match, "to": "redirect", "location": location, "status": status}
+
+
 class ARouteMayRedirect(unittest.TestCase):
     def test_the_redirect_becomes_a_backend_of_its_own(self) -> None:
         result = check(
-            form(
-                redirect_path="/old",
-                redirect_location="https://example.net/new",
-                redirect_status="308",
-            ),
+            form(**routes(redirect("/old", "https://example.net/new", status="308"))),
         )
 
         self.assertIsNone(result.problem)
@@ -512,7 +525,7 @@ class ARouteMayRedirect(unittest.TestCase):
         )
 
     def test_a_path_without_a_location_is_named_before_the_engine_sees_it(self) -> None:
-        result = check(form(redirect_path="/old"))
+        result = check(form(**routes(redirect("/old", ""))))
 
         self.assertIsNotNone(result.problem)
 
@@ -527,12 +540,7 @@ class ARouteMayRedirect(unittest.TestCase):
         """
 
         result = check(
-            form(
-                redirect_path="/",
-                redirect_match="exact",
-                redirect_location="https://app.example.com/web/admin/login",
-                redirect_status="301",
-            ),
+            form(**routes(redirect("/", "https://app.example.com/web/admin/login", match="exact"))),
         )
 
         self.assertIsNone(result.problem)
@@ -556,14 +564,12 @@ class ARouteMayRedirect(unittest.TestCase):
         """
 
         result = check(
-            form(
-                redirect_path="/",
-                redirect_location="https://app.example.com/web/admin/login",
-            ),
+            form(**routes(redirect("/", "https://app.example.com/web/admin/login"))),
         )
 
         self.assertIsNotNone(result.problem)
-        self.assertIn("set the redirect's match to exact", str(result.problem))
+        self.assertEqual(result.problem_field, "app.routes[1].match")
+        self.assertIn("must be exact", result.problem_text)
 
     def test_a_prefix_redirect_is_written_as_it_always_was(self) -> None:
         """The default carries no `match` key, so older objects round-trip.
@@ -575,7 +581,7 @@ class ARouteMayRedirect(unittest.TestCase):
         """
 
         result = check(
-            form(redirect_path="/old", redirect_location="https://example.net/new"),
+            form(**routes(redirect("/old", "https://example.net/new"))),
         )
 
         self.assertIsNone(result.problem)
@@ -585,11 +591,7 @@ class ARouteMayRedirect(unittest.TestCase):
         """A route ignores a trailing slash, so `/docs` -> `/docs/` is a loop (B577)."""
 
         result = check(
-            form(
-                redirect_path="/docs",
-                redirect_match="exact",
-                redirect_location="https://app.example.com/docs/",
-            ),
+            form(**routes(redirect("/docs", "https://app.example.com/docs/", match="exact"))),
         )
 
         self.assertEqual(result.problem_field, "app.routes[1].redirect.location")
@@ -632,8 +634,7 @@ class ARawPortIsPreviewedToo(unittest.TestCase):
                 protocol="tcp",
                 tcp_port="5432",
                 hostnames="",
-                redirect_path="/old",
-                redirect_location="https://example.com/new",
+                **routes(redirect("/old", "https://example.com/new")),
             ),
         )
 
@@ -1212,45 +1213,60 @@ class EverythingTheModelAllowsInOneRouteAndOnePool(unittest.TestCase):
 
 
 class WhereTheFormStops(unittest.TestCase):
-    """One route and one backend, and the boundary is deliberate.
+    """Every object the engine is tested against opens, and saves as it was (B578).
 
-    Everything inside it the form can now say. Beyond it - a second path going
-    somewhere else, a second backend - is a repeating group, which is a different
-    form rather than more fields on this one, and it is refused with the field
-    named rather than opened with the extra routes silently dropped.
-
-    The golden objects are the proof: they are the shapes the engine is tested
-    against, so an object refused here is one somebody could plausibly write.
+    Several pools and routes were the boundary until 26-12-11: a repeating group,
+    which is a different form rather than more fields on this one. Now the form
+    has it, and the golden objects are the proof - they are the shapes the
+    engine is tested against, so an object refused here is one somebody could
+    plausibly write. What is still outside (a `/` route that rewrites, no `/`
+    route at all) is refused with the place named, never opened with a part
+    silently dropped.
     """
 
-    def golden(self) -> list[tuple[str, str]]:
+    def golden(self) -> list[Path]:
         root = Path(__file__).resolve().parents[2] / "tests" / "golden"
+        #
+        # Network documents describe a cluster's addresses, and `_cluster.yaml`
+        # its log targets and exporter. Neither is an object and the editor
+        # never opens one.
+        #
+        return [
+            path
+            for path in sorted(root.rglob("*.yaml"))
+            if path.name not in ("vips.yaml", "_cluster.yaml")
+        ]
+
+    def test_every_golden_object_opens(self) -> None:
         refused = []
-        for path in sorted(root.rglob("*.yaml")):
-            #
-            # Network documents describe a cluster's addresses, and `_cluster.yaml`
-            # its log targets and exporter. Neither is an object and the editor
-            # never opens one.
-            #
-            if path.name in ("vips.yaml", "_cluster.yaml"):
-                continue
+        for path in self.golden():
             try:
                 form_from_document(path.read_text(encoding="utf-8"))
             except Unexpressible as refusal:
                 refused.append((f"{path.parent.name}/{path.name}", str(refusal)))
-        return refused
 
-    def test_only_a_second_route_is_still_out_of_reach(self) -> None:
-        refused = self.golden()
+        self.assertEqual(refused, [])
 
-        self.assertEqual(
-            refused,
-            [
-                ("dynamic-block/shop.yaml", "routes"),
-                ("monitors/probes.yaml", "routes"),
-                ("routes/shop.yaml", "routes"),
-            ],
+    def test_every_golden_object_is_saved_as_it_was_through_the_editor(self) -> None:
+        """Opened, carried through the form model as a post is, and written again."""
+
+        for path in self.golden():
+            stored = path.read_text(encoding="utf-8")
+            with self.subTest(path.parent.name + "/" + path.name):
+                fields = editor.ObjectForm(**form_from_document(stored)).fields()
+                rebuilt = form_from_document(build_document(fields))
+
+                self.assertEqual(rebuilt, form_from_document(stored))
+
+    def test_a_route_on_the_root_that_rewrites_is_refused_with_its_place(self) -> None:
+        document = build_document(form(name="app")).replace(
+            "- path: /\n  backend: app\n", "- path: /\n  backend: app\n  add_prefix: /v2\n"
         )
+
+        with self.assertRaises(Unexpressible) as raised:
+            form_from_document(document)
+
+        self.assertIn("routes", str(raised.exception))
 
 
 class TheAdvancedConfigIsCarriedThrough(unittest.TestCase):

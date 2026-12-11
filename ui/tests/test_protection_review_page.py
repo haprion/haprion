@@ -241,6 +241,19 @@ class TheFormOpensAtAField(EditorTestCase):
         opening = page[page.rindex("<details", 0, title) : title].split(">")[0]
         self.assertIn(" open", opening)
 
+    def test_a_further_pool_s_group_and_field_are_known_by_their_prefix(self) -> None:
+        """B578: `pool-<n>-` before the first pool's names, and nothing else."""
+
+        page = (
+            self.editor()
+            .get("/proxies/alpha/shop/edit?open=pool-1-connections&focus=pool-1-backend_tls")
+            .text
+        )
+        self.assertIn('data-focus="pool-1-backend_tls"', page)
+
+        page = self.editor().get("/proxies/alpha/shop/edit?focus=pool-0-backend_tls").text
+        self.assertNotIn("data-focus", page)
+
     def test_a_group_or_field_the_form_does_not_have_is_ignored(self) -> None:
         page = self.editor().get("/proxies/alpha/shop/edit?open=nothing&focus=x%22y").text
 

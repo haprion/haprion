@@ -389,9 +389,14 @@ def run(
     form: Mapping[str, Any],
     choices: Mapping[str, Any],
     *,
+    backend: str = "",
     call: Any = None,
 ) -> ProbeReport:
     """One probe, and a report that says plainly when it did not happen.
+
+    `backend` narrows it to one pool's check (B578): each pool's card has its
+    own button, and a press on one is not a question about the others. Empty
+    is every pool, as before.
 
     A socket nothing is listening on, an account not in its group, a policy
     without a probe identity: all of them have to read as "the probe did not
@@ -424,6 +429,8 @@ def run(
             problem=f"This proxy cannot be read as written, so its check cannot be run: {refusal}",
         )
 
+    if backend and backend in proxy.backends:
+        proxy = replace(proxy, backends={backend: proxy.backends[backend]})
     checks = effective_checks(proxy)
     #
     # Nothing to trigger. The button runs the object's check early, and an

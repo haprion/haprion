@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -416,10 +417,17 @@ def proxy_listing(
     }
 
 
-def _known(asked: str, names: Mapping[str, object]) -> str:
-    """`asked` where it names one of `names`, else ""."""
+POOL_PREFIX = re.compile(r"^pool-([1-9][0-9]{0,2})-(.+)$")
 
-    return asked if asked in names else ""
+
+def _known(asked: str, names: Mapping[str, object]) -> str:
+    """`asked` where it names one of `names`, or one of them in a further pool (B578), else "".
+
+    A further pool's group and field are the first pool's under `pool-<n>-`.
+    """
+
+    found = POOL_PREFIX.fullmatch(asked)
+    return asked if asked in names or (found and found.group(2) in names) else ""
 
 
 def _review(

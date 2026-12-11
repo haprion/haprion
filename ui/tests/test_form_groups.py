@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from haprion_ui.form_groups import ALWAYS_SHOWN, CARRIED, GROUPS, form_groups
+from haprion_ui.form_groups import ALWAYS_SHOWN, CARRIED, GROUPS, ROUTES, form_groups, pool_groups
 from haprion_ui.preview import DEFAULTS
 
 
@@ -19,6 +19,7 @@ class EveryFieldHasExactlyOnePlace(unittest.TestCase):
         placed = [
             *ALWAYS_SHOWN,
             *CARRIED,
+            *ROUTES,
             *(field for group in GROUPS.values() for field in group.fields),
         ]
 
@@ -33,12 +34,17 @@ class TheClosedLineSaysWhatTheGroupHolds(unittest.TestCase):
             "at most 5 per 10s",
         )
 
-    def test_a_redirect_names_where_it_goes(self) -> None:
-        summary = form_groups(
-            form(redirect_path="/old", redirect_location="https://example.net/new")
-        )["redirect"].summary
+    def test_a_further_pool_s_lines_are_its_own_without_the_source(self) -> None:
+        """The object's source is said on the first pool's line, not again (B578)."""
 
-        self.assertEqual(summary, "/old → https://example.net/new (301)")
+        states = pool_groups(
+            form(source="outbound", backend_tls="system"),
+            {"key": "2", "backend_tls": "", "server_timeout": "5m", "health_type": "http"},
+        )
+
+        self.assertEqual(states["connections"].summary, "Plain HTTP · server timeout 5m")
+        self.assertEqual(states["connections"].key, "pool-2-connections")
+        self.assertEqual(set(states), {"connections", "check", "timing"})
 
     def test_a_server_timeout_is_named_on_the_closed_line(self) -> None:
         summary = form_groups(form(server_timeout="5m"))["connections"].summary

@@ -93,9 +93,33 @@ def weaknesses(proxy: Proxy, *, waf_offered: bool) -> tuple[str, ...]:
     return tuple(weakness.key for weakness in WEAKNESSES if weakness.key in found)
 
 
+def unverified_pool(proxy: Proxy) -> str:
+    """The form's prefix for the first pool whose TLS is not verified: "" or `pool-<n>-` (B578).
+
+    The form draws the pool the `/` route goes to first, under the plain names,
+    and every other pool after it in the document's order as `pool-1-`,
+    `pool-2-`, … - so the link opens the pool that is not verified, not the
+    first one.
+    """
+
+    first = next(
+        (
+            route.backend
+            for route in proxy.routes
+            if route.path == "/" and route.match == "prefix" and route.backend is not None
+        ),
+        next(iter(proxy.backends), ""),
+    )
+    further = [name for name in proxy.backends if name != first]
+    for name, backend in proxy.backends.items():
+        if backend.tls is not None and backend.tls.verify == "none":
+            return "" if name == first else f"pool-{further.index(name) + 1}-"
+    return ""
+
+
 @lru_cache(maxsize=32768)
-def _read(name: str, document: str, waf_offered: bool) -> tuple[tuple[str, ...], str] | None:
-    """The marks and the reach of one stored document, or None where it cannot be read.
+def _read(name: str, document: str, waf_offered: bool) -> tuple[tuple[str, ...], str, str] | None:
+    """The marks, the reach and the unverified pool's prefix of one stored document, or None.
 
     Kept by the document itself: the page reads every object of every cluster,
     and a document changes far less often than the page is opened.
@@ -106,7 +130,7 @@ def _read(name: str, document: str, waf_offered: bool) -> tuple[tuple[str, ...],
     except ModelError:
         return None
     reach = ", ".join(proxy.allow_from) if proxy.allow_from else "Everywhere"
-    return weaknesses(proxy, waf_offered=waf_offered), reach
+    return weaknesses(proxy, waf_offered=waf_offered), reach, unverified_pool(proxy)
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,13 +191,17 @@ class Review:
         return sum(cluster.open for cluster in self.clusters if cluster.shown)
 
 
-def _href(cluster: str, name: str, weakness: Weakness, *, editable: bool) -> str:
+def _href(cluster: str, name: str, weakness: Weakness, *, editable: bool, pool: str = "") -> str:
     page = f"/proxies/{quote(cluster, safe='')}/{quote(name, safe='')}"
     if weakness.field == "advanced":
         return f"{page}?open=advanced"
     if not weakness.group or not editable:
         return page
-    return f"{page}/edit?open={weakness.group}&focus={weakness.field}"
+    #
+    # A pool's own group and field, for the one weakness that is a pool's.
+    #
+    prefix = pool if weakness.key == "backend-tls-unverified" else ""
+    return f"{page}/edit?open={prefix}{weakness.group}&focus={prefix}{weakness.field}"
 
 
 def _row(
@@ -184,6 +212,7 @@ def _row(
     ack: ReviewAck | None,
     *,
     editable: bool,
+    pool: str = "",
 ) -> ReviewRow:
     href = f"/proxies/{quote(cluster, safe='')}/{quote(name, safe='')}"
     accepted = ack is not None and set(keys) <= ack.weaknesses
@@ -191,7 +220,7 @@ def _row(
     marks = tuple(
         Mark(
             label=BY_KEY[key].label,
-            href=_href(cluster, name, BY_KEY[key], editable=editable),
+            href=_href(cluster, name, BY_KEY[key], editable=editable, pool=pool),
             state=""
             if ack is None or state == "accepted"
             else "accepted"
@@ -231,10 +260,16 @@ def review(
             read = _read(obj.name, obj.document, waf_offered) if obj.readable else None
             if read is None:
                 continue
-            keys, reach = read
+            keys, reach, pool = read
             rows.append(
                 _row(
-                    cluster, obj.name, keys, reach, acks.get((cluster, obj.name)), editable=editable
+                    cluster,
+                    obj.name,
+                    keys,
+                    reach,
+                    acks.get((cluster, obj.name)),
+                    editable=editable,
+                    pool=pool,
                 )
             )
         for proxy in unmanaged.get(cluster, ()):

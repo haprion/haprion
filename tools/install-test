@@ -716,21 +716,34 @@ class Run:
 
     # --- the API ------------------------------------------------------------
 
-    def api_token(self, name: str, *flags: str) -> str:
+    def api_token(self, name: str, *flags: str, wait: float = 0) -> str:
         """A token made on the manager; its secret stays in root-only files there.
 
         Returns the path of the header file `curl -H @` reads, so that neither
-        the command nor the log of this run ever holds the secret.
+        the command nor the log of this run ever holds the secret. The tool
+        writes the secret alone to stdout; its stderr - the line it made, or
+        why it refused - is kept, so a refusal says what refused.
+
+        `wait` is how long a refusal is tried again. A block token names the
+        objects with dynamic blocking as the poller last read them, and an
+        object published a moment ago is in that reading only after the next
+        pass (26-12-11: refused on debian13, made on ubuntu26.04, one run).
         """
 
         header = f"/root/api-{name}.header"
-        self.on(
-            "mgr",
+        command = (
             f"umask 077 && haprion-api-token add {name} {' '.join(flags)} --days 1 "
-            f"> /root/api-{name}.secret 2>/dev/null "
-            f"&& printf 'Authorization: Bearer %s\\n' \"$(cat /root/api-{name}.secret)\" > {header}",
+            f"> /root/api-{name}.secret "
+            f"&& printf 'Authorization: Bearer %s\\n' \"$(cat /root/api-{name}.secret)\" > {header}"
         )
-        return header
+        until = time.monotonic() + wait
+        while True:
+            code, output = self.on("mgr", command, check=False)
+            if code == 0:
+                return header
+            if time.monotonic() > until:
+                raise Failed(f"mgr: `haprion-api-token add {name}` exited {code}\n{output[-6000:]}")
+            time.sleep(5)
 
     def api(
         self,
@@ -1871,8 +1884,16 @@ def run_one(
             this test does not do.
             """
 
+            #
+            # The shop's dynamic blocking was published by the step before;
+            # the token is refused until the poller has read it.
+            #
             header = run.api_token(
-                "install-test-block", "--level block", f"--cluster {CLUSTER}", "--object shop"
+                "install-test-block",
+                "--level block",
+                f"--cluster {CLUSTER}",
+                "--object shop",
+                wait=150,
             )
             path = f"/clusters/{CLUSTER}/objects/shop/blocks"
             status, answer, _ = run.api(header, "POST", path, json.dumps({"addresses": [BLOCKED]}))

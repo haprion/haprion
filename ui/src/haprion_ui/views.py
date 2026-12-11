@@ -51,6 +51,7 @@ from haprion_ui import (
     operations,
     refusals,
     sorting,
+    tls_profiles,
     traffic_logs,
     waf,
 )
@@ -64,6 +65,7 @@ from haprion_ui.reading import (
     NETWORK_SOURCE,
     OBJECTS_SOURCE,
     REGENERATION_SOURCE,
+    SETTINGS_SOURCE,
     STATUS_SOURCE,
     cluster_creations,
     listed_clusters,
@@ -72,7 +74,7 @@ from haprion_ui.reading import (
     read_receiver_fetches,
     read_source,
 )
-from haprion_ui.saved_work import saved_network_rows
+from haprion_ui.saved_work import reading_head, saved_network_rows, settled_changes
 from haprion_ui.templates import TEMPLATES
 from haprion_ui.waf_work import waf_not_working, waf_objects
 
@@ -670,6 +672,25 @@ def network_page(request: Request, config: Config) -> Response:
         for reading in object_rows
         if reading.outcome == "done" and not reading.poll_error
     }
+    #
+    # What each cluster's VIPs may name: the built-in three and the cluster's
+    # own TLS profiles, as its next publish carries them (B579).
+    #
+    settings_clusters, settings_rows = read_source(request, config, SETTINGS_SOURCE)
+    with request.app.state.pool.connection() as connection:
+        profiles = {
+            entry.cluster: entry.profiles
+            for entry in tls_profiles.read_clusters(
+                settings_clusters,
+                settings_rows,
+                lambda row: settled_changes(
+                    connection, row.cluster, {"settings": reading_head(row)}
+                ).get("settings"),
+            )
+        }
+    tls_choices = {
+        view.cluster: tls_profiles.choices(profiles.get(view.cluster, ())) for view in overview
+    }
     awaiting = network.awaiting_deploy(recent)
     busy = jobs.in_flight(recent, writes=config.management_writes)
     failures = jobs.last_failure(judged)
@@ -693,6 +714,8 @@ def network_page(request: Request, config: Config) -> Response:
             "section": "network",
             "clusters": overview,
             "usage": used,
+            "tls_choices": tls_choices,
+            "tls_label": tls_profiles.label,
             "blocklists": listed,
             "saved_network": saved_network,
             "awaiting_deploy": awaiting,

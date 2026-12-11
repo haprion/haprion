@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% from "_back.html" import back_button %}
+{% block title %}Remove TLS profile — Haprion{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div class="heading-title">{{ back_button('/settings/tls-profiles/' ~ cluster ~ '/' ~ profile.name, profile.name) }}<h1>Remove TLS profile</h1><p class="page-lede">Nothing is removed until you confirm.</p></div>
+</section>
+
+<div class="refusal-card">
+  <p class="refusal-message"><span class="status-orb status-critical" aria-hidden="true"></span>Remove <strong><code>{{ profile.name }}</code></strong> from {{ cluster }}?</p>
+  {% if problem %}<p class="preview-notice form-problem"><strong>{{ problem }}</strong></p>{% elif used %}<p class="preview-notice form-problem"><strong>Used by {{ used | join(', ') }}. Choose another TLS profile for {{ 'it' if used | length == 1 else 'them' }} on the Network page first.</strong></p>{% endif %}
+  <form method="post" action="/settings/tls-profiles/{{ cluster }}/{{ profile.name }}/remove" class="editor-actions editor-submit">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="expected_head" value="{{ head }}">
+    <input type="hidden" name="saved_revision" value="{{ revision }}">
+    <div class="form-buttons"><a class="secondary-button" href="/settings#tls-profiles">Keep it</a><button class="danger-button" type="submit"{% if used %} disabled{% endif %}>Remove TLS profile</button></div>
+  </form>
+</div>
+{% endblock %}

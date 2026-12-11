@@ -355,6 +355,19 @@ PARITY: dict[str, Command | Gap | NotASetting] = {
     "/http01/{cluster}": Command(
         "haprion-cluster-settings apply", "haprion-cluster-settings-apply"
     ),
+    #
+    # A TLS profile is part of the cluster's settings file (B579): the file
+    # `apply` takes carries it, as the export writes it.
+    #
+    "/settings/tls-profiles/new": Command(
+        "haprion-cluster-settings apply", "haprion-cluster-settings-apply"
+    ),
+    "/settings/tls-profiles/{cluster}/{name}": Command(
+        "haprion-cluster-settings apply", "haprion-cluster-settings-apply"
+    ),
+    "/settings/tls-profiles/{cluster}/{name}/remove": Command(
+        "haprion-cluster-settings apply", "haprion-cluster-settings-apply"
+    ),
     "/settings/nodes/{cluster}/add": Command("haprion-node add", "haprion-cluster-node"),
     "/settings/nodes/{cluster}/remove": Command("haprion-node remove", "haprion-cluster-node"),
     "/settings/nodes/{cluster}/host": Command("haprion-node host", "haprion-cluster-node"),

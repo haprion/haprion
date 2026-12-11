@@ -1,0 +1,54 @@
+{% extends "layout.html" %}
+{% from "_back.html" import back_button %}
+{% block title %}{% if existing %}{{ existing.name }}{% else %}New TLS profile{% endif %} — Haprion{% endblock %}
+{% block head_extra %}<script defer src="{{ url_for('static', path='/tls-profile-form.js') }}?v={{ asset_token }}"></script>{% endblock %}
+{% block content %}
+{#
+  One TLS profile (B572, B579, B580). Checkboxes from a fixed catalogue, never
+  free text. Save stores the cluster's settings as a saved change, published
+  with the cluster from Versions. A group the versions do not use stays in
+  place, greyed, and keeps its ticks; so do the curves under Node default.
+#}
+{% set action = '/settings/tls-profiles/' ~ form.cluster ~ '/' ~ existing.name if existing else '/settings/tls-profiles/new' %}
+<section class="page-heading">
+  <div class="heading-title">{{ back_button('/settings#tls-profiles', 'Settings') }}<h1>{% if existing %}{{ existing.name }}{% else %}New TLS profile{% endif %}</h1></div>
+</section>
+
+{% if problem %}
+<p class="preview-notice form-problem"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ problem }}</strong></p>
+{% endif %}
+
+<form method="post" action="{{ action }}" class="preview-form" autocomplete="off" data-tls-profile-form>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if existing %}<input type="hidden" name="expected_head" value="{{ head }}"><input type="hidden" name="saved_revision" value="{{ revision }}">{% endif %}
+  <section class="cluster-card">
+    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>TLS profile</h3>{% if form.copied_from %}<p>Copied from <em>{{ form.copied_from }}</em>.</p>{% endif %}</div></div></header>
+    <div class="form-grid blocklist-grid tls-profile-grid">
+      <label><span class="field-title">Name</span><input name="name" value="{{ form.name }}" maxlength="32" spellcheck="false" required{% if existing %} readonly{% endif %}></label>
+      <label><span class="field-title">Cluster</span><select name="cluster" class="single-select"{% if existing %} disabled{% endif %}>{% for name in clusters %}<option value="{{ name }}"{% if name == form.cluster %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+      <label class="field-span2"><span class="field-title">Description <span class="optional">(optional)</span></span><input name="description" value="{{ form.description }}" maxlength="200"></label>
+      <label><span class="field-title">Versions</span><select name="versions" class="single-select" data-tls-versions>{% for value, words in versions %}<option value="{{ value }}"{% if value == form.versions %} selected{% endif %}>{{ words }}</option>{% endfor %}</select></label>
+      <span></span><span></span><span></span>
+      <div class="field field-span4{% if form.versions == 'tls12' %} field-idle-group{% endif %}" data-tls-group="tls13">
+        <span class="field-title">TLS 1.3 suites</span>
+        <div class="form-checks catalogue catalogue-wide">{% for name in suites %}<label class="check"><input type="checkbox" name="suites" value="{{ name }}"{% if name in form.suites %} checked{% endif %}{% if form.versions == 'tls12' %} disabled{% endif %}><code>{{ name }}</code></label>{% endfor %}</div>
+      </div>
+      <div class="field field-span4{% if form.versions == 'tls13' %} field-idle-group{% endif %}" data-tls-group="tls12">
+        <span class="field-title">TLS 1.2 ciphers</span>
+        <div class="form-checks catalogue catalogue-wide">{% for name in ciphers %}<label class="check"><input type="checkbox" name="ciphers" value="{{ name }}"{% if name in form.ciphers %} checked{% endif %}{% if form.versions == 'tls13' %} disabled{% endif %}><code>{{ name }}</code></label>{% endfor %}</div>
+      </div>
+      <div class="field field-span4">
+        <span class="field-title">Curves</span>
+        <div class="form-checks catalogue">
+          <label class="check"><input type="radio" name="curves_mode" value="node" data-tls-curves-mode{% if not form.curves_chosen %} checked{% endif %}>Node default</label>
+          <label class="check"><input type="radio" name="curves_mode" value="chosen" data-tls-curves-mode{% if form.curves_chosen %} checked{% endif %}>Only these</label>
+        </div>
+        <div class="form-checks catalogue{% if not form.curves_chosen %} field-idle-group{% endif %}" data-tls-group="curves">{% for name in curves %}<label class="check"><input type="checkbox" name="curves" value="{{ name }}"{% if name in form.curves %} checked{% endif %}{% if not form.curves_chosen %} disabled{% endif %}><code>{{ name }}</code></label>{% endfor %}</div>
+      </div>
+    </div>
+    <div class="editor-actions editor-submit">
+      <div class="form-buttons">{% if existing %}{% if used %}<button type="button" class="danger-button" disabled title="Used by {{ used | join(', ') }}">Remove…</button>{% else %}<a class="danger-button" href="/settings/tls-profiles/{{ form.cluster }}/{{ existing.name }}/remove">Remove…</a>{% endif %}{% endif %}<a class="secondary-button" href="/settings#tls-profiles">Cancel</a><button type="submit" class="secondary-button deploy-button">Save</button></div>
+    </div>
+  </section>
+</form>
+{% endblock %}

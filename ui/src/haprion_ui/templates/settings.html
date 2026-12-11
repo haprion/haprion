@@ -244,6 +244,29 @@
   {% endif %}
 </section>
 
+<section class="cluster-card settings-card" id="tls-profiles">
+  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>TLS profiles</h3></div></div>
+    <div class="cluster-state"><a class="secondary-button" href="/settings/tls-profiles/new">Add TLS profile</a></div>
+  </header>
+  <div class="table-scroll"><table class="node-table settings-cluster-table tls-profile-table">
+    <thead><tr><th>Name</th><th>Cluster</th><th>Versions</th><th>TLS 1.3 suites</th><th>TLS 1.2 ciphers</th><th>Curves</th><th>Used by</th><th class="settings-actions"><span class="visually-hidden">Action</span></th></tr></thead>
+    <tbody>
+      {% for row in tls_profiles %}
+      <tr data-href="{{ row.href }}">
+        <td data-label="Name">{% if row.built_in %}<strong>{{ row.title }}</strong><span class="status-badge status-badge-unknown tls-built-in">Built in</span>{% else %}<a class="proxy-link" href="{{ row.href }}"><strong>{{ row.title }}</strong></a>{% endif %}</td>
+        <td data-label="Cluster"{% if row.built_in %} class="table-empty"{% endif %}>{{ row.cluster or 'every cluster' }}</td>
+        <td data-label="Versions">{{ row.versions }}</td>
+        <td data-label="TLS 1.3 suites">{{ row.suites }}</td>
+        <td data-label="TLS 1.2 ciphers">{{ row.ciphers }}</td>
+        <td data-label="Curves" title="{{ row.curves }}">{{ row.curves }}</td>
+        <td data-label="Used by"{% if not row.used_by and not row.pending %} class="table-empty"{% endif %}>{% if row.pending %}<span class="status-badge status-badge-warning">Not published</span>{% elif row.used_by %}<a href="/network">{{ row.used_by }}</a>{% else %}not used{% endif %}</td>
+        <td data-label="" class="settings-actions"><a class="secondary-button settings-edit" href="{{ row.href }}">{{ row.action }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
 {% if features %}
 <section class="cluster-card settings-card" id="features">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Features</h3></div></div></header>

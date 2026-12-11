@@ -44,6 +44,7 @@ from haprion_ui import (
     network,
     oidc_web,
     path_list_form,
+    tls_profiles,
     update_check,
     users,
     waf,
@@ -62,6 +63,7 @@ from haprion_ui.accounts import (
 from haprion_ui.config import Config
 from haprion_ui.db import AuthenticatedSession
 from haprion_ui.reading import (
+    NETWORK_SOURCE,
     OBJECTS_SOURCE,
     SETTINGS_SOURCE,
     STATUS_SOURCE,
@@ -70,7 +72,7 @@ from haprion_ui.reading import (
     read_manager_certificates,
     read_source,
 )
-from haprion_ui.saved_work import COMMIT_ID, reading_head, settled_changes
+from haprion_ui.saved_work import COMMIT_ID, reading_head, saved_network_rows, settled_changes
 from haprion_ui.templates import TEMPLATES
 from haprion_ui.views import (
     SWITCHED,
@@ -241,6 +243,7 @@ def build_router(config: Config) -> APIRouter:
             )
         creation_rows = cluster_creations(request, recent)
         asked_address = request.query_params.get("address", "").strip()[:64]
+        tls_rows = _tls_profile_rows(request)
         response = TEMPLATES.TemplateResponse(
             request,
             "settings.html",
@@ -259,6 +262,11 @@ def build_router(config: Config) -> APIRouter:
                 # The path lists *Denied paths* names (B527).
                 #
                 "path_lists": path_list_rows,
+                #
+                # The TLS profiles a VIP may name: the built-in three and each
+                # cluster's own (B572, B579).
+                #
+                "tls_profiles": tls_rows,
                 "asked_address": asked_address,
                 "address_answer": _address_answer(asked_address) if asked_address else None,
                 #
@@ -515,6 +523,24 @@ def build_router(config: Config) -> APIRouter:
             },
             status_code=status_code,
         )
+
+    # - Settings -> TLS profiles (B572, B579) --------------------------------
+
+    def _tls_profile_rows(request: Request) -> list[tls_profiles.CardRow]:
+        """The card's rows: what each cluster's next publish carries, and who names each."""
+
+        clusters, rows = read_source(request, config, SETTINGS_SOURCE)
+        _, network_rows = read_source(request, config, NETWORK_SOURCE)
+        with request.app.state.pool.connection() as connection:
+            read = tls_profiles.read_clusters(
+                clusters,
+                rows,
+                lambda row: settled_changes(
+                    connection, row.cluster, {"settings": reading_head(row)}
+                ).get("settings"),
+            )
+            network_rows, _saved = saved_network_rows(connection, list(network_rows))
+        return tls_profiles.card_rows(read, tls_profiles.usage(network_rows))
 
     # - Settings -> Logs & metrics (Fas 15, B209) ---------------------------
 

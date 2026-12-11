@@ -56,7 +56,7 @@
 
     <h4 class="network-subhead">Virtual addresses</h4>
     <div class="table-scroll"><table class="node-table network-table network-table-vips">
-      <thead><tr><th>Name</th><th>IP address</th><th>Default source</th><th>TLS version</th><th>HTTP/3</th><th>Strict SNI</th><th>Default</th><th>Used by</th></tr></thead>
+      <thead><tr><th>Name</th><th>IP address</th><th>Default source</th><th>TLS profile</th><th>HTTP/3</th><th>Strict SNI</th><th>Default</th><th>Used by</th></tr></thead>
       <tbody>
         {% for vip in cluster.vips %}
         <tr>
@@ -67,7 +67,7 @@
             The same words the editor offers, so a reader and an editor are
             looking at one value and not at two descriptions of it.
           #}
-          <td data-label="TLS version">{{ {'intermediate': 'TLS 1.2 and 1.3', 'modern': 'TLS 1.3 only', 'tls12only': 'TLS 1.2 only'}.get(vip.tls_policy) or '' }}{% if not vip.tls_policy %}<span class="table-empty">not set</span>{% endif %}</td>
+          <td data-label="TLS profile">{% if vip.tls_policy %}{{ tls_label(vip.tls_policy) }}{% else %}<span class="table-empty">not set</span>{% endif %}</td>
           <td data-label="HTTP/3">{% if vip.http3 %}on{% else %}<span class="table-empty">off</span>{% endif %}</td>
           <td data-label="Strict SNI">{% if vip.strict_sni %}on{% else %}<span class="table-empty">off</span>{% endif %}</td>
           <td data-label="Default">{% if vip.is_default %}<span class="status-badge status-badge-info">default</span>{% endif %}</td>
@@ -146,10 +146,9 @@
         #}
         <colgroup><col class="col-name"><col class="col-address"><col class="col-source"><col class="col-tls"><col class="col-http3"><col class="col-sni"><col class="col-default"><col class="col-used"><col class="col-remove"></colgroup>
         {#
-          "TLS version" rather than "Oldest TLS": the column was named after
-          the floor, which is what the setting *is* and not what somebody is
-          looking for when they scan a table. The options carry the precision
-          the heading used to.
+          "TLS profile" (B572): the built-in three, named by their versions,
+          then the cluster's own profiles from Settings by their names. The
+          options carry the precision the heading used to.
 
           Each option names both ends. The old list said "TLS 1.2", which reads
           as though 1.3 were off - it is not, and the option that really does
@@ -159,7 +158,7 @@
           several sites answer on one of these through SNI, and they share the
           line.
         #}
-        <thead><tr><th>Name</th><th>IP address</th><th>Default source</th><th>TLS version</th><th class="editor-choice">HTTP/3</th><th class="editor-choice">Strict SNI</th><th class="editor-choice">Default</th><th>Used by</th><th class="editor-choice">Remove</th></tr></thead>
+        <thead><tr><th>Name</th><th>IP address</th><th>Default source</th><th>TLS profile</th><th class="editor-choice">HTTP/3</th><th class="editor-choice">Strict SNI</th><th class="editor-choice">Default</th><th>Used by</th><th class="editor-choice">Remove</th></tr></thead>
         <tbody>
           {% for vip in cluster.vips %}
           <tr>
@@ -175,7 +174,7 @@
               is now shown as missing rather than as an answer, and every
               answer this list offers is one that says which versions.
             #}
-            <td><select name="vip_tls" aria-label="TLS version for VIP {{ vip.name }}">{% if not vip.tls_policy %}<option value="" selected disabled>Not set</option>{% endif %}<option value="tls12only"{% if vip.tls_policy == 'tls12only' %} selected{% endif %}>TLS 1.2 only</option><option value="intermediate"{% if vip.tls_policy == 'intermediate' %} selected{% endif %}>TLS 1.2 and 1.3</option><option value="modern"{% if vip.tls_policy == 'modern' %} selected{% endif %}>TLS 1.3 only</option></select></td>
+            <td><select name="vip_tls" aria-label="TLS profile for VIP {{ vip.name }}">{% if not vip.tls_policy %}<option value="" selected disabled>Not set</option>{% endif %}{% set offered = tls_choices.get(cluster.cluster, []) %}{% for value, words in offered %}<option value="{{ value }}"{% if vip.tls_policy == value %} selected{% endif %}>{{ words }}</option>{% endfor %}{% if vip.tls_policy and vip.tls_policy not in offered | map('first') | list %}<option value="{{ vip.tls_policy }}" selected>{{ vip.tls_policy }}</option>{% endif %}</select></td>
             <td class="editor-choice"><input type="checkbox" name="vip_http3" value="{{ loop.index0 }}"{% if vip.http3 %} checked{% endif %} aria-label="HTTP/3 on VIP {{ vip.name }}"></td>
             <td class="editor-choice"><input type="checkbox" name="vip_strict_sni" value="{{ loop.index0 }}"{% if vip.strict_sni %} checked{% endif %} aria-label="Strict SNI on VIP {{ vip.name }}"></td>
             <td class="editor-choice"><input type="radio" name="default_vip_row" value="{{ loop.index0 }}"{% if vip.is_default %} checked{% endif %} aria-label="Make VIP {{ vip.name }} the default"></td>
@@ -215,7 +214,7 @@
               <td><input name="vip_name" value="" maxlength="40" placeholder="new VIP name" aria-label="New VIP name"></td>
               <td><input name="vip_address" value="" maxlength="64" placeholder="IP address" aria-label="New VIP address"></td>
               <td><input name="vip_source" value="" maxlength="64" placeholder="source IP, optional" aria-label="New VIP default source"></td>
-              <td><select name="vip_tls" aria-label="TLS version for the new VIP"><option value="" selected disabled>Not set</option><option value="tls12only">TLS 1.2 only</option><option value="intermediate">TLS 1.2 and 1.3</option><option value="modern">TLS 1.3 only</option></select></td>
+              <td><select name="vip_tls" aria-label="TLS profile for the new VIP"><option value="" selected disabled>Not set</option>{% for value, words in tls_choices.get(cluster.cluster, []) %}<option value="{{ value }}">{{ words }}</option>{% endfor %}</select></td>
               <td class="editor-choice"><input type="checkbox" name="vip_http3" value="{{ cluster.vips | length + loop.index0 }}" aria-label="HTTP/3 on the new VIP"></td>
               <td class="editor-choice"><input type="checkbox" name="vip_strict_sni" value="{{ cluster.vips | length + loop.index0 }}" aria-label="Strict SNI on the new VIP"></td>
               <td class="editor-choice"><input type="radio" name="default_vip_row" value="{{ cluster.vips | length + loop.index0 }}" aria-label="Make the new VIP the default"></td>

@@ -23,6 +23,7 @@ names used below, that is a bug in the software, not in this guide.
   - [Drain and maintenance](#drain-and-maintenance)
   - [Addresses, and what to call them](#addresses-and-what-to-call-them)
   - [Ports the cluster takes itself](#ports-the-cluster-takes-itself)
+  - [TLS profiles](#tls-profiles)
   - [HTTP/3](#http3)
   - [Strict SNI](#strict-sni)
   - [DNS objects](#dns-objects)
@@ -845,10 +846,87 @@ publish goes ahead and says so: the terminal prints a warning, the job's page sh
 lists the nodes as `unchecked_nodes` and the cause as `unchecked_reason`. Such a node that comes up without the feature refuses every later
 release until the object is changed, so look at it before you deploy.
 
+### TLS profiles
+
+A TLS profile says what a VIP's listeners accept: which TLS versions, which TLS 1.3 suites, which TLS 1.2
+ciphers and which key-exchange curves. Each VIP chooses one on *Network*, in its *TLS profile* column.
+
+**The built-in three.** Every cluster has these, and they cannot be changed:
+
+| Profile | Versions | Suites and ciphers |
+|---|---|---|
+| *TLS 1.2 and 1.3* | TLS 1.2 and 1.3 | Mozilla's intermediate recommendation: three TLS 1.3 suites, nine TLS 1.2 ciphers |
+| *TLS 1.3 only* | TLS 1.3 | the same three suites |
+| *TLS 1.2 only* | TLS 1.2 | the same nine ciphers; for a client that breaks on TLS 1.3 |
+
+They leave the curves to the node's OpenSSL. A VIP that chooses none takes what the cluster's
+`core/haproxy.cfg` sets.
+
+**A profile of your own.** Under **Settings → TLS profiles**, *Copy* a built-in profile, or use *Add TLS
+profile*, and narrow it with checkboxes:
+
+- *Versions*: TLS 1.2 and 1.3, TLS 1.3 only or TLS 1.2 only. Nothing below TLS 1.2 is offered.
+- *TLS 1.3 suites* and *TLS 1.2 ciphers*: any of the built-in ones, at least one of each the versions use. A
+  group the versions do not use is greyed and keeps its ticks.
+- *Curves*: *Node default*, or *Only these* with any of X25519MLKEM768 (the post-quantum hybrid), X25519,
+  P-256 and P-384. Under *Node default* the node also accepts X448, P-521 and the FFDHE groups.
+
+The order is always the catalogue's, whatever you tick: the post-quantum hybrid first, and the suites and
+ciphers in Mozilla's order. A profile only takes away. Nothing outside the built-in lists can be added, and
+nothing is typed as free text.
+
+A profile belongs to one cluster. The card has a *Cluster* column, and a profile that both clusters use is
+made on each. Saving keeps the change until it is published from *Versions*, like *Logs & metrics*. Until
+then the card says *Not published*, and the VIPs on *Network* can already choose it. Deploying it is what
+reaches the nodes. A cluster has at most 16 profiles of its own.
+
+**What a publish refuses.** `haproxy -c` accepts a TLS 1.2 cipher list that no certificate on the VIP can
+use; the clients are what fail. So the publish checks it itself, and the same refusals come from the
+interface, the terminal and the API:
+
+- a VIP that names a profile its cluster does not have;
+- HTTP/3 on a VIP whose profile has no TLS 1.3;
+- a profile with TLS 1.2 whose ciphers do not fit the key of a certificate the VIP serves. An RSA key needs
+  an ECDHE-RSA or DHE-RSA cipher, an ECDSA or EdDSA key an ECDHE-ECDSA cipher. TLS 1.3 does not tie the
+  cipher to the key, so a profile that is TLS 1.3 only fits every certificate.
+
+The certificates are checked again each time the manager compares a cluster with its installed release. A
+certificate renewed with another kind of key changes no configuration, but the cluster then shows the
+refusal under *Needs attention*. Change the profile, or issue the certificate with the kind of key it had.
+
+A profile a VIP uses cannot be removed: *Remove…* is greyed and names the VIPs. Choose another profile for
+them on *Network* first.
+
+**Clients that cannot follow.** A client that has none of the profile's suites or curves gets no
+handshake. Such a refusal reads *SSL handshake failure · no shared cipher* under
+[*Show: Connection errors*](#connections-that-failed-before-a-request).
+
+**From the terminal.** The profiles are part of the cluster's `managed/cluster.yaml`, beside the log
+receivers ([Sending the traffic log elsewhere, and metrics](#sending-the-traffic-log-elsewhere-and-metrics)),
+and `haprion-cluster-settings apply` sets them with the rest of the file:
+
+```yaml
+# managed/cluster.yaml
+tls_profiles:
+  tls13-chacha:
+    description: ChaCha20 only, for the partner VIP   # optional
+    versions: tls13                                   # tls12-13, tls13 or tls12
+    tls13_suites: [TLS_CHACHA20_POLY1305_SHA256]      # when the versions have TLS 1.3
+    curves: [X25519MLKEM768, X25519]                  # optional; without it, the node's default
+  old-client:
+    versions: tls12
+    tls12_ciphers: [ECDHE-RSA-AES128-GCM-SHA256]      # when the versions have TLS 1.2
+```
+
+A name is a lowercase letter followed by up to 31 lowercase letters, digits or hyphens, and is never one of
+the built-in names (`intermediate`, `modern`, `tls12only`). A list the versions do not use is refused, not
+ignored. The VIP names the profile in `managed/network.yaml` as `tls: tls13-chacha`
+([More about `vips`](#optional-per-cluster-sections)).
+
 ### HTTP/3
 
 On *Network*, a VIP's row in edit mode has *HTTP/3*. It serves the https sites on that address over QUIC
-as well - on UDP, at the https port, with the same certificates and TLS version.
+as well - on UDP, at the https port, with the same certificates and TLS profile.
 
 Every answer over TCP then carries `alt-svc: h3=":443"; ma=86400`. A browser that can reach UDP moves to
 HTTP/3 and remembers it for a day. One that cannot goes on over TCP without any sign of trouble.
@@ -859,7 +937,7 @@ WAF act on the request, so they apply over HTTP/3 as they do over TCP.
 
 Limits:
 
-- QUIC carries TLS 1.3 only, so a VIP whose TLS version is *TLS 1.2 only* refuses HTTP/3.
+- QUIC carries TLS 1.3 only, so a VIP whose [TLS profile](#tls-profiles) has no TLS 1.3 refuses HTTP/3.
 - A dns or syslog object that takes the same UDP port on the same address is refused at publish.
 - A failover cuts a QUIC connection, as it cuts a TCP one, and the client connects again.
 
@@ -4769,6 +4847,8 @@ Each cluster has three optional settings:
 - **The exporter.** The nodes expose HAProxy's own Prometheus exporter.
 - **Shared counters.** The nodes share their counters with each other.
 
+The same file holds the cluster's own [TLS profiles](#tls-profiles).
+
 All three are part of the cluster's HAProxy configuration. They are kept in `managed/cluster.yaml` in the
 cluster's repository and published as a version like any other change: with a lock, a validated
 candidate, *Published by*, and a revert that takes them back. Nothing is relayed through the management
@@ -5012,7 +5092,7 @@ each, with the page that does it. A line is ticked when the installation shows i
 pressed:
 
 - *Nodes and a cluster*: a cluster whose VIP a node holds;
-- *TLS and source address*: a TLS version chosen on every VIP;
+- *TLS and source address*: a TLS profile chosen on every VIP;
 - *Interface certificate*: an interface certificate that is not self-signed;
 - *Users and sign-in*: a second account, or sign-in through SSO;
 - *Certificates for your proxies*: a certificate in the registry other than a CA - issued over ACME or NDES,
@@ -5913,6 +5993,7 @@ are audited and versioned the same way.
 | *Proxies*: new, edit, remove, advanced config, WAF exceptions | `haprion-objects apply`, `haprion-objects remove` |
 | *Network* | `haprion-network apply` |
 | A cluster's *Logs & metrics* | `haprion-cluster-settings apply` |
+| *Settings → TLS profiles* | `haprion-cluster-settings apply` |
 | *Versions*: deploy, revert | `haprion-deploy`, `haprion-revert` |
 | *Versions*: publish again with the installed release | `haprion-publish --regenerate` |
 | Drain, maintenance, unblock | `haprion-server-state` |
@@ -6497,6 +6578,14 @@ in the section linked.
   all. To cover another name, request a new certificate that names them all, with another name as its
   *Domain*. To drop a name, do the same without it. Then send it where the old one goes with *Publish to…*,
   take the old one off its targets and delete it ([Issuing a certificate](#issuing-a-certificate)).
+- **A TLS profile only narrows the built-in ones.** Nothing below TLS 1.2, no cipher or suite outside
+  Mozilla's intermediate list (not the CCM suites either), no curve outside the four, no free text, and no
+  session tickets, renegotiation, client certificates or DH parameters of its own. The lists come from one
+  reviewed source, and a field for raw OpenSSL syntax is the way they drifted before
+  ([TLS profiles](#tls-profiles)).
+- **A TLS profile is chosen per VIP, not per object.** An object's *Specific TLS for this proxy only*
+  chooses among the three built-in profiles. A site that needs a profile of its own gets a VIP of its own
+  ([TLS profiles](#tls-profiles)).
 - **A deny rule or a path limit takes a path, never a pattern.** A regular expression in front of every
   request is easy to get wrong and hard to read back. A route, a rule and a limit say *prefix* or *exact*
   instead ([Access rules](#access-rules), [Path limits](#path-limits)).
@@ -7349,10 +7438,12 @@ out behaves exactly as the example above.
 
 **More about `vips`.** Besides `address` and `source`, a VIP takes three optional settings:
 
-- `tls` is one of three policies: `intermediate` (TLS 1.2 and 1.3), `modern` (TLS 1.3 only) or
-  `tls12only` (TLS 1.2 only). `tls12only` is not a Mozilla profile. It exists for one client that breaks
-  on TLS 1.3, and it turns 1.3 off to get there.
-- `http3: true` turns on HTTP/3 for the VIP. It needs TLS 1.3, so it is refused together with `tls12only`.
+- `tls` names a built-in TLS profile - `intermediate` (TLS 1.2 and 1.3), `modern` (TLS 1.3 only) or
+  `tls12only` (TLS 1.2 only) - or one of the cluster's own from `managed/cluster.yaml`
+  ([TLS profiles](#tls-profiles)). `tls12only` is not a Mozilla profile. It exists for one client that
+  breaks on TLS 1.3, and it turns 1.3 off to get there.
+- `http3: true` turns on HTTP/3 for the VIP. It needs TLS 1.3, so it is refused with `tls12only` or a profile
+  without TLS 1.3.
 - `strict_sni: true` refuses a TLS client that sends no server name, or one no certificate on the VIP covers.
   A client that connects to the IP address stops working. Off by default.
 

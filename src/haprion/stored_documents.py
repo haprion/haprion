@@ -590,6 +590,11 @@ NOT_ASKED: dict[tuple[str, str], tuple[str, str]] = {
     ("haprion.cli.node_helper", "main"): (_REQUEST, ""),
     ("haprion.cli.node_restore_helper", "test_profile"): (_REQUEST, ""),
     ("haprion.cli.readings_helper", "main"): (_REQUEST, ""),
+    ("haprion.cluster_settings", "profiles_from_result"): (
+        "a helper's reading of the settings, made again by the installed release's poller; "
+        "the file it reports is asked as settings",
+        "",
+    ),
     ("haprion.config", "bmc_target"): (
         _CLUSTER_FILE,
         "the cluster file and the certificate registry",

@@ -15,6 +15,7 @@ import yaml
 
 from haprion import crs, exit_codes, held_ports, node_publish
 from haprion.candidate_validation import ValidationResult
+from haprion.cert_inventory import Coverage
 from haprion.cli import revert, revert_helper
 from haprion.config import Cluster, load_policy, load_runtime_config
 from haprion.held_ports import HeldPorts
@@ -204,7 +205,9 @@ class PublishingTheNodeList(ObjectsPublishFixture):
             git(self.repo, "commit", "-qam", "A later change")
 
             with mock.patch.object(
-                revert_helper, "coverage_for", return_value={"example.com": ("other.example.org",)}
+                revert_helper,
+                "coverage_for",
+                return_value=Coverage(names={"example.com": ("other.example.org",)}, keys={}),
             ):
                 code, answer = self.revert(policy_path, version, commit)
 
@@ -214,11 +217,45 @@ class PublishingTheNodeList(ObjectsPublishFixture):
             self.assertEqual(count_versions(self.repo), version + 1)
 
             with mock.patch.object(
-                revert_helper, "coverage_for", return_value={"example.com": ("shop.example.com",)}
+                revert_helper,
+                "coverage_for",
+                return_value=Coverage(names={"example.com": ("shop.example.com",)}, keys={}),
             ):
                 code, answer = self.revert(policy_path, version, commit)
 
             self.assertEqual(code, 0, answer)
+
+    def test_a_revert_holds_the_certificates_keys_to_the_vips_profiles(self) -> None:
+        """26-12-11: the same reading gives the generator the keys, as a publish has them."""
+
+        secure = proxy("shop", "shop.example.com").replace(
+            "protocol: http", "protocol: https\n  certificate: example.com"
+        )
+        with tempfile.TemporaryDirectory() as raw:
+            policy_path = self.site(Path(raw))
+            self.seed(shop=secure)
+            self.publish(self.cluster(policy_path))
+            commit = git(self.repo, "rev-parse", "HEAD").strip()
+            version = count_versions(self.repo)
+            (self.repo / "core/haproxy.cfg").write_bytes(HAPROXY_CFG + b"  # later\n")
+            git(self.repo, "commit", "-qam", "A later change")
+
+            with (
+                mock.patch.object(
+                    revert_helper,
+                    "coverage_for",
+                    return_value=Coverage(
+                        names={"example.com": ("shop.example.com",)}, keys={"example.com": "rsa"}
+                    ),
+                ),
+                mock.patch.object(
+                    node_publish, "generated", wraps=node_publish.generated
+                ) as generated,
+            ):
+                code, answer = self.revert(policy_path, version, commit)
+
+            self.assertEqual(code, 0, answer)
+            self.assertEqual(generated.call_args.kwargs["certificate_keys"], {"example.com": "rsa"})
 
     def test_a_revert_asks_the_nodes_for_held_ports_only_when_the_version_has_objects(self) -> None:
         for objects, asked in (({}, False), ({"shop": proxy("shop", "shop.example.com")}, True)):

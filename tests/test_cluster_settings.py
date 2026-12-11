@@ -15,10 +15,14 @@ import unittest
 from haprion.cluster_settings import (
     DEFAULT_DISK_MIB,
     LOCATION,
+    MAX_BYTES,
     NOTHING,
+    AcmeChallenge,
     ClusterSettings,
     LogTarget,
     Metrics,
+    Peers,
+    document_result,
     dump_document,
     load_document,
 )
@@ -34,6 +38,14 @@ from haprion.generate import (
 from haprion.golden import GOLDEN, arguments, objects
 from haprion.managed_publish import managed_files
 from haprion.reservations import load_reservations
+from haprion.tls_policy import (
+    CURVE_NAMES,
+    MAX_DESCRIPTION,
+    MAX_PROFILES,
+    TLS_1_2_CIPHER_NAMES,
+    TLS_1_3_SUITE_NAMES,
+    TlsProfile,
+)
 from tests.test_managed_publish import NETWORK, PROXY, cluster
 
 GRAYLOG = b"""
@@ -282,3 +294,181 @@ class SharingIsLookedUpOnlyWhenItIsOn(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheClusterSOwnTlsProfiles(unittest.TestCase):
+    """B572, B579, B580: a profile narrows a built-in one, from a fixed catalogue."""
+
+    CHACHA = (
+        b"tls_profiles:\n"
+        b"  tls13-chacha:\n"
+        b"    description: ChaCha20 only\n"
+        b"    versions: tls13\n"
+        b"    tls13_suites: [TLS_CHACHA20_POLY1305_SHA256]\n"
+        b"    curves: [X25519, X25519MLKEM768]\n"
+    )
+
+    def refused(self, profile: str, name: str = "p") -> str:
+        document = f"tls_profiles:\n  {name}:\n" + "".join(
+            f"    {line}\n" for line in profile.strip().splitlines()
+        )
+        with self.assertRaises(ConfigError) as raised:
+            load_document(document.encode())
+        return str(raised.exception)
+
+    def test_a_profile_is_read_with_its_lists_in_catalogue_order(self) -> None:
+        settings = load_document(self.CHACHA)
+
+        self.assertEqual(
+            settings.tls_profiles,
+            (
+                TlsProfile(
+                    name="tls13-chacha",
+                    versions="tls13",
+                    tls13_suites=("TLS_CHACHA20_POLY1305_SHA256",),
+                    curves=("X25519MLKEM768", "X25519"),
+                    description="ChaCha20 only",
+                ),
+            ),
+        )
+        self.assertEqual(load_document(dump_document(settings)), settings)
+        self.assertIn(b"- X25519MLKEM768\n    - X25519\n", dump_document(settings))
+
+    def test_without_curves_the_profile_takes_the_node_default(self) -> None:
+        settings = load_document(
+            b"tls_profiles:\n  p:\n    versions: tls12\n    tls12_ciphers: [DHE-RSA-AES128-GCM-SHA256]\n"
+        )
+
+        self.assertIsNone(settings.tls_profiles[0].curves)
+        self.assertNotIn(b"curves", dump_document(settings))
+        self.assertIn(
+            "curves",
+            self.refused("versions: tls13\ntls13_suites: [TLS_AES_128_GCM_SHA256]\ncurves: []"),
+        )
+
+    def test_the_file_writes_only_the_lists_its_versions_use(self) -> None:
+        settings = load_document(self.CHACHA)
+
+        self.assertNotIn(b"tls12_ciphers", dump_document(settings))
+        self.assertIn(
+            "TLS 1.3 only",
+            self.refused(
+                "versions: tls13\ntls13_suites: [TLS_AES_128_GCM_SHA256]\n"
+                "tls12_ciphers: [ECDHE-RSA-AES128-GCM-SHA256]"
+            ),
+        )
+        self.assertIn(
+            "TLS 1.2 only",
+            self.refused(
+                "versions: tls12\ntls12_ciphers: [ECDHE-RSA-AES128-GCM-SHA256]\n"
+                "tls13_suites: [TLS_AES_128_GCM_SHA256]"
+            ),
+        )
+
+    def test_what_the_versions_need_must_be_listed(self) -> None:
+        self.assertIn(
+            "tls13_suites",
+            self.refused("versions: tls12-13\ntls12_ciphers: [DHE-RSA-AES128-GCM-SHA256]"),
+        )
+        self.assertIn(
+            "tls12_ciphers",
+            self.refused("versions: tls12-13\ntls13_suites: [TLS_AES_128_GCM_SHA256]"),
+        )
+        self.assertIn("versions", self.refused("tls13_suites: [TLS_AES_128_GCM_SHA256]"))
+        self.assertIn(
+            "versions", self.refused("versions: tls11\ntls12_ciphers: [DHE-RSA-AES128-GCM-SHA256]")
+        )
+
+    def test_nothing_outside_the_catalogue_is_taken(self) -> None:
+        for line, word in (
+            ("versions: tls13\ntls13_suites: [TLS_AES_128_CCM_SHA256]", "TLS_AES_128_CCM_SHA256"),
+            ("versions: tls12\ntls12_ciphers: [AES128-SHA]", "AES128-SHA"),
+            ("versions: tls12\ntls12_ciphers: [DHE-RSA-AES128-GCM-SHA256]\ncurves: [X448]", "X448"),
+            (
+                "versions: tls13\ntls13_suites: [TLS_AES_128_GCM_SHA256, TLS_AES_128_GCM_SHA256]",
+                "twice",
+            ),
+            ("versions: tls13\ntls13_suites: [{a: 1}]", "does not offer"),
+            (
+                "versions: tls13\ntls13_suites: [TLS_AES_128_GCM_SHA256]\nciphers: x",
+                "unknown field",
+            ),
+        ):
+            with self.subTest(line=line):
+                self.assertIn(word, self.refused(line))
+
+    def test_a_name_is_lowercase_and_never_a_built_in_one(self) -> None:
+        good = "versions: tls13\ntls13_suites: [TLS_AES_128_GCM_SHA256]"
+        for name in ("modern", "intermediate", "tls12only"):
+            with self.subTest(name=name):
+                self.assertIn("built-in", self.refused(good, name=name))
+        for name in ("Upper", "9lives", "a" * 33, "with_underscore"):
+            with self.subTest(name=name):
+                self.assertIn("lowercase letter", self.refused(good, name=name))
+
+    def test_the_description_is_one_short_line(self) -> None:
+        good = "versions: tls13\ntls13_suites: [TLS_AES_128_GCM_SHA256]\n"
+        self.assertIn("200", self.refused(good + f"description: {'x' * 201}"))
+        self.assertIn("one line", self.refused(good + 'description: "a\\tb"'))
+
+    def test_at_most_sixteen(self) -> None:
+        entry = "    versions: tls13\n    tls13_suites: [TLS_AES_128_GCM_SHA256]\n"
+        document = "tls_profiles:\n" + "".join(f"  p{n}:\n{entry}" for n in range(MAX_PROFILES + 1))
+
+        with self.assertRaises(ConfigError) as raised:
+            load_document(document.encode())
+        self.assertIn(f"more than {MAX_PROFILES}", str(raised.exception))
+
+    def test_the_fullest_document_fits_the_limit(self) -> None:
+        """Every field at its largest, descriptions of the widest escape YAML writes."""
+
+        address = "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff"
+        sources = tuple(f"2001:db8:ffff:ffff:ffff:ffff:ffff:{0xF000 + n:x}/128" for n in range(32))
+        settings = ClusterSettings(
+            log_targets=tuple(
+                LogTarget(
+                    name=f"t{n}" + "x" * 22,
+                    address=f"2001:db8:ffff:ffff:ffff:ffff:ffff:fff{n}",
+                    port=65535,
+                    disk_mib=65536,
+                    tls=True,
+                )
+                for n in range(4)
+            ),
+            metrics=Metrics(port=65535, sources=sources),
+            peers=Peers(port=65534),
+            acme_challenge=AcmeChallenge(address=address, port=65533),
+            not_logged_from=sources,
+            tls_profiles=tuple(
+                TlsProfile(
+                    name=f"p{n:02d}" + "x" * 29,
+                    versions="tls12-13",
+                    tls13_suites=TLS_1_3_SUITE_NAMES,
+                    tls12_ciphers=TLS_1_2_CIPHER_NAMES,
+                    curves=CURVE_NAMES,
+                    description="\U0001f512" * MAX_DESCRIPTION,
+                )
+                for n in range(MAX_PROFILES)
+            ),
+        )
+        document = dump_document(settings)
+
+        self.assertLessEqual(len(document), MAX_BYTES)
+        self.assertEqual(load_document(document), settings)
+
+    def test_the_helper_reports_the_profiles_as_the_file_has_them(self) -> None:
+        result = document_result(load_document(self.CHACHA))
+
+        self.assertEqual(
+            result["tls_profiles"],
+            [
+                {
+                    "name": "tls13-chacha",
+                    "description": "ChaCha20 only",
+                    "versions": "tls13",
+                    "tls13_suites": ["TLS_CHACHA20_POLY1305_SHA256"],
+                    "tls12_ciphers": [],
+                    "curves": ["X25519MLKEM768", "X25519"],
+                }
+            ],
+        )

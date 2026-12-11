@@ -392,6 +392,7 @@ def regenerate(
     rule_set: Callable[[], crs.RuleSet | None] = crs.installed,
     location_database: geo.CountryReader | None = None,
     certificate_sans: Mapping[str, Sequence[str]] | None = None,
+    certificate_keys: Mapping[str, str] | None = None,
     blocklists: Sequence[str] = (),
     path_list_reader: path_lists.Reader | None = None,
 ) -> dict[str, Any]:
@@ -452,6 +453,7 @@ def regenerate(
             rule_set=rules,
             node_addresses=nodes,
             certificate_sans=sans,
+            certificate_keys=certificate_keys,
             blocklists=blocklists,
             path_list_reader=path_list_reader,
         )
@@ -468,6 +470,12 @@ def regenerate(
     # cover on purpose. Asked first, it read such a cluster as `refused` for
     # ever, though a publish would change nothing. It is asked below, once
     # the candidate differs - which is when a publish would ask it.
+    #
+    # The keys are asked every time. A certificate renewed with another kind of
+    # key changes no byte of the configuration, so a check that waited for a
+    # difference would never see it, and a VIP whose TLS profile has no TLS 1.2
+    # cipher for its certificate refuses every TLS 1.2 client however it was
+    # published (26-12-11).
     #
     try:
         tree = candidate_tree(None)

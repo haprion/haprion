@@ -381,11 +381,17 @@ def _read(
         #
         # A regeneration remakes every object's configuration, so it is held to the same.
         #
+        # The keys are held to the VIPs' TLS profiles on every package: a
+        # settings change alone can change a profile (B579), and the override
+        # is about names, not keys.
+        #
+        coverage = coverage_for(policy, cluster)
         certificate_sans = (
-            coverage_for(policy, cluster)
-            if (objects or network is not None or regenerate)
+            coverage.names
+            if coverage is not None and (objects or network is not None or regenerate)
             else None
         )
+        certificate_keys = None if coverage is None else coverage.keys
 
         named: dict[str, Any] = {
             "objects": sorted(name for name, document in objects.items() if document is not None),
@@ -519,6 +525,7 @@ def _read(
                     cluster=cluster,
                     objects=objects,
                     certificate_sans=certificate_sans,
+                    certificate_keys=certificate_keys,
                     country_reader=countries(base_files),
                     rule_set=crs.installed,
                     allow_certificate_mismatch=allow_certificate_mismatch,

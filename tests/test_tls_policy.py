@@ -456,3 +456,138 @@ class TheDiffieHellmanParameters(unittest.TestCase):
         from haprion.release_layout import TLS_NAME
 
         self.assertRegex(tls_policy.DH_PARAMS_FILE, TLS_NAME)
+
+
+class TheProfilesNarrowTheBuiltInOnes(unittest.TestCase):
+    """B572, B579, B580: a TLS profile keeps some of the catalogue's names, in its order."""
+
+    #
+    # The three bind lines as they were before profiles (26-12-11, read from
+    # the policy dictionary that wrote them out by hand): built from profiles
+    # now, they must not move by a byte, or every cluster would publish again.
+    #
+    BUILT_IN = {
+        "intermediate": "72c2949327e5aadc0833bbcf92d74e4fa056c19a4f58baaece2ab2a7b5b3fca4",
+        "modern": "5e66a6f16ad004e2d7e2ce5a0595bcd836b795eed9a0cd8519ba1c06919faad5",
+        "tls12only": "cfdfe00e81a2989755a04a29fa1b895cd00522d58901dfca284226a565d2950a",
+    }
+
+    def test_the_built_in_lines_are_the_ones_written_before_profiles(self) -> None:
+        self.assertEqual(
+            {name: digest(line) for name, line in tls_policy.TLS_POLICIES.items()}, self.BUILT_IN
+        )
+
+    def test_the_built_in_names_are_the_ones_a_vip_may_name(self) -> None:
+        from haprion.config import TLS_POLICY_NAMES
+
+        self.assertEqual(sorted(tls_policy.BUILT_IN_PROFILES), sorted(TLS_POLICY_NAMES))
+        self.assertEqual(sorted(tls_policy.BUILT_IN_LABELS), sorted(TLS_POLICY_NAMES))
+        for name in TLS_POLICY_NAMES:
+            with self.subTest(name=name):
+                self.assertTrue(tls_policy.PROFILE_NAME.fullmatch(name))
+
+    def test_a_profile_writes_its_versions_lists_and_curves_in_that_order(self) -> None:
+        profile = tls_policy.TlsProfile(
+            name="partner",
+            versions="tls12-13",
+            tls13_suites=("TLS_CHACHA20_POLY1305_SHA256",),
+            tls12_ciphers=("ECDHE-RSA-AES128-GCM-SHA256",),
+            curves=("X25519MLKEM768", "P-256"),
+        )
+
+        self.assertEqual(
+            tls_policy.profile_terms(profile),
+            " ssl-min-ver TLSv1.2 ciphers ECDHE-RSA-AES128-GCM-SHA256"
+            " ciphersuites TLS_CHACHA20_POLY1305_SHA256 curves X25519MLKEM768:P-256",
+        )
+
+    def test_tls_1_2_only_closes_the_top_and_writes_no_suites(self) -> None:
+        profile = tls_policy.TlsProfile(
+            name="old-client", versions="tls12", tls12_ciphers=("ECDHE-RSA-AES256-GCM-SHA384",)
+        )
+
+        self.assertEqual(
+            tls_policy.profile_terms(profile),
+            " ssl-min-ver TLSv1.2 ssl-max-ver TLSv1.2 ciphers ECDHE-RSA-AES256-GCM-SHA384",
+        )
+
+    def test_without_curves_the_node_decides(self) -> None:
+        """B580: no `curves` term at all, as no built-in policy writes one."""
+
+        profile = tls_policy.TlsProfile(
+            name="chacha", versions="tls13", tls13_suites=("TLS_CHACHA20_POLY1305_SHA256",)
+        )
+
+        self.assertNotIn("curves", tls_policy.profile_terms(profile))
+        for line in tls_policy.TLS_POLICIES.values():
+            self.assertNotIn("curves", line)
+
+    def test_the_catalogue_is_what_the_built_in_lists_are_made_of(self) -> None:
+        self.assertEqual(
+            tls_policy.TLS_1_2_CIPHERS.split(":"), list(tls_policy.TLS_1_2_CIPHER_NAMES)
+        )
+        self.assertEqual(
+            tls_policy.TLS_1_3_CIPHERSUITES.split(":"), list(tls_policy.TLS_1_3_SUITE_NAMES)
+        )
+        self.assertEqual(tls_policy.CURVE_NAMES[0], "X25519MLKEM768")
+
+    def test_a_built_in_name_wins_over_a_profile_of_the_same_name(self) -> None:
+        mine = tls_policy.TlsProfile(name="modern", versions="tls12", tls12_ciphers=("x",))
+
+        self.assertIs(
+            tls_policy.profile_named("modern", {"modern": mine}),
+            tls_policy.BUILT_IN_PROFILES["modern"],
+        )
+        self.assertIsNone(tls_policy.profile_named("missing", {}))
+
+
+class WhichKeyATls12ProfileCanServe(unittest.TestCase):
+    """26-12-10: `haproxy -c` accepts a list that fits no certificate; the client refuses."""
+
+    def profile(self, versions: str, *ciphers: str) -> tls_policy.TlsProfile:
+        return tls_policy.TlsProfile(
+            name="p",
+            versions=versions,
+            tls13_suites=() if versions == "tls12" else ("TLS_AES_128_GCM_SHA256",),
+            tls12_ciphers=() if versions == "tls13" else ciphers,
+        )
+
+    def test_an_rsa_key_needs_an_rsa_cipher(self) -> None:
+        self.assertFalse(
+            tls_policy.serves_key(self.profile("tls12", "ECDHE-ECDSA-AES128-GCM-SHA256"), "rsa")
+        )
+        self.assertTrue(
+            tls_policy.serves_key(self.profile("tls12", "DHE-RSA-AES128-GCM-SHA256"), "rsa")
+        )
+        self.assertTrue(
+            tls_policy.serves_key(self.profile("tls12-13", "ECDHE-RSA-AES128-GCM-SHA256"), "rsa")
+        )
+
+    def test_an_ecdsa_key_needs_an_ecdsa_cipher(self) -> None:
+        self.assertFalse(
+            tls_policy.serves_key(
+                self.profile(
+                    "tls12-13", "ECDHE-RSA-AES128-GCM-SHA256", "DHE-RSA-AES128-GCM-SHA256"
+                ),
+                "ecdsa",
+            )
+        )
+        self.assertTrue(
+            tls_policy.serves_key(self.profile("tls12", "ECDHE-ECDSA-AES256-GCM-SHA384"), "ecdsa")
+        )
+
+    def test_tls_1_3_only_serves_any_key(self) -> None:
+        for key in ("rsa", "ecdsa"):
+            with self.subTest(key=key):
+                self.assertTrue(tls_policy.serves_key(self.profile("tls13"), key))
+
+    def test_every_built_in_profile_serves_both_kinds(self) -> None:
+        for name, profile in tls_policy.BUILT_IN_PROFILES.items():
+            for key in ("rsa", "ecdsa"):
+                with self.subTest(policy=name, key=key):
+                    self.assertTrue(tls_policy.serves_key(profile, key))
+
+    def test_a_key_of_another_kind_is_not_judged(self) -> None:
+        self.assertTrue(
+            tls_policy.serves_key(self.profile("tls12", "ECDHE-RSA-AES128-GCM-SHA256"), "dsa")
+        )

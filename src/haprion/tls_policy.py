@@ -7,12 +7,16 @@ recommendation; measured 2026-09-04, they had drifted by one cipher
 one list that look correct on their own is the hardest kind of difference to
 find, so the list lives here and everything that needs it asks.
 
-Why the strings are whole
--------------------------
+Why the lists are whole
+-----------------------
 A cipher list is an *ordered* preference: OpenSSL walks it and takes the first
 the client also offers. Code that assembled one out of shared pieces would make
-that order an accident of how the pieces were joined, so each policy is written
-out in full even where two of them overlap.
+that order an accident of how the pieces were joined, so each list is written
+out in full, in its order, even where two of them overlap.
+
+A TLS profile (B572) narrows a built-in one: it keeps some of these names and
+drops the rest, and what it keeps stays in the order written here. A profile has
+no order of its own to choose, so the order is never somebody's accident.
 
 Why there is no free-text field anywhere above this
 ---------------------------------------------------
@@ -25,6 +29,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date
 
 from haprion.digits import is_digits
@@ -60,18 +65,39 @@ REVIEW_INTERVAL_DAYS = 548
 # and 1.3, and the 1.2 suites are all AEAD - there is no CBC and no SHA-1 here,
 # which is also why this list cannot reach below TLS 1.2. AES-GCM requires 1.2.
 #
-TLS_1_2_CIPHERS = (
-    "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
-    "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
-    "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
-    "DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305"
+TLS_1_2_CIPHER_NAMES = (
+    "ECDHE-ECDSA-AES128-GCM-SHA256",
+    "ECDHE-RSA-AES128-GCM-SHA256",
+    "ECDHE-ECDSA-AES256-GCM-SHA384",
+    "ECDHE-RSA-AES256-GCM-SHA384",
+    "ECDHE-ECDSA-CHACHA20-POLY1305",
+    "ECDHE-RSA-CHACHA20-POLY1305",
+    "DHE-RSA-AES128-GCM-SHA256",
+    "DHE-RSA-AES256-GCM-SHA384",
+    "DHE-RSA-CHACHA20-POLY1305",
 )
+TLS_1_2_CIPHERS = ":".join(TLS_1_2_CIPHER_NAMES)
 
 #
 # TLS 1.3 names its suites separately from the 1.2 ciphers, and HAProxy takes
 # them on their own keyword. The same three in both Mozilla configurations.
 #
-TLS_1_3_CIPHERSUITES = "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
+TLS_1_3_SUITE_NAMES = (
+    "TLS_AES_128_GCM_SHA256",
+    "TLS_AES_256_GCM_SHA384",
+    "TLS_CHACHA20_POLY1305_SHA256",
+)
+TLS_1_3_CIPHERSUITES = ":".join(TLS_1_3_SUITE_NAMES)
+
+#
+# The groups a TLS profile may narrow the key exchange to (B572), in the order
+# a client is offered them: the post-quantum hybrid first, as OpenSSL's own
+# default has it, then the classical curves. A profile that names none takes
+# the node's OpenSSL default (B580), which also offers X448, P-521 and the FFDHE
+# groups in TLS 1.3 (measured on HAProxy 3.4.9, 26-12-11) - which is what every
+# built-in policy does, since none of them writes `curves`.
+#
+CURVE_NAMES = ("X25519MLKEM768", "X25519", "P-256", "P-384")
 
 #
 # Mozilla "old": what reaches an appliance that was current a decade ago. Every
@@ -110,6 +136,92 @@ TLS_OLD_CIPHERS = (
 SECURITY_LEVEL_OFF = "@SECLEVEL=0"
 
 #
+# The versions a profile may take, and the `ssl-min-ver`/`ssl-max-ver` each one
+# is. The floor is TLS 1.2 for every one of them (B82).
+#
+VERSIONS: Mapping[str, tuple[str, str | None]] = {
+    "tls12-13": ("TLSv1.2", None),
+    "tls13": ("TLSv1.3", None),
+    "tls12": ("TLSv1.2", "TLSv1.2"),
+}
+VERSION_LABELS: Mapping[str, str] = {
+    "tls12-13": "TLS 1.2 and 1.3",
+    "tls13": "TLS 1.3 only",
+    "tls12": "TLS 1.2 only",
+}
+
+#
+# A profile's name, as a VIP's `tls` names it. Lowercase so that it reads as a
+# name and not a label, and never one of the built-in three - a VIP that says
+# `modern` means the built-in one, whatever a cluster calls its own.
+#
+PROFILE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+MAX_PROFILES = 16
+MAX_DESCRIPTION = 200
+
+
+@dataclass(frozen=True, slots=True)
+class TlsProfile:
+    """A named set of what a listener accepts: versions, suites, ciphers, curves (B572).
+
+    The lists hold catalogue names in catalogue order, and only the ones the
+    versions use: a profile that is TLS 1.3 only has no TLS 1.2 ciphers.
+    `curves` None is the node's default (B580); a tuple is never empty.
+    """
+
+    name: str
+    versions: str
+    tls13_suites: tuple[str, ...] = ()
+    tls12_ciphers: tuple[str, ...] = ()
+    curves: tuple[str, ...] | None = None
+    description: str = ""
+
+    @property
+    def speaks_tls13(self) -> bool:
+        return VERSIONS[self.versions][1] is None
+
+    @property
+    def speaks_tls12(self) -> bool:
+        return VERSIONS[self.versions][0] == "TLSv1.2"
+
+
+def profile_terms(profile: TlsProfile) -> str:
+    """What a profile means on a bind line, in the order the built-in policies write it."""
+
+    floor, ceiling = VERSIONS[profile.versions]
+    terms = f" ssl-min-ver {floor}"
+    if ceiling is not None:
+        terms += f" ssl-max-ver {ceiling}"
+    if profile.speaks_tls12:
+        terms += f" ciphers {':'.join(profile.tls12_ciphers)}"
+    if profile.speaks_tls13:
+        terms += f" ciphersuites {':'.join(profile.tls13_suites)}"
+    if profile.curves is not None:
+        terms += f" curves {':'.join(profile.curves)}"
+    return terms
+
+
+#
+# The three a VIP could name before profiles, as the profiles they are. They
+# cannot be changed, only copied, and every cluster has them.
+#
+BUILT_IN_PROFILES: Mapping[str, TlsProfile] = {
+    "intermediate": TlsProfile(
+        name="intermediate",
+        versions="tls12-13",
+        tls13_suites=TLS_1_3_SUITE_NAMES,
+        tls12_ciphers=TLS_1_2_CIPHER_NAMES,
+    ),
+    "modern": TlsProfile(name="modern", versions="tls13", tls13_suites=TLS_1_3_SUITE_NAMES),
+    "tls12only": TlsProfile(name="tls12only", versions="tls12", tls12_ciphers=TLS_1_2_CIPHER_NAMES),
+}
+BUILT_IN_LABELS: Mapping[str, str] = {
+    "intermediate": "TLS 1.2 and 1.3",
+    "modern": "TLS 1.3 only",
+    "tls12only": "TLS 1.2 only",
+}
+
+#
 # What each policy a VIP may name means on a bind line. The names are
 # `config.TLS_POLICY_NAMES`.
 # All three were put through `haproxy -c` on 3.4.4, and all three were run
@@ -126,13 +238,29 @@ SECURITY_LEVEL_OFF = "@SECLEVEL=0"
 # No `ciphersuites` on it. Those name TLS 1.3 suites, and a listener that
 # cannot reach 1.3 has nothing to do with them.
 #
-TLS_POLICIES = {
-    "intermediate": (
-        f" ssl-min-ver TLSv1.2 ciphers {TLS_1_2_CIPHERS} ciphersuites {TLS_1_3_CIPHERSUITES}"
-    ),
-    "modern": f" ssl-min-ver TLSv1.3 ciphersuites {TLS_1_3_CIPHERSUITES}",
-    "tls12only": f" ssl-min-ver TLSv1.2 ssl-max-ver TLSv1.2 ciphers {TLS_1_2_CIPHERS}",
-}
+TLS_POLICIES = {name: profile_terms(profile) for name, profile in BUILT_IN_PROFILES.items()}
+
+
+def profile_named(name: str, profiles: Mapping[str, TlsProfile]) -> TlsProfile | None:
+    """The profile a VIP's `tls` names: a built-in one, else the cluster's; None if neither."""
+
+    return BUILT_IN_PROFILES.get(name) or profiles.get(name)
+
+
+#
+# Which certificate keys a TLS 1.2 cipher can be served with. TLS 1.3 does not
+# tie the cipher to the key, so only a profile that speaks 1.2 is asked (26-12-10:
+# `haproxy -c` accepts a list that fits no certificate, and the client finds out).
+#
+def serves_key(profile: TlsProfile, key: str) -> bool:
+    """Whether a client that speaks only TLS 1.2 can be served this key type under the profile."""
+
+    if not profile.speaks_tls12:
+        return True
+    marker = {"rsa": "-RSA-", "ecdsa": "-ECDSA-"}.get(key)
+    if marker is None:
+        return True
+    return any(marker in cipher for cipher in profile.tls12_ciphers)
 
 
 #

@@ -1,0 +1,9 @@
+default_vip: public
+vips:
+  public:
+    address: 192.0.2.20
+    tls: tls13-chacha
+    http3: true
+  partner:
+    address: 198.51.100.20
+    tls: tls12-rsa

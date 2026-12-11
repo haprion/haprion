@@ -79,6 +79,38 @@
               "additionalProperties": true
             }
           ]
+        },
+        "tls_profiles": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "required": ["name", "description", "versions", "tls13_suites", "tls12_ciphers", "curves"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+              "description": { "type": "string", "maxLength": 200 },
+              "versions": { "enum": ["tls12-13", "tls13", "tls12"] },
+              "tls13_suites": { "type": "array", "maxItems": 3, "items": { "enum": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"] } },
+              "tls12_ciphers": {
+                "type": "array",
+                "maxItems": 9,
+                "items": {
+                  "enum": [
+                    "ECDHE-ECDSA-AES128-GCM-SHA256", "ECDHE-RSA-AES128-GCM-SHA256", "ECDHE-ECDSA-AES256-GCM-SHA384",
+                    "ECDHE-RSA-AES256-GCM-SHA384", "ECDHE-ECDSA-CHACHA20-POLY1305", "ECDHE-RSA-CHACHA20-POLY1305",
+                    "DHE-RSA-AES128-GCM-SHA256", "DHE-RSA-AES256-GCM-SHA384", "DHE-RSA-CHACHA20-POLY1305"
+                  ]
+                }
+              },
+              "curves": {
+                "oneOf": [
+                  { "type": "null" },
+                  { "type": "array", "minItems": 1, "maxItems": 4, "items": { "enum": ["X25519MLKEM768", "X25519", "P-256", "P-384"] } }
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
         }
       },
       "additionalProperties": true

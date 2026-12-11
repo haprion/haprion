@@ -11,7 +11,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 
-from haprion import backup_schedule
+from haprion import backup_schedule, tls_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_DIR = ROOT / "schemas" / "v1"
@@ -426,8 +426,27 @@ def check_cluster_settings_semantics(document: dict[str, object], path: Path) ->
     endpoints = [(target["address"], target["port"]) for target in targets]
     if len(set(endpoints)) != len(endpoints):
         raise AssertionError(f"{path}: two log targets name the same address and port")
+    profiles = result.get("tls_profiles") or []
+    named = [profile["name"] for profile in profiles]
+    if named != sorted(set(named)):
+        raise AssertionError(f"{path}: TLS profiles are named once each, in name order")
+    for profile in profiles:
+        # B572: a profile narrows the catalogue and keeps its order, and holds
+        # only the lists its versions use - and every list they use.
+        floor, ceiling = tls_policy.VERSIONS[profile["versions"]]
+        for key, catalogue, used in (
+            ("tls13_suites", tls_policy.TLS_1_3_SUITE_NAMES, ceiling is None),
+            ("tls12_ciphers", tls_policy.TLS_1_2_CIPHER_NAMES, floor == "TLSv1.2"),
+            ("curves", tls_policy.CURVE_NAMES, profile["curves"] is not None),
+        ):
+            listed = profile[key] or []
+            if bool(listed) != used:
+                raise AssertionError(f"{path}: {profile['name']}.{key} does not fit its versions")
+            if listed != [name for name in catalogue if name in listed]:
+                raise AssertionError(f"{path}: {profile['name']}.{key} is not in catalogue order")
     if not result["stored"] and (
         targets
+        or profiles
         or result["metrics"] is not None
         or result["peers"] is not None
         or result.get("acme_challenge") is not None
@@ -1804,7 +1823,9 @@ def make_semantically_invalid(document: dict[str, object]) -> dict[str, object]:
         result["unchanged"].append(result["added"][0] if result["added"] else "shop")
         result["added"].append(result["unchanged"][-1])
     elif operation == "cluster_settings":
-        if result["log_targets"]:
+        if result.get("tls_profiles"):
+            result["tls_profiles"].append(deepcopy(result["tls_profiles"][0]))
+        elif result["log_targets"]:
             result["log_targets"].append(deepcopy(result["log_targets"][0]))
         else:
             result["metrics"] = {"port": 8405, "sources": ["192.0.2.0/24"]}
@@ -2020,7 +2041,50 @@ def flip_node_current(document: dict[str, object]) -> None:
 # caught by whichever earlier assertion happened to fire first, and the rule the
 # fixture is here to defend would never be exercised.
 #
+def _profiles(document: dict[str, object]) -> list[dict[str, object]]:
+    result = document["result"]
+    assert isinstance(result, dict)
+    profiles = result.get("tls_profiles")
+    if not profiles:
+        raise NotApplicable
+    return profiles
+
+
+def give_a_tls_1_3_profile_a_tls_1_2_cipher(document: dict[str, object]) -> None:
+    """A list its versions never use: the file would say one thing and do another."""
+
+    for profile in _profiles(document):
+        if profile["versions"] == "tls13":
+            profile["tls12_ciphers"] = ["ECDHE-RSA-AES128-GCM-SHA256"]
+            return
+    raise NotApplicable
+
+
+def reverse_a_profile_s_list(document: dict[str, object]) -> None:
+    """A profile has no order of its own; the catalogue's is the one HAProxy gets."""
+
+    for profile in _profiles(document):
+        listed = profile["tls13_suites"]
+        assert isinstance(listed, list)
+        if len(listed) > 1:
+            listed.reverse()
+            return
+    raise NotApplicable
+
+
+def report_a_profile_from_no_stored_document(document: dict[str, object]) -> None:
+    _profiles(document)
+    result = document["result"]
+    assert isinstance(result, dict)
+    result["stored"] = False
+
+
 EXTRA_MUTATIONS: dict[str, tuple[Callable[[dict[str, object]], None], ...]] = {
+    "cluster_settings": (
+        give_a_tls_1_3_profile_a_tls_1_2_cipher,
+        reverse_a_profile_s_list,
+        report_a_profile_from_no_stored_document,
+    ),
     "status": (flip_release_state, flip_node_current),
     "cert_list": (claim_current_on_an_empty_receiver, drop_the_shared_distribution_copy),
     "cluster_define": (drop_a_created_node_key,),

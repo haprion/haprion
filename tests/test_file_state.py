@@ -165,4 +165,4 @@ class TheCoverageCheckNeverRaises(unittest.TestCase):
         self.addCleanup(root.rmdir)
         cluster = cast("Cluster", SimpleNamespace(certificate_ids=("shop",)))
         with fails_for(root):
-            self.assertEqual(cert_inventory.coverage(root, cluster), {})
+            self.assertEqual(cert_inventory.coverage(root, cluster), cert_inventory.NO_COVERAGE)

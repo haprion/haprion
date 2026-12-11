@@ -1,0 +1,16 @@
+schema: 1
+name: partner
+hostnames: [partner.example.net]
+listen:
+  protocol: https
+  vip: partner
+  certificate: example.net
+routes:
+  - path: /
+    backend: partner-web
+backends:
+  partner-web:
+    balance: roundrobin
+    servers:
+      - host: 198.51.100.11
+        port: 8080

@@ -26,6 +26,7 @@ STORED = {
     "not_logged_from": [],
     "metrics": {"port": 8405, "sources": ["198.51.100.0/24"]},
     "peers": None,
+    "tls_profiles": [],
 }
 SAME = """log_targets:
   loki: {address: 192.0.2.41, port: 514, disk_mib: 1024, tls: false}
@@ -113,6 +114,34 @@ class TheSettingsFromAFile(unittest.TestCase):
             self.assertEqual(len(self.run_apply(SAME, "--json")[2]), 1)
         finally:
             del STORED["acme_challenge"]
+
+    def test_a_tls_profile_is_sent_and_one_that_is_stored_is_not_sent_again(self) -> None:
+        """B579: the cluster's TLS profiles are part of the file `apply` compares."""
+
+        wanted = SAME + (
+            "tls_profiles:\n  tls13-chacha:\n    versions: tls13\n"
+            "    tls13_suites: [TLS_CHACHA20_POLY1305_SHA256]\n"
+        )
+        code, _, published = self.run_apply(wanted, "--json")
+
+        self.assertEqual(code, 0)
+        (sent,) = published
+        self.assertIn("tls_profiles:\n  tls13-chacha:\n", sent["parameters"]["settings"])
+        STORED["tls_profiles"] = [
+            {
+                "name": "tls13-chacha",
+                "description": "",
+                "versions": "tls13",
+                "tls13_suites": ["TLS_CHACHA20_POLY1305_SHA256"],
+                "tls12_ciphers": [],
+                "curves": None,
+            }
+        ]
+        try:
+            self.assertEqual(self.run_apply(wanted, "--json")[2], [])
+            self.assertEqual(len(self.run_apply(SAME, "--json")[2]), 1)
+        finally:
+            STORED["tls_profiles"] = []
 
     def test_check_asks_the_publish_to_write_nothing(self) -> None:
         code, out, published = self.run_apply(SAME.replace("8405", "8406"), "--check")

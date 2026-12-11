@@ -486,13 +486,15 @@ def _revert(
         #
         has_objects = any(path.startswith(PROXY_PREFIX) for path in target_files)
         held = held_ports.read(policy, cluster) if has_objects else HeldPorts()
+        coverage = coverage_for(policy, cluster) if has_objects else None
         try:
             managed = node_publish.generated(
                 target_files,
                 cluster,
                 rule_set=lambda: crs.from_tree(carried) or crs.installed(),
                 country_reader=geo.tree_reader(carried, geo.location_database()),
-                certificate_sans=coverage_for(policy, cluster) if has_objects else None,
+                certificate_sans=None if coverage is None else coverage.names,
+                certificate_keys=None if coverage is None else coverage.keys,
                 held_ports=held.held,
                 blocklists=blocklist_names(policy.certificate_directory(cluster.cluster_id)),
             )

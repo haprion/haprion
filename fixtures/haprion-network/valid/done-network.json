@@ -13,8 +13,8 @@
     "default_vip": "internal",
     "default_vip_object_count": 2,
     "vips": [
-      { "name": "dmz", "address": "198.51.100.20", "source": "198.51.100.25" },
-      { "name": "internal", "address": "192.0.2.20", "source": "192.0.2.25" }
+      { "name": "dmz", "address": "198.51.100.20", "source": "198.51.100.25", "tls": "tls13-chacha" },
+      { "name": "internal", "address": "192.0.2.20", "source": "192.0.2.25", "tls": "intermediate" }
     ],
     "sources": [
       { "name": "outbound", "address": "192.0.2.35" }

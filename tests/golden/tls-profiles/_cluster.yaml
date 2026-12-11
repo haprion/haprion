@@ -1,0 +1,10 @@
+tls_profiles:
+  tls13-chacha:
+    description: ChaCha20 only, post-quantum and X25519 key exchange
+    versions: tls13
+    tls13_suites: [TLS_CHACHA20_POLY1305_SHA256]
+    curves: [X25519MLKEM768, X25519]
+  tls12-rsa:
+    versions: tls12-13
+    tls13_suites: [TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384]
+    tls12_ciphers: [ECDHE-RSA-AES256-GCM-SHA384, ECDHE-RSA-AES128-GCM-SHA256]

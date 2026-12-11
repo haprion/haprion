@@ -42,6 +42,7 @@
         "tls": {
           "oneOf": [
             { "enum": ["intermediate", "modern", "tls12only"] },
+            { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$", "not": { "enum": ["intermediate", "modern", "tls12only"] } },
             { "type": "null" }
           ]
         },

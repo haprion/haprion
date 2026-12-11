@@ -1,0 +1,15 @@
+schema: 1
+name: app
+hostnames: [app.example.com]
+listen:
+  protocol: https
+  certificate: wildcard-example-com
+routes:
+  - path: /
+    backend: web
+backends:
+  web:
+    balance: roundrobin
+    servers:
+      - host: 198.51.100.10
+        port: 8080

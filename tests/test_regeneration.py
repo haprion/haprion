@@ -211,6 +211,52 @@ class TheComparison(unittest.TestCase):
         self.assertEqual(result["outcome"], "refused")
         self.assertIn("does not answer for", result["message"])
 
+    def test_a_certificate_renewed_with_a_key_the_profile_cannot_serve_is_refused(self) -> None:
+        """26-12-11: the keys are asked even when nothing would change.
+
+        A certificate renewed with another kind of key changes no byte of the
+        configuration, so a check that waited for a difference would never see
+        a VIP that now refuses every TLS 1.2 client.
+        """
+
+        on = dataclasses.replace(cluster(), certificate_ids=("example.com",))
+        network = NETWORK.replace(
+            b"    source: 192.0.2.25\n", b"    source: 192.0.2.25\n    tls: rsa-only\n"
+        )
+        settings = (
+            b"tls_profiles:\n  rsa-only:\n    versions: tls12-13\n"
+            b"    tls13_suites: [TLS_AES_128_GCM_SHA256]\n"
+            b"    tls12_ciphers: [ECDHE-RSA-AES128-GCM-SHA256]\n"
+        )
+        base = {"managed/network.yaml": network, "managed/cluster.yaml": settings}
+        base["managed/proxies/site00.yaml"] = site(0).replace(
+            b"protocol: http\n", b"protocol: https\n  certificate: example.com\n"
+        )
+        rules = rule_set()
+        files = {
+            **base,
+            **managed_files(
+                base,
+                network_document=network,
+                cluster=on,
+                rule_set=lambda: rules,
+                country_reader=sweden("2026-10-01", "192.0.2.0/25"),
+                certificate_keys={"example.com": "rsa"},
+            ),
+            "core/haproxy.cfg": b"global\n",
+            "manual/reservations.yaml": b"{}\n",
+        }
+
+        as_published = regenerated(
+            files, on=on, rules=rules, certificate_keys={"example.com": "rsa"}
+        )
+        renewed = regenerated(files, on=on, rules=rules, certificate_keys={"example.com": "ecdsa"})
+
+        self.assertEqual((as_published["outcome"], as_published["message"]), ("unchanged", None))
+        self.assertEqual(renewed["outcome"], "refused")
+        self.assertIn("serves the certificate example.com", renewed["message"])
+        self.assertIn("rsa-only", renewed["message"])
+
     def test_a_version_published_past_the_coverage_check_is_unchanged_not_refused(self) -> None:
         """26-11-01: `--allow-certificate-mismatch` published it; nothing would change now."""
 

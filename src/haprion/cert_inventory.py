@@ -155,6 +155,37 @@ class Facts:
     # told from one a CA signed without a second openssl run.
     #
     subject: str = ""
+    #
+    # The kind of key the certificate carries, as a TLS 1.2 cipher needs it:
+    # "rsa" or "ecdsa", None for anything else or a reading without it. Read in
+    # the same openssl run, so a TLS profile can be held to the certificates a
+    # VIP serves without a second one (26-12-10).
+    #
+    key: str | None = None
+
+
+#
+# openssl's names for a public key's algorithm, by the kind of TLS 1.2 cipher
+# that can serve it: RSA keys take ECDHE-RSA and DHE-RSA, EC and EdDSA keys
+# take ECDHE-ECDSA. RSA-PSS and anything rarer are left unknown, and unknown is
+# not checked.
+#
+KEY_KINDS = {
+    "rsaEncryption": "rsa",
+    "id-ecPublicKey": "ecdsa",
+    "ED25519": "ecdsa",
+    "ED448": "ecdsa",
+}
+KEY_ALGORITHM = re.compile(r"\s*Public Key Algorithm:\s*(\S+)\s*")
+#
+# `-text` limited to the public key's lines, so what is read beside the named
+# fields is the algorithm and nothing that could look like one of them: no
+# second copy of the extensions, no subject.
+#
+TEXT_ONLY_KEY = (
+    "no_header,no_version,no_serial,no_signame,no_validity,no_subject,no_issuer,"
+    "no_sigdump,no_aux,no_extensions"
+)
 
 
 def _timestamp(moment: datetime) -> str:
@@ -187,6 +218,9 @@ def describe(leaf: str) -> Facts:
                 "subjectAltName",
                 "-nameopt",
                 "RFC2253",
+                "-text",
+                "-certopt",
+                TEXT_ONLY_KEY,
             ],
             input=leaf,
             capture_output=True,
@@ -201,10 +235,14 @@ def describe(leaf: str) -> Facts:
 
     fields: dict[str, str] = {}
     sans: list[str] = []
+    kind: str | None = None
     for line in completed.stdout.splitlines():
         key, separator, value = line.partition("=")
+        algorithm = KEY_ALGORITHM.fullmatch(line)
         if separator and key in ("subject", "issuer", "notBefore", "notAfter"):
             fields[key] = value.strip()
+        elif algorithm is not None:
+            kind = KEY_KINDS.get(algorithm.group(1))
         elif "DNS:" in line:
             sans.extend(SAN_DNS.findall(line))
 
@@ -220,6 +258,7 @@ def describe(leaf: str) -> Facts:
         not_after=_openssl_time(fields["notAfter"]),
         issuer=fields["issuer"] or "unknown",
         subject=fields["subject"],
+        key=kind,
     )
 
 
@@ -883,7 +922,23 @@ def registry_result(
     }
 
 
-def coverage_for(policy: PathPolicy, cluster: Cluster) -> dict[str, tuple[str, ...]] | None:
+@dataclass(frozen=True, slots=True)
+class Coverage:
+    """What each readable certificate answers for, by name, and the kind of its key.
+
+    One reading, two questions: `names` holds a hostname to its certificate
+    (B66) and `keys` holds a certificate to the VIP's TLS profile (26-12-10).
+    A certificate that could not be read is in neither.
+    """
+
+    names: Mapping[str, tuple[str, ...]]
+    keys: Mapping[str, str]
+
+
+NO_COVERAGE = Coverage(names={}, keys={})
+
+
+def coverage_for(policy: PathPolicy, cluster: Cluster) -> Coverage | None:
     """`coverage` for the cluster's certificate directory; None where the policy names none.
 
     The one place a writer of objects asks it, so a publish and a revert hold a
@@ -916,11 +971,13 @@ def certificate_state(policy: PathPolicy, cluster: Cluster) -> str | None:
     return hashlib.sha256(json.dumps(facts).encode()).hexdigest()
 
 
-def coverage(root: Path, cluster: Cluster) -> dict[str, tuple[str, ...]]:
-    """What each of the cluster's certificates answers for, by name.
+def coverage(root: Path, cluster: Cluster) -> Coverage:
+    """What each of the cluster's certificates answers for, by name, and its key's kind.
 
     The publishing path asks this so the generator can refuse a site served
-    under a certificate that does not cover its hostnames (B66). Separate from
+    under a certificate that does not cover its hostnames (B66), and a VIP
+    whose TLS profile has no TLS 1.2 cipher for a certificate it serves
+    (26-12-10). Separate from
     `cert_list_result` because it answers one question and must never raise:
     a listing is something a person asked for, and this is a check that runs
     inside somebody else's publish.
@@ -933,12 +990,13 @@ def coverage(root: Path, cluster: Cluster) -> dict[str, tuple[str, ...]]:
 
     try:
         if not file_state.is_dir(root):
-            return {}
+            return NO_COVERAGE
     except OSError:
         # A directory that cannot be told about is not checked, as a certificate that cannot be read is not.
-        return {}
+        return NO_COVERAGE
 
     covered: dict[str, tuple[str, ...]] = {}
+    keys: dict[str, str] = {}
     for identifier in cluster.certificate_ids:
         try:
             path = certificate_path(root, identifier)
@@ -956,7 +1014,9 @@ def coverage(root: Path, cluster: Cluster) -> dict[str, tuple[str, ...]]:
         if not names and facts.common_name:
             names = [facts.common_name]
         covered[identifier] = tuple(names)
-    return covered
+        if facts.key is not None:
+            keys[identifier] = facts.key
+    return Coverage(names=covered, keys=keys)
 
 
 def cert_list_result(

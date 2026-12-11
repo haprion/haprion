@@ -142,6 +142,7 @@ def managed_files(
     objects: Mapping[str, bytes | None] | None = None,
     certificate_sans: Mapping[str, Sequence[str]] | None = None,
     allow_certificate_mismatch: bool = False,
+    certificate_keys: Mapping[str, str] | None = None,
     settings_document: bytes | None = None,
     country_reader: geo.CountryReader | None = None,
     rule_set: Callable[[], crs.RuleSet | None] | None = None,
@@ -271,6 +272,7 @@ def managed_files(
         #
         certificate_sans=certificate_sans,
         allow_certificate_mismatch=allow_certificate_mismatch,
+        certificate_keys=certificate_keys,
         settings=settings,
         countries=countries,
         #

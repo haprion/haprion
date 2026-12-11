@@ -45,7 +45,13 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(schema, registry=registry, format_checker=FormatChecker())
 
 
-def _pem(common_name: str, *, sans: tuple[str, ...] = (), days: int = 30) -> str:
+def _pem(
+    common_name: str,
+    *,
+    sans: tuple[str, ...] = (),
+    days: int = 30,
+    key: tuple[str, ...] = ("rsa:2048",),
+) -> str:
     """A self-signed key-plus-leaf file, shaped like the published ones."""
 
     completed = subprocess.run(
@@ -54,7 +60,7 @@ def _pem(common_name: str, *, sans: tuple[str, ...] = (), days: int = 30) -> str
             "req",
             "-x509",
             "-newkey",
-            "rsa:2048",
+            *key,
             "-keyout",
             "-",
             "-out",
@@ -113,6 +119,47 @@ class DescribeTests(unittest.TestCase):
         self.assertEqual(facts.sans, ("example.test", "www.example.test"))
         self.assertIn("example.test", facts.issuer)
         self.assertLess(facts.not_before, facts.not_after)
+
+    def test_the_key_s_kind_is_read_in_the_same_run(self) -> None:
+        """What a TLS profile's TLS 1.2 ciphers are held to (26-12-10)."""
+
+        from haprion.certificates import leaf_block
+
+        for key, kind in (
+            (("rsa:2048",), "rsa"),
+            (("ec", "-pkeyopt", "ec_paramgen_curve:P-256"), "ecdsa"),
+            (("ed25519",), "ecdsa"),
+        ):
+            with self.subTest(key=key[0]):
+                facts = cert_inventory.describe(
+                    leaf_block(_pem("example.test", sans=("example.test",), key=key))
+                )
+
+                self.assertEqual(facts.key, kind)
+                self.assertEqual(facts.sans, ("example.test",))
+                self.assertEqual(facts.common_name, "example.test")
+
+    def test_coverage_holds_the_names_and_the_keys_of_what_it_could_read(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "rsa-site.pem").write_text(_pem("a.example.test", sans=("a.example.test",)))
+            (root / "ec-site.pem").write_text(
+                _pem(
+                    "b.example.test",
+                    sans=("b.example.test",),
+                    key=("ec", "-pkeyopt", "ec_paramgen_curve:P-256"),
+                )
+            )
+            (root / "broken.pem").write_text("not a certificate\n")
+
+            covered = cert_inventory.coverage(
+                root, _cluster(("rsa-site", "ec-site", "broken", "absent"))
+            )
+
+        self.assertEqual(
+            dict(covered.names), {"rsa-site": ("a.example.test",), "ec-site": ("b.example.test",)}
+        )
+        self.assertEqual(dict(covered.keys), {"rsa-site": "rsa", "ec-site": "ecdsa"})
 
     def test_something_that_is_not_a_certificate_is_refused(self) -> None:
         from haprion.certificates import CertificateError

@@ -15,8 +15,9 @@ from unittest import mock
 
 import yaml
 
-from haprion import exit_codes, geo, server_names
+from haprion import exit_codes, geo, managed_publish, server_names
 from haprion.candidate_validation import ValidationResult
+from haprion.cert_inventory import NO_COVERAGE, Coverage
 from haprion.cli import changes_publish
 from haprion.cluster_settings import LOCATION as SETTINGS_LOCATION
 from haprion.config import ConfigError
@@ -268,10 +269,12 @@ class ChangesPublishTests(ObjectsPublishFixture):
             )
             self.assertEqual((self.repo / "managed/network.yaml").read_text(), NETWORK)
 
-    def test_coverage_is_asked_for_objects_and_network_and_not_for_settings_alone(self) -> None:
+    def test_names_are_held_for_objects_and_network_and_keys_for_every_package(self) -> None:
         #
-        # Settings alone never ask: an object published with the mismatch
-        # override would otherwise block every change of log target.
+        # Settings alone never hold the names: an object published with the
+        # mismatch override would otherwise block every change of log target.
+        # The keys are held for every package, since a settings change can
+        # change a VIP's TLS profile (B579).
         #
         for parts, asked in (
             ({"settings": SETTINGS}, False),
@@ -286,13 +289,18 @@ class ChangesPublishTests(ObjectsPublishFixture):
                 document["certificate_root"] = str(certificates)
                 policy.write_text(yaml.safe_dump(document))
                 self.seed()
-                with mock.patch.object(
-                    changes_publish, "coverage_for", return_value={}
-                ) as coverage:
+                with (
+                    mock.patch.object(changes_publish, "coverage_for", return_value=NO_COVERAGE),
+                    mock.patch.object(
+                        changes_publish, "managed_files", wraps=managed_publish.managed_files
+                    ) as built,
+                ):
                     code, _document, err = self.publish(policy, self.changes(**parts))
 
                 self.assertEqual((code, err), (0, ""))
-                self.assertEqual(coverage.called, asked)
+                given = built.call_args.kwargs
+                self.assertEqual(given["certificate_sans"] is not None, asked)
+                self.assertEqual(given["certificate_keys"], {})
 
     def test_an_empty_package_is_refused_before_anything_is_opened(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -377,7 +385,9 @@ class ChangesPublishTests(ObjectsPublishFixture):
             before = git(self.repo, "rev-parse", "HEAD")
 
             with mock.patch.object(
-                changes_publish, "coverage_for", lambda *_: {"example.com": ("other.example.org",)}
+                changes_publish,
+                "coverage_for",
+                lambda *_: Coverage(names={"example.com": ("other.example.org",)}, keys={}),
             ):
                 code, document, _err = self.publish(policy, self.changes(regenerate=True))
 

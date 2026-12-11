@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 
 from haprion import accounts, address_ranges, exit_codes, file_state, labels, safe_yaml
+from haprion.tls_policy import PROFILE_NAME
 
 DEFAULT_POLICY_PATH = Path("/etc/haprion/runtime-policy.yaml")
 MAX_CONFIG_BYTES = 1024 * 1024
@@ -43,11 +44,11 @@ def valid_cluster_id(name: str) -> bool:
 DEFAULT_VIP = "main"
 
 #
-# The TLS policies a VIP may name. Only the names live here; what each one
-# means in HAProxy syntax lives in the generator, which is the module that
-# speaks that language. A test holds the two together, since a name this file
-# accepts and the generator cannot write would be refused on the node after a
-# publish reported success.
+# The built-in TLS policies a VIP may name. Only the names live here; what each
+# one means in HAProxy syntax lives in `tls_policy`. A test holds the two
+# together, since a name this file accepts and the generator cannot write would
+# be refused on the node after a publish reported success. A VIP may also name
+# one of its cluster's own TLS profiles (B579), which the generator looks up.
 #
 #   intermediate  TLS 1.2 and 1.3, the cipher set Mozilla calls intermediate.
 #                 What a public site serves unless it knows every client.
@@ -348,8 +349,9 @@ class Vip:
 
     Named rather than written out, because a cipher string is raw OpenSSL
     syntax and this project has decided not to have a field somebody pastes
-    raw syntax into. `TLS_POLICIES` in the generator holds what each name
-    means.
+    raw syntax into. `tls_policy.TLS_POLICIES` holds what each built-in name
+    means; any other name is one of the cluster's TLS profiles (B579), in
+    `managed/cluster.yaml`.
 
     None means the listener takes whatever `core/` sets through
     `ssl-default-bind-*`, which is what every cluster does today. It is left
@@ -915,10 +917,22 @@ def _address_form(raw: Mapping[str, Any], location: str) -> tuple[int | None, st
 
 
 def _tls_policy(value: Any, location: str) -> str | None:
+    """A built-in policy's name or a TLS profile's (B579).
+
+    Only the name's form is held here. The profiles are in
+    `managed/cluster.yaml`, which this parser does not read, so whether the
+    cluster has the profile is asked by the generator, which reads both files.
+    """
+
     if value is None:
         return None
-    if not isinstance(value, str) or value not in TLS_POLICY_NAMES:
-        raise ConfigError(f"{location} must be one of: {', '.join(TLS_POLICY_NAMES)}")
+    if not isinstance(value, str) or not (
+        value in TLS_POLICY_NAMES or PROFILE_NAME.fullmatch(value)
+    ):
+        raise ConfigError(
+            f"{location} must be one of: {', '.join(TLS_POLICY_NAMES)}, "
+            "or the name of one of the cluster's TLS profiles"
+        )
     return value
 
 
@@ -962,6 +976,10 @@ def _vips(raw: Mapping[str, Any], vip: str, location: str) -> tuple[Mapping[str,
         if type(strict_sni) is not bool:
             raise ConfigError(f"{where}.strict_sni must be true or false")
         policy = _tls_policy(entry.get("tls"), f"{where}.tls")
+        #
+        # A TLS profile without TLS 1.3 is refused by the generator, which
+        # reads the profiles; the built-in one is refused here as it was.
+        #
         if http3 and policy == "tls12only":
             raise ConfigError(
                 f"{where}: HTTP/3 needs TLS 1.3, and this VIP's TLS version is TLS 1.2 only"

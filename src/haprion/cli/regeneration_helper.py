@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import BinaryIO, TextIO
 
 from haprion import cluster_settings, crs, exit_codes, path_lists, regeneration
-from haprion.cert_inventory import certificate_state, coverage_for
+from haprion.cert_inventory import Coverage, certificate_state, coverage_for
 from haprion.certificates import blocklist_names
 from haprion.config import (
     DEFAULT_POLICY_PATH,
@@ -63,7 +63,7 @@ def main(
     require_secure: bool = True,
     require_root: bool = True,
     tree_reader: ReadTree = read_tree_files,
-    coverage: Callable[[PathPolicy, Cluster], Mapping[str, Sequence[str]] | None] = coverage_for,
+    coverage: Callable[[PathPolicy, Cluster], Coverage | None] = coverage_for,
     certificates: Callable[[PathPolicy, Cluster], str | None] = certificate_state,
     target_reader: ReadTarget = read_target,
     addresses: regeneration.Lookup | None = None,
@@ -180,6 +180,7 @@ def main(
                     raise unreadable
                 return rules
 
+            covered = coverage(policy, cluster)
             result = regeneration.regenerate(
                 tree_reader(Path(cluster.config_path), target.hash, ()),
                 cluster,
@@ -189,7 +190,8 @@ def main(
                 addresses=found,
                 installed_crs=installed_crs,
                 rule_set=installed_rules,
-                certificate_sans=coverage(policy, cluster),
+                certificate_sans=None if covered is None else covered.names,
+                certificate_keys=None if covered is None else covered.keys,
                 blocklists=lists,
                 path_list_reader=path_lists.store_reader(path_list_directory),
             )

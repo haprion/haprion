@@ -57,6 +57,7 @@ def generated(
     rule_set: Callable[[], crs.RuleSet | None] | None = None,
     country_reader: geo.CountryReader | None = None,
     certificate_sans: Mapping[str, Sequence[str]] | None = None,
+    certificate_keys: Mapping[str, str] | None = None,
     held_ports: Mapping[tuple[str, int], Sequence[tuple[str, str | None]]] | None = None,
     blocklists: Collection[str] = (),
     path_list_reader: path_lists.Reader | None = None,
@@ -65,8 +66,9 @@ def generated(
 
     The rule set and the countries' networks are today's unless the caller
     says otherwise; a revert passes the version's own (B366). A revert also
-    passes what a publish is held to: the certificates' coverage and the
-    ports the nodes already hold (review 26-10-30, D6). Without a path list
+    passes what a publish is held to: the certificates' coverage, their keys
+    against the VIPs' TLS profiles and the ports the nodes already hold
+    (review 26-10-30, D6). Without a path list
     reader the version's own lists are taken, as a revert takes them (B532).
     """
 
@@ -78,6 +80,7 @@ def generated(
         rule_set=rule_set or crs.installed,
         node_addresses=lambda: addresses(cluster),
         certificate_sans=certificate_sans,
+        certificate_keys=certificate_keys,
         held_ports=held_ports,
         blocklists=blocklists,
         path_list_reader=path_list_reader,

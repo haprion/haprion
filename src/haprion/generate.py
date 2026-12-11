@@ -96,7 +96,14 @@ from haprion.proxy_model import (
 from haprion.release_layout import CRT_LIST_TARGET, TLS_TARGET
 from haprion.reservations import NOTHING_RESERVED, Reservations
 from haprion.route_match import order_routes
-from haprion.tls_policy import BACKEND_POLICIES, TLS_POLICIES
+from haprion.tls_policy import (
+    BACKEND_POLICIES,
+    TLS_POLICIES,
+    TlsProfile,
+    profile_named,
+    profile_terms,
+    serves_key,
+)
 from haprion.traffic_stream import TRAFFIC_LOG_SOCKET
 
 #
@@ -569,6 +576,7 @@ def generate(
     ports: Mapping[str, int] = PORTS,
     certificate_sans: Mapping[str, Sequence[str]] | None = None,
     allow_certificate_mismatch: bool = False,
+    certificate_keys: Mapping[str, str] | None = None,
     traffic_logging: bool = False,
     settings: ClusterSettings = NO_SETTINGS,
     countries: geo.Countries | None = None,
@@ -647,6 +655,8 @@ def generate(
     refuse_unknown_authorities(ordered, authorities)
     if certificate_sans is not None and not allow_certificate_mismatch:
         _refuse_uncovered_hostnames(ordered, certificate_sans)
+    tls_profiles = settings.profiles()
+    vip_tls = _vip_tls_terms(vips, tls_profiles)
     known_networks: dict[str, Sequence[str]] = dict(networks or {})
     for name in sorted(blocklists):
         if name in known_networks:
@@ -670,6 +680,13 @@ def generate(
     _refuse_udp_conflicts(everything, ports)
     _refuse_shared_listeners(everything, ports)
     _refuse_held_ports(everything, held_ports or {}, ports)
+    #
+    # Whatever the mismatch override says: it is about names, and a key the
+    # VIP's profile has no TLS 1.2 cipher for is a listener that refuses every
+    # TLS 1.2 client, which nobody publishes deliberately (26-12-10).
+    #
+    if certificate_keys is not None:
+        _refuse_unservable_keys(everything, tls_profiles, certificate_keys)
     if settings.metrics is not None:
         _refuse_metrics_port(settings.metrics, reservations)
     if (settings.metrics is not None or settings.peers is not None) and not node_addresses:
@@ -734,6 +751,7 @@ def generate(
             # object on the challenge's port passed the check).
             #
             [(vip, proxy) for vip, proxy in everything if proxy.listen.protocol == "dns"],
+            vip_tls=vip_tls,
         )
     }
     serves_tls = any(proxy.listen.protocol == "https" for _vip, proxy in placed)
@@ -1644,6 +1662,78 @@ def _refuse_uncovered_hostnames(
             )
 
 
+def _vip_tls_terms(vips: Mapping[str, Vip], profiles: Mapping[str, TlsProfile]) -> dict[str, str]:
+    """What each VIP's TLS choice is on its bind lines; "" where it names none.
+
+    Every VIP, not only those with an https object: a name the cluster does not
+    have is a broken reference whether or not anything is served on it yet, and
+    the network parser cannot ask, since the profiles are in another file (B579).
+    """
+
+    terms: dict[str, str] = {}
+    for name, vip in sorted(vips.items()):
+        if vip.tls_policy is None:
+            terms[name] = ""
+            continue
+        profile = profile_named(vip.tls_policy, profiles)
+        if profile is None:
+            raise GeneratorError(
+                f"the VIP {name} names the TLS profile {vip.tls_policy}, which this cluster does "
+                "not have. Add it under Settings, TLS profiles, or choose another for the VIP on "
+                "the Network page"
+            )
+        if vip.http3 and not profile.speaks_tls13:
+            raise GeneratorError(
+                f"the VIP {name}: HTTP/3 needs TLS 1.3, and its TLS profile {vip.tls_policy} "
+                "is TLS 1.2 only"
+            )
+        terms[name] = profile_terms(profile)
+    return terms
+
+
+def _refuse_unservable_keys(
+    placed: Sequence[tuple[Vip, Proxy]],
+    profiles: Mapping[str, TlsProfile],
+    certificate_keys: Mapping[str, str],
+) -> None:
+    """A certificate the VIP's TLS profile has no TLS 1.2 cipher for (26-12-10).
+
+    `haproxy -c` accepts it and the client is what refuses: an RSA certificate
+    under a profile with only ECDHE-ECDSA ciphers answers no TLS 1.2 client at
+    all. Asked for what the bind line's terms apply to, as `_crt_list` writes
+    it: the certificate of every object that names no TLS of its own, and the
+    list's first line, which names none either. An object with its own TLS
+    names a built-in policy, and those offer both kinds.
+
+    A certificate the caller has no key for is not checked, as
+    `_refuse_uncovered_hostnames` does not check what it could not read.
+    """
+
+    served: dict[str, tuple[Vip, set[str], list[str]]] = {}
+    for vip, proxy in placed:
+        certificate = proxy.listen.certificate
+        if proxy.listen.protocol != "https" or certificate is None or vip.tls_policy is None:
+            continue
+        _vip, plain, every = served.setdefault(vip.name, (vip, set(), []))
+        every.append(certificate)
+        if proxy.listen.tls_policy is None:
+            plain.add(certificate)
+    for name, (vip, plain, every) in sorted(served.items()):
+        profile = profile_named(vip.tls_policy or "", profiles)
+        if profile is None:
+            continue
+        for certificate in sorted(plain | {sorted(every)[0]}):
+            key = certificate_keys.get(certificate)
+            if key is not None and not serves_key(profile, key):
+                raise GeneratorError(
+                    f"the VIP {name} serves the certificate {certificate}, which has an "
+                    f"{key.upper()} key, and its TLS profile {profile.name} has no TLS 1.2 cipher "
+                    f"for that key: every TLS 1.2 client would be refused. Tick an "
+                    f"{'ECDHE-RSA or DHE-RSA' if key == 'rsa' else 'ECDHE-ECDSA'} cipher in the "
+                    f"profile, or use a certificate with {'an ECDSA' if key == 'rsa' else 'an RSA'} key"
+                )
+
+
 def groups_named(proxy: Proxy) -> tuple[str, ...]:
     """The cluster groups an object names anywhere it names sources, in name order.
 
@@ -2251,6 +2341,8 @@ def _frontend_file(
     reservations: Reservations = NOTHING_RESERVED,
     held_ports: Mapping[tuple[str, int], Sequence[tuple[str, str | None]]] | None = None,
     binding_elsewhere: Sequence[tuple[Vip, Proxy]] = (),
+    *,
+    vip_tls: Mapping[str, str],
 ) -> str:
     """Where every request is decided: one frontend per address and protocol.
 
@@ -2321,14 +2413,15 @@ def _frontend_file(
         # must not pick up a sibling's routing on the way past.
         #
         listing = _listing_name(identity, listings, members, protocol)
+        terms = vip_tls[vip.name]
         envelope = [
             "",
             f"frontend {_frontend_name(vip, protocol)}",
             f"    guid {frontend_guid(identity)}",
             f"    bind {vip.address}:{ports[protocol]}"
-            f"{_tls(members, protocol, listing)}"
+            f"{_tls(members, protocol, listing, terms)}"
             f" guid-prefix {listener_guid_prefix(identity)}",
-            *_quic(vip, protocol, ports, identity, listing),
+            *_quic(vip, protocol, ports, identity, listing, terms),
             "    mode http",
             #
             # A connection that closes, or times out, without sending a byte is
@@ -2940,7 +3033,7 @@ def _certificate_line(proxy: Proxy) -> str:
     return f"{_certificate_terms(certificate, proxy.listen.tls_policy, proxy.hostnames)}\n"
 
 
-def _tls(members: Sequence[tuple[Vip, Proxy, str]], protocol: str, listing: str) -> str:
+def _tls(members: Sequence[tuple[Vip, Proxy, str]], protocol: str, listing: str, terms: str) -> str:
     """The TLS half of a bind line: where this listener's certificates are listed.
 
     A list in a file of its own rather than a run of `crt` arguments, because a
@@ -2950,8 +3043,9 @@ def _tls(members: Sequence[tuple[Vip, Proxy, str]], protocol: str, listing: str)
     validates a copy of the release at a different path before installing it,
     and an absolute path would have to be rewritten to be checked at all.
 
-    The bind line keeps the VIP's policy. It applies to every certificate whose
-    own line names none, which is the normal case.
+    The bind line keeps the VIP's policy, or its TLS profile (B579), as
+    `terms`. It applies to every certificate whose own line names none, which
+    is the normal case.
     """
 
     if protocol != "https":
@@ -2962,8 +3056,7 @@ def _tls(members: Sequence[tuple[Vip, Proxy, str]], protocol: str, listing: str)
     # directions and a default here could loosen a cluster nobody looked at.
     #
     vip = members[0][0]
-    policy = "" if vip.tls_policy is None else TLS_POLICIES[vip.tls_policy]
-    return f" ssl crt-list ../{CRT_LIST_TARGET}/{listing} alpn {ALPN}{policy}{_strict_sni(vip)}"
+    return f" ssl crt-list ../{CRT_LIST_TARGET}/{listing} alpn {ALPN}{terms}{_strict_sni(vip)}"
 
 
 def _strict_sni(vip: Vip) -> str:
@@ -2982,7 +3075,7 @@ ALT_SVC_MAX_AGE = 86400
 
 
 def _quic(
-    vip: Vip, protocol: str, ports: Mapping[str, int], identity: str, listing: str
+    vip: Vip, protocol: str, ports: Mapping[str, int], identity: str, listing: str, terms: str
 ) -> list[str]:
     """The same listener over QUIC, and the header that tells clients it is there (B280).
 
@@ -2997,11 +3090,10 @@ def _quic(
     if protocol != "https" or not vip.http3:
         return []
     family = "quic6" if ":" in vip.address else "quic4"
-    policy = "" if vip.tls_policy is None else TLS_POLICIES[vip.tls_policy]
     port = ports[protocol]
     return [
         f"    bind {family}@{vip.address}:{port} ssl crt-list ../{CRT_LIST_TARGET}/{listing}"
-        f" alpn h3{policy}{_strict_sni(vip)} guid-prefix {listener_guid_prefix(identity + '-quic')}",
+        f" alpn h3{terms}{_strict_sni(vip)} guid-prefix {listener_guid_prefix(identity + '-quic')}",
         f'    http-after-response set-header alt-svc "h3=\\":{port}\\"; ma={ALT_SVC_MAX_AGE}"',
     ]
 

@@ -780,12 +780,21 @@ class AVipMayNameATlsPolicy(unittest.TestCase):
 
         self.assertIsNone(cluster.vips["internal"].tls_policy)
 
-    def test_a_policy_nobody_defined_is_refused_with_the_ones_that_exist(self) -> None:
-        with self.assertRaises(ConfigError) as raised:
-            _cluster(vips={"internal": {"address": "192.0.2.20", "tls": "paranoid"}})
+    def test_a_name_that_cannot_be_a_profile_is_refused_with_the_ones_that_exist(self) -> None:
+        for name in ("Paranoid", "tls 1.0", "-x", "a" * 33, 3):
+            with self.subTest(name=name), self.assertRaises(ConfigError) as raised:
+                _cluster(vips={"internal": {"address": "192.0.2.20", "tls": name}})
 
-        self.assertIn("intermediate", str(raised.exception))
-        self.assertIn("modern", str(raised.exception))
+            self.assertIn("intermediate", str(raised.exception))
+            self.assertIn("modern", str(raised.exception))
+            self.assertIn("TLS profiles", str(raised.exception))
+
+    def test_a_profile_s_name_is_carried_for_the_generator_to_look_up(self) -> None:
+        """The profiles are in managed/cluster.yaml, which this parser does not read (B579)."""
+
+        cluster = _cluster(vips={"internal": {"address": "192.0.2.20", "tls": "paranoid"}})
+
+        self.assertEqual(cluster.vips["internal"].tls_policy, "paranoid")
 
 
 class TheBrakeOnAbusiveTraffic(unittest.TestCase):

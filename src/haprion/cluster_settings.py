@@ -2,8 +2,8 @@
 
 `managed/cluster.yaml` holds what applies to a whole cluster rather than to an
 object or an address (Fas 15, B209): the external targets the traffic log is
-sent to, the sources whose answered requests it leaves out, the Prometheus exporter, where the HTTP-01 challenge goes, and the port the nodes share their stick
-tables over (B270). Application-owned, published through its
+sent to, the sources whose answered requests it leaves out, the Prometheus exporter, where the HTTP-01 challenge goes, the port the nodes share their stick
+tables over (B270), and the cluster's own TLS profiles, which a VIP names (B579). Application-owned, published through its
 own helper like `managed/network.yaml`, and this module is its one parser and
 serializer - the form, the helper and the generator all read it through here.
 
@@ -20,10 +20,26 @@ from typing import Any
 import yaml
 
 from haprion import address_ranges, labels, safe_yaml
-from haprion.config import ConfigError
+from haprion.config import TLS_POLICY_NAMES, ConfigError
+from haprion.tls_policy import (
+    CURVE_NAMES,
+    MAX_DESCRIPTION,
+    MAX_PROFILES,
+    PROFILE_NAME,
+    TLS_1_2_CIPHER_NAMES,
+    TLS_1_3_SUITE_NAMES,
+    VERSIONS,
+    TlsProfile,
+)
 
 LOCATION = "managed/cluster.yaml"
-MAX_BYTES = 16 * 1024
+#
+# The fullest document the parser accepts, rounded up: sixteen TLS profiles with
+# every list full and a description of escaped characters, beside four targets,
+# 32 sources twice and the rest (B579; `test_cluster_settings` writes it). It is
+# also what the interface's saved change may hold (`cluster_change_document_size`).
+#
+MAX_BYTES = 64 * 1024
 
 #
 # A target's name becomes part of rsyslog's action and queue file names on the
@@ -118,6 +134,17 @@ class ClusterSettings:
     # and an answer of 400 or more is logged whoever asked.
     #
     not_logged_from: tuple[str, ...] = ()
+    #
+    # The cluster's own TLS profiles, by name (B572, B579). A VIP in
+    # `managed/network.yaml` names one; the generator, which reads both files,
+    # refuses a name neither the built-in three nor these have.
+    #
+    tls_profiles: tuple[TlsProfile, ...] = ()
+
+    def profiles(self) -> dict[str, TlsProfile]:
+        """The cluster's own profiles by name."""
+
+        return {profile.name: profile for profile in self.tls_profiles}
 
 
 NOTHING = ClusterSettings()
@@ -255,12 +282,100 @@ def _not_logged_from(raw: Any) -> tuple[str, ...]:
     return parsed
 
 
+def _catalogue_list(raw: Any, catalogue: tuple[str, ...], where: str, what: str) -> tuple[str, ...]:
+    """Names from a fixed catalogue, at least one, in the catalogue's order."""
+
+    if not isinstance(raw, list) or not raw:
+        raise ConfigError(f"{where} must list at least one {what}")
+    unknown = sorted({str(value) for value in raw if value not in catalogue})
+    if unknown:
+        raise ConfigError(
+            f"{where} names {what}s this version does not offer: {', '.join(unknown)}"
+        )
+    if len(set(raw)) != len(raw):
+        raise ConfigError(f"{where} lists the same {what} twice")
+    return tuple(name for name in catalogue if name in raw)
+
+
+def _description(raw: Any, where: str) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str) or len(raw) > MAX_DESCRIPTION:
+        raise ConfigError(f"{where} must be text of at most {MAX_DESCRIPTION} characters")
+    if any(not character.isprintable() for character in raw):
+        raise ConfigError(f"{where} must be one line of printable text")
+    return raw
+
+
+def _tls_profile(name: Any, raw: Any) -> TlsProfile:
+    where = f"{LOCATION} tls_profiles.{name}"
+    if not isinstance(name, str) or not PROFILE_NAME.fullmatch(name):
+        raise ConfigError(
+            f"{LOCATION} TLS profile {name!r} must be a lowercase letter followed by up to 31 "
+            "lowercase letters, digits or hyphens"
+        )
+    if name in TLS_POLICY_NAMES:
+        raise ConfigError(
+            f"{LOCATION} TLS profile {name} has the name of a built-in policy; choose another"
+        )
+    entry = _mapping(raw, where)
+    _only(entry, {"description", "versions", "tls13_suites", "tls12_ciphers", "curves"}, where)
+    versions = entry.get("versions")
+    if not isinstance(versions, str) or versions not in VERSIONS:
+        raise ConfigError(f"{where}.versions must be one of: {', '.join(VERSIONS)}")
+    floor, ceiling = VERSIONS[versions]
+    #
+    # A list the versions do not use is refused rather than dropped: a file
+    # that names TLS 1.2 ciphers for a profile that is TLS 1.3 only says one
+    # thing and would do another.
+    #
+    suites: tuple[str, ...] = ()
+    if ceiling is None:
+        suites = _catalogue_list(
+            entry.get("tls13_suites"), TLS_1_3_SUITE_NAMES, f"{where}.tls13_suites", "TLS 1.3 suite"
+        )
+    elif "tls13_suites" in entry:
+        raise ConfigError(f"{where}.tls13_suites is given, but the profile is TLS 1.2 only")
+    ciphers: tuple[str, ...] = ()
+    if floor == "TLSv1.2":
+        ciphers = _catalogue_list(
+            entry.get("tls12_ciphers"),
+            TLS_1_2_CIPHER_NAMES,
+            f"{where}.tls12_ciphers",
+            "TLS 1.2 cipher",
+        )
+    elif "tls12_ciphers" in entry:
+        raise ConfigError(f"{where}.tls12_ciphers is given, but the profile is TLS 1.3 only")
+    curves = (
+        None
+        if entry.get("curves") is None
+        else _catalogue_list(entry["curves"], CURVE_NAMES, f"{where}.curves", "curve")
+    )
+    return TlsProfile(
+        name=name,
+        versions=versions,
+        tls13_suites=suites,
+        tls12_ciphers=ciphers,
+        curves=curves,
+        description=_description(entry.get("description"), f"{where}.description"),
+    )
+
+
+def _tls_profiles(raw: Any) -> tuple[TlsProfile, ...]:
+    entries = _mapping(raw, f"{LOCATION} tls_profiles")
+    if len(entries) > MAX_PROFILES:
+        raise ConfigError(f"{LOCATION} names more than {MAX_PROFILES} TLS profiles")
+    return tuple(_tls_profile(name, entries[name]) for name in sorted(entries, key=str))
+
+
 def load_mapping(raw: Any) -> ClusterSettings:
     """Apply the schema to already-decoded, untrusted YAML."""
 
     document = _mapping(raw, LOCATION)
     _only(
-        document, {"log_targets", "not_logged_from", "metrics", "peers", "acme_challenge"}, LOCATION
+        document,
+        {"log_targets", "not_logged_from", "metrics", "peers", "acme_challenge", "tls_profiles"},
+        LOCATION,
     )
     targets_raw = _mapping(document.get("log_targets"), f"{LOCATION} log_targets")
     if len(targets_raw) > MAX_TARGETS:
@@ -282,6 +397,7 @@ def load_mapping(raw: Any) -> ClusterSettings:
         peers=peers,
         acme_challenge=_acme_challenge(document.get("acme_challenge")),
         not_logged_from=_not_logged_from(document.get("not_logged_from")),
+        tls_profiles=_tls_profiles(document.get("tls_profiles")),
     )
 
 
@@ -327,7 +443,28 @@ def dump_document(settings: ClusterSettings) -> bytes:
             "address": settings.acme_challenge.address,
             "port": settings.acme_challenge.port,
         }
+    if settings.tls_profiles:
+        document["tls_profiles"] = {
+            profile.name: _profile_entry(profile)
+            for profile in sorted(settings.tls_profiles, key=lambda profile: profile.name)
+        }
     return yaml.safe_dump(document, sort_keys=False, default_flow_style=False).encode("utf-8")
+
+
+def _profile_entry(profile: TlsProfile) -> dict[str, object]:
+    """One profile as the file writes it: only the lists its versions use."""
+
+    entry: dict[str, object] = {}
+    if profile.description:
+        entry["description"] = profile.description
+    entry["versions"] = profile.versions
+    if profile.speaks_tls13:
+        entry["tls13_suites"] = list(profile.tls13_suites)
+    if profile.speaks_tls12:
+        entry["tls12_ciphers"] = list(profile.tls12_ciphers)
+    if profile.curves is not None:
+        entry["curves"] = list(profile.curves)
+    return entry
 
 
 def document_result(settings: ClusterSettings) -> dict[str, object]:
@@ -359,4 +496,15 @@ def document_result(settings: ClusterSettings) -> dict[str, object]:
                 "port": settings.acme_challenge.port,
             }
         ),
+        "tls_profiles": [
+            {
+                "name": profile.name,
+                "description": profile.description,
+                "versions": profile.versions,
+                "tls13_suites": list(profile.tls13_suites),
+                "tls12_ciphers": list(profile.tls12_ciphers),
+                "curves": None if profile.curves is None else list(profile.curves),
+            }
+            for profile in settings.tls_profiles
+        ],
     }

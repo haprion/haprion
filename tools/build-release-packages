@@ -131,7 +131,7 @@ class file_state:
 # without its digest here stops the build rather than fetching unchecked.
 #
 GO_ARCHIVES = {
-    "go1.27.4": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
+    "go1.27.5": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91",
 }
 DISTRIBUTIONS = ("debian13", "ubuntu26.04")
 FETCH_TIMEOUT = 120

@@ -32,7 +32,10 @@ class WhatACheckSends(unittest.TestCase):
         text = FORM.read_text(encoding="utf-8")
         for name in ("health_send", "health_expect"):
             with self.subTest(name):
-                example = re.search(rf'name="{name}"[^>]*placeholder="([^"]*)"', text)
+                #
+                # Every pool's field, `{{ p }}` its prefix (B578).
+                #
+                example = re.search(rf'name="{{{{ p }}}}{name}"[^>]*placeholder="([^"]*)"', text)
                 assert example is not None
                 self.assertIsNotNone(proxy_model.PROBE.fullmatch(example.group(1)))
 

@@ -1306,7 +1306,8 @@ def pool_names(form: Mapping[str, Any]) -> dict[str, str]:
         if not isinstance(pool, Mapping):
             continue
         key = str(pool.get("key", "") or "")
-        names[key] = str(pool.get("backend", "") or "").strip() or f"{proxy}-{int(key or 0) + 1}"
+        number = int(key) + 1 if is_digits(key, limit=3) else 2
+        names[key] = str(pool.get("backend", "") or "").strip() or f"{proxy}-{number}"
     return names
 
 

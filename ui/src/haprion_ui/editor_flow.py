@@ -163,7 +163,7 @@ def _recheck(action: str) -> str:
     head, _, key = action.partition(":")
     if head != "recheck":
         return ""
-    return key if key.isdigit() and key != "0" else "0"
+    return key if is_digits(key, limit=3) and key != "0" else "0"
 
 
 def pool_view(fields: Mapping[str, Any], key: str) -> dict[str, Any] | None:

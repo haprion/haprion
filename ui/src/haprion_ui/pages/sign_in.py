@@ -18,6 +18,7 @@ from haprion_ui import (
     oidc_web,
 )
 from haprion_ui.access import (
+    UNKNOWN_ADDRESS,
     admin_write_gate,
     client_address,
     current_session,
@@ -121,6 +122,8 @@ def build_router(config: Config) -> APIRouter:
             return login_again(request, config, error=SIGN_IN_FAILED)
 
         address = client_address(request)
+        if address is None:
+            return login_again(request, config, error=UNKNOWN_ADDRESS)
         with request.app.state.pool.connection() as connection:
             throttled = sign_in_throttled(connection, config, username=username, address=address)
             account = None if throttled else db.account_by_username(connection, username)
@@ -313,6 +316,8 @@ def build_router(config: Config) -> APIRouter:
             return password_page(request, config, session, problem=problem, status_code=400)
 
         address = client_address(request)
+        if address is None:
+            return password_page(request, config, session, problem=UNKNOWN_ADDRESS, status_code=500)
         refused = prove_password(
             request.app.state.pool,
             config,
@@ -390,6 +395,8 @@ def build_router(config: Config) -> APIRouter:
         state = request.query_params.get("state", "")[:128]
         code = request.query_params.get("code", "")[:4096]
         address = client_address(request)
+        if address is None:
+            return login_again(request, config, error=UNKNOWN_ADDRESS)
         with request.app.state.pool.connection() as connection:
             # A state with a NUL is no state we issued, and the database refuses the text.
             pending = (

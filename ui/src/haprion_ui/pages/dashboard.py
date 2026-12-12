@@ -727,7 +727,14 @@ def build_router(config: Config) -> APIRouter:
             allowed = db.status_access(connection)
         if not allowed:
             return False
-        address = ipaddress.ip_address(client_address(request))
+        #
+        # An address that cannot be known is on no list (I3): read as
+        # loopback, it was inside a network listed for 127.0.0.1.
+        #
+        known = client_address(request)
+        if known is None:
+            return False
+        address = ipaddress.ip_address(known)
         return any(
             address in ipaddress.ip_network(entry.network, strict=False) for entry in allowed
         )

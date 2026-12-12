@@ -39,7 +39,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from haprion.version_history import MAX_NAME_LENGTH
 
 from haprion_ui import api_tokens, db
-from haprion_ui.access import client_address
+from haprion_ui.access import UNKNOWN_ADDRESS, client_address
 from haprion_ui.api.answers import Refusal
 
 logger = logging.getLogger("haprion_ui.api")
@@ -252,7 +252,7 @@ def a_call_at_a_time(request: Request) -> Iterator[Place]:
             "api: %s %s from %s refused: busy",
             request.method,
             request.url.path,
-            client_address(request),
+            client_address(request) or "an address that cannot be known",
         )
         raise BUSY
     place = Place(slots)
@@ -272,6 +272,12 @@ def current_caller(
     del credentials  # read below from the header itself, the one place it is parsed
     request.state.place = place
     source = client_address(request)
+    if source is None:
+        #
+        # Neither a token's `sources` nor the failure count can be judged for
+        # a caller with no address (I3); the installation is what is wrong.
+        #
+        raise Refusal(500, "internal_error", UNKNOWN_ADDRESS)
     secret = api_tokens.bearer_secret(request.headers.get("authorization"))
     token = None
     if secret is not None:

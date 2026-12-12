@@ -45,6 +45,22 @@ PASSWORD = "a sufficiently long password"
 CSRF_VALUE = re.compile(r'value="[0-9a-f]{64}"')
 
 
+#
+# Where nginx says every request comes from: it sets X-Forwarded-For on each
+# one, and the interface refuses a request it cannot place (review 26-12-12,
+# I3). A test's own header on a request wins.
+#
+CLIENT = "192.0.2.1"
+
+
+class ForwardedClient(TestClient):
+    """A test client whose requests arrive as nginx forwards them."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("headers", {"X-Forwarded-For": CLIENT})
+        super().__init__(*args, **kwargs)
+
+
 def without_csrf(text: str) -> str:
     return CSRF_VALUE.sub('value="..."', text)
 
@@ -468,7 +484,7 @@ class LoginTestCase(unittest.TestCase):
     # - helpers -----------------------------------------------------------
 
     def client(self, config: Config | None = None) -> TestClient:
-        client = TestClient(
+        client = ForwardedClient(
             create_app(config or configuration()), base_url="https://manager.example.com"
         )
         client.__enter__()
@@ -769,7 +785,7 @@ class SigningIn(LoginTestCase):
         self.assertNotIn('"system"', script.text)
 
     def test_signing_in_over_plain_http_omits_secure_only_when_configured(self) -> None:
-        client = TestClient(
+        client = ForwardedClient(
             create_app(configuration(cookie_secure=False)), base_url="http://localhost"
         )
         with client:
@@ -787,7 +803,7 @@ class SigningIn(LoginTestCase):
         self.assertNotIn("__Host-", response.headers["set-cookie"])
 
     def test_over_plain_http_the_plain_named_session_is_the_session(self) -> None:
-        client = TestClient(
+        client = ForwardedClient(
             create_app(configuration(cookie_secure=False)), base_url="http://localhost"
         )
         with client:
@@ -1174,18 +1190,27 @@ class Throttling(LoginTestCase):
         )
         self.assertEqual(self.attempts[-1][1], "198.51.100.7")
 
-    def test_an_unparseable_forwarded_address_does_not_break_the_login_path(self) -> None:
-        client = self.client()
-        client.get("/login")
-        token = auth.csrf_token(client.cookies[auth.PRE_SESSION_COOKIE])
-        response = client.post(
-            "/login",
-            data={"username": "operator", "password": "wrong", auth.CSRF_FIELD: token},
-            headers={"X-Forwarded-For": "not-an-address"},
-            follow_redirects=False,
-        )
-        self.assertEqual(response.status_code, 401)
-        self.assertEqual(self.attempts[-1][1], "127.0.0.1")
+    def test_a_request_the_interface_cannot_place_is_refused_and_counts_nothing(self) -> None:
+        """Review 26-12-12, I3: it was loopback's, one throttle bucket for every caller."""
+
+        for headers in ({"X-Forwarded-For": "not-an-address"}, {"X-Forwarded-For": ""}):
+            with self.subTest(headers=headers):
+                client = self.client()
+                client.get("/login")
+                token = auth.csrf_token(client.cookies[auth.PRE_SESSION_COOKIE])
+                before = len(self.attempts)
+                with self.assertLogs("haprion_ui.access", "WARNING") as logged:
+                    response = client.post(
+                        "/login",
+                        data={"username": "operator", "password": PASSWORD, auth.CSRF_FIELD: token},
+                        headers=headers,
+                        follow_redirects=False,
+                    )
+                self.assertEqual(response.status_code, 401)
+                self.assertIn("must set X-Forwarded-For", response.text)
+                self.assertNotIn(auth.SESSION_COOKIE, response.cookies)
+                self.assertEqual(len(self.attempts), before)
+                self.assertIn("/login", logged.output[0])
 
 
 class SessionsAndSigningOut(LoginTestCase):

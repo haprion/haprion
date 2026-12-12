@@ -9,11 +9,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
-from fastapi.testclient import TestClient
-
 from haprion_ui import api_tokens, db
 from haprion_ui.api import caller
-from tests.test_login import LoginTestCase, configuration
+from tests.test_login import ForwardedClient, LoginTestCase, configuration
 
 NOW = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 
@@ -194,7 +192,7 @@ class TheApiAnswers(ApiTestCase):
         client = self.api()
         revoked = self.issue(revoked_at=NOW, revoked_by="admin")
         expired = self.issue(expires_at=NOW - timedelta(days=1))
-        elsewhere = self.issue(sources=["192.0.2.0/24"])
+        elsewhere = self.issue(sources=["203.0.113.0/24"])
         headers: list[dict[str, str]] = [
             {},
             {"Authorization": "Bearer nonsense"},
@@ -241,7 +239,23 @@ class TheApiAnswers(ApiTestCase):
             (body["ok"], body["outcome"], body["operation"]), (True, "done", "cluster_list")
         )
         self.assertEqual([c["name"] for c in body["result"]["clusters"]], ["alpha", "beta"])
-        self.assertEqual(self.touched, [(7, "127.0.0.1")])
+        self.assertEqual(self.touched, [(7, "192.0.2.1")])
+
+    def test_a_call_the_interface_cannot_place_is_a_500_that_says_why(self) -> None:
+        """Review 26-12-12, I3: neither the token's sources nor the failure count can be judged."""
+
+        client = self.api()
+        secret = self.issue()
+        with self.assertLogs("haprion_ui.access", "WARNING"):
+            response = client.get(
+                "/api/v1/clusters",
+                headers={"Authorization": f"Bearer {secret}", "X-Forwarded-For": "nowhere"},
+            )
+        self.assertEqual(response.status_code, 500)
+        error = response.json()["error"]
+        self.assertEqual(error["code"], "internal_error")
+        self.assertIn("must set X-Forwarded-For", error["message"])
+        self.assertEqual(self.touched, [])
 
     def test_a_token_sees_only_the_clusters_it_names(self) -> None:
         client = self.api()
@@ -453,7 +467,7 @@ class TheApiAnswers(ApiTestCase):
 
     def test_a_failure_of_this_side_is_a_500_in_the_envelope_and_a_logged_traceback(self) -> None:
         client = self.api()
-        client = TestClient(
+        client = ForwardedClient(
             client.app, base_url=str(client.base_url), raise_server_exceptions=False
         )
         secret = self.issue()

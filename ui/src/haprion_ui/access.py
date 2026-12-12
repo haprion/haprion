@@ -7,10 +7,11 @@ account whose role may not do something is answered with `forbidden_page`.
 * **The client address comes from a header nginx overwrites**, never from one a
   client can contribute to. The site config sets `X-Forwarded-For` to the peer
   address rather than appending to it, so what arrives here is one address that
-  a request cannot lie about. If it is missing, the peer address is used; if it
-  does not parse, the address counts as loopback. Either way the request is
-  still served - the throttle must not be the reason the interface stops
-  working.
+  a request cannot lie about. If it is missing, the peer address is used; if
+  neither is an address, the address is unknown (review 26-12-12, I3), and
+  sign-in and the API refuse rather than count the request as loopback's: a
+  wrong nginx site would otherwise put every caller in one throttle bucket, and
+  inside a network listed for `127.0.0.1`.
 * **Every state-changing request carries a CSRF token**, including logout. A
   forced logout is a small attack, but an exception in the rule is how the rule
   stops being checkable.
@@ -20,6 +21,7 @@ account whose role may not do something is answered with `forbidden_page`.
 from __future__ import annotations
 
 import ipaddress
+import logging
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, Request, Response
@@ -62,8 +64,16 @@ def touch_after(inactivity_minutes: int) -> timedelta:
     return min(TOUCH_AFTER, timedelta(minutes=inactivity_minutes) / 2)
 
 
-def client_address(request: Request) -> str:
-    """The address to hold responsible for this request.
+logger = logging.getLogger("haprion_ui.access")
+
+UNKNOWN_ADDRESS = (
+    "The manager cannot tell which address this request came from; the web server in front of "
+    "it must set X-Forwarded-For to the client's address."
+)
+
+
+def client_address(request: Request) -> str | None:
+    """The address to hold responsible for this request; None where it cannot be known (I3).
 
     Taken from the forwarded header because the only thing that can connect to
     this process is nginx: it listens on a socket only root and nginx's workers
@@ -89,7 +99,15 @@ def client_address(request: Request) -> str:
     try:
         address = ipaddress.ip_address(candidate)
     except ValueError:
-        return "127.0.0.1"
+        logger.warning(
+            "%s %s: %s",
+            request.method,
+            request.url.path,
+            f"X-Forwarded-For is not an address: {forwarded[:64]!r}"
+            if forwarded
+            else "no X-Forwarded-For and no peer address",
+        )
+        return None
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         return str(address.ipv4_mapped)
     return str(address)

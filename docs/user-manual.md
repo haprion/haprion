@@ -1324,8 +1324,10 @@ not an account has it. The key is held by the database and no service account ca
 **The client address.** It is taken from `X-Forwarded-For`, which the nginx site *overwrites* rather than
 appends to, so a request cannot supply its own. The web service accepts connections only on
 `/run/haprion-web.sock`. Only root and nginx's workers (`www-data`) may open that socket, so no other
-process on the manager can reach the web service past nginx with a header of its own. An address that
-will not parse is counted as loopback, rather than becoming an unthrottled bucket of its own.
+process on the manager can reach the web service past nginx with a header of its own. A request whose
+address cannot be known - no `X-Forwarded-For`, or one that is not an address - is refused: sign-in, a
+password change and the API answer that the web server in front of the manager must set the header, the
+service's journal says what arrived, and `/status/` treats it as an address on no list.
 
 Every sign-in, failure, sign-out and account change is written to the audit trail, in the same transaction
 as the thing it describes. The login page, on the other hand, says one and the same sentence for every

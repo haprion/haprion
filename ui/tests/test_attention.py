@@ -1404,6 +1404,15 @@ class TheEndpoint(LoginTestCase):
         self.assertIn("haprion_attention_items", metrics.text)
         self.assertEqual(refused.status_code, 404)
 
+    def test_an_address_that_cannot_be_known_is_on_no_list_not_even_loopback_s(self) -> None:
+        """Review 26-12-12, I3: an address that did not parse was 127.0.0.1, inside 127.0.0.0/8."""
+
+        listed = [StatusAccess("127.0.0.0/8", "admin", NOW)]
+        with self.assertLogs("haprion_ui.access", "WARNING"):
+            refused = self.ask("/status/attention.json", allowed=listed, address="not-an-address")
+
+        self.assertEqual(refused.status_code, 404)
+
 
 class TheSettingsCard(LoginTestCase):
     def test_saving_replaces_the_list_and_refuses_a_typo(self) -> None:

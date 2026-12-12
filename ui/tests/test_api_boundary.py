@@ -18,14 +18,13 @@ from typing import Any
 from unittest import mock
 
 import psycopg
-from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from haprion_ui import api, api_tokens
 from haprion_ui.api import caller
 from haprion_ui.api.caller import Needs
 from tests.test_api import ApiTestCase
-from tests.test_login import configuration
+from tests.test_login import ForwardedClient, configuration
 from tests.test_route_roles import PUBLIC, concrete, routes
 
 
@@ -142,7 +141,7 @@ class EachRouteAnswersOnlyItsLevel(ApiTestCase):
         #
         # Writes on: a write route answers a 403 `writes_off` before it runs.
         client = self.client(replace(configuration(), management_writes=True))
-        client = TestClient(
+        client = ForwardedClient(
             client.app, base_url=str(client.base_url), raise_server_exceptions=False
         )
         quiet = mock.patch.object(logging.getLogger("haprion_ui.api"), "disabled", True)
@@ -211,7 +210,7 @@ class EveryRouteRefusesWhatItDoesNotTake(ApiTestCase):
 
     def test_every_route_names_the_parameter_it_does_not_take(self) -> None:
         client = self.client(replace(configuration(), management_writes=True))
-        client = TestClient(
+        client = ForwardedClient(
             client.app, base_url=str(client.base_url), raise_server_exceptions=False
         )
         quiet = mock.patch.object(logging.getLogger("haprion_ui.api"), "disabled", True)

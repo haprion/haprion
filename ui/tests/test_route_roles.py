@@ -19,11 +19,9 @@ from typing import Any
 from unittest import mock
 from uuid import UUID
 
-from fastapi.testclient import TestClient
-
 from haprion_ui import auth, db
 from tests.test_cluster_traffic import ReadingACluster
-from tests.test_login import LoginTestCase, configuration
+from tests.test_login import ForwardedClient, LoginTestCase, configuration
 from tests.test_package import row as saved_object
 from tests.test_saved_changes import saved
 
@@ -199,7 +197,9 @@ class EveryRouteAnswersAsTheRoleAllows(LoginTestCase):
 
         self.account = replace(self.account, role="reader")
         app = self.app_client()
-        client: Any = TestClient(app.app, base_url=str(app.base_url), raise_server_exceptions=False)
+        client: Any = ForwardedClient(
+            app.app, base_url=str(app.base_url), raise_server_exceptions=False
+        )
         self.assertEqual(self.sign_in(client).status_code, 303)
 
         refused = set()
@@ -393,7 +393,9 @@ class AReaderIsGivenWhatAnAdminIsGivenToRead(ReadingACluster):
     def pages(self, role: str) -> dict[str, tuple[int, str]]:
         self.account = replace(self.account, role=role)
         app = self.client(replace(configuration(), demo_fixture=True, management_writes=True))
-        client: Any = TestClient(app.app, base_url=str(app.base_url), raise_server_exceptions=False)
+        client: Any = ForwardedClient(
+            app.app, base_url=str(app.base_url), raise_server_exceptions=False
+        )
         self.assertEqual(self.sign_in(client).status_code, 303)
         self.client_of[role] = client
         answers = {page: client.get(page) for page in PARITY_PAGES}

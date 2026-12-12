@@ -804,9 +804,10 @@
 
   //
   // Routes and further pools (B578). A route card posts six parallel lists,
-  // so the fields its *Goes to* does not use are greyed `readonly` - never
-  // disabled, which would post nothing and move the next card's value onto
-  // this one - and nothing on the card moves. *Goes to* posts a pool's key and
+  // so the fields its *Goes to* does not use are hidden - never disabled,
+  // which would post nothing and move the next card's value onto this one -
+  // and the first row and the first field of the second stay where they are
+  // (mock v5). *Goes to* posts a pool's key and
   // shows its name, so the names follow the *Backend name* fields as they are
   // typed, and a pool a route goes to cannot be removed.
   //
@@ -955,8 +956,8 @@
     const applyDefault = () => {
       if (!defaultCard) return;
       const redirect = redirectsAll();
-      for (const field of defaultCard.querySelectorAll("[data-route-pool]")) idle(field, redirect);
-      for (const field of defaultCard.querySelectorAll("[data-route-redirect]")) idle(field, !redirect);
+      for (const label of defaultCard.querySelectorAll("[data-route-pool]")) label.hidden = redirect;
+      for (const label of defaultCard.querySelectorAll("[data-route-redirect]")) label.hidden = !redirect;
       refreshFirstPool();
       sayDefault();
     };
@@ -972,13 +973,15 @@
       const title = route.querySelector("[data-route-title]");
       const apply = () => {
         const redirect = to.value === "redirect";
-        for (const field of route.querySelectorAll("[data-route-pool]")) idle(field, redirect);
-        for (const field of route.querySelectorAll("[data-route-redirect]")) idle(field, !redirect);
+        for (const label of route.querySelectorAll("[data-route-pool]")) label.hidden = redirect;
+        for (const label of route.querySelectorAll("[data-route-redirect]")) label.hidden = !redirect;
         refreshRemovals();
         refreshFirstPool();
       };
       to.addEventListener("change", apply);
+      const echo = route.querySelector("[data-path-echo]");
       path.addEventListener("input", () => {
+        if (echo) echo.textContent = path.value.trim() || "the path";
         title.textContent = path.value.trim() || "New route";
       });
       const summary = route.querySelector("[data-route-summary]");

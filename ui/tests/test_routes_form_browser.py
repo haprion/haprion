@@ -134,28 +134,44 @@ class RoutesAndPools(EditorTestCase):
             self.assertGreater(len(spaces), 5)
             self.assertEqual(spaces, [gap] * len(spaces))
 
-    def test_a_route_card_s_fields_stay_put_and_are_greyed_not_disabled(self) -> None:
+    def test_a_route_card_shows_what_goes_to_uses_and_nothing_moves(self) -> None:
+        """Mock v5: a pool's rewrite or a redirect's fields, in the same place; none disabled."""
+
+        place = (
+            "(c, n) => { const b = c.querySelector(`[name=${n}]`).getBoundingClientRect();"
+            " return [Math.round(b.x), Math.round(b.y)]; }"
+        )
         with self.form_page() as page:
             card = page.locator("details[data-route]").first
             card.locator("summary").click()
+            card.locator("[name=route_path]").fill("/old-api")
             card.locator("[name=route_server]").fill("/v2")
-            before = card.evaluate(PLACES)
-            card.locator("select[data-route-to]").select_option("redirect")
-            after = card.evaluate(PLACES)
+            self.assertEqual(
+                card.locator("[data-route-pool] .field-title").inner_text(),
+                "Rewrite /old-api to (optional)",
+            )
+            first_row = [card.evaluate(place, n) for n in ("route_path", "route_match", "route_to")]
+            rewrite_at = card.evaluate(place, "route_server")
 
-            self.assertEqual(before, after)
+            card.locator("select[data-route-to]").select_option("redirect")
+
+            self.assertEqual(
+                [card.evaluate(place, n) for n in ("route_path", "route_match", "route_to")],
+                first_row,
+            )
+            self.assertEqual(card.evaluate(place, "route_location"), rewrite_at)
             self.assertEqual(
                 card.evaluate(
-                    "c => [...c.querySelectorAll('[data-route-pool]')].map(f => [f.readOnly, f.disabled])"
+                    "c => [...c.querySelectorAll('[data-route-pool], [data-route-redirect]')]"
+                    ".map(l => l.hidden)"
                 ),
-                [[True, False]],
+                [True, False, False],
             )
             self.assertFalse(
-                card.evaluate("c => c.querySelector('[name=route_location]').readOnly")
+                card.evaluate("c => [...c.querySelectorAll('input, select')].some(f => f.disabled)")
             )
             #
-            # The path rewrite typed before the change is still there, to come
-            # back to.
+            # The rewrite typed before the change is still there, to come back to.
             #
             self.assertEqual(card.locator("[name=route_server]").input_value(), "/v2")
 
@@ -344,7 +360,11 @@ class RoutesAndPools(EditorTestCase):
                     "e => e.classList.contains('field-idle')"
                 )
             )
-            self.assertTrue(page.locator("input[name='default_server']").evaluate(read_only))
+            self.assertTrue(
+                page.locator("input[name='default_server']").evaluate(
+                    "e => e.closest('label').hidden"
+                )
+            )
 
             page.select_option("select[name='default_to']", "pool:0")
             self.assertFalse(servers.evaluate(read_only))

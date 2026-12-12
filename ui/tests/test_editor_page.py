@@ -625,12 +625,12 @@ class SavingADraft(EditorTestCase):
         self.assertEqual(answer.status_code, 303)
         self.assertIsNone(self.saved[0]["expected_revision"])
 
-    def test_a_route_card_greys_its_fields_rather_than_disabling_them(self) -> None:
+    def test_a_route_card_hides_its_fields_rather_than_disabling_them(self) -> None:
         """A disabled field is not submitted, and a card posts parallel lists (B578).
 
-        Left disabled, a pool route's greyed address would post nothing and the
-        next card's address would land on this one. The cue must not change what
-        gets saved.
+        Left disabled, a pool route's hidden address would post nothing and the
+        next card's address would land on this one. What is not shown must not
+        change what gets saved (mock v5).
         """
 
         page = self.editor().get("/proxies/alpha/new").text
@@ -640,7 +640,7 @@ class SavingADraft(EditorTestCase):
             with self.subTest(name):
                 tag = card.split(f'name="{name}"')[1].split(">")[0]
                 self.assertNotIn("disabled", tag)
-        self.assertIn("readonly", card.split('name="route_location"')[1].split(">")[0])
+        self.assertIn("hidden", card.split("<label data-route-redirect")[1].split(">")[0])
 
     def test_a_new_object_s_pool_is_offered_a_check(self) -> None:
         """7-3: a new pool started with no check, so a server that went away kept its share."""

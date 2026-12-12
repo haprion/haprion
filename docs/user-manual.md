@@ -344,7 +344,7 @@ One word per thing, the same on every page:
 
 ### An http or https object, field by field
 
-The editor's form has four parts: *Frontend*, *Routes*, *Backend* and *Health check*. It shows only the fields that
+The editor's form has four parts: *Frontend*, *Routes & rewrites*, *Backend* and *Health check*. It shows only the fields that
 mean something for the chosen *Protocol*. *Certificate* and *TLS and HSTS* appear for https only, and the
 fields of other protocols are hidden.
 
@@ -422,7 +422,7 @@ spaces and the characters `% # . , : ; ! ? ( ) ' / @ + $ -`, and nothing else - 
 backslashes and no letters such as å, ä or é. `%URL%` becomes the site's first exact hostname. No other
 `%...%` is accepted.
 
-**Routes.** Everything goes to the first backend unless a route says otherwise. That is the first card,
+**Routes & rewrites.** Everything goes to the first backend unless a route says otherwise. That is the first card,
 `/` *everything else*. Its path and match are fixed. *Goes to* is the first backend, by the name it has
 on the form, or *Redirect*, which sends the whole site elsewhere. Each other route is a card of its own:
 
@@ -430,16 +430,18 @@ on the form, or *Redirect*, which sends the whole site elsewhere. Each other rou
   ignores a trailing slash: `/docs` and `/docs/` are the same path. A route of its own on `/` must be
   `exact`, since everything else has the rest.
 - *Goes to* is a backend, by the name it has on the form, or *Redirect*.
-- To a backend, *Rewrite path to* replaces what matched *Path* in the path the servers are sent. `/api`
-  with `/v2` sends `/api/orders` as `/v2/orders` and `/api` as `/v2`; with `/` it sends `/orders`. On `/`
-  the value is put in front: `/app` sends `/orders` as `/app/orders`. Empty sends the path unchanged.
+- The second row shows what *Goes to* uses: to a backend, *Rewrite <path> to*; to *Redirect*, *Redirect
+  to* and *Status*. The other keeps what was written in it, for when the choice comes back.
+- To a backend, *Rewrite <path> to* replaces what matched *Path* in the path the servers are sent: the
+  label repeats the path. `/api` to `/v2` sends `/api/orders` as `/v2/orders` and `/api` as `/v2`; to `/`
+  it sends `/orders`. On `/` the value is put in front: *Rewrite / to* `/app` sends `/orders` as
+  `/app/orders`. Empty sends the path unchanged.
   Routes to one backend may each rewrite their own way. Only the request changes: a server that answers
   with its own path, in a redirect or in a link, has to know it is published under another one.
 - *Redirect* answers with *Redirect to* and never reaches a backend. *Redirect to* is an absolute
   `http://` or `https://` URL and replaces the whole address. *Status* is 301 unless changed; 302, 303,
   307 and 308 are the others. On a 301 or 302 a browser may turn a redirected POST into a GET; on a 307 or
   308 it does not.
-- The fields a card's *Goes to* does not use are greyed out and keep what was written in them.
 - A redirect whose *Redirect to* leads back to itself is refused, also through another redirect. `/docs`
   to `https://<the site>/docs/` would send the browser round until it gave up. The scheme does not matter.
 
@@ -450,10 +452,10 @@ Two routes most sites need:
 
 - **A path to servers of its own.** `/site2` on a site whose other paths go to `web`: *Add backend*, name
   it `site2` and write `server2:8080` in its *Servers*; *Add route* with *Path* `/site2` and *Goes to*
-  `site2`. `/site2/page` reaches `server2` as `/site2/page`; with *Rewrite path to* `/` it arrives as
+  `site2`. `/site2/page` reaches `server2` as `/site2/page`; with *Rewrite /site2 to* `/` it arrives as
   `/page`.
 - **A path renamed on the same servers.** `/old-api` that the servers now answer as `/new-api`: *Add
-  route* with *Path* `/old-api`, *Goes to* the first backend and *Rewrite path to* `/new-api`.
+  route* with *Path* `/old-api`, *Goes to* the first backend and *Rewrite /old-api to* `/new-api`.
   `/old-api/orders` reaches the servers as `/new-api/orders`; every other path goes there unchanged.
 
 When everything else redirects and no route goes to the first backend, that backend is not saved. Its own
@@ -477,7 +479,7 @@ the name metrics use. *Servers* is one server per line, with weights and backup 
 - `hdr` and `url_param` hash the value of one request header or one query parameter, named in *Balancing
   key*. The key is required with these two and refused with the others.
 
-*Add backend* under *Routes* adds another backend and its health check below the first, and *Goes to*
+*Add backend* under *Routes & rewrites* adds another backend and its health check below the first, and *Goes to*
 offers it at once. Its name is the object's name and a number when empty, and must be unique in the
 cluster like the first. *Remove backend* is greyed out while a route goes to it. The source address,
 the PROXY header and *Headers* belong to the whole object and are set on the first backend only. A backend

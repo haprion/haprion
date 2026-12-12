@@ -546,9 +546,15 @@
     <label><span class="field-title">Goes to</span><select name="route_to" data-route-to>{% for key, name in names.items() %}<option value="pool:{{ key }}"{% if route.to == 'pool:' ~ key %} selected{% endif %}>{{ name }}</option>{% endfor %}<option value="redirect"{% if redirect %} selected{% endif %}>Redirect</option></select></label>
   </div>
   <div class="form-grid">
-    <label><span class="field-title">Rewrite path to <span class="optional">(optional)</span></span><input name="route_server" value="{{ route.server }}" placeholder="/v2" data-route-pool data-route-server{% if redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
-    <label><span class="field-title">Redirect to</span><input name="route_location" value="{{ route.location }}" placeholder="https://example.net/new" data-route-redirect{% if not redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
-    <label><span class="field-title">Status</span><select name="route_status" data-route-redirect{% if not redirect %} class="field-idle" tabindex="-1"{% endif %}>{% for code in ('301', '302', '303', '307', '308') %}<option{% if route.status == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
+    {#
+      Only what Goes to uses is shown (mock v5): a pool's rewrite, the path in
+      its label following Path, or a redirect's address and status. The one
+      not shown keeps its value and still posts, so the lists stay in step;
+      only what is shown is saved.
+    #}
+    <label data-route-pool{% if redirect %} hidden{% endif %}><span class="field-title">Rewrite <span data-path-echo>{{ route.path or 'the path' }}</span> to <span class="optional">(optional)</span></span><input name="route_server" value="{{ route.server }}" placeholder="/v2"></label>
+    <label data-route-redirect{% if not redirect %} hidden{% endif %}><span class="field-title">Redirect to</span><input name="route_location" value="{{ route.location }}" placeholder="https://example.net/new"></label>
+    <label data-route-redirect{% if not redirect %} hidden{% endif %}><span class="field-title">Status</span><select name="route_status">{% for code in ('301', '302', '303', '307', '308') %}<option{% if route.status == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
     {% if problem %}<p class="route-refusal">{{ problem }}</p>{% endif %}
   </div>
   <div class="rule-foot"><button type="button" class="secondary-button" data-remove-route>Remove route</button></div>
@@ -558,7 +564,7 @@
 {% set new_route = {'path': '', 'match': 'prefix', 'to': 'pool:0', 'server': '', 'location': '', 'status': '301', 'summary': 'prefix → ' ~ names['0']} %}
 
   <section class="cluster-card object-card {{ accent | accent_class }}"{{ when('protocol', 'http https') }} data-routes>
-    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Routes <span class="optional">(optional)</span></h3></div></div></header>
+    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Routes &amp; rewrites <span class="optional">(optional)</span></h3></div></div></header>
     <div class="rule-list route-list">
       {#
         `/` everything else (B583): a card like the others, first. Its path,
@@ -580,9 +586,9 @@
           <label><span class="field-title">Goes to</span><select name="default_to" data-default-to{% if form.handwritten_pool %} class="field-idle" tabindex="-1"{% endif %}><option value="pool:0" data-first-backend-option{% if not default_redirect %} selected{% endif %}>{{ names['0'] or 'the first backend' }}</option>{% if not form.handwritten_pool %}<option value="redirect"{% if default_redirect %} selected{% endif %}>Redirect</option>{% endif %}</select></label>
         </div>
         <div class="form-grid">
-          <label><span class="field-title">Rewrite path to <span class="optional">(optional)</span></span><input name="default_server" value="{{ form.default_server }}" placeholder="/app" data-route-pool{% if default_redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
-          <label><span class="field-title">Redirect to</span><input name="default_location" value="{{ form.default_location }}" placeholder="https://example.net/" data-route-redirect{% if not default_redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
-          <label><span class="field-title">Status</span><select name="default_status" data-route-redirect{% if not default_redirect %} class="field-idle" tabindex="-1"{% endif %}>{% for code in ('301', '302', '303', '307', '308') %}<option{% if (form.default_status or '301') == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
+          <label data-route-pool{% if default_redirect %} hidden{% endif %}><span class="field-title">Rewrite / to <span class="optional">(optional)</span></span><input name="default_server" value="{{ form.default_server }}" placeholder="/app"></label>
+          <label data-route-redirect{% if not default_redirect %} hidden{% endif %}><span class="field-title">Redirect to</span><input name="default_location" value="{{ form.default_location }}" placeholder="https://example.net/"></label>
+          <label data-route-redirect{% if not default_redirect %} hidden{% endif %}><span class="field-title">Status</span><select name="default_status">{% for code in ('301', '302', '303', '307', '308') %}<option{% if (form.default_status or '301') == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
           {% if default_problem %}<p class="route-refusal">{{ default_problem }}</p>{% endif %}
         </div>
       </details>

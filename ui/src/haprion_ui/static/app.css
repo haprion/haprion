@@ -1576,6 +1576,8 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .field-rows { display: grid; gap: 12px; padding: 14px 0 0; }
 .field-rows .check-value input { width: var(--field-column); }
 .form-subsection h4 .optional, .form-grid .optional { color: var(--muted); font-size: 0.85rem; font-weight: var(--font-weight-regular); }
+/* Its smaller size made its line 0.4 px taller, and a field below a title with it sat a pixel lower than one without (26-12-12). */
+.form-grid .field-title .optional { line-height: 1; }
 .form-subsection .form-checks { padding-left: 0; padding-right: 0; }
 /*
  * A field the shape above has no use for. Greyed rather than removed, so the

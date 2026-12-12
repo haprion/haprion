@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+import re
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -397,6 +399,7 @@ class WhatAnObservedLevelFound(EditorTestCase):
             ("haprion_ui.db.waf_observed", {("alpha", "shop"): (1482, 9)}),
             ("haprion_ui.db.waf_request_count", 1297),
             ("haprion_ui.db.waf_counted", {}),
+            ("haprion_ui.db.waf_finding_matched", "1' OR 1=1--"),
             ("haprion_ui.db.cluster_objects", objects(OBSERVING)),
             ("haprion.crs.installed_catalog", {**CATALOG, 942430: OBSERVED_RULE}),
         ):
@@ -484,6 +487,7 @@ class ThePage(EditorTestCase):
             ("haprion_ui.db.waf_observed", {}),
             ("haprion_ui.db.waf_request_count", 1297),
             ("haprion_ui.db.waf_counted", {}),
+            ("haprion_ui.db.waf_finding_matched", "1' OR 1=1--"),
             ("haprion_ui.db.cluster_objects", objects(LOGGING)),
             ("haprion.crs.installed_catalog", CATALOG),
         ):
@@ -604,6 +608,22 @@ class ThePage(EditorTestCase):
         self.assertIn("Only in the parameter <code>q</code>, on this path", text)
         self.assertIn("Only in the parameter <code>q</code>, on every path", text)
         self.assertNotIn("the field", text)
+
+    def test_what_matched_is_read_for_the_dialog_and_is_in_no_link(self) -> None:
+        """Review 26-12-12, S1: the value can be a request's own text, a password among them."""
+
+        page = self.editor().get("/waf").text
+        links = re.findall(r'href="(/waf/allow[^"]*)"', page)
+        self.assertTrue(links)
+        self.assertTrue(all("matched" not in link and "OR%201" not in link for link in links))
+        with mock.patch("haprion_ui.db.waf_finding_matched", return_value="(masked)") as asked:
+            dialog = self.editor().get(html.unescape(links[0])).text
+        self.assertIn('<code class="matched">q: (masked)</code>', dialog)
+        self.assertNotIn('name="matched"', dialog)
+        self.assertEqual(
+            {k: v for k, v in asked.call_args.kwargs.items() if k != "since"},
+            {"cluster": "alpha", "object_": "shop", "rule_id": 942100, "field": "ARGS:q"},
+        )
 
     def test_allow_offers_the_thumbnails_of_every_picture(self) -> None:
         """26-12-08: twenty IDs were twenty checkboxes, and the next picture was not covered."""

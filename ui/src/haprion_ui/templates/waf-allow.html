@@ -18,7 +18,6 @@
   <input type="hidden" name="object" value="{{ name }}">
   <input type="hidden" name="rule" value="{{ rule }}">
   <input type="hidden" name="field" value="{{ field }}">
-  <input type="hidden" name="matched" value="{{ matched }}">
   {% for path in paths %}<input type="hidden" name="path" value="{{ path }}">{% endfor %}
   {% macro path_choices() %}<div class="paths">{% for path in paths %}<label><input type="checkbox" name="chosen_path" value="{{ path }}" checked><code>{{ path }}</code></label>{% endfor %}</div>{% endmacro %}
   {#- "the parameter c", "the cookie session", "the path" (26-12-08). -#}

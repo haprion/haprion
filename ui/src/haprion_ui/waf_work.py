@@ -395,6 +395,15 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
                 return RedirectResponse(
                     "/waf?" + urlencode({"saved": name, "in": cluster}), status_code=303
                 )
+    #
+    # What it matched, read here rather than taken from the link (S1), in the
+    # window the WAF page reads its findings from.
+    #
+    since = datetime.now(UTC) - timedelta(days=min(WAF_DAYS, config.traffic_logs.retention_days))
+    with request.app.state.pool.connection() as connection:
+        matched = db.waf_finding_matched(
+            connection, cluster=cluster, object_=name, rule_id=rule, field=field, since=since
+        )
     catalog = crs.installed_catalog().get(rule)
     kind, explanation = waf.kind(rule // 1000)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
@@ -420,7 +429,7 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             if catalog is not None and catalog.message
             else f"Rule {rule}",
             "severity": catalog.severity if catalog is not None else "",
-            "matched": str(values.get("matched", ""))[:1024],
+            "matched": matched,
             "reason": reason,
             "scope": str(values.get("scope", ""))
             or (

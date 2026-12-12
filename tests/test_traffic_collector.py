@@ -1919,6 +1919,42 @@ class WafJournalCollectorTests(unittest.TestCase):
         assert row is not None
         self.assertEqual(row[6:10], (341100, "ARGS:q", "<script>", "/"))
 
+    def test_a_credential_the_rule_set_matched_is_kept_masked(self) -> None:
+        """Review 26-12-12, S1: the rule, field and path say what matched; the secret is not stored."""
+
+        marker = "SYNTHETIC-SECRET-26-12-12"
+        for name in (
+            "REQUEST_HEADERS:Authorization",
+            "REQUEST_HEADERS:proxy-authorization",
+            "REQUEST_HEADERS:Cookie",
+            "REQUEST_HEADERS:X-Api-Key",
+            "REQUEST_COOKIES:session",
+            "ARGS:password",
+            "ARGS_POST:new_passwd",
+            "ARGS:access_token",
+            "ARGS_GET:client_secret",
+            "ARGS:api-key",
+        ):
+            with self.subTest(name=name):
+                field, value = _waf_data(f"Matched Data: x found within {name}: {marker}")
+                self.assertEqual(value, "(masked)")
+                self.assertNotIn(marker, field)
+        # What carries no credential is kept to look at, the names of the cookies too.
+        for name in ("ARGS:q", "REQUEST_HEADERS:User-Agent", "REQUEST_COOKIES_NAMES:session"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    _waf_data(f"Matched Data: x found within {name}: {marker}")[1], marker
+                )
+        # Through the whole row, as the database is given it.
+        row = self.row(
+            engine_line(
+                942100, data=f"Matched Data: x found within ARGS:password: {marker}", uri="/login"
+            )
+        )
+        assert row is not None
+        self.assertEqual(row[6:10], (942100, "ARGS:password", "(masked)", "/login"))
+        self.assertNotIn(marker, repr(row))
+
     def test_a_field_no_exception_could_name_is_not_kept(self) -> None:
         """The requester names the field; only what `waf_field` accepts survives,
         since the page offers it to the exception model as written."""

@@ -46,6 +46,7 @@ class TheAllowDialog(EditorTestCase):
             ("haprion_ui.db.waf_observed", {}),
             ("haprion_ui.db.waf_request_count", 0),
             ("haprion_ui.db.waf_counted", {}),
+            ("haprion_ui.db.waf_finding_matched", "1' OR 1=1--"),
             ("haprion_ui.db.cluster_objects", objects(LOGGING)),
             ("haprion.crs.installed_catalog", CATALOG),
         ):

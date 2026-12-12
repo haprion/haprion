@@ -1797,6 +1797,16 @@ MAX_WAF_FIELD = 256
 MAX_WAF_MATCHED = 1024
 MAX_WAF_PATH = 2048
 WAF_CLIENT = re.compile(r"[0-9A-Fa-f.:]{2,64}")
+#
+# A value the rule set found in a part of the request that carries a
+# credential is not kept (review 26-12-12, S1): the rule, the field, the path
+# and the count say what was matched, and the value would put a password or a
+# session in the manager's database, the WAF page and the API. The node's own
+# journal still has it; Coraza has no way to leave it out there.
+#
+WAF_MASKED = "(masked)"
+WAF_SECRET_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "set-cookie"})
+WAF_SECRET_NAME = re.compile(r"passw(or)?d|passphrase|token|secret|api[-_]?key", re.IGNORECASE)
 MAX_WAF_MICROSECONDS = MAX_TIMESTAMP * 1_000_000
 
 
@@ -1890,8 +1900,30 @@ def _waf_data(item: Any) -> tuple[str, str]:
             name, separator, value = item[within + len(WAF_MATCHED_WITHIN) :].partition(": ")
             if separator:
                 field = name if len(name) <= MAX_WAF_FIELD and waf_field(name) else ""
-                return field, _storable(value, MAX_WAF_MATCHED)
+                kept = WAF_MASKED if _secret_field(name) else _storable(value, MAX_WAF_MATCHED)
+                return field, kept
     return "", _storable(item, MAX_WAF_MATCHED)
+
+
+def _secret_field(name: str) -> bool:
+    """Whether the rule set's field is a part of the request that carries a credential (S1).
+
+    A header that authenticates or carries a session, any cookie, and a header
+    or an argument whose name says it holds a password, a token, a secret or
+    an API key. Read from the name as the rule set writes it
+    (`REQUEST_HEADERS:Authorization`, `ARGS:password`), whether or not an
+    exception could name it.
+    """
+
+    collection, _, key = name.partition(":")
+    collection = collection.upper()
+    if collection.startswith("REQUEST_COOKIES"):
+        return not collection.endswith("_NAMES")
+    if collection.startswith("REQUEST_HEADERS") and not collection.endswith("_NAMES"):
+        return key.lower() in WAF_SECRET_HEADERS or WAF_SECRET_NAME.search(key) is not None
+    if collection.startswith("ARGS") and not collection.endswith("_NAMES"):
+        return WAF_SECRET_NAME.search(key) is not None
+    return False
 
 
 def _waf_row(cluster: str, node: str, at: int, cursor: str, message: str) -> tuple[Any, ...] | None:

@@ -2543,8 +2543,12 @@ on the dashboard, and a node whose dnsdist is not running while the release has 
 the matched value, in the engine's own journal (`journalctl --namespace=haprion-waf -u coraza-spoa`). It is
 collected to the management host with the traffic log - a page of up to 20 000 lines per node and minute -
 when the management host has a database. The matched value is the requester's own text: it is kept to
-1024 characters and always shown as text. The part of the request is kept only when an exception could
-name it. The deciding and reporting rules are not kept at all, since the traffic record already carries
+1024 characters and always shown as text. A value found in a part of the request that carries a
+credential is kept as *(masked)*: the `Authorization`, `Proxy-Authorization` and `Cookie` headers, every
+cookie, and a header or argument whose name holds *password*, *passwd*, *passphrase*, *token*, *secret* or
+*api key*. The rule, the part of the request, the path and the count are kept, which is what an exception
+needs. *Allow…* reads the value on the manager when it opens; it is not part of its link. The part of the
+request is kept only when an exception could name it. The deciding and reporting rules are not kept at all, since the traffic record already carries
 the score and the decision.
 
 **The engine's memory** is held to a share of the node's, so that HAProxy always keeps at least 60 %:
@@ -6615,6 +6619,10 @@ These gaps are not on the way to being filled. Each one is either impossible wit
 the manager does not own, or left out because the alternative is better done elsewhere. The details are
 in the section linked.
 
+- **A credential the WAF matched is still in the node's own journal.** The manager keeps it masked, but
+  the engine logs the value as the rule set writes it, and Coraza has no way to leave it out. The journal
+  (`journalctl --namespace=haprion-waf`) is readable by root and the `adm` group on the node
+  ([The WAF engine](#the-waf-engine)).
 - **Certificates are installed on Supermicro's BMCs only.** Other makers' BMCs - Dell's iDRAC, HPE's iLO,
   Lenovo's XClarity - take a certificate through Redfish's standard certificate service, mostly for a key
   the BMC made itself, and none of them could be tried here. *Check* refuses such a BMC

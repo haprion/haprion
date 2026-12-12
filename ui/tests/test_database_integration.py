@@ -8874,6 +8874,28 @@ class AnObservedMatchIsKeptApart(unittest.TestCase):
             [(942100, False, 1, 1), (942430, False, 1, 1), (942430, True, 2, 2)],
         )
 
+    def test_allow_reads_what_a_finding_matched_by_its_identity(self) -> None:
+        """Review 26-12-12, S1: the value is read for the dialog, not carried in its link."""
+
+        since = self.now - timedelta(days=1)
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+
+            def matched(**asked: Any) -> str:
+                cluster = "ob-a"  # this class's own, as its rows above name it
+                wanted: dict[str, Any] = {
+                    "cluster": cluster,
+                    "object_": "shop",
+                    "rule_id": 942430,
+                    "field": "ARGS:q",
+                    "since": since,
+                }
+                return db.waf_finding_matched(connection, **{**wanted, **asked})
+
+            self.assertEqual(matched(), "x")
+            self.assertEqual(matched(field="ARGS:other"), "")
+            self.assertEqual(matched(object_="other"), "")
+            self.assertEqual(matched(since=self.now + timedelta(days=1)), "")
+
     def test_the_requests_tab_shows_the_observed_or_the_rest(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,

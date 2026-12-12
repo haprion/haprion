@@ -131,6 +131,32 @@ def waf_findings(
     return found
 
 
+def waf_finding_matched(
+    connection: Connection[Any],
+    *,
+    cluster: str,
+    object_: str,
+    rule_id: int,
+    field: str,
+    since: datetime,
+) -> str:
+    """What the rule last matched in that field of that object since then; empty where nothing.
+
+    Read for *Allow…* here, rather than carried in its link, so the value -
+    which can be a request's own text - is in no address, history or proxy
+    log (review 26-12-12, S1).
+    """
+
+    row = connection.execute(
+        "select matched from waf_finding_path"
+        " where cluster = %s and object = %s and rule_id = %s and field = %s"
+        "   and hour >= date_trunc('hour', %s, 'UTC')"
+        " order by last_seen desc limit 1",
+        (cluster, object_, rule_id, field, since),
+    ).fetchone()
+    return str(row[0]) if row else ""
+
+
 #
 # The rule set's IDs start here; below are the exceptions' counters (B273),
 # which count what was let through and are no finding, and the installation's

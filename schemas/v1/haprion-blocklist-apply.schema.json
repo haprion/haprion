@@ -23,7 +23,8 @@
         "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
         "revision": { "type": "integer", "minimum": 1, "maximum": 1000000 },
         "refresh_started": { "type": "boolean", "description": "Whether systemd took the request to run a refresh pass now; the timer's next pass does it otherwise." },
-        "removed": { "type": "boolean", "description": "With remove: whether there was a definition to remove." }
+        "removed": { "type": "boolean", "description": "With remove: whether there was a definition to remove." },
+        "accepted": { "const": true, "description": "With accept: the pass that starts sends the held version, if it is still the one held." }
       },
       "additionalProperties": false
     }

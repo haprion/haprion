@@ -718,9 +718,17 @@ def _certificate_operation(
         # is applied (the helper takes no older box); a removal applies only
         # the revision it was asked for, and the worker deletes the listed after.
         #
-        _only(payload, "name", "revision", "remove")
+        # *Accept* (A3): the version held at that time is sent; no definition
+        # is written, so neither the listed's box nor its fields go along.
+        #
+        _only(payload, "name", "revision", "remove", "accept")
         name = payload.get("name")
         revision = payload.get("revision")
+        accept = payload.get("accept")
+        if accept is not None and (
+            not isinstance(accept, str) or not 0 < len(accept) <= 64 or "remove" in payload
+        ):
+            raise BadPayload("blocklist_apply's accept is the time a version was held, alone")
         if not isinstance(name, str) or not blocklists.NAME.fullmatch(name):
             raise BadPayload("blocklist_apply needs a blocklist's name")
         if type(revision) is not int or not 1 <= revision <= blocklist_store.MAX_REVISION:
@@ -733,7 +741,11 @@ def _certificate_operation(
             raise BadPayload(f"blocklist {name} no longer exists")
         if listed.revision < revision or (remove and listed.revision != revision):
             raise BadPayload(f"blocklist {name} is at revision {listed.revision}, not {revision}")
-        if remove:
+        if accept is not None:
+            request = blocklist_store.build_request(
+                str(request_id), stored=None, name=name, revision=listed.revision, accept=accept
+            )
+        elif remove:
             request = blocklist_store.build_request(
                 str(request_id), stored=None, name=name, revision=listed.revision
             )

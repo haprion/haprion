@@ -81,6 +81,40 @@ class TheReading(unittest.TestCase):
         self.assertEqual((lists[0]["entries"], lists[0]["skipped"]), (14812, 2))
         self.assertEqual(len(lists[1]["error"]), 500)
 
+    def test_a_held_version_is_said_with_how_far_it_grew(self) -> None:
+        """Review 26-12-12, A3: for the poller, and Settings' row with its Accept."""
+
+        blocklist_store.write_state(
+            {
+                "drop": ListState(
+                    fetched_at="2026-11-11T18:00:01+00:00",
+                    attempted_at="2026-11-12T06:00:01+00:00",
+                    entries=1204,
+                    held_at="2026-11-12T06:00:01+00:00",
+                    held_entries=9000,
+                    held_reach="IPv4 addresses grew from 15 000 000 to 120 000 000",
+                ),
+                "community": ListState(
+                    fetched_at="2026-11-12T06:00:02+00:00", attempted_at="2026-11-12T06:00:02+00:00"
+                ),
+            },
+            directory=self.directory,
+        )
+
+        _, document = self.run_helper(request())
+
+        assert_contract("haprion-blocklist-states", json.dumps(document))
+        community, drop = document["result"]["lists"]
+        self.assertIsNone(community["held"])
+        self.assertEqual(
+            drop["held"],
+            {
+                "at": "2026-11-12T06:00:01Z",
+                "entries": 9000,
+                "reach": "IPv4 addresses grew from 15 000 000 to 120 000 000",
+            },
+        )
+
     def test_no_state_file_is_no_list(self) -> None:
         code, document = self.run_helper(request())
 

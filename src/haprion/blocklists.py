@@ -394,6 +394,46 @@ def _public(version: int, first: int, last: int) -> tuple[list[tuple[int, int]],
     return pieces, cut
 
 
+#
+# How far a new version may reach past the last good one before it is held
+# for someone to accept (review 26-12-12, A3). A source can keep its format
+# and change what it says - a mistake upstream, a list taken over - and the
+# refresh sends it to every cluster at once. Measured on Spamhaus DROP, 79
+# versions 2025-01 to 2026-11: 14.48 to 15.79 million IPv4 addresses, the
+# largest step +2.2 %. A version that covers more than twice as much, and at
+# least REACH_FLOOR more, is held; the floor keeps a list of a few addresses
+# free to double. IPv6 is counted in /64 networks, the size one site is
+# given, so a single IPv6 entry does not drown what happens to the IPv4 ones.
+#
+REACH_FACTOR = 2
+REACH_FLOOR = 65_536
+
+
+def reach(networks: Iterable[Network]) -> tuple[int, int]:
+    """How much the networks cover: IPv4 addresses, and IPv6 /64 networks (a longer prefix counts as one)."""
+
+    four = six = 0
+    for network in networks:
+        if network.version == 4:
+            four += network.num_addresses
+        else:
+            six += 1 << max(0, 64 - network.prefixlen)
+    return four, six
+
+
+def grew_too_far(kept: Iterable[Network], fetched: Iterable[Network]) -> str:
+    """What grew past `REACH_FACTOR` and `REACH_FLOOR`, in words; empty where nothing did."""
+
+    for (before, after), unit in zip(
+        zip(reach(kept), reach(fetched), strict=True),
+        ("IPv4 addresses", "IPv6 /64 networks"),
+        strict=True,
+    ):
+        if after > before * REACH_FACTOR and after - before > REACH_FLOOR:
+            return f"{unit} grew from {before:,} to {after:,}".replace(",", " ")
+    return ""
+
+
 def parse(body: bytes) -> Parsed:
     """The networks in a fetched list, or `BlocklistError` when it is not one worth keeping.
 

@@ -63,6 +63,7 @@ CAUGHT = {
         "remove",
     ): "the question is drawn again; the command answers in its contract",
     ("blocklist_form.py", "apply_again"): "the command answers in its own contract",
+    ("blocklist_form.py", "accept"): "the command answers in its own contract",
     (
         "path_list_form.py",
         "_queue",

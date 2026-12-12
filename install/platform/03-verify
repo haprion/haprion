@@ -83,9 +83,9 @@ app_collector	connection_error_minute	SELECT	cluster, dropped, kept, minute, nod
 app_collector	connection_error_minute	UPDATE	dropped, kept
 app_collector	traffic_log	INSERT	backend, bytes, client, cluster, connect_time, event_id, frontend, host, http, method, node, occurred_at, path, queue_time, request_id, request_number, request_time, response_time, rule, server, server_address, status, termination, tls, total_time, waf_id, waf_rules, waf_score
 app_collector	waf_match	INSERT	client, cluster, event_id, field, matched, node, object, observed, occurred_at, path, request_id, rule_id
-app_poller	blocklist_state	INSERT	attempted_at, entries, error, failed_at, fetched_at, name, seen_at, skipped
-app_poller	blocklist_state	SELECT	attempted_at, entries, error, failed_at, fetched_at, name, seen_at, skipped
-app_poller	blocklist_state	UPDATE	attempted_at, entries, error, failed_at, fetched_at, seen_at, skipped
+app_poller	blocklist_state	INSERT	attempted_at, entries, error, failed_at, fetched_at, held_at, held_entries, held_reach, name, seen_at, skipped
+app_poller	blocklist_state	SELECT	attempted_at, entries, error, failed_at, fetched_at, held_at, held_entries, held_reach, name, seen_at, skipped
+app_poller	blocklist_state	UPDATE	attempted_at, entries, error, failed_at, fetched_at, held_at, held_entries, held_reach, seen_at, skipped
 app_poller	cluster_backups	INSERT	cluster, error, outcome, poll_error, result, warnings
 app_poller	cluster_backups	SELECT	cluster, error, observed_at, outcome, poll_error, result, warnings
 app_poller	cluster_backups	UPDATE	error, outcome, poll_error, result, warnings
@@ -176,7 +176,7 @@ app_web	audit_event	SELECT	action, actor, at, cluster, detail, id, request_id
 app_web	blocklist	INSERT	auth, ciphertext, description, every_hours, excepts, key_id, name, revision, secret_revision, updated_by, url, username
 app_web	blocklist	SELECT	auth, created_at, description, every_hours, excepts, key_id, name, revision, updated_at, updated_by, url, username
 app_web	blocklist	UPDATE	auth, ciphertext, description, every_hours, excepts, key_id, revision, secret_revision, updated_at, updated_by, url, username
-app_web	blocklist_state	SELECT	attempted_at, entries, error, failed_at, fetched_at, name, seen_at, skipped
+app_web	blocklist_state	SELECT	attempted_at, entries, error, failed_at, fetched_at, held_at, held_entries, held_reach, name, seen_at, skipped
 app_web	cluster_backups	SELECT	cluster, error, observed_at, outcome, poll_error, result, warnings
 app_web	cluster_certificates	SELECT	cluster, error, observed_at, outcome, poll_error, result, warnings
 app_web	cluster_change	INSERT	base_hash, cluster, document, kind, updated_by

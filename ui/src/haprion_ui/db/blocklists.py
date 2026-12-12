@@ -79,6 +79,11 @@ class BlocklistState:
     entries: int
     skipped: int
     seen_at: datetime
+    held_at: datetime | None = None
+    """When a version that grew too far was held (A3, 0134); None while none is."""
+    held_entries: int = 0
+    held_reach: str = ""
+    """How far it grew, in the refresh's words."""
 
 
 def blocklists(connection: Connection[Any]) -> list[Blocklist]:
@@ -225,7 +230,8 @@ def delete_blocklist(connection: Connection[Any], name: str, revision: int) -> b
 def blocklist_states(connection: Connection[Any]) -> list[BlocklistState]:
     with connection.cursor(row_factory=class_row(BlocklistState)) as cursor:
         cursor.execute(
-            "select name, fetched_at, attempted_at, failed_at, error, entries, skipped, seen_at "
+            "select name, fetched_at, attempted_at, failed_at, error, entries, skipped, seen_at, "
+            "       held_at, held_entries, held_reach "
             "  from blocklist_state order by name"
         )
         return cursor.fetchall()
@@ -243,13 +249,16 @@ def record_blocklist_states(connection: Connection[Any], states: Iterable[Blockl
         for row in rows:
             cursor.execute(
                 "insert into blocklist_state (name, fetched_at, attempted_at, failed_at, error, "
-                "       entries, skipped, seen_at) "
+                "       entries, skipped, seen_at, held_at, held_entries, held_reach) "
                 "values (%(name)s, %(fetched_at)s, %(attempted_at)s, %(failed_at)s, %(error)s, "
-                "        %(entries)s, %(skipped)s, %(seen_at)s) "
+                "        %(entries)s, %(skipped)s, %(seen_at)s, %(held_at)s, %(held_entries)s, "
+                "        %(held_reach)s) "
                 "on conflict (name) do update set fetched_at = excluded.fetched_at, "
                 "       attempted_at = excluded.attempted_at, failed_at = excluded.failed_at, "
                 "       error = excluded.error, entries = excluded.entries, "
-                "       skipped = excluded.skipped, seen_at = excluded.seen_at",
+                "       skipped = excluded.skipped, seen_at = excluded.seen_at, "
+                "       held_at = excluded.held_at, held_entries = excluded.held_entries, "
+                "       held_reach = excluded.held_reach",
                 {
                     "name": row.name,
                     "fetched_at": row.fetched_at,
@@ -259,5 +268,8 @@ def record_blocklist_states(connection: Connection[Any], states: Iterable[Blockl
                     "entries": row.entries,
                     "skipped": row.skipped,
                     "seen_at": row.seen_at,
+                    "held_at": row.held_at,
+                    "held_entries": row.held_entries,
+                    "held_reach": row.held_reach[:500],
                 },
             )

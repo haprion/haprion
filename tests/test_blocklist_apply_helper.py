@@ -219,6 +219,39 @@ class Applying(ApplyFixture):
                 self.assertEqual(code, exit_codes.REFUSED)
                 self.assertEqual(document["error"]["code"], "bad_input")
 
+    def test_accept_asks_the_pass_for_the_held_version_and_writes_no_definition(self) -> None:
+        """Review 26-12-12, A3: the pass does it, under its lock; the helper only asks."""
+
+        held_at = "2026-12-12T20:00:00+00:00"
+        code, document, errors = self.invoke(
+            self.request(
+                accept=held_at,
+                secret_revision=None,
+                url=None,
+                every_hours=None,
+                authorization=None,
+                username=None,
+                description=None,
+                excepts=None,
+                key_id=None,
+                ciphertext=None,
+            )
+        )
+
+        self.assertEqual(code, 0, errors)
+        self.assertEqual(
+            document["result"],
+            {"name": "crowdsec", "revision": 2, "refresh_started": True, "accepted": True},
+        )
+        self.assertEqual((self.state / "crowdsec.accept").read_text(), held_at)
+        self.assertEqual(blocklist_store.read_all(directory=self.lists), ())
+        self.assertEqual(self.started, 1)
+        # Not with remove, and not without a time.
+        for overrides in ({"accept": held_at, "remove": True}, {"accept": ""}):
+            with self.subTest(overrides=overrides):
+                code, document, _ = self.invoke(self.request(**overrides))
+                self.assertEqual(document["outcome"], "failed")
+
     def test_remove_deletes_the_definition_and_the_last_good_list(self) -> None:
         self.invoke(self.request())
         blocklist_store.keep(

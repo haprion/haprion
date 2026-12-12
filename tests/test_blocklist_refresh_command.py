@@ -199,6 +199,29 @@ class TheCommand(RefreshFixture):
         self.assertEqual(code, exit_codes.OK, err)
         self.assertIn(b"198.51.100.0/24", (self.alpha / "blocklists" / "crowdsec.lst").read_bytes())
 
+    def test_accept_sends_the_version_a_pass_held(self) -> None:
+        """Review 26-12-12, A3: held for growing too far, sent when someone accepts it."""
+
+        self.define()
+        self.refresh()
+        self.body = b"192.0.2.0/24\n198.51.100.0/24\n203.0.113.0/24\n"
+        with mock.patch.object(blocklists, "REACH_FLOOR", 100):
+            code, out, err = self.refresh(now=NOW + dt.timedelta(days=1))
+            self.assertEqual(code, exit_codes.OK, err)
+            self.assertIn("crowdsec: held the version of", out)
+            self.assertIn("IPv4 addresses grew from 256 to 768; the last one is kept", out)
+            listed = self.alpha / "blocklists" / "crowdsec.lst"
+            self.assertEqual(listed.read_bytes(), b"192.0.2.0/24\n")
+
+            code, out, err = self.refresh("--accept", "crowdsec", now=NOW + dt.timedelta(days=1))
+
+        self.assertEqual(code, exit_codes.OK, err)
+        self.assertIn(b"203.0.113.0/24", listed.read_bytes())
+        self.assertNotIn("held the version", out)
+        # Nothing held: nothing to accept, and a name it does not know.
+        self.assertEqual(self.refresh("--accept", "crowdsec")[0], exit_codes.BLOCKED)
+        self.assertEqual(self.refresh("--accept", "other")[0], exit_codes.USAGE)
+
     def test_an_unknown_list_or_argument_is_refused(self) -> None:
         self.define()
         self.assertEqual(self.refresh("--list", "other")[0], exit_codes.USAGE)

@@ -8,10 +8,16 @@ exceptions taken out, and deploys the clusters whose files changed through
 whose deploy did not finish is remembered and deployed again by the next pass.
 
 Usage:
-  haprion-blocklist-refresh [--list <name>]... [--force]
+  haprion-blocklist-refresh [--list <name>]... [--force] [--accept <name>]...
 
-  --list <name>  Fetch this list now, whatever its interval says.
-  --force        Fetch every list now.
+  --list <name>    Fetch this list now, whatever its interval says.
+  --force          Fetch every list now.
+  --accept <name>  Send the version of this list that was held for growing too far.
+
+A fetched version that covers more than twice the addresses of the last good
+one from the same source, and more than 65 536 more, is held and not sent: the
+last good one stays, and the pass says how far the new one grew. --accept sends
+it; the web's Accept on Settings does the same.
 
 The state the poller shows on Settings is in /var/lib/haprion/blocklists/.
 """
@@ -51,24 +57,25 @@ def _usage(writer: TextIO) -> int:
     return exit_codes.USAGE
 
 
-def _parse(argv: Sequence[str]) -> tuple[list[str], bool] | None:
+def _parse(argv: Sequence[str]) -> tuple[list[str], bool, list[str]] | None:
     only: list[str] = []
+    accept: list[str] = []
     force = False
     index = 0
     while index < len(argv):
         argument = argv[index]
-        if argument == "--list" and index + 1 < len(argv):
+        if argument in {"--list", "--accept"} and index + 1 < len(argv):
             name = argv[index + 1]
             if not blocklists.NAME.fullmatch(name):
                 return None
-            only.append(name)
+            (only if argument == "--list" else accept).append(name)
             index += 2
         elif argument == "--force":
             force = True
             index += 1
         else:
             return None
-    return only, force
+    return only, force, accept
 
 
 def read_pending(directory: Path) -> set[str]:
@@ -156,7 +163,7 @@ def main(
     parsed = _parse(argv)
     if parsed is None:
         return _usage(errors)
-    only, force = parsed
+    only, force, accept = parsed
 
     def refuse(message: str, code: int) -> int:
         errors.write(f"ERROR: {message}\n")
@@ -191,9 +198,22 @@ def main(
             stored = blocklist_store.read_all(directory=definitions)
         except blocklist_store.StoreError as exc:
             return refuse(str(exc), exit_codes.CONFIG)
-        unknown = sorted(set(only) - {item.definition.name for item in stored})
+        unknown = sorted((set(only) | set(accept)) - {item.definition.name for item in stored})
         if unknown:
             return refuse(f"no blocklist is called {', '.join(unknown)}", exit_codes.USAGE)
+        #
+        # Asked as the web asks it, and done by the pass below, which takes
+        # the held version the state names now (A3).
+        #
+        try:
+            held = blocklist_store.read_state(directory=state)
+            for name in accept:
+                at = held[name].held_at if name in held else None
+                if at is None:
+                    return refuse(f"{name} has no version held to accept", exit_codes.BLOCKED)
+                blocklist_store.request_accept(name, at, directory=state)
+        except blocklist_store.StoreError as exc:
+            return refuse(str(exc), exit_codes.CONFIG)
         try:
             targets = []
             skipped: dict[str, str] = {}
@@ -280,6 +300,11 @@ def main(
             code = exit_codes.PARTIAL
         else:
             writer.write(f"{name}: {item.entries} entries, fetched {item.fetched_at}\n")
+        if item.held_at is not None:
+            writer.write(
+                f"{name}: held the version of {item.held_at}: {item.held_reach}; "
+                f"the last one is kept (--accept {name} sends it)\n"
+            )
     for written in result.written:
         if written.unknown_groups:
             writer.write(

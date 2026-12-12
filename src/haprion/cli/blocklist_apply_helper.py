@@ -8,7 +8,10 @@ revision the secret was last sealed at, writes the definition root-only under
 it: a new list or a new source is fetched and a changed exception reaches the
 nodes by that pass, not by the next timer. `remove`
 deletes the definition; whether an object still names the list is the web's
-check, made before the job is queued.
+check, made before the job is queued. `accept` names a version the refresh
+held for growing too far (review 26-12-12, A3), by the time it was held: the
+pass that starts sends it, if it is still the one held, and writes no
+definition.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ PARAMETERS = frozenset(
         "key_id",
         "ciphertext",
         "remove",
+        "accept",
     }
 )
 SYSTEMCTL = "/usr/bin/systemctl"
@@ -99,9 +103,12 @@ def main(
         remove = parameters.get("remove", False)
         if not isinstance(remove, bool):
             raise ValueError("remove must be true or false")
+        accept = parameters.get("accept")
+        if accept is not None and (not isinstance(accept, str) or not accept or remove):
+            raise ValueError("accept is the time a version was held, and not with remove")
         item = None
         secret_revision = 1
-        if not remove:
+        if accept is None and not remove:
             secret_revision = blocklist_store.check_revision(parameters.get("secret_revision"))
             if secret_revision > revision:
                 raise ValueError("secret_revision is ahead of the revision")
@@ -170,6 +177,37 @@ def main(
             )
         except StoreError as exc:
             return refuse("binding_mismatch", str(exc), exit_codes.BLOCKED)
+
+    if accept is not None:
+        try:
+            blocklist_store.request_accept(name, accept, directory=state)
+        except StoreError as exc:
+            return refuse("dependency_unavailable", str(exc), exit_codes.CONFIG)
+        started = starter()
+        return write_document(
+            writer,
+            envelope(
+                operation=OPERATION,
+                outcome="done",
+                cluster=None,
+                request_id=request.request_id,
+                result={
+                    "name": name,
+                    "revision": revision,
+                    "refresh_started": started,
+                    "accepted": True,
+                },
+                warnings=()
+                if started
+                else (
+                    Message(
+                        "refresh_not_started",
+                        "The refresh did not start now; the timer's next pass sends the list",
+                    ),
+                ),
+            ),
+            0,
+        )
 
     behind: list[str] = []
     try:

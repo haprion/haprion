@@ -35,7 +35,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -81,11 +81,13 @@ class Wanted:
 class Change:
     name: str
     action: str
-    """`create`, `replace`, `apply` (the stored revision again) or `remove`."""
+    """`create`, `replace`, `apply` (the stored revision again), `remove` or `accept`."""
     wanted: Wanted | None = None
     keep: bool = False
     revision: int | None = None
     """The stored revision the step was planned from; None for a list it creates."""
+    held_at: str = ""
+    """With `accept`: the time the version to send was held, as Settings' row names it (A3)."""
 
 
 @dataclass(frozen=True)
@@ -315,6 +317,10 @@ def _queue(
             )
         if change.action == "apply" and existing is not None:
             return blocklist_form.apply_again(connection, existing, actor=actor, via="cli")
+        if change.action == "accept" and existing is not None:
+            return blocklist_form.accept(
+                connection, existing, change.held_at, actor=actor, via="cli"
+            )
         if change.wanted is None:
             raise ApplyError(f"{change.name}: nothing to store", code="internal_error")
         return blocklist_form.save(
@@ -385,6 +391,35 @@ def _public_key() -> DnsProfilePublicKey:
         return read_public_key(settings.dns_profiles_public_key)
     except KeyFileError as exc:
         raise ApplyError(f"the profile key cannot be read: {exc}") from exc
+
+
+def command_accept(args: argparse.Namespace, *, sleep: Callable[[float], None] = time.sleep) -> int:
+    """The version held for growing too far sent, as the page's *Accept* (review 26-12-12, A3).
+
+    None held is no change: one accepted already, or one a later fetch replaced.
+    """
+
+    if not blocklists.NAME.fullmatch(args.name):
+        return tool_answer.refusal(
+            args,
+            OPERATION,
+            "bad_input",
+            f"{args.name!r} is not a blocklist's name: lowercase letters, digits and '-', "
+            "starting with a letter, at most 40 characters",
+            exit_codes.USAGE,
+        )
+
+    def make_plan(connection: Any) -> Plan:
+        existing = db.blocklist(connection, args.name)
+        state = next(
+            (row for row in db.blocklist_states(connection) if row.name == args.name), None
+        )
+        if existing is None or state is None or state.held_at is None:
+            return Plan((), ())
+        held_at = state.held_at.astimezone(UTC).isoformat()
+        return Plan((Change(args.name, "accept", revision=existing.revision, held_at=held_at),), ())
+
+    return _run(args, make_plan, sleep=sleep)
 
 
 def _run(
@@ -576,6 +611,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="seconds to wait for the job; 0 does not wait",
     )
     remove.add_argument("--json", action="store_true")
+    accept = subcommands.add_parser(
+        "accept", help="send the version held for growing too far, as Settings' Accept"
+    )
+    accept.add_argument("name")
+    accept.add_argument(
+        "--wait",
+        type=job_wait.seconds,
+        default=WAIT_SECONDS,
+        help="seconds to wait for the job; 0 does not wait",
+    )
+    accept.add_argument("--json", action="store_true")
     listing = subcommands.add_parser("list", help="the stored lists as Settings shows them")
     listing.add_argument("--json", action="store_true")
     return parser
@@ -589,7 +635,12 @@ def main(argv: list[str] | None = None) -> int:
             args, contract, "not_root", "run this with sudo", exit_codes.NOT_ROOT
         )
     try:
-        commands = {"apply": command_apply, "remove": command_remove, "list": command_list}
+        commands = {
+            "apply": command_apply,
+            "remove": command_remove,
+            "accept": command_accept,
+            "list": command_list,
+        }
         return commands[args.command](args)
     except AdminError as exc:
         return tool_answer.refusal(args, contract, exc.code, str(exc), exc.exit_code)

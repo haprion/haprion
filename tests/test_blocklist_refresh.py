@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import ipaddress
 import os
 import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from haprion import blocklist_refresh, blocklist_store, blocklists
 from haprion.blocklist_refresh import ClusterTarget
@@ -73,7 +75,9 @@ class WhenAListIsDue(unittest.TestCase):
         self.assertFalse(blocklist_refresh.due(_stored(every=24), state, NOW))
 
 
-class APass(unittest.TestCase):
+class _PassCase(unittest.TestCase):
+    """A state directory and two clusters to write to; no tests of its own."""
+
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -106,6 +110,8 @@ class APass(unittest.TestCase):
             self.targets[0].directory.parent / cluster / "blocklists" / f"{name}.lst"
         ).read_bytes()
 
+
+class APass(_PassCase):
     def test_a_state_file_moved_aside_is_read_as_none_and_written_again(self) -> None:
         """The manual's advice for a state file the next release refuses: only the record is lost."""
 
@@ -255,3 +261,126 @@ class APass(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HowFarAVersionReaches(unittest.TestCase):
+    """Review 26-12-12, A3: more than twice the reach, and more than the floor, is too far."""
+
+    @staticmethod
+    def nets(*texts: str) -> tuple[blocklists.Network, ...]:
+        return tuple(ipaddress.ip_network(text) for text in texts)
+
+    def test_ipv6_is_counted_in_64s_and_a_long_prefix_is_one(self) -> None:
+        self.assertEqual(
+            blocklists.reach(self.nets("192.0.2.0/24", "2001:db8::/48", "2001:db8:1::1/128")),
+            (256, 65_536 + 1),
+        )
+
+    def test_twice_and_the_floor_together_are_too_far(self) -> None:
+        kept = self.nets("2001:db8::/48")
+        self.assertEqual(
+            blocklists.grew_too_far(kept, self.nets("2001:db8::/40")),
+            "IPv6 /64 networks grew from 65 536 to 16 777 216",
+        )
+        # Twice as much, but fewer than the floor more: a small list may double.
+        self.assertEqual(
+            blocklists.grew_too_far(self.nets("192.0.2.0/25"), self.nets("192.0.2.0/24")), ""
+        )
+        # Much more, but not twice: a large list growing as it does.
+        self.assertEqual(
+            blocklists.grew_too_far(self.nets("2001:db8::/40"), self.nets("2001:db8::/39")), ""
+        )
+        # Smaller is never held: a list that shrinks lets people through, it blocks no one.
+        self.assertEqual(blocklists.grew_too_far(self.nets("2001:db8::/40"), kept), "")
+
+    def test_ipv4_is_judged_apart_from_ipv6(self) -> None:
+        with mock.patch.object(blocklists, "REACH_FLOOR", 100):
+            self.assertEqual(
+                blocklists.grew_too_far(
+                    self.nets("192.0.2.0/25", "2001:db8::/32"),
+                    self.nets("192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32"),
+                ),
+                "IPv4 addresses grew from 128 to 512",
+            )
+
+
+class AVersionThatGrowsTooFarIsHeld(_PassCase):
+    """A3: the last good version stays on the clusters until the new one is accepted."""
+
+    BIG = b"192.0.2.0/24\n198.51.100.0/24\n203.0.113.0/24\n"
+    SMALL = b"192.0.2.0/24\n198.51.100.7\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        floor = mock.patch.object(blocklists, "REACH_FLOOR", 100)
+        floor.start()
+        self.addCleanup(floor.stop)
+        self._run(_stored(every=1))
+        self.later = NOW + dt.timedelta(hours=1)
+
+    def held(self) -> blocklist_refresh.Pass:
+        self.source.body = self.BIG
+        return self._run(_stored(every=1), now=self.later)
+
+    def test_the_last_good_list_stays_and_the_state_says_how_far_it_grew(self) -> None:
+        state = self.held().states["crowdsec"]
+
+        self.assertEqual(self._file("beta"), self.SMALL)
+        self.assertEqual(state.fetched_at, NOW.isoformat())
+        self.assertEqual((state.attempted_at, state.held_at), (self.later.isoformat(),) * 2)
+        self.assertEqual(state.held_reach, "IPv4 addresses grew from 257 to 768")
+        self.assertEqual((state.entries, state.held_entries), (2, 3))
+        self.assertTrue(blocklist_store.held_path("crowdsec", directory=self.state).exists())
+
+    def test_accept_sends_the_held_version_on_the_next_pass(self) -> None:
+        held_at = self.held().states["crowdsec"].held_at
+        assert held_at is not None
+        blocklist_store.request_accept("crowdsec", held_at, directory=self.state)
+        self.source.error = AssertionError("an accepted version is not fetched again")
+
+        state = self._run(_stored(every=1), now=self.later).states["crowdsec"]
+
+        self.assertEqual(self._file("beta"), self.BIG)
+        self.assertEqual((state.fetched_at, state.entries), (self.later.isoformat(), 3))
+        self.assertIsNone(state.held_at)
+        self.assertFalse(blocklist_store.held_path("crowdsec", directory=self.state).exists())
+
+    def test_an_accept_for_a_version_no_longer_held_is_dropped(self) -> None:
+        self.held()
+        blocklist_store.request_accept("crowdsec", NOW.isoformat(), directory=self.state)
+
+        state = self._run(_stored(every=1), now=self.later).states["crowdsec"]
+
+        self.assertEqual(self._file("beta"), self.SMALL)
+        self.assertIsNotNone(state.held_at)
+        self.assertEqual(list(self.state.glob("*.accept")), [])
+
+    def test_a_fetch_back_within_reach_replaces_the_held_one(self) -> None:
+        self.held()
+        self.source.body = b"192.0.2.0/24\n198.51.100.8\n"
+
+        state = self._run(_stored(every=1), now=self.later + dt.timedelta(hours=1)).states[
+            "crowdsec"
+        ]
+
+        self.assertEqual(self._file("beta"), self.source.body)
+        self.assertIsNone(state.held_at)
+        self.assertFalse(blocklist_store.held_path("crowdsec", directory=self.state).exists())
+
+    def test_a_new_source_s_first_version_is_not_compared(self) -> None:
+        self.source.body = self.BIG
+        moved = _stored(every=1, url="https://example.com/other.txt", revision=2)
+
+        state = self._run(moved, now=self.later).states["crowdsec"]
+
+        self.assertIsNone(state.held_at)
+        self.assertEqual(self._file("beta"), self.BIG)
+
+    def test_a_removed_list_leaves_no_held_version_behind(self) -> None:
+        held_at = self.held().states["crowdsec"].held_at
+        assert held_at is not None
+        blocklist_store.request_accept("crowdsec", held_at, directory=self.state)
+
+        self._run(now=self.later)
+
+        self.assertEqual(sorted(path.name for path in self.state.iterdir()), ["state.json"])

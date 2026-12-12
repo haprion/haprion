@@ -142,6 +142,9 @@ class TheManualIsCurrent(unittest.TestCase):
                 "skipped": "how many lines were skipped",
                 "source": "which source it came from",
                 "kept_source": "which source it came from",
+                "held_at": "a version held for growing too far: when it was held",
+                "held_entries": "what it holds",
+                "held_reach": "how far it grew",
             },
             bmc_targets.TargetState: {
                 "address": "its address and port (read again from the certificate registry)",

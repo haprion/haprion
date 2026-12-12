@@ -17,7 +17,7 @@
   "additionalProperties": true,
   "$defs": {
     "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
-    "action": { "enum": ["create", "replace", "apply", "remove"] },
+    "action": { "enum": ["create", "replace", "apply", "remove", "accept"] },
     "blocklists_apply_result": {
       "type": "object",
       "required": ["changed", "check", "changes", "jobs", "unchanged"],

@@ -21,7 +21,7 @@ from __future__ import annotations
 import urllib.parse
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -222,7 +222,15 @@ def removal(connection: Any, name: str) -> list_removal.Removal:
 
 
 def _audit(
-    connection: Any, job: db.Job, *, actor: str, name: str, revision: int, remove: bool, via: str
+    connection: Any,
+    job: db.Job,
+    *,
+    actor: str,
+    name: str,
+    revision: int,
+    remove: bool,
+    via: str,
+    accept: str = "",
 ) -> None:
     detail: dict[str, Any] = {
         "operation": OPERATION,
@@ -233,6 +241,8 @@ def _audit(
     }
     if remove:
         detail["remove"] = True
+    if accept:
+        detail["accept"] = accept
     db.record_audit_event(
         connection,
         actor=actor,
@@ -349,6 +359,40 @@ def apply_again(connection: Any, existing: db.Blocklist, *, actor: str, via: str
         revision=existing.revision,
         remove=False,
         via=via,
+    )
+    connection.commit()
+    return job
+
+
+def accept(
+    connection: Any, existing: db.Blocklist, held_at: str, *, actor: str, via: str
+) -> db.Job:
+    """Queue *Accept*: the version held at `held_at` is sent, if it is still the one held (A3)."""
+
+    try:
+        datetime.fromisoformat(held_at)
+    except ValueError:
+        raise FormProblem("That is not the time a version was held.", code="bad_input") from None
+    try:
+        job = db.queue_job(
+            connection,
+            operation=OPERATION,
+            cluster=None,
+            payload={"name": existing.name, "revision": existing.revision, "accept": held_at},
+            idempotency_key=uuid4(),
+        )
+    except db.CertificateBusy as busy:
+        connection.rollback()
+        raise FormProblem(refusals.conflict_sentence(busy), code="operation_locked") from None
+    _audit(
+        connection,
+        job,
+        actor=actor,
+        name=existing.name,
+        revision=existing.revision,
+        remove=False,
+        via=via,
+        accept=held_at,
     )
     connection.commit()
     return job
@@ -480,7 +524,9 @@ class Row:
     status_tone: str
     job_href: str
     button: str = ""
-    """`apply_again` for a row root's file does not match; `""` otherwise."""
+    """`apply_again` for a row root's file does not match, `accept` for a held version; `""` otherwise."""
+    held_at: str = ""
+    """The time a held version was fetched, which *Accept* names it by (A3)."""
     stored: bool = True
     """Whether the database has the row: false for a definition only the manager's file has."""
 
@@ -604,6 +650,14 @@ def rows(
             if item.excepts:
                 addresses += f" · {len(item.excepts)} excepted"
         fetched, tone, title = _fetched(state)
+        #
+        # A version held for growing too far (A3): the row says how far, and
+        # that the last one is what the clusters still have.
+        #
+        held_at = ""
+        if state is not None and state.held_at is not None:
+            fetched, tone = f"Held: {state.held_reach}; the last one is kept", "warning"
+            held_at = state.held_at.astimezone(UTC).isoformat()
         job = latest.get(item.name)
         status, status_tone, job_href = _status(item, job, writes=writes)
         if (
@@ -635,7 +689,10 @@ def rows(
                     job_href=job_href,
                     button="apply_again"
                     if writes and status in {NOT_APPLIED, "Apply failed"}
+                    else "accept"
+                    if writes and held_at and not status
                     else "",
+                    held_at=held_at,
                 ),
             )
         )

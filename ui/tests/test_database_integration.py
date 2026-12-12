@@ -5750,6 +5750,19 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
 
         self.assertEqual([(row.name, row.entries) for row in found], [("community", 12)])
         self.assertEqual(len(found[0].error), 500)
+        self.assertIsNone(found[0].held_at)
+        #
+        # A version held for growing too far (A3, 0134), and the moment it
+        # was held, read back as the same moment the refresh wrote.
+        #
+        held = replace(state("community"), held_at=at, held_entries=9000, held_reach="y" * 600)
+        with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as poller_connection:
+            db.record_blocklist_states(poller_connection, [held])
+            poller_connection.commit()
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as web:
+            (found_held,) = db.blocklist_states(web)
+        self.assertEqual((found_held.held_at, found_held.held_entries), (at, 9000))
+        self.assertEqual(len(found_held.held_reach), 500)
 
     def test_the_poller_writes_the_list_files_whole_and_the_web_reads_them(self) -> None:
         """B534, 0125: a file the reading no longer has goes; the web only reads."""
@@ -13646,6 +13659,10 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             ).fetchall()
         self.assertTrue(rows)
         self.assertTrue(all(valid for _, valid in rows), rows)
+
+    def test_a_dump_at_0133_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0134 adds a blocklist version held for growing too far, and its grants (A3).
+        self.restored_from("0133", grants_differ="0133 has no held_at on blocklist_state (0134)")
 
     def test_a_dump_at_0132_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0133 adds where a request went, its grant, its view column and its index per day (A1).

@@ -55,6 +55,17 @@ def result(states: Mapping[str, ListState]) -> dict[str, Any]:
                 "error": state.error[:MAX_ERROR],
                 "entries": state.entries,
                 "skipped": state.skipped,
+                #
+                # A version held for growing too far (A3): when, what it
+                # holds, and how far it reached past the kept one.
+                #
+                "held": None
+                if state.held_at is None
+                else {
+                    "at": _time(state.held_at),
+                    "entries": state.held_entries,
+                    "reach": state.held_reach[:MAX_ERROR],
+                },
             }
             for name, state in sorted(states.items())
         ]

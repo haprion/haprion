@@ -1175,6 +1175,16 @@ def record_blocklist_states(pool: Any, completed: Any, *, asked: str, at: dateti
             datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
         )
 
+    def held(entry: Mapping[str, Any]) -> dict[str, Any]:
+        found = entry.get("held")
+        if not isinstance(found, dict):
+            return {}
+        return {
+            "held_at": when(found["at"]),
+            "held_entries": found["entries"],
+            "held_reach": found["reach"],
+        }
+
     try:
         states = [
             db.BlocklistState(
@@ -1186,6 +1196,7 @@ def record_blocklist_states(pool: Any, completed: Any, *, asked: str, at: dateti
                 entries=entry["entries"],
                 skipped=entry["skipped"],
                 seen_at=at,
+                **held(entry),
             )
             for entry in reading["result"]["lists"]
         ]

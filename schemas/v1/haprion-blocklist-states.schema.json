@@ -38,7 +38,23 @@
               "failed_at": { "$ref": "#/$defs/time" },
               "error": { "type": "string", "maxLength": 500 },
               "entries": { "type": "integer", "minimum": 0, "maximum": 1000000 },
-              "skipped": { "type": "integer", "minimum": 0, "maximum": 1000000 }
+              "skipped": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+              "held": {
+                "description": "A version held for covering much more than the kept one; null where none is.",
+                "oneOf": [
+                  { "type": "null" },
+                  {
+                    "type": "object",
+                    "required": ["at", "entries", "reach"],
+                    "properties": {
+                      "at": { "$ref": "#/$defs/time" },
+                      "entries": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+                      "reach": { "type": "string", "minLength": 1, "maxLength": 500 }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              }
             },
             "additionalProperties": false
           }

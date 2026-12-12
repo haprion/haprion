@@ -2068,6 +2068,15 @@ again after an hour. An empty answer is a failure too: an empty list would refus
 fetch from a new URL fails, the list from the old URL stays in effect and the row says it is from the
 previous source, until a fetch from the new one succeeds.
 
+**When a list grows too far at once,** the new version is held and the last one stays in effect. A source
+can keep its format and change what it says, and the refresh sends a list to every cluster at once. A
+version that covers more than twice the addresses of the last one from the same source, and more than
+65 536 more, is held: the row says how far it grew, such as *Held: IPv4 addresses grew from 15 000 000 to
+120 000 000; the last one is kept*, and **Accept** sends it. IPv6 is counted in /64 networks. A large list
+varies by a few per cent between versions, so a real list does not get near this. A later fetch that comes
+back within reach replaces the held version as any fetch does. A list's first fetch, and the first from a
+new URL, are not compared.
+
 **When a list does not reach the nodes,** *Needs attention* names the node that does not have the current
 list. It does the same when the manager has not tried a list for much longer than its interval, which
 means the refresh timer has stopped. A source that answers slowly is given up after 30 seconds in all,
@@ -2099,8 +2108,9 @@ row over it. A definition with no row is *Only on the manager*; its password or 
 into a row, so make the list again under the same name and its apply takes the definition over.
 
 **From the terminal.** `haprion-blocklists apply <file>` stores and applies the lists in a file, as the
-form does, and `haprion-blocklists remove <name>` removes one. `haprion-blocklists list` (`--json`) shows
-the rows the card does. The command waits for the worker to finish each change (`--wait`, 300 seconds by default); `--wait 0`
+form does, and `haprion-blocklists remove <name>` removes one. `haprion-blocklists accept <name>` sends a
+held version, as **Accept** does, and `haprion-blocklist-refresh --accept <name>` does it in the refresh
+itself. `haprion-blocklists list` (`--json`) shows the rows the card does. The command waits for the worker to finish each change (`--wait`, 300 seconds by default); `--wait 0`
 queues one change and says where it stands, and is refused before anything is queued for a file with more
 than one change. A file that changes a list's URL,
 authorization or username carries the list's `secret` again. A list someone else changes while the command
@@ -6508,8 +6518,7 @@ sudo mv /var/lib/haprion/bmc/state.json /var/lib/haprion/bmc/state.json.old
 
 What is lost is what the file recorded. The blocklists' file holds, for each list, when it was last
 fetched and last tried, what the last attempt said, how many addresses the kept list holds and how
-many lines were skipped, and which source it came from. Without it every list is fetched at the next
-refresh, and the lists already kept stay in use until then. The BMCs' file holds, for each BMC, its
+many lines were skipped, which source it came from, and a version held for growing too far: when it was held, what it holds and how far it grew. Without it every list is fetched at the next refresh, and the lists already kept stay in use until then; a held version is held again if it still grows that far. The BMCs' file holds, for each BMC, its
 address and port (read again from the certificate registry), when it was asked and when it answered,
 the certificate it served, the last install attempt and whether one is running. Each BMC shows
 *unknown* until the next sweep has asked it, and the record of a failed attempt is gone, so the sweep

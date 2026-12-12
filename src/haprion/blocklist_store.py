@@ -30,8 +30,9 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,11 @@ class ListState:
     """`source_key` of what the last attempt fetched from."""
     kept_source: str = ""
     """`source_key` of what the kept list was fetched from; another than `source` after a source change that failed."""
+    held_at: str | None = None
+    """When a version that grew past `grew_too_far` was fetched and held; None while none is (A3)."""
+    held_entries: int = 0
+    held_reach: str = ""
+    """What grew, in words: "IPv4 addresses grew from 15 000 000 to 120 000 000"."""
 
 
 def source_key(definition: blocklists.Definition, secret_revision: int) -> str:
@@ -361,6 +367,8 @@ def forget(name: str, *, directory: Path = STATE) -> None:
         pass
     except OSError as exc:
         raise StoreError(f"the kept list of {name} could not be removed: {exc.strerror}") from exc
+    release_held(name, directory=directory)
+    (directory / f"{blocklists.checked_name(name)}{ACCEPT_SUFFIX}").unlink(missing_ok=True)
     states = read_state(directory=directory)
     if name in states:
         del states[name]
@@ -435,6 +443,113 @@ def list_path(name: str, *, directory: Path = STATE) -> Path:
     return directory / f"{blocklists.checked_name(name)}{LIST_SUFFIX}"
 
 
+HELD_SUFFIX = ".held"
+
+
+def held_path(name: str, *, directory: Path = STATE) -> Path:
+    return directory / f"{blocklists.checked_name(name)}{HELD_SUFFIX}"
+
+
+def hold(name: str, networks: tuple[blocklists.Network, ...], *, directory: Path = STATE) -> None:
+    """Keep a version too far from the last good one beside it, until it is accepted (A3)."""
+
+    atomic_file.write(held_path(name, directory=directory), blocklists.render(networks), mode=0o600)
+
+
+def release_held(name: str, *, directory: Path = STATE) -> None:
+    """The held version is no longer waiting: a later fetch came back within reach, or it was accepted."""
+
+    held_path(name, directory=directory).unlink(missing_ok=True)
+
+
+ACCEPT_SUFFIX = ".accept"
+
+
+def request_accept(name: str, held_at: str, *, directory: Path = STATE) -> None:
+    """Ask the next refresh pass to send the version held at `held_at` (*Accept*, A3).
+
+    Asked, not done: a pass may be running, and the state is the pass's to
+    write, under its lock. The time names the version that was shown, so one
+    held after it is not accepted in its place.
+    """
+
+    if len(held_at) > 64 or not held_at.isascii():
+        raise StoreError("held_at is not a time this state wrote")
+    atomic_file.write(
+        directory / f"{blocklists.checked_name(name)}{ACCEPT_SUFFIX}",
+        held_at.encode("ascii"),
+        mode=0o600,
+    )
+
+
+def accept_requested(names: Iterable[str], *, directory: Path = STATE) -> tuple[str, ...]:
+    """Do what was asked of `names`, in a pass under its lock: the lists whose held version is now kept.
+
+    A request for a version that is no longer the one held - accepted, or
+    replaced by a later fetch - is dropped.
+    """
+
+    accepted = []
+    for name in names:
+        path = directory / f"{blocklists.checked_name(name)}{ACCEPT_SUFFIX}"
+        try:
+            asked = path.read_bytes().decode("ascii", "replace")
+        except FileNotFoundError:
+            continue
+        state = read_state(directory=directory).get(name)
+        current = state is not None and _same_moment(state.held_at, asked)
+        if current and accept_held(name, directory=directory) is not None:
+            accepted.append(name)
+        path.unlink(missing_ok=True)
+    return tuple(accepted)
+
+
+def _same_moment(held_at: str | None, asked: str) -> bool:
+    """Whether the two name one time, however each was written (the web reads it back from PostgreSQL)."""
+
+    if held_at is None:
+        return False
+    try:
+        return datetime.fromisoformat(held_at) == datetime.fromisoformat(asked)
+    except ValueError:
+        return False
+
+
+def accept_held(name: str, *, directory: Path = STATE) -> int | None:
+    """Make the held version the kept one (*Accept*, A3); its entries, or None when none was held.
+
+    The state says the list was fetched when the held version was, so the
+    refresh that follows sends it on and the next fetch compares with it.
+    """
+
+    path = held_path(name, directory=directory)
+    try:
+        body = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise StoreError(f"the held list of {name} could not be read: {exc.strerror}") from exc
+    try:
+        networks = blocklists.parse(body).networks
+    except blocklists.BlocklistError as exc:
+        raise StoreError(f"the held list of {name} is not a list: {exc}") from exc
+    states = read_state(directory=directory)
+    state = states.get(name, ListState())
+    keep(name, networks, directory=directory)
+    states[name] = replace(
+        state,
+        fetched_at=state.held_at or state.fetched_at,
+        entries=len(networks),
+        kept_source=state.source,
+        held_at=None,
+        held_entries=0,
+        held_reach="",
+    )
+    write_state(states, directory=directory)
+    release_held(name, directory=directory)
+    return len(networks)
+
+
 def keep(name: str, networks: tuple[blocklists.Network, ...], *, directory: Path = STATE) -> None:
     """Keep a good list as fetched, before exceptions, so an exception changes it without a fetch."""
 
@@ -497,8 +612,12 @@ def build_request(
     secret_revision: int = 1,
     key_id: str | None = None,
     ciphertext: bytes | None = None,
+    accept: str | None = None,
 ) -> str:
     """The request the worker sends the apply helper; `stored` None removes the definition.
+
+    `accept`, with `stored` None, is *Accept* instead (A3): the time the
+    version to send was held at, and no definition is written.
 
     The box travels base64 inside the JSON, as a DNS profile's does, and the
     helper holds it to the list's name and source and to `secret_revision`, the
@@ -506,7 +625,9 @@ def build_request(
     """
 
     parameters: dict[str, Any] = {"name": name, "revision": revision}
-    if stored is None:
+    if accept is not None:
+        parameters["accept"] = accept
+    elif stored is None:
         parameters["remove"] = True
     else:
         parameters.update(

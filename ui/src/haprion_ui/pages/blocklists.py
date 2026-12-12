@@ -448,6 +448,39 @@ def build_router(config: Config) -> APIRouter:
         _await(request, job.id)
         return RedirectResponse(CARD, status_code=303)
 
+    @router.post("/settings/blocklists/{name}/accept")
+    def blocklist_accept(
+        request: Request,
+        name: str,
+        csrf_token: Annotated[str, Form(max_length=128)],
+        held_at: Annotated[str, Form(max_length=64)],
+    ) -> Response:
+        """*Accept*: send the version held for growing too far (review 26-12-12, A3)."""
+
+        gate = admin_write_gate(config, request)
+        if not isinstance(gate, AuthenticatedSession):
+            return gate
+        token = request.cookies.get(auth.SESSION_COOKIE, "")
+        if not auth.csrf_token_is_valid(token, csrf_token):
+            return forbidden_page(request, config)
+        with request.app.state.pool.connection() as connection:
+            existing = db.blocklist(connection, name)
+            if existing is None:
+                refused = GONE
+            else:
+                try:
+                    job = blocklist_form.accept(
+                        connection, existing, held_at, actor=gate.username, via="web"
+                    )
+                except blocklist_form.FormProblem as problem:
+                    refused = str(problem)
+                else:
+                    refused = ""
+        if refused:
+            return refusal_page(request, config, refused, back=CARD, status_code=409)
+        _await(request, job.id)
+        return RedirectResponse(CARD, status_code=303)
+
     def _not_fetched(request: Request, name: str) -> str:
         """Why the list cannot be added yet, or "" when it has been fetched."""
 

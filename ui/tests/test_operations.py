@@ -407,6 +407,22 @@ class ApplyingABlocklist(unittest.TestCase):
         with self.assertRaisesRegex(operations.BadPayload, "revision 3, not 2"):
             self.prepare({"name": "crowdsec", "revision": 2, "remove": True})
 
+    def test_accept_carries_the_held_time_and_neither_the_row_nor_its_box(self) -> None:
+        """Review 26-12-12, A3."""
+
+        held_at = "2026-12-12T20:00:00+00:00"
+        parameters = json.loads(
+            self.prepare({"name": "crowdsec", "revision": 3, "accept": held_at}).request
+        )["parameters"]
+        self.assertEqual(parameters, {"name": "crowdsec", "revision": 3, "accept": held_at})
+        for payload in (
+            {"name": "crowdsec", "revision": 3, "accept": held_at, "remove": True},
+            {"name": "crowdsec", "revision": 3, "accept": ""},
+            {"name": "crowdsec", "revision": 3, "accept": 7},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(operations.BadPayload):
+                self.prepare(payload)
+
     def test_a_row_that_is_gone_or_a_bad_payload_is_refused(self) -> None:
         with self.assertRaisesRegex(operations.BadPayload, "no longer exists"):
             self.prepare({"name": "crowdsec", "revision": 3}, row=None)

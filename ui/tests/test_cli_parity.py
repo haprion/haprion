@@ -117,6 +117,7 @@ REFUSED_CALLS: dict[str, list[str]] = {
     "haprion-api-token revoke": ["revoke", "no-such-token"],
     "haprion-blocklists apply": ["apply", "/nonexistent.yaml"],
     "haprion-blocklists remove": ["remove", "Bad Name!"],
+    "haprion-blocklists accept": ["accept", "Bad Name!"],
     "haprion-path-lists apply": ["apply", "/nonexistent.yaml"],
     "haprion-path-lists remove": ["remove", "Bad Name!"],
     "haprion-backup-schedule": [*BAD_CLUSTER, "--time", "03:00"],
@@ -310,6 +311,9 @@ PARITY: dict[str, Command | Gap | NotASetting] = {
     ),
     "/settings/blocklists/{name}/remove": Command(
         "haprion-blocklists remove", "haprion-blocklists-apply"
+    ),
+    "/settings/blocklists/{name}/accept": Command(
+        "haprion-blocklists accept", "haprion-blocklists-apply"
     ),
     "/settings/blocklists/{name}/add-to-proxies": Command(
         "haprion-objects apply", "haprion-objects-apply"

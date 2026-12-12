@@ -22,6 +22,13 @@ says; a changed exception, interval or description is not a new source. When
 that first fetch fails the last good list stays and is sent on - dropping it
 would refuse every publish naming the list - and the state says in its error
 that the list kept is from the previous source, for as long as it is.
+
+A fetched version that reaches much further than the last good one from the
+same source - more than twice the addresses, and more than a few more - is
+held beside it and not sent (review 26-12-12, A3): the last good one stays,
+the state says how far the new one grew, and *Accept* on Settings, or
+`haprion-blocklist-refresh --accept <name>`, sends it. A later fetch that
+comes back within reach replaces it as any fetch does.
 """
 
 from __future__ import annotations
@@ -121,7 +128,32 @@ def fetch_one(
         return replace(
             previous, attempted_at=stamp, failed_at=stamp, error=reason, source=stored.source
         )
-    blocklist_store.keep(stored.definition.name, parsed.networks, directory=state_directory)
+    name = stored.definition.name
+    #
+    # A version that reaches much further than the last good one from the same
+    # source is held, and the last good one stays (A3). A list's first fetch,
+    # and the first from a new source, have nothing to be compared with.
+    #
+    kept = (
+        blocklist_store.kept(name, directory=state_directory)
+        if previous.fetched_at is not None and previous.kept_source == stored.source
+        else None
+    )
+    grew = blocklists.grew_too_far(kept, parsed.networks) if kept is not None else ""
+    if grew:
+        blocklist_store.hold(name, parsed.networks, directory=state_directory)
+        return replace(
+            previous,
+            attempted_at=stamp,
+            failed_at=None,
+            error="",
+            source=stored.source,
+            held_at=stamp,
+            held_entries=len(parsed.networks),
+            held_reach=grew,
+        )
+    blocklist_store.keep(name, parsed.networks, directory=state_directory)
+    blocklist_store.release_held(name, directory=state_directory)
     return ListState(
         fetched_at=stamp,
         attempted_at=stamp,
@@ -214,6 +246,9 @@ def run(
     if now.tzinfo is None:
         raise ValueError("the time of a pass is in UTC, with its zone")
     stored = tuple(definitions)
+    blocklist_store.accept_requested(
+        (item.definition.name for item in stored), directory=state_directory
+    )
     states = dict(blocklist_store.read_state(directory=state_directory))
     for item in stored:
         name = item.definition.name
@@ -225,9 +260,14 @@ def run(
     defined = {item.definition.name for item in stored}
     states = {name: state for name, state in states.items() if name in defined}
     blocklist_store.write_state(states, directory=state_directory)
-    for path in state_directory.glob(f"*{blocklist_store.LIST_SUFFIX}"):
-        if path.stem not in defined and blocklists.NAME.fullmatch(path.stem):
-            path.unlink()
+    for suffix in (
+        blocklist_store.LIST_SUFFIX,
+        blocklist_store.HELD_SUFFIX,
+        blocklist_store.ACCEPT_SUFFIX,
+    ):
+        for path in state_directory.glob(f"*{suffix}"):
+            if path.stem not in defined and blocklists.NAME.fullmatch(path.stem):
+                path.unlink()
     written: list[Written] = []
     served: set[str] = set()
     for item in stored:

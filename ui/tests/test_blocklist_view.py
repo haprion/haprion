@@ -180,6 +180,34 @@ class ThePollerReading(unittest.TestCase):
         self.assertIsNone(states[1].fetched_at)
         self.assertEqual(states[1].error, "the source answered 503")
 
+    def test_a_held_version_is_recorded_with_its_time_its_entries_and_its_reach(self) -> None:
+        """Review 26-12-12, A3: an older helper's reading, without `held`, is none held."""
+
+        reading = {
+            "lists": [
+                {
+                    **STATES["lists"][0],
+                    "held": {
+                        "at": "2026-11-12T06:00:02Z",
+                        "entries": 9000,
+                        "reach": "IPv4 addresses grew from 15 to 120",
+                    },
+                },
+                STATES["lists"][1],
+            ]
+        }
+        (states,) = self.poll(manager_readings(reading)).call_args.args[1:]
+
+        self.assertEqual(
+            (states[0].held_at, states[0].held_entries, states[0].held_reach),
+            (
+                datetime(2026, 11, 12, 6, 0, 2, tzinfo=UTC),
+                9000,
+                "IPv4 addresses grew from 15 to 120",
+            ),
+        )
+        self.assertIsNone(states[1].held_at)
+
     def test_a_reading_that_did_not_answer_leaves_the_rows(self) -> None:
         recorded = self.poll(manager_readings(None, exit_code=74))
         recorded.assert_not_called()
@@ -329,6 +357,22 @@ class TheCardRows(unittest.TestCase):
         self.assertTrue(row.fetched.startswith("Failed · kept "), row.fetched)
         self.assertEqual(row.fetched_tone, "warning")
         self.assertIn("the source answered 503", row.fetched_title)
+
+    def test_a_held_version_says_how_far_it_grew_and_offers_accept(self) -> None:
+        """Review 26-12-12, A3: the clusters keep the last one until someone accepts the new."""
+
+        held = state_row(
+            held_at=NOW, held_entries=9000, held_reach="IPv4 addresses grew from 15 to 120"
+        )
+        row = self.rows(held)
+        self.assertEqual(
+            (row.fetched, row.fetched_tone),
+            ("Held: IPv4 addresses grew from 15 to 120; the last one is kept", "warning"),
+        )
+        self.assertEqual((row.button, row.held_at), ("accept", NOW.isoformat()))
+        # A reader is told, and offered nothing.
+        (read_only,) = blocklist_form.rows([blocklist_row()], [held], {}, writes=False)
+        self.assertEqual(read_only.button, "")
 
     def test_never_fetched_is_said_and_holds_no_count(self) -> None:
         self.assertEqual(self.rows(None).fetched, "Not fetched yet")
@@ -578,6 +622,44 @@ class ApplyingABlocklistAgain(BlocklistRouteTestCase):
             follow_redirects=False,
         )
         self.assertEqual(forged.status_code, 403)
+
+
+class AcceptingAHeldVersion(BlocklistRouteTestCase):
+    def test_the_button_queues_the_held_version_by_its_time(self) -> None:
+        """Review 26-12-12, A3."""
+
+        self.blocklists = [blocklist_row(revision=3)]
+        self.blocklist_states = [
+            state_row(
+                held_at=NOW, held_entries=9000, held_reach="IPv4 addresses grew from 15 to 120"
+            )
+        ]
+        client = self.admin()
+        page = client.get("/settings").text
+        self.assertIn('action="/settings/blocklists/community/accept"', page)
+        self.assertIn(f'name="held_at" value="{NOW.isoformat()}"', page)
+
+        token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
+        response = client.post(
+            "/settings/blocklists/community/accept",
+            data={auth.CSRF_FIELD: token, "held_at": NOW.isoformat()},
+            follow_redirects=False,
+        )
+        self.assertEqual(response.status_code, 303)
+        (job,) = self.queued
+        self.assertEqual(
+            job["payload"], {"name": "community", "revision": 3, "accept": NOW.isoformat()}
+        )
+        for data, status in (
+            ({auth.CSRF_FIELD: "forged", "held_at": NOW.isoformat()}, 403),
+            ({auth.CSRF_FIELD: token, "held_at": "not a time"}, 409),
+        ):
+            with self.subTest(data=data):
+                answer = client.post(
+                    "/settings/blocklists/community/accept", data=data, follow_redirects=False
+                )
+                self.assertEqual(answer.status_code, status)
+        self.assertEqual(len(self.queued), 1)
 
 
 class SavingABlocklist(BlocklistRouteTestCase):

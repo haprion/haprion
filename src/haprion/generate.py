@@ -85,17 +85,19 @@ from haprion.proxy_model import (
     Waf,
     WafException,
     advanced_authority_files,
+    answers_for,
     block_minutes,
     certificate_uses,
     is_range,
     is_wildcard,
+    redirect_destination,
     server_name,
     wildcard_expression,
     wildcard_matches,
 )
 from haprion.release_layout import CRT_LIST_TARGET, TLS_TARGET
 from haprion.reservations import NOTHING_RESERVED, Reservations
-from haprion.route_match import order_routes
+from haprion.route_match import order_routes, select
 from haprion.tls_policy import (
     BACKEND_POLICIES,
     TLS_POLICIES,
@@ -630,6 +632,7 @@ def generate(
     ordered = sorted(proxies, key=lambda proxy: proxy.name)
     _refuse_duplicate_names(ordered)
     _refuse_shared_hostnames(ordered)
+    _refuse_redirect_loops(ordered)
     _refuse_shared_backend_names(ordered)
     _refuse_shared_section_names(ordered)
     _refuse_cache_beyond_the_cluster_s(ordered)
@@ -2113,6 +2116,69 @@ def _refuse_shared_hostnames(proxies: Sequence[Proxy]) -> None:
                     f"{hostname} is claimed by both {owners[hostname]} and {proxy.name}"
                 )
             owners[hostname] = proxy.name
+
+
+def _refuse_redirect_loops(proxies: Sequence[Proxy]) -> None:
+    """A redirect that comes back to its own route through other objects is refused.
+
+    The model refuses a loop within one object (B577), and only sees that one.
+    Here every object is in view, so a redirect is followed on: to the object
+    the cluster gives its host to - an exact name before a `*.suffix` one, as
+    the frontend decides (B278); names are the cluster's one each
+    (`_refuse_shared_hostnames`) - to the route that wins its path there, and
+    on while that is a redirect too. It stops where the address leaves the
+    cluster: a name no object has, or a port other than 80 and 443
+    (`redirect_destination`). Back at the route it started from, the browser
+    would go round until it gives up, so it is refused, in the form a page
+    shows beside the route (review 26-12-12, L2).
+    """
+
+    web = [proxy for proxy in proxies if proxy.routes]
+    exact = {
+        hostname: proxy
+        for proxy in web
+        for hostname in proxy.hostnames
+        if not is_wildcard(hostname)
+    }
+    wildcard = [proxy for proxy in web if any(is_wildcard(name) for name in proxy.hostnames)]
+    ordered = {proxy.name: order_routes(proxy.routes) for proxy in web}
+
+    def onward(location: str) -> tuple[Proxy, Route] | None:
+        destination = redirect_destination(location)
+        if destination is None:
+            return None
+        host, path = destination
+        owner = exact.get(host) or next(
+            (proxy for proxy in wildcard if answers_for(proxy.hostnames, host)), None
+        )
+        if owner is None:
+            return None
+        chosen = select(ordered[owner.name], path)
+        return None if chosen is None else (owner, chosen)
+
+    for proxy in web:
+        for index, route in enumerate(proxy.routes):
+            if route.redirect is None:
+                continue
+            passed: list[str] = []
+            current: tuple[Proxy, Route] | None = (proxy, route)
+            seen: list[Route] = []
+            while current is not None and current[1].redirect is not None:
+                if any(current[1] is earlier for earlier in seen):
+                    break
+                seen.append(current[1])
+                current = onward(current[1].redirect.location)
+                if current is None:
+                    break
+                if current[1] is route:
+                    if not passed:
+                        break
+                    raise GeneratorError(
+                        f"{proxy.name}.routes[{index}].redirect.location leads back to this "
+                        f"route, {route.path}, through {', '.join(passed)}: a redirect loop"
+                    )
+                if current[0].name != proxy.name and current[0].name not in passed:
+                    passed.append(current[0].name)
 
 
 def _frontend_name(vip: Vip, protocol: str) -> str:

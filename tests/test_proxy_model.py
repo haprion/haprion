@@ -1915,6 +1915,36 @@ class ARouteMayAnswerInsteadOfForwarding(unittest.TestCase):
 
         self.assertIn("absolute", str(raised.exception))
 
+    def test_a_location_without_a_host_or_with_a_port_that_is_none_is_refused(self) -> None:
+        """`http://` passed the prefix test and sent the browser nowhere (review 26-12-12, L2)."""
+
+        for location in (
+            "http://",
+            "https:///destination",
+            "https://:443/",
+            "https://example.net:0/",
+            "https://example.net:99999/",
+            "https://example.net:port/",
+            "https://exa_mple.net/",
+        ):
+            with self.subTest(location), self.assertRaises(ModelError):
+                load_proxy(
+                    "shop",
+                    self.route(f"  - path: /old\n    redirect:\n      location: '{location}'\n"),
+                )
+
+    def test_a_location_with_an_address_or_a_port_of_its_own_loads(self) -> None:
+        for location in (
+            "https://192.0.2.10/new",
+            "https://[2001:db8::1]:8443/new",
+            "http://example.net:8080",
+        ):
+            with self.subTest(location):
+                load_proxy(
+                    "shop",
+                    self.route(f"  - path: /old\n    redirect:\n      location: '{location}'\n"),
+                )
+
 
 class ARedirectMayNotLeadBackToItself(unittest.TestCase):
     """A route ignores a trailing slash, so `/docs` -> `/docs/` is a loop (B577)."""
@@ -1961,6 +1991,13 @@ class ARedirectMayNotLeadBackToItself(unittest.TestCase):
                 self.redirect("/a", "https://shop.example.com/b")
                 + self.redirect("/b", "https://shop.example.com/a")
             )
+        )
+
+    def test_a_port_of_its_own_is_not_followed(self) -> None:
+        """`https://<own name>:8443/` may be a service outside Haprion (review 26-12-12, L2)."""
+
+        load_proxy(
+            "shop", self.routes(self.redirect("/docs", "https://shop.example.com:8443/docs/"))
         )
 
     def test_root_exact_to_a_deeper_path_loads(self) -> None:

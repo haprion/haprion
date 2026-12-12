@@ -1,0 +1,113 @@
+"""A redirect that comes back to its route through other objects is refused (review 26-12-12, L2).
+
+The model refuses a loop within one object and sees only that one; the
+generator has every object in view and follows the redirect across them.
+"""
+
+from __future__ import annotations
+
+import unittest
+from typing import Any
+
+from haprion.generate import GeneratorError, generate
+from haprion.golden import GOLDEN, arguments
+from haprion.proxy_model import Proxy, load_proxy
+
+CASE = GOLDEN / "minimal"
+
+
+def proxy(name: str, hostnames: str, routes: str) -> Proxy:
+    return load_proxy(
+        name,
+        (
+            f"schema: 1\nname: {name}\nhostnames: {hostnames}\nlisten:\n  protocol: http\n"
+            f"routes:\n  - path: /\n    backend: {name}-web\n{routes}"
+            f"backends:\n  {name}-web:\n    balance: roundrobin\n"
+            "    servers:\n      - host: 198.51.100.10\n        port: 8080\n"
+        ).encode(),
+    )
+
+
+def redirect(path: str, location: str, match: str = "prefix") -> str:
+    return f"  - path: {path}\n    match: {match}\n    redirect:\n      location: {location}\n"
+
+
+class ALoopThroughOtherObjectsIsRefused(unittest.TestCase):
+    def options(self) -> dict[str, Any]:
+        return arguments(CASE)
+
+    def refusal(self, proxies: list[Proxy]) -> str:
+        with self.assertRaises(GeneratorError) as raised:
+            generate(proxies, **self.options())
+        return str(raised.exception)
+
+    def test_two_objects_sending_to_each_other_are_refused(self) -> None:
+        message = self.refusal(
+            [
+                proxy(
+                    "old", "[old.example.com]", redirect("/shop", "https://new.example.com/shop")
+                ),
+                proxy(
+                    "new", "[new.example.com]", redirect("/shop", "https://old.example.com/shop")
+                ),
+            ]
+        )
+
+        self.assertIn("redirect loop", message)
+        self.assertRegex(message, r"^(new|old)\.routes\[1\]\.redirect\.location leads back")
+
+    def test_a_loop_through_a_wildcard_is_refused(self) -> None:
+        message = self.refusal(
+            [
+                proxy("old", "[old.example.com]", redirect("/a", "https://x.example.net/a")),
+                proxy("any", "['*.example.net']", redirect("/a", "https://old.example.com/a")),
+            ]
+        )
+
+        self.assertIn("redirect loop", message)
+
+    def test_an_exact_name_wins_over_the_wildcard_and_breaks_the_loop(self) -> None:
+        generate(
+            [
+                proxy("old", "[old.example.com]", redirect("/a", "https://x.example.net/a")),
+                proxy("any", "['*.example.net']", redirect("/a", "https://old.example.com/a")),
+                proxy("x", "[x.example.net]", ""),
+            ],
+            **self.options(),
+        )
+
+    def test_a_chain_that_leaves_the_cluster_is_no_loop(self) -> None:
+        generate(
+            [
+                proxy("old", "[old.example.com]", redirect("/a", "https://new.example.com/a")),
+                proxy("new", "[new.example.com]", redirect("/a", "https://example.org/a")),
+            ],
+            **self.options(),
+        )
+
+    def test_a_port_of_its_own_is_not_followed(self) -> None:
+        generate(
+            [
+                proxy("old", "[old.example.com]", redirect("/a", "https://new.example.com:8443/a")),
+                proxy("new", "[new.example.com]", redirect("/a", "https://old.example.com/a")),
+            ],
+            **self.options(),
+        )
+
+    def test_a_route_that_wins_the_path_without_redirecting_ends_the_chain(self) -> None:
+        generate(
+            [
+                proxy("old", "[old.example.com]", redirect("/a", "https://new.example.com/a/b")),
+                proxy(
+                    "new",
+                    "[new.example.com]",
+                    redirect("/a", "https://old.example.com/a")
+                    + "  - path: /a/b\n    backend: new-web\n",
+                ),
+            ],
+            **self.options(),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -24,7 +24,7 @@ from __future__ import annotations
 import encodings.idna
 import re
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from types import MappingProxyType
@@ -2037,15 +2037,16 @@ def _refuse_redirect_loops(
 ) -> None:
     """A redirect that leads back to the route that gave it is refused (B577).
 
-    Routes compare paths without a trailing slash, so `/docs` exact sends
-    `/docs/` to itself, and the browser goes round until it gives up. Nothing
-    later can see it: the generator writes what it is given, and `haproxy -c`
-    reads a valid file. So the model follows each redirect that names one of
-    the object's own hostnames, a wildcard included, to the route that wins
-    for its path, and on through every further redirect of the same kind. The
-    scheme and a port are not consulted: a redirect to http comes back through
-    *Redirect HTTP* to the same path, and http and https are the cluster's
-    ports, which an object does not know.
+    A route takes its path with one trailing slash, so `/docs` exact sends
+    `/docs/` to itself, and the browser goes round until it gives up.
+    `haproxy -c` reads a valid file. So the model follows each redirect that
+    names one of the object's own hostnames, a wildcard included, to the route
+    that wins for its path, and on through every further redirect of the same
+    kind. The scheme is not consulted: a redirect to http comes back through
+    *Redirect HTTP* to the same path. A port other than 80 and 443 is not
+    followed: what listens there is not this object's to say. A loop through
+    other objects is the generator's, which sees them all
+    (`generate._refuse_redirect_loops`).
     """
 
     #
@@ -2069,17 +2070,40 @@ def _refuse_redirect_loops(
                 )
 
 
-def _own_path(location: str, hostnames: tuple[str, ...]) -> str | None:
-    """The path of a redirect's target when its host is one of the object's names."""
+def redirect_destination(location: str) -> tuple[str, str] | None:
+    """The host and path a redirect goes to, where Haprion could be what answers it.
+
+    None for a port other than 80 and 443 (review 26-12-12, L2):
+    `https://<own name>:8443/` may well be a service outside Haprion, and
+    nothing here knows what listens there. The model follows a redirect within
+    its object with this, and the generator across the cluster's objects
+    (`generate._refuse_redirect_loops`), so the two read a location one way.
+    """
 
     try:
         parts = urllib.parse.urlsplit(location)
         host = ascii_hostname(parts.hostname or "")
+        port = parts.port
     except ValueError:
         return None
-    if not host or not any(host == own or wildcard_matches(own, host) for own in hostnames):
+    if not host or port not in (None, 80, 443):
         return None
-    return parts.path or "/"
+    return host, parts.path or "/"
+
+
+def answers_for(hostnames: Iterable[str], host: str) -> bool:
+    """Whether one of these names, a wildcard included, is the one `host` reaches."""
+
+    return any(host == own or wildcard_matches(own, host) for own in hostnames)
+
+
+def _own_path(location: str, hostnames: tuple[str, ...]) -> str | None:
+    """The path of a redirect's target when its host is one of the object's names."""
+
+    destination = redirect_destination(location)
+    if destination is None or not answers_for(hostnames, destination[0]):
+        return None
+    return destination[1]
 
 
 def _redirect(value: Any, location: str) -> Redirect | None:
@@ -2090,6 +2114,21 @@ def _redirect(value: Any, location: str) -> Redirect | None:
     target = data.get("location")
     if not isinstance(target, str) or not target.startswith(("http://", "https://")):
         raise ModelError(f"{location}.location must be an absolute http or https URL")
+    #
+    # A host and a port that is one (review 26-12-12, L2): `http://` and
+    # `https:///destination` passed the prefix test above and sent the browser
+    # nowhere. An address or a name, as a server's host may be.
+    #
+    try:
+        parts = urllib.parse.urlsplit(target)
+        port = parts.port
+        host = ascii_hostname(parts.hostname or "")
+    except ValueError:
+        raise ModelError(f"{location}.location has a port that is not one: {target}") from None
+    if not host or not (HOSTNAME.fullmatch(host) or _is_address(host)):
+        raise ModelError(f"{location}.location names no host: {target}")
+    if port == 0:
+        raise ModelError(f"{location}.location has a port that is not one: {target}")
     if (
         any(character in target for character in FORBIDDEN_IN_VALUE)
         or " " in target

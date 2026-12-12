@@ -101,9 +101,26 @@ CERTIFICATE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,254}$")
 
 
 class ConfigError(ValueError):
-    def __init__(self, message: str, *, exit_code: int = exit_codes.REFUSED):
+    """A refusal about input: the sentence, the exit code, and where in an object it is.
+
+    `subject` and `routes` say which object's route cards a refusal is about
+    (review 26-12-12, K2), for the form to open them: read from the sentence,
+    a reworded one closed the card. The sentence and the exit code are what
+    the CLI and the jobs give, and stay as they were.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        exit_code: int = exit_codes.REFUSED,
+        subject: str = "",
+        routes: tuple[int, ...] = (),
+    ):
         super().__init__(message)
         self.exit_code = exit_code
+        self.subject = subject
+        self.routes = routes
 
 
 @dataclass(frozen=True, slots=True)

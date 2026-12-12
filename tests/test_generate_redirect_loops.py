@@ -9,9 +9,10 @@ from __future__ import annotations
 import unittest
 from typing import Any
 
+from haprion import exit_codes
 from haprion.generate import GeneratorError, generate
 from haprion.golden import GOLDEN, arguments
-from haprion.proxy_model import Proxy, load_proxy
+from haprion.proxy_model import ModelError, Proxy, load_proxy
 
 CASE = GOLDEN / "minimal"
 
@@ -107,6 +108,48 @@ class ALoopThroughOtherObjectsIsRefused(unittest.TestCase):
             ],
             **self.options(),
         )
+
+
+class ARefusalSaysWhichRoutesItIsAbout(unittest.TestCase):
+    """Review 26-12-12, K2: the cards a refusal is about, beside the sentence the CLI prints."""
+
+    def model_refusal(self, routes: str) -> ModelError:
+        with self.assertRaises(ModelError) as raised:
+            proxy("shop", "[shop.example.com]", routes)
+        return raised.exception
+
+    def test_a_path_chosen_twice_names_both_routes(self) -> None:
+        refusal = self.model_refusal(
+            "  - path: /api\n    backend: shop-web\n  - path: /api\n    backend: shop-web\n"
+        )
+        self.assertEqual(str(refusal), "shop.routes matches the same path twice")
+        self.assertEqual((refusal.subject, refusal.routes), ("shop", (1, 2)))
+        self.assertEqual(refusal.exit_code, exit_codes.REFUSED)
+
+    def test_a_route_that_cannot_be_read_names_itself(self) -> None:
+        refusal = self.model_refusal("  - match: exact\n    backend: shop-web\n")
+        self.assertTrue(str(refusal).startswith("shop.routes[1]"), str(refusal))
+        self.assertEqual((refusal.subject, refusal.routes), ("shop", (1,)))
+
+    def test_a_loop_within_the_object_names_its_route(self) -> None:
+        refusal = self.model_refusal(
+            redirect("/docs", "https://shop.example.com/docs/", match="exact")
+        )
+        self.assertEqual((refusal.subject, refusal.routes), ("shop", (1,)))
+
+    def test_a_loop_through_another_object_names_the_object_it_starts_in(self) -> None:
+        with self.assertRaises(GeneratorError) as raised:
+            generate(
+                [
+                    proxy("old", "[old.example.com]", redirect("/x", "https://old.example.com/y")
+                          + redirect("/y", "https://new.example.com/shop")),
+                    proxy("new", "[new.example.com]", redirect("/shop", "https://old.example.com/x")),
+                ],
+                **arguments(CASE),
+            )  # fmt: skip
+        refusal = raised.exception
+        self.assertTrue(str(refusal).startswith(f"{refusal.subject}.routes["), str(refusal))
+        self.assertEqual(refusal.routes, (int(str(refusal).split("[", 1)[1].split("]", 1)[0]),))
 
 
 if __name__ == "__main__":

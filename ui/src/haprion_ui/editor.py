@@ -28,7 +28,7 @@ from typing import Annotated, Any
 
 from haprion.cluster_settings import NOTHING as NO_SETTINGS
 from haprion.cluster_settings import ClusterSettings
-from haprion.config import AbuseProtection, UnknownHost, Vip
+from haprion.config import AbuseProtection, ConfigError, UnknownHost, Vip
 from haprion.digits import is_digits
 from haprion.generate import GeneratorError, generate
 from haprion.proxy_model import (
@@ -240,6 +240,19 @@ def choices(cluster: EditorCluster) -> dict[str, object]:
     }
 
 
+def refused_routes(exc: ValueError, name: str) -> tuple[int, ...] | None:
+    """The route cards of `name` a refusal is about, where the engine said (review 26-12-12, K2).
+
+    None where it said nothing, so the form reads the sentence as before; empty
+    where it is about another object's route - a loop that starts in a
+    neighbour - which is no card on this page.
+    """
+
+    if not isinstance(exc, ConfigError) or not exc.routes:
+        return None
+    return exc.routes if exc.subject == name else ()
+
+
 def check(
     form: Mapping[str, object],
     cluster: EditorCluster,
@@ -262,7 +275,11 @@ def check(
     try:
         document = saved_document(dict(form))
     except ValueError as exc:
-        return Preview(problem=str(exc), about_the_object=True)
+        return Preview(
+            problem=str(exc),
+            about_the_object=True,
+            problem_routes=refused_routes(exc, str(form.get("name", "") or "").strip()),
+        )
 
     return check_document(str(form.get("name", "") or "").strip(), document, cluster, others=others)
 
@@ -283,7 +300,12 @@ def check_document(
         #
         edited = load_written(name, document.encode())
     except ModelError as exc:
-        return Preview(document=document, problem=str(exc), about_the_object=True)
+        return Preview(
+            document=document,
+            problem=str(exc),
+            about_the_object=True,
+            problem_routes=refused_routes(exc, name),
+        )
 
     neighbours = []
     for other_name, other_document in others:
@@ -353,7 +375,9 @@ def check_document(
             settings=replace(cluster.settings, metrics=None, peers=None),
         ).configuration
     except GeneratorError as exc:
-        return Preview(document=document, problem=str(exc))
+        return Preview(
+            document=document, problem=str(exc), problem_routes=refused_routes(exc, name)
+        )
     return Preview(document=document, files=files, beside_others=True)
 
 

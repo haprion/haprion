@@ -26,7 +26,15 @@ from typing import Any
 
 from haprion import dnsdist_config, geo, resolve_socket
 from haprion.advanced import normalise as normalise_advanced
-from haprion.config import DEFAULT_ABUSE_WINDOW, AbuseProtection, Cluster, Node, UnknownHost, Vip
+from haprion.config import (
+    DEFAULT_ABUSE_WINDOW,
+    AbuseProtection,
+    Cluster,
+    ConfigError,
+    Node,
+    UnknownHost,
+    Vip,
+)
 from haprion.digits import is_digits
 from haprion.generate import countries_named
 from haprion.proxy_model import (
@@ -466,6 +474,12 @@ class Preview:
     # depend on the cache (pass 21, Q04).
     #
     unchecked: str = ""
+    #
+    # The route cards of this object the refusal is about, as the engine said
+    # it (review 26-12-12, K2): None where it said nothing, and the sentence is
+    # read instead; empty where it is about another object's routes.
+    #
+    problem_routes: tuple[int, ...] | None = None
 
     @property
     def problem_field(self) -> str:
@@ -483,16 +497,22 @@ class Preview:
         return head if "." in head and head[0].isalnum() else ""
 
     @property
-    def route_position(self) -> int:
-        """The route card a refusal is about: `i` in `<object>.routes[i]…`, or -1 (B578).
+    def refused_routes(self) -> tuple[int, ...]:
+        """The route cards a refusal is about: both of a path chosen twice, or the one it names (B578, K2).
 
         The form writes `/` first and the cards after it in the order they are
         drawn, so `routes[i]` is the card at position `i`, and `routes[0]` the
-        card of `/` everything else (B583).
+        card of `/` everything else (B583). What the engine said comes first;
+        `<object>.routes[i]…` at the front of the sentence is read only where
+        it said nothing.
         """
 
+        if self.problem is None:
+            return ()
+        if self.problem_routes is not None:
+            return self.problem_routes
         found = ROUTE_INDEX.search(self.problem_field)
-        return int(found.group(1)) if found else -1
+        return (int(found.group(1)),) if found else ()
 
     @property
     def problem_text(self) -> str:
@@ -1444,14 +1464,30 @@ def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str,
     goes to the first pool, rewritten or not (B583), or answers with a
     redirect, which redirects the whole site (B584).
 
-    A refusal here names `<object>.routes[i]`, as the model's do, so the page
-    shows it on the card. A card's greyed fields are not written: a redirect's
+    A refusal here names `<object>.routes[i]`, as the model's do, and says
+    which card it is about as they do (`ConfigError.routes`, K2), so the page
+    shows it on the card whatever the sentence says. A card's greyed fields are not written: a redirect's
     path rewrite and a pool route's address stay on the page, untouched, in
     case the choice is changed back. Each route rewrites its own way, whatever
     pool it shares (B585).
     """
 
     proxy = str(form.get("name", "") or "").strip()
+    try:
+        routes: list[dict[str, object]] = [_root_route(form, names, proxy)]
+    except ValueError as exc:
+        raise ConfigError(str(exc), subject=proxy, routes=(0,)) from None
+    for card in route_cards(form):
+        try:
+            routes.append(_card_route(card, names, proxy))
+        except ValueError as exc:
+            raise ConfigError(str(exc), subject=proxy, routes=(int(card["position"]),)) from None
+    return routes
+
+
+def _root_route(form: Mapping[str, Any], names: Mapping[str, str], proxy: str) -> dict[str, object]:
+    """`/` everything else: the first pool, rewritten or not, or a redirect of the whole site."""
+
     root: dict[str, object] = {"path": "/"}
     if str(form.get("default_to", "") or "") == REDIRECT:
         root["redirect"] = _redirect(
@@ -1465,41 +1501,44 @@ def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str,
         _check_server(f"{proxy}.routes[0]", default_server)
         root["backend"] = names["0"]
         root.update(route_rewrite("/", default_server))
-    routes: list[dict[str, object]] = [root]
-    for card in route_cards(form):
-        where = f"{proxy}.routes[{card['position']}]"
-        path, match = card["path"], card["match"]
-        if not path:
-            raise ValueError(f"{where}.path is required")
-        #
-        # Named here, in the form's own words, rather than left to the engine.
-        # The engine's answer - "routes matches the same path twice" - is true
-        # and describes a document the person never saw. `/` everything else is
-        # the backend's, so a route of its own on `/` has to be exact: the site
-        # root answering with a redirect to the page the application starts at
-        # is common enough that meeting it with a puzzle is the wrong answer.
-        #
-        if _route_path_key(path) == "/" and match != "exact":
-            raise ValueError(
-                f"{where}.match must be exact: / and everything else already has its card, "
-                "so this route can answer only that one address"
-            )
-        route: dict[str, object] = {"path": path}
-        if match == "exact":
-            route["match"] = match
-        if card["to"] == REDIRECT:
-            route["redirect"] = _redirect(
-                where, card["location"], card["status"], card["keep"] == "yes"
-            )
-        else:
-            key = str(card["to"]).removeprefix("pool:")
-            if not str(card["to"]).startswith("pool:") or key not in names:
-                raise ValueError(f"{where}.backend names a backend that is no longer on the form")
-            route["backend"] = names[key]
-            _check_server(where, card["server"])
-            route.update(route_rewrite(path, card["server"]))
-        routes.append(route)
-    return routes
+    return root
+
+
+def _card_route(card: Mapping[str, Any], names: Mapping[str, str], proxy: str) -> dict[str, object]:
+    """One card's route; a refusal names `<object>.routes[<its position>]`."""
+
+    where = f"{proxy}.routes[{card['position']}]"
+    path, match = card["path"], card["match"]
+    if not path:
+        raise ValueError(f"{where}.path is required")
+    #
+    # Named here, in the form's own words, rather than left to the engine.
+    # The engine's answer - "routes matches the same path twice" - is true
+    # and describes a document the person never saw. `/` everything else is
+    # the backend's, so a route of its own on `/` has to be exact: the site
+    # root answering with a redirect to the page the application starts at
+    # is common enough that meeting it with a puzzle is the wrong answer.
+    #
+    if _route_path_key(path) == "/" and match != "exact":
+        raise ValueError(
+            f"{where}.match must be exact: / and everything else already has its card, "
+            "so this route can answer only that one address"
+        )
+    route: dict[str, object] = {"path": path}
+    if match == "exact":
+        route["match"] = match
+    if card["to"] == REDIRECT:
+        route["redirect"] = _redirect(
+            where, card["location"], card["status"], card["keep"] == "yes"
+        )
+    else:
+        key = str(card["to"]).removeprefix("pool:")
+        if not str(card["to"]).startswith("pool:") or key not in names:
+            raise ValueError(f"{where}.backend names a backend that is no longer on the form")
+        route["backend"] = names[key]
+        _check_server(where, card["server"])
+        route.update(route_rewrite(path, card["server"]))
+    return route
 
 
 def _redirect(where: str, location: str, status: str, keep: bool = False) -> dict[str, object]:

@@ -20,7 +20,9 @@ from unittest import mock
 from uuid import uuid4
 
 import yaml
+from haprion.generate import GeneratorError
 from haprion.health_probe import Certificate
+from haprion.proxy_model import ModelError
 
 from haprion_ui import auth, db, editor_flow, health, objects
 from haprion_ui import editor as editor_module
@@ -1806,6 +1808,65 @@ class AnObjectTheFormCannotOpen(EditorTestCase):
 
         with self.assertRaises(preview.Unexpressible):
             preview.form_from_document(document)
+
+
+class ARefusedRouteOpensItsCards(EditorTestCase):
+    """Review 26-12-12, K2: the cards a refusal is about, as the engine says it, not as it words it."""
+
+    OPEN = '<details class="rule-card" open data-route>'
+
+    def checked(self, *paths: str) -> str:
+        count = len(paths)
+        answer = self.submit(
+            self.editor(),
+            "/proxies/alpha/shop/edit",
+            action="check",
+            route_path=list(paths),
+            route_match=["prefix"] * count,
+            route_to=["pool:0"] * count,
+            route_server=[""] * count,
+            route_location=[""] * count,
+            route_status=["301"] * count,
+            route_keep=[""] * count,
+        )
+        return str(answer.text)
+
+    def opened(self, page: str) -> list[str]:
+        """The titles of the open cards drawn, not the open card a new route starts from."""
+
+        before, _, rest = page.partition("<template data-route-template>")
+        page = before + rest.partition("</template>")[2]
+        return re.findall(
+            rf"{re.escape(self.OPEN)}\s*<summary>.*?data-route-title>([^<]*)<", page, re.DOTALL
+        )
+
+    def test_a_path_chosen_twice_opens_both_cards(self) -> None:
+        page = self.checked("/api", "/api", "/img")
+
+        self.assertIn("matches the same path twice", page)
+        self.assertEqual(self.opened(page), ["/api", "/api"])
+
+    def test_the_cards_stay_marked_when_the_sentence_is_written_another_way(self) -> None:
+        reworded = ModelError("two of the routes overlap", subject="shop", routes=(2,))
+        with mock.patch("haprion_ui.editor.load_written", side_effect=reworded):
+            page = self.checked("/api", "/img")
+
+        self.assertEqual(self.opened(page), ["/img"])
+
+    def test_a_loop_that_starts_in_another_object_opens_no_card_here(self) -> None:
+        elsewhere = GeneratorError(
+            "other.routes[1].redirect.location leads back to this route, /x, through shop: "
+            "a redirect loop",
+            subject="other",
+            routes=(1,),
+        )
+        result = preview_module.Preview(
+            problem=str(elsewhere), problem_routes=editor_module.refused_routes(elsewhere, "shop")
+        )
+
+        self.assertEqual(result.refused_routes, ())
+        # Read from the sentence alone, it was card 1 of this one.
+        self.assertEqual(replace(result, problem_routes=None).refused_routes, (1,))
 
 
 class Duplicating(EditorTestCase):

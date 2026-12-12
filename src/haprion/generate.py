@@ -2184,7 +2184,9 @@ def _refuse_redirect_loops(proxies: Sequence[Proxy]) -> None:
                         break
                     raise GeneratorError(
                         f"{proxy.name}.routes[{index}].redirect.location leads back to this "
-                        f"route, {route.path}, through {', '.join(passed)}: a redirect loop"
+                        f"route, {route.path}, through {', '.join(passed)}: a redirect loop",
+                        subject=proxy.name,
+                        routes=(index,),
                     )
                 if current[0].name != proxy.name and current[0].name not in passed:
                     passed.append(current[0].name)

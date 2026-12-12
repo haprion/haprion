@@ -2066,7 +2066,9 @@ def _refuse_redirect_loops(
             if current is route:
                 raise ModelError(
                     f"{name}.routes[{index}].redirect.location leads back to this route, "
-                    f"{route.path}: a redirect loop (a route ignores a trailing slash)"
+                    f"{route.path}: a redirect loop (a route ignores a trailing slash)",
+                    subject=name,
+                    routes=(index,),
                 )
 
 
@@ -2213,7 +2215,7 @@ def load_proxy(name: str, document: bytes) -> Proxy:
     except ModelError:
         raise
     except ConfigError as exc:
-        raise ModelError(str(exc)) from exc
+        raise ModelError(str(exc), subject=exc.subject, routes=exc.routes) from exc
 
 
 def load_written(name: str, document: bytes) -> Proxy:
@@ -2267,7 +2269,7 @@ def read_document(name: str, document: bytes) -> dict[str, Any]:
     try:
         return _mapping(loaded, name)
     except ConfigError as exc:
-        raise ModelError(str(exc)) from exc
+        raise ModelError(str(exc), subject=exc.subject, routes=exc.routes) from exc
 
 
 def _load_proxy(name: str, document: bytes) -> Proxy:
@@ -2345,13 +2347,22 @@ def _load_proxy(name: str, document: bytes) -> Proxy:
         routes_raw = data.get("routes")
         if not isinstance(routes_raw, list) or not routes_raw:
             raise ModelError(f"{name}.routes must list at least one route")
-        routes = tuple(
-            _route(item, f"{name}.routes[{index}]", set(backends))
-            for index, item in enumerate(routes_raw)
-        )
+        listed = []
+        for index, item in enumerate(routes_raw):
+            try:
+                listed.append(_route(item, f"{name}.routes[{index}]", set(backends)))
+            except ConfigError as exc:
+                exc.subject, exc.routes = name, exc.routes or (index,)
+                raise
+        routes = tuple(listed)
         paths = [(item.path, item.match) for item in routes]
-        if len(set(paths)) != len(paths):
-            raise ModelError(f"{name}.routes matches the same path twice")
+        for later, path in enumerate(paths):
+            if path in paths[:later]:
+                raise ModelError(
+                    f"{name}.routes matches the same path twice",
+                    subject=name,
+                    routes=(paths.index(path), later),
+                )
         _refuse_redirect_loops(routes, hostnames, name)
         used = {item.backend for item in routes if item.backend is not None}
 

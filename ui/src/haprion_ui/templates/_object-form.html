@@ -533,9 +533,10 @@
   card; every other route is one, folded with a line saying where it goes. A
   card posts seven parallel lists, so a field that does not apply to the
   choice is greyed `readonly`, never `disabled`, and nothing on the card moves.
-  A refusal about `routes[i]` opens card `i` and is said on it.
+  A refusal about `routes[i]` opens card `i` and is said on it; a path chosen
+  twice opens both cards (K2).
 #}
-{% set refused_at = result.route_position if (submitted is defined and submitted and result is defined and result.problem) else -1 %}
+{% set refused = result.refused_routes if (submitted is defined and submitted and result is defined and result.problem) else () %}
 {% macro route_card(route, names, open=False, problem='') %}
 {% set redirect = route.to == 'redirect' %}
 <details class="rule-card"{% if open %} open{% endif %} data-route>
@@ -578,7 +579,7 @@
         becomes at the server is the reader's. The fixed fields have no name,
         so they post nothing.
       #}
-      {% set default_problem = result.problem_text if refused_at == 0 else '' %}
+      {% set default_problem = result.problem_text if 0 in refused else '' %}
       {% set default_redirect = form.default_to == 'redirect' %}
       <details class="rule-card"{% if default_problem %} open{% endif %} data-route-default>
         <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title">/</span>{% if default_problem %}<span class="status-badge status-badge-critical">Refused</span>{% endif %}<span class="form-group-summary" data-default-summary>{% set everything = 'everything else' if form.routes else 'everything' %}{% if default_redirect %}{{ everything }} · {{ form.default_status or '301' }} to {{ (form.default_location.rstrip('/') ~ '/…') if form.default_keep and form.default_location else (form.default_location or '?') }}{% else %}{{ everything }} → <span data-first-backend>{{ names['0'] or 'the first backend' }}</span>{% if form.default_server %} · as {{ form.default_server }}{% endif %}{% endif %}</span></summary>
@@ -599,7 +600,7 @@
           {% if default_problem %}<p class="route-refusal">{{ default_problem }}</p>{% endif %}
         </div>
       </details>
-      {% for route in form.routes %}{{ route_card(route, names, open=refused_at == route.position, problem=result.problem_text if refused_at == route.position else '') }}{% endfor %}
+      {% for route in form.routes %}{{ route_card(route, names, open=route.position in refused, problem=result.problem_text if route.position in refused else '') }}{% endfor %}
       <template data-route-template>{{ route_card(new_route, names, open=True) }}</template>
       <div class="rule-list-foot"><button type="button" class="secondary-button" data-add-route>Add route</button><button type="button" class="secondary-button" data-add-pool{% if form.handwritten_pool %} disabled title="The advanced config writes this proxy's only backend"{% endif %}>Add backend</button></div>
     </div>

@@ -423,7 +423,7 @@ backslashes and no letters such as å, ä or é. `%URL%` becomes the site's firs
 `%...%` is accepted.
 
 **Routes & rewrites.** Everything goes to the first backend unless a route says otherwise. That is the first card,
-`/` *everything else*. Its path and match are fixed. *Goes to* is the first backend, by the name it has
+`/` *everything else* (*everything* while there is no other route). Its path and match are fixed. *Goes to* is the first backend, by the name it has
 on the form, or *Redirect*, which sends the whole site elsewhere. Each other route is a card of its own:
 
 - *Path* and *Match*. `prefix` is the path and everything under it, `exact` that one address. A route
@@ -439,9 +439,12 @@ on the form, or *Redirect*, which sends the whole site elsewhere. Each other rou
   Routes to one backend may each rewrite their own way. Only the request changes: a server that answers
   with its own path, in a redirect or in a link, has to know it is published under another one.
 - *Redirect* answers with *Redirect to* and never reaches a backend. *Redirect to* is an absolute
-  `http://` or `https://` URL and replaces the whole address. *Status* is 301 unless changed; 302, 303,
-  307 and 308 are the others. On a 301 or 302 a browser may turn a redirected POST into a GET; on a 307 or
-  308 it does not.
+  `http://` or `https://` URL and replaces the whole address. With *Keep the path* it replaces what matched
+  *Path*, and the rest of the path and the query follow: `/old` to `https://example.net/archive` sends
+  `/old/a?b=1` to `https://example.net/archive/a?b=1`, and on `/` every address moves to the same path on
+  the new name. A *Redirect to* that keeps the path has no `?` or `#`. *Status* is 301 unless changed;
+  302, 303, 307 and 308 are the others. On a 301 or 302 a browser may turn a redirected POST into a GET; on
+  a 307 or 308 it does not.
 - A redirect whose *Redirect to* leads back to itself is refused, also through another redirect. `/docs`
   to `https://<the site>/docs/` would send the browser round until it gave up. The scheme does not matter.
 

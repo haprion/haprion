@@ -19,6 +19,7 @@ from haprion_ui.preview import (
     Unexpressible,
     build_document,
     form_from_document,
+    route_cards,
     route_rewrite,
 )
 
@@ -378,6 +379,25 @@ routes:
             written["routes"],
             [{"path": "/", "redirect": {"location": "https://example.net/", "status": 301}}],
         )
+
+    def test_a_redirect_that_keeps_the_path_opens_and_is_written_back(self) -> None:
+        """B586: on everything else and on a card alike."""
+
+        document = self.MOVED.replace(
+            "      status: 301\n", "      status: 301\n      keep_path: true\n"
+        ) + (
+            "  - path: /docs\n    redirect:\n      location: https://example.net/manual\n"
+            "      status: 308\n      keep_path: true\n"
+        )
+
+        form = form_from_document(document)
+
+        self.assertIs(form["default_keep"], True)
+        self.assertEqual(form["route_keep"], ["yes"])
+        self.assertEqual(
+            route_cards(form)[0]["summary"], "prefix · 308 to https://example.net/manual/…"
+        )
+        self.assertEqual(yaml.safe_load(build_document(form)), yaml.safe_load(document))
 
     def test_a_redirect_with_nowhere_to_go_is_refused_on_its_card(self) -> None:
         form = form_from_document(SHOP)

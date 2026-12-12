@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 from haprion import advanced as advanced_config
 from haprion.proxy_model import ModelError, Route, advanced_placement, load_proxy
-from haprion.route_match import order_routes, rewrite, select
+from haprion.route_match import order_routes, redirect_target, rewrite, select
 
 #
 # A request target as a browser sends it: a path, perhaps a query. Bounded so
@@ -83,7 +83,7 @@ class PathAnswer:
         if route is None:
             return "No route matches: the request reaches no pool"
         if route.redirect is not None:
-            return f"Redirect {route.redirect.status} to {route.redirect.location}"
+            return f"Redirect {route.redirect.status} to {redirect_target(route, self.target)}"
         exact = " (exact)" if route.match == "exact" else ""
         return f"Route {route.path}{exact} · pool {route.backend} · the server gets {self.sent}"
 

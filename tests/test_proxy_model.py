@@ -281,6 +281,28 @@ class AWholeSiteMayRedirect(unittest.TestCase):
         self.assertEqual(proxy.backends, {})
         self.assertEqual(redirect.location if redirect else None, "https://example.net/")
 
+    def keeping(self, location: str, keep: str = "true") -> bytes:
+        route = self.REDIRECT[1].replace("https://example.net/", location)
+        text = with_lines((self.REDIRECT[0], route + f"      keep_path: {keep}\n")).decode()
+        return text[: text.index("backends:")].encode()
+
+    def test_a_redirect_that_keeps_the_path_has_no_query_in_its_location(self) -> None:
+        """B586: the path is put after the location."""
+
+        self.assertTrue(load_proxy("shop", self.keeping("https://example.net")).routes[0].redirect)
+        for location in ("https://example.net/?a=1", "https://example.net/#top"):
+            with self.subTest(location), self.assertRaises(ModelError) as caught:
+                load_proxy("shop", self.keeping(location))
+            self.assertIn("has no ? or #", str(caught.exception))
+        with self.assertRaises(ModelError) as caught:
+            load_proxy("shop", self.keeping("https://example.net", keep="1"))
+        self.assertIn("keep_path must be true or false", str(caught.exception))
+
+    def test_a_redirect_that_keeps_the_path_back_to_its_own_route_is_a_loop(self) -> None:
+        with self.assertRaises(ModelError) as caught:
+            load_proxy("shop", self.keeping("https://shop.example.com/new"))
+        self.assertIn("redirect loop", str(caught.exception))
+
     def test_a_route_to_a_backend_still_needs_the_backend(self) -> None:
         text = MINIMAL.decode()
         with self.assertRaises(ModelError) as caught:

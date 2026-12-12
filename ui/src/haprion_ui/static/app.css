@@ -1621,6 +1621,10 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .form-grid > .form-checks { flex-direction: column; align-items: flex-start; gap: 6px; padding: 0; }
 .form-grid > .form-checks .check { flex-direction: row; }
 .form-grid > .form-checks .check input { flex: none; padding: 0; }
+/* A box under a field title beside inputs (B586: Keep the path): a row, as tall as the inputs beside it. */
+.form-grid .field > .form-checks { flex-direction: row; min-height: 40px; padding: 0; }
+.form-grid .field > .form-checks .check { flex-direction: row; }
+.form-grid .field > .form-checks .check input { flex: none; padding: 0; }
 .preview-form .form-grid > .form-checks .warning-text { margin: 0; }
 .preview-form .form-grid .field > .warning-text { margin: 0; }
 /* A warning under a card's fields (HTTP-01), with the card's own side margin. */

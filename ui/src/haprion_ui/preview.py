@@ -242,7 +242,7 @@ DEFAULTS = {
     "request_headers": "",
     "response_headers": "",
     #
-    # Routes (B578): a card each, six parallel lists in page order, what `/`
+    # Routes (B578): a card each, seven parallel lists in page order, what `/`
     # everything else becomes at the server (B583); and the pools after the
     # first, one mapping each.
     #
@@ -250,12 +250,14 @@ DEFAULTS = {
     "default_to": "pool:0",
     "default_location": "",
     "default_status": "301",
+    "default_keep": False,
     "route_path": [],
     "route_match": [],
     "route_to": [],
     "route_server": [],
     "route_location": [],
     "route_status": [],
+    "route_keep": [],
     "pools": [],
     #
     # Carried, not shown (Fas 17, B223, B224): the object's advanced config is
@@ -618,9 +620,11 @@ HIDDEN_FOR: Mapping[str, tuple[str, ...]] = {
         "default_to",
         "default_location",
         "default_status",
+        "default_keep",
         "route_server",
         "route_location",
         "route_status",
+        "route_keep",
         "pools",
         #
         # Every WAF field, not only the mode: a strictness left from an http
@@ -1298,7 +1302,7 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-ROUTE_FIELDS = ("path", "match", "to", "server", "location", "status")
+ROUTE_FIELDS = ("path", "match", "to", "server", "location", "status", "keep")
 #
 # Where a route sends what it matches: `pool:<key>` (the first pool is `0`) or
 # a redirect. The key, not the name, so renaming a pool moves no route.
@@ -1375,10 +1379,21 @@ def route_summary(card: Mapping[str, Any], names: Mapping[str, str]) -> str:
     """The line a folded route shows beside its path."""
 
     if card["to"] == REDIRECT:
-        return f"{card['match']} · {card['status']} to {card['location'] or '?'}"
+        return (
+            f"{card['match']} · {redirect_summary(card['status'], card['location'], card['keep'])}"
+        )
     target = names.get(str(card["to"]).removeprefix("pool:"), "?")
     rewritten = f" · as {card['server']}" if card["server"] else ""
     return f"{card['match']} → {target}{rewritten}"
+
+
+def redirect_summary(status: str, location: str, keep: object) -> str:
+    """`301 to https://...`, with `/…` where the rest of the path follows (B586)."""
+
+    target = location or "?"
+    if keep and location:
+        target = location.rstrip("/") + "/…"
+    return f"{status or '301'} to {target}"
 
 
 def route_rewrite(path: str, server: str) -> dict[str, str]:
@@ -1443,6 +1458,7 @@ def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str,
             f"{proxy}.routes[0]",
             str(form.get("default_location", "") or "").strip(),
             str(form.get("default_status", "") or "").strip() or "301",
+            bool(form.get("default_keep")),
         )
     else:
         default_server = str(form.get("default_server", "") or "").strip()
@@ -1472,7 +1488,9 @@ def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str,
         if match == "exact":
             route["match"] = match
         if card["to"] == REDIRECT:
-            route["redirect"] = _redirect(where, card["location"], card["status"])
+            route["redirect"] = _redirect(
+                where, card["location"], card["status"], card["keep"] == "yes"
+            )
         else:
             key = str(card["to"]).removeprefix("pool:")
             if not str(card["to"]).startswith("pool:") or key not in names:
@@ -1484,12 +1502,15 @@ def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str,
     return routes
 
 
-def _redirect(where: str, location: str, status: str) -> dict[str, object]:
+def _redirect(where: str, location: str, status: str, keep: bool = False) -> dict[str, object]:
     if not location:
         raise ValueError(f"{where}.redirect.location is required")
     if not is_digits(status):
         raise ValueError(f"{where}.redirect.status must be a number")
-    return {"location": location, "status": int(status)}
+    redirect: dict[str, object] = {"location": location, "status": int(status)}
+    if keep:
+        redirect["keep_path"] = True
+    return redirect
 
 
 def _check_server(where: str, server: str) -> None:
@@ -1527,7 +1548,7 @@ def _route_fields(data: Mapping[str, Any]) -> dict[str, Any]:
         else []
     )
     first = ""
-    default: dict[str, str] = {"default_server": "", "default_to": FIRST_POOL}
+    default: dict[str, Any] = {"default_server": "", "default_to": FIRST_POOL}
     rest: list[Mapping[str, Any]] = []
     for route in routes:
         root = (
@@ -1546,6 +1567,7 @@ def _route_fields(data: Mapping[str, Any]) -> dict[str, Any]:
                 "default_to": REDIRECT,
                 "default_location": str(redirect.get("location", "") or ""),
                 "default_status": str(redirect.get("status", "") or "301"),
+                "default_keep": redirect.get("keep_path") is True,
             }
         else:
             rest.append(route)
@@ -1596,6 +1618,7 @@ def _route_fields(data: Mapping[str, Any]) -> dict[str, Any]:
         columns["route_server"].append(server)
         columns["route_location"].append(str(redirect.get("location", "") or ""))
         columns["route_status"].append(str(redirect.get("status", "") or "301"))
+        columns["route_keep"].append("yes" if redirect.get("keep_path") is True else "")
     pools = [{"key": keys[name], **_pool_fields(_sub(backends, name), name)} for name in further]
     return {"first": first, **default, **columns, "pools": pools}
 

@@ -477,6 +477,8 @@ ROUTES = (
     "route_server",
     "route_location",
     "route_status",
+    "route_keep",
+    "default_keep",
     "pools",
 )
 

@@ -97,6 +97,19 @@ class TheAnswerSaysWhereAPathGoes(unittest.TestCase):
         self.assertEqual(found.sentence, "Redirect 308 to https://example.net/store")
         self.assertIsNone(found.sent)
 
+    def test_a_redirect_that_keeps_the_path_says_the_whole_address(self) -> None:
+        """B586: the address the browser is sent to, not the location alone."""
+
+        kept = SHOP.replace(
+            "      location: https://example.net/store\n",
+            "      location: https://example.net/store\n      keep_path: true\n",
+        )
+
+        self.assertEqual(
+            answer("shop", kept, "/legacy/old?id=7").sentence,
+            "Redirect 308 to https://example.net/store/old?id=7",
+        )
+
     def test_a_path_no_route_claims_reaches_no_pool(self) -> None:
         self.assertEqual(
             answer("docs", NO_ROOT, "/blog").sentence,

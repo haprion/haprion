@@ -183,6 +183,26 @@ def rewrite(route: Route, target: str) -> str:
     return path + query
 
 
+def redirect_target(route: Route, target: str) -> str:
+    """Where a redirect route sends `target` (B586).
+
+    The location itself, or with `keep_path` the location and what follows
+    the route's path in the target, query included: `/old` to
+    `https://example.net/archive` sends `/old/a?b=1` to
+    `https://example.net/archive/a?b=1`, and `/` keeps the whole path. The
+    location's own trailing slash is not doubled.
+    """
+
+    redirect = route.redirect
+    if redirect is None:
+        raise ValueError(f"route {route.path} does not redirect")
+    if not redirect.keep_path:
+        return redirect.location
+    path, query = split_target(target)
+    rest = path if route.path == "/" else path[len(route.path) :]
+    return redirect.location.rstrip("/") + (rest or ("/" if route.path == "/" else "")) + query
+
+
 def header_name_is_usable(name: str) -> bool:
     """Whether a header name can be written into configuration at all."""
 

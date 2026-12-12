@@ -4267,7 +4267,7 @@ def _redirect_backends(proxy: Proxy) -> list[str]:
             # inside double quotes but not inside single ones. Both measured on
             # 3.4.4 on this machine.
             #
-            f"    http-request redirect location '{_header_value(route.redirect.location)}' "
+            f"    http-request redirect location '{_redirect_location(route)}' "
             f"code {route.redirect.status}",
         ]
     return lines
@@ -4853,6 +4853,24 @@ def _header_lines(proxy: Proxy) -> list[str]:
         for name in actions.remove:
             lines.append(f"    http-{phase} del-header {name}")
     return lines
+
+
+def _redirect_location(route: Route) -> str:
+    """A redirect's location as a log-format string, with the path kept where asked (B586).
+
+    What follows the route's path is the request's path and query from the
+    byte after it: the route matched because the path begins with it, byte for
+    byte, so `bytes` takes exactly the rest - no pattern, whose commas and
+    brackets a path may hold. `route_match.redirect_target` says the same.
+    """
+
+    redirect = route.redirect
+    assert redirect is not None  # noqa: S101 - only redirect routes are written here
+    location = _header_value(redirect.location)
+    if not redirect.keep_path:
+        return location
+    rest = "%[pathq]" if route.path == "/" else f"%[pathq,bytes({len(route.path)})]"
+    return location.rstrip("/") + rest
 
 
 def _header_value(value: str) -> str:

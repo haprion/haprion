@@ -49,6 +49,12 @@ PLACES = """card => [...card.querySelectorAll("input, select")].map(field => {
 })"""
 
 #
+# The same, for the fields a reader can see or tick: a card's field that only
+# carries a box's value is not one.
+#
+SHOWN_PLACES = PLACES.replace('"input, select"', '"input:not([type=hidden]), select"')
+
+#
 # The form's own gap, and the space from each shown card to the next, top-level
 # cards only, in page order.
 #
@@ -165,7 +171,7 @@ class RoutesAndPools(EditorTestCase):
                     "c => [...c.querySelectorAll('[data-route-pool], [data-route-redirect]')]"
                     ".map(l => l.hidden)"
                 ),
-                [True, False, False],
+                [True, False, False, False],
             )
             self.assertFalse(
                 card.evaluate("c => [...c.querySelectorAll('input, select')].some(f => f.disabled)")
@@ -226,9 +232,15 @@ class RoutesAndPools(EditorTestCase):
                 [value for name, value in posted if name == "route_to"],
                 ["pool:0", "redirect", "pool:1", "pool:2"],
             )
-            self.assertEqual(len({name for name in names if name.startswith("route_")}), 6)
+            self.assertEqual(len({name for name in names if name.startswith("route_")}), 7)
             self.assertEqual([n for n in names if n == "default_server"], ["default_server"])
-            for column in ("route_path", "route_server", "route_location", "route_status"):
+            for column in (
+                "route_path",
+                "route_server",
+                "route_location",
+                "route_status",
+                "route_keep",
+            ):
                 self.assertEqual(len([n for n in names if n == column]), 4, column)
 
     def test_adding_or_removing_a_card_is_a_change_the_page_warns_about(self) -> None:
@@ -308,11 +320,11 @@ class RoutesAndPools(EditorTestCase):
             default.locator("summary").click()
             page.locator("details[data-route]").first.locator("summary").click()
             places = [
-                [x for _name, x, _y in card.evaluate(PLACES)]
+                [x for _name, x, _y in card.evaluate(SHOWN_PLACES)]
                 for card in (default, page.locator("details[data-route]").first)
             ]
             self.assertEqual(places[0], places[1])
-            self.assertEqual(len(places[0]), 6)
+            self.assertEqual(len(places[0]), 7)
             page.fill("input[name='default_server']", "/app")
             self.assertEqual(
                 default.locator("summary .form-group-summary").inner_text(),
@@ -322,7 +334,13 @@ class RoutesAndPools(EditorTestCase):
                 default.evaluate(
                     "c => [...c.querySelectorAll('input, select')].filter(e => e.name).map(e => e.name)"
                 ),
-                ["default_to", "default_server", "default_location", "default_status"],
+                [
+                    "default_to",
+                    "default_server",
+                    "default_location",
+                    "default_status",
+                    "default_keep",
+                ],
             )
 
     def test_everything_else_may_redirect_and_the_unused_pool_greys(self) -> None:
@@ -374,6 +392,32 @@ class RoutesAndPools(EditorTestCase):
         with self.form_page() as page:
             page.click("[data-add-pool]")
             self.assertEqual(page.evaluate("document.activeElement.name"), "pool-2-backend")
+
+    def test_a_redirect_keeps_the_path_when_ticked_and_everything_says_whether_else(self) -> None:
+        """B586, and "everything" where no other route is (26-12-12)."""
+
+        with self.form_page() as page:
+            old = page.locator("details[data-route]").nth(1)
+            old.locator("summary").click()
+            box = old.locator("input[data-route-keep]")
+            box.check()
+            self.assertEqual(old.locator("input[name='route_keep']").input_value(), "yes")
+            box.uncheck()
+            self.assertEqual(old.locator("input[name='route_keep']").input_value(), "")
+
+            summary = page.locator("details[data-route-default] summary .form-group-summary")
+            self.assertTrue(summary.inner_text().startswith("everything else → "))
+            for _ in range(3):
+                card = page.locator("details[data-route]").first
+                card.evaluate("c => { c.open = true; }")
+                card.locator("[data-remove-route]").click()
+            self.assertEqual(summary.inner_text(), "everything → web")
+
+            page.locator("details[data-route-default]").evaluate("c => { c.open = true; }")
+            page.select_option("select[name='default_to']", "redirect")
+            page.fill("input[name='default_location']", "https://example.net/")
+            page.check("input[name='default_keep']")
+            self.assertEqual(summary.inner_text(), "everything · 301 to https://example.net/…")
 
 
 if __name__ == "__main__":

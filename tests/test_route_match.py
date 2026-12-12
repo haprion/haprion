@@ -12,12 +12,13 @@ from __future__ import annotations
 import unittest
 from collections.abc import Sequence
 
-from haprion.proxy_model import Route, load_proxy
+from haprion.proxy_model import Redirect, Route, load_proxy
 from haprion.route_match import (
     header_name_is_usable,
     header_value_is_usable,
     matches,
     order_routes,
+    redirect_target,
     rewrite,
     select,
     split_target,
@@ -262,6 +263,39 @@ backends:
       - host: 192.0.2.10
         port: 8080
 """
+
+
+class ARedirectMayKeepThePath(unittest.TestCase):
+    """B586: what matched Path is replaced by the location, and the rest follows."""
+
+    def moved(self, path: str, location: str, keep: bool = True, match: str = "prefix") -> Route:
+        return Route(path=path, match=match, redirect=Redirect(location, 301, keep_path=keep))
+
+    def test_the_whole_site_keeps_every_path_and_its_query(self) -> None:
+        route = self.moved("/", "https://new.example.com")
+
+        self.assertEqual(redirect_target(route, "/"), "https://new.example.com/")
+        self.assertEqual(
+            redirect_target(route, "/shop/item?id=7"), "https://new.example.com/shop/item?id=7"
+        )
+
+    def test_a_path_keeps_what_follows_it(self) -> None:
+        route = self.moved("/old", "https://new.example.com/archive")
+
+        self.assertEqual(redirect_target(route, "/old"), "https://new.example.com/archive")
+        self.assertEqual(
+            redirect_target(route, "/old/a?b=1"), "https://new.example.com/archive/a?b=1"
+        )
+
+    def test_a_location_s_own_trailing_slash_is_not_doubled(self) -> None:
+        route = self.moved("/", "https://new.example.com/")
+
+        self.assertEqual(redirect_target(route, "/shop"), "https://new.example.com/shop")
+
+    def test_without_it_the_location_is_the_whole_answer(self) -> None:
+        route = self.moved("/old", "https://new.example.com/archive", keep=False)
+
+        self.assertEqual(redirect_target(route, "/old/a?b=1"), "https://new.example.com/archive")
 
 
 if __name__ == "__main__":

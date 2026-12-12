@@ -803,7 +803,7 @@
   };
 
   //
-  // Routes and further pools (B578). A route card posts six parallel lists,
+  // Routes and further pools (B578). A route card posts seven parallel lists,
   // so the fields its *Goes to* does not use are hidden - never disabled,
   // which would post nothing and move the next card's value onto this one -
   // and the first row and the first field of the second stay where they are
@@ -910,16 +910,22 @@
         const field = defaultCard.querySelector(`[name='${name}']`);
         return field ? field.value.trim() : "";
       };
+      //
+      // "everything" where no other route is (26-12-12): "else" says there is.
+      //
+      const everything = list.querySelector("details[data-route]") ? "everything else" : "everything";
       if (redirectsAll()) {
-        defaultSummary.textContent =
-          `everything else · ${value("default_status") || "301"} to ${value("default_location") || "?"}`;
+        const location = value("default_location");
+        const keep = defaultCard.querySelector("input[name='default_keep']");
+        const target = location && keep && keep.checked ? `${location.replace(/\/+$/, "")}/…` : location || "?";
+        defaultSummary.textContent = `${everything} · ${value("default_status") || "301"} to ${target}`;
       } else {
         const server = value("default_server");
         const firstRoot = document.querySelector("form [data-pool='0']");
         const named = document.createElement("span");
         named.dataset.firstBackend = "";
         named.textContent = (firstRoot && nameOf(firstRoot)) || "the first backend";
-        defaultSummary.replaceChildren("everything else → ", named, server ? ` · as ${server}` : "");
+        defaultSummary.replaceChildren(`${everything} → `, named, server ? ` · as ${server}` : "");
       }
     }
 
@@ -980,6 +986,9 @@
       };
       to.addEventListener("change", apply);
       const echo = route.querySelector("[data-path-echo]");
+      const keep = route.querySelector("input[data-route-keep]");
+      const kept = route.querySelector("input[name='route_keep']");
+      if (keep && kept) keep.addEventListener("change", () => { kept.value = keep.checked ? "yes" : ""; });
       path.addEventListener("input", () => {
         if (echo) echo.textContent = path.value.trim() || "the path";
         title.textContent = path.value.trim() || "New route";
@@ -996,6 +1005,7 @@
         route.remove();
         refreshRemovals();
         refreshFirstPool();
+        sayDefault();
         changed();
       });
       apply();
@@ -1020,6 +1030,7 @@
         routeTemplate.insertAdjacentHTML("beforebegin", routeTemplate.innerHTML);
         const added = routeTemplate.previousElementSibling;
         wireCard(added);
+        sayDefault();
         changed();
         added.querySelector("input[name='route_path']").focus();
       });

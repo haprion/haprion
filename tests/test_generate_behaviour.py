@@ -58,7 +58,7 @@ from haprion.generate import (
     waf_counter_rule,
 )
 from haprion.proxy_model import Proxy, load_proxy
-from haprion.route_match import order_routes, rewrite, select
+from haprion.route_match import order_routes, redirect_target, rewrite, select
 from tests import spawned
 from tests.spawned import free_port, start_haproxy, wait_for
 
@@ -296,10 +296,16 @@ routes:
     redirect:
       location: https://example.net/
       status: 301
+      keep_path: true
   - path: /shop
     redirect:
       location: https://example.net/store
       status: 308
+  - path: /docs
+    redirect:
+      location: https://example.net/manual
+      status: 301
+      keep_path: true
 """
 
 PAIR = """
@@ -584,14 +590,28 @@ class TheGeneratedConfigurationRoutesTheWayTheSemanticsSay(unittest.TestCase):
             connection.close()
 
     def test_a_site_with_no_pool_redirects_every_path(self) -> None:
-        """B584: the root's redirect answers everything a deeper route does not."""
+        """B584, B586: the root's redirect answers everything a deeper route does not.
 
-        for target, status, location in (
-            ("/", 301, "https://example.net/"),
-            ("/anything/at/all?x=1", 301, "https://example.net/"),
-            ("/shop", 308, "https://example.net/store"),
+        The address is computed by `route_match.redirect_target`, so the two
+        statements of keeping the path have to agree, as the routing does.
+        """
+
+        moved = load_proxy("moved", MOVED.encode())
+        ordered = order_routes(moved.routes)
+        for target, status in (
+            ("/", 301),
+            ("/anything/at/all?x=1", 301),
+            ("/a,b(c)", 301),
+            ("/shop", 308),
+            ("/shop/item", 308),
+            ("/docs", 301),
+            ("/docs/", 301),
+            ("/docs/guide?page=2", 301),
+            ("/docsx", 301),
         ):
             with self.subTest(target):
+                route = select(ordered, target)
+                assert route is not None
                 connection = HTTPConnection("127.0.0.1", self.port, timeout=5)
                 try:
                     connection.putrequest("GET", target, skip_host=True, skip_accept_encoding=True)
@@ -600,7 +620,7 @@ class TheGeneratedConfigurationRoutesTheWayTheSemanticsSay(unittest.TestCase):
                     response = connection.getresponse()
                     response.read()
                     self.assertEqual(response.status, status)
-                    self.assertEqual(response.getheader("location"), location)
+                    self.assertEqual(response.getheader("location"), redirect_target(route, target))
                 finally:
                     connection.close()
 

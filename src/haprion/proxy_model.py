@@ -939,13 +939,15 @@ class Redirect:
     order as everything else, and the semantics frozen in `route_match` need no
     exception.
 
-    `location` replaces the whole target rather than keeping the path. One
-    behaviour, said plainly; preserving the path is an additive field the day
-    somebody needs it.
+    `location` replaces the whole target, unless `keep_path`: then what
+    matched the route's path is replaced by it and the rest of the path, and
+    the query, follow (B586) - a whole site moved to another name keeps every
+    address. `route_match.redirect_target` is the one statement of it.
     """
 
     location: str
     status: int = 301
+    keep_path: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -2084,7 +2086,7 @@ def _redirect(value: Any, location: str) -> Redirect | None:
     if value is None:
         return None
     data = _mapping(value, location)
-    _only_keys(data, {"location", "status"}, location)
+    _only_keys(data, {"location", "status", "keep_path"}, location)
     target = data.get("location")
     if not isinstance(target, str) or not target.startswith(("http://", "https://")):
         raise ModelError(f"{location}.location must be an absolute http or https URL")
@@ -2101,7 +2103,18 @@ def _redirect(value: Any, location: str) -> Redirect | None:
         raise ModelError(
             f"{location}.status must be one of: {', '.join(str(code) for code in REDIRECT_STATUS)}"
         )
-    return Redirect(location=target, status=int(status))
+    keep = data.get("keep_path", False)
+    if not isinstance(keep, bool):
+        raise ModelError(f"{location}.keep_path must be true or false")
+    #
+    # The path is put after the location, so a query or a fragment there
+    # would end up in the middle of the address.
+    #
+    if keep and ("?" in target or "#" in target):
+        raise ModelError(
+            f"{location}.location that keeps the path has no ? or #: the path is put after it"
+        )
+    return Redirect(location=target, status=int(status), keep_path=keep)
 
 
 def dump_document(fields: Mapping[str, Any]) -> str:

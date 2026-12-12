@@ -41,10 +41,17 @@ ROLLBACK_SAFE_BECAUSE = (
 )
 
 
+#
+# Added `not valid` and validated by 0131, after this transaction has committed
+# (review 26-12-12, D2): validated here, PostgreSQL read every row of every
+# day's partition under the lock that keeps the web's reads and the collector's
+# writes out. `not valid` reads nothing - the rows already there passed the
+# narrower check this one widens - and the new check holds every row from now.
+#
 TERMINATION = r"""
 alter table traffic_log drop constraint traffic_log_termination_shape;
 alter table traffic_log add constraint traffic_log_termination_shape
-    check (termination ~ '^([A-Za-z-][A-Z-])?$');
+    check (termination ~ '^([A-Za-z-][A-Z-])?$') not valid;
 """
 
 TABLES = r"""

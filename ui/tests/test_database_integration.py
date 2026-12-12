@@ -13355,6 +13355,29 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
         self.assertIn("[A-Za-z-]", termination)
         self.assertIsNotNone(partition and partition[0], "today's partition was not made")
 
+    def test_a_dump_at_0130_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0131 validates the termination check 0130 adds `not valid`, after the
+        # migration's transaction has committed (review 26-12-12, D2); it grants nothing.
+        self.restored_from("0130", grants_differ=None)
+        with self.scratch() as connection:
+            rows = connection.execute(
+                "select conrelid::regclass::text, convalidated from pg_constraint"
+                " where conname = 'traffic_log_termination_shape'"
+            ).fetchall()
+        self.assertTrue(rows)
+        self.assertTrue(all(valid for _, valid in rows), rows)
+
+    def test_0130_adds_the_termination_check_without_reading_the_log(self) -> None:
+        """D2: `not valid` at 0130, so no row is read under its lock; valid at the head."""
+
+        self.alembic("upgrade", "0130")
+        with self.scratch() as connection:
+            row = connection.execute(
+                "select bool_or(convalidated) from pg_constraint"
+                " where conname = 'traffic_log_termination_shape'"
+            ).fetchone()
+        self.assertFalse(row and row[0])
+
     def test_0128_gives_the_days_that_exist_the_search_indexes_and_keeps_the_others(self) -> None:
         """A partition made at 0127 has the four by the head; the ones it had stay (R04)."""
 

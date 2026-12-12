@@ -162,18 +162,77 @@
     buildTableControls(root);
   };
 
+  //
+  // Where focus was, as something the redrawn part also has (review 26-12-12,
+  // U1): a control by its id or name, a column's heading by its place, the
+  // way to clear the filter, the warning's summary. Replacing the element
+  // that held focus leaves it on the body, so a keyboard user started again
+  // from the top of the page after every filter.
+  //
+  const focusKey = (element, root) => {
+    if (!element || element === document.body || !root.contains(element)) return null;
+    if (element.id) return `#${CSS.escape(element.id)}`;
+    if (element.name) return `${element.localName}[name="${CSS.escape(element.name)}"]`;
+    if (element.matches(".sort-link")) {
+      return { sort: Array.from(root.querySelectorAll(".sort-link")).indexOf(element) };
+    }
+    for (const selector of ["[data-log-clear-filters]", "[data-log-filters] [type=submit]", "[data-log-warning] summary"]) {
+      if (element.matches(selector)) return selector;
+    }
+    return "";
+  };
+  const refocus = (key, root) => {
+    if (key === null) return;
+    let target = null;
+    if (typeof key === "object") target = root.querySelectorAll(".sort-link")[key.sort] || null;
+    else if (key) target = root.querySelector(key);
+    //
+    // Gone from the new page: the page's heading, which names what is shown.
+    //
+    if (!target) {
+      target = root.querySelector("h1");
+      if (target && !target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+    }
+    target?.focus({ preventScroll: true });
+  };
+
+  //
+  // One navigation at a time (U1): a filter, a heading, Clear or Back asked
+  // while an earlier one is on its way cancels it, and only the newest may
+  // redraw the region, write the address or fall back to loading the page.
+  // An older answer arriving last had shown the newest one's rows under its
+  // own address.
+  //
+  let navigation = null;
+
   const swap = async (href, push) => {
-    const here = document.querySelector(REGION);
-    if (!here) throw new Error("missing log region");
-    here.setAttribute("aria-busy", "true");
-    const answer = await fetch(href, { credentials: "same-origin" });
-    if (!answer.ok) throw new Error(String(answer.status));
-    const parsedPage = new DOMParser().parseFromString(await answer.text(), "text/html");
-    const fresh = parsedPage.querySelector(REGION);
-    if (!fresh) throw new Error("unexpected response");
-    here.replaceWith(fresh);
-    if (push) history.pushState({ logs: true }, "", href);
-    wire(fresh);
+    navigation?.abort();
+    const mine = new AbortController();
+    navigation = mine;
+    try {
+      document.querySelector(REGION)?.setAttribute("aria-busy", "true");
+      const answer = await fetch(href, { credentials: "same-origin", signal: mine.signal });
+      if (!answer.ok) throw new Error(String(answer.status));
+      const text = await answer.text();
+      if (navigation !== mine) return;
+      const fresh = new DOMParser().parseFromString(text, "text/html").querySelector(REGION);
+      if (!fresh) throw new Error("unexpected response");
+      const here = document.querySelector(REGION);
+      if (!here) throw new Error("missing log region");
+      const key = focusKey(document.activeElement, here);
+      here.replaceWith(fresh);
+      if (push) history.pushState({ logs: true }, "", href);
+      wire(fresh);
+      refocus(key, fresh);
+    } catch (error) {
+      //
+      // Cancelled by a newer one, or answered after it: that one decides.
+      //
+      if (navigation !== mine) return;
+      throw error;
+    } finally {
+      if (navigation === mine) navigation = null;
+    }
   };
 
   const follow = (href) => {
@@ -207,7 +266,16 @@
     if (!fresh || document.querySelector(WARNING) !== here) return;
     const details = fresh.querySelector("details");
     if (details && here.querySelector("details[open]")) details.open = true;
+    //
+    // And one who is using it keeps their place in it (U1): focus goes back
+    // to what it was on, or the summary, never to the top of the page.
+    //
+    const key = focusKey(document.activeElement, here);
     here.replaceWith(fresh);
+    if (key !== null) {
+      const target = (typeof key === "string" && key && fresh.querySelector(key)) || fresh.querySelector("summary");
+      target?.focus({ preventScroll: true });
+    }
   };
 
   const start = () => {

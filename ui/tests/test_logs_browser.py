@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import unittest
@@ -16,6 +17,7 @@ if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
         "set PLAYWRIGHT_BROWSERS_PATH to the directory holding the Playwright browsers"
     )
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 
@@ -247,6 +249,93 @@ class LogControlsInABrowser(unittest.TestCase):
         self.assertEqual(self.page.locator("[data-result]").inner_text(), "All rows")
         self.assertEqual(self.page.url, "https://example.test/logs")
 
+    def test_only_the_newest_filter_redraws_the_region_and_writes_the_address(self) -> None:
+        """Review 26-12-12, U1: an older answer arriving last does not win, and focus stays in the field."""
+
+        def markup(value: str) -> str:
+            return f"""
+            <html><body><h1>Traffic logs</h1>
+              <div data-log-region>
+                <form action="/logs" data-log-filters>
+                  <input name="q" value="{value}"><button type="submit">Filter</button>
+                </form>
+                <p data-result>{value or "All rows"}</p>
+              </div>
+            </body></html>
+            """
+
+        held: list[Any] = []
+
+        def answer(route: Any) -> None:
+            if "q=first" in route.request.url:
+                held.append(route)
+                return
+            value = "second" if "q=second" in route.request.url else ""
+            route.fulfill(status=200, content_type="text/html", body=markup(value))
+
+        self.page.route("https://example.test/**", answer)
+        self.page.goto("https://example.test/logs")
+        self.page.add_script_tag(path=str(STATIC_DIRECTORY / "logs.js"))
+        entries = self.page.evaluate("history.length")
+
+        self.page.fill("input[name=q]", "first")
+        self.page.press("input[name=q]", "Enter")
+        self.page.wait_for_function("document.querySelector('[data-log-region]').ariaBusy")
+        self.page.fill("input[name=q]", "second")
+        self.page.press("input[name=q]", "Enter")
+        self.page.wait_for_function(
+            "document.querySelector('[data-result]')?.textContent === 'second'"
+        )
+        self.assertEqual(len(held), 1)
+        with contextlib.suppress(PlaywrightError):
+            held[0].fulfill(status=200, content_type="text/html", body=markup("first"))
+        # Whatever the cancelled request does now, it is given time to do it.
+        self.page.evaluate("new Promise(done => setTimeout(done, 300))")
+
+        self.assertEqual(self.page.locator("[data-result]").inner_text(), "second")
+        self.assertEqual(self.page.url, "https://example.test/logs?q=second")
+        self.assertEqual(self.page.evaluate("history.length"), entries + 1)
+        self.assertEqual(self.page.evaluate("document.activeElement.name"), "q")
+
+    def test_a_heading_chosen_from_the_keyboard_keeps_the_focus(self) -> None:
+        """U1: the redrawn heading has it; a control the new page lacks gives it to the heading."""
+
+        def markup(value: str, *, with_clear: bool) -> str:
+            clear = '<a href="/logs" data-log-clear-filters>Clear</a>' if with_clear else ""
+            return f"""
+            <html><body>
+              <div data-log-region><h1>Traffic logs</h1>{clear}
+                <a class="sort-link" href="/logs?sort=time">Time</a>
+                <a class="sort-link" href="/logs?sort=bytes">Bytes</a>
+                <p data-result>{value}</p>
+              </div>
+            </body></html>
+            """
+
+        def answer(route: Any) -> None:
+            url = route.request.url
+            value = "Largest first" if "sort=bytes" in url else "Newest first"
+            body = markup(value, with_clear="sort=" in url or url.endswith("/start"))
+            route.fulfill(status=200, content_type="text/html", body=body)
+
+        self.page.route("https://example.test/**", answer)
+        self.page.goto("https://example.test/start")
+        self.page.add_script_tag(path=str(STATIC_DIRECTORY / "logs.js"))
+
+        self.page.focus(".sort-link >> nth=1")
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_function(
+            "document.querySelector('[data-result]')?.textContent === 'Largest first'"
+        )
+        self.assertEqual(self.page.evaluate("document.activeElement.textContent"), "Bytes")
+
+        self.page.focus("[data-log-clear-filters]")
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_function(
+            "document.querySelector('[data-result]')?.textContent === 'Newest first'"
+        )
+        self.assertEqual(self.page.evaluate("document.activeElement.localName"), "h1")
+
     def test_a_cluster_outside_the_form_sends_the_whole_filter_form(self) -> None:
         """26-12-08: the WAF page's Cluster sits with the views, above its filter form."""
 
@@ -319,6 +408,8 @@ class LogControlsInABrowser(unittest.TestCase):
 
         self.assertEqual(len(asked), 1)
         self.assertTrue(self.page.locator(".log-warning").evaluate("node => node.open"))
+        # U1: the one reading it keeps their place.
+        self.assertEqual(self.page.evaluate("document.activeElement.textContent"), "Log warning")
         self.assertTrue(
             self.page.locator("[data-row]").evaluate("node => node.heldByTest === true"),
             "the table is not redrawn",

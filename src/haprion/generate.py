@@ -309,9 +309,11 @@ RETRIES = 3
 # are carried across a reload on HAProxy 3.4.8 and newer; the fallback and
 # HTTP-01 challenge backends and their server have one for the first time.
 #
-# 6 (B570, B571, B575, B576): a generated `global` with the DH parameters, so the
-# TLS 1.2 list's DHE ciphers are offered; a record for each connection that fails
-# before a request; a connection that sends nothing is neither answered nor logged.
+# 6 (B570, B571, B575, B576, B587): a generated `global` with the DH parameters, so
+# the TLS 1.2 list's DHE ciphers are offered; a record for each connection that
+# fails before a request; a connection that sends nothing is neither answered nor
+# logged; an object in `mode: log` lets a request through when the engine does
+# not answer, whatever `on_engine_error` says.
 #
 GENERATOR_LEVEL = 6
 
@@ -3868,12 +3870,17 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
     # engine failing but the client choosing, with a healthy engine (measured
     # 26-11-01 with the real engine and CRS, `mode: block` + `allow`: 11 and 15
     # of 20 SQLi/XSS requests reached the server when the client half-closed
-    # right after sending; 0 of 20 once refused). Only a log-only object that
-    # allows lets it through, since it refuses nothing at all. The default,
-    # `mode: log` with `on_engine_error: deny`, refuses it.
+    # right after sending; 0 of 20 once refused). Only a log-only object lets
+    # it through, since it refuses nothing at all.
     #
-    refuse_left = waf.mode == "block" or waf.on_engine_error == "deny"
-    if waf.on_engine_error == "deny":
+    # `on_engine_error` is a blocking object's choice (review 26-12-12, A4,
+    # B587): an object that only logs refuses nothing when the engine answers,
+    # so a 503 when it does not - a restart, the memory limit - took a site
+    # down for a control that was not yet on. The stored value stays, and is
+    # used again once the object blocks; the form greys it meanwhile.
+    #
+    refuse_left = waf.mode == "block"
+    if waf.mode == "block" and waf.on_engine_error == "deny":
         #
         # The more specific name is set last, so it wins over the general one.
         # Every other failure keeps the 503.

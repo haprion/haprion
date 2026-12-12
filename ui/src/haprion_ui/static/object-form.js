@@ -792,6 +792,20 @@
   };
 
   //
+  // What the engine not answering does is a blocking object's choice (A4,
+  // B587): in `log` nothing is refused either way, so the field is greyed and
+  // keeps its value for when the object blocks.
+  //
+  const wireEngineError = () => {
+    const mode = document.querySelector("select[name='waf_mode']");
+    const engineError = document.querySelector("select[name='waf_engine_error']");
+    if (!mode || !engineError) return;
+    const apply = () => engineError.classList.toggle("field-idle", mode.value !== "block");
+    mode.addEventListener("change", apply);
+    apply();
+  };
+
+  //
   // What a pool needs once its cards are on the page: the first pool's at
   // load, a further pool's again when *Add backend* draws it.
   //
@@ -1109,5 +1123,6 @@
     keepPosition();
     wireOwnSource();
     wireObserveLevel();
+    wireEngineError();
   });
 })();

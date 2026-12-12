@@ -3493,8 +3493,10 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             "looks": "  mode: log\n  on_engine_error: allow",
             "blocks": BLOCKS_WITH_EXCEPTIONS,
             "closed": "  mode: block\n  on_engine_error: deny",
-            # B357: an object that does not say is closed.
-            "unsaid": "  mode: log",
+            # B357: a blocking object that does not say is closed.
+            "unsaid": "  mode: block",
+            # A4 (B587): an object that only logs lets through, whatever it says.
+            "logdeny": "  mode: log\n  on_engine_error: deny",
             # B557: blocks at 1, observes 2, and lets one level-2 rule through.
             "observes": "  mode: block\n  on_engine_error: deny\n  observe: 2\n"
             "  exceptions:\n    - rule: 942440\n      field: ARGS:c",
@@ -4231,10 +4233,16 @@ class WafEngineThatDoesNotAnswer(WafEngineAnswersInTheRealHaproxy):
         self.assertEqual(self.ask(SQLI, name="blocks"), (200, "waf-engine:log", ""))
         self.assertEqual(self.ask(SQLI, name="closed"), (503, "waf-engine:deny", ""))
 
-    def test_an_object_that_does_not_say_is_closed(self) -> None:
-        """B357: even one that only looks - a WAF that lets everything through is no control."""
+    def test_a_blocking_object_that_does_not_say_is_closed(self) -> None:
+        """B357: a WAF that lets everything through while it blocks is no control."""
 
         self.assertEqual(self.ask("/?q=hello", name="unsaid"), (503, "waf-engine:deny", ""))
+
+    def test_an_object_that_only_logs_lets_through_whatever_it_says(self) -> None:
+        """A4 (B587): it refuses nothing when the engine answers, so nothing when it does not."""
+
+        self.assertEqual(self.ask("/?q=hello", name="logdeny"), (200, "waf-engine:log", ""))
+        self.assertEqual(self.ask("/?q=hello", name="looks"), (200, "waf-engine:log", ""))
 
     def test_the_answer_comes_at_once_not_after_the_processing_timeout(self) -> None:
         # Review 2026-10-04 F4: retried connections waited out the 500 ms timeout.
@@ -4671,11 +4679,11 @@ class TheWafLayerIsWrittenOnlyWhereItIsUsed(unittest.TestCase):
         self.assertIn("-m int 4", lines[0])
         self.assertNotIn("reject", frontend.configuration["1000-frontends.cfg"])
 
-    def test_the_default_object_refuses_the_client_that_left(self) -> None:
-        """`mode: log` with the default `on_engine_error: deny` refuses on an engine error, so it rejects."""
+    def test_the_default_blocking_object_refuses_the_client_that_left(self) -> None:
+        """`mode: block` with the default `on_engine_error: deny` refuses on an engine error, so it rejects."""
 
         lines = self.engine_error_lines("deny")
-        default = self.layer("  mode: log")
+        default = self.layer("  mode: block")
         written = [
             line.strip().split(" if ")[0]
             for line in default.configuration["1000-frontends.cfg"].splitlines()
@@ -4684,6 +4692,16 @@ class TheWafLayerIsWrittenOnlyWhereItIsUsed(unittest.TestCase):
         ]
         self.assertEqual(written, [line.split(" if ")[0] for line in lines])
         self.assertIn("http-request reject", written)
+
+    def test_an_object_that_only_logs_writes_no_refusal_whatever_it_says(self) -> None:
+        """A4 (B587): `on_engine_error` is a blocking object's choice."""
+
+        for said in ("  mode: log", "  mode: log\n  on_engine_error: deny"):
+            with self.subTest(said):
+                written = self.layer(said).configuration["1000-frontends.cfg"]
+                self.assertNotIn("waf-engine:deny", written)
+                self.assertNotIn("deny_status 503 if", written.split("txn.coraza.error", 1)[-1])
+                self.assertNotIn("http-request reject", written)
 
     def test_each_object_is_an_application_and_an_unknown_name_inspects_nothing(self) -> None:
         layer = self.layer("  paranoia: 3\n  exceptions: [{rule: 920350}]")

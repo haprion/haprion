@@ -388,6 +388,16 @@ class TheGroupOnTheEditor(EditorTestCase):
         field = text.split('<textarea name="waf_large_bodies"', 1)[1].split("</label>", 1)[0]
         self.assertIn("Inspects the first 15 kB only.", field)
 
+    def test_engine_not_answering_is_greyed_unless_the_object_blocks(self) -> None:
+        """A4 (B587): in `log` nothing is refused either way; the value is kept for `block`."""
+
+        def field(document: str) -> str:
+            text = self.page(stored(document))
+            return text.split('<select name="waf_engine_error"', 1)[1].split(">", 1)[0]
+
+        self.assertIn("field-idle", field("waf:\n  mode: log\n  on_engine_error: deny\n"))
+        self.assertNotIn("field-idle", field("waf:\n  mode: block\n"))
+
     def test_the_closed_group_draws_its_shield_in_the_mode_colour(self) -> None:
         # 26-10-04: whether the engine refuses visitors, seen at a glance.
         text = self.page(stored("waf:\n  mode: block\n"))

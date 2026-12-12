@@ -2373,7 +2373,7 @@ body as far as HAProxy's buffer holds it.
 ```yaml
 waf:
   mode: log                # log (the default), block, or off
-  on_engine_error: deny    # deny (the default) or allow
+  on_engine_error: deny    # in block: deny (the default) or allow; in log, requests always pass
   paranoia: 1              # CRS paranoia level, 1 to 4
   observe: 2               # optional: a higher level whose rules run beside the blocking ones and do not block, 2 to 4
   application: nextcloud   # optional: the rule set's own exceptions for nextcloud, phpmyadmin or wordpress
@@ -2511,11 +2511,13 @@ such requests must be corrected, or its object stays in `log`. On a `large_bodie
 the buffer is not refused as unparseable, since its end never reached the engine. A whole body that does
 not parse still is.
 
-**When the engine does not answer** - stopped, restarting or overloaded - `on_engine_error` decides, and
-either way the answer comes at once:
+**When the engine does not answer** - stopped, restarting or overloaded - the answer comes at once. An
+object in `mode: log` serves the request uninspected and records `waf-engine:log`: it refuses nothing when
+the engine answers, so it refuses nothing when it does not. In `mode: block`, `on_engine_error` decides; in
+`log` the field is greyed and keeps its value for when the object blocks:
 
 - `deny` answers 503 and records `waf-engine:deny`. This is the default: a WAF that lets requests through
-  uninspected is no control.
+  uninspected while it blocks is no control.
 - `allow` serves the request uninspected and records `waf-engine:log`. Choose it for an object where
   staying up matters more. It applies to the engine failing, never to a request whose client has left
   (below): an object in `mode: block` refuses that one whatever `on_engine_error` says.
@@ -2526,11 +2528,11 @@ than half a second, `256` and up a connection to it that failed.
 **When the client leaves first**, `waf_error` is `4` and the record names the rule `waf-engine/interrupted`
 (`waf-engine/interrupted:deny` or `waf-engine/interrupted:log`). The client closed the
 request while the engine was still checking it, for instance a browser that cancelled an image it no longer
-needed. It is not an engine fault. An object in `mode: block`, or with `on_engine_error: deny`, closes the
+needed. It is not an engine fault. An object in `mode: block` closes the
 connection without an answer and nothing reaches the server; the request is logged without a status, shown as
 a dash. The traffic log shows it as *Cancelled*, in grey: no rule decided anything, so the WAF page does not
-list it and the traffic page's *Rule hits* filter leaves it out (*No rule hits* keeps it). An object in `mode: log` with `on_engine_error: allow` refuses nothing and records `waf-engine/interrupted:log`. A client that
-stays still gets the 503 (`deny`) or is served (`allow`). A query or alert outside the product that should find every request the engine gave no answer for
+list it and the traffic page's *Rule hits* filter leaves it out (*No rule hits* keeps it). An object in `mode: log` refuses nothing and records `waf-engine/interrupted:log`. A client that
+stays still gets the 503 (`deny`) or is served (`allow`) in `mode: block`, and is served in `mode: log`. A query or alert outside the product that should find every request the engine gave no answer for
 matches the prefix `waf-engine`.
 
 A node whose engine is not running, while the published release has rules, is marked *WAF engine stopped*
@@ -2548,8 +2550,8 @@ the score and the decision.
 **The engine's memory** is held to a share of the node's, so that HAProxy always keeps at least 60 %:
 
 - Above 30 % (`MemoryHigh`), the engine is slowed down and made to give memory back.
-- At 40 % (`MemoryMax`), it is stopped and restarted. While it restarts, `on_engine_error` decides what the
-  object's requests get.
+- At 40 % (`MemoryMax`), it is stopped and restarted. While it restarts, a blocking object's
+  `on_engine_error` decides what its requests get; an object in `mode: log` serves them.
 
 The share is taken of the memory the kernel sees when the service is loaded, so a node given more memory
 gives the engine more after the engine's next restart. One object's rules take about 50 MB, and each

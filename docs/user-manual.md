@@ -4724,10 +4724,10 @@ on purpose. *Show*, first in the filter row, switches between the requests and t
 **Filtering.** You can filter by cluster, by status class (2xx to 5xx), by whether the WAF matched a rule
 (*Rule hits* or *No rule hits*), by a search text and by a from/to time. The search finds text in the host,
 the path and the backend, and also a term that is a client address (`192.0.2.5`), a network (`192.0.2.0/24`)
-or a configured destination: an address (`192.0.2.10`) finds the destination on that host and no
-other, `192.0.2.10:8080` or `[2001:db8::10]:443` the one destination, a network the destinations in it,
-and any other text a part of the destination's address or host name. A network finds the clients and
-destinations in it, however the log writes them. A [request ID](#a-basic-log-viewer-on-purpose) finds its request, written
+or a destination: an address (`192.0.2.10`) finds the destination on that host and no
+other, `192.0.2.10:8080` or `[2001:db8::10]:443` the one destination, a network the destinations configured
+in it today, and any other text a part of the destination's address or configured host name. A network finds
+the clients in it, however the log writes them. A [request ID](#a-basic-log-viewer-on-purpose) finds its request, written
 in full. `TLS 1.2`, as the row writes it, finds the requests made over TLS 1.2 (so do `TLS1.2` and
 `TLSv1.2`), and `HTTP/2` or `HTTP 2` those made over HTTP/2; `HTTP/1.1 NOT TLS 1.3` finds what still arrives
 without TLS 1.3, and a protocol copied from a row, `HTTP/2 · TLS 1.3`, finds both together. A rule's name, as
@@ -4743,7 +4743,8 @@ another order. Sorting on *Bytes* therefore shows the largest of the newest matc
 request of the week.
 
 **What a row shows.** The time, the cluster and node, the client, the request, the status, the destination
-and the size - nothing more. A dash in *Status* means no answer was sent: the client left first, or the
+and the size - nothing more. The destination is the address and port the node connected to. A row stored
+without one shows its server's destination in today's configuration, which may have changed since. A dash in *Status* means no answer was sent: the client left first, or the
 node closed the connection; the export leaves that cell empty. When the WAF matched a rule, the *Request* cell starts with a badge naming
 the rule: red when the rule refused the request, amber when it only logged it. Rows can be ticked and
 saved with *Export selected (.csv)*. The file has the row's columns plus *Rule* and *Mode* (`denied` or
@@ -6643,8 +6644,8 @@ in the section linked.
   every node, and the nodes run none. A product that stands in the traffic path itself does the same job
   ([A sign-in or bot check in front of an application](#a-sign-in-or-bot-check-in-front-of-an-application)).
 - **A server named in advanced configuration is not found by its name.** The *Traffic logs* page shows
-  it, but the search reads the destinations the manager configured (their address or host name), not the
-  names of servers written in advanced configuration.
+  the address the node connected to, and the search finds that address, but not the names of servers
+  written in advanced configuration.
 - **A UDP service whose server answers - RADIUS, NTP, SNMP - is not balanced.** A server answers the
   address it sees. To let it see the client's own address, the answer must either pass back through the
   node, or come from the VIP itself. Passing back through the node means the node has to be the servers'

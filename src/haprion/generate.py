@@ -401,7 +401,14 @@ HTTP_TRAFFIC_LOG_FORMAT = (
     '"%{+json}o %(schema)[int(1)] %(at)Ts %(request)rt %(client)ci '
     "%(method)[var(txn.traffic_method)] "
     "%(host)[var(txn.traffic_host)] %(path)[var(txn.traffic_path)] %(frontend)f %(backend)b "
-    "%(server)s %(status)ST %(request_time)TR %(queue_time)Tw "
+    #
+    # Where the request went, as HAProxy connected (review 26-12-12, A1): `s2`
+    # is a place in the pool, which a later change of the pool gives to another
+    # machine, so a record read against today's configuration named the wrong
+    # one. The address is what it was.
+    #
+    "%(server)s %(server_address)si %(server_port)sp "
+    "%(status)ST %(request_time)TR %(queue_time)Tw "
     "%(connect_time)Tc %(response_time)Tr %(total_time)Ta %(bytes)B "
     #
     # How the session ended, HAProxy's two letters: who ended it and in which

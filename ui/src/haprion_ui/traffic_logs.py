@@ -71,6 +71,8 @@ class Entry:
     """The row's own identity (its 32-byte `event_id`): the last tie-break in the order (0111)."""
     inserted_at: datetime | None = None
     """When the row reached the database (0117): after `at`, by minutes, or by hours from a node that was behind."""
+    server_address: str | None = None
+    """Where the request went, as HAProxy connected (0133, review 26-12-12 A1); None in a row from before."""
     proxy: str = ""
     """The stored object the request belongs to (B550), where that is certain; empty otherwise."""
 
@@ -743,6 +745,28 @@ def _endpoint(text: str) -> tuple[str, str]:
     return (host, port) if separator and ":" not in host else (text, "")
 
 
+def _destination_term(value: str) -> _Ip | _Net | tuple[_Ip, str] | None:
+    """What a term names as a destination: an address, a network, `(address, port)`, or None for text.
+
+    One reading for both places a destination is searched - today's
+    configuration (`_destinations`) and the address a row stored (A1) - so the
+    two cannot tell a term apart differently. An address with a zone is text,
+    as `_ip_term` reads one.
+    """
+
+    needle = value.lower()
+    term = _ip_term(needle)
+    if term is not None:
+        return term
+    host, port = _endpoint(needle)
+    if not port or "%" in host:
+        return None
+    try:
+        return _plain(ipaddress.ip_address(host)), port
+    except ValueError:
+        return None
+
+
 def _destinations(
     value: str, addresses: Mapping[tuple[str, str, str], str]
 ) -> list[tuple[str, str, str]]:
@@ -755,15 +779,10 @@ def _destinations(
     """
 
     needle = value.lower()
-    term = _ip_term(needle)
-    wanted_host, wanted_port = _endpoint(needle)
-    try:
-        wanted = _plain(ipaddress.ip_address(wanted_host)) if term is None and wanted_port else None
-    except ValueError:
-        wanted = None
+    term = _destination_term(value)
     found = []
     for key, address in addresses.items():
-        if term is None and wanted is None:
+        if term is None:
             if needle in address.lower():
                 found.append(key)
             continue
@@ -774,13 +793,57 @@ def _destinations(
             continue
         if isinstance(term, ipaddress.IPv4Network | ipaddress.IPv6Network):
             hit = actual.version == term.version and actual in term
-        elif term is not None:
-            hit = actual == term
+        elif isinstance(term, tuple):
+            hit = actual == term[0] and port == term[1]
         else:
-            hit = actual == wanted and port == wanted_port
+            hit = actual == term
         if hit:
             found.append(key)
     return found
+
+
+def _stored_forms(address: _Ip, port: str) -> list[str]:
+    """How the collector writes a destination (`_server_address`): an IPv4 one also as a mapped IPv6 one."""
+
+    if isinstance(address, ipaddress.IPv4Address):
+        return [f"{address}:{port}", f"[::ffff:{address}]:{port}"]
+    return [f"[{address}]:{port}"]
+
+
+def _stored_destination_sql(
+    value: str, parameters: list[Any]
+) -> tuple[sql.Composable | None, bool]:
+    """The condition on the address a row stored (A1), and whether it settles the term for that row.
+
+    Read as `_destinations` reads the configuration (P2-2): an address is
+    that host on any port, `address:port` that one destination, other text a
+    substring. Each is asked only of a row with an address: false, not null,
+    of one without, so `not` still finds that row (as the rule's clause is
+    asked), and each day's partial trigram index (0133) answers it. A network
+    is not asked here: the column holds text, and
+    `192.0.2.0/24` is no prefix of it at every length, so a network reads
+    today's configuration only.
+
+    The flag is True where the stored address answers the term outright (an
+    address, with or without its port): a row that has one is then not also
+    asked through today's configuration, whose `s2` may since have moved.
+    """
+
+    term = _destination_term(value)
+    if isinstance(term, ipaddress.IPv4Network | ipaddress.IPv6Network):
+        return None, False
+    if term is None:
+        parameters.append(like_pattern(value))
+        return sql.SQL("(server_address is not null and server_address ilike %s)"), False
+    if isinstance(term, tuple):
+        forms = _stored_forms(*term)
+        operator = sql.SQL("server_address = %s")
+    else:
+        forms = _stored_forms(term, "%")
+        operator = sql.SQL("server_address like %s")
+    parameters.extend(forms)
+    either = sql.SQL(" or ").join(operator for _ in forms)
+    return sql.SQL("(server_address is not null and ({}))").format(either), True
 
 
 #
@@ -910,10 +973,28 @@ def _search_sql(
         if protocol is not None:
             found.append(sql.SQL("{} = %s").format(sql.Identifier(protocol[0])))
             parameters.append(protocol[1])
+        #
+        # And where a row says it went (A1), for the same readers: read as the
+        # configuration is, through each day's partial trigram index (0133).
+        # Where that address settles the term, today's configuration is asked
+        # only of the rows from before it was logged - as the row shows it.
+        #
+        stored_parameters: list[Any] = []
+        stored, settles = (
+            _stored_destination_sql(expression.value, stored_parameters)
+            if destinations is not None
+            else (None, False)
+        )
         servers = _destinations(expression.value, destinations) if destinations else []
         if servers:
-            found.append(sql.SQL("(cluster || ' ' || backend || ' ' || server) = any(%s::text[])"))
+            mapped = sql.SQL("(cluster || ' ' || backend || ' ' || server) = any(%s::text[])")
+            found.append(
+                sql.SQL("(server_address is null and {})").format(mapped) if settles else mapped
+            )
             parameters.append([" ".join(key) for key in servers])
+        if stored is not None:
+            found.append(stored)
+            parameters.extend(stored_parameters)
         #
         # The rule a record names (B550), as the row's badge says it: only the
         # records with one, which 0128's `_rule_name` trigram index holds.
@@ -1121,19 +1202,18 @@ def resolve_server_addresses(
     presented as one.
     """
 
-    entries = tuple(
-        replace(
-            entry,
-            server=addresses.get((entry.cluster, entry.backend, entry.server), ""),
-        )
-        if POSITIONAL_SERVER.fullmatch(entry.server)
-        else entry
-        for entry in reading.entries
-    )
+    entries = tuple(_resolved_server(entry, addresses) for entry in reading.entries)
     return replace(reading, entries=entries)
 
 
 def _resolved_server(entry: Entry, addresses: Mapping[tuple[str, str, str], str]) -> Entry:
+    #
+    # The address the node logged is where the request went (A1); today's
+    # configuration is read only for a row from before it was logged, whose
+    # `s2` may since have been given to another machine.
+    #
+    if entry.server_address:
+        return replace(entry, server=entry.server_address)
     if not POSITIONAL_SERVER.fullmatch(entry.server):
         return entry
     return replace(entry, server=addresses.get((entry.cluster, entry.backend, entry.server), ""))
@@ -1406,7 +1486,8 @@ def read_database(
         select cluster, node, occurred_at as at, request_number as request,
                client, method, host, path, frontend, backend, server, status,
                request_time, queue_time, connect_time, response_time, total_time, bytes,
-               rule, termination, event_id as event, inserted_at, request_id, tls, http
+               rule, termination, event_id as event, inserted_at, request_id, tls, http,
+               server_address
           from traffic_log_read
          where {}
          order by occurred_at desc, request_number desc, node desc, event_id desc

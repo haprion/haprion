@@ -153,6 +153,20 @@ class TheSearchNamesTheClientAndTheDestination(unittest.TestCase):
         ]
         return statement.replace(self.RULE, ""), kept
 
+    TEXT = "(server_address is not null and server_address ilike %s)"
+    MAPPED = "(cluster || ' ' || backend || ' ' || server) = any(%s::text[])"
+
+    @staticmethod
+    def given_at(statement: str, parameters: list[Any], condition: str) -> list[Any]:
+        """The parameters of every `condition` in the statement, in order."""
+
+        marks = [found.start() for found in re.finditer("%s", statement)]
+        return [
+            parameter
+            for parameter, at in zip(parameters, marks, strict=True)
+            if statement[:at].endswith(condition.split("%s")[0])
+        ]
+
     def test_a_term_is_sent_as_written_and_ilike_folds_both_sides(self) -> None:
         """Review 2026-11-05, U08: a lower-cased pattern is wrong in a database whose locale
         folds only ASCII (`'É' ilike '%é%'` is false in the C locale); `ilike` folds the
@@ -269,13 +283,15 @@ class TheSearchNamesTheClientAndTheDestination(unittest.TestCase):
 
     def test_a_term_that_names_a_destination_asks_for_its_servers(self) -> None:
         statement, parameters = self.built("198.51.100.7", self.ADDRESSES)
-        self.assertIn("(cluster || ' ' || backend || ' ' || server) = any(%s::text[])", statement)
+        self.assertIn(self.MAPPED, statement)
         self.assertNotIn("unnest", statement)
-        self.assertEqual(parameters[-1], ["alpha be-shop s1", "beta be-other s1"])
-        # By host, whatever its case, as the text search reads.
         self.assertEqual(
-            self.built("backend.internal", self.ADDRESSES)[1][-1], ["alpha be-shop s2"]
+            self.given_at(statement, parameters, self.MAPPED),
+            [["alpha be-shop s1", "beta be-other s1"]],
         )
+        # By host, whatever its case, as the text search reads.
+        statement, parameters = self.built("backend.internal", self.ADDRESSES)
+        self.assertEqual(self.given_at(statement, parameters, self.MAPPED), [["alpha be-shop s2"]])
 
     def test_an_address_is_the_destinations_host_and_not_the_start_of_one(self) -> None:
         # Review 26-11-01, P2-2: `192.0.2.3` is not `192.0.2.33`, and `:80` not `:8080`.
@@ -306,7 +322,7 @@ class TheSearchNamesTheClientAndTheDestination(unittest.TestCase):
         self.assertEqual(servers("192.0.2"), ["s1", "s2"])
         # No search for an address reads the servers' list as a substring.
         statement, parameters = self.built("192.0.2.1", given)
-        self.assertEqual(parameters[-1], ["alpha be s2"])
+        self.assertEqual(self.given_at(statement, parameters, self.MAPPED), [["alpha be s2"]])
         statement, _ = self.built("192.0.2.5", given)
         self.assertNotIn("= any(%s::text[])", statement)
 
@@ -324,11 +340,62 @@ class TheSearchNamesTheClientAndTheDestination(unittest.TestCase):
         )
 
     def test_a_reader_not_given_destinations_cannot_search_them(self) -> None:
-        given: Any
-        for given in (None, {}):
-            statement, parameters = self.built("198.51.100.7", given)
-            self.assertNotIn("= any(%s::text[])", statement)
-            self.assertEqual(len(parameters), 3)
+        statement, parameters = self.built("198.51.100.7", None)
+        self.assertNotIn("= any(%s::text[])", statement)
+        self.assertNotIn("server_address", statement)
+        self.assertEqual(len(parameters), 3)
+        # One shown destinations but with none configured still has the stored ones (A1).
+        statement, parameters = self.built("198.51.100.7", {})
+        self.assertNotIn("= any(%s::text[])", statement)
+        self.assertIn("server_address like %s", statement)
+
+    def test_a_stored_destination_is_read_as_the_configured_one(self) -> None:
+        """Review 26-12-12, A1: the address a row stored, by P2-2's rules - a host, not the start of one."""
+
+        def stored(term: str) -> tuple[str, list[Any]]:
+            parameters: list[Any] = []
+            condition, _ = traffic_logs._stored_destination_sql(term, parameters)
+            return (condition.as_string(None) if condition else ""), parameters
+
+        self.assertEqual(
+            stored("192.0.2.1"),
+            (
+                "(server_address is not null and (server_address like %s or server_address like %s))",
+                ["192.0.2.1:%", "[::ffff:192.0.2.1]:%"],
+            ),
+        )
+        self.assertEqual(stored("::ffff:192.0.2.1")[1], ["192.0.2.1:%", "[::ffff:192.0.2.1]:%"])
+        self.assertEqual(
+            stored("192.0.2.1:80"),
+            (
+                "(server_address is not null and (server_address = %s or server_address = %s))",
+                ["192.0.2.1:80", "[::ffff:192.0.2.1]:80"],
+            ),
+        )
+        self.assertEqual(
+            stored("2001:DB8::10"),
+            ("(server_address is not null and (server_address like %s))", ["[2001:db8::10]:%"]),
+        )
+        self.assertEqual(stored("[2001:db8:0::10]:443")[1], ["[2001:db8::10]:443"])
+        # A network is no prefix of the text at every length: the configuration answers it.
+        self.assertEqual(stored("192.0.2.0/24"), ("", []))
+        # Anything else is part of the text, as in the configuration.
+        self.assertEqual(stored("192.0.2"), (self.TEXT, ["%192.0.2%"]))
+        self.assertEqual(stored(":80"), (self.TEXT, ["%:80%"]))
+        self.assertEqual(stored("[fe80::1%eth0]:80")[0], self.TEXT)
+
+    def test_a_row_that_stored_its_address_is_not_also_asked_by_todays(self) -> None:
+        """A1: where the stored address settles the term, a server since moved does not find the row."""
+
+        mapped = f"(server_address is null and {self.MAPPED})"
+        for term in ("198.51.100.7", "198.51.100.7:8080"):
+            with self.subTest(term=term):
+                self.assertIn(mapped, self.built(term, self.ADDRESSES)[0])
+        for term in ("backend.internal", "198.51.100.0/24"):
+            with self.subTest(term=term):
+                statement, _ = self.built(term, self.ADDRESSES)
+                self.assertIn(self.MAPPED, statement)
+                self.assertNotIn(mapped, statement)
 
     def test_or_is_one_condition_among_the_filters(self) -> None:
         # Joined with `and`, a bare `a or b` would be `x and a or b`: the first

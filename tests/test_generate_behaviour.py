@@ -4099,6 +4099,19 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             connection.close()
         self.assertEqual(self.record("/answered")["waf_error"], "")
 
+    def test_the_record_says_where_the_request_went(self) -> None:
+        """A1: the address HAProxy connected to, which a later change of the pool cannot move."""
+
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request("GET", "/where", headers={"Host": "looks.example.com"})
+            connection.getresponse().read()
+        finally:
+            connection.close()
+        entry = self.record("/where")
+        self.assertEqual(entry["server_address"], "127.0.0.1")
+        self.assertIsInstance(entry["server_port"], int)
+
     def test_the_record_says_how_the_session_ended(self) -> None:
         connection = HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
@@ -4237,6 +4250,15 @@ class WafEngineThatDoesNotAnswer(WafEngineAnswersInTheRealHaproxy):
         """B357: a WAF that lets everything through while it blocks is no control."""
 
         self.assertEqual(self.ask("/?q=hello", name="unsaid"), (503, "waf-engine:deny", ""))
+
+    def test_a_request_refused_before_a_server_records_no_address(self) -> None:
+        """A1: `<NOSRV>` has no address; HAProxy writes it empty, as the collector reads it."""
+
+        self.ask("/nowhere", name="closed")
+        entry = self.record("/nowhere")
+        self.assertEqual(
+            (entry["server"], entry["server_address"], entry["server_port"]), ("<NOSRV>", "", "")
+        )
 
     def test_an_object_that_only_logs_lets_through_whatever_it_says(self) -> None:
         """A4 (B587): it refuses nothing when the engine answers, so nothing when it does not."""

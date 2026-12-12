@@ -294,6 +294,26 @@ class TrafficCollectorTests(unittest.TestCase):
             tuple(column(row, name) for name in ("termination", "request_id", "tls", "http")),
             ("", "", "", ""),
         )
+        #
+        # Where it went (A1): absent or empty is none; an address is kept with its port.
+        #
+        self.assertIsNone(column(row, "server_address"))
+        for logged, kept in (
+            ({"server_address": "192.0.2.10", "server_port": 8080}, "192.0.2.10:8080"),
+            ({"server_address": "2001:db8::1", "server_port": 443}, "[2001:db8::1]:443"),
+            ({"server_address": "", "server_port": ""}, None),
+            ({"server_address": "node-a", "server_port": 80}, None),
+            ({"server_address": "192.0.2.10", "server_port": 0}, None),
+            ({"server_address": "192.0.2.10", "server_port": True}, None),
+        ):
+            with self.subTest(logged):
+                self.assertEqual(
+                    column(
+                        _database_row("alpha", "node-a", json.dumps(base | logged).encode()),
+                        "server_address",
+                    ),
+                    kept,
+                )
         for change in (
             {"at": 2**62},
             {"at": 10**12},

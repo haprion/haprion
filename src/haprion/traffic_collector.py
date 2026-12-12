@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -1165,7 +1166,28 @@ def _database_row(
         _matching(REQUEST_ID, value.get("request_id")),
         _matching(TLS_VERSION, value.get("tls")),
         _matching(HTTP_VERSION, value.get("http")),
+        _server_address(value.get("server_address"), value.get("server_port")),
     )
+
+
+def _server_address(address: Any, port: Any) -> str | None:
+    """Where the request went, `192.0.2.10:8080` or `[2001:db8::1]:8080`; None where it went nowhere.
+
+    Logged by HAProxy as it connected (review 26-12-12, A1), empty for a
+    request that reached no server, and absent from a record written before.
+    Read leniently: an address that is not one says nothing about the request,
+    so it is kept as none rather than refusing the record.
+    """
+
+    if not isinstance(address, str) or not address or isinstance(port, bool):
+        return None
+    if not isinstance(port, int) or not 0 < port < 65536:
+        return None
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return None
+    return f"[{parsed}]:{port}" if parsed.version == 6 else f"{parsed}:{port}"
 
 
 #
@@ -1421,7 +1443,7 @@ copy traffic_log
     (event_id, cluster, node, occurred_at, request_number, client, method, host,
      path, frontend, backend, server, status, request_time, queue_time,
      connect_time, response_time, total_time, bytes, rule, waf_rules, waf_score, waf_id,
-     termination, request_id, tls, http)
+     termination, request_id, tls, http, server_address)
 from stdin
 """
 

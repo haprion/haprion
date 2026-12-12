@@ -3141,6 +3141,93 @@ class ARealDatabase(unittest.TestCase):
         self.assertGreaterEqual(waited, 4.5)
         self.assertLess(waited, 15)
 
+    def test_a_search_finds_where_a_request_went_as_its_row_says(self) -> None:
+        """Review 26-12-12, A1: the stored address by P2-2's rules, today's servers for older rows."""
+
+        now = datetime.now(UTC).replace(microsecond=0)
+        rows = (
+            (b"a1-ten".ljust(32, b"."), 1, "a1-ten.example.com", "s1", "203.0.113.10:8080"),
+            (b"a1-one".ljust(32, b"."), 2, "a1-one.example.com", "s2", "203.0.113.1:80"),
+            (b"a1-v6".ljust(32, b"."), 3, "a1-v6.example.com", "s3", "[2001:db8::a1]:443"),
+            (b"a1-old".ljust(32, b"."), 4, "a1-old.example.com", "s2", None),
+        )
+        with self.connect() as connection:
+            connection.execute("select traffic_log_partition((%s::timestamptz)::date)", (now,))
+        with self.connect("HAPRION_UI_TEST_COLLECTOR_ROLE") as connection:
+            for event, number, host, server, address in rows:
+                connection.execute(
+                    "insert into traffic_log (event_id, cluster, node, occurred_at, "
+                    "request_number, client, method, host, path, frontend, backend, server, "
+                    "status, request_time, queue_time, connect_time, response_time, "
+                    "total_time, bytes, server_address) values (%s, 'alpha', 'node-a', %s, %s, "
+                    "'192.0.2.10', 'GET', %s, '/', 'f', 'be-a1', %s, 200, "
+                    "0, 0, 0, 0, 0, 0, %s) on conflict do nothing",
+                    (event, now, number, host, server, address),
+                )
+        #
+        # Today `s1` is another machine than the one its row went to.
+        #
+        today = {
+            ("alpha", "be-a1", "s1"): "203.0.113.99:8080",
+            ("alpha", "be-a1", "s2"): "203.0.113.1:80",
+            ("alpha", "be-a1", "s3"): "[2001:db8::a1]:443",
+        }
+
+        def found(term: str) -> list[str]:
+            with (
+                tempfile.TemporaryDirectory() as temporary,
+                self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection,
+            ):
+                reading = traffic_logs.read_database(
+                    connection,
+                    Path(temporary),
+                    ("alpha",),
+                    substring=term,
+                    from_at=now - timedelta(minutes=1),
+                    server_addresses=today,
+                )
+            return sorted(
+                entry.host.split(".")[0]
+                for entry in reading.entries
+                if entry.host.startswith("a1-")
+            )
+
+        for term, wanted in (
+            ("203.0.113.1", ["a1-old", "a1-one"]),
+            ("203.0.113.10", ["a1-ten"]),
+            ("203.0.113.99", []),
+            ("203.0.113.1:80", ["a1-old", "a1-one"]),
+            ("203.0.113.10:80", []),
+            ("203.0.113.10:8080", ["a1-ten"]),
+            ("2001:db8::a1", ["a1-v6"]),
+            ("[2001:DB8::A1]:443", ["a1-v6"]),
+            # A network reads today's servers only.
+            ("203.0.113.0/24", ["a1-old", "a1-one", "a1-ten"]),
+            ("203.0.113", ["a1-old", "a1-one", "a1-ten"]),
+            # A row without an address is still one `not` finds.
+            ("not 203.0.113.1", ["a1-ten", "a1-v6"]),
+        ):
+            with self.subTest(term=term):
+                self.assertEqual(found(term), wanted)
+        #
+        # Each form through the day's partial trigram index (0133).
+        #
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection, connection.cursor() as cursor:
+            cursor.execute("set enable_seqscan = off")
+            for condition in (
+                "server_address like '203.0.113.1:%'",
+                "server_address = '203.0.113.1:80'",
+                "server_address ilike '%113.1%'",
+            ):
+                with self.subTest(condition=condition):
+                    cursor.execute(
+                        f"explain select 1 from traffic_log_read where {condition}"  # noqa: S608 - fixed literals
+                    )
+                    plan = "\n".join(row[0] for row in cursor.fetchall())
+                    self.assertIn(
+                        f"traffic_log_{_server_day(connection, now)}_server_address", plan
+                    )
+
     def test_traffic_rule_is_bounded_and_each_day_indexes_it(self) -> None:
         now = datetime.now(UTC).replace(microsecond=0)
         with self.connect() as connection:
@@ -3706,6 +3793,7 @@ class ARealDatabase(unittest.TestCase):
             "schema": 1, "at": int(now.timestamp()), "request": 78, "client": "192.0.2.41",
             "method": "GET", "host": "timeout.example.com", "path": "/slow",
             "frontend": "mgd-main-http", "backend": "mgd-app-primary", "server": "s1",
+            "server_address": "192.0.2.60", "server_port": 8080,
             "status": 504, "request_time": 0, "queue_time": 0, "connect_time": 1,
             "response_time": -1, "total_time": 3, "bytes": 0, "termination": "sH",
         }  # fmt: skip
@@ -3756,9 +3844,11 @@ class ARealDatabase(unittest.TestCase):
             )
             self.assertEqual(cursor.fetchone(), (3, 2))
             cursor.execute(
-                "select termination from traffic_log_read where host = 'timeout.example.com'"
+                "select termination, server_address from traffic_log_read"
+                " where host = 'timeout.example.com'"
             )
-            self.assertEqual(cursor.fetchone(), ("sH",))
+            # A1: where it went, as the node logged it.
+            self.assertEqual(cursor.fetchone(), ("sH", "192.0.2.60:8080"))
             cursor.execute(
                 "select count(*) from traffic_log_read where frontend = 'mgd-main-https'"
             )
@@ -13515,6 +13605,22 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             ).fetchall()
         self.assertTrue(rows)
         self.assertTrue(all(valid for _, valid in rows), rows)
+
+    def test_a_dump_at_0132_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0133 adds where a request went, its grant, its view column and its index per day (A1).
+        self.restored_from("0132", grants_differ="0132 has no server_address (0133)")
+        with self.scratch() as connection:
+            row = connection.execute(
+                "select count(*) filter (where c.relname like '%_server_address'), count(*)"
+                "  from pg_inherits i join pg_class p on p.oid = i.inhrelid"
+                "  left join pg_index x on x.indrelid = p.oid"
+                "  left join pg_class c on c.oid = x.indexrelid"
+                " where i.inhparent = 'traffic_log'::regclass and x.indisvalid"
+            ).fetchone()
+            days = connection.execute(
+                "select count(*) from pg_inherits where inhparent = 'traffic_log'::regclass"
+            ).fetchone()
+        self.assertEqual(row and row[0], days and days[0])
 
     def test_a_dump_at_0131_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0132 lets the collector read the key of `connection_error` (review 26-12-12, D1).

@@ -53,6 +53,8 @@ LONGEST = {
     "frontend": 128,
     "backend": 128,
     "server": 128,
+    "server_address": 64,
+    "server_port": 20,
     "status": 20,
     "request_time": 20,
     "queue_time": 20,

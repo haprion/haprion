@@ -490,6 +490,16 @@ class ObjectHealth:
     total: int
 
 
+#
+# The lamp of an object that sends nothing to a server: every route redirects,
+# the whole site moved elsewhere (B584). Unlit, as one with no check, but not
+# "defines no health check", which reads as something left undone.
+#
+REDIRECTS_ONLY = ObjectHealth(
+    "unknown", "", "Every request is redirected; no servers to check", 0, 0
+)
+
+
 def clusters_behind(rows: Iterable[Any]) -> frozenset[str]:
     """Clusters whose nodes are not yet running the published configuration.
 
@@ -623,8 +633,12 @@ def object_healths(
     cluster: str,
     objects: Mapping[str, tuple[bool | None, bool]],
     owners: Mapping[str, str] | None = None,
+    redirecting: Collection[str] = (),
 ) -> dict[str, ObjectHealth]:
     """Every node's verdict on every backend behind each object, as one lamp each.
+
+    `redirecting` names the objects with no pool, whose every route redirects
+    (B584): their lamp says so rather than that a check is missing.
 
     `objects` maps each name to whether it is health checked and whether it
     leaves from a source address. Read in one pass over the nodes' servers,
@@ -703,7 +717,9 @@ def object_healths(
                     complaining[obj].add(node)
 
     return {
-        name: _lamp(
+        name: REDIRECTS_ONLY
+        if name in redirecting
+        else _lamp(
             checked=objects[name][0],
             healthy=healthy[name],
             reachable=reachable[name],

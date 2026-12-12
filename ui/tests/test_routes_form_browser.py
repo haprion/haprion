@@ -306,8 +306,54 @@ class RoutesAndPools(EditorTestCase):
                 default.evaluate(
                     "c => [...c.querySelectorAll('input, select')].filter(e => e.name).map(e => e.name)"
                 ),
-                ["default_server"],
+                ["default_to", "default_server", "default_location", "default_status"],
             )
+
+    def test_everything_else_may_redirect_and_the_unused_pool_greys(self) -> None:
+        """B584: the first pool's own fields grey while nothing goes to it; the object's stay."""
+
+        with self.form_page() as page:
+            pool = page.locator("[data-pool='0']")
+            servers = pool.locator("textarea[name='servers']")
+            read_only = "e => e.readOnly"
+            default = page.locator("details[data-route-default]")
+            default.locator("summary").click()
+            #
+            # /api goes to the first backend too, which keeps it in use.
+            #
+            page.select_option("select[name='default_to']", "redirect")
+            self.assertFalse(servers.evaluate(read_only))
+            api = page.locator("details[data-route]").first
+            api.locator("summary").click()
+            api.locator("select[data-route-to]").select_option("redirect")
+            page.fill("input[name='default_location']", "https://example.net/")
+
+            self.assertEqual(
+                default.locator("summary .form-group-summary").inner_text(),
+                "everything else · 301 to https://example.net/",
+            )
+            self.assertTrue(servers.evaluate(read_only))
+            self.assertTrue(pool.locator("input[name='backend']").evaluate(read_only))
+            self.assertTrue(
+                pool.locator(":scope > section")
+                .nth(1)
+                .evaluate("e => e.classList.contains('field-idle-group')")
+            )
+            self.assertFalse(
+                page.locator("select[name='source']").evaluate(
+                    "e => e.classList.contains('field-idle')"
+                )
+            )
+            self.assertTrue(page.locator("input[name='default_server']").evaluate(read_only))
+
+            page.select_option("select[name='default_to']", "pool:0")
+            self.assertFalse(servers.evaluate(read_only))
+            self.assertEqual(pool.locator("[data-unused]").count(), 0)
+
+    def test_an_added_backend_starts_at_its_name(self) -> None:
+        with self.form_page() as page:
+            page.click("[data-add-pool]")
+            self.assertEqual(page.evaluate("document.activeElement.name"), "pool-2-backend")
 
 
 if __name__ == "__main__":

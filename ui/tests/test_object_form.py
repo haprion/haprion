@@ -327,6 +327,68 @@ class OneFieldSaysWhatThePathBecomes(unittest.TestCase):
             build_document(self.card("/api", "redirect", "", default="app"))
 
 
+class EverythingElseMayRedirect(unittest.TestCase):
+    """B584: `/` everything else may redirect, and the whole site moves."""
+
+    MOVED = """
+schema: 1
+name: shop
+hostnames: [shop.example.com]
+listen:
+  protocol: http
+routes:
+  - path: /
+    redirect:
+      location: https://example.net/
+      status: 301
+"""
+
+    def test_a_site_that_only_redirects_opens_and_is_written_back(self) -> None:
+        form = form_from_document(self.MOVED)
+
+        self.assertEqual(
+            (form["default_to"], form["default_location"], form["default_status"]),
+            ("redirect", "https://example.net/", "301"),
+        )
+        self.assertEqual(form["backend"], "")
+        self.assertEqual(yaml.safe_load(build_document(form)), yaml.safe_load(self.MOVED))
+
+    def test_the_backend_a_card_goes_to_is_the_first_pool(self) -> None:
+        document = self.MOVED + (
+            "  - path: /streaming\n    backend: streaming\n"
+            "backends:\n  streaming:\n    balance: roundrobin\n    health:\n"
+            "      type: disabled\n    servers:\n      - host: 192.0.2.30\n        port: 3000\n"
+        )
+
+        form = form_from_document(document)
+
+        self.assertEqual(form["backend"], "streaming")
+        self.assertEqual(form["pools"], [])
+        self.assertEqual(form["route_to"], ["pool:0"])
+        self.assertEqual(yaml.safe_load(build_document(form)), yaml.safe_load(document))
+
+    def test_a_first_pool_nothing_goes_to_is_not_written(self) -> None:
+        form = form_from_document(SHOP)
+        form.update(default_to="redirect", default_location="https://example.net/")
+
+        written = yaml.safe_load(build_document(form))
+
+        self.assertNotIn("backends", written)
+        self.assertEqual(
+            written["routes"],
+            [{"path": "/", "redirect": {"location": "https://example.net/", "status": 301}}],
+        )
+
+    def test_a_redirect_with_nowhere_to_go_is_refused_on_its_card(self) -> None:
+        form = form_from_document(SHOP)
+        form.update(default_to="redirect", default_location="")
+
+        with self.assertRaisesRegex(
+            ValueError, r"^shop\.routes\[0\]\.redirect\.location is required"
+        ):
+            build_document(form)
+
+
 class WhatTheFormMayOffer(unittest.TestCase):
     """The choices carry addresses, not just names.
 

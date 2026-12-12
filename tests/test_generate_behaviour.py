@@ -281,6 +281,27 @@ backends:
         port: {web}
 """
 
+#
+# A whole site moved elsewhere (B584): every route redirects, so the object has
+# no pool; one path still has a page of its own on the new site.
+#
+MOVED = """
+schema: 1
+name: moved
+hostnames: [moved.example.com]
+listen:
+  protocol: http
+routes:
+  - path: /
+    redirect:
+      location: https://example.net/
+      status: 301
+  - path: /shop
+    redirect:
+      location: https://example.net/store
+      status: 308
+"""
+
 PAIR = """
 schema: 1
 name: pair
@@ -432,8 +453,9 @@ class TheGeneratedConfigurationRoutesTheWayTheSemanticsSay(unittest.TestCase):
             "pair", PAIR.format(dead=cls.dead[1].getsockname()[1], web=ports["web"]).encode()
         )
         limited = load_apart("limited", LIMITED.format(web=ports["web"], api=ports["api"]).encode())
+        moved = load_proxy("moved", MOVED.encode())
         layer = generate(
-            [cls.proxy, restricted, closed, gone, pair, limited],
+            [cls.proxy, restricted, closed, gone, pair, limited, moved],
             vips={"main": Vip(name="main", address="127.0.0.1")},
             default_vip="main",
             networks={"office": ("198.51.100.0/24",)},
@@ -560,6 +582,27 @@ class TheGeneratedConfigurationRoutesTheWayTheSemanticsSay(unittest.TestCase):
             self.assertEqual(response.getheader("location"), "https://example.net/store")
         finally:
             connection.close()
+
+    def test_a_site_with_no_pool_redirects_every_path(self) -> None:
+        """B584: the root's redirect answers everything a deeper route does not."""
+
+        for target, status, location in (
+            ("/", 301, "https://example.net/"),
+            ("/anything/at/all?x=1", 301, "https://example.net/"),
+            ("/shop", 308, "https://example.net/store"),
+        ):
+            with self.subTest(target):
+                connection = HTTPConnection("127.0.0.1", self.port, timeout=5)
+                try:
+                    connection.putrequest("GET", target, skip_host=True, skip_accept_encoding=True)
+                    connection.putheader("Host", "moved.example.com")
+                    connection.endheaders()
+                    response = connection.getresponse()
+                    response.read()
+                    self.assertEqual(response.status, status)
+                    self.assertEqual(response.getheader("location"), location)
+                finally:
+                    connection.close()
 
     def test_a_longer_route_still_wins_over_a_shorter_redirect(self) -> None:
         """Segment matching, not text matching: `/legacyx` is a different path."""

@@ -247,6 +247,9 @@ DEFAULTS = {
     # first, one mapping each.
     #
     "default_server": "",
+    "default_to": "pool:0",
+    "default_location": "",
+    "default_status": "301",
     "route_path": [],
     "route_match": [],
     "route_to": [],
@@ -612,6 +615,9 @@ HIDDEN_FOR: Mapping[str, tuple[str, ...]] = {
         "route_match",
         "route_to",
         "default_server",
+        "default_to",
+        "default_location",
+        "default_status",
         "route_server",
         "route_location",
         "route_status",
@@ -959,23 +965,26 @@ def build_document(form: dict[str, object]) -> str:
             }
 
     handwritten = flag("handwritten_pool")
-    backend = _pool_document(
-        form,
-        protocol,
+
+    def first_pool() -> dict[str, object]:
+        """The first pool's document, asked for only when something goes to it (B584)."""
+
+        backend = _pool_document(
+            form,
+            protocol,
+            #
+            # A tcp pool's (B279); the box is not drawn for anything else, but a
+            # protocol changed after ticking it would still post it.
+            #
+            proxy_protocol=protocol == "tcp" and flag("proxy_protocol"),
+            handwritten=handwritten,
+        )
         #
-        # A tcp pool's (B279); the box is not drawn for anything else, but a
-        # protocol changed after ticking it would still post it.
+        # A pool the advanced config writes is `servers: []` and nothing else
+        # (B224). The form shows no pool fields for it, so whatever they still
+        # hold is not something anybody chose for this object.
         #
-        proxy_protocol=protocol == "tcp" and flag("proxy_protocol"),
-        handwritten=handwritten,
-    )
-    #
-    # A pool the advanced config writes is `servers: []` and nothing else (B224).
-    # The form shows no pool fields for it, so whatever they still hold is not
-    # something anybody chose for this object.
-    #
-    if handwritten:
-        backend = {"servers": []}
+        return {"servers": []} if handwritten else backend
 
     hostnames = [name.strip() for name in text("hostnames").replace(",", "\n").splitlines()]
     #
@@ -1020,14 +1029,14 @@ def build_document(form: dict[str, object]) -> str:
     #
     reached = {route.get("backend") for route in routes}
     backends: dict[str, object] = (
-        {backend_name: backend} if protocol in OWN_PORT or backend_name in reached else {}
+        {backend_name: first_pool()} if protocol in OWN_PORT or backend_name in reached else {}
     )
     #
     # Further pools (B578), an http or https object's: `shown_only` has emptied
     # them for the shapes with one backend.
     #
     for further_name, further in _further_pools(form, protocol):
-        if further_name in backends or further_name == backend_name:
+        if further_name in backends:
             raise ValueError(
                 f"{text('name')}.backends: two backends are named {further_name}; "
                 "a backend's name must be unique"
@@ -1505,8 +1514,9 @@ def _route_fields(data: Mapping[str, Any]) -> dict[str, Any]:
 
     `first` is the pool the `/` prefix route sends to, or "" where there is
     none (a tcp object, or one the form cannot express - the round trip then
-    says what). Every other pool is a further pool, in the document's order;
-    every other route a card.
+    says what). Where `/` redirects (B584), the first pool is the document's
+    first, which a card goes to, or none at all. Every other pool is a further
+    pool, in the document's order; every other route a card.
     """
 
     columns: dict[str, Any] = {f"route_{name}": [] for name in ROUTE_FIELDS}
@@ -1517,27 +1527,38 @@ def _route_fields(data: Mapping[str, Any]) -> dict[str, Any]:
         else []
     )
     first = ""
-    default_server = ""
+    default: dict[str, str] = {"default_server": "", "default_to": FIRST_POOL}
     rest: list[Mapping[str, Any]] = []
     for route in routes:
-        if (
-            not first
+        root = (
+            default["default_to"] == FIRST_POOL
+            and not first
             and _route_path_key(str(route.get("path", "") or "")) == "/"
             and route.get("match", "prefix") == "prefix"
-            and isinstance(route.get("backend"), str)
-            and route_server(route) is not None
-        ):
+        )
+        redirect = _sub(route, "redirect")
+        if root and isinstance(route.get("backend"), str) and route_server(route) is not None:
             first = str(route["backend"])
-            default_server = route_server(route) or ""
+            default["default_server"] = route_server(route) or ""
+        elif root and redirect:
+            default = {
+                "default_server": "",
+                "default_to": REDIRECT,
+                "default_location": str(redirect.get("location", "") or ""),
+                "default_status": str(redirect.get("status", "") or "301"),
+            }
         else:
             rest.append(route)
-    if routes and not first:
+    redirecting = default["default_to"] == REDIRECT
+    if routes and not first and not redirecting:
         raise ValueError(
-            "routes: the form sends everything else to its first backend with a / prefix route, "
-            "and this proxy has none"
+            "routes: the form sends everything else to its first backend or a redirect with a "
+            "/ prefix route, and this proxy has none"
         )
     backends = _sub(data, "backends")
-    further = [str(name) for name in backends if str(name) != first] if first else []
+    if redirecting:
+        first = next((str(name) for name in backends), "")
+    further = [str(name) for name in backends if str(name) != first] if routes else []
     if len(rest) > FORM_MAX_ROUTES or len(further) > FORM_MAX_EXTRA_POOLS:
         raise ValueError(
             f"routes: the form shows at most {FORM_MAX_ROUTES} routes and "
@@ -1576,7 +1597,7 @@ def _route_fields(data: Mapping[str, Any]) -> dict[str, Any]:
         columns["route_location"].append(str(redirect.get("location", "") or ""))
         columns["route_status"].append(str(redirect.get("status", "") or "301"))
     pools = [{"key": keys[name], **_pool_fields(_sub(backends, name), name)} for name in further]
-    return {"first": first, "default_server": default_server, **columns, "pools": pools}
+    return {"first": first, **default, **columns, "pools": pools}
 
 
 def _with_routes_in_form_order(data: Any) -> Any:
@@ -2291,7 +2312,11 @@ def _pool_fields(backend: Mapping[str, Any], backend_name: str) -> dict[str, Any
         "balance_key": str(backend.get("balance_key", "") or ""),
         "cookie": str(backend.get("cookie", "") or ""),
         "backend": backend_name,
-        "servers": _server_lines(backend.get("servers"), backend_name),
+        #
+        # No pool at all is no servers: an object whose everything else
+        # redirects (B584).
+        #
+        "servers": _server_lines(backend.get("servers"), backend_name) if backend else "",
         #
         # The backend is read with it: a document that says nothing about the
         # check's protocol on a backend reached over TLS describes a TLS check,
@@ -2344,7 +2369,14 @@ def _form_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[str
     # does not contain.
     #
     routing = _route_fields(data)
-    backend_name = routing.pop("first") or next(iter(backends), "web")
+    first = routing.pop("first")
+    #
+    # An object whose everything else redirects may have no pool at all
+    # (B584): its first pool's fields are then empty, not a pool named `web`.
+    #
+    backend_name = (
+        first if routing.get("default_to") == REDIRECT else first or next(iter(backends), "web")
+    )
     backend = _sub(backends, backend_name)
     hsts = _sub(listen, "hsts")
     headers = _sub(data, "headers")

@@ -137,6 +137,21 @@ class TheLampInTheListing(unittest.TestCase):
         self.assertEqual(lamp.tone, "unknown")
         self.assertEqual(lamp.label, "")
 
+    def test_an_object_that_only_redirects_says_so_rather_than_a_missing_check(self) -> None:
+        """B584: no pool, so nothing to check, and nothing left undone."""
+
+        lamps = health.object_healths(
+            reading(node("n1")),
+            cluster="alpha",
+            objects={"moved": (False, False), "shop": (False, False)},
+            owners=OWNERS,
+            redirecting={"moved"},
+        )
+
+        self.assertEqual(lamps["moved"].tone, "unknown")
+        self.assertEqual(lamps["moved"].detail, "Every request is redirected; no servers to check")
+        self.assertEqual(lamps["shop"].detail, "This proxy defines no health check")
+
     def test_a_longer_object_name_keeps_its_own_servers(self) -> None:
         #
         # A backend belongs to the object the objects helper names, never to

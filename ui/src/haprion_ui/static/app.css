@@ -1590,9 +1590,11 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
  * shape of the object cannot use `disabled` to say "not yet" - it would be
  * saying it to the server as well.
  */
-.form-grid select.field-idle, .form-grid input.field-idle { opacity: 0.45; }
-.form-grid label:has(select.field-idle), .form-grid label:has(input.field-idle) { opacity: 0.7; }
-.form-grid input.field-idle { cursor: not-allowed; }
+.form-grid select.field-idle, .form-grid input.field-idle, .form-grid textarea.field-idle { opacity: 0.45; }
+.form-grid label:has(select.field-idle), .form-grid label:has(input.field-idle), .form-grid label:has(textarea.field-idle) { opacity: 0.7; }
+.form-grid input.field-idle, .form-grid textarea.field-idle { cursor: not-allowed; }
+/* A greyed box keeps its value and posts it; it does not toggle (B584: the first pool nothing goes to). */
+.form-grid input[type="checkbox"].field-idle { pointer-events: none; }
 .check-value { display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-weight: 620; }
 .section-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .section-title p { margin: 0; }

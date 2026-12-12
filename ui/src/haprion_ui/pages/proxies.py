@@ -273,6 +273,7 @@ def proxy_listing(
                 **{other.name: (True, False) for other in listed[view.cluster]},
                 **{obj.name: (obj.health_checked, obj.sourced) for obj in stored[view.cluster]},
             },
+            redirecting={obj.name for obj in stored[view.cluster] if obj.backend_count == 0},
         )
         for view in overview.clusters
     }

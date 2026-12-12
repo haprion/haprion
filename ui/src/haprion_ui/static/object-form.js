@@ -817,7 +817,6 @@
     const routeTemplate = card.querySelector("template[data-route-template]");
     const poolTemplate = document.querySelector("template[data-pool-template]");
     const poolsEnd = document.querySelector("[data-pools-end]");
-    const first = card.querySelector("[data-first-backend]");
     //
     // A card or a pool added or removed is a change nobody typed: said to the
     // form as one, so leaving the page warns about it (`wireUnsaved`).
@@ -854,9 +853,9 @@
       const name = nameOf(root);
       for (const title of root.querySelectorAll("[data-pool-title]")) title.textContent = name;
       if (root.dataset.pool === "0") {
-        if (first) first.textContent = name || "the first backend";
         const fixed = card.querySelector("[data-first-backend-option]");
         if (fixed) fixed.textContent = name || "the first backend";
+        sayDefault();
       }
       for (const select of targets()) {
         const option = select.querySelector(`option[value='pool:${CSS.escape(root.dataset.pool)}']`);
@@ -897,15 +896,74 @@
     if (proxyName) proxyName.addEventListener("input", placeholders);
 
     //
-    // `/` everything else (B583): its line says what the path becomes.
+    // `/` everything else: the first backend, its path rewritten or not
+    // (B583), or a redirect of the whole site (B584). Its line says which.
     //
-    const defaultServer = card.querySelector("input[data-default-server]");
-    const defaultAs = card.querySelector("[data-default-as]");
-    if (defaultServer && defaultAs) {
-      defaultServer.addEventListener("input", () => {
-        const value = defaultServer.value.trim();
-        defaultAs.textContent = value ? ` · as ${value}` : "";
-      });
+    const defaultCard = card.querySelector("details[data-route-default]");
+    const defaultTo = card.querySelector("select[data-default-to]");
+    const defaultSummary = card.querySelector("[data-default-summary]");
+    const redirectsAll = () => Boolean(defaultTo) && defaultTo.value === "redirect";
+    function sayDefault() {
+      if (!defaultCard || !defaultSummary) return;
+      const value = (name) => {
+        const field = defaultCard.querySelector(`[name='${name}']`);
+        return field ? field.value.trim() : "";
+      };
+      if (redirectsAll()) {
+        defaultSummary.textContent =
+          `everything else · ${value("default_status") || "301"} to ${value("default_location") || "?"}`;
+      } else {
+        const server = value("default_server");
+        const firstRoot = document.querySelector("form [data-pool='0']");
+        const named = document.createElement("span");
+        named.dataset.firstBackend = "";
+        named.textContent = (firstRoot && nameOf(firstRoot)) || "the first backend";
+        defaultSummary.replaceChildren("everything else → ", named, server ? ` · as ${server}` : "");
+      }
+    }
+
+    //
+    // The first pool is saved only while something goes to it (B584). Its own
+    // fields are greyed meanwhile and keep what was written; the source
+    // address, the PROXY header and the headers drawn on its card are the
+    // object's and stay. Only what this greyed is lifted again.
+    //
+    const OBJECT_FIELDS = new Set(["source", "proxy_protocol", "request_headers", "response_headers"]);
+    const refreshFirstPool = () => {
+      const root = document.querySelector("form [data-pool='0']");
+      if (!root) return;
+      const used =
+        !redirectsAll() ||
+        Array.from(list.querySelectorAll("select[data-route-to]")).some(
+          (select) => select.value === "pool:0",
+        );
+      for (const field of root.querySelectorAll("input:not([type=hidden]), select, textarea")) {
+        if (OBJECT_FIELDS.has(field.name)) continue;
+        if (!used && !field.classList.contains("field-idle")) {
+          field.dataset.unused = "1";
+          idle(field, true);
+        } else if (used && field.dataset.unused) {
+          delete field.dataset.unused;
+          idle(field, false);
+        }
+      }
+      const health = root.querySelectorAll(":scope > section")[1];
+      if (health) health.classList.toggle("field-idle-group", !used);
+      for (const button of root.querySelectorAll("button[name='action']")) button.disabled = !used;
+    };
+
+    const applyDefault = () => {
+      if (!defaultCard) return;
+      const redirect = redirectsAll();
+      for (const field of defaultCard.querySelectorAll("[data-route-pool]")) idle(field, redirect);
+      for (const field of defaultCard.querySelectorAll("[data-route-redirect]")) idle(field, !redirect);
+      refreshFirstPool();
+      sayDefault();
+    };
+    if (defaultCard && defaultTo) {
+      defaultTo.addEventListener("change", applyDefault);
+      defaultCard.addEventListener("input", sayDefault);
+      defaultCard.addEventListener("change", sayDefault);
     }
 
     const wireCard = (route) => {
@@ -917,6 +975,7 @@
         for (const field of route.querySelectorAll("[data-route-pool]")) idle(field, redirect);
         for (const field of route.querySelectorAll("[data-route-redirect]")) idle(field, !redirect);
         refreshRemovals();
+        refreshFirstPool();
       };
       to.addEventListener("change", apply);
       path.addEventListener("input", () => {
@@ -933,6 +992,7 @@
       route.querySelector("[data-remove-route]").addEventListener("click", () => {
         route.remove();
         refreshRemovals();
+        refreshFirstPool();
         changed();
       });
       apply();
@@ -943,11 +1003,12 @@
     //
     const idle = (field, quiet) => {
       field.classList.toggle("field-idle", quiet);
-      if (field.tagName === "INPUT") field.readOnly = quiet;
+      if (field.tagName === "INPUT" || field.tagName === "TEXTAREA") field.readOnly = quiet;
       field.tabIndex = quiet ? -1 : 0;
     };
 
     for (const route of list.querySelectorAll("details[data-route]")) wireCard(route);
+    applyDefault();
     for (const root of pools()) wireName(root);
 
     const addRoute = card.querySelector("[data-add-route]");
@@ -1003,8 +1064,12 @@
         refreshRemovals();
         changed();
         root.scrollIntoView({ block: "start" });
-        const servers = poolField(root, "servers");
-        if (servers) servers.focus({ preventScroll: true });
+        //
+        // The first field, the name: a backend is named before its servers
+        // (26-12-12).
+        //
+        const named = root.querySelector("input[data-pool-name]");
+        if (named) named.focus({ preventScroll: true });
       });
     }
     refreshRemovals();

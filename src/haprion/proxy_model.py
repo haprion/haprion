@@ -2234,8 +2234,14 @@ def _load_proxy(name: str, document: bytes) -> Proxy:
     listen = _listen(data.get("listen"), f"{name}.listen")
     description = _note(data.get("description", ""), f"{name}.description")
 
-    backends_raw = _mapping(data.get("backends"), f"{name}.backends")
-    if not backends_raw:
+    #
+    # A raw port is one pool. An http or https object needs one for each
+    # route that sends to it, and none when every route redirects - a whole
+    # site moved elsewhere (B584); a route naming one that is not here is
+    # refused with the route.
+    #
+    backends_raw = _mapping(data.get("backends", {}), f"{name}.backends")
+    if not backends_raw and listen.protocol in OWN_PORT:
         raise ModelError(f"{name}.backends must define at least one backend")
     backends = {
         key: _backend(key, value, f"{name}.backends.{key}") for key, value in backends_raw.items()

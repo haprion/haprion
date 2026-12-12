@@ -262,6 +262,45 @@ class ListenersAndCertificates(unittest.TestCase):
         self.assertIn("requires protocol: https", str(caught.exception))
 
 
+class AWholeSiteMayRedirect(unittest.TestCase):
+    """B584: an http or https object whose every route redirects needs no pool."""
+
+    REDIRECT = (
+        "routes:\n  - path: /\n    backend: web\n",
+        "routes:\n  - path: /\n    redirect:\n      location: https://example.net/\n"
+        "      status: 301\n",
+    )
+
+    def test_an_object_that_only_redirects_has_no_backend(self) -> None:
+        text = with_lines(self.REDIRECT).decode()
+        document = text[: text.index("backends:")].encode()
+
+        proxy = load_proxy("shop", document)
+
+        redirect = proxy.routes[0].redirect
+        self.assertEqual(proxy.backends, {})
+        self.assertEqual(redirect.location if redirect else None, "https://example.net/")
+
+    def test_a_route_to_a_backend_still_needs_the_backend(self) -> None:
+        text = MINIMAL.decode()
+        with self.assertRaises(ModelError) as caught:
+            load_proxy("shop", text[: text.index("backends:")].encode())
+        self.assertIn("names no backend", str(caught.exception))
+
+    def test_a_raw_port_still_needs_its_backend(self) -> None:
+        document = b"""
+schema: 1
+name: db
+listen:
+  protocol: tcp
+  port: 5432
+backend: web
+"""
+        with self.assertRaises(ModelError) as caught:
+            load_proxy("db", document)
+        self.assertIn("at least one backend", str(caught.exception))
+
+
 class BackendsAndHealth(unittest.TestCase):
     def test_the_same_server_twice_is_refused(self) -> None:
         """A copied line makes a pool look twice as healthy as it is."""

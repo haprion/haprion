@@ -764,6 +764,7 @@ def _service_lamps(
             cluster=cluster,
             owners=health.backend_owners(stored),
             objects={obj.name: (obj.health_checked, obj.sourced) for obj in stored},
+            redirecting={obj.name for obj in stored if obj.backend_count == 0},
         )
     return lamps
 

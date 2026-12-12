@@ -302,15 +302,23 @@ class OneFieldSaysWhatThePathBecomes(unittest.TestCase):
                     form_from_document(document)
                 self.assertIn("/api/v1", str(raised.exception))
 
-    def test_a_second_rewrite_of_one_backend_is_refused_on_its_card(self) -> None:
-        with self.assertRaisesRegex(
-            ValueError,
-            r"^shop\.routes\[1\] Everything else also goes to web, unchanged, and a backend "
-            r"rewrites the path one way only: give /api its own backend$",
-        ):
-            build_document(self.card("/api", "pool:0", "/v2"))
-        with self.assertRaisesRegex(ValueError, r"Everything else also goes to web, as /app"):
-            build_document(self.card("/api", "pool:0", "", default="/app"))
+    def test_routes_to_one_backend_rewrite_each_their_own_way(self) -> None:
+        """B585: /old-api to /new-api on the backend everything else goes to, unchanged."""
+
+        written = yaml.safe_load(build_document(self.card("/old-api", "pool:0", "/new-api")))
+
+        self.assertEqual(
+            written["routes"],
+            [
+                {"path": "/", "backend": "web"},
+                {
+                    "path": "/old-api",
+                    "backend": "web",
+                    "strip_prefix": "/old-api",
+                    "add_prefix": "/new-api",
+                },
+            ],
+        )
 
     def test_a_path_at_server_is_a_path(self) -> None:
         with self.assertRaisesRegex(ValueError, r"^shop\.routes\[1\] Path at server is a path"):

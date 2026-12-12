@@ -573,24 +573,22 @@ class ThingsAWholeLayerRefuses(unittest.TestCase):
 
         self.assertIn("app", str(raised.exception))
 
-    def test_two_routes_to_one_backend_must_rewrite_the_path_the_same_way(self) -> None:
-        """The rewrite lives in the backend, so the backend can only have one.
+    def test_routes_to_one_backend_rewrite_each_their_own_way(self) -> None:
+        """B585: the frontend marks the route it chose, and the pool's rewrite asks for it."""
 
-        Refused rather than resolved by whichever route came first: the fix is
-        one line in the object - a second backend name - and it makes the
-        intent readable.
-        """
-
-        conflicting = MINIMAL.replace(
+        shared = MINIMAL.replace(
             b"  - path: /\n    backend: web\n",
             b"  - path: /\n    backend: web\n"
             b"  - path: /api\n    backend: web\n    strip_prefix: /api\n",
         )
 
-        with self.assertRaises(GeneratorError) as raised:
-            _generate([load_proxy("shop", conflicting)])
+        text = "\n".join(_generate([load_proxy("shop", shared)]).values())
 
-        self.assertIn("separate backends", str(raised.exception))
+        self.assertIn("http-request set-var(txn.route) int(0) if ", text)
+        self.assertIn("http-request set-var(txn.route) int(1) if ", text)
+        self.assertIn(
+            "http-request replace-path ^/api/?(.*) /\\1 if { var(txn.route) -m int 0 }", text
+        )
 
 
 MINIMAL = (Path(__file__).parent / "golden" / "minimal" / "shop.yaml").read_bytes()

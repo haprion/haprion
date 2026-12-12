@@ -90,7 +90,7 @@ HOSTNAME = "shop.example.com"
 # question here is routing, and a pool marked down would answer every case with
 # the same 503.
 #
-POOLS = ("web", "api", "orders")
+POOLS = ("web", "api", "orders", "site2")
 
 OBJECT = """
 schema: 1
@@ -114,6 +114,12 @@ routes:
     redirect:
       location: https://example.net/store
       status: 308
+  - path: /site2
+    backend: site2
+  - path: /old-api
+    backend: web
+    strip_prefix: /old-api
+    add_prefix: /new-api
 backends:
   web:
     balance: roundrobin
@@ -136,6 +142,13 @@ backends:
     servers:
       - host: 127.0.0.1
         port: {orders}
+  site2:
+    balance: roundrobin
+    health:
+      type: disabled
+    servers:
+      - host: 127.0.0.1
+        port: {site2}
 """
 
 RESTRICTED = """
@@ -504,6 +517,17 @@ class TheGeneratedConfigurationRoutesTheWayTheSemanticsSay(unittest.TestCase):
             "/health//",
             "/api//",
             "/api//orders",
+            #
+            # The two kinds a reader meets first (B585): a path to a backend of
+            # its own, and a path rewritten on the backend everything else
+            # goes to, which the frontend's mark tells apart from it.
+            #
+            "/site2",
+            "/site2/a",
+            "/old-api",
+            "/old-api/",
+            "/old-api/v1/orders?id=7",
+            "/old-apix",
         ]
 
         for target in cases:
@@ -4380,7 +4404,9 @@ class TwoObjectsMayNotShareAName(unittest.TestCase):
     """Review 2026-10-03, K2: one pass over the names, the same refusal as before."""
 
     def shop(self, name: str) -> Any:
-        document = OBJECT.format(hostname=f"{name}.example.com", web=8080, api=8081, orders=8082)
+        document = OBJECT.format(
+            hostname=f"{name}.example.com", web=8080, api=8081, orders=8082, site2=8083
+        )
         return load_apart(name, document.encode().replace(b"name: shop", f"name: {name}".encode()))
 
     def layer(self, *names: str) -> GeneratedLayer:

@@ -998,6 +998,7 @@ def build_document(form: dict[str, object]) -> str:
     if text("description"):
         document["description"] = text("description")
     written = [_ascii(name) for name in hostnames if name]
+    routes: list[dict[str, object]] = []
     if protocol in OWN_PORT:
         #
         # A tcp object is an address, a port and one backend, and so is a dns
@@ -1010,20 +1011,30 @@ def build_document(form: dict[str, object]) -> str:
     else:
         document["hostnames"] = written
         document["listen"] = listen
-        document["routes"] = _routes(form, {**pool_names(form), "0": backend_name})
-    backends: dict[str, object] = {backend_name: backend}
+        routes = _routes(form, {**pool_names(form), "0": backend_name})
+        document["routes"] = routes
+    #
+    # The first pool is written when something goes to it: an http or https
+    # object whose everything else redirects may have no pool at all (B584),
+    # and its fields stay on the page, greyed, for when one does again.
+    #
+    reached = {route.get("backend") for route in routes}
+    backends: dict[str, object] = (
+        {backend_name: backend} if protocol in OWN_PORT or backend_name in reached else {}
+    )
     #
     # Further pools (B578), an http or https object's: `shown_only` has emptied
     # them for the shapes with one backend.
     #
     for further_name, further in _further_pools(form, protocol):
-        if further_name in backends:
+        if further_name in backends or further_name == backend_name:
             raise ValueError(
                 f"{text('name')}.backends: two backends are named {further_name}; "
                 "a backend's name must be unique"
             )
         backends[further_name] = further
-    document["backends"] = backends
+    if backends:
+        document["backends"] = backends
     selected = form.get("allow_from", ())
     allowed = (
         [str(name) for name in selected if str(name).strip()]
@@ -1402,34 +1413,34 @@ def route_server(route: Mapping[str, Any]) -> str | None:
 
 
 def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str, object]]:
-    """The object's routes: `/` to the first pool, then each card (B578).
+    """The object's routes: `/` everything else, then each card (B578).
 
-    The first pool's own route stays a prefix on `/`: it is the catch-all the
-    object is built around, and a route sorts ahead of it by `order_routes`
-    when it is deeper or exact.
+    `/` stays a prefix: it is the catch-all the object is built around, and a
+    route sorts ahead of it by `order_routes` when it is deeper or exact. It
+    goes to the first pool, rewritten or not (B583), or answers with a
+    redirect, which redirects the whole site (B584).
 
     A refusal here names `<object>.routes[i]`, as the model's do, so the page
     shows it on the card. A card's greyed fields are not written: a redirect's
     path rewrite and a pool route's address stay on the page, untouched, in
-    case the choice is changed back.
-
-    The rewrite lives in the backend, so every route to one backend has to
-    rewrite alike (the generator refuses otherwise). Said here, on the card
-    that differs from the route before it, in the form's own words (B583).
+    case the choice is changed back. Each route rewrites its own way, whatever
+    pool it shares (B585).
     """
 
     proxy = str(form.get("name", "") or "").strip()
-    default_server = str(form.get("default_server", "") or "").strip()
-    _check_server(f"{proxy}.routes[0]", default_server)
-    root: dict[str, object] = {"path": "/", "backend": names["0"]}
-    root.update(route_rewrite("/", default_server))
+    root: dict[str, object] = {"path": "/"}
+    if str(form.get("default_to", "") or "") == REDIRECT:
+        root["redirect"] = _redirect(
+            f"{proxy}.routes[0]",
+            str(form.get("default_location", "") or "").strip(),
+            str(form.get("default_status", "") or "").strip() or "301",
+        )
+    else:
+        default_server = str(form.get("default_server", "") or "").strip()
+        _check_server(f"{proxy}.routes[0]", default_server)
+        root["backend"] = names["0"]
+        root.update(route_rewrite("/", default_server))
     routes: list[dict[str, object]] = [root]
-    #
-    # Each backend's first route, by what the page calls it, and its rewrite.
-    #
-    reached: dict[str, tuple[str, str, dict[str, str]]] = {
-        names["0"]: ("Everything else", default_server, route_rewrite("/", default_server))
-    }
     for card in route_cards(form):
         where = f"{proxy}.routes[{card['position']}]"
         path, match = card["path"], card["match"]
@@ -1445,35 +1456,31 @@ def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str,
         #
         if _route_path_key(path) == "/" and match != "exact":
             raise ValueError(
-                f"{where}.match must be exact: / and everything else already goes to the first "
-                "backend, so this route can answer only that one address"
+                f"{where}.match must be exact: / and everything else already has its card, "
+                "so this route can answer only that one address"
             )
         route: dict[str, object] = {"path": path}
         if match == "exact":
             route["match"] = match
         if card["to"] == REDIRECT:
-            if not card["location"]:
-                raise ValueError(f"{where}.redirect.location is required")
-            if not is_digits(card["status"]):
-                raise ValueError(f"{where}.redirect.status must be a number")
-            route["redirect"] = {"location": card["location"], "status": int(card["status"])}
+            route["redirect"] = _redirect(where, card["location"], card["status"])
         else:
             key = str(card["to"]).removeprefix("pool:")
             if not str(card["to"]).startswith("pool:") or key not in names:
                 raise ValueError(f"{where}.backend names a backend that is no longer on the form")
             route["backend"] = names[key]
             _check_server(where, card["server"])
-            rewrite = route_rewrite(path, card["server"])
-            route.update(rewrite)
-            earlier = reached.setdefault(names[key], (path.strip(), card["server"], rewrite))
-            if earlier[2] != rewrite:
-                how = f"as {earlier[1]}" if earlier[2] else "unchanged"
-                raise ValueError(
-                    f"{where} {earlier[0]} also goes to {names[key]}, {how}, and a backend "
-                    f"rewrites the path one way only: give {path.strip()} its own backend"
-                )
+            route.update(route_rewrite(path, card["server"]))
         routes.append(route)
     return routes
+
+
+def _redirect(where: str, location: str, status: str) -> dict[str, object]:
+    if not location:
+        raise ValueError(f"{where}.redirect.location is required")
+    if not is_digits(status):
+        raise ValueError(f"{where}.redirect.status must be a number")
+    return {"location": location, "status": int(status)}
 
 
 def _check_server(where: str, server: str) -> None:

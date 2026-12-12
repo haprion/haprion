@@ -4019,7 +4019,7 @@ def _path_acl(proxy: Proxy, route: Route, index: int) -> tuple[str, list[str]]:
     ]
 
 
-def _rewrite_rule(route: Route) -> list[str]:
+def _rewrite_rule(route: Route, mark: int) -> list[str]:
     """What the backend is given, when it is not what arrived.
 
     Written in the backend, and that placement is not a style choice. HAProxy
@@ -4036,6 +4036,11 @@ def _rewrite_rule(route: Route) -> list[str]:
     The pattern accepts the prefix with or without its trailing slash and
     always produces a path starting with `/`, which is the same result
     `route_match.rewrite` computes - the tests hold the two against each other.
+
+    Only for the route the frontend chose: its mark (`_route_mark`) is the
+    condition, so several routes to one pool rewrite each their own way
+    (B585). The path is no condition here - an earlier rewrite may have
+    changed it.
     """
 
     strip = route.strip_prefix
@@ -4047,16 +4052,33 @@ def _rewrite_rule(route: Route) -> list[str]:
     add = (route.add_prefix or "").replace("%", "%%")
     if strip is None and not add:
         return []
+    chosen = f" if {{ var({ROUTE_MARK}) -m int {mark} }}"
     if strip is None:
-        return [f"    http-request replace-path (.*) {add}\\1"]
+        return [f"    http-request replace-path (.*) {add}\\1{chosen}"]
     if add and (route.path == strip or route.path.startswith(strip + "/")):
         #
         # What is left after a whole segment is empty or starts with `/`, and
         # is put after the new prefix as it is: `/api` to `/v2`, without a
         # slash the client never sent (B583). An unmatched group is empty.
         #
-        return [f"    http-request replace-path ^{_regex_literal(strip)}(/.*)?$ {add}\\1"]
-    return [f"    http-request replace-path ^{_regex_literal(strip)}/?(.*) {add}/\\1"]
+        return [f"    http-request replace-path ^{_regex_literal(strip)}(/.*)?$ {add}\\1{chosen}"]
+    return [f"    http-request replace-path ^{_regex_literal(strip)}/?(.*) {add}/\\1{chosen}"]
+
+
+#
+# The route the frontend chose for a request, by its place in `order_routes`,
+# for the pool's rewrite to ask (B585).
+#
+ROUTE_MARK = "txn.route"
+
+
+def _marks_routes(proxy: Proxy) -> bool:
+    """Whether the object's routes are marked: only when one of them rewrites."""
+
+    return any(
+        route.backend is not None and (route.strip_prefix is not None or route.add_prefix)
+        for route in proxy.routes
+    )
 
 
 def _fallback_name(vip: Vip, protocol: str) -> str:
@@ -4136,6 +4158,7 @@ def _frontend_rules(
     lines.extend(_maintenance_rule(proxy, host))
 
     decisions: list[str] = []
+    marked = _marks_routes(proxy)
     for index, route in enumerate(order_routes(proxy.routes)):
         backend = backend_name(proxy, _destination(proxy, route))
         if route.path == "/" and route.match == "prefix":
@@ -4149,6 +4172,17 @@ def _frontend_rules(
             acl, acl_lines = _path_acl(proxy, route, index)
             lines.extend(acl_lines)
             condition = f"{host} {acl}"
+        if marked:
+            #
+            # The same condition as the decision's, in the same order, and the
+            # first that holds wins as it does there: every `http-request` rule
+            # runs, so a later one may not overwrite the mark. Every route is
+            # marked, redirects too, so the mark is always the route chosen.
+            #
+            lines.append(
+                f"    http-request set-var({ROUTE_MARK}) int({index}) "
+                f"if {condition} !{{ var({ROUTE_MARK}) -m found }}"
+            )
         decisions.append(f"    use_backend {backend} if {condition}")
 
     return lines, decisions
@@ -4761,30 +4795,17 @@ def _rate_lines(
 
 
 def _rewrites_per_backend(proxy: Proxy) -> dict[str, list[str]]:
-    """The path rewrite each pool applies, and a refusal when routes disagree.
+    """The path rewrites each pool applies, one per route that rewrites (B585).
 
-    Since the rewrite has to live in the backend, every route reaching a given
-    pool has to want the same rewrite. Two routes that send to one pool while
-    stripping different prefixes are asking for two backends, and saying so is
-    better than generating configuration where one of the two rules silently
-    wins. Giving them separate pool names costs nothing and reads correctly.
+    The rewrite has to live in the pool, which does not know which route chose
+    it; the frontend's mark says, so each rewrite asks for its own route and
+    any number of routes may share a pool, each with its own rewrite or none.
     """
 
     rewrites: dict[str, list[str]] = {name: [] for name in proxy.backends}
-    seen: dict[str, Route] = {}
-    for route in proxy.routes:
-        if route.backend is None:
-            continue
-        earlier = seen.get(route.backend)
-        if earlier is None:
-            seen[route.backend] = route
-            rewrites[route.backend] = _rewrite_rule(route)
-            continue
-        if (earlier.strip_prefix, earlier.add_prefix) != (route.strip_prefix, route.add_prefix):
-            raise GeneratorError(
-                f"{proxy.name}: {earlier.path} and {route.path} both send to the backend "
-                f"{route.backend} but rewrite the path differently; give them separate backends"
-            )
+    for index, route in enumerate(order_routes(proxy.routes)):
+        if route.backend is not None:
+            rewrites[route.backend].extend(_rewrite_rule(route, index))
     return rewrites
 
 

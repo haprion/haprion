@@ -435,9 +435,6 @@ backslashes and no letters such as å, ä or é. `%URL%` becomes the site's firs
   value is put in front: `/app` sends `/orders` as `/app/orders`. Empty sends the path unchanged. Only the
   request changes: a server that answers with its own path, in a redirect or in a link, has to know it is
   published under another one.
-- The path is rewritten in the backend, so a route with *Path at server* needs a backend no other route
-  goes to. One that shares a backend is refused on its card, naming the other route: give it a backend of
-  its own.
 - *Redirect* answers with *To* and never reaches a backend. *To* is an absolute `http://` or `https://`
   URL and replaces the whole address. *Status* is 301 unless changed; 302, 303, 307 and 308 are the others.
   On a 301 or 302 a browser may turn a redirected POST into a GET; on a 307 or 308 it does not.

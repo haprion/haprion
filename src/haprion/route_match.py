@@ -164,12 +164,18 @@ def rewrite(route: Route, target: str) -> str:
         #
         # The model has already established that `strip_prefix` is a prefix of
         # the route's own path, and the route matched this request, so the
-        # request path starts with it. Stripping cannot leave a fragment of a
-        # segment behind.
+        # request path starts with it. What is left is empty, starts a segment,
+        # or - for a prefix that ends inside one - is the rest of that segment,
+        # which becomes a segment of its own.
         #
-        path = path[len(route.strip_prefix) :] or "/"
-        if not path.startswith("/"):
+        path = path[len(route.strip_prefix) :]
+        if path and not path.startswith("/"):
             path = "/" + path
+        #
+        # Nothing left is the prefix that was added, or the root: `/api` to
+        # `/v2`, not `/v2/`, a slash the client never sent (B583).
+        #
+        return ((route.add_prefix or "") + path or "/") + query
 
     if route.add_prefix is not None:
         path = route.add_prefix + path

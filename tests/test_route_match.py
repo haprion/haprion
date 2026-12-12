@@ -204,7 +204,20 @@ class ThePathModesAreTheFourCombinations(unittest.TestCase):
         route = prefix("/api", strip_prefix="/api", add_prefix="/v2")
 
         self.assertEqual(rewrite(route, "/api/orders"), "/v2/orders")
-        self.assertEqual(rewrite(route, "/api"), "/v2/")
+        self.assertEqual(rewrite(route, "/api/"), "/v2/")
+        #
+        # No slash the client did not send (B583): `/api` to `/v2`, as the
+        # same route stripping only `/a...` of a deeper path would give.
+        #
+        self.assertEqual(rewrite(route, "/api"), "/v2")
+
+    def test_replacing_the_whole_path_equals_stripping_part_of_it(self) -> None:
+        whole = prefix("/api/v1", strip_prefix="/api/v1", add_prefix="/v1")
+        part = prefix("/api/v1", strip_prefix="/api")
+
+        for target in ("/api/v1", "/api/v1/", "/api/v1/orders", "/api/v1//x?y=/z"):
+            with self.subTest(target):
+                self.assertEqual(rewrite(whole, target), rewrite(part, target))
 
 
 class AHeaderNameIsATokenAndAValueHasNoLineEnding(unittest.TestCase):

@@ -4049,6 +4049,13 @@ def _rewrite_rule(route: Route) -> list[str]:
         return []
     if strip is None:
         return [f"    http-request replace-path (.*) {add}\\1"]
+    if add and (route.path == strip or route.path.startswith(strip + "/")):
+        #
+        # What is left after a whole segment is empty or starts with `/`, and
+        # is put after the new prefix as it is: `/api` to `/v2`, without a
+        # slash the client never sent (B583). An unmatched group is empty.
+        #
+        return [f"    http-request replace-path ^{_regex_literal(strip)}(/.*)?$ {add}\\1"]
     return [f"    http-request replace-path ^{_regex_literal(strip)}/?(.*) {add}/\\1"]
 
 

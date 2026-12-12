@@ -42,7 +42,7 @@ class TheClosedLineSaysWhatTheGroupHolds(unittest.TestCase):
             {"key": "2", "backend_tls": "", "server_timeout": "5m", "health_type": "http"},
         )
 
-        self.assertEqual(states["connections"].summary, "Plain HTTP · server timeout 5m")
+        self.assertEqual(states["connections"].summary, "No TLS · server timeout 5m")
         self.assertEqual(states["connections"].key, "pool-2-connections")
         self.assertEqual(set(states), {"connections", "check", "timing"})
 

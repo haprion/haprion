@@ -31,8 +31,8 @@ PAGE = """<!doctype html>
   </select>
   <div data-pool="0" data-pool-prefix="">
   <select name="backend_tls">
-    <option value="" selected>Plain HTTP</option>
-    <option value="system">HTTPS, verify the certificate</option>
+    <option value="" selected>No TLS</option>
+    <option value="system">TLS, verify the certificate</option>
   </select>
   <select name="health_type"%s>
     <option value="disabled">disabled</option>

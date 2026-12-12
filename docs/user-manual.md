@@ -17,7 +17,7 @@ names used below, that is a bug in the software, not in this guide.
   - [Coming from Nginx Proxy Manager](#coming-from-nginx-proxy-manager)
   - [A whole subdomain](#a-whole-subdomain)
   - [A pool's servers](#a-pools-servers)
-  - [A pool over HTTPS](#a-pool-over-https)
+  - [A pool over TLS](#a-pool-over-tls)
   - [The client's address on a tcp pool](#the-clients-address-on-a-tcp-pool)
   - [A slow server](#a-slow-server)
   - [Drain and maintenance](#drain-and-maintenance)
@@ -493,7 +493,7 @@ is the object's only one.
 
 - *Source address* is the address the pool is reached from. It is the VIP's own unless another is named
   ([Addresses, and what to call them](#addresses-and-what-to-call-them)).
-- *Backend TLS* and *CA* are described in [A pool over HTTPS](#a-pool-over-https). With HTTPS chosen,
+- *Backend TLS* and *CA* are described in [A pool over TLS](#a-pool-over-tls). With TLS chosen,
   *Specific TLS for this backend only* is *Use default settings (TLS 1.2 and 1.3)*, *TLS 1.3 only*, or
   *TLS 1.1 and up — for old equipment*.
 - *Protocol to the servers* is *HTTP/1.1* or *HTTP/2*, described in
@@ -555,7 +555,7 @@ A type somebody chose stays. The types:
   HTTPS - for a plaintext management port. On the traffic's own port the two cannot both work, so the
   editor warns when they disagree there: *Save* stays in the editor, and `haprion-objects apply` prints it
   as a `WARNING:` line. A check over TLS judges the certificate only where the pool is verified (see
-  [A pool over HTTPS](#a-pool-over-https)).
+  [A pool over TLS](#a-pool-over-tls)).
 - `tcp` opens a connection, and `tcp, TLS handshake` completes a TLS handshake. *Send* and *Expect* turn
   either into a short exchange: *Send* is written once the connection is up, and the answer must contain
   *Expect*. The two belong together. Each is one short word of at most 64 characters - letters, digits and
@@ -663,17 +663,17 @@ the editor so the warning is seen, and `haprion-objects apply` prints it as a `W
 spends at most 10 seconds on the lookups; when the resolver is slower than that, the names it did not reach
 are one warning of their own, and the publish goes on.
 
-### A pool over HTTPS
+### A pool over TLS
 
 *Backend TLS* says how the pool is reached:
 
-- **HTTPS, verify the certificate** checks the server's certificate against the node's own trust store,
+- **TLS, verify the certificate** checks the server's certificate against the node's own trust store,
   the one the operating system keeps (`ca-file @system-ca`). Use it for a certificate from a public CA.
-- **HTTPS, verify against a CA** checks it against a CA certificate that was imported under *Certificates*
+- **TLS, verify against a CA** checks it against a CA certificate that was imported under *Certificates*
   and sent to the cluster ([Importing a certificate](#importing-a-certificate)). Use it for a service whose
   certificate your organisation's own CA issued. The node's trust store is not touched: the CA file is read
   by the pools that name it and by nothing else.
-- **HTTPS, do not verify** encrypts and checks nothing.
+- **TLS, do not verify** encrypts and checks nothing.
 
 The form's server test trusts the same CA as the node's check does. The test runs on the node without
 access to the node's certificate directory, so the manager sends its copy of the CA along with the test.
@@ -3143,8 +3143,8 @@ where replacing the key is the stated intent. Enrollment from a Microsoft CA nee
 
 **A CA certificate for the pools.** *Import certificate → CA certificate* takes a CA's certificate,
 without a key, and the clusters whose pools may verify servers against it. It is for a pool that reaches
-its servers over HTTPS and checks their certificates, when your own CA issued them
-([A pool over HTTPS](#a-pool-over-https)). It may hold several: a
+its servers over TLS and checks their certificates, when your own CA issued them
+([A pool over TLS](#a-pool-over-tls)). It may hold several: a
 root and its intermediates, or an old root beside its successor while servers move over.
 
 - *Upload* takes a file in the forms above. A key in it is refused.
@@ -6775,7 +6775,7 @@ in the section linked.
 - **A verified pool names each server by a name its certificate carries.** That name is sent as SNI and
   checked against the certificate, and no separate name can be given for it. A server given by its address
   cannot be verified: give it a DNS name the certificate covers, or write the pool by hand
-  ([A pool over HTTPS](#a-pool-over-https)).
+  ([A pool over TLS](#a-pool-over-tls)).
 - **A failed HTTP/3 handshake is not in the traffic log.** HAProxy writes no record for a QUIC connection
   that fails before a request, so only the TCP ones are under *Show: Connection errors*
   ([Connections that failed before a request](#connections-that-failed-before-a-request)).
@@ -8887,7 +8887,7 @@ with `--authority`.
 
 **`haprion-health-probe` uses the same lowest TLS version as the configuration.** A pool's object
 can name a backend TLS policy, which sets the lowest TLS version HAProxy accepts from the pool
-([A pool over HTTPS](#a-pool-over-https)): `modern` is TLS 1.3, `intermediate` TLS 1.2 and `legacy`
+([A pool over TLS](#a-pool-over-tls)): `modern` is TLS 1.3, `intermediate` TLS 1.2 and `legacy`
 TLS 1.1. A probe with a floor of its own would refuse a backend HAProxy accepts, and report a
 healthy pool as down. So each target carries a `min_version` - `TLSv1.1`, `TLSv1.2` or `TLSv1.3` -
 and the script refuses anything else. A target that names none means `TLSv1.2`, the same as a pool

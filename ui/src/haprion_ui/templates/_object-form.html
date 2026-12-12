@@ -369,10 +369,10 @@
       {% if not (first and form.handwritten_pool) %}
       <label{{ when('protocol', 'http https tcp') }}>Backend TLS
         <select name="{{ p }}backend_tls">
-          <option value=""{% if not pool.backend_tls %} selected{% endif %}>Plain HTTP</option>
-          <option value="system"{% if pool.backend_tls == 'system' %} selected{% endif %}>HTTPS, verify the certificate</option>
-          <option value="ca"{% if pool.backend_tls == 'ca' %} selected{% endif %}>HTTPS, verify against a CA</option>
-          <option value="none"{% if pool.backend_tls == 'none' %} selected{% endif %}>HTTPS, do not verify</option>
+          <option value=""{% if not pool.backend_tls %} selected{% endif %}>No TLS</option>
+          <option value="system"{% if pool.backend_tls == 'system' %} selected{% endif %}>TLS, verify the certificate</option>
+          <option value="ca"{% if pool.backend_tls == 'ca' %} selected{% endif %}>TLS, verify against a CA</option>
+          <option value="none"{% if pool.backend_tls == 'none' %} selected{% endif %}>TLS, do not verify</option>
         </select>
         <small>Verified backends need DNS names in Servers.</small>
       </label>

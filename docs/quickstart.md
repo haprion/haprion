@@ -164,7 +164,7 @@ New proxy*.
 |---|---|
 | Servers | `address:port` for each server, for example `192.0.2.10:8080` |
 | Balancing | how requests are spread; the default suits most sites |
-| Backend TLS | `Plain HTTP`, or HTTPS to the servers |
+| Backend TLS | `No TLS`, or TLS to the servers |
 | Health check | how the nodes decide a server is up |
 
 **Test health check** asks a node to try the check right now, before anything is published.

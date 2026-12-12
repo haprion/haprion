@@ -283,8 +283,8 @@ DEFAULTS = {
 
 #
 # What the check's Type box offers, and the whole of it. `Type` and a separate
-# TLS box were two questions about one thing - the backend above says `Plain HTTP`
-# or `HTTPS` in one box, and the check has no business needing two.
+# TLS box were two questions about one thing - the backend above says `No TLS`
+# or `TLS` in one box, and the check has no business needing two.
 #
 # The document keeps the two fields it always had: HAProxy has a check *type*
 # and a check *protocol*, and they are not the same axis. Joining them is the

@@ -82,9 +82,16 @@ def matches(route: Route, path: str) -> bool:
     this module exists to prevent, so callers go through `split_target` first.
     """
 
-    candidate = normalise_for_match(path)
     if route.match == "exact":
-        return candidate == route.path
+        #
+        # The path itself or with one slash after it, and no more: the two
+        # `path -m str` lines the generator writes (`_path_acl`). Stripping
+        # every trailing slash here sent `/health//` to the exact route while
+        # HAProxy sent it on to the default (review 26-12-12, L1); root is the
+        # same rule, `/` and `//`.
+        #
+        return path in (route.path, route.path + "/")
+    candidate = normalise_for_match(path)
     if route.path == "/":
         #
         # The root prefix is every path's ancestor. Stated rather than left to

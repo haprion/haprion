@@ -79,6 +79,15 @@ class AnExactRouteMatchesOnePathOnly(unittest.TestCase):
         self.assertFalse(matches(route, "/health/live"))
         self.assertFalse(matches(route, "/healthz"))
 
+    def test_it_takes_one_trailing_slash_and_no_more_as_haproxy_does(self) -> None:
+        """The generator writes `path -m str /health` and `/health/`; `/health//` is neither (L1)."""
+
+        self.assertTrue(matches(exact("/health"), "/health/"))
+        self.assertFalse(matches(exact("/health"), "/health//"))
+        self.assertTrue(matches(exact("/"), "/"))
+        self.assertTrue(matches(exact("/"), "//"))
+        self.assertFalse(matches(exact("/"), "///"))
+
 
 class TheTrailingSlashIsNormalisedWhenMatching(unittest.TestCase):
     def test_a_route_matches_with_and_without_it(self) -> None:

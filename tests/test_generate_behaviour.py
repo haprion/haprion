@@ -109,7 +109,7 @@ routes:
     backend: orders
   - path: /health
     match: exact
-    backend: web
+    backend: api
   - path: /legacy
     redirect:
       location: https://example.net/store

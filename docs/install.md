@@ -191,9 +191,11 @@ dependencies and WAF engine:
   earliest, once the release's own tests have passed, which takes some hours more
 - other dependency and WAF updates are released together on the first of the month, when there are any
 
-Nothing is installed by itself; an update is `sudo apt upgrade` when you choose. The WAF engine and its rules
-are in the repository as soon as an update of them is merged, before the release that names it. With the
-[update check](user-manual.md#features-and-advanced-configuration) on, the header says when a newer release exists.
+Nothing is installed by itself; an update is `sudo apt upgrade` when you choose. The update of the interface ends
+with a summary: the release that now runs, every warning of the run once, and the command back to the release before.
+The WAF engine and its rules are in the repository as soon as an update of them is merged, before the release that
+names it. With the [update check](user-manual.md#features-and-advanced-configuration) on, the header says when a
+newer release exists.
 
 A new HAProxy is the exception. The manager checks each configuration with its own HAProxy before a node gets it,
 so the manager must not be the newer of the two. When `apt list --upgradable` on the manager shows `haproxy`, update

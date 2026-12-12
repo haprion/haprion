@@ -25,6 +25,17 @@ source "$(dirname "${BASH_SOURCE[0]}")/defaults.sh"
 counted() { if [[ "$1" == 1 ]]; then echo "1 $2"; else echo "$1 ${3:-$2s}"; fi; }  # "1 row", "2 rows"
 
 #
+# A manager step's warning, also kept for the update that runs it, which says
+# every warning once more at its end (26-12-12): one in the middle of an apt
+# run's output is easy to miss. Here and not in node-lib.sh, whose digest is
+# the node step's (B361).
+#
+warn() {
+    echo "WARNING: $*" >&2
+    [[ -z "${HAPRION_UPDATE_WARNINGS:-}" ]] || printf 'WARNING: %s\n' "$*" >> "$HAPRION_UPDATE_WARNINGS" || true
+}
+
+#
 # Restart units and, when one does not come up, say why in the unit's own
 # words: systemctl answers only "the control process exited with error code",
 # and the reason - a path the sandbox cannot open, a missing file - is in the

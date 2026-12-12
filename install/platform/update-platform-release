@@ -53,6 +53,52 @@ rollback="/usr/sbin/haprion-rollback"
 # The haprion-ui package's postinst runs the update while the marker is there,
 # even with its release current already (A02).
 #
+#
+# Every warning of the run, for its summary: the steps' own (`warn` in lib.sh
+# writes them here too) and the compatibility checks' WARN lines.
+#
+HAPRION_UPDATE_WARNINGS="$(mktemp)"
+export HAPRION_UPDATE_WARNINGS
+trap 'rm -f -- "$HAPRION_UPDATE_WARNINGS"' EXIT
+
+#
+# A compatibility check as before, its WARN lines kept as well. pipefail
+# keeps the check's own exit status.
+#
+check_compatibility() {
+    local line
+    ./check-compatibility "$@" | while IFS= read -r line; do
+        printf '%s\n' "$line"
+        [[ "$line" != "  WARN  "* ]] || printf '%s\n' "${line#  }" >> "$HAPRION_UPDATE_WARNINGS"
+    done
+}
+
+#
+# The run's last words when it succeeded: what runs now, each warning once,
+# in the order given (the two checks before the switch say a node's twice),
+# and the way back.
+#
+summary() {
+    local line
+    local -a said=()
+    while IFS= read -r line; do
+        said+=("  ${line/#WARNING: /WARN  }")
+    done < <(awk '!seen[$0]++' "$HAPRION_UPDATE_WARNINGS")
+    echo
+    echo "Haprion ${release_id} is installed and running."
+    echo
+    if (( ${#said[@]} == 0 )); then
+        echo "No warnings."
+    else
+        echo "$(counted "${#said[@]}" warning):"
+        printf '%s\n' "${said[@]}"
+    fi
+    echo
+    [[ "$previous_id" == "$release_id" ]] \
+        || echo "Back to the release before:  sudo $(basename "$rollback") --to ${previous_id}"
+    echo "Web interface:               https://${server_name:-<this machine>}/"
+}
+
 state="${UI_DATA}/platform-update"
 marker="${state}/update"
 kept="${state}/kept"
@@ -296,6 +342,7 @@ on_exit() {
         status=1
     fi
     (( status == 0 )) || where_it_stands
+    [[ -z "${HAPRION_UPDATE_WARNINGS:-}" ]] || rm -f -- "$HAPRION_UPDATE_WARNINGS"
     exit "$status"
 }
 
@@ -358,7 +405,7 @@ step "Checking prerequisites and rollback-safe schema transition"
 # Against the running release, which serves until the switch, and the release
 # last proved, which a failure after it goes back to (AA01).
 #
-./check-compatibility --release "$release_id" --before-migration --rollback-to "$previous_id"
+check_compatibility --release "$release_id" --before-migration --rollback-to "$previous_id"
 #
 # The package does not depend on PostgreSQL, so the server is marked as
 # installed by hand before apt can count it as unneeded. On a running cluster
@@ -454,7 +501,7 @@ if [[ -e /etc/systemd/system/haprion-retention.timer ]]; then
 fi
 
 step "Checking the complete candidate before activation"
-./check-compatibility --release "$release_id"
+check_compatibility --release "$release_id"
 
 step "Activating ${release_id}"
 if ! ./install-ui-release --held "$release_id"; then
@@ -480,7 +527,7 @@ if [[ -e /etc/nginx/sites-available/haprion ]]; then
 fi
 
 step "Proving the running installation"
-if ! ./check-compatibility --skip-nodes; then
+if ! check_compatibility --skip-nodes; then
     undo_and_die "the final compatibility check failed"
 fi
 files_settled=yes
@@ -517,17 +564,9 @@ if (( ${#old_releases[@]} > 0 )); then
     log "  kept the ${keep} newest releases, removed ${pruned}"
 fi
 
-echo
-log "platform update complete"
-log "  previous  ${previous_id}"
-log "  current   ${release_id}"
-log "  rollback  ${rollback} --to ${previous_id}"
-
 #
-# Where to go next, in one place for whoever ran the update. The name is the
-# one step 5 made the certificate for.
+# Where it stands and where to go next, in one place for whoever ran the
+# update. The name is the one step 5 made the certificate for.
 #
 server_name="$(admin_value /etc/haprion/ui-tls.conf SERVER_NAME 2>/dev/null || true)"
-echo
-echo "The web interface is at https://${server_name:-<this machine>}/, and the commands"
-echo "(haprion-status, haprion-deploy, haprion-cluster ...) are ready in /usr/bin."
+summary

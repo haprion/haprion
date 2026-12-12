@@ -94,7 +94,7 @@ class CoordinatedUpdateTests(unittest.TestCase):
         prerequisites = self.update.index("--before-migration")
         migrate = self.update.index('./migrate --release "$release_id"')
         database = self.update.index("./03-verify")
-        candidate = self.update.index('check-compatibility --release "$release_id"', database)
+        candidate = self.update.index('check_compatibility --release "$release_id"', database)
         activate = self.update.index('./install-ui-release --held "$release_id"')
         self.assertLess(prepare, prerequisites)
         self.assertLess(prerequisites, migrate)
@@ -258,8 +258,8 @@ class CoordinatedUpdateTests(unittest.TestCase):
         self.assertIn(
             "./check-compatibility --skip-nodes && return 0", self.functions("restore_previous")
         )
-        self.assertIn("if ! ./check-compatibility --skip-nodes; then", self.update)
-        before = re.findall(r"^\./check-compatibility --release .*$", self.update, re.M)
+        self.assertIn("if ! check_compatibility --skip-nodes; then", self.update)
+        before = re.findall(r"^check_compatibility --release .*$", self.update, re.M)
         self.assertEqual(len(before), 2)
         for line in before:
             self.assertNotIn("--skip-nodes", line)
@@ -760,7 +760,7 @@ class CoordinatedUpdateTests(unittest.TestCase):
         and never the release just
         activated or the one it replaced."""
 
-        final_check = self.update.index("if ! ./check-compatibility --skip-nodes; then")
+        final_check = self.update.index("if ! check_compatibility --skip-nodes; then")
         prune = self.update.index("old_releases=()")
         self.assertLess(final_check, prune)
         self.assertNotIn("RELEASES_KEPT:-3", self.update)
@@ -776,12 +776,85 @@ class CoordinatedUpdateTests(unittest.TestCase):
         )
         self.assertIn("-printf '%T@ %f\\n'", self.update)
 
-    def test_it_ends_by_saying_where_the_interface_is(self) -> None:
-        """Fas 18, 26-10-13: the update ends with the address and the commands."""
+    def test_it_ends_with_the_summary(self) -> None:
+        """Fas 18, 26-10-13, and 26-12-12: the last words are the summary, with the address."""
 
-        ending = self.update[self.update.index('log "platform update complete"') :]
+        ending = self.update[self.update.rindex("server_name=") :]
         self.assertIn("admin_value /etc/haprion/ui-tls.conf SERVER_NAME", ending)
-        self.assertIn("The web interface is at https://${server_name:-<this machine>}/", ending)
+        self.assertEqual(ending.rstrip().splitlines()[-1], "summary")
+
+    def summing_up(self, warnings: str, previous: str = "prev") -> str:
+        raw = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, raw)
+        kept = Path(raw) / "warnings"
+        kept.write_text(warnings)
+        done = subprocess.run(  # noqa: S603 - fixed interpreter, the script's own function
+            [
+                "/bin/bash",
+                "-c",
+                'HAPRION_UPDATE_WARNINGS="$1"; release_id=cand; previous_id="$2"; '
+                "rollback=/usr/sbin/haprion-rollback; server_name=mgr.example.com; "
+                'counted() { if [[ "$1" == 1 ]]; then echo "1 $2"; else echo "$1 ${3:-$2s}"; fi; }; '
+                + self.functions("summary")
+                + "summary",
+                "-",
+                str(kept),
+                previous,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout
+
+    def test_the_summary_says_each_warning_once_and_the_way_back(self) -> None:
+        node = (
+            "WARN  node/alpha/node-a              haprion-node 1.0 (aaaa), older than the CLI's\n"
+        )
+        said = self.summing_up(node + "WARNING: nginx was not reloaded\n" + node)
+
+        self.assertEqual(
+            said,
+            "\nHaprion cand is installed and running.\n\n2 warnings:\n"
+            "  WARN  node/alpha/node-a              haprion-node 1.0 (aaaa), older than the CLI's\n"
+            "  WARN  nginx was not reloaded\n\n"
+            "Back to the release before:  sudo haprion-rollback --to prev\n"
+            "Web interface:               https://mgr.example.com/\n",
+        )
+
+    def test_without_warnings_it_says_so_and_a_rerun_has_no_way_back(self) -> None:
+        said = self.summing_up("", previous="cand")
+
+        self.assertIn("\nNo warnings.\n", said)
+        self.assertNotIn("haprion-rollback", said)
+
+    def test_a_check_keeps_its_warnings_and_its_exit_status(self) -> None:
+        raw = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, raw)
+        here = Path(raw)
+        (here / "check-compatibility").write_text(
+            "#!/bin/bash\necho '  PASS  ui'\necho '  WARN  node/alpha/node-a  old'\nexit 3\n"
+        )
+        (here / "check-compatibility").chmod(0o755)
+        done = subprocess.run(  # noqa: S603 - fixed interpreter, the script's own function
+            [
+                "/bin/bash",
+                "-c",
+                'set -o pipefail; HAPRION_UPDATE_WARNINGS="$1/warnings"; '
+                + self.functions("check_compatibility")
+                + "check_compatibility --skip-nodes",
+                "-",
+                raw,
+            ],
+            cwd=raw,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(done.returncode, 3)
+        self.assertEqual(done.stdout, "  PASS  ui\n  WARN  node/alpha/node-a  old\n")
+        self.assertEqual((here / "warnings").read_text(), "WARN  node/alpha/node-a  old\n")
 
     def test_it_never_installs_the_independent_cli_or_node_bundle(self) -> None:
         self.assertNotIn("install-release.py", self.update)
@@ -1487,7 +1560,7 @@ class TheReleaseSaysWhichPackageItIs(unittest.TestCase):
 
         text = (ROOT / "install/platform/update-platform-release").read_text()
         refresh = text.index('./refresh-platform-files "$release_id" "$kept"')
-        self.assertLess(refresh, text.index("./check-compatibility --release"))
+        self.assertLess(refresh, text.index("check_compatibility --release"))
         self.assertLess(refresh, text.index('./install-ui-release --held "$release_id"'))
         self.assertIn(
             "haprion-web.service.example",

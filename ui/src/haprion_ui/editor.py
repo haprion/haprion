@@ -481,8 +481,8 @@ FIELD_LABELS: dict[str, str] = {
     "route_path": "Routes",
     "route_match": "Routes",
     "route_to": "Routes",
-    "route_strip": "Routes",
-    "route_add": "Routes",
+    "route_server": "Routes",
+    "default_server": "Routes",
     "route_location": "Routes",
     "route_status": "Routes",
     "pools": "Backends",
@@ -793,15 +793,17 @@ class ObjectForm(PoolFields):
     request_headers: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
     response_headers: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
     #
-    # Routes (B578): a card per route, seven parallel lists in page order. A
+    # Routes (B578): a card per route, six parallel lists in page order. A
     # greyed field is `readonly` and still posts, so the lists stay in step.
     # `route_to` is `pool:<key>` (`pool:0` the first pool) or `redirect`.
+    # `route_server` is what the matched path becomes at the server (B583), and
+    # `default_server` the same for `/` everything else.
     #
     route_path: RouteList = Field(default_factory=list)
     route_match: RouteList = Field(default_factory=list)
     route_to: RouteList = Field(default_factory=list)
-    route_strip: RouteList = Field(default_factory=list)
-    route_add: RouteList = Field(default_factory=list)
+    route_server: RouteList = Field(default_factory=list)
+    default_server: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
     route_location: RouteList = Field(default_factory=list)
     route_status: RouteList = Field(default_factory=list)
     pools: Annotated[list[ExtraPool], Field(max_length=MAX_EXTRA_POOLS)] = Field(

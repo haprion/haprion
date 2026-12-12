@@ -1258,15 +1258,17 @@ class WhereTheFormStops(unittest.TestCase):
 
                 self.assertEqual(rebuilt, form_from_document(stored))
 
-    def test_a_route_on_the_root_that_rewrites_is_refused_with_its_place(self) -> None:
+    def test_a_root_that_adds_a_prefix_opens_with_it_on_everything_else(self) -> None:
+        """B583: what `/` everything else becomes at the server is a field of its own."""
+
         document = build_document(form(name="app")).replace(
             "- path: /\n  backend: app\n", "- path: /\n  backend: app\n  add_prefix: /v2\n"
         )
 
-        with self.assertRaises(Unexpressible) as raised:
-            form_from_document(document)
+        opened = form_from_document(document)
 
-        self.assertIn("routes", str(raised.exception))
+        self.assertEqual(opened["default_server"], "/v2")
+        self.assertEqual(build_document(opened), document)
 
 
 class TheAdvancedConfigIsCarriedThrough(unittest.TestCase):

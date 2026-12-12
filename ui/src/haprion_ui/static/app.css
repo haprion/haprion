@@ -2677,9 +2677,8 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .rule-row { display: grid; gap: 6px; padding: 6px 0; }
 /* One layout in every mode (26-11-21): Block for keeps its place, so Path match and Methods do too. */
 .rule-card .rule-methods { grid-column: 2 / -1; }
-/* Routes (B578): the card's list sits in the card's own padding; `/` is a fixed line where a card's toggle would be. */
+/* Routes (B578): the card's list sits in the card's own padding; `/` everything else is a card like the others (B583). */
 .route-list { padding: 6px 20px 16px; }
-.route-default { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 14px 9px 46px; }
 .rule-card .route-refusal { grid-column: 1 / -1; margin: -2px 0 4px; color: var(--critical-text); font-size: 13px; }
 .form-grid select.field-idle { pointer-events: none; }
 .rule-card .rule-methods > .field-title { color: var(--text-secondary); font-weight: 620; }

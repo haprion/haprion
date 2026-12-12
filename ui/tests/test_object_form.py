@@ -19,6 +19,7 @@ from haprion_ui.preview import (
     Unexpressible,
     build_document,
     form_from_document,
+    route_rewrite,
 )
 
 SHOP = """
@@ -95,8 +96,7 @@ class ReadingAnObjectBackIntoTheForm(unittest.TestCase):
             route_path=["/old"],
             route_match=["prefix"],
             route_to=["redirect"],
-            route_strip=[""],
-            route_add=[""],
+            route_server=[""],
             route_location=["https://example.net/new"],
             route_status=["308"],
         )
@@ -206,7 +206,7 @@ hostnames: [shop.example.com]
         )
         self.assertEqual(form["route_path"], ["/api", "/health"])
         self.assertEqual(form["route_to"], ["pool:1", "pool:0"])
-        self.assertEqual(form["route_strip"], ["/api", ""])
+        self.assertEqual(form["route_server"], ["/", ""])
         self.assertEqual(yaml.safe_load(build_document(form)), yaml.safe_load(document))
 
     def test_a_backend_no_route_uses_opens_as_a_pool(self) -> None:
@@ -234,6 +234,89 @@ hostnames: [shop.example.com]
     def test_a_document_that_is_not_an_object_is_refused(self) -> None:
         with self.assertRaises(Unexpressible):
             form_from_document("- not a mapping\n")
+
+
+class OneFieldSaysWhatThePathBecomes(unittest.TestCase):
+    """*Path at server* (B583): what matched *Path* is replaced by it."""
+
+    def with_routes(self, routes: str, backends: str = "") -> str:
+        document = SHOP.replace("  - path: /\n    backend: web\n", routes)
+        return document.replace("backends:\n", "backends:\n" + backends) if backends else document
+
+    def card(self, path: str, to: str, server: str, default: str = "") -> dict[str, Any]:
+        form = form_from_document(SHOP)
+        form.update(
+            default_server=default,
+            route_path=[path],
+            route_match=["prefix"],
+            route_to=[to],
+            route_server=[server],
+            route_location=[""],
+            route_status=["301"],
+        )
+        return form
+
+    def test_the_four_ways_a_path_reaches_the_server(self) -> None:
+        self.assertEqual(route_rewrite("/api", ""), {})
+        self.assertEqual(route_rewrite("/api", "/"), {"strip_prefix": "/api"})
+        self.assertEqual(
+            route_rewrite("/api/", "/v2"), {"strip_prefix": "/api", "add_prefix": "/v2"}
+        )
+        self.assertEqual(route_rewrite("/", "/app"), {"add_prefix": "/app"})
+        self.assertEqual(route_rewrite("/", "/"), {})
+
+    def test_everything_else_opens_with_its_prefix_and_is_written_back(self) -> None:
+        document = self.with_routes("  - path: /\n    backend: web\n    add_prefix: /app\n")
+
+        form = form_from_document(document)
+
+        self.assertEqual(form["default_server"], "/app")
+        self.assertEqual(yaml.safe_load(build_document(form)), yaml.safe_load(document))
+
+    def test_a_whole_path_replaced_opens_as_its_new_path(self) -> None:
+        document = self.with_routes(
+            "  - path: /\n    backend: web\n  - path: /api\n    backend: api\n"
+            "    strip_prefix: /api\n    add_prefix: /v2\n",
+            "  api:\n    balance: roundrobin\n    health:\n      type: disabled\n"
+            "    servers:\n      - host: 192.0.2.11\n        port: 8080\n",
+        )
+
+        form = form_from_document(document)
+
+        self.assertEqual(form["route_server"], ["/v2"])
+        self.assertEqual(yaml.safe_load(build_document(form)), yaml.safe_load(document))
+
+    def test_a_rewrite_the_field_cannot_say_is_refused_with_its_route(self) -> None:
+        backends = (
+            "  api:\n    balance: roundrobin\n    health:\n      type: disabled\n"
+            "    servers:\n      - host: 192.0.2.11\n        port: 8080\n"
+        )
+        for rewrite in ("strip_prefix: /api", "add_prefix: /v2"):
+            with self.subTest(rewrite):
+                document = self.with_routes(
+                    "  - path: /\n    backend: web\n  - path: /api/v1\n    backend: api\n"
+                    f"    {rewrite}\n",
+                    backends,
+                )
+                with self.assertRaises(Unexpressible) as raised:
+                    form_from_document(document)
+                self.assertIn("/api/v1", str(raised.exception))
+
+    def test_a_second_rewrite_of_one_backend_is_refused_on_its_card(self) -> None:
+        with self.assertRaisesRegex(
+            ValueError,
+            r"^shop\.routes\[1\] Everything else also goes to web, unchanged, and a backend "
+            r"rewrites the path one way only: give /api its own backend$",
+        ):
+            build_document(self.card("/api", "pool:0", "/v2"))
+        with self.assertRaisesRegex(ValueError, r"Everything else also goes to web, as /app"):
+            build_document(self.card("/api", "pool:0", "", default="/app"))
+
+    def test_a_path_at_server_is_a_path(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"^shop\.routes\[1\] Path at server is a path"):
+            build_document(self.card("/api", "pool:0", "v2"))
+        with self.assertRaisesRegex(ValueError, r"^shop\.routes\[0\] Path at server is a path"):
+            build_document(self.card("/api", "redirect", "", default="app"))
 
 
 class WhatTheFormMayOffer(unittest.TestCase):

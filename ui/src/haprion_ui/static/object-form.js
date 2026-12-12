@@ -803,7 +803,7 @@
   };
 
   //
-  // Routes and further pools (B578). A route card posts seven parallel lists,
+  // Routes and further pools (B578). A route card posts six parallel lists,
   // so the fields its *Goes to* does not use are greyed `readonly` - never
   // disabled, which would post nothing and move the next card's value onto
   // this one - and nothing on the card moves. *Goes to* posts a pool's key and
@@ -853,7 +853,11 @@
     const showName = (root) => {
       const name = nameOf(root);
       for (const title of root.querySelectorAll("[data-pool-title]")) title.textContent = name;
-      if (root.dataset.pool === "0" && first) first.textContent = name || "the first backend";
+      if (root.dataset.pool === "0") {
+        if (first) first.textContent = name || "the first backend";
+        const fixed = card.querySelector("[data-first-backend-option]");
+        if (fixed) fixed.textContent = name || "the first backend";
+      }
       for (const select of targets()) {
         const option = select.querySelector(`option[value='pool:${CSS.escape(root.dataset.pool)}']`);
         if (option) option.textContent = name;
@@ -864,6 +868,45 @@
       const input = root.querySelector("input[data-pool-name]");
       if (input) input.addEventListener("input", () => showName(root));
     };
+
+    //
+    // With more than one pool every card says whose it is, the first's too;
+    // with one, none does (B583).
+    //
+    const showLabels = () => {
+      const many = pools().length > 1;
+      for (const label of document.querySelectorAll("[data-pool] [data-pool-label]")) label.hidden = !many;
+    };
+
+    //
+    // An empty *Backend name* is the proxy's name, or `<name>-<n>` for a
+    // further pool: the placeholders say so, and follow *Name* as it is typed,
+    // and with them every place that shows a pool's name.
+    //
+    const proxyName = document.querySelector("input[name='name']");
+    const placeholders = () => {
+      const proxy = (proxyName && proxyName.value.trim()) || "";
+      for (const root of pools()) {
+        const input = root.querySelector("input[data-pool-name]");
+        if (!input) continue;
+        const key = Number(root.dataset.pool) || 0;
+        input.placeholder = key === 0 ? proxy || "shop-web" : `${proxy || "shop"}-${key + 1}`;
+        showName(root);
+      }
+    };
+    if (proxyName) proxyName.addEventListener("input", placeholders);
+
+    //
+    // `/` everything else (B583): its line says what the path becomes.
+    //
+    const defaultServer = card.querySelector("input[data-default-server]");
+    const defaultAs = card.querySelector("[data-default-as]");
+    if (defaultServer && defaultAs) {
+      defaultServer.addEventListener("input", () => {
+        const value = defaultServer.value.trim();
+        defaultAs.textContent = value ? ` · as ${value}` : "";
+      });
+    }
 
     const wireCard = (route) => {
       const to = route.querySelector("select[data-route-to]");
@@ -928,6 +971,7 @@
           if (option) option.remove();
         }
         root.remove();
+        showLabels();
         changed();
       });
     };
@@ -955,6 +999,7 @@
         wireName(root);
         removePool(root);
         showName(root);
+        showLabels();
         refreshRemovals();
         changed();
         root.scrollIntoView({ block: "start" });

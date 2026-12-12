@@ -328,14 +328,16 @@
   fields keep their plain names, so nothing that names them moved; a further
   pool's are `pool-<n>-<name>`, and so are the choices its fields are shown by
   (`pw`). The source address, the PROXY header and the headers are the
-  object's, and are drawn on the first pool only.
+  object's, and are drawn on the first pool only. With more than one pool
+  every card carries its pool's name, the first's too; with one, none does
+  (B583), and the page shows and hides them as pools come and go.
 #}
 {% macro pw(pool, p, field, values, also=none, also_values='') %} data-show-when="{{ p if field in pool else '' }}{{ field }}:{{ values }}{% if also %};{{ p if also in pool else '' }}{{ also }}:{{ also_values }}{% endif %}"{% if (pool if field in pool else form)[field] not in values.split() or (also and (pool if also in pool else form)[also] not in also_values.split()) %} hidden{% endif %}{% endmacro %}
 {% macro pool_cards(pool, p, first, gs, bh, pr, used=()) %}
 {% set default_name = form.name or 'shop-web' if first else (form.name or 'shop') ~ '-' ~ ((pool.key | int) + 1) %}
 <div class="pool-cards" data-pool="{{ pool.key if not first else '0' }}" data-pool-prefix="{{ p }}">
   <section class="cluster-card object-card {{ accent | accent_class }}">
-    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Backend{% if not first %} · <span data-pool-title>{{ pool.backend or default_name }}</span>{% endif %}</h3></div></div>{% if not first %}<button type="button" class="secondary-button" data-remove-pool{% if used %} disabled title="{{ used | join(', ') }} goes to it"{% endif %}>Remove backend</button>{% endif %}</header>
+    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Backend<span data-pool-label{% if first and not form.pools %} hidden{% endif %}> · <span data-pool-title>{{ pool.backend or default_name }}</span></span></h3></div></div>{% if not first %}<button type="button" class="secondary-button" data-remove-pool{% if used %} disabled title="{{ used | join(', ') }} goes to it"{% endif %}>Remove backend</button>{% endif %}</header>
     <div class="form-grid">
       <label>Backend name<input name="{{ p }}backend" value="{{ pool.backend }}" placeholder="{{ default_name }}" data-pool-name><small>{% if first %}Unique per cluster. Default: the proxy's name.{% else %}Unique per cluster.{% endif %}<br>This name is used by metrics.</small></label>
       {% if first and form.handwritten_pool %}
@@ -422,7 +424,7 @@
   {% if not (first and form.handwritten_pool) %}
   <section class="cluster-card object-card {{ accent | accent_class }}">
     <header class="cluster-header">
-      <div class="cluster-identity"><div class="section-title"><h3>Health check{% if not first %} · <span data-pool-title>{{ pool.backend or default_name }}</span>{% endif %} <span class="optional">(optional)</span></h3></div></div>
+      <div class="cluster-identity"><div class="section-title"><h3>Health check<span data-pool-label{% if first and not form.pools %} hidden{% endif %}> · <span data-pool-title>{{ pool.backend or default_name }}</span></span> <span class="optional">(optional)</span></h3></div></div>
       {% if bh is not none %}<button type="submit" name="action" value="recheck{% if not first %}:{{ pool.key }}{% endif %}" class="secondary-button">Test health check</button>{% endif %}
     </header>
     <div class="form-grid">
@@ -533,7 +535,7 @@
   choice is greyed `readonly`, never `disabled`, and nothing on the card moves.
   A refusal about `routes[i]` opens card `i` and is said on it.
 #}
-{% set refused_at = result.route_position if (submitted is defined and submitted and result is defined and result.problem) else 0 %}
+{% set refused_at = result.route_position if (submitted is defined and submitted and result is defined and result.problem) else -1 %}
 {% macro route_card(route, names, open=False, problem='') %}
 {% set redirect = route.to == 'redirect' %}
 <details class="rule-card"{% if open %} open{% endif %} data-route>
@@ -544,8 +546,7 @@
     <label><span class="field-title">Goes to</span><select name="route_to" data-route-to>{% for key, name in names.items() %}<option value="pool:{{ key }}"{% if route.to == 'pool:' ~ key %} selected{% endif %}>{{ name }}</option>{% endfor %}<option value="redirect"{% if redirect %} selected{% endif %}>Redirect</option></select></label>
   </div>
   <div class="form-grid">
-    <label><span class="field-title">Remove prefix <span class="optional">(optional)</span></span><input name="route_strip" value="{{ route.strip }}" placeholder="/api" data-route-pool{% if redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
-    <label><span class="field-title">Add prefix <span class="optional">(optional)</span></span><input name="route_add" value="{{ route.add }}" placeholder="/v2" data-route-pool{% if redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
+    <label><span class="field-title">Path at server <span class="optional">(optional)</span></span><input name="route_server" value="{{ route.server }}" placeholder="/v2" data-route-pool data-route-server{% if redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
     <label><span class="field-title">To</span><input name="route_location" value="{{ route.location }}" placeholder="https://example.net/new" data-route-redirect{% if not redirect %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
     <label><span class="field-title">Status</span><select name="route_status" data-route-redirect{% if not redirect %} class="field-idle" tabindex="-1"{% endif %}>{% for code in ('301', '302', '303', '307', '308') %}<option{% if route.status == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
     {% if problem %}<p class="route-refusal">{{ problem }}</p>{% endif %}
@@ -554,12 +555,32 @@
 </details>
 {% endmacro %}
 {% set names = pool_names(form) %}
-{% set new_route = {'path': '', 'match': 'prefix', 'to': 'pool:0', 'strip': '', 'add': '', 'location': '', 'status': '301', 'summary': 'prefix → ' ~ names['0']} %}
+{% set new_route = {'path': '', 'match': 'prefix', 'to': 'pool:0', 'server': '', 'location': '', 'status': '301', 'summary': 'prefix → ' ~ names['0']} %}
 
   <section class="cluster-card object-card {{ accent | accent_class }}"{{ when('protocol', 'http https') }} data-routes>
     <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Routes <span class="optional">(optional)</span></h3></div></div></header>
     <div class="rule-list route-list">
-      <div class="rule-card route-default"><span class="form-group-title">/</span><span class="form-group-summary">everything else → <span data-first-backend>{{ names['0'] or 'the first backend' }}</span></span></div>
+      {#
+        `/` everything else (B583): a card like the others, first. Its path,
+        match and backend are the object's and fixed; only what the path
+        becomes at the server is the reader's. The fixed fields have no name,
+        so they post nothing.
+      #}
+      {% set default_problem = result.problem_text if refused_at == 0 else '' %}
+      <details class="rule-card"{% if default_problem %} open{% endif %} data-route-default>
+        <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title">/</span>{% if default_problem %}<span class="status-badge status-badge-critical">Refused</span>{% endif %}<span class="form-group-summary">everything else → <span data-first-backend>{{ names['0'] or 'the first backend' }}</span><span data-default-as>{% if form.default_server %} · as {{ form.default_server }}{% endif %}</span></span></summary>
+        <div class="form-grid">
+          <label><span class="field-title">Path</span><input value="/" class="field-idle" readonly tabindex="-1"></label>
+          <label><span class="field-title">Match</span><select class="field-idle" tabindex="-1"><option>prefix</option></select></label>
+          <label><span class="field-title">Goes to</span><select class="field-idle" tabindex="-1"><option data-first-backend-option>{{ names['0'] or 'the first backend' }}</option></select></label>
+        </div>
+        <div class="form-grid">
+          <label><span class="field-title">Path at server <span class="optional">(optional)</span></span><input name="default_server" value="{{ form.default_server }}" placeholder="/app" data-default-server></label>
+          <label><span class="field-title">To</span><input placeholder="https://example.net/new" class="field-idle" readonly tabindex="-1"></label>
+          <label><span class="field-title">Status</span><select class="field-idle" tabindex="-1"><option>301</option></select></label>
+          {% if default_problem %}<p class="route-refusal">{{ default_problem }}</p>{% endif %}
+        </div>
+      </details>
       {% for route in form.routes %}{{ route_card(route, names, open=refused_at == route.position, problem=result.problem_text if refused_at == route.position else '') }}{% endfor %}
       <template data-route-template>{{ route_card(new_route, names, open=True) }}</template>
       <div class="rule-list-foot"><button type="button" class="secondary-button" data-add-route>Add route</button><button type="button" class="secondary-button" data-add-pool{% if form.handwritten_pool %} disabled title="The advanced config writes this proxy's only backend"{% endif %}>Add backend</button></div>

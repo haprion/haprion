@@ -303,8 +303,7 @@ class EachPoolIsTestedOnItsOwn(unittest.TestCase):
             route_path=["/api"],
             route_match=["prefix"],
             route_to=["pool:1"],
-            route_strip=[""],
-            route_add=[""],
+            route_server=[""],
             route_location=[""],
             route_status=["301"],
         )

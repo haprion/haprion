@@ -31,7 +31,7 @@ TWO_POOLS = SHOP.replace(
     "- path: /\n  backend: web\n"
     "- path: /old\n  redirect:\n    location: https://shop.example.com/new\n    status: 308\n"
     "- path: /streaming\n  backend: streaming\n"
-    "- path: /api\n  backend: web\n  strip_prefix: /api\n",
+    "- path: /api\n  backend: web\n",
 ).replace(
     "backends:\n  web:",
     "backends:\n  streaming:\n    balance: leastconn\n"
@@ -138,6 +138,7 @@ class RoutesAndPools(EditorTestCase):
         with self.form_page() as page:
             card = page.locator("details[data-route]").first
             card.locator("summary").click()
+            card.locator("[name=route_server]").fill("/v2")
             before = card.evaluate(PLACES)
             card.locator("select[data-route-to]").select_option("redirect")
             after = card.evaluate(PLACES)
@@ -147,7 +148,7 @@ class RoutesAndPools(EditorTestCase):
                 card.evaluate(
                     "c => [...c.querySelectorAll('[data-route-pool]')].map(f => [f.readOnly, f.disabled])"
                 ),
-                [[True, False], [True, False]],
+                [[True, False]],
             )
             self.assertFalse(
                 card.evaluate("c => c.querySelector('[name=route_location]').readOnly")
@@ -156,7 +157,7 @@ class RoutesAndPools(EditorTestCase):
             # The path rewrite typed before the change is still there, to come
             # back to.
             #
-            self.assertEqual(card.locator("[name=route_strip]").input_value(), "/api")
+            self.assertEqual(card.locator("[name=route_server]").input_value(), "/v2")
 
     def test_goes_to_follows_the_names_and_a_used_pool_cannot_be_removed(self) -> None:
         with self.form_page() as page:
@@ -209,8 +210,9 @@ class RoutesAndPools(EditorTestCase):
                 [value for name, value in posted if name == "route_to"],
                 ["pool:0", "redirect", "pool:1", "pool:2"],
             )
-            self.assertEqual(len({name for name in names if name.startswith("route_")}), 7)
-            for column in ("route_path", "route_strip", "route_location", "route_status"):
+            self.assertEqual(len({name for name in names if name.startswith("route_")}), 6)
+            self.assertEqual([n for n in names if n == "default_server"], ["default_server"])
+            for column in ("route_path", "route_server", "route_location", "route_status"):
                 self.assertEqual(len([n for n in names if n == column]), 4, column)
 
     def test_adding_or_removing_a_card_is_a_change_the_page_warns_about(self) -> None:
@@ -247,6 +249,64 @@ class RoutesAndPools(EditorTestCase):
                     "s => [...s.options].map(o => o.value)",
                 ),
                 ["pool:0", "redirect"],
+            )
+
+    def test_the_cards_carry_the_pool_s_name_only_while_there_are_several(self) -> None:
+        #
+        # B583: with one pool its cards are Backend and Health check; with more,
+        # every card says whose it is, the first's too.
+        #
+        labels = "[data-pool='0'] [data-pool-label]"
+        with self.form_page() as page:
+            self.assertEqual(
+                page.eval_on_selector_all(labels, "all => all.map(e => !e.hidden)"), [True, True]
+            )
+            self.assertIn("Backend · web", page.text_content("[data-pool='0'] h3"))
+            page.locator("details[data-route]").nth(2).locator("summary").click()
+            page.locator("details[data-route]").nth(2).locator("[data-remove-route]").click()
+            page.click("[data-pool='1'] [data-remove-pool]")
+            self.assertEqual(
+                page.eval_on_selector_all(labels, "all => all.map(e => !e.hidden)"), [False, False]
+            )
+            self.assertEqual(page.inner_text("[data-pool='0'] h3").strip(), "Backend")
+            page.click("[data-add-pool]")
+            self.assertEqual(
+                page.eval_on_selector_all(labels, "all => all.map(e => !e.hidden)"), [True, True]
+            )
+
+    def test_an_empty_backend_name_follows_the_proxy_s_name_everywhere(self) -> None:
+        with self.form_page() as page:
+            page.fill("input[name='backend']", "")
+            page.fill("input[name='name']", "romm")
+            self.assertEqual(page.get_attribute("input[name='backend']", "placeholder"), "romm")
+            self.assertEqual(page.text_content("[data-pool='0'] [data-pool-title]"), "romm")
+            self.assertEqual(page.text_content("[data-first-backend]"), "romm")
+            self.assertEqual(page.text_content("[data-first-backend-option]"), "romm")
+            self.assertEqual(
+                page.get_attribute("input[name='pool-1-backend']", "placeholder"), "romm-2"
+            )
+
+    def test_everything_else_is_a_card_whose_fields_sit_where_a_route_s_do(self) -> None:
+        with self.form_page() as page:
+            default = page.locator("details[data-route-default]")
+            default.locator("summary").click()
+            page.locator("details[data-route]").first.locator("summary").click()
+            places = [
+                [x for _name, x, _y in card.evaluate(PLACES)]
+                for card in (default, page.locator("details[data-route]").first)
+            ]
+            self.assertEqual(places[0], places[1])
+            self.assertEqual(len(places[0]), 6)
+            page.fill("input[name='default_server']", "/app")
+            self.assertEqual(
+                default.locator("summary .form-group-summary").inner_text(),
+                "everything else → web · as /app",
+            )
+            self.assertEqual(
+                default.evaluate(
+                    "c => [...c.querySelectorAll('input, select')].filter(e => e.name).map(e => e.name)"
+                ),
+                ["default_server"],
             )
 
 

@@ -636,7 +636,7 @@ class SavingADraft(EditorTestCase):
         page = self.editor().get("/proxies/alpha/new").text
         card = page.split("<template data-route-template>")[1].split("</template>")[0]
 
-        for name in ("route_location", "route_status", "route_strip", "route_add"):
+        for name in ("route_location", "route_status", "route_server"):
             with self.subTest(name):
                 tag = card.split(f'name="{name}"')[1].split(">")[0]
                 self.assertNotIn("disabled", tag)

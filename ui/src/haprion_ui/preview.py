@@ -242,14 +242,15 @@ DEFAULTS = {
     "request_headers": "",
     "response_headers": "",
     #
-    # Routes (B578): a card each, seven parallel lists in page order; and the
-    # pools after the first, one mapping each.
+    # Routes (B578): a card each, six parallel lists in page order, what `/`
+    # everything else becomes at the server (B583); and the pools after the
+    # first, one mapping each.
     #
+    "default_server": "",
     "route_path": [],
     "route_match": [],
     "route_to": [],
-    "route_strip": [],
-    "route_add": [],
+    "route_server": [],
     "route_location": [],
     "route_status": [],
     "pools": [],
@@ -422,7 +423,7 @@ def suggested_cookie(name: str) -> str:
 #
 # A refusal about one route card: `<object>.routes[i]`, `i` from 1 (B578).
 #
-ROUTE_INDEX = re.compile(r"^[^.]+\.routes\[([1-9][0-9]*)\]")
+ROUTE_INDEX = re.compile(r"^[^.]+\.routes\[(0|[1-9][0-9]*)\]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -478,14 +479,15 @@ class Preview:
 
     @property
     def route_position(self) -> int:
-        """The route card a refusal is about: `i` in `<object>.routes[i]…`, or 0 (B578).
+        """The route card a refusal is about: `i` in `<object>.routes[i]…`, or -1 (B578).
 
         The form writes `/` first and the cards after it in the order they are
-        drawn, so `routes[i]` is the card at position `i`.
+        drawn, so `routes[i]` is the card at position `i`, and `routes[0]` the
+        card of `/` everything else (B583).
         """
 
         found = ROUTE_INDEX.search(self.problem_field)
-        return int(found.group(1)) if found else 0
+        return int(found.group(1)) if found else -1
 
     @property
     def problem_text(self) -> str:
@@ -609,8 +611,8 @@ HIDDEN_FOR: Mapping[str, tuple[str, ...]] = {
         "route_path",
         "route_match",
         "route_to",
-        "route_strip",
-        "route_add",
+        "default_server",
+        "route_server",
         "route_location",
         "route_status",
         "pools",
@@ -1276,7 +1278,7 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-ROUTE_FIELDS = ("path", "match", "to", "strip", "add", "location", "status")
+ROUTE_FIELDS = ("path", "match", "to", "server", "location", "status")
 #
 # Where a route sends what it matches: `pool:<key>` (the first pool is `0`) or
 # a redirect. The key, not the name, so renaming a pool moves no route.
@@ -1355,8 +1357,48 @@ def route_summary(card: Mapping[str, Any], names: Mapping[str, str]) -> str:
     if card["to"] == REDIRECT:
         return f"{card['match']} · {card['status']} to {card['location'] or '?'}"
     target = names.get(str(card["to"]).removeprefix("pool:"), "?")
-    rewritten = " · path rewritten" if card["strip"] or card["add"] else ""
+    rewritten = f" · as {card['server']}" if card["server"] else ""
     return f"{card['match']} → {target}{rewritten}"
+
+
+def route_rewrite(path: str, server: str) -> dict[str, str]:
+    """A route's `strip_prefix` and `add_prefix` from its *Path at server* (B583).
+
+    What matched the path is replaced by the value: `/api` as `/v2` strips
+    `/api` and adds `/v2`, as `/` strips it alone. On `/` nothing can be
+    stripped, so the value is put in front. Empty, or `/` on `/`, is no
+    rewrite.
+    """
+
+    key = _route_path_key(path)
+    if not server or (key == "/" and server.rstrip("/") == ""):
+        return {}
+    if key == "/":
+        return {"add_prefix": server}
+    if server.rstrip("/") == "":
+        return {"strip_prefix": key}
+    return {"strip_prefix": key, "add_prefix": server}
+
+
+def route_server(route: Mapping[str, Any]) -> str | None:
+    """A stored route's *Path at server*, or None when the one field cannot say it.
+
+    The inverse of `route_rewrite`: a strip of the route's whole path, with or
+    without a prefix added, and on `/` a prefix added. A strip of only part of
+    the path, or a prefix added in front of a deeper path, reaches the server
+    the same way as some whole-path rewrite but is written differently, and
+    the form writes back what it read (B70).
+    """
+
+    strip, add = route.get("strip_prefix"), route.get("add_prefix")
+    if strip is None and add is None:
+        return ""
+    key = _route_path_key(str(route.get("path", "") or ""))
+    if key == "/":
+        return str(add) if strip is None and isinstance(add, str) else None
+    if strip is not None and _route_path_key(str(strip)) == key:
+        return str(add) if isinstance(add, str) else "/"
+    return None
 
 
 def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str, object]]:
@@ -1370,15 +1412,42 @@ def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str,
     shows it on the card. A card's greyed fields are not written: a redirect's
     path rewrite and a pool route's address stay on the page, untouched, in
     case the choice is changed back.
+
+    The rewrite lives in the backend, so every route to one backend has to
+    rewrite alike (the generator refuses otherwise). Said here, on the card
+    that differs from the route before it, in the form's own words (B583).
     """
 
     proxy = str(form.get("name", "") or "").strip()
-    routes: list[dict[str, object]] = [{"path": "/", "backend": names["0"]}]
+    default_server = str(form.get("default_server", "") or "").strip()
+    _check_server(f"{proxy}.routes[0]", default_server)
+    root: dict[str, object] = {"path": "/", "backend": names["0"]}
+    root.update(route_rewrite("/", default_server))
+    routes: list[dict[str, object]] = [root]
+    #
+    # Each backend's first route, by what the page calls it, and its rewrite.
+    #
+    reached: dict[str, tuple[str, str, dict[str, str]]] = {
+        names["0"]: ("Everything else", default_server, route_rewrite("/", default_server))
+    }
     for card in route_cards(form):
         where = f"{proxy}.routes[{card['position']}]"
         path, match = card["path"], card["match"]
         if not path:
             raise ValueError(f"{where}.path is required")
+        #
+        # Named here, in the form's own words, rather than left to the engine.
+        # The engine's answer - "routes matches the same path twice" - is true
+        # and describes a document the person never saw. `/` everything else is
+        # the backend's, so a route of its own on `/` has to be exact: the site
+        # root answering with a redirect to the page the application starts at
+        # is common enough that meeting it with a puzzle is the wrong answer.
+        #
+        if _route_path_key(path) == "/" and match != "exact":
+            raise ValueError(
+                f"{where}.match must be exact: / and everything else already goes to the first "
+                "backend, so this route can answer only that one address"
+            )
         route: dict[str, object] = {"path": path}
         if match == "exact":
             route["match"] = match
@@ -1393,25 +1462,23 @@ def _routes(form: Mapping[str, Any], names: Mapping[str, str]) -> list[dict[str,
             if not str(card["to"]).startswith("pool:") or key not in names:
                 raise ValueError(f"{where}.backend names a backend that is no longer on the form")
             route["backend"] = names[key]
-            if card["strip"]:
-                route["strip_prefix"] = card["strip"]
-            if card["add"]:
-                route["add_prefix"] = card["add"]
-        #
-        # Named here, in the form's own words, rather than left to the engine.
-        # The engine's answer - "routes matches the same path twice" - is true
-        # and describes a document the person never saw. `/` everything else is
-        # the backend's, so a route of its own on `/` has to be exact: the site
-        # root answering with a redirect to the page the application starts at
-        # is common enough that meeting it with a puzzle is the wrong answer.
-        #
-        if _route_path_key(path) == "/" and match != "exact":
-            raise ValueError(
-                f"{where}.match must be exact: / and everything else already goes to the first "
-                "backend, so this route can answer only that one address"
-            )
+            _check_server(where, card["server"])
+            rewrite = route_rewrite(path, card["server"])
+            route.update(rewrite)
+            earlier = reached.setdefault(names[key], (path.strip(), card["server"], rewrite))
+            if earlier[2] != rewrite:
+                how = f"as {earlier[1]}" if earlier[2] else "unchanged"
+                raise ValueError(
+                    f"{where} {earlier[0]} also goes to {names[key]}, {how}, and a backend "
+                    f"rewrites the path one way only: give {path.strip()} its own backend"
+                )
         routes.append(route)
     return routes
+
+
+def _check_server(where: str, server: str) -> None:
+    if server and not server.startswith("/"):
+        raise ValueError(f"{where} Path at server is a path and starts with /: {server}")
 
 
 def _further_pools(form: Mapping[str, Any], protocol: str) -> list[tuple[str, dict[str, object]]]:
@@ -1443,6 +1510,7 @@ def _route_fields(data: Mapping[str, Any]) -> dict[str, Any]:
         else []
     )
     first = ""
+    default_server = ""
     rest: list[Mapping[str, Any]] = []
     for route in routes:
         if (
@@ -1450,10 +1518,10 @@ def _route_fields(data: Mapping[str, Any]) -> dict[str, Any]:
             and _route_path_key(str(route.get("path", "") or "")) == "/"
             and route.get("match", "prefix") == "prefix"
             and isinstance(route.get("backend"), str)
-            and "strip_prefix" not in route
-            and "add_prefix" not in route
+            and route_server(route) is not None
         ):
             first = str(route["backend"])
+            default_server = route_server(route) or ""
         else:
             rest.append(route)
     if routes and not first:
@@ -1491,12 +1559,17 @@ def _route_fields(data: Mapping[str, Any]) -> dict[str, Any]:
             if backend == first
             else f"pool:{keys.get(str(backend), '')}"
         )
-        columns["route_strip"].append(str(route.get("strip_prefix", "") or ""))
-        columns["route_add"].append(str(route.get("add_prefix", "") or ""))
+        server = route_server(route)
+        if server is None:
+            raise ValueError(
+                f"routes: {route.get('path')} rewrites the path in a way Path at server cannot "
+                "show: it strips less than the route's own path, or adds a prefix in front of it"
+            )
+        columns["route_server"].append(server)
         columns["route_location"].append(str(redirect.get("location", "") or ""))
         columns["route_status"].append(str(redirect.get("status", "") or "301"))
     pools = [{"key": keys[name], **_pool_fields(_sub(backends, name), name)} for name in further]
-    return {"first": first, **columns, "pools": pools}
+    return {"first": first, "default_server": default_server, **columns, "pools": pools}
 
 
 def _with_routes_in_form_order(data: Any) -> Any:

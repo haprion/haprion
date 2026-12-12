@@ -240,11 +240,16 @@ def checklist(facts: Facts) -> Checklist:
             optional=True,
         ),
         Item(
-            "Traffic log off the nodes",
+            #
+            # A receiver outside the manager (review 26-12-12, V1): the
+            # manager's own copy of the log is there either way, so "kept on
+            # the nodes only" said what was not so.
+            #
+            "External log receiver",
             _every(clusters, "logs_forwarded"),
             f"Forwarded from {logs} of {labels.counted(len(clusters), 'cluster')}"
             if logs
-            else "Kept on the nodes only",
+            else "None",
             "Logs",
             "/settings#logs-metrics",
             optional=True,

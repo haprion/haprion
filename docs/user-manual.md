@@ -5143,8 +5143,9 @@ pressed:
 - *Certificates for your proxies*: a certificate in the registry other than a CA - issued over ACME or NDES,
   imported, or signed from a request.
 
-The optional lines come last: the features, node backups (scheduled on every cluster), the traffic log
-(forwarded from every cluster) and external monitoring. The features come first among them, since node
+The optional lines come last: the features, node backups (scheduled on every cluster), an external log
+receiver (the traffic log forwarded from every cluster; the manager keeps its own copy either way) and
+external monitoring. The features come first among them, since node
 backups are one of the features. While the first cluster is not yet serving, its line names the guide's
 step, and **Continue** opens it. Once the first node has joined, **Continue** opens *Deploy*: the second node
 is optional, and *Deploy*'s **Back** returns to it.

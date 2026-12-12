@@ -63,7 +63,7 @@ class TheTicks(unittest.TestCase):
                 "Create your first proxy",
                 "Enable the features you want to use",
                 "Node backups",
-                "Traffic log off the nodes",
+                "External log receiver",
                 "External monitoring",
             ],
         )
@@ -145,12 +145,20 @@ class TheTicks(unittest.TestCase):
     def test_every_cluster_must_forward_and_back_up(self) -> None:
         two = (cluster(), cluster(name="beta", logs_forwarded=False, backups_scheduled=False))
         found = facts(clusters=two, node_backups_on=True)
-        logs = item(found, "Traffic log off the nodes")
+        logs = item(found, "External log receiver")
         backups = item(found, "Node backups")
         self.assertFalse(logs.done)
         self.assertEqual(logs.state, "Forwarded from 1 of 2 clusters")
         self.assertFalse(backups.done)
         self.assertEqual(backups.state, "Scheduled on 1 of 2 clusters")
+
+    def test_no_external_receiver_is_said_as_none_and_not_as_logs_on_the_nodes(self) -> None:
+        """Review 26-12-12, V1: the manager keeps its copy of the log with or without one."""
+
+        none = item(facts(clusters=(cluster(logs_forwarded=False),)), "External log receiver")
+        every = item(facts(clusters=(cluster(),)), "External log receiver")
+        self.assertEqual((none.done, none.state), (False, "None"))
+        self.assertEqual((every.done, every.state), (True, "Forwarded from 1 of 1 cluster"))
 
     def test_backups_turned_off_point_at_features(self) -> None:
         off = item(facts(clusters=(cluster(),)), "Node backups")

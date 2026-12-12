@@ -4005,6 +4005,25 @@ class ARealDatabase(unittest.TestCase):
                 self.assertEqual(read(from_at=later).dropped, 0)
                 self.assertEqual(read(from_at=now - timedelta(minutes=1), to_at=now).dropped, 2)
                 self.assertEqual(read(cluster="alpha").errors, ())
+                #
+                # Review 26-12-12, K1: the count is by node and minute, so a
+                # search or an object has none, and a window that starts in a
+                # minute counts that minute.
+                #
+                self.assertIsNone(read(substring="400").dropped)
+                self.assertIsNone(read(owned=[claim]).dropped)
+                minute, count = connection.execute(
+                    "select minute, dropped from connection_error_minute"
+                    " where cluster = 'gamma' and dropped > 0 order by minute desc limit 1"
+                ).fetchone() or (now, 0)
+                self.assertGreater(count, 0)
+                self.assertEqual(
+                    read(
+                        from_at=minute + timedelta(seconds=30),
+                        to_at=minute + timedelta(seconds=59),
+                    ).dropped,
+                    count,
+                )
 
     def test_the_waf_engine_s_matches_are_stored_once_and_the_cursor_follows(self) -> None:
         """Fas 21 steg 4a: what the collector role may write into waf_match is

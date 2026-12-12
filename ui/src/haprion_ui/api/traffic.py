@@ -66,29 +66,63 @@ LATEST = datetime(9999, 1, 1, tzinfo=UTC)
 EVENT_ID = re.compile(r"[0-9a-f]{64}")
 
 
-def _cursor(entry: traffic_logs.Entry, from_shown: datetime) -> str:
+type _Window = tuple[datetime, datetime]
+
+
+def _encoded(*parts: object) -> str:
+    return base64.urlsafe_b64encode("|".join(map(str, parts)).encode()).decode().rstrip("=")
+
+
+def _decoded(cursor: str) -> tuple[tuple[datetime, datetime | None], list[str]]:
+    """The window a cursor was cut from, and the place after it, as text.
+
+    A cursor carries the window's start and end (review 26-12-12, K1); one
+    given before that carries its start alone, and its end is read as it was
+    then: the `to` asked, or now. The end is marked (`~`), so the two cannot
+    be taken for each other.
+    """
+
+    text = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+    start, *rest = text.split("|")
+    end = rest.pop(0) if rest and rest[0].startswith("~") else None
+    started = datetime.fromisoformat(start)
+    ended = None if end is None else datetime.fromisoformat(end[1:])
+    for moment_ in (started, ended):
+        if moment_ is not None and not EARLIEST <= (_utc(moment_) or EARLIEST) <= LATEST:
+            raise ValueError(moment_)
+    return (started, ended), rest
+
+
+def _cursor(entry: traffic_logs.Entry, window: _Window) -> str:
     """The place after a row, as an opaque string.
 
     Its time, request number, node and own identity (the last tie-break: two
-    HAProxy processes can both count a request 7 in one second), and the start of the window it was cut
-    from: a read without `from` starts an hour before now, and a next page that
-    started an hour before a later now would drop the oldest rows (26-11-01).
+    HAProxy processes can both count a request 7 in one second), and the
+    window it was cut from: a read without `from` starts an hour before now,
+    and a next page that started an hour before a later now would drop the
+    oldest rows (26-11-01); one without `to` ends now, and a next page ending at
+    a later now would list rows the first page never had above it (K1).
     """
 
-    text = (
-        f"{moment(from_shown)}|{moment(entry.at)}|{entry.request}|{entry.node}|{entry.event.hex()}"
+    return _encoded(
+        moment(window[0]),
+        f"~{moment(window[1])}",
+        moment(entry.at),
+        entry.request,
+        entry.node,
+        entry.event.hex(),
     )
-    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
 
 
-def _place(cursor: str | None) -> tuple[datetime, tuple[datetime, int, str, bytes]] | None:
-    """The window start and the place a cursor holds; a 400 for anything this log did not give."""
+def _place(
+    cursor: str | None,
+) -> tuple[tuple[datetime, datetime | None], tuple[datetime, int, str, bytes]] | None:
+    """The window and the place a cursor holds; a 400 for anything this log did not give."""
 
     if cursor is None:
         return None
     try:
-        text = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-        start, at, request, node, event = text.split("|")
+        window, (at, request, node, event) = _decoded(cursor)
         number = int(request)
         if (
             not traffic_logs.NODE_ID.fullmatch(node)
@@ -96,13 +130,41 @@ def _place(cursor: str | None) -> tuple[datetime, tuple[datetime, int, str, byte
             or not EVENT_ID.fullmatch(event)
         ):
             raise ValueError(node)
-        started, placed = datetime.fromisoformat(start), datetime.fromisoformat(at)
-        for moment_ in (started, placed):
-            if not EARLIEST <= (_utc(moment_) or EARLIEST) < LATEST:
-                raise ValueError(moment_)
-        return started, (placed, number, node, bytes.fromhex(event))
+        placed = datetime.fromisoformat(at)
+        if not EARLIEST <= (_utc(placed) or EARLIEST) < LATEST:
+            raise ValueError(placed)
+        return window, (placed, number, node, bytes.fromhex(event))
     except ValueError:
         raise Refusal(400, "bad_input", "before is not a place this log gave.") from None
+
+
+def _window(
+    from_: datetime | None,
+    to: datetime | None,
+    inserted_after: datetime | None,
+    held: tuple[datetime, datetime | None] | None,
+) -> _Window:
+    """The window a log route reads, worked out once and refused where it ends before it starts (K1).
+
+    A time given is used as given; a page that follows another keeps the
+    window the first was cut from. Otherwise the end is now and the start an
+    hour before it. A read by the time rows were stored has no hour to stay
+    in - the rows it is after carry the time of a node that was behind, and a
+    node whose clock is ahead writes times past now - so its window is the
+    whole log unless it names one. The same two times go to the database and
+    into the answer.
+    """
+
+    from_at, to_at, stored_after = _utc(from_), _utc(to), _utc(inserted_after)
+    for name, at in (("from", from_at), ("to", to_at), ("inserted_after", stored_after)):
+        if at is not None and not EARLIEST <= at < LATEST:
+            raise Refusal(400, "bad_input", f"{name} is not a time the log can hold.")
+    held_from, held_to = (_utc(held[0]), _utc(held[1])) if held else (None, None)
+    end = to_at or held_to or (LATEST if stored_after else _now())
+    start = from_at or held_from or (EARLIEST if stored_after else end - DEFAULT_WINDOW)
+    if start > end:
+        raise Refusal(400, "bad_input", "from must be earlier than to.")
+    return start, end
 
 
 def _utc(at: datetime | None) -> datetime | None:
@@ -179,31 +241,13 @@ def traffic_list(
     in_scope(caller, cluster, object_)
     known_cluster(request, cluster)
     config = request.app.state.config
-    from_at, to_at, stored_after = _utc(from_), _utc(to), _utc(inserted_after)
-    for name, at in (("from", from_at), ("to", to_at), ("inserted_after", stored_after)):
-        if at is not None and not EARLIEST <= at < LATEST:
-            raise Refusal(400, "bad_input", f"{name} is not a time the log can hold.")
-    if from_at is not None and to_at is not None and from_at > to_at:
-        raise Refusal(400, "bad_input", "from must be earlier than to.")
     #
     # A window wider than the retention is harmless: the table holds no more
-    # than that. A missing end is now, a missing start an hour before the end.
+    # than that.
     #
     held = _place(before)
-    after = held[1] if held else None
-    to_shown = to_at or _now()
-    #
-    # A page that follows another stays in the window the first one was cut
-    # from, so the rows are each listed once however much later it is asked.
-    #
-    # A read by the time rows were stored has no hour to stay in: the rows it
-    # is after carry the time of a node that was behind.
-    #
-    from_shown = (
-        from_at
-        or (_utc(held[0]) if held else None)
-        or (EARLIEST if stored_after else to_shown - DEFAULT_WINDOW)
-    )
+    window = _window(from_, to, inserted_after, held[0] if held else None)
+    stored_after = _utc(inserted_after)
     reading = traffic_logs.Reading((), (), 0, False)
     if config.traffic_logs.enabled:
         _, object_rows = read_source(request, config, OBJECTS_SOURCE, cluster=cluster)
@@ -236,12 +280,12 @@ def traffic_list(
                 cluster=cluster,
                 status=status or "",
                 substring=q or "",
-                from_at=from_shown,
-                to_at=to_at,
+                from_at=window[0],
+                to_at=window[1],
                 server_addresses=addresses,
                 waf=waf or "",
                 owned=owned,
-                before=after,
+                before=held[1] if held else None,
                 inserted_after=stored_after,
                 owners=owners,
             )
@@ -251,12 +295,12 @@ def traffic_list(
         request,
         {
             "enabled": config.traffic_logs.enabled,
-            "from": moment(from_shown),
-            "to": moment(to_shown),
+            "from": moment(window[0]),
+            "to": moment(window[1]),
             "requests": [_request(entry) for entry in reading.entries[:limit]],
             "truncated": len(reading.entries) > limit,
             # Where the next page begins: pass it as `before`.
-            "next": _cursor(reading.entries[limit - 1], from_shown)
+            "next": _cursor(reading.entries[limit - 1], window)
             if len(reading.entries) > limit
             else None,
             "limit": limit,
@@ -266,28 +310,29 @@ def traffic_list(
     )
 
 
-def _error_cursor(error: traffic_logs.FailedConnection, from_shown: datetime) -> str:
+def _error_cursor(error: traffic_logs.FailedConnection, window: _Window) -> str:
     """The place after a connection error, as `_cursor` gives one after a request: no request number."""
 
-    text = f"{moment(from_shown)}|{moment(error.at)}|{error.node}|{error.event.hex()}"
-    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+    return _encoded(
+        moment(window[0]), f"~{moment(window[1])}", moment(error.at), error.node, error.event.hex()
+    )
 
 
-def _error_place(cursor: str | None) -> tuple[datetime, tuple[datetime, str, bytes]] | None:
-    """The window start and the place an error cursor holds; a 400 for anything this log did not give."""
+def _error_place(
+    cursor: str | None,
+) -> tuple[tuple[datetime, datetime | None], tuple[datetime, str, bytes]] | None:
+    """The window and the place an error cursor holds; a 400 for anything this log did not give."""
 
     if cursor is None:
         return None
     try:
-        text = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-        start, at, node, event = text.split("|")
+        window, (at, node, event) = _decoded(cursor)
         if not traffic_logs.NODE_ID.fullmatch(node) or not EVENT_ID.fullmatch(event):
             raise ValueError(node)
-        started, placed = datetime.fromisoformat(start), datetime.fromisoformat(at)
-        for moment_ in (started, placed):
-            if not EARLIEST <= (_utc(moment_) or EARLIEST) < LATEST:
-                raise ValueError(moment_)
-        return started, (placed, node, bytes.fromhex(event))
+        placed = datetime.fromisoformat(at)
+        if not EARLIEST <= (_utc(placed) or EARLIEST) < LATEST:
+            raise ValueError(placed)
+        return window, (placed, node, bytes.fromhex(event))
     except ValueError:
         raise Refusal(400, "bad_input", "before is not a place this log gave.") from None
 
@@ -337,19 +382,9 @@ def connection_error_list(
     in_scope(caller, cluster)
     known_cluster(request, cluster)
     config = request.app.state.config
-    from_at, to_at, stored_after = _utc(from_), _utc(to), _utc(inserted_after)
-    for name, at in (("from", from_at), ("to", to_at), ("inserted_after", stored_after)):
-        if at is not None and not EARLIEST <= at < LATEST:
-            raise Refusal(400, "bad_input", f"{name} is not a time the log can hold.")
-    if from_at is not None and to_at is not None and from_at > to_at:
-        raise Refusal(400, "bad_input", "from must be earlier than to.")
     held = _error_place(before)
-    to_shown = to_at or _now()
-    from_shown = (
-        from_at
-        or (_utc(held[0]) if held else None)
-        or (EARLIEST if stored_after else to_shown - DEFAULT_WINDOW)
-    )
+    window = _window(from_, to, inserted_after, held[0] if held else None)
+    stored_after = _utc(inserted_after)
     reading = traffic_logs.Reading((), (), 0, False)
     if config.traffic_logs.enabled:
         _, object_rows = read_source(request, config, OBJECTS_SOURCE, cluster=cluster)
@@ -363,8 +398,8 @@ def connection_error_list(
                 limit=limit + 1,
                 cluster=cluster,
                 substring=q or "",
-                from_at=from_shown,
-                to_at=to_at,
+                from_at=window[0],
+                to_at=window[1],
                 before=held[1] if held else None,
                 inserted_after=stored_after,
                 owners=owners,
@@ -375,11 +410,11 @@ def connection_error_list(
         request,
         {
             "enabled": config.traffic_logs.enabled,
-            "from": moment(from_shown),
-            "to": moment(to_shown),
+            "from": moment(window[0]),
+            "to": moment(window[1]),
             "errors": [_failed(error) for error in reading.errors[:limit]],
             "truncated": len(reading.errors) > limit,
-            "next": _error_cursor(reading.errors[limit - 1], from_shown)
+            "next": _error_cursor(reading.errors[limit - 1], window)
             if len(reading.errors) > limit
             else None,
             "limit": limit,

@@ -8,7 +8,7 @@
   "properties": {
     "enabled": { "type": "boolean", "description": "Value. False where this installation keeps no traffic log; the list is then empty." },
     "from": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. The start of the window read, itself included: as asked, or an hour before to; where inserted_after is given and from is not, the start of time (1970-01-01), as the requests it is after may be any age." },
-    "to": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. The end of the window read, itself included: as asked, or now." },
+    "to": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. The end of the window read, itself included: as asked, or now; where inserted_after is given and to is not, the end of time (9999-01-01), as a node whose clock is ahead writes times past now. The database is asked for the same window, and a page that follows another keeps it." },
     "requests": {
       "type": "array",
       "description": "The requests in the window, newest first.",

@@ -314,8 +314,8 @@ class TheTrafficRoute(ApiTestCase):
         self.assertGreaterEqual(to_at, before)
         self.assertEqual(datetime.fromisoformat(result["from"]), to_at - timedelta(hours=1))
         self.assertEqual(asked["from_at"], datetime.fromisoformat(result["from"]))
-        # The end is open in the query: a row newer than the answer is not cut off.
-        self.assertIsNone(asked["to_at"])
+        # The query ends where the answer says (review 26-12-12, K1).
+        self.assertEqual(asked["to_at"], to_at)
 
     def test_a_window_the_caller_names_is_read_and_echoed_as_given(self) -> None:
         result = self.get("?from=2026-10-01T00:00:00Z&to=2026-10-31T00:00:00%2B02:00").json()[

@@ -8,7 +8,7 @@
   "properties": {
     "enabled": { "type": "boolean", "description": "Value. False where this installation keeps no traffic log; the list is then empty." },
     "from": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. The start of the window read, itself included: as asked, or an hour before to; where inserted_after is given and from is not, the start of time (1970-01-01)." },
-    "to": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. The end of the window read, itself included: as asked, or now." },
+    "to": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. The end of the window read, itself included: as asked, or now; where inserted_after is given and to is not, the end of time (9999-01-01), as a node whose clock is ahead writes times past now. The database is asked for the same window, and a page that follows another keeps it." },
     "errors": {
       "type": "array",
       "description": "The connection errors in the window, newest first.",
@@ -42,7 +42,7 @@
     "truncated": { "type": "boolean", "description": "Value. True where more connection errors match than were listed." },
     "next": { "type": ["string", "null"], "description": "Value. Where the next page begins, to give as before; null where truncated is false. An opaque string." },
     "limit": { "type": "integer", "minimum": 1, "description": "Value. The most this answer lists, as asked or the default." },
-    "dropped": { "type": "integer", "minimum": 0, "description": "Value. How many connection errors in the window were not kept: each node keeps a fixed number a minute, and counts the rest." },
+    "dropped": { "type": ["integer", "null"], "minimum": 0, "description": "Value. How many connection errors in the window were not kept: each node keeps a fixed number a minute, and counts the rest, by minute; every minute the window touches is counted. Null where q narrowed the list, as the count is not kept by what a connection named." },
     "nodes": {
       "type": "array",
       "description": "How fresh the log is, node by node, as in the traffic route.",

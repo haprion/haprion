@@ -446,8 +446,13 @@ class Reading:
     filter_error: str | None = None
     errors: tuple[FailedConnection, ...] = ()
     """The connections that failed before a request, when those were read (B570)."""
-    dropped: int = 0
-    """How many of those the collector did not keep in the window read, over its limit a minute."""
+    dropped: int | None = 0
+    """How many of those the collector did not keep in the window read, over its limit a minute.
+
+    None where a search or an object narrowed the read: the collector counts
+    by node and minute, not by what a connection named, so no part of its
+    count is the narrowed one's (review 26-12-12, K1).
+    """
 
 
 class SearchSyntaxError(ValueError):
@@ -1612,7 +1617,9 @@ def read_connection_errors(
     language, window and freshness. `owned` narrows to the names one object
     serves (`_named_sql`). `before` is the place a page ended at - a row's
     time, node and own identity. `dropped` is what the collector counted and
-    did not keep, over its limit a minute, in the clusters and window read.
+    did not keep, over its limit a minute, in the clusters and window read:
+    every minute the window touches, its first included; None where a search
+    or an object narrowed the read.
     """
 
     wanted = (cluster,) if cluster else clusters
@@ -1666,10 +1673,12 @@ def read_connection_errors(
     with connection.cursor(row_factory=class_row(FailedConnection)) as cursor:
         cursor.execute(statement, parameters)
         errors = tuple(cursor.fetchall())
-    with connection.cursor() as cursor:
-        cursor.execute(counted, [list(wanted), *window_parameters])
-        row = cursor.fetchone()
-    dropped = int(row[0]) if row else 0
+    dropped: int | None = None
+    if not substring and owned is None:
+        with connection.cursor() as cursor:
+            cursor.execute(counted, [list(wanted), *window_parameters])
+            row = cursor.fetchone()
+        dropped = int(row[0]) if row else 0
     return replace(read_freshness(directory, tuple(wanted)), errors=errors, dropped=dropped)
 
 

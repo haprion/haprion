@@ -1380,6 +1380,8 @@ a.login-sso, a.login-action { display: flex; align-items: center; justify-conten
 /* Outside the form's grid, so its gap does not reach it (measured 0 px, 26-10-02). */
 .draft-card, .delivery-card { margin-bottom: 18px; }
 .preview-form .cluster-card { padding-bottom: 18px; }
+/* A pool's Backend and Health check share a wrapper the form's gap does not reach into (0 px, 26-12-12). */
+.preview-form > .pool-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; }
 /* In a card list the list's gap spaces the cards; the form adds none of its own. */
 .cluster-list > .nodes-form { margin-bottom: 0; }
 /* A card that ends in its submit row already has that row's bottom padding;

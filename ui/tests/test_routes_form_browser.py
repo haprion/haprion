@@ -48,6 +48,19 @@ PLACES = """card => [...card.querySelectorAll("input, select")].map(field => {
   return [field.name, Math.round(box.x), Math.round(box.y)];
 })"""
 
+#
+# The form's own gap, and the space from each shown card to the next, top-level
+# cards only, in page order.
+#
+GAPS = """() => {
+  const form = document.getElementById("object-form");
+  const cards = [...form.querySelectorAll(".cluster-card")]
+    .filter(card => !card.parentElement.closest(".cluster-card") && card.getClientRects().length);
+  const spaces = cards.slice(1).map((card, i) =>
+    Math.round(card.getBoundingClientRect().top - cards[i].getBoundingClientRect().bottom));
+  return [Math.round(parseFloat(getComputedStyle(form).rowGap)), spaces];
+}"""
+
 
 class RoutesAndPools(EditorTestCase):
     _playwright: ClassVar[Playwright]
@@ -108,6 +121,18 @@ class RoutesAndPools(EditorTestCase):
                 ["0", "1"],
             )
             self.assertEqual(page.input_value("textarea[name='pool-1-servers']"), "192.0.2.30:3000")
+
+    def test_every_card_has_the_form_s_gap_to_the_next_an_added_pool_s_too(self) -> None:
+        #
+        # A pool's two cards share a wrapper, which the form's grid gap does not
+        # reach inside (26-12-12: Backend and Health check touched).
+        #
+        with self.form_page() as page:
+            page.click("[data-add-pool]")
+            gap, spaces = page.evaluate(GAPS)
+            self.assertGreater(gap, 0)
+            self.assertGreater(len(spaces), 5)
+            self.assertEqual(spaces, [gap] * len(spaces))
 
     def test_a_route_card_s_fields_stay_put_and_are_greyed_not_disabled(self) -> None:
         with self.form_page() as page:

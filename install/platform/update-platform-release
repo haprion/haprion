@@ -569,4 +569,12 @@ fi
 # update. The name is the one step 5 made the certificate for.
 #
 server_name="$(admin_value /etc/haprion/ui-tls.conf SERVER_NAME 2>/dev/null || true)"
+#
+# The pause lifted here on success, so that the summary is the last thing said;
+# the trap still lifts it on any other way out.
+#
+if [[ "${paused:-no}" == yes ]]; then
+    /usr/sbin/haprion-drain resume || warn "the worker's claims were not resumed; run: sudo haprion-drain resume"
+    paused=no
+fi
 summary

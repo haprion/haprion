@@ -782,6 +782,12 @@ class CoordinatedUpdateTests(unittest.TestCase):
         ending = self.update[self.update.rindex("server_name=") :]
         self.assertIn("admin_value /etc/haprion/ui-tls.conf SERVER_NAME", ending)
         self.assertEqual(ending.rstrip().splitlines()[-1], "summary")
+        #
+        # The pause is lifted before it on success: "claims resumed" from the
+        # trap came after the summary in the install test (26-12-12).
+        #
+        self.assertIn("haprion-drain resume", ending)
+        self.assertIn("paused=no", ending)
 
     def summing_up(self, warnings: str, previous: str = "prev") -> str:
         raw = tempfile.mkdtemp()

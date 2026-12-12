@@ -594,6 +594,7 @@ class LiftingABlock(BlockingTestCase):
                 "operation": "dynamic_unblock",
                 "job": 41,
                 "via": "api",
+                "token_id": mock.ANY,
                 "object": "shop",
                 "addresses": ["203.0.113.7", "2001:db8::7"],
             },

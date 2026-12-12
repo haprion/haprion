@@ -150,15 +150,31 @@ class ApiTestCase(LoginTestCase):
         return self.tokens.get(token_hash)
 
     def _under_key(
-        self, _c: object, key: Any, *, request_digest: bytes
+        self,
+        _c: object,
+        key: Any,
+        *,
+        request_digest: bytes,
+        legacy_digest: bytes | None = None,
+        legacy_since: datetime | None = None,
     ) -> tuple[db.Job, bool] | None:
-        """The job a test says was queued under this key, and whether for this very call."""
+        """The job a test says was queued under this key, and whether for this very call.
+
+        The legacy digest counts for a job queued since the token was made, as
+        `db.job_for_call` holds it (S2).
+        """
 
         found = self.under_key.get(str(key))
         if found is None:
             return None
         job, digest = found
-        return job, digest is None or digest == request_digest
+        legacy = (
+            legacy_digest is not None
+            and digest == legacy_digest
+            and legacy_since is not None
+            and job.created_at >= legacy_since
+        )
+        return job, digest is None or digest == request_digest or legacy
 
     def _touch(self, _c: object, token_id: int, source: str) -> None:
         self.touched.append((token_id, source))

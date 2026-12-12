@@ -129,6 +129,7 @@ class TheServerStates(Queueing):
                 "operation": "server_state",
                 "job": mock.ANY,
                 "via": "api",
+                "token_id": mock.ANY,
                 "object": self.name,
                 "state": "maint",
                 "servers": ["web/192.0.2.10:8080", "web/192.0.2.12:8080"],

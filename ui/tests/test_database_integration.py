@@ -298,6 +298,102 @@ class ARealDatabase(unittest.TestCase):
         self.addCleanup(self.forget_job, job.id)
         self.addCleanup(self.forget_job, page.id)
 
+    def test_a_token_s_own_jobs_are_told_by_its_id_and_its_name_only_since_it_was_made(
+        self,
+    ) -> None:
+        """S2: a token made with a deleted token's name does not inherit its jobs or its retries."""
+
+        actor = "token:certbot"
+        made = datetime.now(UTC) - timedelta(minutes=5)
+        queued: list[db.Job] = []
+        digest_by_name = os.urandom(32)
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            for detail in ({"token_id": 7}, {}):
+                job = db.queue_job(
+                    connection,
+                    operation="cert_publish",
+                    cluster=None,
+                    payload={"certificates": [f"s2-{len(queued)}.example.com"]},
+                    idempotency_key=uuid4(),
+                    request_digest=digest_by_name,
+                )
+                db.record_audit_event(
+                    connection,
+                    actor=actor,
+                    action="queue_job",
+                    request_id=job.request_id,
+                    detail={"operation": "cert_publish", "job": job.id, "via": "api", **detail},
+                )
+                connection.commit()
+                queued.append(job)
+                self.addCleanup(self.forget_job, job.id)
+                #
+                # One certificate job at a time: the first is ended before the next.
+                #
+                with self.connect() as owner:
+                    owner.execute(
+                        "update job set state = 'done', outcome = 'done', exit_code = 0,"
+                        " finished_at = now() where id = %s",
+                        (job.id,),
+                    )
+                    owner.commit()
+            with_id, without = queued
+            same = db.QueuedBy(actor=actor, token_id=7, since=made)
+            later = db.QueuedBy(
+                actor=actor, token_id=9, since=datetime.now(UTC) + timedelta(minutes=1)
+            )
+            other_id_made_before = db.QueuedBy(actor=actor, token_id=9, since=made)
+
+            self.assertTrue(db.queued_by(connection, with_id, same))
+            self.assertTrue(db.queued_by(connection, without, same))
+            self.assertFalse(db.queued_by(connection, with_id, later))
+            self.assertFalse(db.queued_by(connection, without, later))
+            # The ID decides where it is kept, whatever the token's making.
+            self.assertFalse(db.queued_by(connection, with_id, other_id_made_before))
+            listed = {
+                job.id
+                for job in db.listed_jobs(
+                    connection, clusters=["nothing-here"], limit=50, clusterless_by=later
+                )
+            }
+            self.assertEqual(listed & {with_id.id, without.id}, set())
+            listed = {
+                job.id
+                for job in db.listed_jobs(
+                    connection, clusters=["nothing-here"], limit=50, clusterless_by=same
+                )
+            }
+            self.assertEqual(listed & {with_id.id, without.id}, {with_id.id, without.id})
+            #
+            # The digest by the name is the same call for the token made before
+            # the job, and not for one made after it.
+            #
+            key = without.idempotency_key
+            assert key is not None  # noqa: S101 - queued with one just above
+            other = os.urandom(32)
+            before = db.job_for_call(
+                connection,
+                key,
+                request_digest=other,
+                legacy_digest=digest_by_name,
+                legacy_since=made,
+            )
+            after = db.job_for_call(
+                connection,
+                key,
+                request_digest=other,
+                legacy_digest=digest_by_name,
+                legacy_since=datetime.now(UTC) + timedelta(minutes=1),
+            )
+            self.assertEqual(before and before[1], True)
+            self.assertEqual(after and after[1], False)
+        with self.connect() as owner:
+            owner.execute(
+                "delete from audit_event where request_id = any(%s)",
+                ([job.request_id for job in queued],),
+            )
+            owner.commit()
+
     def test_the_web_sees_a_lease_that_ran_out_and_a_release_s_pause(self) -> None:
         """Review 26-10-29, Q01/Q06: a job no worker holds, and a queue a release holds."""
 

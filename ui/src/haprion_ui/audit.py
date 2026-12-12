@@ -299,7 +299,11 @@ def facts(detail: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
     return tuple(
         (FACT_LABELS.get(key, key.replace("_", " ").capitalize()), _fact_value(value))
         for key, value in detail.items()
-        if value not in (None, "", [], {}) and key != "unknown_user"
+        #
+        # `token_id` tells the queue a token's own jobs (S2); a number nobody
+        # reading the history can use, so it is not shown.
+        #
+        if value not in (None, "", [], {}) and key not in ("unknown_user", "token_id")
     )
 
 

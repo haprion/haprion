@@ -97,16 +97,21 @@ def idempotency_key(request: Request) -> UUID:
         ) from None
 
 
-def request_digest(request: Request, caller: Caller, body: BaseModel | None) -> bytes:
+def request_digest(
+    request: Request, caller: Caller, body: BaseModel | None, *, legacy: bool = False
+) -> bytes:
     """What the key is held to: who asks, for which route and parameters, with which body.
 
     The body as its model reads it, so the same document written with other
-    spacing or key order is the same call.
+    spacing or key order is the same call. Who asks is the token's ID, which
+    no later token has (review 26-12-12, S2); `legacy` is the digest as it was
+    made before, by the token's name, which `db.job_for_call` takes only for a
+    job queued since the token was made.
     """
 
     route = request.scope.get("route")
     document = {
-        "actor": caller.actor,
+        **({"actor": caller.actor} if legacy else {"token": caller.issued.id}),
         "method": request.method,
         "route": getattr(route, "name", ""),
         "path": request.path_params,
@@ -114,6 +119,22 @@ def request_digest(request: Request, caller: Caller, body: BaseModel | None) -> 
     }
     text = json.dumps(document, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).digest()
+
+
+def _job_for_call(
+    connection: Connection[Any],
+    key: UUID,
+    request: Request,
+    caller: Caller,
+    body: BaseModel | None,
+) -> tuple[db.Job, bool] | None:
+    return db.job_for_call(
+        connection,
+        key,
+        request_digest=request_digest(request, caller, body),
+        legacy_digest=request_digest(request, caller, body, legacy=True),
+        legacy_since=caller.issued.created_at,
+    )
 
 
 def accepted(request: Request, job: db.Job) -> JSONResponse:
@@ -152,9 +173,8 @@ def replayed(
     if not request.app.state.config.management_writes:
         raise WRITES_OFF
     key = idempotency_key(request)
-    digest = request_digest(request, caller, body)
     with request.app.state.pool.connection() as connection:
-        found = db.job_for_call(connection, key, request_digest=digest)
+        found = _job_for_call(connection, key, request, caller, body)
     if found is None:
         return None
     job, same = found
@@ -237,9 +257,7 @@ def queue(
             # committed since the payload was compared, and it is the answer
             # (review 26-11-01, P3-2).
             #
-            found = db.job_for_call(
-                connection, key, request_digest=request_digest(request, caller, body)
-            )
+            found = _job_for_call(connection, key, request, caller, body)
             if found is not None and found[1]:
                 return accepted(request, found[0])
             raise KEY_REUSED from None
@@ -254,7 +272,13 @@ def queue(
                 action="queue_job",
                 cluster=cluster,
                 request_id=job.request_id,
-                detail={"operation": operation, "job": job.id, "via": "api", **(detail or {})},
+                detail={
+                    "operation": operation,
+                    "job": job.id,
+                    "via": "api",
+                    "token_id": caller.issued.id,
+                    **(detail or {}),
+                },
             )
         connection.commit()
     return accepted(request, job)

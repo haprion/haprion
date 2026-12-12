@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 from uuid import UUID, uuid4
@@ -122,7 +122,14 @@ class QueueingAChange(ApiTestCase):
         self.assertEqual((event["actor"], event["action"]), (f"token{':'}monitoring", "queue_job"))
         self.assertEqual(
             event["detail"],
-            {"operation": "server_state", "job": 41, "via": "api", "object": "shop"},
+            # `token_id` tells the queue this token's jobs (S2).
+            {
+                "operation": "server_state",
+                "job": 41,
+                "via": "api",
+                "token_id": 7,
+                "object": "shop",
+            },
         )
 
     def test_a_change_without_a_key_is_refused_before_anything(self) -> None:
@@ -219,6 +226,29 @@ class QueueingAChange(ApiTestCase):
         self.assertEqual(
             (response.status_code, response.json()["error"]["code"]), (409, "idempotency_conflict")
         )
+
+    def test_the_call_is_held_to_the_token_s_id_and_its_name_only_since_it_was_made(self) -> None:
+        """S2: a token made later with a deleted token's name is another token.
+
+        A job queued before the ID was in the digest carries the digest by the
+        name: it is the same call for the token made before that job, and not
+        for one made after it.
+        """
+
+        client = self.writing_client()
+        secret = self.issue(level="write")
+        with mock.patch("haprion_ui.db.job_for_call", side_effect=self._under_key) as looked:
+            self.assertEqual(self.post(client, secret).status_code, 202)
+        asked = looked.call_args.kwargs
+        by_id, by_name = asked["request_digest"], asked["legacy_digest"]
+        self.assertNotEqual(by_id, by_name)
+        self.assertEqual(asked["legacy_since"], NOW - timedelta(days=1))
+        self.assertEqual(self.queued[0]["request_digest"], by_id)
+        for queued_at, status in ((NOW, 202), (NOW - timedelta(days=2), 409)):
+            with self.subTest(queued_at=queued_at):
+                self.under_key[IDEMPOTENT] = (a_job(id=41, created_at=queued_at), by_name)
+                response = self.post(client, secret)
+                self.assertEqual(response.status_code, status, response.text)
 
     def test_two_retries_racing_are_both_answered_with_the_one_job(self) -> None:
         """Review 26-11-01, P3-2: the queue's conflict is judged by the call's digest, not the payload."""

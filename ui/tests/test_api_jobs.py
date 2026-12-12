@@ -70,6 +70,7 @@ class JobsApiTestCase(ApiTestCase):
             mock.patch("haprion_ui.db.job_by_id", side_effect=self._by_id),
             mock.patch("haprion_ui.db.recent_jobs", side_effect=self._recent),
             mock.patch("haprion_ui.db.requested_by", side_effect=self._requested_by),
+            mock.patch("haprion_ui.db.queued_by", side_effect=self._queued_by),
             mock.patch("haprion_ui.db.cluster_statuses", side_effect=lambda _c: self.statuses),
         ):
             patch.start()
@@ -82,7 +83,7 @@ class JobsApiTestCase(ApiTestCase):
         clusters: Collection[str] | None,
         state: str | None,
         limit: int,
-        clusterless_by: str | None = None,
+        clusterless_by: db.QueuedBy | None = None,
     ) -> list[db.Job]:
         self.listed.append(
             {"clusters": clusters, "state": state, "limit": limit, "own": clusterless_by}
@@ -96,7 +97,7 @@ class JobsApiTestCase(ApiTestCase):
                 or (
                     row.cluster is None
                     and clusterless_by is not None
-                    and self.actors.get(row.request_id) == clusterless_by
+                    and self.actors.get(row.request_id) == clusterless_by.actor
                 )
             )
             and (state is None or row.state == state)
@@ -107,6 +108,10 @@ class JobsApiTestCase(ApiTestCase):
 
     def _recent(self, _c: object, *, cluster: str | None = None, limit: int = 20) -> list[db.Job]:
         return [row for row in self.rows if cluster is None or row.cluster == cluster][:limit]
+
+    def _queued_by(self, _c: object, job: db.Job, owner: db.QueuedBy) -> bool:
+        # The ID rule itself is the database's, proved in test_database_integration.
+        return self.actors.get(job.request_id) == owner.actor
 
     def _requested_by(self, _c: object, ids: Collection[UUID]) -> dict[UUID, str]:
         return {key: who for key, who in self.actors.items() if key in ids}

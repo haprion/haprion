@@ -118,7 +118,7 @@ def job_list(
             clusters=scope,
             state=state,
             limit=limit + 1,
-            clusterless_by=caller.actor if scope and cluster is None else None,
+            clusterless_by=caller.owner if scope and cluster is None else None,
         )
         truncated = len(rows) > limit
         rows = rows[:limit]
@@ -154,12 +154,13 @@ def job_show(
         #
         # A job outside the token's scope is answered as one that is not
         # there; a job with no cluster is outside every limited token's but the
-        # one that queued it (review 26-11-01, a-P2-2).
+        # one that queued it (review 26-11-01, a-P2-2), told by the token's ID
+        # and not its name, which a later token may have (review 26-12-12, S2).
         #
         if (
             job.cluster is None
             and caller.issued.clusters
-            and actors.get(job.request_id) != caller.actor
+            and not db.queued_by(connection, job, caller.owner)
         ) or (job.cluster is not None and not api_tokens.covers(caller.issued, job.cluster)):
             raise NOT_FOUND
         #

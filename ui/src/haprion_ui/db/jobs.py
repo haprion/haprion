@@ -229,19 +229,67 @@ def recent_jobs(
         return cursor.fetchall()
 
 
+@dataclass(frozen=True, slots=True)
+class QueuedBy:
+    """An API token as the queue tells its own jobs (review 26-12-12, S2).
+
+    By its ID, which the `queue_job` row's detail carries (`token_id`) and no
+    later token ever has: a name may be used again once its token is deleted,
+    and the new token inherited the old one's jobs. A row from before the ID
+    was kept has the name alone; it is this token's when the token was made
+    before the job, since two tokens never share a name at once and one made
+    with a deleted token's name is made after that token's last job.
+    """
+
+    actor: str
+    token_id: int
+    since: datetime
+
+
+_QUEUED_BY_SQL = (
+    "select 1 from audit_event "
+    " where audit_event.request_id = job.request_id "
+    "   and audit_event.action = 'queue_job' "
+    "   and audit_event.actor = %(own)s "
+    "   and (audit_event.detail ->> 'token_id' = %(own_id)s "
+    "        or (audit_event.detail ->> 'token_id' is null and job.created_at >= %(own_since)s))"
+)
+
+
+def _queued_by_parameters(owner: QueuedBy | None) -> dict[str, Any]:
+    return {
+        "own": None if owner is None else owner.actor,
+        "own_id": None if owner is None else str(owner.token_id),
+        "own_since": None if owner is None else owner.since,
+    }
+
+
+def queued_by(connection: Connection[Any], job: Job, owner: QueuedBy) -> bool:
+    """Whether this token queued this job, by the rule `QueuedBy` states."""
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"select exists ({_QUEUED_BY_SQL}) from job where id = %(id)s",  # noqa: S608 - constant
+            {**_queued_by_parameters(owner), "id": job.id},
+        )
+        row = cursor.fetchone()
+    return bool(row and row[0])
+
+
 def listed_jobs(
     connection: Connection[Any],
     *,
     clusters: Collection[str] | None = None,
     state: str | None = None,
     limit: int,
-    clusterless_by: str | None = None,
+    clusterless_by: QueuedBy | None = None,
 ) -> list[Job]:
     """The newest jobs of these clusters, optionally in one state: exactly `limit` at most.
 
     `clusters` None is every job, those with no cluster among them; a list is
     the jobs of those clusters alone, and with `clusterless_by` also the jobs
-    with none that this actor queued (a limited API token's certificate jobs).
+    with none that this token queued (a limited API token's certificate jobs;
+    `QueuedBy` says how one is told).
     Unlike `recent_jobs` nothing in flight
     is added beyond the limit, since a caller that asks for a number is
     owed no more than it.
@@ -256,15 +304,12 @@ def listed_jobs(
             "  from job "
             " where (%(clusters)s::text[] is null or cluster = any(%(clusters)s) "
             "        or (cluster is null and %(own)s::text is not null and exists ("
-            "            select 1 from audit_event "
-            "             where audit_event.request_id = job.request_id "
-            "               and audit_event.action = 'queue_job' "
-            "               and audit_event.actor = %(own)s))) "
+            f"            {_QUEUED_BY_SQL}))) "
             "   and (%(state)s::text is null or state = %(state)s) "
             " order by created_at desc, id desc "
             " limit %(limit)s",
             {
-                "own": clusterless_by,
+                **_queued_by_parameters(clusterless_by),
                 "clusters": None if clusters is None else sorted(clusters),
                 "state": state,
                 "limit": limit,
@@ -694,7 +739,12 @@ def queue_job(
 
 
 def job_for_call(
-    connection: Connection[Any], key: UUID, *, request_digest: bytes
+    connection: Connection[Any],
+    key: UUID,
+    *,
+    request_digest: bytes,
+    legacy_digest: bytes | None = None,
+    legacy_since: datetime | None = None,
 ) -> tuple[Job, bool] | None:
     """The job queued under this key, and whether it was queued for this very request.
 
@@ -703,6 +753,11 @@ def job_for_call(
     digest of the request instead (0110). None when the key is new, and when
     the job has no digest - a page's, or one queued before 0110: `queue_job`
     judges that retry by the payload, as it did before.
+
+    `legacy_digest` is the digest as it was made before it named the token by
+    its ID (review 26-12-12, S2), by its name: it is the same call only for a
+    job queued since `legacy_since`, the token's making - a token by that name
+    made later is another token.
     """
 
     with connection.cursor(row_factory=class_row(Job)) as cursor:
@@ -719,9 +774,16 @@ def job_for_call(
         return None
     with connection.cursor() as cursor:
         cursor.execute(
-            "select request_digest is not null, coalesce(request_digest = %(digest)s, false) "
+            "select request_digest is not null,"
+            " coalesce(request_digest = %(digest)s"
+            "          or (request_digest = %(legacy)s and created_at >= %(since)s), false) "
             "  from job where id = %(id)s",
-            {"digest": request_digest, "id": job.id},
+            {
+                "digest": request_digest,
+                "legacy": legacy_digest,
+                "since": legacy_since,
+                "id": job.id,
+            },
         )
         row = cursor.fetchone()
     if row is None or not row[0]:

@@ -96,6 +96,12 @@ class Caller:
         return f"token:{self.issued.name}"
 
     @property
+    def owner(self) -> db.QueuedBy:
+        """This token as the queue tells its own jobs: by its ID, which no later token has (S2)."""
+
+        return db.QueuedBy(actor=self.actor, token_id=self.issued.id, since=self.issued.created_at)
+
+    @property
     def stored_actor(self) -> str:
         """`actor` as a column or a trailer that holds sixty-four characters keeps it.
 

@@ -1256,16 +1256,42 @@ def _store_errors(
 
     The count per minute is the table's, read under a row lock, so a minute
     split between two runs is held to the same number; what is not kept is
-    counted there too. A row the duplicate trigger turns away (a part read
-    again) has been counted as kept, which can only keep fewer.
+    counted there too.
+
+    A row stored already is left out before anything is counted (review
+    26-12-12, D1): a part read again - the collector stopped between the commit
+    and moving its place in the file - counted its repeats as kept, and the
+    new errors after them in that minute as not kept. Asked by the table's key.
+    What was not kept is not stored, so a part read again counts it twice; that
+    number says how many were left out, and is the one that may be high.
     """
 
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "select occurred_at, event_id from connection_error"
+            " where (occurred_at, event_id) in"
+            " (select * from unnest(%s::timestamptz[], %s::bytea[]))",
+            ([row[3] for row in rows], [row[0] for row in rows]),
+        )
+        stored = {(at, bytes(event)) for at, event in cursor.fetchall()}
+    rows = [row for row in rows if (row[3], bytes(row[0])) not in stored]
     minutes: dict[datetime, list[tuple[Any, ...]]] = {}
     for row in rows:
         minutes.setdefault(row[3].replace(second=0, microsecond=0), []).append(row)
     kept: list[tuple[Any, ...]] = []
     with connection.cursor() as cursor:
         for minute, listed in sorted(minutes.items()):
+            #
+            # Made first, so the lock below has a row to hold: `for update`
+            # locks nothing for a minute not yet there, and two writers of one
+            # would each count from zero. One collector writes a node today
+            # (`flock` and a thread a node); this holds without that.
+            #
+            cursor.execute(
+                "insert into connection_error_minute (cluster, node, minute)"
+                " values (%s, %s, %s) on conflict do nothing",
+                (target.cluster, target.node, minute),
+            )
             cursor.execute(
                 "select kept from connection_error_minute"
                 " where cluster = %s and node = %s and minute = %s for update",

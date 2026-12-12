@@ -77,6 +77,7 @@ fi
 step "Column privileges"
 expected_grants=$(cat <<'EOF'
 app_collector	connection_error	INSERT	address, client, client_port, cluster, error, error_code, event_id, frontend, handshake_time, name, node, occurred_at, offered_ciphers, offered_versions, port, status, termination, tls_error
+app_collector	connection_error	SELECT	event_id, occurred_at
 app_collector	connection_error_minute	INSERT	cluster, dropped, kept, minute, node
 app_collector	connection_error_minute	SELECT	cluster, dropped, kept, minute, node
 app_collector	connection_error_minute	UPDATE	dropped, kept

@@ -3668,6 +3668,59 @@ class ARealDatabase(unittest.TestCase):
             )
             self.assertEqual(cursor.fetchone(), (0,))
 
+    def test_a_part_read_again_does_not_fill_the_minute_with_what_it_stored(self) -> None:
+        """D1: stopped between the commit and the file's place, the part is read again;
+        its stored errors are not counted again, so a new one still fits."""
+
+        from haprion import traffic_collector
+
+        now = datetime.now(UTC).replace(second=20, microsecond=0)
+
+        def error(number: int) -> str:
+            record = {
+                "schema": 1, "node": "node-c", "event": "error", "at": int(now.timestamp()),
+                "client": "192.0.2.50", "client_port": 41000 + number, "frontend": "mgd-main-https",
+                "address": "192.0.2.1", "port": 443, "name": "app.example.com",
+                "error": "SSL handshake failure", "error_code": 34, "tls_error": "",
+                "handshake_time": 0, "status": 0, "termination": "",
+                "offered_versions": "", "offered_ciphers": "",
+            }  # fmt: skip
+            return json.dumps(record, separators=(",", ":")) + "\n"
+
+        with (
+            mock.patch.object(traffic_collector, "CONNECTION_ERRORS_PER_MINUTE", 3),
+            tempfile.TemporaryDirectory() as temporary,
+        ):
+            root = Path(temporary)
+            part = root / f"alpha--node-c--{now:%Y-%m-%d}.jsonl"
+            part.write_text("".join(error(n) for n in range(2)))
+            target = NodeTarget("alpha", "node-c", "node-c.example.com")
+            config = CollectorConfig(
+                "svc-logread", root / "key", root / "known_hosts", root, root, (target,),
+                "haprion", "/run/postgresql",
+            )  # fmt: skip
+            with self.connect("HAPRION_UI_TEST_COLLECTOR_ROLE") as connection:
+                window = traffic_collector._database_window(connection, "connection_error")
+                _ingest_part(config, connection, target, part, None, window)
+                # The place in the file is lost, as after a stop between the two.
+                traffic_collector._database_checkpoint(config, part).unlink()
+                _ingest_part(config, connection, target, part, None, window)
+                with part.open("a") as more:
+                    more.write(error(2))
+                _ingest_part(config, connection, target, part, None, window)
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "select client_port from connection_error_read where node = 'node-c'"
+                " order by client_port"
+            )
+            self.assertEqual([row[0] for row in cursor.fetchall()], [41000, 41001, 41002])
+            cursor.execute(
+                "select kept, dropped from connection_error_minute"
+                " where cluster = 'alpha' and node = 'node-c' and minute = %s",
+                (now.replace(second=0),),
+            )
+            self.assertEqual(cursor.fetchone(), (3, 0))
+
     def test_the_page_reads_the_connection_errors_through_its_search_and_counts_the_rest(
         self,
     ) -> None:
@@ -13366,6 +13419,19 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             ).fetchall()
         self.assertTrue(rows)
         self.assertTrue(all(valid for _, valid in rows), rows)
+
+    def test_a_dump_at_0131_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0132 lets the collector read the key of `connection_error` (review 26-12-12, D1).
+        self.restored_from(
+            "0131", grants_differ="0131 does not let the collector read connection_error (0132)"
+        )
+        with self.scratch() as connection:
+            row = connection.execute(
+                "select has_column_privilege('app_collector', 'connection_error', 'event_id',"
+                " 'select'), has_column_privilege('app_collector', 'connection_error', 'client',"
+                " 'select')"
+            ).fetchone()
+        self.assertEqual(row, (True, False))
 
     def test_0130_adds_the_termination_check_without_reading_the_log(self) -> None:
         """D2: `not valid` at 0130, so no row is read under its lock; valid at the head."""

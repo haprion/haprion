@@ -2130,6 +2130,18 @@ def _redirect(value: Any, location: str) -> Redirect | None:
     if not host or not (HOSTNAME.fullmatch(host) or _is_address(host)):
         raise ModelError(f"{location}.location names no host: {target}")
     if port == 0:
+    # An address Python and a browser read to different hosts (review 26-12-13,
+    # GA-04): a browser takes `\` for `/` in an http(s) address, so
+    # `https://a.example.com\@b.example.net/` is `a.example.com` to it and
+    # `b.example.net` to `urlsplit`, which the loop check follows. A user name
+    # before the host (`user@`, `user:pw@`) is read the same way by both, but a
+    # browser warns about it or drops it, and no address needs one.
+    #
+    if "\\" in target or "@" in re.split(r"[/?#]", target.partition("//")[2], maxsplit=1)[0]:
+        raise ModelError(
+            f"{location}.location may not contain a backslash or a user name before the host"
+        )
+    #
         raise ModelError(f"{location}.location has a port that is not one: {target}")
     if (
         any(character in target for character in FORBIDDEN_IN_VALUE)

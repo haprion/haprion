@@ -306,6 +306,22 @@ class AWholeSiteMayRedirect(unittest.TestCase):
     def test_a_route_to_a_backend_still_needs_the_backend(self) -> None:
         text = MINIMAL.decode()
         with self.assertRaises(ModelError) as caught:
+    def test_a_location_a_browser_reads_to_another_host_is_refused(self) -> None:
+        """Review 26-12-13, GA-04: `\\` is `/` to a browser, and `user@` hides the host."""
+
+        for location in (
+            "https://shop.example.com\\@evil.example.net/",
+            "https://example.net\\/path",
+            "https://example.net/path\\x",
+            "https://user@example.net/",
+            "https://user:pw@example.net/",
+            "http://@example.net/",
+        ):
+            with self.subTest(location), self.assertRaises(ModelError) as caught:
+                load_proxy("shop", self.keeping(location, keep="false"))
+            self.assertIn("backslash or a user name", str(caught.exception))
+        load_proxy("shop", self.keeping("https://example.net/a@b", keep="false"))
+
             load_proxy("shop", text[: text.index("backends:")].encode())
         self.assertIn("names no backend", str(caught.exception))
 

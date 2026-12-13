@@ -98,6 +98,24 @@ class TheAnswersOfTheHelpers(unittest.TestCase):
         ):
             file_state.read_bytes_or_none(path)
 
+    def test_the_files_under_a_directory_are_listed_and_a_fault_is_raised(self) -> None:
+        """Code review 26-12-12, A2: `rglob` passed over a directory it could not read."""
+
+        (self.root / "directory" / "sub").mkdir()
+        (self.root / "directory" / "b.cfg").write_text("b")
+        (self.root / "directory" / "sub" / "a.cfg").write_text("a")
+        self.assertEqual(
+            file_state.files_under(self.root / "directory"),
+            [self.root / "directory" / "b.cfg", self.root / "directory" / "sub" / "a.cfg"],
+        )
+        self.assertEqual(file_state.files_under(self.root / "gone"), [])
+        denied = PermissionError(errno.EACCES, "no")
+        with (
+            mock.patch.object(os, "scandir", side_effect=denied),
+            self.assertRaises(PermissionError),
+        ):
+            file_state.files_under(self.root / "directory")
+
 
 class TheStoredFilesAreNotTakenForAbsent(unittest.TestCase):
     def setUp(self) -> None:

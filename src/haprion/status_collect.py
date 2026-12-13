@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from haprion import dnsdist_config, exit_codes, file_state, node_ssh
+from haprion.certificates import AUTHORITY_DIRECTORY
 from haprion.cluster_status import (
     DNS_LISTENER_STOPPED,
     NO_ANSWER,
@@ -54,7 +55,7 @@ from haprion.config import DeployIdentity, Node
 from haprion.deploy_plan import NodeObservation, ReleaseTarget, VipState
 from haprion.digits import is_digits
 from haprion.envelope import Message, envelope
-from haprion.generate import BLOCKLISTS_DIRECTORY, is_table_section
+from haprion.generate import BLOCKLISTS_DIRECTORY, NODE_CERTIFICATE_DIR, is_table_section
 from haprion.object_manifest import (
     CURRENT,
     MANIFEST_FILE,
@@ -64,7 +65,7 @@ from haprion.object_manifest import (
     worst,
 )
 from haprion.object_manifest import parse as parse_manifest
-from haprion.release_layout import parse_release_file
+from haprion.release_layout import CRT_LIST_TARGET, parse_release_file
 from haprion.traffic_stream import TRAFFIC_LOG_SOCKET
 
 OPERATION = "status"
@@ -227,7 +228,7 @@ def read_traffic_published(publish_path: Path, node_path: str) -> bool | None:
         # Both places HAProxy reads: the core's haproxy.cfg and what the
         # generator writes under conf.d, as haprion-node-status reads them.
         #
-        paths = [node_root / "haproxy.cfg", *sorted((node_root / "conf.d").rglob("*"))]
+        paths = [node_root / "haproxy.cfg", *file_state.files_under(node_root / "conf.d")]
         for path in paths:
             if file_state.is_file(path) and needle in path.read_text(
                 encoding="utf-8", errors="replace"
@@ -238,28 +239,84 @@ def read_traffic_published(publish_path: Path, node_path: str) -> bool | None:
         return None
 
 
-def read_blocklists_published(publish_path: Path, node_path: str) -> frozenset[str] | None:
-    """The blocklists the published release loads from the nodes, by name; None when it cannot be read.
+@dataclass(frozen=True, slots=True)
+class PublishedReferences:
+    """The files on the nodes the published release names: what its deploy is judged against.
 
-    The `-f <directory>/<name>.lst` lines the generator wrote under conf.d. A
-    deploy is judged against these and not against every list the manager
-    holds for the cluster: a list nothing names is a file the release never
-    opens, whether or not a node has it yet.
+    `certificates` and `authorities` are None when the release names the
+    certificate directory in a form these words do not read - a directory,
+    a `crt-base`, a hand-written path of another shape: the deploy then asks
+    for every certificate and CA the cluster carries, as it always did
+    (code review 26-12-12, A2).
+    """
+
+    blocklists: frozenset[str]
+    certificates: frozenset[str] | None
+    authorities: frozenset[str] | None
+
+
+_BLOCKLIST_USE = re.compile(re.escape(BLOCKLISTS_DIRECTORY) + r"/([^/\s]+)\.lst\b")
+#
+# Every mention of the certificate directory, to the end of its word, and the
+# one shape a word may have: a file of the cluster's (`<ID>.pem`, the
+# generator's form and the one advanced config is held to) or a CA file under
+# `ca/`. Any other word - the directory itself loads every file in it - is a
+# release whose certificates cannot be told from its text.
+#
+_CERTIFICATE_USE = re.compile(re.escape(NODE_CERTIFICATE_DIR) + r"""([^\s"'\],;]*)""")
+_CERTIFICATE_FILE = re.compile(
+    "/(?:(?P<ca>" + re.escape(AUTHORITY_DIRECTORY) + r")/)?(?P<id>[a-z0-9][a-z0-9._-]{0,254})\.pem"
+)
+_BASE_DIRECTIVE = re.compile(r"^\s*(?:crt-base|ca-base)\b", re.MULTILINE)
+
+
+def read_references_published(publish_path: Path, node_path: str) -> PublishedReferences | None:
+    """What the published release names on the nodes; None when it cannot be read.
+
+    The words HAProxy reads them by, in every file of the release HAProxy
+    reads: the core's haproxy.cfg, what the generator writes under conf.d, and
+    the certificate lists the bind lines name. Blocklists are the
+    `-f <directory>/<name>.lst` lines; certificates and CA files their paths
+    under the node's certificate directory, also those advanced config writes.
+    A file nothing names is one the release never opens, whether or not a
+    node has it yet.
     """
 
     node_root = publish_path / "current" / node_path
-    needle = re.compile(re.escape(BLOCKLISTS_DIRECTORY) + r"/([^/\s]+)\.lst\b")
     try:
         if not file_state.is_file(node_root / "RELEASE"):
             return None
-        found: set[str] = set()
-        paths = [node_root / "haproxy.cfg", *sorted((node_root / "conf.d").rglob("*"))]
+        lists: set[str] = set()
+        certificates: set[str] = set()
+        authorities: set[str] = set()
+        readable = True
+        paths = [
+            node_root / "haproxy.cfg",
+            *file_state.files_under(node_root / "conf.d"),
+            *file_state.files_under(node_root / CRT_LIST_TARGET),
+        ]
         for path in paths:
-            if file_state.is_file(path):
-                found.update(needle.findall(path.read_text(encoding="utf-8", errors="replace")))
-        return frozenset(found)
+            if not file_state.is_file(path):
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            lists.update(_BLOCKLIST_USE.findall(text))
+            if _BASE_DIRECTIVE.search(text):
+                readable = False
+            for tail in _CERTIFICATE_USE.findall(text):
+                named = _CERTIFICATE_FILE.fullmatch(tail)
+                if named is None:
+                    readable = False
+                elif named["ca"]:
+                    authorities.add(named["id"])
+                else:
+                    certificates.add(named["id"])
     except OSError:
         return None
+    return PublishedReferences(
+        blocklists=frozenset(lists),
+        certificates=frozenset(certificates) if readable else None,
+        authorities=frozenset(authorities) if readable else None,
+    )
 
 
 @dataclass(frozen=True, slots=True)

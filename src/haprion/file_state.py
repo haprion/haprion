@@ -109,3 +109,26 @@ def read_bytes_or_none(path: StrPath) -> bytes | None:
         return Path(path).read_bytes()
     except (FileNotFoundError, NotADirectoryError):
         return None
+
+
+def files_under(directory: StrPath) -> list[Path]:
+    """Every regular file below a directory, in path order; none where it is not there.
+
+    `Path.glob` and `Path.rglob` pass over a directory they cannot read without
+    a word, on 3.13 and 3.14 alike (measured 26-12-13): a release whose conf.d
+    could not be listed read as one that names nothing. This raises the
+    `OSError` instead. Links to directories are not followed, as `rglob` does
+    not follow them.
+    """
+
+    if not is_dir(directory):
+        return []
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    found: list[Path] = []
+    for base, directories, files in os.walk(directory, onerror=fail):
+        directories.sort()
+        found.extend(path for name in sorted(files) if is_file(path := Path(base) / name))
+    return sorted(found)

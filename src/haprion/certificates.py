@@ -36,6 +36,7 @@ import binascii
 import hashlib
 import re
 from base64 import b64decode
+from collections.abc import Collection, Sequence
 from pathlib import Path
 
 from haprion.config import CERTIFICATE_ID, Cluster
@@ -282,19 +283,43 @@ def blocklist_names(root: Path | None) -> tuple[str, ...]:
     return tuple(ref.id for ref in read_blocklists(root))
 
 
-def target_for(cluster: Cluster, root: Path) -> CertificateTarget:
+def target_for(
+    cluster: Cluster,
+    root: Path,
+    *,
+    certificates: Collection[str] | None = None,
+    authorities: Collection[str] | None = None,
+    blocklists: Collection[str] | None = None,
+) -> CertificateTarget:
     """The certificates this cluster references, in configured order.
 
     Every referenced certificate must be present and readable before anything is
     sent anywhere. A run that pushed the three it found and reported the fourth
     as an error afterwards would leave the pair half-converged for a reason that
     was knowable before the first node was touched.
+
+    `certificates`, `authorities` and `blocklists` narrow it to what a
+    published release names (code review 26-12-12, A2): a configuration
+    deploy waits only for the files its release opens, so a CA nothing uses
+    stops nothing. None is all the cluster carries - what `cert-deploy`
+    sends, and what a release whose names cannot be read is judged against.
+    A name the cluster does not carry is not added: the publish refused it,
+    and the node's own check says so if it is there.
     """
+
+    def kept(identifiers: Sequence[str], named: Collection[str] | None) -> Sequence[str]:
+        return identifiers if named is None else [i for i in identifiers if i in named]
 
     return CertificateTarget(
         certificates=tuple(
-            read_reference(root, identifier) for identifier in cluster.certificate_ids
+            read_reference(root, identifier)
+            for identifier in kept(cluster.certificate_ids, certificates)
         ),
-        authorities=tuple(read_authority(root, identifier) for identifier in cluster.authority_ids),
-        blocklists=read_blocklists(root),
+        authorities=tuple(
+            read_authority(root, identifier)
+            for identifier in kept(cluster.authority_ids, authorities)
+        ),
+        blocklists=tuple(
+            ref for ref in read_blocklists(root) if blocklists is None or ref.id in blocklists
+        ),
     )

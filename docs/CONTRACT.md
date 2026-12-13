@@ -215,7 +215,11 @@ These rules are shared by config deploy and certificate deploy:
 - The target version/hash or certificate fingerprints are returned even on partial results.
 - Initial and final VIP summaries use the same shape as `haprion-status`.
 - A config deploy checks the certificates and CA files the release references against what each
-  readable node reports before it touches any node. A node that lacks one, or carries other bytes,
+  readable node reports before it touches any node. These are the files the published release names
+  in its configuration and certificate lists, read with the release under the cluster lock; a
+  certificate the cluster carries and the release does not name is not asked for. A release whose
+  text does not tell its certificates (a directory, `crt-base`) is checked against every certificate
+  and CA file the cluster carries, which is also what `haprion-cert-deploy` sends. A node that lacks one, or carries other bytes,
   ends the run as `blocked` with `certificates_not_deployed`; `error.details.nodes` lists each such
   node with its `missing` and `stale` certificate IDs (and, when a CA file is behind,
   `missing_authorities` and `stale_authorities`) and `error.details.next_command` names the

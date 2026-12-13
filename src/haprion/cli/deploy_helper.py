@@ -33,7 +33,6 @@ import re
 import subprocess
 import sys
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO, TextIO, cast
 
@@ -68,7 +67,7 @@ from haprion.status_collect import (
     STATUS_TIMEOUT_SECONDS,
     ask_node,
     collect,
-    read_blocklists_published,
+    read_references_published,
     read_target,
     read_traffic_published,
 )
@@ -322,44 +321,36 @@ def main(
         )
 
     #
-    # The certificates and CA files the release references, resolved before the lock is
-    # taken and before any node is read. This is what §6.4 calls the deploy
-    # preflight: the loop compares each readable node against these bytes and
-    # blocks, naming `cert-deploy`, when a node is behind. The comparison uses
-    # the same reader `cert-deploy` reconciles with, so the two commands cannot
-    # disagree about what a node should carry.
-    #
-    # A certificate the manager itself does not have is refused here with the
-    # code `cert-deploy` uses for the same fault, because that command would
-    # fail identically and sending somebody to it would be a loop.
+    # The certificates, CA files and blocklists the release references: what
+    # §6.4 calls the deploy preflight. The loop compares each readable node
+    # against these bytes and blocks, naming `cert-deploy`, when a node is
+    # behind. The comparison uses the same reader `cert-deploy` reconciles
+    # with, so the two commands cannot disagree about what a node should
+    # carry. Which files, and their bytes, are read under the lock below,
+    # with the release (code review 26-12-12, A2): one moment, not two, when a
+    # certificate is renewed while the deploy starts.
     #
     # Without a certificate root the check cannot be made and is not made,
     # which matches the publish-time coverage check - but unlike that one it
     # says so, in the rollout text and in the result's warnings.
     #
     preflight: CertificatePreflight | None = None
+    referenced = (*cluster.certificate_ids, *cluster.authority_ids)
+    next_command = f"haprion-cert-deploy -c {request.cluster}"
+    directory = policy.certificate_directory(cluster.cluster_id)
     #
     # The blocklists the timer wrote for the cluster (B500) are checked the
     # same way, so a cluster with lists and no certificate is checked too.
     #
-    listed = policy.certificate_directory(cluster.cluster_id)
-    if (
+    checked = bool(
         cluster.certificate_ids
         or cluster.authority_ids
-        or (listed is not None and file_state.is_dir(listed / BLOCKLIST_DIRECTORY))
-    ):
-        try:
-            preflight = CertificatePreflight(
-                target=(
-                    None
-                    if (directory := policy.certificate_directory(cluster.cluster_id)) is None
-                    else target_for(cluster, directory)
-                ),
-                referenced=(*cluster.certificate_ids, *cluster.authority_ids),
-                next_command=f"haprion-cert-deploy -c {request.cluster}",
-            )
-        except CertificateError as exc:
-            return refuse("certificate_missing", str(exc), exit_codes.BLOCKED)
+        or (directory is not None and file_state.is_dir(directory / BLOCKLIST_DIRECTORY))
+    )
+    if checked and directory is None:
+        preflight = CertificatePreflight(
+            target=None, referenced=referenced, next_command=next_command
+        )
 
     #
     # In JSON mode the human-readable stream goes to stderr rather than being
@@ -437,17 +428,33 @@ def main(
                     exit_codes.BLOCKED,
                 )
             #
-            # Only the lists the published release names are asked of the
-            # nodes: a list nothing uses yet blocks nothing. A release that
-            # cannot be read keeps every list in the check.
+            # Only what the published release names is asked of the nodes: a
+            # CA or a list nothing uses yet blocks nothing, and a certificate
+            # renewed since the publish is checked as it is now. A release
+            # that cannot be read keeps everything the cluster carries in the
+            # check, as does one whose certificates its text does not tell.
             #
-            if preflight is not None and preflight.target is not None:
-                named = read_blocklists_published(Path(cluster.publish_path), cluster.node_path)
-                if named is not None:
-                    kept = tuple(ref for ref in preflight.target.blocklists if ref.id in named)
-                    preflight = replace(
-                        preflight, target=replace(preflight.target, blocklists=kept)
+            # A certificate the manager itself does not have is refused here
+            # with the code `cert-deploy` uses for the same fault, because
+            # that command would fail identically and sending somebody to it
+            # would be a loop.
+            #
+            if checked and directory is not None:
+                named = read_references_published(Path(cluster.publish_path), cluster.node_path)
+                try:
+                    preflight = CertificatePreflight(
+                        target=target_for(
+                            cluster,
+                            directory,
+                            certificates=None if named is None else named.certificates,
+                            authorities=None if named is None else named.authorities,
+                            blocklists=None if named is None else named.blocklists,
+                        ),
+                        referenced=referenced,
+                        next_command=next_command,
                     )
+                except CertificateError as exc:
+                    return refuse("certificate_missing", str(exc), exit_codes.BLOCKED)
             outcome = run(
                 read,
                 trigger,

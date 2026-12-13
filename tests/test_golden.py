@@ -267,6 +267,48 @@ class EveryCaseMatchesItsGoldenFiles(unittest.TestCase):
                 )
 
 
+class TheDeployReadsWhatTheReleaseNames(unittest.TestCase):
+    """Code review 26-12-12, A2: the deploy's reading of a release finds what the objects use.
+
+    Each case generated and laid out as a release is, its text read by the
+    deploy's reader: every certificate an object names is found, and nothing
+    the cluster does not carry. A form of the generator's the reader could not
+    tell would make every deploy wait for the whole inventory again.
+    """
+
+    def test_every_case(self) -> None:
+        from haprion.proxy_model import certificate_uses
+        from haprion.status_collect import read_references_published
+
+        for case in cases():
+            with self.subTest(case=case.name), tempfile.TemporaryDirectory() as raw:
+                loaded = objects(case)
+                layer = generate(loaded, **arguments(case))
+                release = Path(raw) / "current" / "node"
+                for directory, files in (
+                    ("conf.d", layer.configuration),
+                    ("crt-lists", layer.certificate_lists),
+                ):
+                    (release / directory).mkdir(parents=True)
+                    for name, text in files.items():
+                        (release / directory / name).write_text(text)
+                (release / "RELEASE").write_text("schema=1\n")
+
+                named = read_references_published(Path(raw), "node")
+
+                assert named is not None
+                assert named.certificates is not None
+                used = {
+                    use.certificate
+                    for proxy in loaded
+                    for use in certificate_uses(proxy)
+                    if use.kind == "listener"
+                }
+                self.assertLessEqual(used, named.certificates)
+                self.assertLessEqual(named.certificates, set(CERTIFICATES))
+                self.assertEqual(named.authorities, frozenset())
+
+
 @unittest.skipUnless(
     shutil.which("haproxy") and shutil.which("openssl"),
     "haproxy or openssl is not installed here",

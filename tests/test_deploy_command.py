@@ -88,6 +88,7 @@ class HelperFixture(unittest.TestCase):
         published_hash: str | None = TARGET_HASH,
         distributed: tuple[str, ...] | None = None,
         authorities: tuple[str, ...] = (),
+        named: tuple[str, ...] | None = None,
     ) -> Path:
         """The policy, and with `distributed` a certificate root holding those IDs.
 
@@ -98,6 +99,10 @@ class HelperFixture(unittest.TestCase):
         `authorities` moves the cluster's certificates into a registry and adds
         those CA files to it (B276); with a registry the cluster's files are in
         its own directory under the root (B358), the CAs in its `ca/`.
+
+        The release names the cluster's certificates in a certificate list and
+        its CAs on a server line, as a generated one does; `named` names only
+        those (code review 26-12-12, A2).
         """
 
         config_root = self.root / "config"
@@ -117,6 +122,7 @@ class HelperFixture(unittest.TestCase):
 
         clusters = yaml.safe_load((BASE / "examples/clusters.yaml").read_text())
         entry = clusters["clusters"]["alpha"]
+        carried = (*entry["certificate_ids"], *authorities)
         entry["config_path"] = str(config_root / "alpha")
         entry["publish_path"] = str(publish_root / "alpha")
         entry["validation_certs"] = str(cert_root)
@@ -143,6 +149,27 @@ class HelperFixture(unittest.TestCase):
             (release / "RELEASE").write_text(
                 f"schema=1\ncluster=alpha\nversion=8\nhash={published_hash}\n"
                 "timestamp=2026-01-02T03:04:05+00:00\n",
+                encoding="utf-8",
+            )
+            names = carried if named is None else named
+            (release / "crt-lists").mkdir(exist_ok=True)
+            (release / "crt-lists" / "1000-shop.crtlist").write_text(
+                "".join(
+                    f"/etc/haproxy/certs/{i}.pem [ssl-min-ver TLSv1.2] shop.example.com\n"
+                    for i in names
+                    if i not in authorities
+                ),
+                encoding="utf-8",
+            )
+            (release / "conf.d").mkdir(exist_ok=True)
+            (release / "conf.d" / "0999-pools.cfg").write_text(
+                "backend shop\n"
+                + "".join(
+                    f"    server s{n} 192.0.2.{n + 1}:443 ssl verify required "
+                    f"ca-file /etc/haproxy/certs/ca/{i}.pem sni str(app.example.com)\n"
+                    for n, i in enumerate(names)
+                    if i in authorities
+                ),
                 encoding="utf-8",
             )
 
@@ -687,6 +714,173 @@ class CertificatePreflightTests(HelperFixture):
             ],
         )
 
+    #
+    # Code review 26-12-12, A2: a configuration deploy waits for the files its
+    # release opens, read with the release under the cluster's lock; a
+    # release whose certificates its text does not tell waits for all.
+    #
+    def test_a_ca_the_release_does_not_name_does_not_block_the_deploy(self) -> None:
+        self.carry(*REFERENCED)
+        for node in self.cluster.nodes:
+            node.authorities = ()
+
+        code, out, _ = self.run_helper(
+            request(json=True),
+            policy_path=self.runtime(
+                distributed=REFERENCED, authorities=("corp-root",), named=REFERENCED
+            ),
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.triggered, ["node-b", "node-a"])
+        self.assertEqual(assert_contract("haprion-deploy", out)["outcome"], "done")
+
+    def test_a_ca_the_release_names_blocks_where_a_node_lacks_it(self) -> None:
+        self.carry(*REFERENCED)
+        for node in self.cluster.nodes:
+            node.authorities = ()
+
+        code, out, _ = self.run_helper(
+            request(json=True),
+            policy_path=self.runtime(distributed=REFERENCED, authorities=("corp-root",)),
+        )
+
+        self.assertEqual(code, exit_codes.BLOCKED)
+        self.assertEqual(self.triggered, [])
+        document = assert_contract("haprion-deploy", out)
+        self.assertEqual(document["error"]["code"], "certificates_not_deployed")
+        self.assertEqual(
+            [node["missing_authorities"] for node in document["error"]["details"]["nodes"]],
+            [["corp-root"], ["corp-root"]],
+        )
+
+    def test_a_certificate_the_release_does_not_name_does_not_block_the_deploy(self) -> None:
+        self.carry("example.com")
+
+        code, _, _ = self.run_helper(
+            request(json=True),
+            policy_path=self.runtime(distributed=REFERENCED, named=("example.com",)),
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.triggered, ["node-b", "node-a"])
+
+    def test_a_certificate_the_manager_lacks_and_the_release_does_not_name_stops_nothing(
+        self,
+    ) -> None:
+        self.carry("example.com")
+
+        code, _, _ = self.run_helper(
+            request(json=True),
+            policy_path=self.runtime(distributed=("example.com",), named=("example.com",)),
+        )
+
+        self.assertEqual(code, 0)
+
+    def hand_written(self, line: str) -> Path:
+        """A release naming only example.com, and a line of advanced config beside it."""
+
+        policy_path = self.runtime(distributed=REFERENCED, named=("example.com",))
+        release = next((self.root / "published" / "alpha" / "current").iterdir())
+        (release / "conf.d" / "1001-shop.cfg").write_text(
+            f"backend shop-advanced\n    {line}\n", encoding="utf-8"
+        )
+        self.carry("example.com")
+        return policy_path
+
+    def test_a_ca_hand_written_in_advanced_config_is_waited_for(self) -> None:
+        policy_path = self.runtime(
+            distributed=REFERENCED, authorities=("corp-root",), named=REFERENCED
+        )
+        release = next((self.root / "published" / "alpha" / "current").iterdir())
+        (release / "conf.d" / "1001-shop.cfg").write_text(
+            "backend shop\n    server s1 192.0.2.9:443 ssl verify required "
+            '"ca-file" "/etc/haproxy/certs/ca/corp-root.pem"\n',
+            encoding="utf-8",
+        )
+        self.carry(*REFERENCED)
+        for node in self.cluster.nodes:
+            node.authorities = ()
+
+        code, out, _ = self.run_helper(request(json=True), policy_path=policy_path)
+
+        self.assertEqual(code, exit_codes.BLOCKED)
+        self.assertEqual(
+            assert_contract("haprion-deploy", out)["error"]["code"], "certificates_not_deployed"
+        )
+
+    def test_a_release_whose_certificates_its_text_does_not_tell_waits_for_all(self) -> None:
+        for line in (
+            "bind :443 ssl crt /etc/haproxy/certs",
+            "bind :443 ssl crt /etc/haproxy/certs/",
+            "crt-base /etc/haproxy/certs",
+            "bind :443 ssl crt /etc/haproxy/certs/*.pem",
+        ):
+            with self.subTest(line=line):
+                self.triggered.clear()
+                policy_path = self.hand_written(line)
+
+                code, out, _ = self.run_helper(request(json=True), policy_path=policy_path)
+
+                self.assertEqual(code, exit_codes.BLOCKED)
+                self.assertEqual(self.triggered, [])
+                self.assertEqual(
+                    assert_contract("haprion-deploy", out)["error"]["details"]["nodes"][0][
+                        "missing"
+                    ],
+                    ["example.net"],
+                )
+
+    def test_an_earlier_release_naming_a_certificate_on_its_bind_line_is_read(self) -> None:
+        policy_path = self.hand_written("bind :443 ssl crt /etc/haproxy/certs/example.net.pem")
+
+        code, out, _ = self.run_helper(request(json=True), policy_path=policy_path)
+
+        self.assertEqual(code, exit_codes.BLOCKED)
+        self.assertEqual(
+            assert_contract("haprion-deploy", out)["error"]["details"]["nodes"][0]["missing"],
+            ["example.net"],
+        )
+
+    def test_a_release_without_its_files_waits_for_everything_the_cluster_carries(self) -> None:
+        policy_path = self.runtime(distributed=REFERENCED, named=("example.com",))
+        self.carry("example.com")
+        release = next((self.root / "published" / "alpha" / "current").iterdir())
+        (release / "conf.d").chmod(0)
+        self.addCleanup((release / "conf.d").chmod, 0o700)
+
+        code, _, _ = self.run_helper(request(json=True), policy_path=policy_path)
+
+        self.assertEqual(code, exit_codes.BLOCKED)
+
+    def test_a_certificate_renewed_as_the_deploy_starts_is_judged_by_its_new_bytes(
+        self,
+    ) -> None:
+        #
+        # Read with the release under the lock: a renewal before that moment
+        # is what the nodes are asked for, and one already pushed to them is
+        # not a stale certificate.
+        #
+        policy_path = self.runtime(distributed=REFERENCED)
+        for node in self.cluster.nodes:
+            node.certificates = (
+                ("example.com", fingerprint("example.com-renewed")),
+                ("example.net", fingerprint("example.net")),
+            )
+        from haprion.status_collect import read_target
+
+        def renewed_then_read(*arguments: Any) -> Any:
+            (self.root / "certdist" / "example.com.pem").write_text(
+                pem("example.com-renewed"), encoding="ascii"
+            )
+            return read_target(*arguments)
+
+        with mock.patch.object(deploy_helper, "read_target", renewed_then_read):
+            code, out, _ = self.run_helper(request(json=True), policy_path=policy_path)
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.triggered, ["node-b", "node-a"])
+
     def publish_blocklist_use(self, *, named: bool) -> Path:
         """A cluster holding the list `crowdsec`, and a release that does or does not load it."""
 
@@ -694,7 +888,7 @@ class CertificatePreflightTests(HelperFixture):
         (self.root / "certdist" / "blocklists").mkdir()
         (self.root / "certdist" / "blocklists" / "crowdsec.lst").write_bytes(b"192.0.2.0/24\n")
         release = self.root / "published" / "alpha" / "current"
-        (conf := next(release.iterdir()) / "conf.d").mkdir()
+        (conf := next(release.iterdir()) / "conf.d").mkdir(exist_ok=True)
         line = "acl denied src -f /etc/haproxy/blocklists/crowdsec.lst" if named else "# no list"
         (conf / "shop.cfg").write_text(f"frontend shop\n    {line}\n", encoding="utf-8")
         for node in self.cluster.nodes:

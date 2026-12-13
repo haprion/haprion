@@ -31,6 +31,7 @@ from haprion import blocklists, exit_codes, path_lists, stored_documents
 from haprion.config import CLUSTER_ID
 from haprion.traffic_collector import (
     RETENTION_DAYS,
+    WAF_RAW_FIELDS,
     CollectorConfig,
     NodeTarget,
     _database_days,
@@ -39,6 +40,7 @@ from haprion.traffic_collector import (
     _ingest_waf_pages,
     _mirror_window,
     _parse_waf_response,
+    _waf_data,
     forget_database_positions,
 )
 from psycopg.types.json import Jsonb
@@ -13286,6 +13288,181 @@ class TheAddressIndexBuildCanBeRunAgain(unittest.TestCase):
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")
+class TheWafMatchesStoredBeforeTheMaskingAreMasked(unittest.TestCase):
+    """0136 masks what the collector stored before it masked, by the collector's own rule (GC-02).
+
+    Rows in every collection, in every form, on two days; the rows the rule does
+    not change are left as they were, and so is every other column.
+    """
+
+    NAME = "haprion_waf_mask_gc02"
+    REPOSITORY = Path(__file__).resolve().parents[2]
+    MARKER = "SYNTHETIC-VALUE-26-12-13"
+    NAMES = ("password", "pwd", "pass", "access_token", "pass%77ord", "passage")
+    FORMS = (
+        "{name}={marker}",
+        "q=%3Cscript%3E&{name}={marker}&r=2",
+        "x?a=1;{name}%3D{marker}",
+        "next=/a?{name}={marker}&x=1",
+        '{{"{name}": "{marker}"}}',
+    )
+    FIELDS = (
+        "REQUEST_HEADERS:Authorization",
+        "REQUEST_HEADERS:Proxy-Authorization",
+        "REQUEST_HEADERS:Cookie",
+        "REQUEST_COOKIES:session",
+        "REQUEST_COOKIES_NAMES:session",
+        "REQUEST_HEADERS:X-Api-Key",
+        "ARGS:password",
+        "ARGS_POST:pwd",
+        "ARGS:q",
+        "ARGS_NAMES:password",
+        "",
+    )
+
+    def setUp(self) -> None:
+        self.socket = os.environ["HAPRION_UI_TEST_DATABASE_SOCKET"]
+        self.role = os.environ["HAPRION_UI_TEST_MIGRATION_ROLE"]
+        self.superuser(f'drop database if exists "{self.NAME}"', maintenance=True)
+        self.superuser(f'create database "{self.NAME}" owner "{self.role}"', maintenance=True)
+        self.addCleanup(
+            self.superuser, f'drop database if exists "{self.NAME}" with (force)', maintenance=True
+        )
+        self.superuser("create extension pg_trgm")
+        self.environment = {
+            **os.environ,
+            "HAPRION_UI_DATABASE_URL": (
+                f"postgresql+psycopg://{self.role}@/{self.NAME}?host={self.socket}"
+            ),
+        }
+
+    def superuser(self, statement: str, *, maintenance: bool = False) -> None:
+        dsn = DSN if maintenance else psycopg.conninfo.make_conninfo(DSN, dbname=self.NAME)
+        with psycopg.connect(dsn, autocommit=True) as c:
+            c.execute(statement)
+
+    def alembic(self, *arguments: str) -> None:
+        done = subprocess.run(  # noqa: S603 - this environment's alembic, fixed arguments
+            [sys.executable, "-m", "alembic", *arguments],
+            cwd=self.REPOSITORY / "ui",
+            env=self.environment,
+            check=False,
+            capture_output=True,
+        )
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode())
+
+    def scratch(self) -> psycopg.Connection:
+        return psycopg.connect(f"dbname={self.NAME} host={self.socket} user={self.role}")
+
+    def stored(self) -> list[tuple[str, str, str]]:
+        """What the collector's rule makes of each text stored before it: (field, path, expected)."""
+
+        rows = []
+        for field in (*self.FIELDS, *WAF_RAW_FIELDS):
+            for name in self.NAMES:
+                for form in self.FORMS:
+                    text = form.format(name=name, marker=self.MARKER)
+                    data = f"Matched Data: x found within {field}: {text}" if field else text
+                    rows.append((field, text, _waf_data(data)[1]))
+        # Only what the rule leaves alone, with a name that merely looks like one.
+        rows += [("ARGS:q", "plain text", "plain text"), ("QUERY_STRING", "a=1&b=2", "a=1&b=2")]
+        return rows
+
+    def insert(self, rows: list[tuple[str, str, str]]) -> None:
+        with self.scratch() as connection:
+            for day in (0, 1):
+                connection.execute("select waf_match_partition(current_date - %s)", (day,))
+            for number, (field, text, _) in enumerate(rows):
+                connection.execute(
+                    "insert into waf_match (event_id, cluster, node, occurred_at, request_id,"
+                    " object, rule_id, field, matched, path, client)"
+                    " values (%s, 'alpha', 'node-a', now() - make_interval(days => %s),"
+                    " %s, 'web', 942100, %s, %s, %s, '192.0.2.7')",
+                    (
+                        number.to_bytes(32, "big"),
+                        number % 2,
+                        f"web.p1.{number}",
+                        field,
+                        text,
+                        f"/p{number}",
+                    ),
+                )
+            connection.commit()
+
+    def read(self) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+        with self.scratch() as connection:
+            matches = connection.execute(
+                "select path, matched, event_id, cluster, node, occurred_at, request_id, object,"
+                " rule_id, field, client, observed from waf_match order by path"
+            ).fetchall()
+            paths = connection.execute(
+                "select path, matched, cluster, object, rule_id, field, hour, requests, last_seen"
+                " from waf_finding_path order by path"
+            ).fetchall()
+        return matches, paths
+
+    def test_every_form_in_every_collection_is_masked_and_nothing_else_is_touched(self) -> None:
+        rows = self.stored()
+        self.alembic("upgrade", "0135")
+        self.insert(rows)
+        before = self.read()
+        self.assertEqual(len(before[0]), len(rows))
+        self.assertTrue(any(self.MARKER in row[1] for row in before[1]))
+
+        self.alembic("upgrade", "head")
+
+        matches, paths = self.read()
+        wanted = {f"/p{number}": expected for number, (_, _, expected) in enumerate(rows)}
+        self.assertEqual({row[0]: row[1] for row in matches}, wanted)
+        self.assertEqual({row[0]: row[1] for row in paths}, wanted)
+        for table in (matches, paths):
+            left = [row[1] for row in table if self.MARKER in row[1] and "passage" not in row[1]]
+            self.assertEqual(left, [])
+        changed = sum(1 for number, (_, text, expected) in enumerate(rows) if text != expected)
+        self.assertGreater(changed, 100)
+        # The rows the rule leaves alone, and every column of every row but the value.
+        self.assertEqual(wanted[f"/p{len(rows) - 2}"], "plain text")
+        self.assertEqual(
+            [row[:1] + row[2:] for row in matches], [row[:1] + row[2:] for row in before[0]]
+        )
+        self.assertEqual(
+            [row[:1] + row[2:] for row in paths], [row[:1] + row[2:] for row in before[1]]
+        )
+
+    def test_a_run_again_finds_nothing_more_to_mask(self) -> None:
+        rows = self.stored()
+        self.alembic("upgrade", "0135")
+        self.insert(rows)
+        self.alembic("upgrade", "head")
+        first = self.read()
+
+        self.alembic("stamp", "0135")
+        self.alembic("upgrade", "head")
+
+        self.assertEqual(self.read(), first)
+
+    def test_a_secret_in_a_row_that_a_stopped_run_left_is_masked_by_the_next(self) -> None:
+        rows = self.stored()
+        self.alembic("upgrade", "0135")
+        self.insert(rows)
+        self.alembic("upgrade", "head")
+        with self.scratch() as connection:
+            row = connection.execute(
+                "update waf_match set matched = %s where path = (select path from waf_match"
+                " where field = 'QUERY_STRING' limit 1) returning path",
+                (f"token={self.MARKER}",),
+            ).fetchone()
+            connection.commit()
+        path = row[0] if row else ""
+
+        self.alembic("stamp", "0135")
+        self.alembic("upgrade", "head")
+
+        matches, _ = self.read()
+        self.assertEqual({row[0]: row[1] for row in matches}[path], "token" + "=(masked)")
+
+
+@unittest.skipUnless(DSN, "run through ui/tools/test-database")
 class ADumpFromBeforeTheHead(unittest.TestCase):
     """Review 26-10-29, A1/B1: a dump from before 0102 stopped `restore` on 03-verify.
 
@@ -13807,6 +13984,10 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             ).fetchall()
         self.assertTrue(rows)
         self.assertTrue(all(valid for _, valid in rows), rows)
+
+    def test_a_dump_at_0135_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0136 masks stored WAF matches and grants nothing (GC-02).
+        self.restored_from("0135", grants_differ=None)
 
     def test_a_dump_at_0134_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0135 builds the address index on the days that exist and grants nothing (GB-01).

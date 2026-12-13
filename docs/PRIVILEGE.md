@@ -8,6 +8,10 @@ The rule behind every part of it: **a process gets exactly the privileges its jo
 privileged action is a fixed command that checks its own input.** A compromised web process should
 be able to do what an administrator signed in to the interface can ask for, and nothing more.
 
+Root on the management host reaches every cluster it manages: it can publish to each and holds every
+certificate's key. Protect it as the trust anchor it is, along with the sign-in provider's
+administrators, the DNS provider credentials and the key that signs the packages.
+
 ## Identities
 
 The interface runs as three separate operating-system accounts. Sharing one would make a web

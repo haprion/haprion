@@ -439,14 +439,16 @@ on the form, or *Redirect*, which sends the whole site elsewhere. Each other rou
   Routes to one backend may each rewrite their own way. Only the request changes: a server that answers
   with its own path, in a redirect or in a link, has to know it is published under another one.
 - *Redirect* answers with *Redirect to* and never reaches a backend. *Redirect to* is an absolute
-  `http://` or `https://` URL and replaces the whole address. With *Keep the path* it replaces what matched
+  `http://` or `https://` URL with a host, and a port if it names one, and replaces the whole address. With *Keep the path* it replaces what matched
   *Path*, and the rest of the path and the query follow: `/old` to `https://example.net/archive` sends
   `/old/a?b=1` to `https://example.net/archive/a?b=1`, and on `/` every address moves to the same path on
   the new name. A *Redirect to* that keeps the path has no `?` or `#`. *Status* is 301 unless changed;
   302, 303, 307 and 308 are the others. On a 301 or 302 a browser may turn a redirected POST into a GET; on
   a 307 or 308 it does not.
-- A redirect whose *Redirect to* leads back to itself is refused, also through another redirect. `/docs`
-  to `https://<the site>/docs/` would send the browser round until it gave up. The scheme does not matter.
+- A redirect whose *Redirect to* leads back to itself is refused, also through another redirect, in this
+  object or in another object of the cluster. `/docs` to `https://<the site>/docs/` would send the browser
+  round until it gave up. The scheme does not matter. A *Redirect to* on a port other than 80 or 443 is not
+  followed, since something other than the cluster may answer there.
 
 The most specific route wins, whatever order the cards are in: the deepest path first, and an exact route
 before a prefix route of the same depth. A refusal about a route is shown on its card.
@@ -3943,6 +3945,13 @@ The cluster's next nodes are added to it.
 Each step is the operation above, adding a node, or the deploy. So a guide left half-way is continued
 from the dashboard, or finished under *Settings → Nodes & clusters*. Once the cluster is deployed, the
 dashboard is the normal dashboard.
+
+The guide hides the setup's passing states on purpose, so that a first look at Haprion does not show
+faults that are not faults. While a node joins and the VIP comes up, the nodes are briefly unread, or no
+node carries the VIP yet. The guide waits for the nodes to be read instead. It says *Serving* only when one
+node is confirmed to carry the VIP; otherwise it says *Deployed* and leaves the rest to the dashboard. A
+cluster created under *Settings → Nodes & clusters* shows the same states as the dashboard's warnings,
+because in daily operation they are one.
 
 ```bash
 # On the management host, the block on stdin (two blocks and two --host options make both nodes at once):
@@ -9741,6 +9750,23 @@ and run step 5 again.
 - Leave receivers fetching directly where they can. Through the proxy they work too, once it is
   named here, because the receiver's own address is then what `allow` sees.
 
+- **Verify the manager's certificate.** nginx does not check the certificate behind it unless told
+  to. Without the check the link is encrypted, but anyone who can come between the proxy and the
+  manager can stand in for the manager and read sign-ins, API tokens and certificate material.
+
+The proxy trusts one file, `proxy_ssl_trusted_certificate`. Which one depends on the manager's
+certificate:
+
+- from a public CA: the system's bundle, `/etc/ssl/certs/ca-certificates.crt`;
+- from your own CA: that CA's certificate;
+- the self-signed one the installation starts with: the manager's certificate itself. Copy it from the
+  manager over SSH, not over the link you are about to protect:
+  `scp <you>@ui.example.com:/srv/certdist/manager-ui.pem /etc/ssl/manager-ui.pem`.
+
+When the manager's certificate is replaced, replace the file on the proxy too, unless the proxy trusts a
+CA that signs both. Until then the proxy refuses to forward, with `502`, and its error log says
+`upstream SSL certificate verify error`. A certificate for another name is refused the same way.
+
 A complete nginx block for the proxy, with made-up names (`ui.example.com` is the manager's
 `SERVER_NAME`, `192.0.2.20` its address):
 
@@ -9756,9 +9782,9 @@ server {
         proxy_pass https://192.0.2.20:443;
         proxy_ssl_server_name on;
         proxy_ssl_name ui.example.com;
-        # The manager's certificate, from https://ui.example.com/certdist/manager-ui.pem:
-        # proxy_ssl_trusted_certificate /etc/ssl/manager-ui.pem;
-        # proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /etc/ssl/manager-ui.pem;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 2;
         proxy_set_header Host            $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_http_version 1.1;
@@ -9768,8 +9794,20 @@ server {
 ```
 
 In Nginx Proxy Manager, the same thing is a proxy host for the manager's name with scheme `https`,
-the manager's address and port 443, and `client_max_body_size 1m;` in its advanced field. Check in
-its generated configuration that `Host` is passed unchanged and `X-Forwarded-For` is appended.
+the manager's address and port 443. Its advanced field takes the rest, and NPM applies it to the whole
+host, so the check covers its forwarding too:
+
+```nginx
+client_max_body_size 1m;
+proxy_ssl_server_name on;
+proxy_ssl_name ui.example.com;
+proxy_ssl_trusted_certificate /data/manager-ui.pem;
+proxy_ssl_verify on;
+proxy_ssl_verify_depth 2;
+```
+
+The file is read inside NPM's container, so put it in its data volume (`/data` above). Check in its
+generated configuration that `Host` is passed unchanged and `X-Forwarded-For` is appended.
 
 #### First administrator
 

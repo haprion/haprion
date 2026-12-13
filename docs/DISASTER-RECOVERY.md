@@ -59,6 +59,31 @@ the attacker's knowledge of those keys to the new machine. Instead:
 4. Change the passwords of accounts that had one on the node; the archive and the node held their
    hashes.
 
+**A management host you suspect is compromised.** Root there reaches every cluster and holds every
+key it distributes ([PRIVILEGE.md](PRIVILEGE.md)). A host backup or a database dump brings the same
+secrets back, so a restore alone does not end it. Take the host off the network, bring up its
+replacement from a backup taken before the compromise or as a new installation, and replace what the old
+one held:
+
+1. **The keys to the nodes.** A new installation makes new ones: join each node to it with a new block,
+   `sudo haprion-node-key --again` on the node, and the join replaces every key the old host had there. A
+   host brought back from a backup still has the old keys: make a new pair for each purpose and put it on
+   every node with `sudo haprion-node-prepare --key <purpose>=<public key>`
+   ([SSH identities](user-manual.md#ssh-identities)).
+2. **Every certificate's key.** **Renew…** under *Certificates* issues a certbot certificate again with
+   a new key (`sudo haprion-cert-renew --acme-now <id>`); an imported one needs a new certificate from its
+   CA. Revoke the old ones where the CA allows it.
+3. **The DNS provider credentials.** Make new tokens at each provider, replace them under
+   *Certificates → DNS profiles*, and delete the old tokens at the provider.
+4. **The sign-in provider's client secret.** Make a new one at the provider and enter it under
+   *Settings → Users → OIDC configuration*.
+5. **API tokens.** Revoke every token under *Settings → API tokens* and make new ones.
+6. **The receivers' passwords.** Give each https receiver a new one
+   (`sudo haprion-cert-receiver secret <receiver>`) and put it on the receiver.
+7. **The other secrets it held:** a BMC's account, a blocklist source's password or token, an NDES
+   server's challenge. Change each where it is issued, and enter it again.
+8. **Local passwords.** Change every local account's password under *Settings → Users*.
+
 **No usable archive.** Archives are kept for a bounded number of runs per node (14 unless the
 *Node backups* page sets another count), and every one may postdate the fault you are recovering
 from. Without an archive from before it, install a new node as above.

@@ -162,8 +162,8 @@ tools/install-test --packages /path/to/release-packages \
 
 The command runs as the developer, with rootless podman. For each of Debian 13 and Ubuntu 26.04 it
 starts a manager and two nodes on a private network with RFC 5737 addresses. It installs the
-manager's packages with apt and runs `haprion-setup`; on each node it installs only the node package,
-whose installation prints the node's block. It creates the cluster with the first node's block
+manager's packages with apt and runs `haprion-setup`; on each node it installs only the node package
+and runs `haprion-node-key` for the node's block, and checks that apt's output and logs hold none. It creates the cluster with the first node's block
 (`haprion-cluster add`), joins the second with `haprion-node add`, publishes an object and deploys it. It then
 checks what an operator would: keepalived and HAProxy running on both nodes, the virtual address on
 exactly one, the object answering there, the address moving when its holder's keepalived stops and

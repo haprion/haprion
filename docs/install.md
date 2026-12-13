@@ -320,16 +320,22 @@ On each node, with the repository added:
 sudo apt install haprion-node
 ```
 
-The WAF engine comes with it. The package creates the node's accounts and keys, and prints the node's *block* –
-one line starting with `haprion-node-v2:` – and its host key fingerprint. You paste the block into the web
-interface to add the node:
+The WAF engine comes with it. Then make the node's *block*:
+
+```bash
+sudo haprion-node-key
+```
+
+It creates the node's accounts and keys, and prints the block – one line starting with `haprion-node-v2:` – and
+the node's host key fingerprint. The package does not print the block itself, because apt keeps package output in
+its logs. You paste the block into the web interface to add the node:
 
 - for your first cluster, the Dashboard's *Set up your first cluster* walks you through it;
 - later, *Settings* → *Nodes & clusters*: *Create cluster* for a new cluster, or *Add a node* on an existing one;
 - at the terminal, `haprion-cluster add` or `haprion-node add`, with the block on stdin.
 
-`sudo haprion-node-key` prints the block again. While its one-time key is unused and valid it is the same block, and
-an upgrade of the package keeps it. `sudo haprion-node-key --again` makes a new one-time key, and an earlier block
+Run again, `sudo haprion-node-key` prints the same block while its one-time key is unused and valid, and an upgrade
+of the package keeps it. `sudo haprion-node-key --again` makes a new one-time key, and an earlier block
 stops working.
 A node that was prepared but never joined, with its key used up or expired, says so and asks for
 `--again`. The node's name is its host name, which must be lowercase letters, digits and hyphens,

@@ -305,6 +305,65 @@ class TheKeyScriptSaysWhatIsTrue(unittest.TestCase):
         self.assertNotIn("$(hostname -f)", self.KEY_SCRIPT.read_text())
 
 
+class ThePackagePrintsNoBlock(unittest.TestCase):
+    """Sec-review 26-12-12, R3: apt keeps dpkg's output in its logs, and the block is a key.
+
+    The whole script, as the postinst runs it, against a node-lib.sh whose
+    root check and answers are stubs: --package says which command prints
+    the block, makes nothing, and says nothing on a joined node.
+    """
+
+    KEY_SCRIPT = BASE / "install" / "node" / "haprion-node-key"
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.lib = self.root / "lib"
+        self.lib.mkdir()
+        (self.lib / "node-lib.sh").write_text(
+            'need_root() { :; }\nload_answers() { :; }\ndie() { echo "ERROR: $*" >&2; exit 1; }\n'
+        )
+        self.join_dir = self.root / "join"
+        self.conf = self.root / "node.conf"
+
+    def run_key(self, mode: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # the script under test, its paths in a scratch directory
+            ["/bin/bash", str(self.KEY_SCRIPT), mode],
+            env={
+                **os.environ,
+                "HAPRION_NODE_INSTALL": str(self.lib),
+                "NODE_CONF": str(self.conf),
+                "JOIN_DIR": str(self.join_dir),
+                "JOIN_KEYS": str(self.root / "authorized_keys"),
+                "SETUP_LOG": str(self.root / "log" / "node-key.log"),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_a_new_node_is_told_the_command_and_given_no_block(self) -> None:
+        done = self.run_key("--package")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("run  sudo haprion-node-key  and paste the block it prints", done.stdout)
+        self.assertNotIn("node-v2:", done.stdout + done.stderr)
+        self.assertFalse(self.join_dir.exists())
+        self.assertFalse((self.root / "log").exists())
+
+    def test_a_joined_node_is_told_nothing(self) -> None:
+        self.conf.write_text('CLUSTER="alpha"\n')
+        self.join_dir.mkdir()
+        (self.join_dir / "joined").touch()
+        done = self.run_key("--package")
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+
+    def test_the_package_asks_for_nothing_else(self) -> None:
+        from haprion import node_package
+
+        self.assertIn("haprion-node-key --package", node_package.POSTINST)
+        self.assertNotIn("node-v2", node_package.POSTINST)
+
+
 class TheArrivalAddress(unittest.TestCase):
     def test_it_is_the_connection_s_third_field(self) -> None:
         with mock.patch.dict(os.environ, {"SSH_CONNECTION": "198.51.100.5 50022 192.0.2.21 22"}):

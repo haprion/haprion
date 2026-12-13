@@ -4,13 +4,18 @@
 #
 #     sudo haprion-node-key             the block; a new one-time key when the last is used or old
 #     sudo haprion-node-key --again     a new one-time key, also on a node already joined
-#     haprion-node-key --package        what the package runs: nothing on a joined node
+#     haprion-node-key --package        what the package runs: which command prints the block
 #
 # Makes what does not depend on any manager - the accounts, the keys this node
 # fetches with, and a one-time key pair - and prints one line,
 # haprion-node-v2:..., to paste into Create cluster or Add a node. Nothing is
-# asked, nothing is installed and nothing reaches the network: the package
-# runs this from its postinst, where dpkg holds the lock.
+# asked, nothing is installed and nothing reaches the network.
+#
+# The package's postinst does not print the block (Sec-review 26-12-12, R3):
+# dpkg's output is kept in apt's logs and in unattended-upgrades', and the
+# block is a key. --package makes nothing and says which command to run;
+# on a joined node it says nothing at all. The one-time key is made when the
+# operator asks for the block, and its 24 hours start then.
 #
 # The private half of the one-time key is in that line. Whoever holds it for
 # the next 24 hours may join this node to a manager, once: the manager
@@ -131,6 +136,12 @@ case "$(node_state)" in
         exit 0
         ;;
 esac
+
+if [[ "$MODE" == --package ]]; then
+    echo "To add this node to a manager, run  sudo haprion-node-key  and paste the block it prints"
+    echo "into the web interface."
+    exit 0
+fi
 
 node_names || die "this host's name '${NODE_NAME}' is not a node name. Node names are lowercase letters, digits and hyphens, starting with a letter, with no '--' and no '-' at the end: rename the host (sudo hostnamectl set-hostname <name>), then run  sudo haprion-node-key"
 

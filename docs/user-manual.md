@@ -3748,9 +3748,9 @@ host the manager cannot resolve is refused.
 
 **Adding a node.**
 
-1. On the new node, install the node package (`sudo apt install haprion-node`). It prints the node's
-   **enrollment block** - one line starting with `haprion-node-v2:` - and its host key's fingerprint.
-   `sudo haprion-node-key` prints a block again. A block from an older node package starts with
+1. On the new node, install the node package (`sudo apt install haprion-node`), then run
+   `sudo haprion-node-key`. It prints the node's **enrollment block** - one line starting with
+   `haprion-node-v2:` - and its host key's fingerprint. A block from an older node package starts with
    `haproxy-node-v2:` and is read the same way.
 2. Under *Settings → Nodes & clusters*, open the cluster. In *Add a node*, paste the block into
    *Enrollment block* and press *Read block*. The section also has a link to download the node package.
@@ -3781,9 +3781,8 @@ used up, a node that already answers as itself in the cluster is not joined a se
 same block may be tried again within the 24 hours.
 
 The one-time key is valid for 24 hours and works once. Keep the block to yourself until it has been
-used: whoever holds it can join the node to a manager. apt also keeps the package output, block
-included, in its logs (`/var/log/apt/term.log` and the unattended-upgrades dpkg log) until the block is
-used or expires, so make the join within its 24 hours. The web never stores it. It is encrypted for the
+used: whoever holds it can join the node to a manager. The node package does not print it, so apt's
+logs never hold it: only `haprion-node-key` does, in the terminal you run it in. The web never stores it. It is encrypted for the
 root helper (with the same key pair that protects DNS provider credentials) before the job is queued,
 so neither the job nor the audit record holds it. A node whose sshd limits who may log in
 (`AllowUsers`, `AllowGroups`) must let `_haprion-join` in.
@@ -8456,8 +8455,8 @@ has not joined (a manager joined it, or step 4 was run on it by hand), a purpose
 A node also has a one-time join key. It is part of the enrollment block the node prints, and lets a manager
 join the node once, as `_haprion-join`, within 24 hours; the join removes it after use.
 
-**The node's keys are made on the node and never leave it.** The `haprion-node` package makes them when it
-is installed (`haprion-node-key`), and step 4 (`04-node-prepare`) makes them on a node prepared by hand. A
+**The node's keys are made on the node and never leave it.** `haprion-node-key` makes them on a node with the
+`haprion-node` package installed, and step 4 (`04-node-prepare`) makes them on a node prepared by hand. A
 private key a node authenticates with has no reason to exist on the management host; a copy there would
 let the management host pretend to be the node. The node's enrollment block carries the public halves, and
 adding the node writes them into the management host's pull accounts, `_haprion-pull` and

@@ -17,8 +17,9 @@ have fails here, not on a person's first node:
     on a network of their own (RFC 5737 addresses)
   * the manager: the CLI and UI packages with apt, then `haprion-setup` as the
     UI package installs it - no source tree on the machine
-  * each node: the node package with apt and nothing else - its postinst
-    prints the block, with the node's one-time key (B317)
+  * each node: the node package with apt and nothing else, then
+    `haprion-node-key` for the block, with the node's one-time key (B317);
+    the package's own output holds no block (R3)
   * `haprion-cluster add` with both blocks, which joins both nodes over SSH,
     an object published with `haprion-objects apply`, `haprion-deploy`
   * then what an operator checks: keepalived running on both, the virtual
@@ -535,8 +536,16 @@ class Run:
         packages: list[Path] | None,
         site: Path | None = None,
         url: str | None = None,
+        *,
+        earlier: bool = False,
     ) -> str:
-        """The node package with what it depends on, installed as a person would, and the block printed."""
+        """The node package with what it depends on, installed as a person would, and its block.
+
+        The package says which command prints the block and prints none
+        itself: apt keeps dpkg's output in its logs (Sec-review 26-12-12, R3).
+        An `earlier` release's package may still print it; the command is
+        asked all the same, and gives the block the package printed.
+        """
 
         names = self.names(role, packages, site, "haprion-node", url)
         _, output = self.on(
@@ -544,9 +553,24 @@ class Run:
             "export DEBIAN_FRONTEND=noninteractive && apt-get update -q "
             f"&& apt-get install -y -q {' '.join(shlex.quote(name) for name in names)}",
         )
-        block = re.search(r"^((?:haprion|haproxy)-node-v2:\S+)$", output, re.M)
+        printed = re.search(r"^((?:haprion|haproxy)-node-v2:\S+)$", output, re.M)
+        if not earlier:
+            if printed:
+                raise Failed(f"the node package printed the enrollment block:\n{output[-3000:]}")
+            if "run  sudo haprion-node-key  and paste the block" not in output:
+                raise Failed(
+                    f"the node package did not say how to get the block:\n{output[-3000:]}"
+                )
+            for log in ("/var/log/apt/term.log", "/var/log/dpkg.log"):
+                _, kept = self.on(role, f"cat {log} 2>/dev/null || true")
+                if "node-v2:" in kept:
+                    raise Failed(f"{log} holds the enrollment block")
+        _, asked = self.on(role, "haprion-node-key")
+        block = re.search(r"^((?:haprion|haproxy)-node-v2:\S+)$", asked, re.M)
         if not block:
-            raise Failed(f"the node package printed no enrollment block:\n{output[-3000:]}")
+            raise Failed(f"haprion-node-key printed no enrollment block:\n{asked[-3000:]}")
+        if printed and printed.group(1) != block.group(1):
+            raise Failed("haprion-node-key printed another block than the package")
         if url is not None:
             self.key_belongs_to_the_package(role)
         return block.group(1)
@@ -4440,7 +4464,7 @@ def run_upgrade(
         blocks = [
             step(
                 f"{role}: {before}'s package",
-                functools.partial(run.prepare_node, role, old_node),
+                functools.partial(run.prepare_node, role, old_node, earlier=True),
             )
             for role in NODES
         ]

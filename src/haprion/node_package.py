@@ -159,11 +159,12 @@ DEPENDS = (
 )
 #
 # Nothing to start and nothing to stop: the scripts run when the manager asks.
-# On a node no manager has joined yet, the package makes the accounts and keys
-# and prints the block to paste into the interface (B317). On a joined node an
+# On a node no manager has joined yet, the package says which command prints
+# the block to paste into the interface (B317), and prints no block itself:
+# dpkg's output is kept in apt's logs (Sec-review 26-12-12, R3). On a joined node an
 # upgrade is complete when dpkg has replaced the files and the node's record of
 # them is written again: the scripts it attests are the ones dpkg has just put
-# there (review 26-10-24, 03-01). A block or a record that could not be made
+# there (review 26-10-24, 03-01). A record that could not be made
 # does not leave the package half installed: the message says what to run.
 # Step 4 is not run from here - it installs packages, and dpkg holds the lock -
 # but when the package brings another step than the one that last ran, it says
@@ -185,7 +186,7 @@ if [ "$1" = configure ]; then
             || echo "{PACKAGE}: this release's preparation step differs from the one last run on this node; run  sudo haprion-node-prepare" >&2
     fi
     {SBIN}/haprion-node-key --package \\
-        || echo "{PACKAGE}: the block was not made; run  sudo {SBIN}/haprion-node-key" >&2
+        || echo "{PACKAGE}: to add this node to a manager, run  sudo haprion-node-key" >&2
 fi
 """
 

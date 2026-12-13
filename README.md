@@ -97,7 +97,8 @@ HAProxy nodes. In short:
 
 1. Add the project's apt repository on the manager and on each node.
 2. Install the manager with its package and one command, `sudo haprion-setup`.
-3. Install each node with its package. It prints a *block*, a line you paste into the manager.
+3. Install each node with its package, then run `sudo haprion-node-key`. It prints a *block*, a line you paste into
+   the manager.
 4. Open the web interface. Its dashboard walks you through your first cluster: its name and address, the
    nodes, and the first deploy.
 

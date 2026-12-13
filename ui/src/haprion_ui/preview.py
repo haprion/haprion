@@ -1666,8 +1666,10 @@ def _with_routes_in_form_order(data: Any) -> Any:
     """The stored object's routes as the form writes them: `/` first, the rest by path (B578).
 
     The order is the author's and carries no meaning - the generator decides
-    it (`order_routes`). So do a `match: prefix` and a redirect without its
-    status, which are the model's defaults: the same routes, read as the same.
+    it (`order_routes`). So are the model's defaults, said or not: `match:
+    prefix`, a redirect's status 301 and its `keep_path: false`. The same
+    routes are read as the same. A default the model gains is added here, and
+    `test_every_default_the_model_has_opens_in_the_form` counts them.
     """
 
     if not isinstance(data, Mapping) or not isinstance(data.get("routes"), list):
@@ -1680,8 +1682,12 @@ def _with_routes_in_form_order(data: Any) -> Any:
         route = {
             key: value for key, value in route.items() if not (key == "match" and value == "prefix")
         }
-        if isinstance(route.get("redirect"), Mapping) and "status" not in route["redirect"]:
-            route["redirect"] = {**route["redirect"], "status": 301}
+        if isinstance(route.get("redirect"), Mapping):
+            redirect = dict(route["redirect"])
+            redirect.setdefault("status", 301)
+            if redirect.get("keep_path") is False:
+                del redirect["keep_path"]
+            route["redirect"] = redirect
         said.append(route)
 
     def place(route: Any) -> tuple[int, str, str]:

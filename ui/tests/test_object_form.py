@@ -9,10 +9,12 @@ one failure.
 
 from __future__ import annotations
 
+import dataclasses
 import unittest
 from typing import Any
 
 import yaml
+from haprion.proxy_model import Redirect, Route
 
 from haprion_ui.preview import (
     DEFAULTS,
@@ -398,6 +400,39 @@ routes:
             route_cards(form)[0]["summary"], "prefix · 308 to https://example.net/manual/…"
         )
         self.assertEqual(yaml.safe_load(build_document(form)), yaml.safe_load(document))
+
+    def test_every_default_the_model_has_opens_in_the_form(self) -> None:
+        """Review 26-12-13, GA-02: a default written out is the same object.
+
+        The fields are counted from the model, so a default it gains and the
+        round-trip check does not know fails here and not on somebody's object.
+        """
+
+        said = {
+            ("Route", "match"): "prefix",
+            ("Redirect", "status"): 301,
+            ("Redirect", "keep_path"): False,
+        }
+        defaults = {("Route", "match")}
+        for kind in (Route, Redirect):
+            for field in dataclasses.fields(kind):
+                if field.default is not dataclasses.MISSING and field.default is not None:
+                    defaults.add((kind.__name__, field.name))
+        self.assertEqual(defaults, set(said), "a default the form has no answer for")
+
+        for (model, name), value in said.items():
+            with self.subTest(f"{model}.{name}"):
+                document = yaml.safe_load(self.MOVED)
+                route = document["routes"][0]
+                (route if model == "Route" else route["redirect"])[name] = value
+                implicit = yaml.safe_load(self.MOVED)
+
+                form = form_from_document(yaml.safe_dump(document))
+
+                self.assertEqual(
+                    yaml.safe_load(build_document(form)),
+                    yaml.safe_load(build_document(form_from_document(yaml.safe_dump(implicit)))),
+                )
 
     def test_a_redirect_with_nowhere_to_go_is_refused_on_its_card(self) -> None:
         form = form_from_document(SHOP)

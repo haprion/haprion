@@ -2565,8 +2565,11 @@ when the management host has a database. The matched value is the requester's ow
 1024 characters and always shown as text. A value found in a part of the request that carries a
 credential is kept as *(masked)*: the `Authorization`, `Proxy-Authorization` and `Cookie` headers, every
 cookie, and a header or argument whose name holds *password*, *passwd*, *passphrase*, *token*, *secret* or
-*api key*. The rule, the part of the request, the path and the count are kept, which is what an exception
-needs. *Allow…* reads the value on the manager when it opens; it is not part of its link. The part of the
+*api key*, *pwd* or *pass* (the whole name, not *passage*). Where the value is the request's own text -
+the query string, the URI, the request line, the body, the `Referer` or any other header, or an argument
+that holds a URL - only the value after `<name>=` (or `"<name>":` in a JSON body) is masked, for each such
+name, written as it is or with percent-escapes, and the rest of the match is shown. The rule, the part of
+the request, the path and the count are kept, which is what an exception needs. *Allow…* reads the value on the manager when it opens; it is not part of its link. The part of the
 request is kept only when an exception could name it. The deciding and reporting rules are not kept at all, since the traffic record already carries
 the score and the decision.
 

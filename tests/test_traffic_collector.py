@@ -26,6 +26,7 @@ from haprion.traffic_collector import (
     CLOSED_DAY_GRACE,
     JOINING_SECONDS,
     RETENTION_DAYS,
+    WAF_RAW_FIELDS,
     CollectorConfig,
     CollectorError,
     Fetch,
@@ -1954,6 +1955,83 @@ class WafJournalCollectorTests(unittest.TestCase):
         assert row is not None
         self.assertEqual(row[6:10], (942100, "ARGS:password", "(masked)", "/login"))
         self.assertNotIn(marker, repr(row))
+
+    def test_a_secret_value_is_masked_in_every_collection_that_carries_the_text(self) -> None:
+        """Review 26-12-13, GC-01: `name=value` in a raw collection, whatever the collection."""
+
+        marker = "SYNTHETIC-SECRET-26-12-13"
+        names = (
+            "password",
+            "passwd",
+            "passphrase",
+            "access_token",
+            "client_secret",
+            "api_key",
+            "api-key",
+            "apikey",
+            "pwd",
+            "pass",
+            "user_pass",
+            "PASSWORD",
+        )
+        forms = {
+            "plain": "q=1&{name}={marker}&r=2",
+            "first": "{name}={marker}",
+            "semicolon": "a=1;{name}={marker};b=2",
+            "in a url": "https://e.example/p?{name}={marker}&x=1",
+            "request line": "POST /p?{name}={marker} HTTP/1.1",
+            "encoded equals": "q=1&{name}%3D{marker}&r=2",
+            "encoded ampersand": "q=1%26{name}={marker}",
+            "nested in a value": "next=/a?{name}={marker}&x=1",
+            "json": '{{"user":"a","{name}": "{marker}"}}',
+        }
+        for collection in WAF_RAW_FIELDS:
+            for name in names:
+                for form, template in forms.items():
+                    text = template.format(name=name, marker=marker)
+                    with self.subTest(collection=collection, name=name, form=form):
+                        _, value = _waf_data(f"Matched Data: x found within {collection}: {text}")
+                        self.assertNotIn(marker, value)
+                        self.assertIn("(masked)", value)
+        eq = "="
+        # Only the value goes: the rest of the match is there to read.
+        self.assertEqual(
+            _waf_data(f"Matched Data: x found within QUERY_STRING: q=%3Cscript%3E&token{eq}S&r=2")[
+                1
+            ],
+            f"q=%3Cscript%3E&token{eq}(masked)&r=2",
+        )
+        self.assertEqual(
+            _waf_data(
+                f"Matched Data: x found within REQUEST_URI_RAW: /a/../b?api_key{eq}S&pass{eq}T&passage{eq}U"
+            )[1],
+            f"/a/../b?api_key{eq}(masked)&pass{eq}(masked)&passage{eq}U",
+        )
+
+    def test_a_secret_name_spelled_with_percent_escapes_is_found(self) -> None:
+        marker = "SYNTHETIC-SECRET-26-12-13"
+        for spelling in ("pass%77ord", "%70assword", "PASS%57ORD", "p%2561ssword", "tok%65n"):
+            with self.subTest(spelling=spelling):
+                _, value = _waf_data(
+                    f"Matched Data: x found within REQUEST_URI: /a?{spelling}={marker}&b=1"
+                )
+                self.assertEqual(value, f"/a?{spelling}=(masked)&b=1")
+
+    def test_what_is_no_secret_name_is_kept_and_the_bound_comes_after_the_mask(self) -> None:
+        for text in ("passage=1&bypass=2&compass=3&q=password", "a=1&b=2", "password"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    _waf_data(f"Matched Data: x found within QUERY_STRING: {text}")[1],
+                    text,
+                )
+        # A marker that starts before the bound and ends after it is not left half in view.
+        eq = "="
+        long = "a=" + "x" * 1000 + f"&password{eq}SYNTHETIC-SECRET-26-12-13"
+        _, value = _waf_data(f"Matched Data: x found within QUERY_STRING: {long}")
+        self.assertNotIn("SYNTHETIC", value)
+        self.assertLessEqual(len(value), 1024)
+        # Data in no known form is text as well.
+        self.assertEqual(_waf_data(f"token{eq}S&q=1"), ("", f"token{eq}(masked)&q=1"))
 
     def test_a_field_no_exception_could_name_is_not_kept(self) -> None:
         """The requester names the field; only what `waf_field` accepts survives,

@@ -12,6 +12,7 @@ import re
 import stat
 import sys
 import time
+import urllib.parse
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ import psycopg
 from haprion import atomic_file, exit_codes, file_state, labels, node_ssh
 from haprion.config import file_separator_free, valid_cluster_id
 from haprion.proxy_model import NAME as OBJECT_NAME
-from haprion.proxy_model import WAF_DECIDING_RULES, waf_field
+from haprion.proxy_model import WAF_DECIDING_RULES, WAF_KEYED_FIELDS, WAF_KEYLESS_FIELDS, waf_field
 
 MAX_CONFIG_BYTES = 1024 * 1024
 MAX_HEADER_BYTES = 4096
@@ -1806,7 +1807,38 @@ WAF_CLIENT = re.compile(r"[0-9A-Fa-f.:]{2,64}")
 #
 WAF_MASKED = "(masked)"
 WAF_SECRET_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "set-cookie"})
-WAF_SECRET_NAME = re.compile(r"passw(or)?d|passphrase|token|secret|api[-_]?key", re.IGNORECASE)
+#
+# `pwd` and `pass` count as a whole name only: `user_pass` and `pass` do, `passage` does not.
+#
+WAF_SECRET_NAME = re.compile(
+    r"passw(or)?d|passphrase|token|secret|api[-_]?key|(?:^|[^A-Za-z0-9])(?:pwd|pass)(?:$|[^A-Za-z0-9])",
+    re.IGNORECASE,
+)
+#
+# Where the value is the request's own text, a `name=value` in it is masked
+# where the name says it holds a credential, and the rest of the match is
+# kept (26-12-13, GC-01): a query string, a URI, a request line, a body, a
+# `Referer` or any other header, the value of an argument that is itself a URL.
+# Every collection a rule can name (`waf_field`) is on this list, so one added
+# there is tried by the test.
+#
+WAF_RAW_FIELDS = (
+    *WAF_KEYLESS_FIELDS,
+    *(f"{collection}:x" for collection in WAF_KEYED_FIELDS),
+    "REQUEST_HEADERS:Referer",
+)
+# A `%XX` is part of a name unless it spells a delimiter (& ; = ? / # space quotes), once or
+# twice encoded: `pass%77ord=` names `password`, `a%26password%3D` is `a`, then `password=`.
+_WAF_DELIMITER = r"(?:25)*(?:26|3[Bb]|3[Dd]|3[Ff]|2[Ff]|23|20|22|27)"
+_WAF_NAME = rf"(?:[A-Za-z0-9_.\-\[\]+]|%(?!{_WAF_DELIMITER})[0-9A-Fa-f]{{2}}){{1,1024}}"
+_WAF_ASSIGNMENT = re.compile(
+    rf"(?<!%)(?<!%[0-9A-Fa-f])(?P<name>{_WAF_NAME})(?:=|%(?:25)*3[Dd])"
+    rf"(?=(?P<value>(?:[^&;\s%]|%(?!(?:25)*(?:26|3[Bb]|20)))+))"
+)
+_WAF_JSON_ASSIGNMENT = re.compile(
+    r"(?P<quote>[\"'])(?P<name>[^\"'\\]{1,1024})(?P=quote)(?P<colon>\s*:\s*)"
+    r"(?P<value>\"(?:[^\"\\]|\\.)*(?:\"|$)|[^,}\]\s]+)"
+)
 MAX_WAF_MICROSECONDS = MAX_TIMESTAMP * 1_000_000
 
 
@@ -1900,9 +1932,62 @@ def _waf_data(item: Any) -> tuple[str, str]:
             name, separator, value = item[within + len(WAF_MATCHED_WITHIN) :].partition(": ")
             if separator:
                 field = name if len(name) <= MAX_WAF_FIELD and waf_field(name) else ""
-                kept = WAF_MASKED if _secret_field(name) else _storable(value, MAX_WAF_MATCHED)
+                kept = WAF_MASKED if _secret_field(name) else _kept_text(value)
                 return field, kept
-    return "", _storable(item, MAX_WAF_MATCHED)
+    return "", _kept_text(item)
+
+
+def _kept_text(value: str) -> str:
+    """The requester's text as it is stored: a secret's value masked, then bounded (GC-01).
+
+    Masked before it is cut, so a value the bound would have cut in two is not
+    left half in view.
+    """
+
+    return _storable(mask_assignments(value.replace("\0", "")), MAX_WAF_MATCHED)
+
+
+def _secret_name(name: str) -> bool:
+    """Whether a name in the request's text says it holds a credential, as it is written or decoded."""
+
+    for _ in range(3):
+        if WAF_SECRET_NAME.search(name) is not None:
+            return True
+        decoded = urllib.parse.unquote(name)
+        if decoded == name:
+            return False
+        name = decoded
+    return WAF_SECRET_NAME.search(name) is not None
+
+
+def mask_assignments(text: str) -> str:
+    """`text` with the value of each `name=value` (and `"name": value`) whose name is secret masked.
+
+    The separators are `&`, `;` and white space, `=` may be written `%3D`, and
+    the name may be percent-encoded; the rest of the text is left as it was.
+    """
+
+    #
+    # The value is a look-ahead, so a value that is itself a URL (`next=/a?token=x`)
+    # is looked through as well as the name before it.
+    #
+    pieces: list[str] = []
+    taken = 0
+    for found in _WAF_ASSIGNMENT.finditer(text):
+        start, end = found.span("value")
+        if start >= taken and _secret_name(found["name"]):
+            pieces.append(text[taken:start])
+            pieces.append(WAF_MASKED)
+            taken = end
+    text = "".join(pieces) + text[taken:]
+
+    def document(found: re.Match[str]) -> str:
+        if not _secret_name(found["name"]):
+            return found[0]
+        quote = found["quote"] if found["value"][:1] in "\"'" else ""
+        return f"{found['quote']}{found['name']}{found['quote']}{found['colon']}{quote}{WAF_MASKED}{quote}"
+
+    return _WAF_JSON_ASSIGNMENT.sub(document, text)
 
 
 def _secret_field(name: str) -> bool:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import tempfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -184,6 +185,33 @@ class TheTrafficRoute(ApiTestCase):
             "database",
         }
         self.assertEqual(sorted(written - set(enum)), [])
+
+    def test_the_schema_says_which_destination_a_request_has(self) -> None:
+        """Review 26-12-13, GB-02: the stored address, and today's configuration only before it."""
+
+        import json
+
+        schema = json.loads(
+            (
+                Path(traffic_logs.__file__).parent / "api/schemas/traffic_list.schema.json"
+            ).read_text()
+        )
+        said = schema["properties"]["requests"]["items"]["properties"]["server"]["description"]
+        for part in ("connected to", "stored before", "today's configuration"):
+            self.assertIn(part, said)
+
+    def test_no_text_says_a_destination_follows_the_current_configuration(self) -> None:
+        """Review 26-12-13, GB-02: the node logs the address, so the page keeps what it connected to."""
+
+        source = Path(traffic_logs.__file__).parent
+        found = [
+            f"{path.relative_to(source)}:{number}"
+            for path in sorted(source.rglob("*"))
+            if path.suffix in {".py", ".html", ".json", ".js"} and path.is_file()
+            for number, line in enumerate(path.read_text().splitlines(), start=1)
+            if re.search(r"follows the current document|intentionally follows", line)
+        ]
+        self.assertEqual(found, [])
 
     def test_a_rule_and_how_the_session_ended_are_said_in_words(self) -> None:
         self.read.return_value = Reading(

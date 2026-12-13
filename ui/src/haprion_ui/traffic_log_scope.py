@@ -1,8 +1,9 @@
 """What the stored objects add to a read of the traffic log.
 
-Three things the rows alone do not know: the destination behind a generated
-server name (`s1`), which backends and hostnames one object owns, and which
-object a row belongs to (B550). The traffic log page and the API's traffic route
+Three things the rows alone do not know: the destination, in today's
+configuration, behind a generated server name (`s1`), for a row stored before
+the node logged the address it connected to; which backends and hostnames one
+object owns; and which object a row belongs to (B550). The traffic log page and the API's traffic route
 both ask here, so a row means the same in both.
 """
 

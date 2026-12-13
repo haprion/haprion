@@ -776,7 +776,10 @@ def _destination_term(value: str) -> _Ip | _Net | tuple[_Ip, str] | None:
 def _destinations(
     value: str, addresses: Mapping[tuple[str, str, str], str]
 ) -> list[tuple[str, str, str]]:
-    """The generated servers whose configured destination the term names.
+    """The generated servers whose destination in today's configuration the term names.
+
+    Only a row stored without an address is asked through these; a row that
+    has one is searched by it (0133).
 
     A term that is an address names the destinations on that host and no
     other (`192.0.2.3` is not `192.0.2.33`); `address:port` the one destination;
@@ -959,7 +962,8 @@ def _search_sql(
                 )
                 parameters.extend(client[1])
         #
-        # The destination is configuration, not a column: the generated names
+        # The destination is the stored address (0133) where a row has one. For
+        # a row from before, it is today's configuration: the generated names
         # the log carries (`s2`) are resolved before the query, and the servers
         # whose destination holds the term are asked for here. Only a reader
         # shown destinations is given them to search (`destinations`). One
@@ -1043,7 +1047,10 @@ def _owner_sql(claimed: Sequence[Claim], parameters: list[Any]) -> sql.Composabl
 def configured_server_addresses(
     cluster: str, proxies: Iterable[Proxy]
 ) -> dict[tuple[str, str, str], str]:
-    """Configured destination behind each generated HAProxy server name.
+    """Destination in today's configuration behind each generated HAProxy server name.
+
+    It is read for a row stored before the node logged the address it connected
+    to (0133); a row that has one shows that.
 
     Generated backend members are positional: the first configured server is
     called ``s1``, the second ``s2``, and so on.  Keep the complete runtime
@@ -1093,8 +1100,8 @@ class Owners:
     are in the table. A key two objects claim maps to "", which is no owner: a
     log row links to nothing rather than to a guess.
 
-    It is today's configuration, as the destinations are: an object since
-    removed owns nothing, and a name since moved points to its new owner.
+    It is today's configuration, as the destination of a row stored before the
+    address was logged is: an object since removed owns nothing, and a name since moved points to its new owner.
     """
 
     backends: Mapping[tuple[str, str], str]
@@ -1200,7 +1207,10 @@ def rule_group(rule: str) -> str:
 def resolve_server_addresses(
     reading: Reading, addresses: Mapping[tuple[str, str, str], str]
 ) -> Reading:
-    """Replace generated ``sN`` aliases with their configured destinations.
+    """Show each row's stored destination, else replace its generated ``sN`` alias.
+
+    A row stored without an address gets its server's destination in today's
+    configuration, which may have changed since.
 
     A named server from unmanaged HAProxy configuration remains useful and is
     left alone.  An unresolved generated alias is omitted: ``s3`` without the

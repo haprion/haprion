@@ -694,14 +694,13 @@ def build_router(config: Config) -> APIRouter:
         else:
             time_filter_error = None
         #
-        # HAProxy knows generated backend members only as s1, s2, ... . The
-        # search turns a term into the servers whose configured destination
-        # holds it before it asks, so the one shared search field finds the
-        # destination as well as the hidden backend name, for everyone this
-        # page shows destinations to (every role that can open it).
-        # This intentionally follows the current document: after a backend is
-        # edited, old records follow the new ordering rather than pretending
-        # the mirror preserved historical configuration that it never stored.
+        # A row's destination is the address the node logged when it
+        # connected (0133), and the search finds it as text. Only a row
+        # stored before that was logged knew its server as s1, s2, ... : for
+        # it the search turns a term into the servers whose destination in
+        # today's configuration holds it before it asks, and the page shows
+        # that destination, which may have changed since. This is shown to
+        # everyone this page shows destinations to (every role that can open it).
         #
         server_addresses: dict[tuple[str, str, str], str] = {}
         owners: traffic_logs.Owners | None = None

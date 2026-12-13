@@ -15,6 +15,12 @@ Group=_haprion-web
 # deployment; rolling back is switching it and restarting again. The command
 # reads the release's package, so this file is the same for every release
 # (haprion-web).
+# Not while a database restore is unfinished (code review 26-12-12, E1): the
+# marker haprion-backup writes before pg_restore and removes once the restored
+# database is proven and its jobs are held. `+` runs it as root and outside the
+# sandbox, since only root may look in the marker's directory. Exit 1 skips the
+# start, and the journal says what to run.
+ExecCondition=+/bin/sh -c 'test ! -e /var/lib/haprion/database-restore/restoring || { echo "A database restore has not finished, so this is not started. Run  sudo haprion-backup restore <dump>  again, or  sudo haprion-backup after-restore" >&2; exit 1; }'
 ExecStart=/usr/sbin/haprion-web
 # Memory (B357): at most 177 MB in 68 runs since 26-10-09 (measured
 # 26-10-23); a request body is at most 1 MiB (nginx) and every page's query is

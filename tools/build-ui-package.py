@@ -225,6 +225,8 @@ UPDATE_MARKER = f"{UPDATE_STATE}/update"
 # says. One that runs is said so and left alone (review 26-10-30, U5).
 #
 RESTORE_STOPPED = "/run/haprion/restore-stopped"
+# There from pg_restore until the database is proven; a reboot keeps it (E1).
+RESTORE_MARKER = "/var/lib/haprion/database-restore/restoring"
 RELEASE_LOCK = "/run/haprion/ui-release.lock"
 #
 # Before dpkg unpacks anything (review 2026-11-05, R11): a restore that runs
@@ -242,7 +244,7 @@ if [ "$1" = upgrade ]; then
         echo "haprion-ui: when it is done, upgrade again" >&2
         exit 1
     fi
-    if [ -e {RESTORE_STOPPED} ]; then
+    if [ -e {RESTORE_STOPPED} ] || [ -e {RESTORE_MARKER} ]; then
         echo "haprion-ui: a restore stopped the services and did not finish; nothing was changed." >&2
         echo "haprion-ui: run it again first: sudo haprion-backup restore <dump>, then upgrade again" >&2
         exit 1

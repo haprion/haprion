@@ -10,6 +10,12 @@ User=_haprion-worker
 Group=_haprion-worker
 
 Environment=HAPRION_UI_CONFIG=/etc/haprion/ui.toml
+# Not while a database restore is unfinished (code review 26-12-12, E1): the
+# marker haprion-backup writes before pg_restore and removes once the restored
+# database is proven and its jobs are held. `+` runs it as root and outside the
+# sandbox, since only root may look in the marker's directory. Exit 1 skips the
+# start, and the journal says what to run.
+ExecCondition=+/bin/sh -c 'test ! -e /var/lib/haprion/database-restore/restoring || { echo "A database restore has not finished, so this is not started. Run  sudo haprion-backup restore <dump>  again, or  sudo haprion-backup after-restore" >&2; exit 1; }'
 ExecStart=/opt/haprion-ui/current/venv/bin/haprion-worker
 # Memory (B357), with the root helpers sudo starts in this unit: at most 95 MB
 # in 57 runs since 26-10-09 (measured 26-10-23); generating 500 objects takes

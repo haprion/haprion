@@ -1,6 +1,11 @@
 [Unit]
 Description=Hourly space budget for the Haprion traffic partitions
 
+# Not while a database restore is unfinished (code review 26-12-12, E1): the
+# marker haprion-backup writes before pg_restore and removes once the restored
+# database is proven and its jobs are held.
+ConditionPathExists=!/var/lib/haprion/database-restore/restoring
+
 [Timer]
 # Hourly rather than with the nightly retention: the days kept are the
 # retention's, but a flood of traffic fills a volume within a day, and what

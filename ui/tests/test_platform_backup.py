@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -648,6 +649,7 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
         options: tuple[str, ...] = (),
         drain: int = 0,
         stop_fails: str = "",
+        enabled: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         """One run; `remembered` and `state` are what the runs before it left.
 
@@ -701,6 +703,7 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
                 'die() { echo "ERROR: $*" >&2; exit 1; }\n'
                 'record() { echo "$*" >> "$CALLS"; }\n'
                 f'systemctl() {{ case "$1" in is-active) [[ " {active} " == *" $3 "* ]] ;;'
+                f' is-enabled) [[ " {enabled} " == *" $3 "* ]] && echo enabled ;;'
                 " show) echo _haprion-collector ;;"
                 ' stop) record "systemctl $*"; [[ "${STOP_FAILS:-}" != "$2" ]] ;;'
                 ' *) record "systemctl $*" ;; esac; }\n'
@@ -753,6 +756,7 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
                         "forget_restore_tokens",
                         "restore_set_is_kept",
                         "mark_restoring",
+                        "enabled_restore_units",
                         "restore_stopped",
                         "resume_claims",
                         "do_restore",
@@ -905,7 +909,14 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
             self.assertEqual((state / "tokens").read_text(), "aa\n")
             self.assertTrue((state / "restoring").exists())
 
-    def test_a_marker_without_a_set_is_not_used_either(self) -> None:
+    def test_a_marker_without_a_set_is_not_used_either_and_stays(self) -> None:
+        """Code review 26-12-12, E1: the marker is also what keeps the services down.
+
+        A run before reached pg_restore, so the database is the dump's or half
+        made; a run that gives up before its own pg_restore changes nothing
+        about that and leaves the marker.
+        """
+
         with tempfile.TemporaryDirectory() as raw:
             state = Path(raw) / "state"
             state.mkdir()
@@ -913,7 +924,58 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
             done, said = self.restore(active=self.ACTIVE, state=state, dumped=False, reads=("aa",))
             self.assertEqual(done.returncode, 1)
             self.assertEqual(said.count("token-hashes"), 2)
-            self.assertFalse((state / "restoring").exists())
+            self.assertTrue((state / "restoring").exists())
+            self.assertFalse((state / "tokens").exists())
+
+    def test_tokens_read_again_keep_the_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            state = Path(raw) / "state"
+            self.restore(active=self.ACTIVE, restored=False, state=state)
+            done, _ = self.restore(
+                active="", state=state, connections="1", options=("--read-tokens-again",)
+            )
+            self.assertEqual(done.returncode, 1)
+            self.assertTrue((state / "restoring").exists())
+
+    def test_after_a_reboot_a_run_again_starts_what_the_boot_would_have(self) -> None:
+        """Code review 26-12-12, E1: /run is emptied, and the marker kept every unit down."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            state = Path(raw) / "state"
+            first, _ = self.restore(active=self.ACTIVE, restored=False, state=state)
+            self.assertEqual(first.returncode, 1)
+            #
+            # Each run has a /run of its own here: the second is after a boot.
+            #
+            done, said = self.restore(
+                active="", state=state, enabled="haprion-web.socket haprion-poller.service"
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(
+                [line for line in said if line.startswith("systemctl start")],
+                ["systemctl start haprion-poller.service", "systemctl start haprion-web.socket"],
+            )
+            self.assertEqual(list(state.iterdir()), [])
+
+    def test_without_a_marker_a_reboot_is_not_asked_about(self) -> None:
+        done, said = self.restore(active=self.ACTIVE, enabled="haprion-poller.service")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("systemctl start haprion-poller.service", said)
+
+    def test_the_marker_is_on_the_disk_before_pg_restore_and_gone_before_anything_starts(
+        self,
+    ) -> None:
+        """Code review 26-12-12, E1: a unit that will not start is repaired on a finished restore."""
+
+        script = SCRIPT.read_text()
+        self.assertIn(
+            'sync -- "$RESTORE_MARKER" "$RESTORE_STATE"', function("mark_restoring", script)
+        )
+        source = function("do_restore", script)
+        tail = source[source.index('do_after_restore "$tokens"') :]
+        self.assertLess(
+            tail.index("forget_restore_tokens"), tail.index('start_units "${stopped[@]}"')
+        )
 
     def test_the_revived_tokens_are_revoked_right_after_pg_restore_and_again_after_the_migration(
         self,
@@ -1201,8 +1263,12 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
         failed pg_restore, which may have left no database to hold them in.
         """
 
-        hold = "Before starting any of them by hand, hold the restored jobs:"
-        behind = "do not start any of them by hand"
+        #
+        # Code review 26-12-12, E1: none of them can start by hand any more
+        # while the marker is there, and the text says what lets them.
+        #
+        hold = "until a restore finishes or the restored jobs are held:\n "
+        behind = "The schema is behind the code: none of them starts"
         for failure, held, schema_behind in (
             ({"plan": "migrate 0102 new", "migrated": False}, False, True),
             ({"proved": False}, True, False),
@@ -1213,6 +1279,7 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
                 self.assertEqual(done.returncode, 1)
                 self.assertIn("run this again; it starts them once a restore finishes", done.stderr)
                 self.assertEqual(f"{hold} sudo haprion-backup after-restore" in done.stderr, held)
+                self.assertEqual("also after a reboot" in done.stderr, held or schema_behind)
                 #
                 # F3: after a migration that fell the schema is the dump's, behind
                 # the code, and holding the jobs does not make a start safe.
@@ -1410,17 +1477,65 @@ class TheWeeklyCheckAsksWhatARestoreAsks(unittest.TestCase):
         self.assertIn('restore_takes "$archive"', function("do_verify_restore", SCRIPT.read_text()))
 
 
+class NothingStartsOnAnUnfinishedRestore(unittest.TestCase):
+    """Code review 26-12-12, E1: a boot during a restore started the web on a half-made database.
+
+    Every unit in RESTORE_UNITS is held back by the marker the restore writes
+    before pg_restore: a service by its ExecCondition, run as root (the
+    marker's directory is root's alone, and the service's account would not
+    see it), the socket and the timers by ConditionPathExists.
+    """
+
+    def test_every_unit_a_restore_stops_waits_for_the_marker(self) -> None:
+        source = SCRIPT.read_text()
+        marker = "/var/lib/haprion/database-restore/restoring"
+        self.assertIn("\nRESTORE_STATE=/var/lib/haprion/database-restore\n", source)
+        units = re.search(r"^RESTORE_UNITS=\(\n(.*?)^\)\n", source, re.MULTILINE | re.DOTALL)
+        if units is None:
+            self.fail("haprion-backup has no RESTORE_UNITS")
+        examples = ROOT / "install/platform/examples"
+        for unit in units.group(1).split():
+            with self.subTest(unit=unit):
+                text = (examples / f"{unit}.example").read_text()
+                if unit.endswith(".service"):
+                    self.assertIn(
+                        f"\nExecCondition=+/bin/sh -c 'test ! -e {marker} || {{ echo ", text
+                    )
+                    self.assertIn("sudo haprion-backup restore <dump>  again", text)
+                    self.assertIn("sudo haprion-backup after-restore", text)
+                    self.assertLess(text.index("ExecCondition="), text.index("[Install]"))
+                else:
+                    start = text.index("[Unit]")
+                    unit_section = text[start : text.index("\n[", start)]
+                    self.assertIn(f"\nConditionPathExists=!{marker}\n", unit_section)
+
+
 class HoldingAfterARestore(unittest.TestCase):
     """Review 26-10-29, C05: `after-restore` held a job a running worker went on with."""
 
     def after_restore(
-        self, *, active: bool, remembered: Path | None = None, state: Path | None = None
+        self,
+        *,
+        active: bool,
+        remembered: Path | None = None,
+        state: Path | None = None,
+        proved: bool = True,
+        enabled: str = "",
     ) -> subprocess.CompletedProcess[str]:
         source = SCRIPT.read_text()
+        units = re.search(r"^RESTORE_UNITS=\(\n.*?^\)\n", source, re.MULTILINE | re.DOTALL)
+        if units is None:
+            self.fail("haprion-backup has no RESTORE_UNITS")
+        steps = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, steps)
+        (steps / "03-verify").write_text(f"#!/bin/sh\necho 03-verify\nexit {0 if proved else 1}\n")
+        (steps / "03-verify").chmod(0o755)
         program = (
             "set -Eeuo pipefail\n"
             f'RESTORE_STOPPED="{remembered or "/nonexistent/restore-stopped"}"\n'
             f'RESTORE_STATE="{state or "/nonexistent"}"\n'
+            f'PLATFORM_STEPS="{steps}"\n'
+            + units.group(0)
             + "".join(
                 re.findall(
                     r"^RESTORE_(?:TOKENS_FRESH_SECONDS|TOKENS|MARKER|REPLACED)=.*\n",
@@ -1428,9 +1543,10 @@ class HoldingAfterARestore(unittest.TestCase):
                     re.MULTILINE,
                 )
             )
-            + 'log() { echo "$*"; }\n'
+            + 'log() { echo "$*"; }\nwarn() { echo "WARNING: $*" >&2; }\n'
             'die() { echo "ERROR: $*" >&2; exit 1; }\n'
-            f"systemctl() {{ [[ $1 == is-active ]] && {'true' if active else 'false'}; }}\n"
+            f"systemctl() {{ case $1 in is-active) {'true' if active else 'false'} ;;"
+            f' is-enabled) [[ " {enabled} " == *" $3 "* ]] && echo enabled ;; *) false ;; esac; }}\n'
             "psql_as() { cat >/dev/null; printf '[7]\\n2\\n'; }\n"
             "DB_NAME=haprion\n"
             'hold_api_tokens() { echo "hold $#:$*"; }\n'
@@ -1438,6 +1554,8 @@ class HoldingAfterARestore(unittest.TestCase):
             + function("after_restore_by_hand", source)
             + function("restore_set_is_kept", source)
             + function("forget_restore_tokens", source)
+            + function("stopped_before", source)
+            + function("enabled_restore_units", source)
             + "after_restore_by_hand\n"
         )
         return subprocess.run(  # noqa: S603 - fixed program
@@ -1473,6 +1591,36 @@ class HoldingAfterARestore(unittest.TestCase):
         done = self.after_restore(active=False)
         self.assertIn("hold 0:", done.stdout)
         self.assertNotIn("comparing", done.stdout)
+
+    def test_after_a_restore_that_reached_pg_restore_it_proves_the_database_first(self) -> None:
+        """Code review 26-12-12, E1: the marker goes only for a database this release takes."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            state = Path(raw)
+            (state / "tokens").write_text("aa\n")
+            (state / "restoring").write_text("")
+            refused = self.after_restore(active=False, state=state, proved=False)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("nothing was held and nothing may start", refused.stderr)
+            self.assertNotIn("hold ", refused.stdout)
+            self.assertEqual(sorted(path.name for path in state.iterdir()), ["restoring", "tokens"])
+            done = self.after_restore(
+                active=False, state=state, enabled="haprion-web.socket haprion-worker.service"
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertLess(done.stdout.index("03-verify"), done.stdout.index("hold "))
+            self.assertIn(
+                "the services may start again: sudo systemctl start haprion-web.socket "
+                "haprion-worker.service",
+                done.stdout,
+            )
+            self.assertEqual(list(state.iterdir()), [])
+
+    def test_without_the_marker_nothing_is_proven_or_named_to_start(self) -> None:
+        done = self.after_restore(active=False, proved=False, enabled="haprion-web.socket")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("03-verify", done.stdout)
+        self.assertNotIn("may start again", done.stdout)
 
     def test_refused_it_keeps_the_set_from_before(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

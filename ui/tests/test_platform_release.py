@@ -1626,22 +1626,37 @@ class OneReleaseChangeAtATime(unittest.TestCase):
         for path in ("install/lib.sh", "install/platform/bin/haprion-rollback"):
             text = (ROOT / path).read_text()
             self.assertRegex(text, r"(?m)^RESTORE_STOPPED=/run/haprion/restore-stopped$")
+            self.assertRegex(
+                text, r"(?m)^RESTORE_MARKER=/var/lib/haprion/database-restore/restoring$"
+            )
             found = LOCK_FUNCTION.search(text)
             self.assertIsNotNone(found, path)
             function = found.group(0) if found else ""
-            for marker, dpkg in ((None, ""), ("haprion-web.service\n", ""), ("x\n", "haprion-ui")):
+            #
+            # Code review 26-12-12, E1: after a reboot /run is empty and only
+            # the database restore's marker says it did not finish.
+            #
+            for marker, dpkg, restoring in (
+                (None, "", False),
+                ("haprion-web.service\n", "", False),
+                ("x\n", "haprion-ui", False),
+                (None, "", True),
+            ):
                 with (
-                    self.subTest(path=path, marker=marker, dpkg=dpkg),
+                    self.subTest(path=path, marker=marker, dpkg=dpkg, restoring=restoring),
                     tempfile.TemporaryDirectory() as raw,
                 ):
                     stopped = Path(raw) / "restore-stopped"
                     if marker is not None:
                         stopped.write_text(marker)
+                    if restoring:
+                        (Path(raw) / "restoring").write_text("")
                     done = subprocess.run(  # noqa: S603 - fixed interpreter, the script's own function
                         [
                             "/bin/bash",
                             "-c",
                             f"RELEASE_LOCK={raw}/lock; RESTORE_STOPPED={stopped}; "
+                            f"RESTORE_MARKER={raw}/restoring; "
                             f"DPKG_MAINTSCRIPT_PACKAGE={dpkg}; "
                             'die() { echo "ERROR: $*" >&2; exit 1; }; '
                             + function
@@ -1651,7 +1666,7 @@ class OneReleaseChangeAtATime(unittest.TestCase):
                         text=True,
                         check=False,
                     )
-                    refused = marker is not None
+                    refused = marker is not None or restoring
                     self.assertEqual(done.returncode, 1 if refused else 0, done.stderr)
                     self.assertEqual("went on" in done.stdout, not refused)
                     if refused:

@@ -1,6 +1,11 @@
 [Unit]
 Description=Daily dump of the Haprion interface database
 
+# Not while a database restore is unfinished (code review 26-12-12, E1): the
+# marker haprion-backup writes before pg_restore and removes once the restored
+# database is proven and its jobs are held.
+ConditionPathExists=!/var/lib/haprion/database-restore/restoring
+
 [Timer]
 OnCalendar=*-*-* 02:30:00
 # Persistent so a machine that was off at 02:30 dumps when it comes back, rather

@@ -379,6 +379,17 @@ class Run:
             raise Failed(f"{role}: `{command}` exited {done.returncode}\n{output[-6000:]}")
         return done.returncode, output
 
+    def reboot(self, role: str) -> None:
+        """The machine started again, as after a power cut: /run emptied, every enabled unit asked."""
+
+        self.podman("restart", "-t", "10", self.container(role))
+        _, state = self.on(role, "systemctl is-system-running --wait", check=False)
+        if state.strip() not in ("running", "degraded"):
+            raise Failed(f"{role} came back {state.strip()}")
+        _, failed = self.on(role, "systemctl --failed --no-legend", check=False)
+        if failed.strip():
+            raise Failed(f"{role} came back with failed units:\n{failed}")
+
     def heading(self, title: str) -> None:
         self.step += 1
         print(f"  [{self.distribution.name} {self.step:2d}] {title} ... ", end="", flush=True)
@@ -2160,6 +2171,78 @@ def run_one(
         step(
             "haprion-backup restore: a dump read back into the running manager",
             the_database_comes_back_from_a_dump,
+        )
+
+        def nothing_starts_on_an_unfinished_restore() -> None:
+            """Code review 26-12-12, E1: a reboot during a restore started the web on its database.
+
+            A dump cut short fails in pg_restore, after the database was
+            dropped; the machine is started again; nothing that uses the
+            database starts, and each service's journal says what to run. A
+            restore of the whole dump then starts what the boot would have.
+            """
+
+            run.on("mgr", "haprion-backup dump")
+            _, listed = run.on("mgr", "haprion-backup list")
+            dump = next(
+                (
+                    line.split()[-1]
+                    for line in listed.splitlines()
+                    if line.strip().endswith(".dump")
+                ),
+                "",
+            )
+            path = dump if dump.startswith("/") else f"/var/lib/haprion-ui/dumps/{dump}"
+            short = "/root/cut-short.dump"
+            run.on(
+                "mgr",
+                f"head -c $(( $(stat -c %s {shlex.quote(path)}) * 9 / 10 )) {shlex.quote(path)}"
+                f" > {short}",
+            )
+            code, said = run.on("mgr", f"haprion-backup restore {short}", check=False)
+            if code == 0 or "pg_restore" not in said:
+                raise Failed(f"the restore of a dump cut short did not stop in pg_restore:\n{said}")
+            marker = "/var/lib/haprion/database-restore/restoring"
+            run.on("mgr", f"test -e {marker}")
+            run.reboot("mgr")
+            guarded = (
+                "haprion-web.socket",
+                "haprion-web.service",
+                "haprion-worker.service",
+                "haprion-poller.service",
+                "haprion-backup.timer",
+            )
+            for unit in guarded:
+                code, state = run.on("mgr", f"systemctl is-active {unit}", check=False)
+                if code == 0:
+                    raise Failed(f"{unit} started after the reboot on an unfinished restore")
+            _, journal = run.on(
+                "mgr", "journalctl -b -u haprion-worker.service --no-pager -o cat", check=False
+            )
+            if "A database restore has not finished" not in journal:
+                raise Failed(f"the worker's journal does not say why it did not start:\n{journal}")
+            code, _ = run.on(
+                "mgr",
+                "curl -fsS --unix-socket /run/haprion-web.sock http://localhost/healthz",
+                check=False,
+            )
+            if code == 0:
+                raise Failed("the web answered after the reboot on an unfinished restore")
+            _, restored = run.on("mgr", f"haprion-backup restore {shlex.quote(path)}")
+            if "restored from" not in restored:
+                raise Failed(f"the restore run again did not say it restored:\n{restored}")
+            run.on("mgr", f"test ! -e {marker}")
+            for unit in ("haprion-web.socket", "haprion-worker", "haprion-poller"):
+                run.on("mgr", f"systemctl is-active --quiet {unit}")
+            _, answer = run.on(
+                "mgr", "curl -fsS --unix-socket /run/haprion-web.sock http://localhost/healthz"
+            )
+            if '"ok":true' not in answer.replace(" ", ""):
+                raise Failed(f"the web does not answer after the restore finished:\n{answer}")
+
+        step(
+            "haprion-backup restore: nothing starts on one a reboot cut short",
+            nothing_starts_on_an_unfinished_restore,
         )
 
         def removed_as_before() -> None:

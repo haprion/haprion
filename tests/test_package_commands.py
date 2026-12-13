@@ -91,6 +91,7 @@ ESSENTIAL = frozenset(
         "sleep",
         "sort",
         "stat",
+        "sync",
         "tac",
         "tail",
         "tar",

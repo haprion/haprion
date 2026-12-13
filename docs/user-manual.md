@@ -4205,10 +4205,16 @@ update ([Updating](install.md#updating)).
 If the restore fails after the stop, for example on a damaged dump, a failed migration or a full disk,
 the services stay stopped and the command says what failed. Correct it and run the same command again,
 with this dump or another: once a restore finishes, it starts what the failed run stopped. The API tokens active before the first run are recorded, with the time, and the run again uses that set; a set more than a day old is not used without a choice: `sudo haprion-backup after-restore` compares with it once and forgets it, and `sudo haprion-backup restore --read-tokens-again <dump>` forgets it and reads the database as it is now. After a
-failed privilege check, a service can be started by hand instead once the restored jobs are held with
-`sudo haprion-backup after-restore`, which also lets the update, a rollback and a setup go on (it refuses while a restore runs). After a failed migration, do not: the schema is still the dump's,
-behind the code, so correct the cause and run the restore again. A reboot in between starts the services
-as any boot does, and the next restore stops them again.
+failed privilege check, correct what `03-verify` names; then run the restore again, or
+`sudo haprion-backup after-restore`, which proves the privileges again, holds the restored jobs, names the
+services to start and lets the update, a rollback and a setup go on (it refuses while a restore runs). After a failed migration the schema is still the dump's,
+behind the code, and `after-restore` refuses: correct the cause and run the restore again.
+
+**Nothing starts on a database a restore has not finished.** From the moment `pg_restore` begins until the
+restored database is proven and its jobs are held, the web, its socket, the worker, the poller, the
+traffic collector and the database timers do not start, also not after a reboot. The journal of each
+service says why and what to run. A restore run again after a reboot starts what the boot would have
+started once it finishes. An update, a rollback and a setup are refused until then.
 
 `after-restore` holds every waiting or running job in the same way, and ends every session: the
 restored sessions include ones that were signed out or revoked since. Run on its own, it does the same
@@ -4228,8 +4234,7 @@ before it stops anything. The set is written down before `pg_restore` runs, in `
 before the migration and the privilege check, so a later failure leaves none of them live. A dump from
 before the tokens has no table to revoke in; the revocation after the migration is the one that counts.
 A restore that fails after `pg_restore` and is run again compares with the set it recorded the first time,
-not with the database it has by then, which is the dump's; the set is kept through a reboot, which
-starts the web on the dump's database as any boot does. It is used only when `pg_restore` had begun: a run
+not with the database it has by then, which is the dump's; the set is kept through a reboot. It is used only when `pg_restore` had begun: a run
 that stopped earlier left the database as it was, and the next restore reads it again. The set and
 the mark of that go when a restore finishes. Run on its own after a restore that reached `pg_restore`, `after-restore` uses the
 recorded set too and says so. Without one it has nothing to compare

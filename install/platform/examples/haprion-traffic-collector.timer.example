@@ -1,6 +1,11 @@
 [Unit]
 Description=Regular mirroring of HAProxy node traffic logs
 
+# Not while a database restore is unfinished (code review 26-12-12, E1): the
+# marker haprion-backup writes before pg_restore and removes once the restored
+# database is proven and its jobs are held.
+ConditionPathExists=!/var/lib/haprion/database-restore/restoring
+
 [Timer]
 # Every minute, which is the interval B122 set as a starting value and R3 is to
 # measure. The cursor makes a run proportional to new data, so an idle minute

@@ -265,16 +265,27 @@ class TheTree(unittest.TestCase):
             ]
         return done, parts
 
-    def preinst(self, *, stopped: bool = False, held: bool = False, action: str = "upgrade") -> Any:
-        """The package's preinst run for real, the restore's two files moved into a directory."""
+    def preinst(
+        self,
+        *,
+        stopped: bool = False,
+        held: bool = False,
+        marked: bool = False,
+        action: str = "upgrade",
+    ) -> Any:
+        """The package's preinst run for real, the restore's three files moved into a directory."""
 
         with tempfile.TemporaryDirectory() as raw:
             here = Path(raw)
-            script = TOOL.PREINST.replace(TOOL.RESTORE_STOPPED, f"{here}/stopped").replace(
-                TOOL.RELEASE_LOCK, f"{here}/lock"
+            script = (
+                TOOL.PREINST.replace(TOOL.RESTORE_STOPPED, f"{here}/stopped")
+                .replace(TOOL.RELEASE_LOCK, f"{here}/lock")
+                .replace(TOOL.RESTORE_MARKER, f"{here}/restoring")
             )
             if stopped:
                 (here / "stopped").write_text("haprion-web.service\n")
+            if marked:
+                (here / "restoring").write_text("")
             holder = None
             if held:
                 (here / "lock").write_text("")
@@ -301,11 +312,19 @@ class TheTree(unittest.TestCase):
         """Review 2026-11-05, R11: dpkg unpacked the new steps under a restore that ran the old."""
 
         self.assertEqual(self.preinst().returncode, 0)
-        for stopped, held in ((True, False), (False, True)):
-            with self.subTest(stopped=stopped, held=held):
-                done = self.preinst(stopped=stopped, held=held)
+        for stopped, held, marked in (
+            (True, False, False),
+            (False, True, False),
+            (False, False, True),
+        ):
+            with self.subTest(stopped=stopped, held=held, marked=marked):
+                done = self.preinst(stopped=stopped, held=held, marked=marked)
                 self.assertEqual(done.returncode, 1, done.stderr)
                 self.assertIn("nothing was changed", done.stderr)
+        #
+        # Code review 26-12-12, E1: after a reboot only the marker is left.
+        #
+        self.assertIn("sudo haprion-backup restore <dump>", self.preinst(marked=True).stderr)
         stopped = self.preinst(stopped=True)
         self.assertIn("sudo haprion-backup restore <dump>", stopped.stderr)
         self.assertIn("then upgrade again", stopped.stderr)
@@ -317,6 +336,7 @@ class TheTree(unittest.TestCase):
     def test_the_preinst_names_the_files_lib_sh_does(self) -> None:
         lib = (BASE / "install/lib.sh").read_text()
         self.assertIn(f"\nRESTORE_STOPPED={TOOL.RESTORE_STOPPED}\n", lib)
+        self.assertIn(f"\nRESTORE_MARKER={TOOL.RESTORE_MARKER}\n", lib)
         self.assertIn(f"\nRELEASE_LOCK={TOOL.RELEASE_LOCK}\n", lib)
 
     def test_an_update_under_way_is_run_again_with_its_release_current(self) -> None:

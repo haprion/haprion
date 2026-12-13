@@ -683,6 +683,21 @@ hold_api_tokens() {
 # that far, and the active tokens are listed, as when there is no file.
 #
 after_restore_by_hand() {
+    local -a units=()
+    #
+    # After a restore that reached pg_restore the services do not start until
+    # the marker goes (code review 26-12-12, E1), and it goes here only for a
+    # database this release takes: its schema and its privileges, as the
+    # restore proves them. A schema behind the code is the restore's to finish.
+    #
+    if [[ -e "$RESTORE_MARKER" ]]; then
+        [[ -x "${PLATFORM_STEPS}/03-verify" ]] || die "${PLATFORM_STEPS}/03-verify is missing; nothing was held"
+        (cd "$PLATFORM_STEPS" && ./03-verify) \
+            || die "the database a restore left is not one this release takes (above); nothing was held and nothing may start.
+  Run the restore again: sudo haprion-backup restore <dump>"
+        mapfile -t units < <(stopped_before)
+        [[ -e "$RESTORE_STOPPED" ]] || mapfile -t units < <(enabled_restore_units)
+    fi
     if restore_set_is_kept; then
         log "comparing with the API tokens recorded before the restore that did not finish, at $(date -d "@$(stat -c %Y "$RESTORE_TOKENS")" '+%y-%m-%d %H:%M:%S')"
         do_after_restore "$(<"$RESTORE_TOKENS")"
@@ -691,6 +706,9 @@ after_restore_by_hand() {
     fi
     rm -f -- "$RESTORE_STOPPED"
     forget_restore_tokens
+    if [[ ${#units[@]} -gt 0 ]]; then
+        log "the services may start again: sudo systemctl start ${units[*]}"
+    fi
 }
 
 step_log() { echo; echo "== $*"; }
@@ -751,12 +769,14 @@ RESTORE_STOPPED=/run/haprion/restore-stopped
 # run it again, and by then the database holds the dump's tokens, so reading it
 # again would count every token revoked since the dump as active before.
 #
-# That survives a reboot, which RESTORE_STOPPED need not: after one the web is
-# up on the dump's database, and a set read from it would be wrong. So it is in
-# a directory of root's under /var/lib, not /run. And it is used only when
-# RESTORE_MARKER is beside it, written just before pg_restore: a run that died
-# earlier left the database as it was, and a set from then may be out of date.
-# Both go when the restore finishes. Same lock as RESTORE_STOPPED.
+# That survives a reboot, which RESTORE_STOPPED need not: a set read from the
+# dump's database after one would be wrong. So it is in a directory of root's
+# under /var/lib, not /run. And it is used only when RESTORE_MARKER is beside
+# it, written just before pg_restore: a run that died earlier left the
+# database as it was, and a set from then may be out of date. The marker also
+# keeps the services from starting until the restore finishes (E1), across a
+# reboot too. Both go when the database is proven and held, before the
+# services start. Same lock as RESTORE_STOPPED.
 #
 RESTORE_STATE=/var/lib/haprion/database-restore
 RESTORE_TOKENS="${RESTORE_STATE}/tokens"
@@ -767,11 +787,13 @@ RESTORE_REPLACED="${RESTORE_STATE}/replaced"
 # R05): the tokens revoked or made since would be the wrong ones.
 RESTORE_TOKENS_FRESH_SECONDS=86400
 
-# Replaces an earlier run's set, and its marker first: a set without one is
-# not used.
+# Replaces an earlier run's set. A marker already there stays (code review
+# 26-12-12, E1): it says the database is the dump's or half made, which a
+# run that has not reached pg_restore yet does not change, and it is what
+# keeps the services from starting on it.
 save_restore_tokens() {
     install -d -o root -g root -m 700 -- "$RESTORE_STATE"
-    rm -f -- "$RESTORE_MARKER" "$RESTORE_REPLACED"
+    rm -f -- "$RESTORE_REPLACED"
     ( umask 077 && printf '%s\n' "$1" >"${RESTORE_TOKENS}.partial" )
     mv -f -- "${RESTORE_TOKENS}.partial" "$RESTORE_TOKENS"
 }
@@ -786,9 +808,30 @@ restore_set_is_kept() {
     [[ -e "$RESTORE_MARKER" && -e "$RESTORE_TOKENS" ]]
 }
 
+#
+# On the disk before pg_restore changes anything (code review 26-12-12, E1):
+# the units in RESTORE_UNITS do not start while it is there - the services'
+# ExecCondition=, the socket's and the timers' ConditionPathExists=! - so a
+# boot in the middle of a restore starts nothing on a database half made.
+#
 mark_restoring() {
     ( umask 077 && : >"${RESTORE_MARKER}.partial" )
     mv -f -- "${RESTORE_MARKER}.partial" "$RESTORE_MARKER"
+    sync -- "$RESTORE_MARKER" "$RESTORE_STATE"
+}
+
+#
+# The units in RESTORE_UNITS a boot starts, one per line: what a restore that
+# finishes after a reboot starts, the list under /run being gone with the boot
+# and the marker having kept every one of them down.
+#
+enabled_restore_units() {
+    local unit
+    for unit in "${RESTORE_UNITS[@]}"; do
+        if [[ "$(systemctl is-enabled -- "$unit" 2>/dev/null)" == enabled ]]; then
+            echo "$unit"
+        fi
+    done
 }
 
 #
@@ -848,12 +891,12 @@ restore_stopped() {
     shift 3
     if [[ "$held" == behind ]]; then
         hold="
-  The schema is behind the code, so do not start any of them by hand."
+  The schema is behind the code: none of them starts, also after a reboot, until a restore finishes."
     elif [[ -n "$held" ]]; then
         hold="
-  Before starting any of them by hand, hold the restored jobs: sudo haprion-backup after-restore
-  (it also revokes again any API token the dump brought back that was not active before the
-  restore, by the set recorded under ${RESTORE_STATE}, which a reboot does not lose)"
+  None of them starts, also after a reboot, until a restore finishes or the restored jobs are held:
+  sudo haprion-backup after-restore (it also revokes again any API token the dump brought back that
+  was not active before the restore, by the set recorded under ${RESTORE_STATE})"
     fi
     local stopped="the services stay stopped: $*"
     [[ $# -gt 0 ]] || stopped="no service was running"
@@ -906,6 +949,14 @@ do_restore() {
     #
     mapfile -t before < <(stopped_before)
     #
+    # After a reboot the list under /run is gone and the marker kept every unit
+    # down (code review 26-12-12, E1): what the boot would have started is what
+    # this run starts once it finishes.
+    #
+    if [[ -e "$RESTORE_MARKER" && ! -e "$RESTORE_STOPPED" ]]; then
+        mapfile -t before < <(enabled_restore_units)
+    fi
+    #
     # The tokens active before the restore (review 26-10-31, P2-1, P3-1): a
     # restore from a dump without that set would bring back every token revoked
     # since it was taken. A run again after a restore that reached pg_restore
@@ -915,8 +966,13 @@ do_restore() {
     # failure costs nothing - and again once everything is stopped, which is
     # the set at the moment of the swap.
     #
-    local -i recorded=0 age=0
+    local -i recorded=0 age=0 resumed=0
     local carried=""
+    #
+    # A marker from a run before: the database is the dump's or half made, and
+    # nothing this run gives up on removes the marker (code review 26-12-12, E1).
+    #
+    [[ ! -e "$RESTORE_MARKER" ]] || resumed=1
     if (( reread )); then
         #
         # Only the token set is forgotten. The dump of the database the first
@@ -924,7 +980,8 @@ do_restore() {
         # of it would take that name over.
         #
         [[ ! -e "$RESTORE_MARKER" || ! -s "$RESTORE_REPLACED" ]] || carried="$(<"$RESTORE_REPLACED")"
-        forget_restore_tokens
+        # The marker stays: the database is still the one the run before left.
+        rm -f -- "$RESTORE_TOKENS"
         log "reading the API tokens from the database again, not from a restore that did not finish"
     fi
     if restore_set_is_kept; then
@@ -1010,7 +1067,7 @@ do_restore() {
         #
         log "  skipped  a run before this one already dumped the database it replaces"
     elif ! ( dump_before_restore "$dump" ); then
-        forget_restore_tokens
+        if (( resumed )); then rm -f -- "$RESTORE_TOKENS"; else forget_restore_tokens; fi
         resume_claims
         start_units "${now[@]}"
         remember_stopped "${before[@]}"
@@ -1065,13 +1122,18 @@ do_restore() {
 
     step_log "Holding waiting jobs, ending sessions, revoking revived API tokens"
     do_after_restore "$tokens"
+    replaced=""
+    [[ ! -s "$RESTORE_REPLACED" ]] || replaced="$(<"$RESTORE_REPLACED")"
+    #
+    # The database is proven and held: the marker goes before anything starts
+    # (code review 26-12-12, E1), so a unit that fails to start is repaired on
+    # a finished restore rather than holding it open.
+    #
+    forget_restore_tokens
 
     step_log "Starting what was stopped"
     start_units "${stopped[@]}"
     remember_stopped
-    replaced=""
-    [[ ! -s "$RESTORE_REPLACED" ]] || replaced="$(<"$RESTORE_REPLACED")"
-    forget_restore_tokens
 
     collector="$(systemctl show -p User --value haprion-traffic-collector.service 2>/dev/null || true)"
     if [[ -n "$collector" && -r "$COLLECTOR_CONFIG" && -x "$COLLECTOR_COMMAND" ]]; then

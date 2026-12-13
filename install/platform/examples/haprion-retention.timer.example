@@ -1,6 +1,11 @@
 [Unit]
 Description=Daily pruning for Haprion
 
+# Not while a database restore is unfinished (code review 26-12-12, E1): the
+# marker haprion-backup writes before pg_restore and removes once the restored
+# database is proven and its jobs are held.
+ConditionPathExists=!/var/lib/haprion/database-restore/restoring
+
 [Timer]
 # After the daily dump rather than before it, so the newest dump still holds the
 # rows this removes. A week of job rows is small; losing the ability to read

@@ -15,6 +15,12 @@ Type=oneshot
 User=COLLECTOR_USER
 Group=COLLECTOR_USER
 
+# Not while a database restore is unfinished (code review 26-12-12, E1): the
+# marker haprion-backup writes before pg_restore and removes once the restored
+# database is proven and its jobs are held. `+` runs it as root and outside the
+# sandbox, since only root may look in the marker's directory. Exit 1 skips the
+# start, and the journal says what to run.
+ExecCondition=+/bin/sh -c 'test ! -e /var/lib/haprion/database-restore/restoring || { echo "A database restore has not finished, so this is not started. Run  sudo haprion-backup restore <dump>  again, or  sudo haprion-backup after-restore" >&2; exit 1; }'
 ExecStart=/opt/haprion/current/bin/haprion-traffic-collector --config /etc/haprion/traffic-collector.json
 # Memory (B357): at most 212 MB, before the chain was bounded by bytes, and
 # 134 MB since (measured 26-10-23); a record is at most 16 KiB. Stopped, not

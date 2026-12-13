@@ -261,6 +261,9 @@ tomllib.loads(sys.stdin.read())' \
 #
 # Read by hold_release_lock, which refuses while it exists.
 RESTORE_STOPPED=/run/haprion/restore-stopped
+# And RESTORE_MARKER, there from pg_restore until the database is proven: a
+# reboot empties /run, not this (code review 26-12-12, E1).
+RESTORE_MARKER=/var/lib/haprion/database-restore/restoring
 RELEASE_LOCK=/run/haprion/ui-release.lock
 #
 # One change of the UI release at a time (review 26-10-29, A10): an update,
@@ -302,7 +305,7 @@ hold_release_lock() {
     # would start the worker on them. Said before anything is paused, migrated
     # or switched (review 26-10-30, F1, U3).
     #
-    if [[ -e "$RESTORE_STOPPED" ]]; then
+    if [[ -e "$RESTORE_STOPPED" || -e "$RESTORE_MARKER" ]]; then
         again="Run it again first: sudo haprion-backup restore <dump>"
         [[ -z "${DPKG_MAINTSCRIPT_PACKAGE:-}" ]] || again+=", then: sudo dpkg --configure -a"
         die "a restore stopped the services and did not finish; nothing was changed.

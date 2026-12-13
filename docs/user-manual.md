@@ -7891,7 +7891,7 @@ next run rather than waiting for the next renewal of some certificate.
 
 When you issue a certificate, you supply only a domain, a challenge method and targets the registry
 already knows. Everything else certbot is told is fixed - `certonly`, the lineage name (which is the
-certificate ID), `--key-type ecdsa --elliptic-curve secp256r1`, non-interactive, directory hooks off for this one run - or read from
+certificate ID), `--key-type ecdsa --elliptic-curve secp384r1`, non-interactive, directory hooks off for this one run - or read from
 the `acme:` block of the runtime policy:
 
 ```yaml
@@ -8062,8 +8062,9 @@ rerun step 07 from a `haprion-ui` package that has them before running step 14.
 so the issue helper runs it too. An upgrade is a newer `haprion-certbot` package, a few times a year. It is
 built from an updated `certbot/uv.lock` (`uv lock --upgrade` in `certbot/`), and installing it runs step 14
 with the same gate. The project's nightly upstream watch opens an issue when a newer certbot is out; it
-never lifts it by itself. A renewal names the curve too, so an upgrade that changes certbot's default
-changes no key.
+never lifts it by itself. Certificates certbot issues get a P-384 key, and a renewal names the curve
+too: a certificate issued on P-256 gets a P-384 key at its next renewal, and an upgrade that changes
+certbot's default changes no key.
 
 - A plugin that no longer resolves against the newer certbot drops out of the lock, and so out of what the
   interface offers.

@@ -61,28 +61,45 @@ the attacker's knowledge of those keys to the new machine. Instead:
 
 **A management host you suspect is compromised.** Root there reaches every cluster and holds every
 key it distributes ([PRIVILEGE.md](PRIVILEGE.md)). A host backup or a database dump brings the same
-secrets back, so a restore alone does not end it. Take the host off the network, bring up its
-replacement from a backup taken before the compromise or as a new installation, and replace what the old
-one held:
+secrets back, so a restore alone does not end it. Take the host off the network.
 
-1. **The keys to the nodes.** A new installation makes new ones: join each node to it with a new block,
-   `sudo haprion-node-key --again` on the node, and the join replaces every key the old host had there. A
-   host brought back from a backup still has the old keys: make a new pair for each purpose and put it on
-   every node with `sudo haprion-node-prepare --key <purpose>=<public key>`
-   ([SSH identities](user-manual.md#ssh-identities)).
-2. **Every certificate's key.** **Renew…** under *Certificates* issues a certbot certificate again with
+A new installation is the way: it makes a new SSH host key and new installation keys. A manager taken
+from a backup carries the old SSH host key and the old keys that seal stored secrets, and whoever had
+root has copies of both. Then replace what the old host held:
+
+1. **The keys of every node.** Whoever had root also has every node's archive, with its SSH host
+   key and its fetch keys. On each node:
+   - Make the node's SSH host key new: `sudo rm /etc/ssh/ssh_host_*`, `sudo ssh-keygen -A`, then
+     `sudo systemctl restart ssh.socket` (`ssh.service` when the socket is not active).
+   - `sudo haprion-node-key --new-keys` makes new fetch keys and prints a block with the new host key.
+     The node fetches nothing until a manager has joined that block.
+   - On the new manager, add the node with the block
+     ([Adding and removing a node](user-manual.md#adding-and-removing-a-node)).
+
+   A manager from a backup still has the node. *Add a node* refuses it: remove the node, then add the
+   block. A cluster keeps its last node, so use a new installation for a cluster of one.
+2. **The node archives from before the break-in.** A restore puts the keys in an archive back. Delete
+   every archive made before the keys were changed (`haprion-list-backups -c <cluster>` lists them),
+   then take a new one per cluster: `sudo haprion-state-backup -c <cluster>`.
+3. **On a manager from a backup: its SSH host key.** Make it new as on a node: `sudo rm /etc/ssh/ssh_host_*`,
+   `sudo ssh-keygen -A`, restart ssh. A node takes the new one when its block is joined, as in 1.
+4. **On a manager from a backup: the key pair that seals stored secrets.** Make a new pair and enter
+   the secrets again, as under
+   [The DNS profile key pair](user-manual.md#the-dns-profile-key-pair) (*Replacing the key*). Points
+   6 and 10 below then enter them again.
+5. **Every certificate's key.** **Renew…** under *Certificates* issues a certbot certificate again with
    a new key (`sudo haprion-cert-renew --acme-now <id>`); an imported one needs a new certificate from its
    CA. Revoke the old ones where the CA allows it.
-3. **The DNS provider credentials.** Make new tokens at each provider, replace them under
+6. **The DNS provider credentials.** Make new tokens at each provider, replace them under
    *Certificates → DNS profiles*, and delete the old tokens at the provider.
-4. **The sign-in provider's client secret.** Make a new one at the provider and enter it under
+7. **The sign-in provider's client secret.** Make a new one at the provider and enter it under
    *Settings → Users → OIDC configuration*.
-5. **API tokens.** Revoke every token under *Settings → API tokens* and make new ones.
-6. **The receivers' passwords.** Give each https receiver a new one
+8. **API tokens.** Revoke every token under *Settings → API tokens* and make new ones.
+9. **The receivers' passwords.** Give each https receiver a new one
    (`sudo haprion-cert-receiver secret <receiver>`) and put it on the receiver.
-7. **The other secrets it held:** a BMC's account, a blocklist source's password or token, an NDES
+10. **The other secrets it held:** a BMC's account, a blocklist source's password or token, an NDES
    server's challenge. Change each where it is issued, and enter it again.
-8. **Local passwords.** Change every local account's password under *Settings → Users*.
+11. **Local passwords.** Change every local account's password under *Settings → Users*.
 
 **No usable archive.** Archives are kept for a bounded number of runs per node (14 unless the
 *Node backups* page sets another count), and every one may postdate the fault you are recovering

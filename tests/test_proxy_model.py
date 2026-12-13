@@ -8,6 +8,7 @@ practically useless.
 
 from __future__ import annotations
 
+import dataclasses
 import unittest
 from typing import Any
 
@@ -18,12 +19,14 @@ from haprion.proxy_model import (
     HTTP_ONLY_KEYS,
     NAME,
     PROXY_KEYS,
+    REDIRECT_STATUS,
     SYSLOG_REFUSED_KEYS,
     TCP_ONLY_KEYS,
     DynamicBlock,
     Health,
     ModelError,
     RateLimit,
+    Redirect,
     WafException,
     load_proxy,
     name_refusal,
@@ -303,9 +306,6 @@ class AWholeSiteMayRedirect(unittest.TestCase):
             load_proxy("shop", self.keeping("https://shop.example.com/new"))
         self.assertIn("redirect loop", str(caught.exception))
 
-    def test_a_route_to_a_backend_still_needs_the_backend(self) -> None:
-        text = MINIMAL.decode()
-        with self.assertRaises(ModelError) as caught:
     def test_a_location_a_browser_reads_to_another_host_is_refused(self) -> None:
         """Review 26-12-13, GA-04: `\\` is `/` to a browser, and `user@` hides the host."""
 
@@ -322,6 +322,9 @@ class AWholeSiteMayRedirect(unittest.TestCase):
             self.assertIn("backslash or a user name", str(caught.exception))
         load_proxy("shop", self.keeping("https://example.net/a@b", keep="false"))
 
+    def test_a_route_to_a_backend_still_needs_the_backend(self) -> None:
+        text = MINIMAL.decode()
+        with self.assertRaises(ModelError) as caught:
             load_proxy("shop", text[: text.index("backends:")].encode())
         self.assertIn("names no backend", str(caught.exception))
 
@@ -1972,8 +1975,17 @@ class ARedirectMayNotLeadBackToItself(unittest.TestCase):
         )
 
     @staticmethod
-    def redirect(path: str, location: str, match: str = "exact") -> str:
-        return f"  - path: {path}\n    match: {match}\n    redirect:\n      location: {location}\n"
+    def redirect(
+        path: str,
+        location: str,
+        match: str = "exact",
+        keep: bool = False,
+        status: int = 301,
+    ) -> str:
+        return (
+            f"  - path: {path}\n    match: {match}\n    redirect:\n      location: {location}\n"
+            f"      status: {status}\n" + ("      keep_path: true\n" if keep else "")
+        )
 
     def assert_loop(self, document: bytes) -> None:
         with self.assertRaises(ModelError) as raised:
@@ -2008,6 +2020,56 @@ class ARedirectMayNotLeadBackToItself(unittest.TestCase):
                 + self.redirect("/b", "https://shop.example.com/a")
             )
         )
+
+    def keeping_loop(self, keep: bool = True, status: int = 301) -> bytes:
+        """`/b/c` goes to `/a/c`, which keeps its path and goes back to `/b/c` (review 26-12-13, GA-01)."""
+
+        return self.routes(
+            self.redirect("/a", "https://shop.example.com/b", "prefix", keep, status)
+            + self.redirect("/b/c", "https://shop.example.com/a/c", "prefix", False, status)
+        )
+
+    def test_a_loop_that_keeps_the_path_is_refused(self) -> None:
+        self.assert_loop(self.keeping_loop())
+
+    def test_the_same_redirects_that_do_not_keep_the_path_are_no_loop(self) -> None:
+        load_proxy("shop", self.keeping_loop(keep=False))
+
+    def test_a_redirect_that_keeps_the_path_to_a_route_that_answers_is_no_loop(self) -> None:
+        load_proxy(
+            "shop",
+            self.routes(
+                self.redirect("/old", "https://shop.example.com/", "prefix", keep=True)
+                + "  - path: /\n    match: exact\n    backend: web\n"
+            ),
+        )
+
+    def test_every_field_of_a_redirect_is_tried_against_the_loop_check(self) -> None:
+        """Review 26-12-13, GA-01: a field `Redirect` gains and nothing here tries fails.
+
+        The loop check reads where a redirect goes through the one rule
+        (`route_match.redirect_hop`), and each field says here how it may
+        change the answer.
+        """
+
+        def location() -> None:
+            self.assert_loop(self.routes(self.redirect("/docs", "https://shop.example.com/docs/")))
+            load_proxy("shop", self.routes(self.redirect("/docs", "https://example.net/docs/")))
+
+        def status() -> None:
+            for code in REDIRECT_STATUS:
+                with self.subTest(status=code):
+                    self.assert_loop(self.keeping_loop(status=code))
+
+        def keep_path() -> None:
+            self.assert_loop(self.keeping_loop(keep=True))
+            load_proxy("shop", self.keeping_loop(keep=False))
+
+        tried = {"location": location, "status": status, "keep_path": keep_path}
+        self.assertEqual({field.name for field in dataclasses.fields(Redirect)}, set(tried))
+        for name, case in tried.items():
+            with self.subTest(name):
+                case()
 
     def test_a_port_of_its_own_is_not_followed(self) -> None:
         """`https://<own name>:8443/` may be a service outside Haprion (review 26-12-12, L2)."""

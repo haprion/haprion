@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
-from haprion.proxy_model import FORBIDDEN_IN_VALUE, Route
+from haprion.proxy_model import FORBIDDEN_IN_VALUE, Route, redirect_destination
 from haprion.proxy_model import HEADER_NAME as MODEL_HEADER_NAME
 
 #
@@ -212,6 +212,20 @@ def redirect_target(route: Route, target: str) -> str:
     if not rest.startswith("/"):
         return redirect.location + rest + query
     return redirect.location.rstrip("/") + rest + query
+
+
+def redirect_hop(route: Route, request: str) -> tuple[str, str] | None:
+    """The host and path `request` reaches when `route` redirects it, or None.
+
+    What every reader that follows a redirect asks, so they read one rule
+    (review 26-12-13, GA-01): `redirect_target` says the address, and
+    `redirect_destination` says whether Haprion could be what answers it. The
+    model follows a redirect within its object with this and the generator
+    across the cluster's objects; a field added to `Redirect` that changes
+    where it goes changes both at once.
+    """
+
+    return redirect_destination(redirect_target(route, request))
 
 
 def header_name_is_usable(name: str) -> bool:

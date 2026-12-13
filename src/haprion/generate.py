@@ -70,6 +70,7 @@ from haprion.proxy_model import (
     DEFAULT_FAST_INTERVAL,
     OUTSIDE_HAPROXY,
     OWN_PORT,
+    REDIRECT_FOLLOW_LIMIT,
     URL_PLACEHOLDER,
     WAF_APPLICATIONS,
     WAF_PATH_ANY,
@@ -90,14 +91,13 @@ from haprion.proxy_model import (
     certificate_uses,
     is_range,
     is_wildcard,
-    redirect_destination,
     server_name,
     wildcard_expression,
     wildcard_matches,
 )
 from haprion.release_layout import CRT_LIST_TARGET, TLS_TARGET
 from haprion.reservations import NOTHING_RESERVED, Reservations
-from haprion.route_match import order_routes, select
+from haprion.route_match import order_routes, redirect_hop, select
 from haprion.tls_policy import (
     BACKEND_POLICIES,
     TLS_POLICIES,
@@ -2135,7 +2135,9 @@ def _refuse_redirect_loops(proxies: Sequence[Proxy]) -> None:
     the cluster gives its host to - an exact name before a `*.suffix` one, as
     the frontend decides (B278); names are the cluster's one each
     (`_refuse_shared_hostnames`) - to the route that wins its path there, and
-    on while that is a redirect too. It stops where the address leaves the
+    on while that is a redirect too. Each redirect route is followed with its
+    own path as the request, and a hop is read as HAProxy answers it, `keep_path`
+    included (`route_match.redirect_hop`). It stops where the address leaves the
     cluster: a name no object has, or a port other than 80 and 443
     (`redirect_destination`). Back at the route it started from, the browser
     would go round until it gives up, so it is refused, in the form a page
@@ -2152,31 +2154,34 @@ def _refuse_redirect_loops(proxies: Sequence[Proxy]) -> None:
     wildcard = [proxy for proxy in web if any(is_wildcard(name) for name in proxy.hostnames)]
     ordered = {proxy.name: order_routes(proxy.routes) for proxy in web}
 
-    def onward(location: str) -> tuple[Proxy, Route] | None:
-        destination = redirect_destination(location)
-        if destination is None:
+    def onward(route: Route, request: str) -> tuple[Proxy, Route, str] | None:
+        hop = redirect_hop(route, request)
+        if hop is None:
             return None
-        host, path = destination
+        host, path = hop
         owner = exact.get(host) or next(
             (proxy for proxy in wildcard if answers_for(proxy.hostnames, host)), None
         )
         if owner is None:
             return None
         chosen = select(ordered[owner.name], path)
-        return None if chosen is None else (owner, chosen)
+        return None if chosen is None else (owner, chosen, path)
 
     for proxy in web:
         for index, route in enumerate(proxy.routes):
             if route.redirect is None:
                 continue
             passed: list[str] = []
-            current: tuple[Proxy, Route] | None = (proxy, route)
-            seen: list[Route] = []
-            while current is not None and current[1].redirect is not None:
-                if any(current[1] is earlier for earlier in seen):
-                    break
-                seen.append(current[1])
-                current = onward(current[1].redirect.location)
+            current: tuple[Proxy, Route, str] | None = (proxy, route, route.path)
+            seen: set[tuple[int, str]] = set()
+            while (
+                current is not None
+                and current[1].redirect is not None
+                and (id(current[1]), current[2]) not in seen
+                and len(seen) < REDIRECT_FOLLOW_LIMIT
+            ):
+                seen.add((id(current[1]), current[2]))
+                current = onward(current[1], current[2])
                 if current is None:
                     break
                 if current[1] is route:
@@ -4943,16 +4948,21 @@ def _redirect_rules(route: Route) -> list[str]:
     byte after it: the route matched because the path begins with it, byte for
     byte, so `bytes` takes exactly the rest - no pattern, whose commas and
     brackets a path may hold. `route_match.redirect_target` says the same.
-    """
-
-    redirect = route.redirect
-    assert redirect is not None  # noqa: S101 - only redirect routes are written here
-    location = _header_value(redirect.location)
 
     A location that ends in `/` loses it when a path follows, so the slash is
     not doubled, and keeps it when none does (review 26-12-13, GA-03): a
     request for the route's own path, with or without a query, is the first
     line's and gets the location as written.
+    """
+
+    redirect = route.redirect
+    assert redirect is not None  # noqa: S101 - only redirect routes are written here
+    location = _header_value(redirect.location)
+    code = f"code {redirect.status}"
+
+    def rule(address: str, condition: str = "") -> str:
+        return f"    http-request redirect location '{address}' {code}{condition}"
+
     if not redirect.keep_path:
         return [rule(location)]
     if route.path == "/":
@@ -4964,11 +4974,6 @@ def _redirect_rules(route: Route) -> list[str]:
         rule(location + rest, f" if {{ path -m str {route.path} }}"),
         rule(location.rstrip("/") + rest),
     ]
-
-    code = f"code {redirect.status}"
-
-    def rule(address: str, condition: str = "") -> str:
-        return f"    http-request redirect location '{address}' {code}{condition}"
 
 
 def _header_value(value: str) -> str:

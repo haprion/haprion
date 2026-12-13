@@ -451,7 +451,8 @@ on the form, or *Redirect*, which sends the whole site elsewhere. Each other rou
   a 307 or 308 it does not.
 - A redirect whose *Redirect to* leads back to itself is refused, also through another redirect, in this
   object or in another object of the cluster. `/docs` to `https://<the site>/docs/` would send the browser
-  round until it gave up. The scheme does not matter. A *Redirect to* on a port other than 80 or 443 is not
+  round until it gave up. The scheme does not matter, and with *Keep the path* the address the browser is
+  sent to is the one followed, starting from the route's own path. A *Redirect to* on a port other than 80 or 443 is not
   followed, since something other than the cluster may answer there.
 
 The most specific route wins, whatever order the cards are in: the deepest path first, and an exact route

@@ -2039,14 +2039,16 @@ def _refuse_redirect_loops(
 
     A route takes its path with one trailing slash, so `/docs` exact sends
     `/docs/` to itself, and the browser goes round until it gives up.
-    `haproxy -c` reads a valid file. So the model follows each redirect that
-    names one of the object's own hostnames, a wildcard included, to the route
-    that wins for its path, and on through every further redirect of the same
-    kind. The scheme is not consulted: a redirect to http comes back through
-    *Redirect HTTP* to the same path. A port other than 80 and 443 is not
-    followed: what listens there is not this object's to say. A loop through
-    other objects is the generator's, which sees them all
-    (`generate._refuse_redirect_loops`).
+    `haproxy -c` reads a valid file. So the model follows a request, starting
+    in each redirect route with the route's own path, to where the redirect
+    sends it (`route_match.redirect_hop`, the rule HAProxy and the path test
+    use: `keep_path` and all). A host that is one of the object's own names, a
+    wildcard included, is followed to the route that wins for the path, and on
+    through every further redirect. The scheme is not consulted: a redirect to
+    http comes back through *Redirect HTTP* to the same path. A port other
+    than 80 and 443 is not followed: what listens there is not this object's
+    to say. A loop through other objects is the generator's, which sees them
+    all (`generate._refuse_redirect_loops`).
     """
 
     #
@@ -2057,19 +2059,39 @@ def _refuse_redirect_loops(
 
     ordered = route_match.order_routes(routes)
     for index, route in enumerate(routes):
-        seen: list[Route] = []
+        if route.redirect is None:
+            continue
+        seen: set[tuple[int, str]] = set()
         current: Route | None = route
-        while current is not None and current.redirect is not None and current not in seen:
-            seen.append(current)
-            path = _own_path(current.redirect.location, hostnames)
-            current = None if path is None else route_match.select(ordered, path)
+        request = route.path
+        while (
+            current is not None
+            and current.redirect is not None
+            and (id(current), request) not in seen
+            and len(seen) < REDIRECT_FOLLOW_LIMIT
+        ):
+            seen.add((id(current), request))
+            hop = route_match.redirect_hop(current, request)
+            if hop is None or not answers_for(hostnames, hop[0]):
+                break
+            request = hop[1]
+            current = route_match.select(ordered, request)
             if current is route:
                 raise ModelError(
                     f"{name}.routes[{index}].redirect.location leads back to this route, "
-                    f"{route.path}: a redirect loop (a route ignores a trailing slash)",
+                    f"{route.path}: a redirect loop (a route takes its path with one trailing "
+                    "slash)",
                     subject=name,
                     routes=(index,),
                 )
+
+
+#
+# The most hops a redirect is followed. A `keep_path` loop that grows the path
+# never repeats a request, so the walk ends here and the loop is found by
+# coming back to the route it started from.
+#
+REDIRECT_FOLLOW_LIMIT = 64
 
 
 def redirect_destination(location: str) -> tuple[str, str] | None:
@@ -2099,15 +2121,6 @@ def answers_for(hostnames: Iterable[str], host: str) -> bool:
     return any(host == own or wildcard_matches(own, host) for own in hostnames)
 
 
-def _own_path(location: str, hostnames: tuple[str, ...]) -> str | None:
-    """The path of a redirect's target when its host is one of the object's names."""
-
-    destination = redirect_destination(location)
-    if destination is None or not answers_for(hostnames, destination[0]):
-        return None
-    return destination[1]
-
-
 def _redirect(value: Any, location: str) -> Redirect | None:
     if value is None:
         return None
@@ -2116,6 +2129,18 @@ def _redirect(value: Any, location: str) -> Redirect | None:
     target = data.get("location")
     if not isinstance(target, str) or not target.startswith(("http://", "https://")):
         raise ModelError(f"{location}.location must be an absolute http or https URL")
+    #
+    # An address Python and a browser read to different hosts (review 26-12-13,
+    # GA-04): a browser takes `\` for `/` in an http(s) address, so
+    # `https://a.example.com\@b.example.net/` is `a.example.com` to it and
+    # `b.example.net` to `urlsplit`, which the loop check follows. A user name
+    # before the host (`user@`, `user:pw@`) is read the same way by both, but a
+    # browser warns about it or drops it, and no address needs one.
+    #
+    if "\\" in target or "@" in re.split(r"[/?#]", target.partition("//")[2], maxsplit=1)[0]:
+        raise ModelError(
+            f"{location}.location may not contain a backslash or a user name before the host"
+        )
     #
     # A host and a port that is one (review 26-12-12, L2): `http://` and
     # `https:///destination` passed the prefix test above and sent the browser
@@ -2130,18 +2155,6 @@ def _redirect(value: Any, location: str) -> Redirect | None:
     if not host or not (HOSTNAME.fullmatch(host) or _is_address(host)):
         raise ModelError(f"{location}.location names no host: {target}")
     if port == 0:
-    # An address Python and a browser read to different hosts (review 26-12-13,
-    # GA-04): a browser takes `\` for `/` in an http(s) address, so
-    # `https://a.example.com\@b.example.net/` is `a.example.com` to it and
-    # `b.example.net` to `urlsplit`, which the loop check follows. A user name
-    # before the host (`user@`, `user:pw@`) is read the same way by both, but a
-    # browser warns about it or drops it, and no address needs one.
-    #
-    if "\\" in target or "@" in re.split(r"[/?#]", target.partition("//")[2], maxsplit=1)[0]:
-        raise ModelError(
-            f"{location}.location may not contain a backslash or a user name before the host"
-        )
-    #
         raise ModelError(f"{location}.location has a port that is not one: {target}")
     if (
         any(character in target for character in FORBIDDEN_IN_VALUE)

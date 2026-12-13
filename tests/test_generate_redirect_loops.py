@@ -6,13 +6,14 @@ generator has every object in view and follows the redirect across them.
 
 from __future__ import annotations
 
+import dataclasses
 import unittest
 from typing import Any
 
 from haprion import exit_codes
 from haprion.generate import GeneratorError, generate
 from haprion.golden import GOLDEN, arguments
-from haprion.proxy_model import ModelError, Proxy, load_proxy
+from haprion.proxy_model import REDIRECT_STATUS, ModelError, Proxy, Redirect, load_proxy
 
 CASE = GOLDEN / "minimal"
 
@@ -29,8 +30,22 @@ def proxy(name: str, hostnames: str, routes: str) -> Proxy:
     )
 
 
-def redirect(path: str, location: str, match: str = "prefix") -> str:
-    return f"  - path: {path}\n    match: {match}\n    redirect:\n      location: {location}\n"
+def redirect(
+    path: str, location: str, match: str = "prefix", keep: bool = False, status: int = 301
+) -> str:
+    return (
+        f"  - path: {path}\n    match: {match}\n    redirect:\n      location: {location}\n"
+        f"      status: {status}\n" + ("      keep_path: true\n" if keep else "")
+    )
+
+
+def moved(name: str, hostnames: str, routes: str) -> Proxy:
+    """An object whose every route redirects, as a site that has moved is."""
+
+    return load_proxy(
+        name,
+        f"schema: 1\nname: {name}\nhostnames: {hostnames}\nlisten:\n  protocol: http\nroutes:\n{routes}".encode(),
+    )
 
 
 class ALoopThroughOtherObjectsIsRefused(unittest.TestCase):
@@ -108,6 +123,77 @@ class ALoopThroughOtherObjectsIsRefused(unittest.TestCase):
             ],
             **self.options(),
         )
+
+
+class ALoopThatKeepsThePathIsFollowedAsHaproxyAnswers(unittest.TestCase):
+    """Review 26-12-13, GA-01: the check reads a hop the way the redirect is written."""
+
+    def options(self) -> dict[str, Any]:
+        return arguments(CASE)
+
+    def refusal(self, proxies: list[Proxy]) -> str:
+        with self.assertRaises(GeneratorError) as raised:
+            generate(proxies, **self.options())
+        return str(raised.exception)
+
+    def flight(self, keep: bool = True, status: int = 301) -> list[Proxy]:
+        """The site moved to `b`, which still sends `/legacy` back to `a`."""
+
+        return [
+            moved(
+                "a",
+                "[a.example.com]",
+                redirect("/", "https://b.example.com/", keep=keep, status=status),
+            ),
+            proxy("b", "[b.example.com]", redirect("/legacy", "https://a.example.com/legacy")),
+        ]
+
+    def test_a_moved_site_that_sends_a_path_back_is_refused(self) -> None:
+        self.assertIn("redirect loop", self.refusal(self.flight()))
+
+    def test_the_same_redirect_that_does_not_keep_the_path_is_no_loop(self) -> None:
+        generate(self.flight(keep=False), **self.options())
+
+    def test_a_moved_site_whose_new_root_answers_is_no_loop(self) -> None:
+        generate(
+            [
+                moved(
+                    "a", "[a.example.com]", redirect("/old", "https://b.example.com/", keep=True)
+                ),
+                proxy("b", "[b.example.com]", ""),
+            ],
+            **self.options(),
+        )
+
+    def test_every_field_of_a_redirect_is_tried_against_the_loop_check(self) -> None:
+        def location() -> None:
+            self.assertIn("redirect loop", self.refusal(self.flight()))
+            generate(
+                [
+                    moved(
+                        "a", "[a.example.com]", redirect("/", "https://c.example.com/", keep=True)
+                    ),
+                    proxy(
+                        "b", "[b.example.com]", redirect("/legacy", "https://a.example.com/legacy")
+                    ),
+                ],
+                **self.options(),
+            )
+
+        def status() -> None:
+            for code in REDIRECT_STATUS:
+                with self.subTest(status=code):
+                    self.assertIn("redirect loop", self.refusal(self.flight(status=code)))
+
+        def keep_path() -> None:
+            self.assertIn("redirect loop", self.refusal(self.flight(keep=True)))
+            generate(self.flight(keep=False), **self.options())
+
+        tried = {"location": location, "status": status, "keep_path": keep_path}
+        self.assertEqual({field.name for field in dataclasses.fields(Redirect)}, set(tried))
+        for name, case in tried.items():
+            with self.subTest(name):
+                case()
 
 
 class ARefusalSaysWhichRoutesItIsAbout(unittest.TestCase):

@@ -13138,6 +13138,148 @@ class TheTrafficLogPageReadsWhatPostgresqlMatches(unittest.TestCase):
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")
+class TheAddressIndexBuildCanBeRunAgain(unittest.TestCase):
+    """0135 builds the index on each day that exists, and a stop anywhere in it is run again.
+
+    The block commits what ran before it and the stamp is written after, so a
+    revision that did more than build the indexes could not be run again
+    (review 26-12-13, GB-01). The day's index is 0133's, made for a day the
+    function makes; here the days are made at 0134 and their index is taken
+    away, as it is for a day from before.
+    """
+
+    NAME = "haprion_index_build_gb01"
+    REPOSITORY = Path(__file__).resolve().parents[2]
+    VALID_ON_EVERY_DAY = (
+        "select p.relname, coalesce(bool_or(x.indisvalid) filter (where c.relname like"
+        " '%\\_server\\_address'), false)"
+        "  from pg_inherits i join pg_class p on p.oid = i.inhrelid"
+        "  left join pg_index x on x.indrelid = p.oid"
+        "  left join pg_class c on c.oid = x.indexrelid"
+        " where i.inhparent = 'traffic_log'::regclass group by p.relname order by p.relname"
+    )
+
+    def setUp(self) -> None:
+        self.socket = os.environ["HAPRION_UI_TEST_DATABASE_SOCKET"]
+        self.role = os.environ["HAPRION_UI_TEST_MIGRATION_ROLE"]
+        self.superuser(f'drop database if exists "{self.NAME}"', maintenance=True)
+        self.superuser(f'create database "{self.NAME}" owner "{self.role}"', maintenance=True)
+        self.addCleanup(
+            self.superuser, f'drop database if exists "{self.NAME}" with (force)', maintenance=True
+        )
+        self.superuser("create extension pg_trgm")
+        self.environment = {
+            **os.environ,
+            "HAPRION_UI_DATABASE_URL": (
+                f"postgresql+psycopg://{self.role}@/{self.NAME}?host={self.socket}"
+            ),
+        }
+
+    def superuser(self, statement: str, *, maintenance: bool = False) -> None:
+        dsn = DSN if maintenance else psycopg.conninfo.make_conninfo(DSN, dbname=self.NAME)
+        with psycopg.connect(dsn, autocommit=True) as c:
+            c.execute(statement)
+
+    def alembic(self, *arguments: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(  # noqa: S603 - this environment's alembic, fixed arguments
+            [sys.executable, "-m", "alembic", *arguments],
+            cwd=self.REPOSITORY / "ui",
+            env=self.environment,
+            check=check,
+            capture_output=True,
+        )
+
+    def scratch(self) -> psycopg.Connection:
+        return psycopg.connect(f"dbname={self.NAME} host={self.socket} user={self.role}")
+
+    def days_without_their_index(self, ahead: tuple[int, ...]) -> list[str]:
+        """Days at 0134 as a day from before 0133 is: there, with no address index."""
+
+        self.alembic("upgrade", "0134")
+        with self.scratch() as connection:
+            made = []
+            for day in ahead:
+                row = connection.execute(
+                    "select traffic_log_partition(current_date + %s)", (day,)
+                ).fetchone()
+                made.append(row[0] if row else "")
+            for name in made:
+                connection.execute(f'drop index "{name}_server_address"')
+            connection.commit()
+        return made
+
+    def valid_on_every_day(self) -> dict[str, bool]:
+        with self.scratch() as connection:
+            return dict(connection.execute(self.VALID_ON_EVERY_DAY).fetchall())
+
+    def not_valid_on(self) -> list[str]:
+        return sorted(day for day, valid in self.valid_on_every_day().items() if not valid)
+
+    def test_the_days_that_exist_get_the_index_after_0133_has_run(self) -> None:
+        made = self.days_without_their_index((20, 21, 22))
+        before = self.valid_on_every_day()
+        self.assertEqual([name for name in made if before[name]], [], before)
+        self.assertEqual(set(made) - set(self.not_valid_on()), set())
+
+        self.alembic("upgrade", "head")
+
+        self.assertEqual(set(made) - set(self.valid_on_every_day()), set())
+        self.assertEqual(self.not_valid_on(), [])
+
+    def test_an_index_a_stopped_build_left_invalid_is_dropped_and_made_again(self) -> None:
+        made = self.days_without_their_index((20, 21, 22))
+        with self.scratch() as connection:
+            connection.execute(
+                f'create index "{made[1]}_server_address" on "{made[1]}"'
+                " using gin (server_address gin_trgm_ops) where server_address is not null"
+            )
+            connection.commit()
+        self.superuser(
+            "update pg_index set indisvalid = false"  # noqa: S608 - fixed names
+            f" where indexrelid = '\"{made[1]}_server_address\"'::regclass"
+        )
+        self.assertFalse(self.valid_on_every_day()[made[1]])
+
+        self.alembic("upgrade", "head")
+
+        self.assertEqual(set(made) - set(self.valid_on_every_day()), set())
+        self.assertEqual(self.not_valid_on(), [])
+
+    def test_a_day_dropped_in_the_middle_of_the_build_is_passed_over(self) -> None:
+        made = self.days_without_their_index((20, 21, 22))
+        gone = made[1]
+        holder = psycopg.connect(DSN, dbname=self.NAME)
+        self.addCleanup(holder.close)
+        holder.execute(f'lock table "{gone}" in access exclusive mode')
+        waiting = "wait_event_type = 'Lock' and query like 'create index concurrently%'"
+        migration = subprocess.Popen(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=self.REPOSITORY / "ui",
+            env=self.environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.addCleanup(migration.kill)
+        with psycopg.connect(DSN, dbname=self.NAME, autocommit=True) as watcher:
+            deadline = time.monotonic() + 20
+            while not watcher.execute(
+                f"select 1 from pg_stat_activity where {waiting}"  # noqa: S608 - fixed text
+            ).fetchone():
+                if time.monotonic() > deadline or migration.poll() is not None:
+                    self.fail("the build did not wait on the day that was held")
+                time.sleep(0.1)
+        holder.execute(f'drop table "{gone}"')
+        holder.commit()
+        out, error = migration.communicate(timeout=60)
+
+        self.assertEqual(migration.returncode, 0, (out + error).decode())
+        days = self.valid_on_every_day()
+        self.assertNotIn(gone, days)
+        self.assertEqual({made[0], made[2]} - set(days), set())
+        self.assertEqual(self.not_valid_on(), [], "the other days were built")
+
+
+@unittest.skipUnless(DSN, "run through ui/tools/test-database")
 class ADumpFromBeforeTheHead(unittest.TestCase):
     """Review 26-10-29, A1/B1: a dump from before 0102 stopped `restore` on 03-verify.
 
@@ -13660,6 +13802,10 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
         self.assertTrue(rows)
         self.assertTrue(all(valid for _, valid in rows), rows)
 
+    def test_a_dump_at_0134_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0135 builds the address index on the days that exist and grants nothing (GB-01).
+        self.restored_from("0134", grants_differ=None)
+
     def test_a_dump_at_0133_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0134 adds a blocklist version held for growing too far, and its grants (A3).
         self.restored_from("0133", grants_differ="0133 has no held_at on blocklist_state (0134)")
@@ -13667,6 +13813,9 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
     def test_a_dump_at_0132_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0133 adds where a request went, its grant, its view column and its index per day (A1).
         self.restored_from("0132", grants_differ="0132 has no server_address (0133)")
+        self.every_day_has_its_address_index()
+
+    def every_day_has_its_address_index(self) -> None:
         with self.scratch() as connection:
             row = connection.execute(
                 "select count(*) filter (where c.relname like '%_server_address'), count(*)"

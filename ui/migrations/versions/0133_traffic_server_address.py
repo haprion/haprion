@@ -11,12 +11,9 @@ The column is added empty, which rewrites nothing. Its check is added
 `not valid` and left so: every row before it has no address, so there is
 nothing to read (`test_migration_locks`). The search finds an address as text,
 through a trigram index on each day that holds only rows with one. The
-partition function makes it for the days made from now on; for the days that
-exist it is built after this transaction has committed, one day at a time and
-`concurrently`, which lets the web read and the collector write while it is
-built. On a day from before every row is empty, so it reads the day once and
-stores nothing (18 ms for 400 000 rows, PostgreSQL 18, 26-12-12). A build that
-stopped leaves an invalid index; it is dropped and made again.
+partition function makes it for the days made from now on; 0135 builds it for
+the days that exist. All of this is one transaction, so a failure leaves none
+of it and the migration runs again from the start.
 
 `traffic_log_read` gets the column at its end.
 
@@ -27,7 +24,6 @@ Revises: 0132
 from __future__ import annotations
 
 from alembic import op
-from sqlalchemy import text
 
 revision = "0133"
 down_revision = "0132"
@@ -36,7 +32,7 @@ depends_on = None
 
 ROLLBACK_SAFE = True
 ROLLBACK_SAFE_BECAUSE = (
-    "it adds an empty column, its grant and an index per day; 1.3.8's collector does not "
+    "it adds an empty column, its grant and a view column; 1.3.8's collector does not "
     "write the column, its web reads the view by name, and the partition function it "
     "replaces made every index this one makes but the new"
 )
@@ -138,28 +134,3 @@ create or replace function public.traffic_log_partition(day date) returns text
 def upgrade() -> None:
     op.execute(COLUMN)
     op.execute(PARTITION_FUNCTION)
-    with op.get_context().autocommit_block():
-        connection = op.get_bind()
-        days = connection.execute(
-            text(
-                "select c.relname from pg_inherits i join pg_class c on c.oid = i.inhrelid"
-                " where i.inhparent = 'traffic_log'::regclass order by c.relname"
-            )
-        ).scalars()
-        for day in list(days):
-            index = f"{day}_server_address"
-            invalid = connection.execute(
-                text(
-                    "select not i.indisvalid from pg_index i join pg_class c on c.oid = i.indexrelid"
-                    " where c.relname = :index"
-                ),
-                {"index": index},
-            ).scalar()
-            if invalid:
-                connection.execute(text(f'drop index concurrently if exists "{index}"'))
-            connection.execute(
-                text(
-                    f'create index concurrently if not exists "{index}" on "{day}"'
-                    " using gin (server_address gin_trgm_ops) where server_address is not null"
-                )
-            )

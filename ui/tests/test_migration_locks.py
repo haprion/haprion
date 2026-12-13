@@ -10,10 +10,17 @@ that lets reads and writes go on.
 
 The partitioned tables are read from the migrations themselves, so a table
 added later is held to the rule without anybody adding it here.
+
+A migration that commits mid-way (`autocommit_block`) commits everything before
+the block, and its stamp is written only after `upgrade()` returns: a stop in
+the block leaves what came before and an old stamp, and a run again repeats it
+and fails on what is there. So such a revision has nothing before the block
+(review 26-12-13, GB-01).
 """
 
 from __future__ import annotations
 
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -79,6 +86,35 @@ def checks_that_read_every_row(source: str, tables: set[str], *, inline: bool = 
                     found.append(f"{statement['table']}: {clause[:60]}")
             elif inline and clause[:3].lower() == "add" and INLINE_CHECK.search(clause):
                 found.append(f"{statement['table']}: {clause[:60]}")
+    return found
+
+
+def statements_before_an_autocommit_block(source: str) -> list[str]:
+    """What runs before the block in each function that has one: anything but its docstring."""
+
+    def commits(node: ast.AST) -> bool:
+        return isinstance(node, ast.With) and any(
+            isinstance(item.context_expr, ast.Call)
+            and isinstance(item.context_expr.func, ast.Attribute)
+            and item.context_expr.func.attr == "autocommit_block"
+            for item in node.items
+        )
+
+    found: list[str] = []
+    for function in ast.walk(ast.parse(source)):
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        body = function.body
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            body = body[1:]
+        for index, statement in enumerate(body):
+            if any(commits(node) for node in ast.walk(statement)):
+                found.extend(f"{function.name}: line {before.lineno}" for before in body[:index])
     return found
 
 
@@ -157,6 +193,59 @@ class ACheckOnAPartitionedTableIsAddedNotValid(unittest.TestCase):
             if VALIDATES.search(path.read_text()) and "autocommit_block" not in path.read_text()
         ]
         self.assertEqual(found, [], "validate inside `op.get_context().autocommit_block()`")
+
+
+class ARevisionThatCommitsMidWayHasNothingBeforeTheBlock(unittest.TestCase):
+    def test_no_revision_runs_anything_before_its_autocommit_block(self) -> None:
+        found = [
+            f"{path.name}: {where}"
+            for path in migrations()
+            if "autocommit_block" in path.read_text()
+            for where in statements_before_an_autocommit_block(path.read_text())
+        ]
+        self.assertEqual(
+            found,
+            [],
+            "the block commits what came before it and the stamp is written after: a stop in "
+            "the block cannot be run again; put what precedes it in its own revision",
+        )
+
+    def test_the_rule_sees_what_runs_before_the_block(self) -> None:
+        before = (
+            "def upgrade():\n"
+            "    op.execute('alter table t add column x int')\n"
+            "    with op.get_context().autocommit_block():\n"
+            "        op.execute('select 1')\n"
+        )
+        helper = (
+            "def upgrade():\n"
+            "    prepare()\n"
+            "    with op.get_context().autocommit_block():\n"
+            "        pass\n"
+        )
+        nested = (
+            "def upgrade():\n"
+            "    op.execute('x')\n"
+            "    if True:\n"
+            "        with op.get_context().autocommit_block():\n"
+            "            pass\n"
+        )
+        alone = (
+            "def upgrade():\n"
+            '    """What it does."""\n'
+            "    with op.get_context().autocommit_block():\n"
+            "        op.execute('select 1')\n"
+        )
+        for name, source in {"a statement": before, "a helper": helper, "nested": nested}.items():
+            with self.subTest(name):
+                self.assertTrue(statements_before_an_autocommit_block(source), source)
+        self.assertEqual(statements_before_an_autocommit_block(alone), [])
+
+    def test_the_rule_reads_the_revisions_that_have_a_block(self) -> None:
+        with_a_block = {
+            path.name[:4] for path in migrations() if "autocommit_block" in path.read_text()
+        }
+        self.assertLessEqual({"0131", "0135"}, with_a_block)
 
 
 if __name__ == "__main__":

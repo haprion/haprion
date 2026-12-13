@@ -1015,6 +1015,39 @@ generate_pull_key() {
 }
 
 #
+# Both fetch keys made new (haprion-node-key --new-keys), each beside the old
+# one first: a key that cannot be made removes what was made and leaves both
+# old pairs as they were. Only when both are made are they moved over the old
+# ones, each file in one rename.
+#
+renew_pull_keys() {
+    local config_path="$1" config_comment="$2" cert_path="$3" cert_comment="$4" path
+    install -o root -g root -m 700 -d "$(dirname "$config_path")" "$(dirname "$cert_path")" \
+        || return 1
+    for path in "$config_path" "$cert_path"; do
+        rm -f "${path}.new" "${path}.new.pub"
+    done
+    if ! new_pull_key "$config_path" "$config_comment" || ! new_pull_key "$cert_path" "$cert_comment"; then
+        for path in "$config_path" "$cert_path"; do
+            rm -f "${path}.new" "${path}.new.pub"
+        done
+        echo "  failed   a new fetch key could not be made; the old keys are as they were"
+        return 1
+    fi
+    for path in "$config_path" "$cert_path"; do
+        { mv -f "${path}.new" "$path" && mv -f "${path}.new.pub" "${path}.pub"; } || return 1
+        log "  renewed  ${path}"
+    done
+}
+
+new_pull_key() {
+    local path="$1" comment="$2"
+    ssh-keygen -t ed25519 -N "" -C "$comment" -f "${path}.new" >/dev/null || return 1
+    chown root:root "${path}.new" "${path}.new.pub" || return 1
+    chmod 600 "${path}.new" && chmod 644 "${path}.new.pub"
+}
+
+#
 # node.conf as 04-node-prepare installs it, from the answers already loaded.
 # Its own function so a node restore can be held to it: the restore derives an
 # answers file from an archived node.conf, and a test renders that file back

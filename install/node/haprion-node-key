@@ -4,6 +4,8 @@
 #
 #     sudo haprion-node-key             the block; a new one-time key when the last is used or old
 #     sudo haprion-node-key --again     a new one-time key, also on a node already joined
+#     sudo haprion-node-key --new-keys  new fetch keys and a new one-time key; the node fetches
+#                                       nothing until a manager has joined the block it prints
 #     haprion-node-key --package        what the package runs: which command prints the block
 #
 # Makes what does not depend on any manager - the accounts, the keys this node
@@ -30,9 +32,10 @@ source ./node-lib.sh
 
 need_root
 MODE="${1:-}"
+USAGE="usage: haprion-node-key [--again | --new-keys | --package]"
 case "$MODE" in
-    "" | --again | --package) ;;
-    *) die "usage: haprion-node-key [--again | --package]" ;;
+    "" | --again | --new-keys | --package) [[ $# -le 1 ]] || die "$USAGE" ;;
+    *) die "$USAGE" ;;
 esac
 load_answers ""
 
@@ -76,7 +79,7 @@ join_key_expiry() {
 # A key made before and neither used nor expired is the block's again: the
 # package runs this from its postinst at every upgrade, and a new key would
 # end a block the operator may have copied already, with nothing to say so
-# (review 26-10-24, 10-03). --again always makes a new one.
+# (review 26-10-24, 10-03). --again and --new-keys always make a new one.
 #
 join_key_current() {
     local expires
@@ -93,7 +96,7 @@ join_key_current() {
 # and no mark, a new key is the way on (review 26-10-30, E8 and R2).
 #
 node_state() {
-    if [[ ! -f "$NODE_CONF" || "$MODE" == --again ]]; then
+    if [[ ! -f "$NODE_CONF" || "$MODE" == --again || "$MODE" == --new-keys ]]; then
         echo fresh
     elif join_key_current; then
         echo fresh
@@ -158,12 +161,21 @@ install -d -m 755 "${SETUP_LOG%/*}"
         [[ -f "/home/${user}/.ssh/authorized_keys" ]] \
             || install -o root -g root -m 644 /dev/null "/home/${user}/.ssh/authorized_keys"
     done
-    generate_pull_key "$NODE_CONFIG_PULL_KEY" "haprion config pull"
-    generate_pull_key "$NODE_CERT_PULL_KEY" "haprion cert pull"
+    if [[ "$MODE" == --new-keys ]]; then
+        #
+        # The manager holds the old public keys until it joins the block that
+        # carries these: until then this node's fetches are refused.
+        #
+        renew_pull_keys "$NODE_CONFIG_PULL_KEY" "haprion config pull" \
+            "$NODE_CERT_PULL_KEY" "haprion cert pull" || die "the new fetch keys could not be made"
+    else
+        generate_pull_key "$NODE_CONFIG_PULL_KEY" "haprion config pull"
+        generate_pull_key "$NODE_CERT_PULL_KEY" "haprion cert pull"
+    fi
 
     step "One-time key"
     ensure_dir "$JOIN_DIR" root:root 700
-    if [[ "$MODE" != --again ]] && join_key_current; then
+    if [[ -z "$MODE" ]] && join_key_current; then
         log "  ok       one-time key, not yet used, valid until $(join_key_expiry) UTC"
     else
         rm -f "$JOIN_KEY" "${JOIN_KEY}.pub"
@@ -236,6 +248,10 @@ print("haprion-node-v2:" + encoded.decode())
 PY
 )"
 
+if [[ "$MODE" == --new-keys ]]; then
+    echo
+    echo "This node fetches no configuration or certificates until a manager has joined the block below."
+fi
 cat <<OUT
 
 Paste this line into the dashboard's Set up your first cluster guide, or into Add a

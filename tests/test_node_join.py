@@ -99,7 +99,7 @@ class TheOneTimeKeyOutlivesAnUpgrade(unittest.TestCase):
 
     def test_a_new_key_is_made_only_when_there_is_none_to_keep(self) -> None:
         text = self.KEY_SCRIPT.read_text()
-        keep = text.index('if [[ "$MODE" != --again ]] && join_key_current; then')
+        keep = text.index('if [[ -z "$MODE" ]] && join_key_current; then')
         self.assertLess(keep, text.index('rm -f "$JOIN_KEY" "${JOIN_KEY}.pub"'))
         self.assertLess(keep, text.index("ssh-keygen -t ed25519"))
 
@@ -362,6 +362,208 @@ class ThePackagePrintsNoBlock(unittest.TestCase):
 
         self.assertIn("haprion-node-key --package", node_package.POSTINST)
         self.assertNotIn("node-v2", node_package.POSTINST)
+
+
+class TheFetchKeysAreMadeNewOnlyWhenAsked(unittest.TestCase):
+    """B591, GE-01: `--new-keys` makes both fetch keys new; `--again` leaves them.
+
+    The whole script, against the real node-lib.sh with the root check, the
+    answers and the accounts stubbed, ssh-keygen and install on a PATH of its
+    own, and the fetch keys in a scratch directory instead of /root/.ssh.
+    """
+
+    USAGE = "usage: haprion-node-key [--again | --new-keys | --package]"
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.ssh = self.root / "ssh"
+        self.lib = self.root / "lib"
+        self.lib.mkdir()
+        (self.lib / "node-lib.sh").write_text(
+            f'source "{BASE / "install" / "node-lib.sh"}"\n'
+            "need_root() { :; }\nload_answers() { :; }\napply_sysusers() { :; }\n"
+            'ensure_dir() { case "$1" in /home/*) ;; *) mkdir -p "$1" ;; esac; }\n'
+        )
+        script = (BASE / "install" / "node" / "haprion-node-key").read_text()
+        self.script = self.root / "haprion-node-key"
+        self.script.write_text(script.replace("/root/.ssh", str(self.ssh)))
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        self.real_keygen = shutil.which("ssh-keygen")
+        self.shim(
+            "install",
+            'args=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2;; *) args+=("$1"); shift;; esac; done\n'
+            'exec /usr/bin/install "${args[@]}"\n',
+        )
+        self.shim("chown", "exit 0\n")
+        self.shim("visudo", "exit 0\n")
+        self.shim("hostname", '[ "$1" = -f ] && echo node-a.example.com && exit 0\necho node-a\n')
+        self.shim(
+            "ssh-keygen",
+            f'case "$*" in *"$FAIL_KEYGEN_ON"*) [ -n "$FAIL_KEYGEN_ON" ] && exit 1;; esac\n'
+            f'exec "{self.real_keygen}" "$@"\n',
+        )
+        self.host_key = self.root / "host_key"
+        subprocess.run(  # a scratch host key
+            [str(self.real_keygen), "-q", "-t", "ed25519", "-N", "", "-f", str(self.host_key)],
+            check=True,
+        )
+        self.bin = bin_dir
+        self.config_key = self.ssh / "id_ed25519_config_pull"
+        self.cert_key = self.ssh / "id_ed25519_cert_pull"
+
+    def shim(self, name: str, body: str) -> None:
+        path = self.root / "bin" / name
+        path.write_text("#!/bin/bash\n" + body)
+        path.chmod(0o755)
+
+    def run_key(self, *args: str, fail_keygen_on: str = "") -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # the script under test, its paths in a scratch directory
+            ["/bin/bash", str(self.script), *args],
+            env={
+                **os.environ,
+                "PATH": f"{self.bin}:{os.environ['PATH']}",
+                "HAPRION_NODE_INSTALL": str(self.lib),
+                "NODE_CONF": str(self.root / "node.conf"),
+                "JOIN_DIR": str(self.root / "join"),
+                "JOIN_KEYS": str(self.root / "authorized_keys"),
+                "JOIN_SUDOERS": str(self.root / "sudoers"),
+                "HOST_KEY_FILE": f"{self.host_key}.pub",
+                "SETUP_LOG": str(self.root / "log" / "node-key.log"),
+                "FAIL_KEYGEN_ON": fail_keygen_on,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def keys(self) -> dict[str, bytes]:
+        found: dict[str, bytes] = {}
+        for path in (self.config_key, self.cert_key):
+            for file in (path, path.with_name(path.name + ".pub")):
+                found[file.name] = file.read_bytes()
+        found["join_key"] = (self.root / "join" / "join_key").read_bytes()
+        return found
+
+    def block(self, done: subprocess.CompletedProcess[str]) -> dict[str, str]:
+        import base64
+
+        line = next(row for row in done.stdout.splitlines() if row.startswith("haprion-node-v2:"))
+        document: dict[str, str] = json.loads(base64.urlsafe_b64decode(line.split(":", 1)[1]))
+        return document
+
+    def made(self) -> dict[str, bytes]:
+        done = self.run_key()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return self.keys()
+
+    def test_new_keys_makes_both_pairs_and_a_one_time_key_new(self) -> None:
+        before = self.made()
+
+        done = self.run_key("--new-keys")
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        after = self.keys()
+        for name in before:
+            with self.subTest(name=name):
+                self.assertNotEqual(after[name], before[name])
+        for path in (self.config_key, self.cert_key):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            shown = subprocess.run(  # the private half names the public half
+                [str(self.real_keygen), "-y", "-f", str(path)],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.split()[:2]
+            self.assertEqual(path.with_name(path.name + ".pub").read_text().split()[:2], shown)
+        self.assertEqual(sorted(path.name for path in self.ssh.glob("*.new*")), [])
+
+    def test_the_block_carries_the_new_keys_and_a_line_says_the_fetch_waits(self) -> None:
+        self.made()
+
+        done = self.run_key("--new-keys")
+
+        block = self.block(done)
+        for field, path in (("config_pull_key", self.config_key), ("cert_pull_key", self.cert_key)):
+            public = path.with_name(path.name + ".pub").read_text().split()[:2]
+            self.assertEqual(block[field], " ".join(public))
+        lines = done.stdout.splitlines()
+        waiting = [
+            i for i, row in enumerate(lines) if "fetches no configuration or certificates" in row
+        ]
+        self.assertEqual(len(waiting), 1)
+        self.assertLess(
+            waiting[0], next(i for i, row in enumerate(lines) if row.startswith("haprion-node-v2:"))
+        )
+
+    def test_a_joined_node_gets_its_new_keys_too(self) -> None:
+        before = self.made()
+        (self.root / "node.conf").write_text('CLUSTER="alpha"\n')
+        (self.root / "join" / "joined").touch()
+
+        done = self.run_key("--new-keys")
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("is joined to cluster", done.stdout)
+        self.assertNotEqual(self.keys()["id_ed25519_config_pull"], before["id_ed25519_config_pull"])
+
+    def test_a_key_that_cannot_be_made_leaves_the_old_ones_and_no_new_files(self) -> None:
+        for failing in ("config_pull.new", "cert_pull.new"):
+            with self.subTest(failing=failing):
+                before = self.made() if not self.config_key.exists() else self.keys()
+
+                done = self.run_key("--new-keys", fail_keygen_on=failing)
+
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("the node's keys could not be made", done.stderr)
+                log = (self.root / "log" / "node-key.log").read_text()
+                self.assertIn("the new fetch keys could not be made", log)
+                self.assertEqual(self.keys(), before)
+                self.assertEqual(sorted(path.name for path in self.ssh.glob("*.new*")), [])
+                self.assertNotIn("haprion-node-v2:", done.stdout)
+
+    def test_again_leaves_the_fetch_keys_and_makes_a_new_one_time_key(self) -> None:
+        """Before and after the flag: the routine way in the error messages stops no fetch."""
+
+        before = self.made()
+
+        done = self.run_key("--again")
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        after = self.keys()
+        for name in (
+            "id_ed25519_config_pull",
+            "id_ed25519_config_pull.pub",
+            "id_ed25519_cert_pull",
+            "id_ed25519_cert_pull.pub",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(after[name], before[name])
+        self.assertNotEqual(after["join_key"], before["join_key"])
+        self.assertNotIn("fetches no configuration", done.stdout)
+
+    def test_the_flag_goes_with_nothing_else(self) -> None:
+        for args in (
+            ("--new-keys", "--again"),
+            ("--again", "--new-keys"),
+            ("--new-keys", "--package"),
+            ("--package", "--new-keys"),
+            ("--new-keys", "extra"),
+            ("--new-key",),
+            ("--bogus",),
+        ):
+            with self.subTest(args=args):
+                done = self.run_key(*args)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(self.USAGE, done.stderr)
+                self.assertFalse(self.ssh.exists())
+
+    def test_the_help_names_the_flag(self) -> None:
+        text = (BASE / "install" / "node" / "haprion-node-key").read_text()
+        header = text[: text.index("set -Eeuo pipefail")]
+        self.assertIn("sudo haprion-node-key --new-keys", header)
+        self.assertIn(self.USAGE, text)
 
 
 class TheArrivalAddress(unittest.TestCase):

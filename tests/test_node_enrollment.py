@@ -135,6 +135,17 @@ class Installation:
             if path.is_file()
         }
 
+    def remove_node(self, name: str) -> None:
+        enrollment.remove(
+            self.policy,
+            self.runtime(),
+            cluster="alpha",
+            name=name,
+            ask=silent,
+            locations=self.locations,
+            require_secure=False,
+        )
+
     def add(
         self,
         entry: Enrollment | None = None,
@@ -281,6 +292,79 @@ class AddingANode(unittest.TestCase):
                 json.loads(site.collector.read_text())["nodes"],
             )
             self.assertEqual(outcome.fingerprint, enrollment.fingerprint(HOST_KEY))
+
+    def pinned(self, site: Installation) -> list[str]:
+        return enrollment.host_keys(site.known_hosts.read_bytes(), "node-c.example.com")
+
+    def lines_of(self, site: Installation, account: str, purpose: str) -> list[str]:
+        text = (site.root / account / ".ssh/authorized_keys").read_text()
+        return [row for row in text.splitlines() if row.endswith(f" node-c {purpose}")]
+
+    def test_a_node_added_with_new_keys_leaves_only_the_new_ones(self) -> None:
+        """B591, GE-01: `haprion-node-key --new-keys` is of use only if the old lines go."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            site = Installation(Path(raw))
+            site.add(block(config_pull_key=key(4), cert_pull_key=key(5), host_key=key(6)))
+            other = (site.root / "_haprion-pull/.ssh/authorized_keys").read_text()
+            self.assertEqual(self.pinned(site), [key(6)])
+
+            site.remove_node("node-c")
+            site.add(block(config_pull_key=CONFIG_KEY, cert_pull_key=CERT_KEY, host_key=HOST_KEY))
+
+            for account, purpose, new, old in (
+                ("_haprion-pull", "config pull", CONFIG_KEY, key(4)),
+                ("_haprion-cert-pull", "certificate pull", CERT_KEY, key(5)),
+            ):
+                [row] = self.lines_of(site, account, purpose)
+                self.assertIn(new, row)
+                self.assertNotIn(old, (site.root / account / ".ssh/authorized_keys").read_text())
+            self.assertEqual(self.pinned(site), [HOST_KEY])
+            self.assertIn(
+                EXISTING_LINE, (site.root / "_haprion-pull/.ssh/authorized_keys").read_text()
+            )
+            self.assertIn(
+                other.splitlines()[0],
+                (site.root / "_haprion-pull/.ssh/authorized_keys").read_text(),
+            )
+
+    def test_stale_lines_of_the_same_node_are_replaced_not_added_to(self) -> None:
+        """A node whose lines were left behind (a removal cut short) is added with one line a purpose."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            site = Installation(Path(raw))
+            for account, purpose in (
+                ("_haprion-pull", "config"),
+                ("_haprion-cert-pull", "certificate"),
+            ):
+                path = site.root / account / ".ssh/authorized_keys"
+                path.write_text(path.read_text() + f"restrict {key(7)} node-c {purpose} pull\n")
+            site.known_hosts.write_bytes(
+                enrollment.known_hosts_with(
+                    site.known_hosts.read_bytes(), "node-c.example.com", key(7)
+                )
+            )
+
+            site.add()
+
+            self.assertEqual(len(self.lines_of(site, "_haprion-pull", "config pull")), 1)
+            self.assertEqual(len(self.lines_of(site, "_haprion-cert-pull", "certificate pull")), 1)
+            self.assertNotIn(key(7), (site.root / "_haprion-pull/.ssh/authorized_keys").read_text())
+            self.assertEqual(self.pinned(site), [HOST_KEY])
+
+    def test_a_node_the_manager_already_has_is_refused_with_new_keys_too(self) -> None:
+        """The way to new keys for a known node is to remove it and add the new block."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            site = Installation(Path(raw))
+            site.add()
+            before = site.snapshot()
+
+            with self.assertRaises(EnrollmentError) as caught:
+                site.add(block(config_pull_key=key(4), cert_pull_key=key(5), host_key=key(6)))
+
+            self.assertEqual(caught.exception.code, "node_exists")
+            self.assertEqual(site.snapshot(), before)
 
     def test_a_host_key_another_node_already_has_is_said_and_the_addition_stands(self) -> None:
         """Fynd 43 (B335): two nodes cloned from one machine carry one host key."""

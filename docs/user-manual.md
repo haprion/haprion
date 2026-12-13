@@ -8490,6 +8490,11 @@ let the management host pretend to be the node. The node's enrollment block carr
 adding the node writes them into the management host's pull accounts, `_haprion-pull` and
 `_haprion-cert-pull` ([Adding and removing a node](#adding-and-removing-a-node)).
 
+`sudo haprion-node-key --new-keys` makes both fetch keys new, and a new one-time key; `--again` leaves the fetch keys
+as they are. The manager holds the old public keys until it adds the new block, so the node fetches
+nothing until then. Adding the block replaces the node's two lines; a node the manager already has is
+refused, so remove it first.
+
 **One line per node, not one per cluster.** Each node has its own key, so a node that is rebuilt or
 compromised can be revoked on its own. Each line reads one cluster's files, from one node's address:
 
@@ -8887,7 +8892,7 @@ not group-writable:
 | `haprion-traffic-log-prune` | deletes traffic days past the 14-day window, or the oldest over the space budget, whole and never renamed; prints the hour limit the rsyslog rule writes |
 | `haprion-server-state-trigger` | unprivileged wrapper: validates `server-state <guid> <ready\|drain\|maint>` or `unblock <object> <address>...`, then escalates |
 | `haprion-server-state` | sets one server's state on HAProxy's admin socket and keeps it across reloads; does the other scripts' reloads; swaps certificates and lifts blocks (below) |
-| `haprion-node-key` | makes this node's accounts, its fetch keys and a one-time join key, and prints the enrollment line |
+| `haprion-node-key` | makes this node's accounts, its fetch keys and a one-time join key, and prints the enrollment line; `--again` makes a new one-time key, `--new-keys` new fetch keys as well |
 | `haprion-node-join` | run by the one-time key: joins the node to the manager that connected, then removes the key |
 
 **How `haprion-cert-pull` swaps a certificate.** It replaces the certificates in the running

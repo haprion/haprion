@@ -20,7 +20,7 @@ from pathlib import Path
 from stat import S_ISSOCK
 from typing import Any
 
-from haprion import rsyslog_forward, traffic_stream
+from haprion import file_state, rsyslog_forward, traffic_stream
 from haprion.cluster_settings import LogTarget
 from haprion.cluster_status import traffic_stream_problem, traffic_stream_unguarded
 
@@ -68,6 +68,8 @@ class NodeReading(unittest.TestCase):
             "S_ISSOCK": S_ISSOCK,
             "Any": Any,
             "RSYSLOG_FORWARD": self.root / "forward.conf",
+            # The script's own copy is held to the module (test_file_state_use).
+            "file_state": file_state,
         }
         exec(found.group(0), self.namespace)  # noqa: S102 - the file under test, read from disk
         self.namespace["CURRENT_CONFIG"] = self.root / "current"

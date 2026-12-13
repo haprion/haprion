@@ -92,6 +92,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 DEFAULT_TARGET = Path("/opt/haprion")
 DEFAULT_PYTHON = Path("/usr/bin/python3")
@@ -301,7 +344,7 @@ def _write_launchers(
 
 
 def _freeze_tree(root: Path, *, owner_root: bool) -> None:
-    paths = [root, *root.rglob("*")]
+    paths = [root, *file_state.rglob(root)]
     for path in paths:
         if file_state.is_symlink(path):
             raise InstallError(f"installed release unexpectedly contains a symlink: {path}")
@@ -822,7 +865,7 @@ def prune_releases(releases: Path, *, keep: int, always: set[str | None]) -> lis
         if path.name in always:
             continue
         try:
-            for directory in [path, *(p for p in path.rglob("*") if file_state.is_dir(p))]:
+            for directory in [path, *(p for p in file_state.rglob(path) if file_state.is_dir(p))]:
                 directory.chmod(0o700)
             shutil.rmtree(path)
         except OSError as exc:

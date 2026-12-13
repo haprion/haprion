@@ -27,7 +27,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from haprion import geo
+from haprion import file_state, geo
 from haprion.config import ConfigError, Network
 from haprion.generate import (
     GeneratorError,
@@ -64,7 +64,7 @@ def _engine_digest() -> str:
 
     digest = hashlib.sha256()
     package = Path(__file__).resolve().parent
-    for path in sorted(package.rglob("*.py")):
+    for path in sorted(file_state.rglob(package, "*.py")):
         digest.update(path.relative_to(package).as_posix().encode() + b"\0" + path.read_bytes())
     return digest.hexdigest()
 

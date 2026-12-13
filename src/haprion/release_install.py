@@ -333,7 +333,7 @@ def install_release(
             for relative in sorted(index):
                 _write_new(stage / relative, index[relative])
 
-            for path in (stage, *sorted(stage.rglob("*"))):
+            for path in (stage, *sorted(file_state.rglob(stage))):
                 _own(
                     path,
                     gid,
@@ -349,7 +349,7 @@ def install_release(
             # 01-05).
             #
             for directory in sorted(
-                path for path in (stage, *stage.rglob("*")) if file_state.is_dir(path)
+                path for path in (stage, *file_state.rglob(stage)) if file_state.is_dir(path)
             ):
                 atomic_file.sync_directory(directory)
             atomic_file.move(stage, release)

@@ -43,7 +43,7 @@ def main() -> int:
             path.write_text(content)
         for path in sorted(
             [
-                *case.glob("*.cfg"),
+                *file_state.glob(case, "*.cfg"),
                 *(case / name for name in (*DNS_FILES, *IPVS_FILES, *RSYSLOG_FILES)),
             ]
         ):

@@ -109,6 +109,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 DEFAULT_TARGET = Path("/opt/haprion-certbot")
 DEFAULT_PYTHON = Path("/usr/bin/python3")
@@ -278,7 +321,9 @@ def _record_digest(data: bytes) -> str:
 
 def _site_packages(venv: Path) -> list[Path]:
     return sorted(
-        path for path in (venv / "lib").glob("python3*/site-packages") if file_state.is_dir(path)
+        path
+        for path in file_state.glob(venv / "lib", "python3*/site-packages")
+        if file_state.is_dir(path)
     )
 
 
@@ -288,7 +333,7 @@ def _rewrite_records(venv: Path, change: dict[str, tuple[str, int] | None]) -> N
     its line, so the record stays true for whatever reads it."""
 
     for site in _site_packages(venv):
-        for record in sorted(site.glob("*.dist-info/RECORD")):
+        for record in sorted(file_state.glob(site, "*.dist-info/RECORD")):
             rows = list(csv.reader(record.read_text(encoding="utf-8").splitlines()))
             kept = []
             for row in rows:
@@ -340,7 +385,9 @@ def _drop_stray_tests(venv: Path) -> None:
         if file_state.is_symlink(stray) or not file_state.exists(stray):
             continue
         removed: dict[str, tuple[str, int] | None] = {
-            os.path.normpath(path): None for path in stray.rglob("*") if file_state.is_file(path)
+            os.path.normpath(path): None
+            for path in file_state.rglob(stray)
+            if file_state.is_file(path)
         }
         shutil.rmtree(stray)
         _rewrite_records(venv, removed)
@@ -358,7 +405,7 @@ def _compile(venv: Path, final_venv: Path) -> None:
     (26-10-17) - and whether the plugins load and work is what the proof
     before this decides, not the compiler."""
 
-    for cache in sorted(venv.rglob("__pycache__"), reverse=True):
+    for cache in sorted(file_state.rglob(venv, "__pycache__"), reverse=True):
         if file_state.is_dir(cache) and not file_state.is_symlink(cache):
             shutil.rmtree(cache)
     try:
@@ -397,14 +444,14 @@ def _compile(venv: Path, final_venv: Path) -> None:
     #
     if result.returncode not in (0, 1) or "Traceback" in result.stderr:
         raise InstallError(f"bytecode compilation failed:\n{result.stderr.strip()}")
-    if not any((venv / "lib").rglob("*.pyc")):
+    if not any(file_state.rglob(venv / "lib", "*.pyc")):
         raise InstallError("bytecode compilation wrote nothing")
 
 
 def _remove_tree(root: Path) -> None:
     """A tree that freezing left read-only comes off only after being opened."""
 
-    for path in [root, *root.rglob("*")]:
+    for path in [root, *file_state.rglob(root)]:
         if file_state.is_dir(path) and not file_state.is_symlink(path):
             path.chmod(0o755)
     shutil.rmtree(root, ignore_errors=True)
@@ -418,7 +465,7 @@ def _freeze_tree(root: Path, *, python: Path, owner_root: bool) -> None:
 
     venv = root / "venv"
     interpreter = python.resolve()
-    for path in [root, *root.rglob("*")]:
+    for path in [root, *file_state.rglob(root)]:
         if file_state.is_symlink(path):
             target = Path(os.readlink(path))
             if path.parent == venv / "bin":

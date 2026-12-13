@@ -44,6 +44,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from haprion import (  # the path above comes first
+    file_state,
     keyring_package,
     node_package,
     waf_engine_package,
@@ -273,7 +274,7 @@ def build_wheel(source: Path, commit: str, epoch: int, uv: Path, work: Path) -> 
             **{key: os.environ[key] for key in ("HOME", "UV_CACHE_DIR") if key in os.environ},
         },
     )
-    wheels = list(out.glob("*.whl"))
+    wheels = list(file_state.glob(out, "*.whl"))
     if len(wheels) != 1:
         raise BuildError("the build made no single wheel")
     return wheels[0]

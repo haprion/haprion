@@ -35,6 +35,11 @@ ROOTS = (
 QUESTIONS = frozenset({"exists", "is_file", "is_dir", "is_symlink"})
 OS_PATH = frozenset({"exists", "isfile", "isdir", "lexists", "islink"})
 COPIED = ("exists", "lexists", "is_file", "is_dir", "is_symlink")
+#
+# The listings (B590): in a copy only where the file lists a directory, and then
+# the module's words.
+#
+LISTED = ("glob", "rglob")
 
 #
 # The calls of those names whose receiver is not a path, by file and by the call
@@ -204,7 +209,75 @@ def body(function: ast.FunctionDef) -> str:
     return "\n".join(ast.dump(statement) for statement in function.body)
 
 
+def silent_listings(source: str) -> list[str]:
+    """Each listing that passes over a directory it cannot read without a word (B590).
+
+    `.glob` and `.rglob` on anything but `file_state` (pathlib's, measured
+    26-12-13 on 3.13 and 3.14), the `glob` module, and `os.walk` or `.walk`
+    without the argument that says what to do with a fault.
+    """
+
+    tree = ast.parse(source)
+    names = Names(tree)
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.extend(f"import {alias.name}" for alias in node.names if alias.name == "glob")
+        elif isinstance(node, ast.ImportFrom) and node.module == "glob":
+            found.append(f"from glob import {', '.join(alias.name for alias in node.names)}")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            receiver, attr = node.func.value, node.func.attr
+            keywords = {keyword.arg for keyword in node.keywords}
+            if attr in ("glob", "rglob") and not (
+                isinstance(receiver, ast.Name) and receiver.id == "file_state"
+            ):
+                found.append(ast.unparse(node.func))
+            elif attr == "walk" and isinstance(receiver, ast.Name) and receiver.id in names.os:
+                if "onerror" not in keywords:
+                    found.append(ast.unparse(node.func))
+            elif (
+                attr == "walk"
+                and not (isinstance(receiver, ast.Name) and receiver.id == "ast")
+                and "on_error" not in keywords
+            ):
+                found.append(ast.unparse(node.func))
+    return found
+
+
 class ThePathsAreAskedThroughFileState(unittest.TestCase):
+    def test_no_file_lists_a_directory_without_saying_a_fault(self) -> None:
+        found = [
+            f"{path.relative_to(BASE)}: {call}"
+            for path in python_files()
+            for call in silent_listings(path.read_text(encoding="utf-8"))
+        ]
+        self.assertEqual(found, [], "list through file_state.glob or rglob, or say onerror=")
+
+    def test_the_search_finds_each_silent_listing(self) -> None:
+        planted = """
+import os, ast, glob
+from glob import iglob
+from pathlib import Path
+p = Path("x")
+p.glob("*"); p.rglob("*.cfg"); (p / "y").glob("a/*"); os.walk(p); p.walk()
+os.walk(p, onerror=fail); p.walk(on_error=fail); ast.walk(tree)
+file_state.glob(p, "*"); file_state.rglob(p)
+"""
+        self.assertEqual(
+            sorted(silent_listings(planted)),
+            sorted(
+                [
+                    "import glob",
+                    "from glob import iglob",
+                    "p.glob",
+                    "p.rglob",
+                    "(p / 'y').glob",
+                    "os.walk",
+                    "p.walk",
+                ]
+            ),
+        )
+
     def test_no_file_asks_a_path_directly(self) -> None:
         found = []
         seen = set()
@@ -241,9 +314,9 @@ class ThePathsAreAskedThroughFileState(unittest.TestCase):
         canon = {
             node.name: node
             for node in module.body
-            if isinstance(node, ast.FunctionDef) and node.name in COPIED
+            if isinstance(node, ast.FunctionDef) and node.name in COPIED + LISTED
         }
-        self.assertEqual(set(canon), set(COPIED))
+        self.assertEqual(set(canon), set(COPIED + LISTED))
         copies = 0
         for path in python_files():
             copy = copy_of(path.read_text(encoding="utf-8"))
@@ -252,8 +325,8 @@ class ThePathsAreAskedThroughFileState(unittest.TestCase):
             copies += 1
             methods = {node.name: node for node in copy.body if isinstance(node, ast.FunctionDef)}
             with self.subTest(path=str(path.relative_to(BASE))):
-                self.assertEqual(set(methods), set(COPIED))
-                for name in COPIED:
+                self.assertEqual(set(methods) - set(LISTED), set(COPIED))
+                for name in sorted(set(methods) & set(COPIED + LISTED)):
                     self.assertEqual(body(methods[name]), body(canon[name]), name)
                     self.assertEqual(
                         [ast.unparse(each) for each in methods[name].decorator_list],
@@ -281,7 +354,7 @@ class ThePathsAreAskedThroughFileState(unittest.TestCase):
                 f"{path.relative_to(BASE)}:{node.lineno} {node.name}"
                 for node in ast.walk(tree)
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and node.name in COPIED
+                and node.name in COPIED + LISTED
                 and takes_a_path(node)
                 and id(node) not in allowed
             )

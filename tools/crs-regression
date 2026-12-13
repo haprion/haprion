@@ -127,6 +127,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 ENGINE_TOOL = "tools/build-coraza-package.py"
 RELEASE_TOOL = "tools/build-release-packages"
@@ -177,7 +220,7 @@ def replaced(text: str, old: str, new: str, *, where: str) -> str:
 
 
 def extract_package(directory: Path, pattern: str, into: Path) -> Path:
-    (deb,) = sorted(directory.glob(pattern)) or (None,)
+    (deb,) = sorted(file_state.glob(directory, pattern)) or (None,)
     if deb is None:
         raise RegressionError(f"no {pattern} in {directory}")
     into.mkdir(parents=True)
@@ -545,7 +588,7 @@ def run(
         plugin_tests = (
             unpack(plugin_archive, pinned.top, work / f"plugin-{name}") / "tests/regression"
         )
-        if not file_state.is_dir(plugin_tests) or not any(plugin_tests.rglob("*.yaml")):
+        if not file_state.is_dir(plugin_tests) or not any(file_state.rglob(plugin_tests, "*.yaml")):
             raise RegressionError(f"the {name} plugin's archive holds no tests/regression")
         ahead = [path for path in present if not path.endswith("-after.conf")]
         after = [path for path in present if path.endswith("-after.conf")]

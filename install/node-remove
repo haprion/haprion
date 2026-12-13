@@ -115,6 +115,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 SYSUSERS = "/etc/sysusers.d/haprion-node.conf"
 SYSTEMD = "/etc/systemd/system"
@@ -227,13 +270,13 @@ def node_conf(host: Host) -> dict[str, str]:
 def plan(host: Host) -> list[Step]:
     steps: list[Step] = []
     services = Step("services Haprion configured, stopped and disabled; its units removed")
-    unit_files = sorted(host.path(SYSTEMD).glob("haprion-*"))
-    wanted = sorted(host.path(SYSTEMD).glob("*.wants/haprion-*"))
+    unit_files = sorted(file_state.glob(host.path(SYSTEMD), "haprion-*"))
+    wanted = sorted(file_state.glob(host.path(SYSTEMD), "*.wants/haprion-*"))
     #
     # A Persistent timer's stamp outlives its unit and reads, to a new timer of
     # the same name, as the last run (prod 26-10-27, F27).
     #
-    stamps = sorted(host.path(TIMER_STAMPS).glob("stamp-haprion-*"))
+    stamps = sorted(file_state.glob(host.path(TIMER_STAMPS), "stamp-haprion-*"))
     services.found = [str(p) for p in unit_files + wanted + stamps]
     running = [
         unit for unit in SERVICES
@@ -326,7 +369,7 @@ def plan(host: Host) -> list[Step]:
     for pattern in PATTERNS:
         parent = host.path(str(Path(pattern).parent))
         if file_state.is_dir(parent):
-            paths += sorted(parent.glob(Path(pattern).name))
+            paths += sorted(file_state.glob(parent, Path(pattern).name))
     links = [
         host.path(f"/etc/haproxy/{name}") for name in RELEASE_LINKS
         if file_state.is_symlink(host.path(f"/etc/haproxy/{name}"))
@@ -344,7 +387,7 @@ def plan(host: Host) -> list[Step]:
                 f"{keepalived}: its first line is not Haprion's; a new installation leaves it alone"
             )
     for name in ("keepalived.conf", "addresses.conf", "ipvs.conf"):
-        paths += sorted(host.path("/etc/keepalived").glob(f"{name}.rollback"))
+        paths += sorted(file_state.glob(host.path("/etc/keepalived"), f"{name}.rollback"))
     conf = node_conf(host)
     #
     # The fetch keys by the names node.conf gives them: a node prepared before

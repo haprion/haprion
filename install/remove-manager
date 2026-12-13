@@ -275,7 +275,7 @@ def holds_only_directories(path: Path) -> bool:
         and not file_state.is_symlink(path)
         and all(
             file_state.is_dir(entry) and not file_state.is_symlink(entry)
-            for entry in path.rglob("*")
+            for entry in file_state.rglob(path)
         )
     )
 
@@ -395,9 +395,9 @@ def plan(host: Host, stamp: str) -> list[Step]:
     if keep.found:
         steps.append(keep)
 
-    unit_files = sorted(host.path(SYSTEMD).glob("haprion-*"))
-    wanted = sorted(host.path(SYSTEMD).glob("*.wants/haprion-*"))
-    stamps = sorted(host.path(TIMER_STAMPS).glob("stamp-haprion-*"))
+    unit_files = sorted(file_state.glob(host.path(SYSTEMD), "haprion-*"))
+    wanted = sorted(file_state.glob(host.path(SYSTEMD), "*.wants/haprion-*"))
+    stamps = sorted(file_state.glob(host.path(TIMER_STAMPS), "stamp-haprion-*"))
     services = Step(
         "services, sockets and timers, stopped and their unit files and timer stamps removed"
     )
@@ -478,7 +478,9 @@ def plan(host: Host, stamp: str) -> list[Step]:
         path = host.path(name)
         if file_state.is_file(path) and PG_RULES[setting] in path.read_text(encoding="utf-8"):
             database.found.append(f"the rule step 2 added to {name}")
-        database.found += [str(p) for p in sorted(path.parent.glob(path.name + ".pre-haprion-*"))]
+        database.found += [
+            str(p) for p in sorted(file_state.glob(path.parent, path.name + ".pre-haprion-*"))
+        ]
 
     def drop_database() -> list[str]:
         failed: list[str] = []
@@ -495,7 +497,7 @@ def plan(host: Host, stamp: str) -> list[Step]:
             if file_state.is_file(path):
                 text = path.read_text(encoding="utf-8")
                 path.write_text(without_rule(text, PG_RULES[setting]), encoding="utf-8")
-            failed += remove(sorted(path.parent.glob(path.name + ".pre-haprion-*")))
+            failed += remove(sorted(file_state.glob(path.parent, path.name + ".pre-haprion-*")))
         _psql(host, "select pg_reload_conf()")
         return failed
 
@@ -600,7 +602,7 @@ def plan(host: Host, stamp: str) -> list[Step]:
         if webroot_goes and webroot is not None:
             try:
                 for directory in sorted(
-                    webroot.rglob("*"), key=lambda p: len(p.parts), reverse=True
+                    file_state.rglob(webroot), key=lambda p: len(p.parts), reverse=True
                 ):
                     directory.rmdir()
                 webroot.rmdir()

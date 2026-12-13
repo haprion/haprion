@@ -128,6 +128,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 SUITES = {"deb13": "Debian 13", "ubuntu26.04": "Ubuntu 26.04"}
 ARCHITECTURE = "amd64"
@@ -407,7 +450,7 @@ def build(
 ) -> dict[str, int]:
     if file_state.exists(site) and any(site.iterdir()):
         raise RepoError(f"{site} is not empty")
-    debs = [read(path) for source in sources for path in sorted(source.glob("*.deb"))]
+    debs = [read(path) for source in sources for path in sorted(file_state.glob(source, "*.deb"))]
     if not debs:
         raise RepoError("no packages given")
     suites = chosen(debs, keep)

@@ -274,7 +274,7 @@ def renewed_fingerprints(root: Path = LETSENCRYPT_ROOT) -> frozenset[str]:
     for directory in ("archive", "live"):
         base = root / directory
         try:
-            candidates = sorted(base.glob("*/cert*.pem"))
+            candidates = sorted(file_state.glob(base, "*/cert*.pem"))
         except OSError:
             continue
         for path in candidates:
@@ -1059,7 +1059,7 @@ def cert_list_result(
     referenced = tuple(cluster.certificate_ids)
     try:
         present = (
-            sorted(path.name.removesuffix(".pem") for path in root.glob("*.pem"))
+            sorted(path.name.removesuffix(".pem") for path in file_state.glob(root, "*.pem"))
             if file_state.is_dir(root)
             else []
         )

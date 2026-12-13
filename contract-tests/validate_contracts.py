@@ -11,7 +11,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 
-from haprion import backup_schedule, tls_policy
+from haprion import backup_schedule, file_state, tls_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_DIR = ROOT / "schemas" / "v1"
@@ -28,7 +28,7 @@ def build_registry() -> tuple[Registry, dict[str, object]]:
     registry = Registry()
     schemas: dict[str, object] = {}
 
-    for path in sorted(SCHEMA_DIR.glob("*.schema.json")):
+    for path in sorted(file_state.glob(SCHEMA_DIR, "*.schema.json")):
         schema = load_json(path)
         if not isinstance(schema, dict) or "$id" not in schema:
             raise AssertionError(f"{path}: schema must be an object with $id")
@@ -2113,7 +2113,7 @@ def main() -> int:
 
         command = Path(schema_id).name.removesuffix(".schema.json")
         fixture_dir = FIXTURE_ROOT / command
-        valid_paths = sorted((fixture_dir / "valid").glob("*.json"))
+        valid_paths = sorted(file_state.glob(fixture_dir / "valid", "*.json"))
         if not valid_paths:
             raise AssertionError(f"{command}: at least one valid fixture is required")
 
@@ -2204,7 +2204,7 @@ def main() -> int:
                     )
                 generated_count += 1
 
-        for path in sorted((fixture_dir / "invalid").glob("*.json")):
+        for path in sorted(file_state.glob(fixture_dir / "invalid", "*.json")):
             document = load_json(path)
             errors = list(validator.iter_errors(document))
             if not errors:

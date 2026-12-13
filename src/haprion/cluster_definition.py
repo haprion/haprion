@@ -751,11 +751,17 @@ def _make_directory(path: Path, like: Path, tools: Tools) -> None:
     path.chmod(0o750)
 
 
+def _fault(error: OSError) -> None:
+    """`os.walk`'s `onerror`: a directory that cannot be read is said, not passed over (B590)."""
+
+    raise error
+
+
 def _own_tree(root: Path, like: Path, tools: Tools) -> None:
     """Everything under `root` as the root directory of its kind is: 750 and 640, its group."""
 
     status = like.stat()
-    for directory, directories, files in os.walk(root):
+    for directory, directories, files in os.walk(root, onerror=_fault):
         tools.owner(Path(directory), status.st_uid, status.st_gid)
         Path(directory).chmod(0o750)
         for name in files:

@@ -36,6 +36,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
+#
+# The listings that say a fault (B590), from the tree this runs from:
+# file_state needs nothing but the standard library.
+#
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from haprion import file_state
+
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 SKIPPED = re.compile(r"skipped=(\d+)")
 
@@ -82,7 +89,7 @@ def modules(suites: list[list[str]]) -> list[Module]:
         path = Path(directory).resolve()
         # unittest's own default pattern, so that a module discover would
         # have found is never left out by this runner.
-        files = sorted(path.glob("test*.py"))
+        files = sorted(file_state.glob(path, "test*.py"))
         if not files:
             raise SystemExit(f"run-test-modules: no test modules in {path}")
         found += [Module(name, path, tuple(shlex.split(command)), f.name) for f in files]

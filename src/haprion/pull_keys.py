@@ -236,7 +236,7 @@ def _shared(root: Path) -> Iterator[Path]:
 
     for directory in (root, root / AUTHORITY_DIRECTORY):
         if file_state.is_dir(directory) and not file_state.is_symlink(directory):
-            for path in sorted(directory.glob("*.pem")):
+            for path in sorted(file_state.glob(directory, "*.pem")):
                 if file_state.is_file(path) and not file_state.is_symlink(path):
                     yield path
 

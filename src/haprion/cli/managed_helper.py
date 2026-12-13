@@ -399,7 +399,7 @@ def _sweep_stale_check_objects() -> None:
     root = Path(tempfile.gettempdir())
     now = time.time()
     try:
-        candidates = list(root.glob(CHECK_OBJECTS + "*"))
+        candidates = list(file_state.glob(root, CHECK_OBJECTS + "*"))
     except OSError:
         return
     for path in candidates:

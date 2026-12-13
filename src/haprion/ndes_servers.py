@@ -1186,7 +1186,9 @@ def profiles_using(directory: Path, endpoint: str) -> tuple[str, ...]:
     """
 
     found = []
-    for record in sorted(directory.glob("*.json")) if file_state.is_dir(directory) else ():
+    for record in (
+        sorted(file_state.glob(directory, "*.json")) if file_state.is_dir(directory) else ()
+    ):
         try:
             row = json.loads(record.read_text())
         except (OSError, ValueError):

@@ -136,6 +136,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 STATE = "/var/lib/haprion-restore"
 #
@@ -477,7 +520,11 @@ def network_managers(host: Host) -> dict[str, list[str]]:
     """
 
     netplan = host.path(NETPLAN)
-    files = sorted(p.name for p in netplan.glob("*.yaml")) if file_state.is_dir(netplan) else []
+    files = (
+        sorted(p.name for p in file_state.glob(netplan, "*.yaml"))
+        if file_state.is_dir(netplan)
+        else []
+    )
     sources = [host.path("/etc/network/interfaces")]
     directory = host.path("/etc/network/interfaces.d")
     if file_state.is_dir(directory):
@@ -540,17 +587,19 @@ def _sha256(path: Path, *, without: str | None = None) -> str | None:
     return hashlib.sha256(data).hexdigest()
 
 
+def _fault(error: OSError) -> None:
+    """`os.walk`'s `onerror`: a directory that cannot be read is said, not passed over (B590)."""
+
+    raise error
+
+
 def _tree(host: Host, directory: str) -> list[str]:
     """Every path under `directory`, as absolute paths on the node; empty if it is not one."""
 
     base = host.path(directory)
     if file_state.is_symlink(base) or not file_state.is_dir(base):
         return []
-    found: list[str] = []
-    for current, subdirectories, files in os.walk(base):
-        relative = "/" + str(Path(current).relative_to(host.root))
-        found.extend(f"{relative.rstrip('/')}/{name}" for name in [*subdirectories, *files])
-    return sorted(found)
+    return sorted("/" + str(path.relative_to(host.root)) for path in file_state.rglob(base))
 
 
 def _holdings(host: Host, header: dict[str, Any]) -> dict[str, Any]:
@@ -703,7 +752,7 @@ def quarantine(
             break
         ancestors |= more
     moved: list[str] = []
-    for current, subdirectories, files in os.walk(base, topdown=True):
+    for current, subdirectories, files in os.walk(base, topdown=True, onerror=_fault):
         relative = "/" + str(Path(current).relative_to(host.root))
         for name in sorted([*files, *subdirectories]):
             path = f"{relative.rstrip('/')}/{name}"

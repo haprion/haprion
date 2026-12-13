@@ -90,6 +90,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 class Host:
     """The machine: its files under `root`, its commands. A test gives another one."""
@@ -142,7 +185,7 @@ def with_copies(host: Host, name: str) -> list[Path]:
     path = host.path(name)
     found = [path] if file_state.lexists(path) else []
     if file_state.is_dir(path.parent):
-        found += sorted(path.parent.glob(path.name + ".replaced-*"))
+        found += sorted(file_state.glob(path.parent, path.name + ".replaced-*"))
     return found
 
 
@@ -150,7 +193,7 @@ def size_of(path: Path) -> str:
     if file_state.is_symlink(path) or not file_state.is_dir(path):
         return ""
     total = 0
-    for item in path.rglob("*"):
+    for item in file_state.rglob(path):
         try:
             if file_state.is_file(item) and not file_state.is_symlink(item):
                 total += item.stat().st_size

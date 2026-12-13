@@ -452,7 +452,7 @@ def peer_arguments(configuration: Path) -> list[str]:
     checked like every other.
     """
 
-    for path in sorted(configuration.glob("*.cfg")):
+    for path in sorted(file_state.glob(configuration, "*.cfg")):
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             match = PEER_LINE.match(line)
             if match is not None:
@@ -488,7 +488,7 @@ def haproxy_memory_max(candidate_bytes: int, physical_bytes: int | None = None) 
 def _candidate_bytes(candidate_root: Path) -> int:
     return sum(
         path.stat().st_size
-        for path in candidate_root.rglob("*")
+        for path in file_state.rglob(candidate_root)
         if file_state.is_file(path) and not file_state.is_symlink(path)
     )
 

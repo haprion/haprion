@@ -52,7 +52,9 @@ def _renewal_references(directory: Path, credentials: str) -> tuple[str, ...]:
 
     references: list[str] = []
     try:
-        candidates = tuple(directory.glob("*.conf")) if file_state.is_dir(directory) else ()
+        candidates = (
+            tuple(file_state.glob(directory, "*.conf")) if file_state.is_dir(directory) else ()
+        )
         for path in candidates:
             parser = configparser.RawConfigParser(interpolation=None, strict=False)
             parser.read_string(

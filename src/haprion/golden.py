@@ -48,7 +48,7 @@ def objects(case: Path) -> list[Proxy]:
 
     return [
         load_proxy(path.stem, path.read_bytes())
-        for path in sorted(case.glob("*.yaml"))
+        for path in sorted(file_state.glob(case, "*.yaml"))
         if path.name not in (NETWORK, SETTINGS)
     ]
 
@@ -75,7 +75,7 @@ def network(case: Path) -> tuple[dict[str, Vip], str]:
 
 
 def expected(case: Path) -> dict[str, str]:
-    return {path.name: path.read_text() for path in sorted(case.glob("*.cfg"))}
+    return {path.name: path.read_text() for path in sorted(file_state.glob(case, "*.cfg"))}
 
 
 #

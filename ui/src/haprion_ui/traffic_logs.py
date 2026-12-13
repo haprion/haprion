@@ -22,6 +22,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from haprion import file_state
 from haprion.digits import is_digits
 from haprion.generate import WAF_INTERRUPTED, WAF_OBSERVED, backend_name, frontend_vip
 from haprion.proxy_model import NAME, Proxy, server_name, wildcard_expression, wildcard_matches
@@ -1326,7 +1327,9 @@ def _targets(directory: Path, clusters: tuple[str, ...]) -> tuple[list[tuple[str
     unavailable = False
     for cluster in clusters:
         try:
-            names = sorted(item.name for item in directory.glob(f"{cluster}--*{META_SUFFIX}"))
+            names = sorted(
+                item.name for item in file_state.glob(directory, f"{cluster}--*{META_SUFFIX}")
+            )
         except OSError:
             unavailable = True
             continue

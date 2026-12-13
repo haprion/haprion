@@ -98,6 +98,53 @@ class TheAnswersOfTheHelpers(unittest.TestCase):
         ):
             file_state.read_bytes_or_none(path)
 
+    def test_the_listings_answer_as_pathlib_does_where_it_can_read(self) -> None:
+        """B590: the same paths `Path.glob` and `Path.rglob` give, in path order."""
+
+        (self.root / "directory" / "sub").mkdir()
+        (self.root / "directory" / "a.cfg").write_text("a")
+        (self.root / "directory" / ".hidden.cfg").write_text("h")
+        (self.root / "directory" / "sub" / "b.cfg").write_text("b")
+        (self.root / "into").symlink_to(self.root / "directory")
+        for pattern in ("*", "*.cfg", "directory/*", "*/*.cfg", "into/sub/*", "gone/*"):
+            with self.subTest(glob=pattern):
+                self.assertEqual(
+                    file_state.glob(self.root, pattern), sorted(self.root.glob(pattern))
+                )
+        for pattern in ("*", "*.cfg", "sub"):
+            with self.subTest(rglob=pattern):
+                self.assertEqual(
+                    file_state.rglob(self.root, pattern), sorted(self.root.rglob(pattern))
+                )
+        self.assertEqual(file_state.glob(self.root / "gone", "*"), [])
+        self.assertEqual(file_state.rglob(self.root / "gone"), [])
+        self.assertEqual(file_state.rglob(self.root / "file"), [])
+        with self.assertRaises(ValueError):
+            file_state.glob(self.root, "**/*.cfg")
+
+    def test_a_directory_the_listings_cannot_read_is_raised(self) -> None:
+        """B590: pathlib passed over it and answered as if it held nothing."""
+
+        (self.root / "directory" / "sub").mkdir()
+        denied = PermissionError(errno.EACCES, "no")
+        real = os.scandir
+
+        def scandir(path: Any = ".") -> Any:
+            if str(path).endswith("sub"):
+                raise denied
+            return real(path)
+
+        with mock.patch.object(os, "scandir", scandir):
+            # pathlib says nothing, and answers without what is below `sub`.
+            self.assertIn(self.root / "directory" / "sub", list(self.root.rglob("*")))
+            with self.assertRaises(PermissionError):
+                file_state.rglob(self.root)
+            with self.assertRaises(PermissionError):
+                file_state.glob(self.root, "directory/sub/*")
+            self.assertEqual(
+                file_state.glob(self.root, "directory/*"), [self.root / "directory" / "sub"]
+            )
+
     def test_the_files_under_a_directory_are_listed_and_a_fault_is_raised(self) -> None:
         """Code review 26-12-12, A2: `rglob` passed over a directory it could not read."""
 

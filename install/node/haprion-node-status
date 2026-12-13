@@ -92,6 +92,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 def _digits(text: str, limit: int = 18) -> bool:
     """One to `limit` ASCII digits; `isdigit()` alone passes `²`, which `int()` refuses.
@@ -262,7 +305,7 @@ def step_digest(directory: Path) -> str:
     for path in sorted(
         (
             path
-            for path in directory.rglob("*")
+            for path in file_state.rglob(directory)
             if file_state.is_file(path) and not file_state.is_symlink(path)
         ),
         key=lambda path: str(path.relative_to(directory)).encode(),
@@ -1509,7 +1552,10 @@ def read_traffic_stream() -> dict[str, Any] | None:
     before it takes a release.
     """
 
-    files = [CURRENT_CONFIG / "haproxy.cfg", *sorted((CURRENT_CONFIG / "conf.d").glob("*.cfg"))]
+    files = [
+        CURRENT_CONFIG / "haproxy.cfg",
+        *sorted(file_state.glob(CURRENT_CONFIG / "conf.d", "*.cfg")),
+    ]
     targets = [found for path in files for found in TRAFFIC_LOG_LINE.findall(_text(path))]
     if not targets:
         return None
@@ -2129,7 +2175,7 @@ def read_authorities() -> list[dict[str, Any]]:
     except Exception:
         return entries
     try:
-        paths = sorted((CERTS_DIR / "ca").glob("*.pem"))
+        paths = sorted(file_state.glob(CERTS_DIR / "ca", "*.pem"))
     except Exception:
         return entries
     for path in paths:
@@ -2168,7 +2214,7 @@ def read_blocklists() -> list[dict[str, Any]]:
     except Exception:
         return entries
     try:
-        paths = sorted(BLOCKLISTS_DIR.glob("*.lst"))
+        paths = sorted(file_state.glob(BLOCKLISTS_DIR, "*.lst"))
     except Exception:
         return entries
     for path in paths:
@@ -2226,7 +2272,7 @@ def read_certificates() -> list[dict[str, Any]]:
         return entries
 
     try:
-        paths = sorted(CERTS_DIR.glob("*.pem"))
+        paths = sorted(file_state.glob(CERTS_DIR, "*.pem"))
     except Exception:
         return entries
 

@@ -397,7 +397,7 @@ def shared_files(tree: Path) -> list[tuple[str, Path]]:
             raise BuildError(f"the source tree has no {entry}")
         found += [
             (published + f.relative_to(path).as_posix(), f)
-            for f in sorted(path.rglob("*"))
+            for f in sorted(file_state.rglob(path))
             if file_state.is_file(f)
         ]
     for entry in (*SHARED, *TOOLS):
@@ -407,7 +407,7 @@ def shared_files(tree: Path) -> list[tuple[str, Path]]:
                 raise BuildError(f"the source tree has no {entry}")
             found += [
                 (f.relative_to(tree).as_posix(), f)
-                for f in sorted(path.rglob("*"))
+                for f in sorted(file_state.rglob(path))
                 if file_state.is_file(f) and "__pycache__" not in f.parts
             ]
         elif file_state.is_file(path):

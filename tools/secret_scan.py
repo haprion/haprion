@@ -261,6 +261,12 @@ def staged_files(repo: Path) -> list[tuple[str, bytes]]:
     return result
 
 
+def _fault(error: OSError) -> None:
+    """`os.walk`'s `onerror`: a directory that cannot be read is said, not passed over (B590)."""
+
+    raise error
+
+
 def worktree_files(repo: Path) -> list[tuple[str, bytes]]:
     """What could be committed from here: tracked files and untracked ones Git does not ignore.
 
@@ -277,7 +283,7 @@ def worktree_files(repo: Path) -> list[tuple[str, bytes]]:
         listed = None
     if listed is None:
         relatives = []
-        for root, directories, filenames in os.walk(repo, followlinks=False):
+        for root, directories, filenames in os.walk(repo, followlinks=False, onerror=_fault):
             directories[:] = sorted(d for d in directories if d != ".git")
             relatives += [(Path(root) / name).relative_to(repo).as_posix() for name in filenames]
     else:

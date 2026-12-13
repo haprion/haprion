@@ -124,6 +124,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 #
 # The official archives from go.dev (`https://go.dev/dl/?mode=json`), by the
@@ -253,7 +296,7 @@ def own_scratch(cache: Path) -> Iterator[Path]:
     """
 
     with cache_lock(cache):
-        for stale in cache.glob(f"{SCRATCH}-*.lock"):
+        for stale in file_state.glob(cache, f"{SCRATCH}-*.lock"):
             with stale.open("a") as other:
                 try:
                     fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -340,12 +383,12 @@ def _build(
         "--output-dir",
         output_dir,
     )
-    (engine,) = output_dir.glob("haprion-coraza-spoa_*_amd64.deb")
+    (engine,) = file_state.glob(output_dir, "haprion-coraza-spoa_*_amd64.deb")
     if waf_only:
         return write_sums(output_dir)
     # Before the CLI package, which carries it for restored nodes (B339).
     step(python, tools / "build-keyring-package.py", "--source", source, "--output-dir", output_dir)
-    (keyring,) = output_dir.glob("haprion-archive-keyring_*_all.deb")
+    (keyring,) = file_state.glob(output_dir, "haprion-archive-keyring_*_all.deb")
     step(
         python,
         tools / "build-cli-package.py",
@@ -391,7 +434,7 @@ def _build(
 
 
 def write_sums(output_dir: Path) -> list[Path]:
-    packages = sorted(output_dir.glob("*.deb"))
+    packages = sorted(file_state.glob(output_dir, "*.deb"))
     (output_dir / "SHA256SUMS").write_text(
         "".join(f"{sha256(deb)}  {deb.name}\n" for deb in packages), encoding="utf-8"
     )

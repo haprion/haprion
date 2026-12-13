@@ -1057,6 +1057,12 @@ def dependabot_ready(commits: list[dict[str, Any]]) -> tuple[bool, str]:
     return True, f"{len(kinds)} patch or minor {'update' if len(kinds) == 1 else 'updates'}"
 
 
+def _fault(error: OSError) -> None:
+    """`os.walk`'s `onerror`: a directory that cannot be read is said, not passed over (B590)."""
+
+    raise error
+
+
 def remove(tree: Path) -> None:
     """The whole tree, Go's module cache in it included.
 
@@ -1067,7 +1073,7 @@ def remove(tree: Path) -> None:
 
     if not file_state.exists(tree):
         return
-    for directory, _, _ in os.walk(tree):
+    for directory, _, _ in os.walk(tree, onerror=_fault):
         os.chmod(directory, 0o700)
     shutil.rmtree(tree)
 

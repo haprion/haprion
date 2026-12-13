@@ -265,7 +265,7 @@ def run(
         blocklist_store.HELD_SUFFIX,
         blocklist_store.ACCEPT_SUFFIX,
     ):
-        for path in state_directory.glob(f"*{suffix}"):
+        for path in file_state.glob(state_directory, f"*{suffix}"):
             if path.stem not in defined and blocklists.NAME.fullmatch(path.stem):
                 path.unlink()
     written: list[Written] = []
@@ -297,7 +297,7 @@ def _remove_unserved(target: ClusterTarget, served: set[str]) -> None:
     directory = target.directory / DIRECTORY
     if not file_state.is_dir(directory):
         return
-    for path in directory.glob(f"*{blocklist_store.LIST_SUFFIX}"):
+    for path in file_state.glob(directory, f"*{blocklist_store.LIST_SUFFIX}"):
         if path.stem not in served and blocklists.NAME.fullmatch(path.stem):
             path.unlink()
             atomic_file.sync_directory(directory)

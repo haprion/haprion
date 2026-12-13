@@ -235,7 +235,7 @@ def release_package(site_packages: Path) -> str:
     """The import package of the UI distribution installed in one release."""
 
     entry_points = _one(
-        list(site_packages.glob("haprion_ui-*.dist-info/entry_points.txt")),
+        list(file_state.glob(site_packages, "haprion_ui-*.dist-info/entry_points.txt")),
         "UI distribution metadata",
     )
     try:
@@ -251,7 +251,7 @@ def release_package(site_packages: Path) -> str:
 
 def ui_requirements(release: Path) -> Requirements:
     site_packages = _one(
-        list(release.glob("venv/lib/python*/site-packages")), "UI release site-packages"
+        list(file_state.glob(release, "venv/lib/python*/site-packages")), "UI release site-packages"
     )
     return load_requirements(site_packages / release_package(site_packages) / "compatibility.json")
 

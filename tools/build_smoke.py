@@ -12,6 +12,13 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+#
+# The listings that say a fault (B590), from the tree this runs from:
+# file_state needs nothing but the standard library.
+#
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from haprion import file_state
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -52,8 +59,8 @@ def main() -> int:
             cwd=source,
         )
 
-        wheels = list(distributions.glob("*.whl"))
-        source_archives = list(distributions.glob("*.tar.gz"))
+        wheels = list(file_state.glob(distributions, "*.whl"))
+        source_archives = list(file_state.glob(distributions, "*.tar.gz"))
         if len(wheels) != 1 or len(source_archives) != 1:
             raise RuntimeError("build must create exactly one wheel and one source archive")
 

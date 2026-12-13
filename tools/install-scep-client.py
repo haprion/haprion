@@ -90,6 +90,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 MAX_BYTES = 16 * 1024 * 1024
 BINARIES = {"bin/certmonger", "bin/getcert", "bin/scep-submit"}
@@ -296,7 +339,7 @@ def install(path: Path, digest: str, target: Path, *, satisfy: bool = True) -> P
             if result.returncode or "not found" in result.stdout:
                 raise InstallError("SCEP runtime library check failed")
         for directory in sorted(
-            (p for p in staging.rglob("*") if file_state.is_dir(p)), reverse=True
+            (p for p in file_state.rglob(staging) if file_state.is_dir(p)), reverse=True
         ):
             directory.chmod(0o555)
         staging.chmod(0o555)
@@ -304,7 +347,10 @@ def install(path: Path, digest: str, target: Path, *, satisfy: bool = True) -> P
         activate(target, final)
     finally:
         if file_state.exists(staging):
-            for directory in [staging, *(p for p in staging.rglob("*") if file_state.is_dir(p))]:
+            for directory in [
+                staging,
+                *(p for p in file_state.rglob(staging) if file_state.is_dir(p)),
+            ]:
                 directory.chmod(0o700)
             shutil.rmtree(staging)
     return final

@@ -784,7 +784,7 @@ def collect_node(
     # nothing ever removed them.
     #
     for suffix, maximum in ((".jsonl", None), (".done", 1)):
-        for path in config.staging.glob(f"{prefix}*{suffix}"):
+        for path in file_state.glob(config.staging, f"{prefix}*{suffix}"):
             day = path.name[len(prefix) : -len(suffix)]
             if day not in keep:
                 _regular(path, maximum=maximum)
@@ -975,7 +975,7 @@ def _staging_budget(
     days: dict[str, list[tuple[Path, int]]] = {}
     held_by: dict[tuple[str, str], int] = {}
     held = 0
-    for path in config.staging.glob("*--*--*.jsonl"):
+    for path in file_state.glob(config.staging, "*--*--*.jsonl"):
         try:
             metadata = path.lstat()
         except OSError:
@@ -1735,7 +1735,7 @@ def _ingest_database(
             error_window = _database_window(connection, "connection_error")
             for target in config.nodes:
                 prefix = f"{target.cluster}--{target.node}--"
-                for part in sorted(config.staging.glob(f"{prefix}*.jsonl")):
+                for part in sorted(file_state.glob(config.staging, f"{prefix}*.jsonl")):
                     day = part.name[len(prefix) : -len(".jsonl")]
                     if (
                         hold_day is not None
@@ -2222,7 +2222,7 @@ def forget_database_positions(config: CollectorConfig) -> int:
     with _run_lock(config, wait=True):
         dropped = 0
         for pattern, maximum in ((".*.database-offset", 32), (".*.waf-cursor", 1024)):
-            for checkpoint in config.staging.glob(pattern):
+            for checkpoint in file_state.glob(config.staging, pattern):
                 _regular(checkpoint, maximum=maximum)
                 checkpoint.unlink()
                 dropped += 1

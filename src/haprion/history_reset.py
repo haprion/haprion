@@ -130,7 +130,7 @@ def _identity(repo: Path) -> tuple[str, str]:
 def _copy_configuration(source: Path, target: Path) -> None:
     """Everything in the draft area except its link to the old history."""
 
-    for entry in sorted(source.rglob("*")):
+    for entry in sorted(file_state.rglob(source)):
         relative = entry.relative_to(source)
         if relative.parts[0] == ".git":
             continue
@@ -143,7 +143,7 @@ def _copy_configuration(source: Path, target: Path) -> None:
 
 
 def _apply_ownership(path: Path, gid: int, change_owner: ChangeOwner) -> None:
-    for entry in (path, *sorted(path.rglob("*"))):
+    for entry in (path, *sorted(file_state.rglob(path))):
         #
         # The worktree link file and the repository's own files are included:
         # `git init` and `worktree add` create them with root's umask, which is

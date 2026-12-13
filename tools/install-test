@@ -80,6 +80,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
+#
+# The listings that say a fault (B590), from the tree this runs from:
+# file_state needs nothing but the standard library.
+#
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from haprion import file_state
+
 T = TypeVar("T")
 PODMAN = "podman"
 REPO_DIR = "/srv/haprion-repo"
@@ -1587,7 +1594,7 @@ def public_schema_statements(owner: str, step: Path = PLATFORM_DATABASE_STEP) ->
 
 
 def package(directory: Path, pattern: str) -> Path:
-    found = sorted(directory.glob(pattern))
+    found = sorted(file_state.glob(directory, pattern))
     if len(found) != 1:
         raise SystemExit(f"install-test: expected one {pattern} in {directory}, found {len(found)}")
     return found[0]
@@ -1603,7 +1610,7 @@ def release_files(
     """
 
     scep = f"haprion-scep_*{distribution.ui_suffix}_amd64.deb"
-    with_scep = not previous or any(packages.glob(scep))
+    with_scep = not previous or any(file_state.glob(packages, scep))
 
     key = package(packages, "haprion-archive-keyring_*_all.deb")
     engine = package(packages, "haprion-coraza-spoa_*_amd64.deb")

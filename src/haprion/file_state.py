@@ -111,24 +111,61 @@ def read_bytes_or_none(path: StrPath) -> bytes | None:
         return None
 
 
-def files_under(directory: StrPath) -> list[Path]:
-    """Every regular file below a directory, in path order; none where it is not there.
+#
+# The listings (B590). `Path.glob` and `Path.rglob` pass over a directory they
+# cannot read without a word, on 3.13 and 3.14 alike (measured 26-12-13): a
+# release whose conf.d could not be listed read as one that names nothing.
+# These raise the `OSError` instead. A directory that is not there - at the
+# top, or along a pattern - is none, as for `Path.glob`. A link to a
+# directory is listed and not entered, as `Path.rglob` does. Each is
+# self-contained and has a one-line docstring, so a copy is the same words.
+#
 
-    `Path.glob` and `Path.rglob` pass over a directory they cannot read without
-    a word, on 3.13 and 3.14 alike (measured 26-12-13): a release whose conf.d
-    could not be listed read as one that names nothing. This raises the
-    `OSError` instead. Links to directories are not followed, as `rglob` does
-    not follow them.
-    """
 
-    if not is_dir(directory):
-        return []
+def glob(directory: StrPath, pattern: str) -> list[Path]:
+    """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+    import fnmatch
+
+    found = [Path(directory)]
+    for part in pattern.split("/"):
+        if part in ("", ".", "..") or "**" in part:
+            raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+        matched: list[Path] = []
+        for base in found:
+            try:
+                with os.scandir(base) as entries:
+                    names = [entry.name for entry in entries]
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+        found = matched
+    return sorted(found)
+
+
+def rglob(directory: StrPath, pattern: str = "*") -> list[Path]:
+    """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+    import fnmatch
+
+    top = os.fspath(directory)
 
     def fail(error: OSError) -> None:
+        if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+            return
         raise error
 
     found: list[Path] = []
-    for base, directories, files in os.walk(directory, onerror=fail):
-        directories.sort()
-        found.extend(path for name in sorted(files) if is_file(path := Path(base) / name))
+    for base, directories, files in os.walk(top, onerror=fail):
+        found.extend(
+            Path(base) / name
+            for name in (*directories, *files)
+            if fnmatch.fnmatchcase(name, pattern)
+        )
     return sorted(found)
+
+
+def files_under(directory: StrPath) -> list[Path]:
+    """Every regular file below a directory, in path order; `rglob`'s faults raised."""
+
+    return [path for path in rglob(directory) if is_file(path)]

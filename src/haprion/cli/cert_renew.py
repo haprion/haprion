@@ -184,7 +184,7 @@ def invocations(
                 f"certbot renewal directory is not a directory: {renewal_directory}",
                 exit_code=exit_codes.CONFIG,
             )
-        lineages = tuple(sorted(path.stem for path in renewal_directory.glob("*.conf")))
+        lineages = tuple(sorted(path.stem for path in file_state.glob(renewal_directory, "*.conf")))
     except OSError as exc:
         raise ConfigError(
             f"cannot list certbot renewal configurations: {exc}", exit_code=exit_codes.CONFIG

@@ -86,6 +86,49 @@ class file_state:
         except ValueError:
             return False
 
+    @staticmethod
+    def glob(directory: str | os.PathLike[str], pattern: str) -> list[Path]:
+        """`Path.glob` for plain segments (no `**`), in path order; an unreadable directory raised."""
+
+        import fnmatch
+
+        found = [Path(directory)]
+        for part in pattern.split("/"):
+            if part in ("", ".", "..") or "**" in part:
+                raise ValueError(f"not a pattern of plain segments: {pattern!r}")
+            matched: list[Path] = []
+            for base in found:
+                try:
+                    with os.scandir(base) as entries:
+                        names = [entry.name for entry in entries]
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                matched.extend(base / name for name in names if fnmatch.fnmatchcase(name, part))
+            found = matched
+        return sorted(found)
+
+    @staticmethod
+    def rglob(directory: str | os.PathLike[str], pattern: str = "*") -> list[Path]:
+        """`Path.rglob`, in path order; an unreadable directory raised, a link to one not entered."""
+
+        import fnmatch
+
+        top = os.fspath(directory)
+
+        def fail(error: OSError) -> None:
+            if error.filename == top and isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            raise error
+
+        found: list[Path] = []
+        for base, directories, files in os.walk(top, onerror=fail):
+            found.extend(
+                Path(base) / name
+                for name in (*directories, *files)
+                if fnmatch.fnmatchcase(name, pattern)
+            )
+        return sorted(found)
+
 
 MAINTAINER = "haprion maintainers <maintainers@example.org>"
 FIELD_ORDER = (
@@ -120,7 +163,7 @@ def control(fields: dict[str, str], root: Path) -> bytes:
         raise ValueError(f"unknown control fields: {', '.join(sorted(unknown))}")
     size = sum(
         p.stat().st_size
-        for p in root.rglob("*")
+        for p in file_state.rglob(root)
         if file_state.is_file(p) and "DEBIAN" not in p.parts
     )
     fields = {**fields, "Maintainer": MAINTAINER, "Installed-Size": str(-(-size // 1024))}
@@ -131,13 +174,13 @@ def package(root: Path, fields: dict[str, str], output_dir: Path, epoch: int) ->
     """Normalise the tree and let dpkg-deb build it; same tree, same bytes."""
     sums = []
     for path in sorted(
-        p for p in root.rglob("*") if file_state.is_file(p) and "DEBIAN" not in p.parts
+        p for p in file_state.rglob(root) if file_state.is_file(p) and "DEBIAN" not in p.parts
     ):
         relative = path.relative_to(root).as_posix()
         sums.append(f"{hashlib.md5(path.read_bytes()).hexdigest()}  {relative}\n")  # noqa: S324 - dpkg's md5sums format
     write(root, "DEBIAN/md5sums", "".join(sums).encode(), 0o644)
     write(root, "DEBIAN/control", control(fields, root), 0o644)
-    for path in [root, *root.rglob("*")]:
+    for path in [root, *file_state.rglob(root)]:
         if file_state.is_symlink(path):
             raise ValueError("a package tree must not hold symlinks")
         if file_state.is_dir(path):

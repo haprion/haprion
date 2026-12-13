@@ -72,6 +72,7 @@ class Upstream:
         self.plugins: dict[str, list[dict[str, Any]]] = {}
         self.plugin_tag_commits: dict[tuple[str, str], str] = {}
         self.unanswered: set[str] = set()
+        self.certbot = ("5.11.0", "2026-12-09T00:00:00.000000Z")
 
     def releases(self, repository: str) -> list[dict[str, Any]]:
         if repository in self.unanswered:
@@ -96,6 +97,11 @@ class Upstream:
 
     def go_releases(self) -> list[dict[str, Any]]:
         return self.go
+
+    def pypi_release(self, name: str) -> tuple[str, str]:
+        if "pypi" in self.unanswered:
+            raise OSError("HTTP Error 503: Service Unavailable")
+        return self.certbot
 
     def download(self, url: str) -> bytes:
         return self.files[url]
@@ -209,6 +215,10 @@ class TheWatch(unittest.TestCase):
         for name in ("build-coraza-package.py", "build-release-packages"):
             shutil.copy(BASE / "tools" / name, self.tree / "tools" / name)
         shutil.copytree(BASE / "src", self.tree / "src")
+        (self.tree / "certbot").mkdir()
+        (self.tree / "certbot" / "pyproject.toml").write_text(
+            '[project]\ndependencies = [\n    "certbot==5.11.0",\n    "certbot-dns-ovh==5.11.0",\n]\n'
+        )
         (self.tree / "keys" / "upstream").mkdir(parents=True)
         (self.tree / "keys" / "upstream" / "coreruleset.asc").write_bytes(self.signer.public)
         # The pins as a known starting point, whatever the tree pins today.
@@ -258,8 +268,43 @@ class TheWatch(unittest.TestCase):
         self.upstream.go_release("go1.26.9")
         self.upstream.vuln.append("v1.8.0")
         self.assertEqual(
-            self.check(), {"proposed": [], "held": [], "tests": {"found": [], "unasked": []}}
+            self.check(),
+            {
+                "proposed": [],
+                "held": [],
+                "tests": {"found": [], "unasked": []},
+                "certbot": {"newer": None, "unasked": None},
+            },
         )
+
+    def test_a_newer_certbot_is_reported_for_a_person_and_written_nowhere(self) -> None:
+        """Sec-review 26-12-12, K4: the environment runs as root with the providers' credentials."""
+
+        before = (self.tree / "certbot" / "pyproject.toml").read_text()
+        self.upstream.certbot = ("5.12.0", "2027-01-10T00:00:00.000000Z")
+        self.assertEqual(
+            self.check()["certbot"],
+            {
+                "newer": {
+                    "pinned": "5.11.0",
+                    "release": "5.12.0",
+                    "released_at": "2027-01-10T00:00:00.000000Z",
+                },
+                "unasked": None,
+            },
+        )
+        self.assertEqual((self.tree / "certbot" / "pyproject.toml").read_text(), before)
+
+    def test_a_certbot_that_could_not_be_asked_is_said_as_that(self) -> None:
+        self.upstream.unanswered.add("pypi")
+        report = self.check()["certbot"]
+        self.assertIsNone(report["newer"])
+        self.assertIn("503", report["unasked"])
+
+    def test_the_pin_is_read_from_the_certbot_environment(self) -> None:
+        pinned = WATCH.CERTBOT_PIN.search((BASE / WATCH.CERTBOT_PROJECT).read_text())
+        assert pinned is not None
+        self.assertRegex(pinned.group(1), r"^\d+\.\d+\.\d+$")
 
     def test_an_engine_release_with_the_pinned_commit_is_pinned_by_its_commit(self) -> None:
         self.upstream.coraza_release("v0.9.1")

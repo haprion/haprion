@@ -40,6 +40,11 @@ for. A package the upgrade does not clear - no fix yet, or one the project's
 own constraints keep out - is reported as held, for a person. An advisory
 failed every pull request until somebody moved the lock (PR #4, 26-10-23).
 
+`check` also reports a certbot newer than the one certbot/pyproject.toml pins
+(Sec-review 26-12-12, K4), for a person: the environment runs as root with
+the DNS providers' credentials, and an upgrade is tried with the certificate
+tests and an issuance in the rig, never merged by itself.
+
 `check` also reports the registry's official plugins the package leaves out
 for want of tests of their own (B573): a release newer than the one last
 looked at that carries regression tests is named for a person, who runs them
@@ -177,6 +182,9 @@ GO_REPOSITORY = "golang/go"
 VULN_REPOSITORY = "golang/vuln"
 GITHUB_API = "https://api.github.com"
 GO_DOWNLOADS = "https://go.dev/dl/?mode=json"
+PYPI = "https://pypi.org/pypi/{name}/json"
+CERTBOT_PROJECT = "certbot/pyproject.toml"
+CERTBOT_PIN = re.compile(r'^\s*"certbot==(\d+\.\d+\.\d+)",', re.MULTILINE)
 GPG = "/usr/bin/gpg"
 GPGV = "/usr/bin/gpgv"
 FETCH_TIMEOUT = 120
@@ -279,6 +287,13 @@ class Upstream:
 
     def go_releases(self) -> list[dict[str, Any]]:
         return [release for release in self.json(GO_DOWNLOADS) if release.get("stable")]
+
+    def pypi_release(self, name: str) -> tuple[str, str]:
+        """A PyPI project's newest release and when its first file was uploaded."""
+        document = self.json(PYPI.format(name=name))
+        newest = str(document["info"]["version"])
+        files = document["releases"][newest]
+        return newest, str(files[0]["upload_time_iso_8601"]) if files else ""
 
 
 # --------------------------------------------------------------------------
@@ -661,6 +676,29 @@ def waiting_for_tests(upstream: Upstream) -> dict[str, list[dict[str, Any]]]:
     return {"found": found, "unasked": unasked}
 
 
+def certbot_release(tree: Path, upstream: Upstream) -> dict[str, Any]:
+    """A certbot newer than the pin, for a person; nothing when there is none.
+
+    One that could not be asked is said as that, as for the plugins.
+    """
+
+    found = CERTBOT_PIN.search((tree / CERTBOT_PROJECT).read_text(encoding="utf-8"))
+    if found is None:
+        raise WatchError(f"{CERTBOT_PROJECT} pins no certbot==<version>")
+    pinned = found.group(1)
+    try:
+        newest, released_at = upstream.pypi_release("certbot")
+        newer = version(newest) > version(pinned)
+    except (WatchError, OSError, KeyError, ValueError, IndexError) as exc:
+        return {"newer": None, "unasked": str(exc)}
+    return {
+        "newer": {"pinned": pinned, "release": newest, "released_at": released_at}
+        if newer
+        else None,
+        "unasked": None,
+    }
+
+
 COMPONENTS: dict[str, Callable[[Upstream, Pins], list[Candidate]]] = {
     "go": go_candidates,
     "govulncheck": govulncheck_candidates,
@@ -796,6 +834,7 @@ def check(tree: Path, upstream: Upstream, *, apply: bool, security_only: bool) -
         "proposed": [asdict(c) for c in proposed],
         "held": [asdict(c) for c in held],
         "tests": waiting_for_tests(upstream),
+        "certbot": certbot_release(tree, upstream),
     }
 
 

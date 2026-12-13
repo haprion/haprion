@@ -10,7 +10,8 @@ name: upstream watch
 #                    a major update is an issue that needs a decision, never a change;
 #                    an unchanged proposal's failed checks run again;
 #                    a rule set plugin left out for want of tests (B573) whose
-#                    newer release has some is an issue for a person
+#                    newer release has some is an issue for a person;
+#                    so is a certbot newer than the environment's pin (K4)
 #   locks            the Python locks against today's advisories (B353): every
 #                    package an advisory names a fix for is upgraded on the
 #                    branch `dependency-watch`, in a pull request of its own that
@@ -40,6 +41,7 @@ env:
   VULNERABLE_TITLE: "A pinned upstream component has a known vulnerability"
   MAJOR_TITLE: "Major upstream updates of the WAF packages need a decision"
   TESTS_TITLE: "A WAF application plugin left out for want of tests now has some"
+  CERTBOT_TITLE: "A newer certbot is out for the certbot environment"
   LOCKS_BRANCH: dependency-watch
   HELD_TITLE: "A locked dependency has a known vulnerability no upgrade clears"
 
@@ -217,6 +219,38 @@ jobs:
             fi
           elif [[ "$(jq '.tests.unasked | length' "${proposal}")" -eq 0 && -n "${open}" ]]; then
             gh issue close "${open}" --comment "No plugin left out for want of tests has a release with some."
+          fi
+
+      # A certbot newer than certbot/pyproject.toml's pin (Sec-review
+      # 26-12-12, K4), for a person: never lifted by the watch. One that could
+      # not be asked tonight leaves the issue as it is.
+      - name: Report a newer certbot, or close the report
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NOTIFY: ${{ vars.UPSTREAM_WATCH_NOTIFY }}
+        run: |
+          set -euo pipefail
+          proposal="${RUNNER_TEMP}/proposal.json"
+          jq -r '.certbot.unasked // empty | "::warning::certbot: \(.)"' "${proposal}"
+          open=$(gh issue list --state open --search "in:title \"${CERTBOT_TITLE}\"" \
+            --json number,title --jq "map(select(.title == env.CERTBOT_TITLE))[0].number // empty")
+          if [[ "$(jq '.certbot.newer != null' "${proposal}")" == true ]]; then
+            body="${RUNNER_TEMP}/certbot.md"
+            { jq -r '.certbot.newer | "certbot \(.release) was released \(.released_at); the environment pins \(.pinned)."' "${proposal}"
+              echo
+              echo "Read its changelog first. Then lift certbot and its own plugins in"
+              echo "certbot/pyproject.toml, \`uv lock --upgrade-package\` each of them in certbot/,"
+              echo "build the environment, run the certificate tests and an issuance in the rig."
+            } > "${body}"
+            if [[ -n "${open}" ]]; then
+              gh issue edit "${open}" --body-file "${body}"
+            else
+              gh issue create --title "${CERTBOT_TITLE}" --body-file "${body}" \
+                ${NOTIFY:+--assignee "${NOTIFY}"}
+            fi
+          elif [[ "$(jq '.certbot.unasked == null' "${proposal}")" == true && -n "${open}" ]]; then
+            gh issue close "${open}" --comment "The certbot environment pins the newest certbot."
           fi
 
       # One branch, one pull request: what is newer today, on top of main. It

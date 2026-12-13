@@ -12,6 +12,7 @@ The gaps are the list Fas 23 empties.
 
 from __future__ import annotations
 
+import argparse
 import ast
 import asyncio
 import contextlib
@@ -1568,6 +1569,52 @@ class EveryWriteHasItsCommand(unittest.TestCase):
         )
 
         self.assertEqual(gaps, [])
+
+
+class AcceptingAHeldBlocklistAnswersTheSameWhicheverCommandIsRun(unittest.TestCase):
+    """Review 26-12-13, GC-03: `haprion-blocklists accept` and `haprion-blocklist-refresh --accept`.
+
+    The engine's command is held to the same sentences and exits in
+    `tests/test_blocklist_refresh_command.py`.
+    """
+
+    def accept(self, name: str, *, exists: bool, held: bool) -> tuple[int, str]:
+        from datetime import UTC, datetime
+
+        from haprion_ui import blocklist_apply, db
+
+        at = datetime(2026, 12, 13, tzinfo=UTC)
+        row = db.BlocklistState(name, None, None, None, "", 0, 0, at, at if held else None)
+        stored = mock.Mock(revision=3) if exists else None
+        args = argparse.Namespace(name=name, wait=0, check=False, json=False)
+        errors = io.StringIO()
+        with (
+            mock.patch.object(blocklist_apply, "connect") as connect,
+            mock.patch.object(blocklist_apply, "load_environment", return_value=None),
+            mock.patch.object(blocklist_apply, "_public_key", return_value=object()),
+            mock.patch.object(db, "blocklist", return_value=stored),
+            mock.patch.object(db, "blocklist_states", return_value=[row]),
+            mock.patch.object(blocklist_apply, "_queue", side_effect=RuntimeError("queued")),
+            contextlib.redirect_stderr(errors),
+        ):
+            connect.return_value.__enter__.return_value = mock.MagicMock()
+            code = blocklist_apply.command_accept(args, sleep=lambda _s: None)
+        return code, errors.getvalue()
+
+    def test_a_name_that_is_no_blocklist_is_a_usage_error(self) -> None:
+        from haprion import blocklists
+
+        code, err = self.accept("crowdsec", exists=False, held=False)
+        self.assertEqual(code, exit_codes.USAGE)
+        self.assertEqual(err, f"ERROR: {blocklists.no_such_blocklist(['crowdsec'])}\n")
+
+    def test_a_list_with_no_version_held_is_refused(self) -> None:
+        from haprion import blocklists
+
+        code, err = self.accept("crowdsec", exists=True, held=False)
+        self.assertEqual(code, exit_codes.BLOCKED)
+        self.assertEqual(err, f"ERROR: {blocklists.nothing_held_to_accept('crowdsec')}\n")
+        self.assertIn("crowdsec has no version held to accept", err)
 
 
 if __name__ == "__main__":

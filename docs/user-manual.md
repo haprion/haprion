@@ -2119,7 +2119,7 @@ into a row, so make the list again under the same name and its apply takes the d
 **From the terminal.** `haprion-blocklists apply <file>` stores and applies the lists in a file, as the
 form does, and `haprion-blocklists remove <name>` removes one. `haprion-blocklists accept <name>` sends a
 held version, as **Accept** does, and `haprion-blocklist-refresh --accept <name>` does it in the refresh
-itself. `haprion-blocklists list` (`--json`) shows the rows the card does. The command waits for the worker to finish each change (`--wait`, 300 seconds by default); `--wait 0`
+itself; both refuse a name that is no blocklist (exit 64) and a list with no version held (exit 75). `haprion-blocklists list` (`--json`) shows the rows the card does. The command waits for the worker to finish each change (`--wait`, 300 seconds by default); `--wait 0`
 queues one change and says where it stands, and is refused before anything is queued for a file with more
 than one change. A file that changes a list's URL,
 authorization or username carries the list's `secret` again. A list someone else changes while the command

@@ -152,6 +152,22 @@ class Excepted:
     unknown_groups: tuple[str, ...]
 
 
+# - what accepting a held version says -------------------------------------
+#
+# `haprion-blocklist-refresh --accept` and `haprion-blocklists accept` do one
+# task and answer one way (review 26-12-13, GC-03): a name that is no blocklist
+# is `USAGE`, a list with no version held is `BLOCKED`, with these sentences.
+#
+
+
+def no_such_blocklist(names: Iterable[str]) -> str:
+    return f"no blocklist is called {', '.join(names)}"
+
+
+def nothing_held_to_accept(name: str) -> str:
+    return f"{name} has no version held to accept"
+
+
 # - the definition --------------------------------------------------------
 
 

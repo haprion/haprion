@@ -200,7 +200,7 @@ def main(
             return refuse(str(exc), exit_codes.CONFIG)
         unknown = sorted((set(only) | set(accept)) - {item.definition.name for item in stored})
         if unknown:
-            return refuse(f"no blocklist is called {', '.join(unknown)}", exit_codes.USAGE)
+            return refuse(blocklists.no_such_blocklist(unknown), exit_codes.USAGE)
         #
         # Asked as the web asks it, and done by the pass below, which takes
         # the held version the state names now (A3).
@@ -210,7 +210,7 @@ def main(
             for name in accept:
                 at = held[name].held_at if name in held else None
                 if at is None:
-                    return refuse(f"{name} has no version held to accept", exit_codes.BLOCKED)
+                    return refuse(blocklists.nothing_held_to_accept(name), exit_codes.BLOCKED)
                 blocklist_store.request_accept(name, at, directory=state)
         except blocklist_store.StoreError as exc:
             return refuse(str(exc), exit_codes.CONFIG)

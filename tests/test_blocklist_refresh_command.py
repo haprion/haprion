@@ -219,8 +219,15 @@ class TheCommand(RefreshFixture):
         self.assertIn(b"203.0.113.0/24", listed.read_bytes())
         self.assertNotIn("held the version", out)
         # Nothing held: nothing to accept, and a name it does not know.
-        self.assertEqual(self.refresh("--accept", "crowdsec")[0], exit_codes.BLOCKED)
-        self.assertEqual(self.refresh("--accept", "other")[0], exit_codes.USAGE)
+        code, _, err = self.refresh("--accept", "crowdsec")
+        self.assertEqual(code, exit_codes.BLOCKED)
+        self.assertEqual(err, f"ERROR: {blocklists.nothing_held_to_accept('crowdsec')}\n")
+        code, _, err = self.refresh("--accept", "other")
+        self.assertEqual(code, exit_codes.USAGE)
+        self.assertEqual(err, f"ERROR: {blocklists.no_such_blocklist(['other'])}\n")
+        # `haprion-blocklists accept` gives the same answers (`ui/tests/test_cli_parity.py`).
+        self.assertEqual(blocklists.nothing_held_to_accept("x"), "x has no version held to accept")
+        self.assertEqual(blocklists.no_such_blocklist(["x"]), "no blocklist is called x")
 
     def test_an_unknown_list_or_argument_is_refused(self) -> None:
         self.define()

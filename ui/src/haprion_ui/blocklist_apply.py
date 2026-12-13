@@ -396,7 +396,10 @@ def _public_key() -> DnsProfilePublicKey:
 def command_accept(args: argparse.Namespace, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """The version held for growing too far sent, as the page's *Accept* (review 26-12-12, A3).
 
-    None held is no change: one accepted already, or one a later fetch replaced.
+    As `haprion-blocklist-refresh --accept` answers it (review 26-12-13, GC-03): a name
+    that is no blocklist is a usage error, and a list with no version held is refused
+    with `BLOCKED` - one accepted already, or one a later fetch replaced, is not a
+    change the command can make.
     """
 
     if not blocklists.NAME.fullmatch(args.name):
@@ -414,8 +417,18 @@ def command_accept(args: argparse.Namespace, *, sleep: Callable[[float], None] =
         state = next(
             (row for row in db.blocklist_states(connection) if row.name == args.name), None
         )
-        if existing is None or state is None or state.held_at is None:
-            return Plan((), ())
+        if existing is None:
+            raise ApplyError(
+                blocklists.no_such_blocklist([args.name]),
+                code="not_found",
+                exit_code=exit_codes.USAGE,
+            )
+        if state is None or state.held_at is None:
+            raise ApplyError(
+                blocklists.nothing_held_to_accept(args.name),
+                code="nothing_held",
+                exit_code=exit_codes.BLOCKED,
+            )
         held_at = state.held_at.astimezone(UTC).isoformat()
         return Plan((Change(args.name, "accept", revision=existing.revision, held_at=held_at),), ())
 

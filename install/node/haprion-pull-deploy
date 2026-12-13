@@ -497,7 +497,7 @@ validate_waf_candidate() {
         #
         # Refused rather than deployed without it: HAProxy would accept the
         # configuration and then send every request to an engine that is not
-        # there, which is the object's on_engine_error for every request.
+        # there, which is a block-mode object's on_engine_error for every request.
         #
         log "ERROR: the release carries WAF rules, but the WAF engine is not installed on this node."
         log "ERROR: install the haprion-coraza-spoa package, then deploy again."

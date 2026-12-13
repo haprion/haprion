@@ -880,7 +880,7 @@ def collect(
     valid = sum(1 for entry in results if entry["status_ok"])
     #
     # The release has rules, or a dns listener, and the node's engine is not
-    # running them: every WAF object there gets its `on_engine_error`, and
+    # running them: every WAF object there in block mode gets its `on_engine_error`, and
     # while that node holds the VIP nothing answers on the dns listener. The
     # rule is `cluster_status.node_findings`, the one the pages read (B455).
     #

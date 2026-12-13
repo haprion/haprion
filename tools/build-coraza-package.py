@@ -271,7 +271,7 @@ WantedBy=multi-user.target
 #
 # An upgrade replaces the binary under a running engine, which keeps the old
 # one until restarted: try-restart restarts it only if it runs. Removal stops
-# it; what HAProxy then does is the object's on_engine_error (B232).
+# it; what HAProxy then does is a block-mode object's on_engine_error (B232).
 #
 POSTINST = f"""\
 #!/bin/sh

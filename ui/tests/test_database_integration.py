@@ -3051,8 +3051,14 @@ class ARealDatabase(unittest.TestCase):
             connection.commit()
             day = _server_day(connection, now)
             cursor.execute(
-                f"select count(*) from traffic_log_{day} where cluster = 'alpha'"  # noqa: S608 - the test's own literal
-                " and occurred_at = %s",
+                #
+                # The test's own rows by their event_id: a count by cluster and
+                # second, which any other row of that second joins, gave 5001
+                # once (26-12-13).
+                #
+                f"select count(*) from traffic_log_{day} where occurred_at = %s"  # noqa: S608 - the test's own literal
+                " and event_id in (select sha256(('estimate' || i)::bytea)"
+                " from generate_series(1, 5000) as i)",
                 (now,),
             )
             self.assertEqual(cursor.fetchone(), (5000,), "the rows are not in the partition named")

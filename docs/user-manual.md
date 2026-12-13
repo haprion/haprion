@@ -4928,7 +4928,7 @@ so a 30-day window shows bands mostly in its last week.
 
 Each cluster has three optional settings:
 
-- **Log receivers.** The cluster sends its traffic log to up to four external receivers.
+- **External log receivers.** The cluster sends its traffic log to up to four external receivers.
 - **The exporter.** The nodes expose HAProxy's own Prometheus exporter.
 - **Shared counters.** The nodes share their counters with each other.
 

@@ -262,3 +262,25 @@ class TheEngineSaysNoProjectHistory(unittest.TestCase):
 
     def test_no_message_or_help_text_names_a_decision(self) -> None:
         self.assertEqual(references_a_reader_sees(), [])
+
+
+class TheDocumentsNameWhatTheCodeAndTheScreenSay(unittest.TestCase):
+    """Review 26-12-13: a number and a card's name the documents quote are the code's and the page's."""
+
+    def test_the_contract_gives_the_floor_a_held_version_must_also_pass(self) -> None:
+        from haprion.blocklists import REACH_FLOOR
+
+        floor = f"{REACH_FLOOR:,}".replace(",", " ")
+        row = next(
+            line
+            for line in (ROOT / "docs" / "CONTRACT.md").read_text().splitlines()
+            if line.startswith("| `haprion-readings-helper` (reading) | `blocklist_states`")
+        )
+        self.assertIn(f"and more than {floor} more", row)
+
+    def test_the_manual_names_the_log_receivers_card_as_the_page_does(self) -> None:
+        page = (ROOT / "ui/src/haprion_ui/templates/settings-cluster.html").read_text()
+        card = re.search(r"<h3>([^<]*log receivers)</h3>", page)
+        self.assertIsNotNone(card)
+        manual = (ROOT / "docs" / "user-manual.md").read_text()
+        self.assertIn(f"- **{card[1] if card else ''}.**", manual)

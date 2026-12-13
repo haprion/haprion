@@ -180,6 +180,8 @@ class WhatReachesCertbot(IssueFixture):
                 "example.com",
                 "--key-type",
                 "ecdsa",
+                "--elliptic-curve",
+                "secp256r1",
                 "--dns-cloudflare",
                 "--dns-cloudflare-credentials",
                 str(self.root / "cloudflare.ini"),
@@ -1357,6 +1359,12 @@ class RenewingALineage(IssueFixture):
                 "--no-random-sleep-on-renew",
                 "--cert-name",
                 "example.net",
+                #
+                # K4: certbot 5.11 renews an ECDSA lineage without a curve
+                # in its file on P-384; the one it was issued on is kept.
+                #
+                "--elliptic-curve",
+                "secp256r1",
                 "--force-renewal",
             ],
         )

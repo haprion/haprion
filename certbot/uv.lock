@@ -11,7 +11,7 @@ overrides = [{ name = "logging", marker = "python_full_version < '0'" }]
 
 [[package]]
 name = "acme"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -20,9 +20,9 @@ dependencies = [
     { name = "pyrfc3339" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dd/ad/da805f98b7b7fc0e9f9ec490ad743b2c8b5fca3fb8fcf3bf4a3012bc53f2/acme-5.9.0.tar.gz", hash = "sha256:bbfd9cf42797b5378a05833c0fd917de9418b69e03cbdb39abb7e85e5532fe75", size = 90758, upload-time = "2026-10-29T19:36:53.682Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d1/8b/c634400276e543e3dbbde74c76d200edf01de24ae8a16dac8fc10c64f8db/acme-5.11.0.tar.gz", hash = "sha256:8921572593e197b769263a6fc665693eb0f3287c56ce480bb74b2f7130d05c44", size = 91630, upload-time = "2026-12-09T00:28:53.097Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/89/9d/16b9c80e6fff6d7f33d937a188ebdd6318177a34c6ac6b9e7ae470bbceda/acme-5.9.0-py3-none-any.whl", hash = "sha256:a646011d6c7c843d89c91a901a2bf450752621f6431f19851bec1222c94446bd", size = 95158, upload-time = "2026-10-29T19:36:32.2Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/de/f010757385e3bad936f4c6d0216d5ef22374a19eac832b0ca00026ce45d1/acme-5.11.0-py3-none-any.whl", hash = "sha256:38f50f8fc31ab8648ec6f9c012a030703a21c56f878f391faa8670d4e6769720", size = 95456, upload-time = "2026-12-09T00:28:37.266Z" },
 ]
 
 [[package]]
@@ -176,7 +176,7 @@ wheels = [
 
 [[package]]
 name = "certbot"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
@@ -189,9 +189,9 @@ dependencies = [
     { name = "pyrfc3339" },
     { name = "pywin32", marker = "sys_platform == 'win32'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f1/4c/c7ba4e990f6bded907aaefbb079e8adf8181bd92051e24ba70051d73f2b9/certbot-5.9.0.tar.gz", hash = "sha256:bf7d096c8b7e595d8c8dd2c1374db2bd11f53ea33d1748aaea805e81007710d8", size = 706114, upload-time = "2026-10-29T19:36:55.248Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/97/9d/98c4801e594b68a34f4604093ee9a16b0122aa137117c85b4cc6da43adba/certbot-5.11.0.tar.gz", hash = "sha256:c18e66171a8a0c2c7d8b4a48d25657c0c6e3df7d5924a3ecf2216ebe61408bd2", size = 713857, upload-time = "2026-12-09T00:29:04.577Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/28/8d/338872b2d2416c86c2541e2e6d6e851be0859fb571cd6ec57cd322477022/certbot-5.9.0-py3-none-any.whl", hash = "sha256:b7adb889d4dc5ee81bc4b606de2576c564e701d6addef3b8685e90e2a4991299", size = 781792, upload-time = "2026-10-29T19:36:33.929Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/94/53ebb3aefd856991ea65823f5862aa3c64f6211e67689b08e43f3f1de63c/certbot-5.11.0-py3-none-any.whl", hash = "sha256:75740c60d13009386e36fa7696529b7374b9ee2a4d2ad54082bbb4b987765699", size = 784461, upload-time = "2026-12-09T00:28:51.783Z" },
 ]
 
 [[package]]
@@ -329,16 +329,16 @@ wheels = [
 
 [[package]]
 name = "certbot-dns-cloudflare"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
     { name = "certbot" },
     { name = "cloudflare" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4a/5a/0a26b34ac4139f475a238ad2e2a096edcb077c165e6380428a2643d0252e/certbot_dns_cloudflare-5.9.0.tar.gz", hash = "sha256:86f5e579496cadbf46e4c02db811e89a20268bb008a67ef3a7133ca4c104488e", size = 17879, upload-time = "2026-10-29T19:36:57.604Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/59/87/f98373cd70c0317dcd22c4dc41f44737f83c456d5215c7b5b57d30b7c8a1/certbot_dns_cloudflare-5.11.0.tar.gz", hash = "sha256:02c039db44ea1aeb70d14738ba717c3f018906c827afae72d391e958886dbaa3", size = 18005, upload-time = "2026-12-09T00:28:54.98Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/44/31/911c86160abb866282f2d3ff7798829bd555fdb1e82bfa21de1ac7d94f3d/certbot_dns_cloudflare-5.9.0-py3-none-any.whl", hash = "sha256:2ec80639f640898fcbf5728c93dcc52990005795b5ad78e0ade554fb6fc8daee", size = 16030, upload-time = "2026-10-29T19:36:37.016Z" },
+    { url = "https://files.pythonhosted.org/packages/97/c8/a08c7c3f9ef4838d256278e17a22baee64775df9011ae085556b7981b8f6/certbot_dns_cloudflare-5.11.0-py3-none-any.whl", hash = "sha256:95daf6e479d57637b6621c6980792988531093f457a43b05a0634a7da5733acb", size = 16042, upload-time = "2026-12-09T00:28:39.181Z" },
 ]
 
 [[package]]
@@ -444,16 +444,16 @@ wheels = [
 
 [[package]]
 name = "certbot-dns-digitalocean"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
     { name = "certbot" },
     { name = "python-digitalocean" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e1/ce/eb01b1a6e671999b6016c04dcf29c1770229084653e677ac70d4fcf1d9af/certbot_dns_digitalocean-5.9.0.tar.gz", hash = "sha256:84093986c5ad51819dece62cf2a6278fa6cc87cacd7c166cdaeffdbba4b30786", size = 14390, upload-time = "2026-10-29T19:36:58.79Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/66/58f581befa04fa4835c4e0a7392382bf597561dc8d9fe86b2cc83a944235/certbot_dns_digitalocean-5.11.0.tar.gz", hash = "sha256:964f01f77e4399d2b78df6b7123dd980499f224b2605222886c51dc935562241", size = 14612, upload-time = "2026-12-09T00:28:55.755Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9b/c2/b7498caa2f020eafebe78a9fc46ff61ee3ef407a3ceffa271cb01c8095d0/certbot_dns_digitalocean-5.9.0-py3-none-any.whl", hash = "sha256:9938eb2edb92099e76173475267b3aee91b02b5173e1fac971b9821d5a739c29", size = 12308, upload-time = "2026-10-29T19:36:38.143Z" },
+    { url = "https://files.pythonhosted.org/packages/01/14/e81951693ece5a11ccbd8aabc88ec2dd9a1fef404ead682df7c0c4296de5/certbot_dns_digitalocean-5.11.0-py3-none-any.whl", hash = "sha256:d9305aada3fae2aadff1f787ffa14abab797a3f59dae002643d74376a64bbffe", size = 12321, upload-time = "2026-12-09T00:28:40.094Z" },
 ]
 
 [[package]]
@@ -473,30 +473,30 @@ wheels = [
 
 [[package]]
 name = "certbot-dns-dnsimple"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
     { name = "certbot" },
     { name = "dns-lexicon" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/29/57/715b07c7b7696ec7c7987a9d922a4e5eeb083bc061b4c6b25491d78607da/certbot_dns_dnsimple-5.9.0.tar.gz", hash = "sha256:cbcc75672eea01fd745fe975edf3476e164e222f164d1bd6e83e97644f7a6c09", size = 12138, upload-time = "2026-10-29T19:36:59.75Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e4/52/30874ff6630dc263faf4a85c6dbd7e6d5f3be4466faf800ca809b7d1bb66/certbot_dns_dnsimple-5.11.0.tar.gz", hash = "sha256:12750da8ca04d57e64b6545f45fa00b592187a746664bae4fe0d3da9caf3388d", size = 12286, upload-time = "2026-12-09T00:28:56.502Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1f/49/7474b02b9e3a554cfd841e11a2ca8d962790eda46eccf55b79ee61447bcf/certbot_dns_dnsimple-5.9.0-py3-none-any.whl", hash = "sha256:30090e550f97b905335ed567377d36e7577c7e144271074c76192b3a26339a8a", size = 9749, upload-time = "2026-10-29T19:36:39.33Z" },
+    { url = "https://files.pythonhosted.org/packages/97/2c/9b71222ab22b565367386e2721303d63d3fcc70d80fcc34951db95636e26/certbot_dns_dnsimple-5.11.0-py3-none-any.whl", hash = "sha256:6ebdeff77b8a92a275b78da1ed724173f024cb98647a251f649e5be64835137e", size = 9764, upload-time = "2026-12-09T00:28:41.115Z" },
 ]
 
 [[package]]
 name = "certbot-dns-dnsmadeeasy"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
     { name = "certbot" },
     { name = "dns-lexicon" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9b/31/a28678b6a782bbf5c4e5825e4e705955b8bd94da136a15fdce2bf308b6c0/certbot_dns_dnsmadeeasy-5.9.0.tar.gz", hash = "sha256:4a6304c9b29c46ebbb6547bd5f9067783605f5b5e34f007205cabe5903ac6c8a", size = 12347, upload-time = "2026-10-29T19:37:00.977Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bb/14/b7043215062f93c8605f819fbebca700aa2b929c9ee372c6c7bdb2c39d10/certbot_dns_dnsmadeeasy-5.11.0.tar.gz", hash = "sha256:070ca27c1662f936672100eb23359e4d938057176eb7516ff250ae71f8de1f16", size = 12475, upload-time = "2026-12-09T00:28:57.065Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/10/a4/f1886968461109c466a6a6e45d6a7508d4b8d36434f2e0a2af9efc12e087/certbot_dns_dnsmadeeasy-5.9.0-py3-none-any.whl", hash = "sha256:141663b6c10a65383f1d096272bcac9f371408c648fe0ccc7afefa5000debf2b", size = 10119, upload-time = "2026-10-29T19:36:40.397Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/48/7a9ad403e1d462c52bd462ef45a1b463ca3a045bb1df739c3a348052eb20/certbot_dns_dnsmadeeasy-5.11.0-py3-none-any.whl", hash = "sha256:d68027fdb50d281c1c3c57cd93b2542ade9483a68adfbb5d329793ff9c7a2edb", size = 10132, upload-time = "2026-12-09T00:28:42.134Z" },
 ]
 
 [[package]]
@@ -689,7 +689,7 @@ wheels = [
 
 [[package]]
 name = "certbot-dns-google"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
@@ -697,9 +697,9 @@ dependencies = [
     { name = "google-api-python-client" },
     { name = "google-auth" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ac/11/e2fbef1921e10e8fffa08fd5ce697ae403b721d48bf82232241ca0326c9c/certbot_dns_google-5.9.0.tar.gz", hash = "sha256:56d63da0b5cb017225db255545ee2109d986db09f6fd8215950cb557fe9a54cb", size = 25025, upload-time = "2026-10-29T19:37:02.824Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2a/e4/7c480fdba4e83998d53379b9334073bbe708db688d983512d0d12c3a7c6a/certbot_dns_google-5.11.0.tar.gz", hash = "sha256:9de62afbf5bfadb866535c4755eeca1ac939d158cd8e17b0864e99c7f03068ca", size = 25214, upload-time = "2026-12-09T00:28:58.213Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7f/f0/747cf33a5b258059ef356fd1f03f1654206fd64d8705fb21fcc982de8d7b/certbot_dns_google-5.9.0-py3-none-any.whl", hash = "sha256:21b6ec358c038ac212bdc1274057a367785f0c42845a4b4d0c3299cb4c848a53", size = 23411, upload-time = "2026-10-29T19:36:42.548Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/55/9965f7a71d33828ed34fe0e0135a1d8a73eb4e565073d22c64effe1a8acc/certbot_dns_google-5.11.0-py3-none-any.whl", hash = "sha256:8c3560b6bfac82a0279e9e40938a199b310eca469d5492d80316b54edaa9ceab", size = 23423, upload-time = "2026-12-09T00:28:43.949Z" },
 ]
 
 [[package]]
@@ -927,16 +927,16 @@ wheels = [
 
 [[package]]
 name = "certbot-dns-linode"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
     { name = "certbot" },
     { name = "dns-lexicon" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ed/c3/9964a64482f62fe93f415dfa7fc8ed2ee80b6068adb9072235c42cef0b0b/certbot_dns_linode-5.9.0.tar.gz", hash = "sha256:c3f201ff08a4e8df61c41b6626f79fd894d5492e18771bfb817104a86d306be9", size = 12461, upload-time = "2026-10-29T19:37:03.746Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/80/57/f79521b2a56c6ec342547cc41c863cc5f8cc782e63fd6a58e96efa11ccb6/certbot_dns_linode-5.11.0.tar.gz", hash = "sha256:2bb07f8fdf11c769ee71a441b741c2d52d25e7ef8bdec10e15c955bd52a319e5", size = 12603, upload-time = "2026-12-09T00:28:58.804Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f9/dc/8b7fabdf0c98a33dc5598c25139f7bd7c61a63b05acbfe769b79ab6a0cb9/certbot_dns_linode-5.9.0-py3-none-any.whl", hash = "sha256:ff8cbda5573e3fd81fd14164b290670253fcf84b7e58f114f6278f7ed0476b45", size = 10085, upload-time = "2026-10-29T19:36:43.877Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/01/5dcc074da4432168eb7a0759ed088dcc85f9febdae2d73b01afe64d8ba8d/certbot_dns_linode-5.11.0-py3-none-any.whl", hash = "sha256:3992f87fe915fc73899fbf494dca3463b5300fc8e9604f46d69c4a8c260a2c65", size = 10094, upload-time = "2026-12-09T00:28:44.837Z" },
 ]
 
 [[package]]
@@ -955,16 +955,16 @@ wheels = [
 
 [[package]]
 name = "certbot-dns-luadns"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
     { name = "certbot" },
     { name = "dns-lexicon" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1c/e4/25b782e0d405f8ce93932d45caee8bdddeb43c5d65d3108b2848cc7d876b/certbot_dns_luadns-5.9.0.tar.gz", hash = "sha256:b7971999481e013663e625cd12250cfeb01b045c2ffd82f31110431c038dbd56", size = 12170, upload-time = "2026-10-29T19:37:04.417Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/17/e4/dbaa6afaffc16685f402fdec7969165eb0d29f714080ce9b13b300efe816/certbot_dns_luadns-5.11.0.tar.gz", hash = "sha256:49a0fd4e12c8cc09a6fc42a5f08d8d27adc2df6591e4ef7af60604b30f97a0cd", size = 12325, upload-time = "2026-12-09T00:28:59.44Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/73/9e/5f87cf7471293376c7ccb914e7718230d7724eac90fbab8f0116650f391b/certbot_dns_luadns-5.9.0-py3-none-any.whl", hash = "sha256:8342eb9ef9c41b18a7483883fb1a4ec9e673ab81f8f8910a56109ba58be26384", size = 9811, upload-time = "2026-10-29T19:36:44.954Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/05/ff4fe290b41d1b883f8ce3d7984e649fc4efba3d21952bdcd583c45783dc/certbot_dns_luadns-5.11.0-py3-none-any.whl", hash = "sha256:1948b4d355bc2b516cfeea317aa7514d5556fbb749fced865dcbf382cfa908fc", size = 9826, upload-time = "2026-12-09T00:28:45.638Z" },
 ]
 
 [[package]]
@@ -1084,30 +1084,30 @@ wheels = [
 
 [[package]]
 name = "certbot-dns-nsone"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
     { name = "certbot" },
     { name = "dns-lexicon" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/89/82/c87c5c0532c665032be9010de50e69c13f05ef949c0203b076d4d9a63f90/certbot_dns_nsone-5.9.0.tar.gz", hash = "sha256:81f1f7828789d56a61701d3c89abd00fe600dbcb4ee5dd57b73b96147bb83818", size = 12252, upload-time = "2026-10-29T19:37:05.102Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f6/f0/80e5d4547de2378be9c557a96953981aba967068b25609fad34ee255b5eb/certbot_dns_nsone-5.11.0.tar.gz", hash = "sha256:ac021d690197af13206582e59233e82e237f4a5f7f4ec5b9ffdd0911208caf6d", size = 12371, upload-time = "2026-12-09T00:28:59.986Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fc/e5/c5fab2da5f30521708c7649adf1d403c9751297a65c30a9fcaf926b9964f/certbot_dns_nsone-5.9.0-py3-none-any.whl", hash = "sha256:619c0dea115343fd6d46da04d9f177afd1ebe9035f210ab93096e4efd6ba4640", size = 9822, upload-time = "2026-10-29T19:36:46.176Z" },
+    { url = "https://files.pythonhosted.org/packages/80/2a/88feb9a85140e9b89a4626ec5b3a214118a3812bd53aa6ea847cf26c7a97/certbot_dns_nsone-5.11.0-py3-none-any.whl", hash = "sha256:a1dc59bf023b0fa9d1847f3888a4b48f9b8bdde5908a899901a2e9b920891215", size = 9834, upload-time = "2026-12-09T00:28:46.403Z" },
 ]
 
 [[package]]
 name = "certbot-dns-ovh"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
     { name = "certbot" },
     { name = "dns-lexicon" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/68/39/10d9d5e292875861a34ff41904913ce404b737bc5d5ce645dcc0f85185a6/certbot_dns_ovh-5.9.0.tar.gz", hash = "sha256:73f29e70fd42ed673d5e7900aca2bfc14cd24bf4a9854fddf8026867024c41cb", size = 12616, upload-time = "2026-10-29T19:37:06.167Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/25/35/e692978f37bcaf622742f9b7060ec61bc9a74057fe7efa3d60a55195666d/certbot_dns_ovh-5.11.0.tar.gz", hash = "sha256:90bbb5db7dd9e1b669fdd1d051e40b574ea2a91ec76542a2619c3264c4dcf36f", size = 12756, upload-time = "2026-12-09T00:29:00.573Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/17/6c/345c5df61348033b0e4b548a442c9743656b5118ffc23b06a7ec37e8477d/certbot_dns_ovh-5.9.0-py3-none-any.whl", hash = "sha256:186e86f58e13073317f2fb55e0bdc68b31e25afce4afe6a4e2446413174ba73e", size = 10180, upload-time = "2026-10-29T19:36:47.471Z" },
+    { url = "https://files.pythonhosted.org/packages/24/1b/dc7785b027ba1c99a7ce8aedc0347e6b4b7fc49f0514357d2f3bbda7d5cb/certbot_dns_ovh-5.11.0-py3-none-any.whl", hash = "sha256:7d248493173b7022e0452ad81f0b7a7be878a20d52f241f12e0badec5a550de1", size = 10191, upload-time = "2026-12-09T00:28:47.255Z" },
 ]
 
 [[package]]
@@ -1156,16 +1156,16 @@ wheels = [
 
 [[package]]
 name = "certbot-dns-rfc2136"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
     { name = "certbot" },
     { name = "dnspython" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/77/6b/827cfcb0825a35258d2c52fa3b5b8fe0312af5beccc6e6ba6217e7efe94f/certbot_dns_rfc2136-5.9.0.tar.gz", hash = "sha256:8b6443ef59ec9b338d7cafb3ac9c0add1220891fb0feddbaa57ff7bd93bedd3c", size = 16768, upload-time = "2026-10-29T19:37:07.125Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/25/f7/f84bd1e53a076f54d8159eb4269e5818771c4d282d617006e45a1c1781c9/certbot_dns_rfc2136-5.11.0.tar.gz", hash = "sha256:6ed4e395de593fabeb1f37c595e3aeb6d6fdc0b0ffdf0b828ce09f6284e83268", size = 16901, upload-time = "2026-12-09T00:29:01.127Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e3/62/b25b7fd29aa0bfa21b8d7251e36240399e8dd060962a3b4f67c77cdbfd7d/certbot_dns_rfc2136-5.9.0-py3-none-any.whl", hash = "sha256:966ade3e31b2e911e7f1eca244c3780b708eef48c37fa6d86a16909674d3745e", size = 14566, upload-time = "2026-10-29T19:36:48.661Z" },
+    { url = "https://files.pythonhosted.org/packages/74/02/67a63906681b2d0a559659ff01483c7281a81cd80c1851484d2a60536e08/certbot_dns_rfc2136-5.11.0-py3-none-any.whl", hash = "sha256:a0e027c092c46df2c2498666dfd3726e783a331bfebd577425e2ed792ca48aba", size = 14578, upload-time = "2026-12-09T00:28:47.993Z" },
 ]
 
 [[package]]
@@ -1183,16 +1183,16 @@ wheels = [
 
 [[package]]
 name = "certbot-dns-route53"
-version = "5.9.0"
+version = "5.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
     { name = "boto3" },
     { name = "certbot" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b9/8c/c1005a394e0c9e31ef3ff18faf862b8bd1c4d015ef150a824221ef0455c8/certbot_dns_route53-5.9.0.tar.gz", hash = "sha256:673f37893983b46a7f082d87ac6dfdb0f2ab50399b96ac043961e67cd1b0d965", size = 15598, upload-time = "2026-10-29T19:37:08.043Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fd/31/6fddaec3d3abf5b3b3679281f87c32af5b89ec027832a80fc7296471547a/certbot_dns_route53-5.11.0.tar.gz", hash = "sha256:df9b81d804841a06ff6247c07c16fcd0489c7a81d6109055fd1962d4999f3812", size = 15734, upload-time = "2026-12-09T00:29:01.897Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e3/66/25aa4a5789468e9833ee9513b045252ee5a95e77e194acc5338338352252/certbot_dns_route53-5.9.0-py3-none-any.whl", hash = "sha256:c31a7bf551dabd13e776cf972176a210f3b4751f026ef311d7bfebbec428daec", size = 13754, upload-time = "2026-10-29T19:36:49.925Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/f2/57319618b2954478ad4da1612466dcc6b2989765da5c299677039952bfff/certbot_dns_route53-5.11.0-py3-none-any.whl", hash = "sha256:50ff7da83ef49907669c903591faa98ca469dfee2f85703fcac18f60584a629a", size = 13766, upload-time = "2026-12-09T00:28:48.9Z" },
 ]
 
 [[package]]
@@ -1949,7 +1949,7 @@ build = [
 
 [package.metadata]
 requires-dist = [
-    { name = "certbot", specifier = "==5.9.0" },
+    { name = "certbot", specifier = "==5.11.0" },
     { name = "certbot-beget-plugin", specifier = ">=1.0.0.dev9" },
     { name = "certbot-dns-acmedns", specifier = ">=0.1.0" },
     { name = "certbot-dns-active24", specifier = ">=2.0.0" },
@@ -1959,7 +1959,7 @@ requires-dist = [
     { name = "certbot-dns-baidu", specifier = ">=0.1.1" },
     { name = "certbot-dns-bunny", specifier = ">=0.0.9" },
     { name = "certbot-dns-cdmon", specifier = ">=0.4.1" },
-    { name = "certbot-dns-cloudflare", specifier = "==5.9.0" },
+    { name = "certbot-dns-cloudflare", specifier = "==5.11.0" },
     { name = "certbot-dns-cloudns", specifier = ">=0.7.0" },
     { name = "certbot-dns-cloudxns", specifier = ">=1.32.0" },
     { name = "certbot-dns-constellix", specifier = "~=0.2.1" },
@@ -1967,10 +1967,10 @@ requires-dist = [
     { name = "certbot-dns-cpanel", specifier = ">=0.4.0" },
     { name = "certbot-dns-ddnss", specifier = ">=1.1.0" },
     { name = "certbot-dns-desec", specifier = ">=1.3.2" },
-    { name = "certbot-dns-digitalocean", specifier = "==5.9.0" },
+    { name = "certbot-dns-digitalocean", specifier = "==5.11.0" },
     { name = "certbot-dns-directadmin", specifier = ">=1.0.27" },
-    { name = "certbot-dns-dnsimple", specifier = "==5.9.0" },
-    { name = "certbot-dns-dnsmadeeasy", specifier = "==5.9.0" },
+    { name = "certbot-dns-dnsimple", specifier = "==5.11.0" },
+    { name = "certbot-dns-dnsmadeeasy", specifier = "==5.11.0" },
     { name = "certbot-dns-dnspod", specifier = ">=0.1.0" },
     { name = "certbot-dns-domainoffensive", specifier = ">=2.0.0" },
     { name = "certbot-dns-domeneshop", specifier = ">=0.2.8" },
@@ -1984,7 +1984,7 @@ requires-dist = [
     { name = "certbot-dns-gcore", specifier = ">=0.1.8" },
     { name = "certbot-dns-glesys", specifier = ">=2.1.0" },
     { name = "certbot-dns-godaddy", specifier = "==2.8.0" },
-    { name = "certbot-dns-google", specifier = "==5.9.0" },
+    { name = "certbot-dns-google", specifier = "==5.11.0" },
     { name = "certbot-dns-he", specifier = ">=1.0.0" },
     { name = "certbot-dns-he-ddns", specifier = ">=0.1.0" },
     { name = "certbot-dns-hetzner-cloud", specifier = ">=1.0.4" },
@@ -2000,9 +2000,9 @@ requires-dist = [
     { name = "certbot-dns-joker", specifier = ">=1.1.0" },
     { name = "certbot-dns-kas", specifier = ">=0.1.1" },
     { name = "certbot-dns-leaseweb", specifier = ">=1.0.3" },
-    { name = "certbot-dns-linode", specifier = "==5.9.0" },
+    { name = "certbot-dns-linode", specifier = "==5.11.0" },
     { name = "certbot-dns-loopia", specifier = ">=1.0.0" },
-    { name = "certbot-dns-luadns", specifier = "==5.9.0" },
+    { name = "certbot-dns-luadns", specifier = "==5.11.0" },
     { name = "certbot-dns-lws", specifier = ">=1.0.0" },
     { name = "certbot-dns-mijn-host", specifier = ">=0.0.4" },
     { name = "certbot-dns-multi", specifier = ">=5.6" },
@@ -2011,14 +2011,14 @@ requires-dist = [
     { name = "certbot-dns-netcup", specifier = ">=2.1.0" },
     { name = "certbot-dns-nicru", specifier = ">=1.0.3" },
     { name = "certbot-dns-njalla", specifier = ">=1.0.0" },
-    { name = "certbot-dns-nsone", specifier = "==5.9.0" },
-    { name = "certbot-dns-ovh", specifier = "==5.9.0" },
+    { name = "certbot-dns-nsone", specifier = "==5.11.0" },
+    { name = "certbot-dns-ovh", specifier = "==5.11.0" },
     { name = "certbot-dns-plesk", specifier = ">=0.3.0" },
     { name = "certbot-dns-porkbun", specifier = ">=0.11.0" },
     { name = "certbot-dns-rcode0", specifier = ">=0.0.0.2" },
-    { name = "certbot-dns-rfc2136", specifier = "==5.9.0" },
+    { name = "certbot-dns-rfc2136", specifier = "==5.11.0" },
     { name = "certbot-dns-rockenstein", specifier = ">=1.0.0" },
-    { name = "certbot-dns-route53", specifier = "==5.9.0" },
+    { name = "certbot-dns-route53", specifier = "==5.11.0" },
     { name = "certbot-dns-selectel-api-v2", specifier = ">=0.3.0" },
     { name = "certbot-dns-simply", specifier = ">=0.1.2" },
     { name = "certbot-dns-spaceship", specifier = ">=1.0.4" },

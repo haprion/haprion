@@ -125,6 +125,13 @@ FIXED_ENVIRONMENT = {
     "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
 }
 KEY_TYPE = "ecdsa"
+#
+# Named rather than left to certbot's default (Sec-review 26-12-12, K4): a
+# default that changes in an upgrade would change every new key with it, and
+# P-256 is the curve every client and HAProxy take; certbot 5.11 made P-384
+# its default, also for renewals. Given at renewal too (`renewal_invocation`).
+#
+ELLIPTIC_CURVE = "secp256r1"
 
 type Method = Literal["dns-01", "http-01"]
 METHODS: tuple[Method, ...] = ("dns-01", "http-01")
@@ -522,7 +529,7 @@ def certbot_invocation(
         *(
             ("--key-type", "rsa", "--rsa-key-size", "2048")
             if request.exportable
-            else ("--key-type", KEY_TYPE)
+            else ("--key-type", KEY_TYPE, "--elliptic-curve", ELLIPTIC_CURVE)
         ),
         *authenticator,
     ]
@@ -583,6 +590,14 @@ def renewal_invocation(
         "--no-random-sleep-on-renew",
         "--cert-name",
         lineage,
+        #
+        # certbot 5.11 renews an ECDSA lineage on P-384 unless its renewal
+        # file names a curve, and the lineages issued before this file named
+        # one have none (K4): the curve stays the one it was issued on. An
+        # RSA lineage does not read it.
+        #
+        "--elliptic-curve",
+        ELLIPTIC_CURVE,
     ]
     if dry_run:
         arguments.append("--dry-run")

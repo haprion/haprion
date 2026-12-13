@@ -306,6 +306,17 @@ routes:
       location: https://example.net/manual
       status: 301
       keep_path: true
+  - path: /trail
+    redirect:
+      location: https://example.net/archive/
+      status: 302
+      keep_path: true
+  - path: /precise
+    match: exact
+    redirect:
+      location: https://example.net/archive/
+      status: 302
+      keep_path: true
 """
 
 PAIR = """
@@ -598,6 +609,19 @@ class TheGeneratedConfigurationRoutesTheWayTheSemanticsSay(unittest.TestCase):
 
         moved = load_proxy("moved", MOVED.encode())
         ordered = order_routes(moved.routes)
+        #
+        # Review 26-12-13, GA-03: a location that ends in `/` keeps it when
+        # nothing follows the route's path, in HAProxy as in the reference.
+        #
+        kept_the_slash = {
+            "/trail": "https://example.net/archive/",
+            "/trail?x=1": "https://example.net/archive/?x=1",
+            "/trail/": "https://example.net/archive/",
+            "/trail/a?b=1": "https://example.net/archive/a?b=1",
+            "/precise": "https://example.net/archive/",
+            "/precise?x=1": "https://example.net/archive/?x=1",
+            "/precise/": "https://example.net/archive/",
+        }
         for target, status in (
             ("/", 301),
             ("/anything/at/all?x=1", 301),
@@ -608,6 +632,13 @@ class TheGeneratedConfigurationRoutesTheWayTheSemanticsSay(unittest.TestCase):
             ("/docs/", 301),
             ("/docs/guide?page=2", 301),
             ("/docsx", 301),
+            ("/trail", 302),
+            ("/trail?x=1", 302),
+            ("/trail/", 302),
+            ("/trail/a?b=1", 302),
+            ("/precise", 302),
+            ("/precise?x=1", 302),
+            ("/precise/", 302),
         ):
             with self.subTest(target):
                 route = select(ordered, target)
@@ -621,6 +652,9 @@ class TheGeneratedConfigurationRoutesTheWayTheSemanticsSay(unittest.TestCase):
                     response.read()
                     self.assertEqual(response.status, status)
                     self.assertEqual(response.getheader("location"), redirect_target(route, target))
+                    expected = kept_the_slash.get(target)
+                    if expected is not None:
+                        self.assertEqual(response.getheader("location"), expected)
                 finally:
                     connection.close()
 

@@ -301,6 +301,27 @@ class ARedirectMayKeepThePath(unittest.TestCase):
 
         self.assertEqual(redirect_target(route, "/shop"), "https://new.example.com/shop")
 
+    def test_a_location_s_own_trailing_slash_stays_when_nothing_follows(self) -> None:
+        """Review 26-12-13, GA-03: `/a` to `.../archive/` is `.../archive/`, as without the tick."""
+
+        for match in ("prefix", "exact"):
+            route = self.moved("/a", "https://example.net/archive/", match=match)
+            with self.subTest(match):
+                self.assertEqual(redirect_target(route, "/a"), "https://example.net/archive/")
+                self.assertEqual(
+                    redirect_target(route, "/a?x=1"), "https://example.net/archive/?x=1"
+                )
+                self.assertEqual(redirect_target(route, "/a/"), "https://example.net/archive/")
+                self.assertEqual(
+                    redirect_target(route, "/a/b?x=1"), "https://example.net/archive/b?x=1"
+                )
+
+    def test_a_location_without_a_trailing_slash_gets_none_added(self) -> None:
+        route = self.moved("/a", "https://example.net/archive")
+
+        self.assertEqual(redirect_target(route, "/a"), "https://example.net/archive")
+        self.assertEqual(redirect_target(route, "/a/"), "https://example.net/archive/")
+
     def test_without_it_the_location_is_the_whole_answer(self) -> None:
         route = self.moved("/old", "https://new.example.com/archive", keep=False)
 

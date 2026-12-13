@@ -196,8 +196,10 @@ def redirect_target(route: Route, target: str) -> str:
     The location itself, or with `keep_path` the location and what follows
     the route's path in the target, query included: `/old` to
     `https://example.net/archive` sends `/old/a?b=1` to
-    `https://example.net/archive/a?b=1`, and `/` keeps the whole path. The
-    location's own trailing slash is not doubled.
+    `https://example.net/archive/a?b=1`, and `/` keeps the whole path. When
+    something follows, the location's own trailing slash is not doubled; when
+    nothing does, the location is as written: `/old` to
+    `https://example.net/archive/` goes to `https://example.net/archive/`.
     """
 
     redirect = route.redirect
@@ -207,7 +209,9 @@ def redirect_target(route: Route, target: str) -> str:
         return redirect.location
     path, query = split_target(target)
     rest = path if route.path == "/" else path[len(route.path) :]
-    return redirect.location.rstrip("/") + (rest or ("/" if route.path == "/" else "")) + query
+    if not rest.startswith("/"):
+        return redirect.location + rest + query
+    return redirect.location.rstrip("/") + rest + query
 
 
 def header_name_is_usable(name: str) -> bool:

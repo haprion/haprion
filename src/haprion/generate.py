@@ -4349,8 +4349,7 @@ def _redirect_backends(proxy: Proxy) -> list[str]:
             # inside double quotes but not inside single ones. Both measured on
             # 3.4.4 on this machine.
             #
-            f"    http-request redirect location '{_redirect_location(route)}' "
-            f"code {route.redirect.status}",
+            *_redirect_rules(route),
         ]
     return lines
 
@@ -4937,8 +4936,8 @@ def _header_lines(proxy: Proxy) -> list[str]:
     return lines
 
 
-def _redirect_location(route: Route) -> str:
-    """A redirect's location as a log-format string, with the path kept where asked (B586).
+def _redirect_rules(route: Route) -> list[str]:
+    """A redirect route's `http-request redirect` lines, with the path kept where asked (B586).
 
     What follows the route's path is the request's path and query from the
     byte after it: the route matched because the path begins with it, byte for
@@ -4949,10 +4948,27 @@ def _redirect_location(route: Route) -> str:
     redirect = route.redirect
     assert redirect is not None  # noqa: S101 - only redirect routes are written here
     location = _header_value(redirect.location)
+
+    A location that ends in `/` loses it when a path follows, so the slash is
+    not doubled, and keeps it when none does (review 26-12-13, GA-03): a
+    request for the route's own path, with or without a query, is the first
+    line's and gets the location as written.
     if not redirect.keep_path:
-        return location
-    rest = "%[pathq]" if route.path == "/" else f"%[pathq,bytes({len(route.path)})]"
-    return location.rstrip("/") + rest
+        return [rule(location)]
+    if route.path == "/":
+        return [rule(location.rstrip("/") + "%[pathq]")]
+    rest = f"%[pathq,bytes({len(route.path)})]"
+    if not location.endswith("/"):
+        return [rule(location + rest)]
+    return [
+        rule(location + rest, f" if {{ path -m str {route.path} }}"),
+        rule(location.rstrip("/") + rest),
+    ]
+
+    code = f"code {redirect.status}"
+
+    def rule(address: str, condition: str = "") -> str:
+        return f"    http-request redirect location '{address}' {code}{condition}"
 
 
 def _header_value(value: str) -> str:

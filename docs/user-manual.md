@@ -442,7 +442,9 @@ on the form, or *Redirect*, which sends the whole site elsewhere. Each other rou
   `http://` or `https://` URL with a host, and a port if it names one, and replaces the whole address. With *Keep the path* it replaces what matched
   *Path*, and the rest of the path and the query follow: `/old` to `https://example.net/archive` sends
   `/old/a?b=1` to `https://example.net/archive/a?b=1`, and on `/` every address moves to the same path on
-  the new name. A *Redirect to* that keeps the path has no `?` or `#`. No
+  the new name. A *Redirect to* that ends in `/` keeps it when nothing follows: `/old` to
+  `https://example.net/archive/` sends `/old` to `https://example.net/archive/` and `/old/a` to
+  `https://example.net/archive/a`. A *Redirect to* that keeps the path has no `?` or `#`. No
   *Redirect to* has a backslash or a user name before the host (`user@`), which a browser reads
   differently from Haprion. *Status* is 301 unless changed;
   302, 303, 307 and 308 are the others. On a 301 or 302 a browser may turn a redirected POST into a GET; on

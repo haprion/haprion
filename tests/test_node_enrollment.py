@@ -153,6 +153,7 @@ class Installation:
         *,
         host: str = "node-c.example.com",
         ask: AskNode | None = None,
+        join_node: enrollment.JoinNode | None = None,
     ) -> Outcome:
         return enrollment.add(
             self.policy,
@@ -161,6 +162,7 @@ class Installation:
             cluster="alpha",
             host=host,
             ask=ask or answering(),
+            join_node=join_node,
             locations=self.locations,
             require_secure=False,
         )
@@ -549,6 +551,25 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
     def keys_of(self, path: Path) -> list[str]:
         return enrollment.host_keys(path.read_bytes(), "node-c.example.com")
 
+    def rekey(
+        self,
+        site: Installation,
+        entry: Enrollment,
+        *,
+        exit_code: int = 0,
+        host: str = "node-c.example.com",
+        ask: AskNode | None = None,
+    ) -> Outcome:
+        """A block with its one-time key, the node's connection answering `exit_code`."""
+
+        def join(_node: Node, _key: str, _document: dict[str, object]) -> NodeResponse:
+            return NodeResponse(exit_code=exit_code, stdout=json.dumps({"ok": True}))
+
+        with mock.patch.object(enrollment, "join_document", return_value={"cluster": "alpha"}):
+            return site.add(
+                dataclasses.replace(entry, join_key="x" * 8), host=host, ask=ask, join_node=join
+            )
+
     def test_the_node_s_keys_are_replaced_in_every_file_and_nothing_else_moves(self) -> None:
         """The invariant (B560): the listed files hold only the new keys; the node list is untouched."""
 
@@ -577,7 +598,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                 )
             }
 
-            outcome = site.add(self.new_block())
+            outcome = self.rekey(site, self.new_block())
 
             self.assertTrue(outcome.keys_replaced)
             self.assertEqual(outcome.fingerprint, enrollment.fingerprint(self.NEW[2]))
@@ -634,10 +655,10 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
     def test_the_same_block_again_changes_nothing_a_reader_can_see(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             site = self.site_with_two_added(Path(raw))
-            site.add(self.new_block())
+            self.rekey(site, self.new_block())
             first = site.snapshot()
 
-            outcome = site.add(self.new_block())
+            outcome = self.rekey(site, self.new_block(), exit_code=255)
 
             self.assertTrue(outcome.keys_replaced)
             self.assertEqual(outcome.shares_host_key_with, ())
@@ -646,6 +667,122 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
             after = site.snapshot()
             for name in ("clusters.yaml", "collector.json", "_haprion-pull/.ssh/authorized_keys"):
                 self.assertEqual(after[name], first[name])
+
+    def test_a_used_block_of_a_known_node_with_other_keys_is_refused_and_nothing_moves(
+        self,
+    ) -> None:
+        """B594, A-1: the node keyed again; an older block of it must not put its old keys back."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            self.rekey(site, self.new_block())
+            before = site.snapshot()
+
+            with self.assertRaises(EnrollmentError) as caught:
+                self.rekey(site, self.old_block(), exit_code=255)
+
+            self.assertEqual(caught.exception.code, "node_block_used")
+            self.assertIn("sudo haprion-node-key --again", str(caught.exception))
+            self.assertEqual(site.snapshot(), before)
+            self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
+
+    def test_a_block_whose_keys_differ_in_one_fetch_key_is_refused_too(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            self.rekey(site, self.new_block())
+            before = site.snapshot()
+
+            for override in ({"config_pull_key": key(30)}, {"cert_pull_key": key(31)}):
+                with self.subTest(override=override), self.assertRaises(EnrollmentError) as caught:
+                    self.rekey(site, self.new_block(**override), exit_code=255)
+                self.assertEqual(caught.exception.code, "node_block_used")
+                self.assertEqual(site.snapshot(), before)
+
+    def test_a_block_without_a_one_time_key_replaces_nothing_unless_it_repeats_what_is_held(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            before = site.snapshot()
+
+            with self.assertRaises(EnrollmentError) as caught:
+                site.add(self.new_block())
+
+            self.assertEqual(caught.exception.code, "node_block_used")
+            self.assertEqual(site.snapshot(), before)
+            self.assertTrue(site.add(self.old_block()).keys_replaced)
+            self.assertEqual(self.keys_of(site.known_hosts), [self.OLD[2]])
+            for name in ("clusters.yaml", "collector.json"):
+                self.assertEqual(site.snapshot()[name], before[name])
+            for account, purpose in (
+                ("_haprion-pull", "config pull"),
+                ("_haprion-cert-pull", "certificate pull"),
+            ):
+                self.assertEqual(len(site_rows(site, account, purpose)), 1)
+
+    def test_a_new_block_replaces_the_keys_when_its_connection_is_made(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+
+            outcome = self.rekey(site, self.new_block())
+
+            self.assertTrue(outcome.keys_replaced)
+            self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
+
+    def written_with_capitals(self, site: Installation) -> None:
+        """What a hand-written clusters.yaml can hold: the host as its writer capitalised it."""
+
+        clusters = yaml.safe_load(site.cluster_file.read_text())
+        for node in clusters["clusters"]["alpha"]["nodes"]:
+            if node["name"] == "node-c":
+                node["mgmt_host"] = "Node-C.Example.com"
+        site.cluster_file.write_text(yaml.safe_dump(clusters, sort_keys=False))
+
+    def test_a_host_written_with_capitals_is_still_the_known_node(self) -> None:
+        """B594, A-4: the block's host is lower case; the file's is as written."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            self.written_with_capitals(site)
+
+            outcome = self.rekey(site, self.new_block())
+
+            self.assertTrue(outcome.keys_replaced)
+            self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
+            self.assertEqual(
+                enrollment.host_keys(site.known_hosts.read_bytes(), "Node-C.Example.com"),
+                [self.NEW[2]],
+            )
+
+    def test_a_host_taken_or_unchanged_is_found_whatever_its_capitals(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            self.written_with_capitals(site)
+
+            with self.assertRaisesRegex(EnrollmentError, "is already node-c"):
+                site.add(self.new_block(name="node-e"))
+            with self.assertRaises(EnrollmentError) as caught:
+                enrollment.plan_change_host(
+                    site.policy,
+                    site.runtime(),
+                    cluster="alpha",
+                    name="node-c",
+                    host="node-c.example.com",
+                    locations=site.locations,
+                    require_secure=False,
+                )
+            self.assertEqual(caught.exception.code, "host_unchanged")
+            with self.assertRaises(EnrollmentError) as caught:
+                enrollment.plan_change_host(
+                    site.policy,
+                    site.runtime(),
+                    cluster="alpha",
+                    name="node-d",
+                    host="NODE-c.example.com",
+                    locations=site.locations,
+                    require_secure=False,
+                )
+            self.assertEqual(caught.exception.code, "node_exists")
 
     def test_a_taken_host_under_another_name_says_what_to_do(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -780,7 +917,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
             before = site.snapshot()
 
             with self.assertRaises(EnrollmentError) as caught:
-                site.add(self.new_block(), ask=silent)
+                self.rekey(site, self.new_block(), ask=silent)
 
             self.assertEqual(caught.exception.code, "node_unverified")
             self.assertEqual(site.snapshot(), before)
@@ -820,7 +957,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             site = self.site_with_two_added(Path(raw))
 
-            outcome = site.add(self.new_block(host_key=key(23)))
+            outcome = self.rekey(site, self.new_block(host_key=key(23)))
 
             self.assertEqual(outcome.shares_host_key_with, ("node-d",))
 
@@ -1321,7 +1458,7 @@ class TheHelper(unittest.TestCase):
                 mock.patch.object(node_helper, "read_target", return_value=target),
             ):
                 site = Installation(Path(raw))
-                site.add()
+                site.add(block(host_key=key(16)))
                 self.published = []
                 request = node_helper.build_request(
                     "alpha",

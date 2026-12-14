@@ -69,7 +69,7 @@ from haprion import (
 )
 from haprion.backups import node_backups
 from haprion.cluster_status import StatusError, parse_status
-from haprion.config import Cluster, Node, PathPolicy
+from haprion.config import Cluster, Node, PathPolicy, same_host
 from haprion.envelope import new_request_id
 from haprion.restore_plan import PlannedFile, RestorePlan, Target, TestProfile
 from haprion.restore_source import RestoreSource, content, read
@@ -659,7 +659,11 @@ def _problems(
         return problems
     if final != request.target and answering(final):
         problems.append(f"{final} already answers; two machines would hold one address")
-    if request.mode == "new_vm" and node.mgmt_host != final and answering(node.mgmt_host):
+    if (
+        request.mode == "new_vm"
+        and not same_host(node.mgmt_host, final)
+        and answering(node.mgmt_host)
+    ):
         problems.append(f"{node.name} still answers at {node.mgmt_host}")
     #
     # "Nothing is installed on the VM beforehand" is a requirement, not a

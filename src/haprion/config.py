@@ -1265,6 +1265,16 @@ def _publish_path(raw: str, root: Path, cluster_id: str, location: str) -> Path:
     return path
 
 
+def same_host(first: str, second: str) -> bool:
+    """Whether two management hosts name one machine: names are not case sensitive.
+
+    `clusters.yaml` keeps a host as it was written; a block's host is lower case.
+    Every comparison of one with the other goes through here.
+    """
+
+    return first.lower().rstrip(".") == second.lower().rstrip(".")
+
+
 def _host(value: str, location: str) -> str:
     if len(value) > 253 or any(character.isspace() for character in value):
         raise ConfigError(f"{location} is not a valid management host")

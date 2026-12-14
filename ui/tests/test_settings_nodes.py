@@ -471,6 +471,27 @@ class RemovingANode(NodesPage):
         self.assertEqual(response.status_code, 400)
         self.assertIn("holds the VIP", response.text)
 
+    def test_a_host_the_cluster_file_wrote_with_capitals_is_the_known_node(self) -> None:
+        """B594, A-4: the block's host is lower case, the row's is as the file has it."""
+
+        rows = [
+            cluster_nodes.NodeRow("edge-c", "Edge-C.Example.com", owner=False, reachable=True)
+        ] * 8
+        addition = cluster_nodes.read_addition(
+            block(), cluster="edge-demo", host="", count=8, rows=rows
+        )
+        self.assertEqual(addition.name, "edge-c")
+
+    def test_a_host_change_is_judged_whatever_the_capitals(self) -> None:
+        rows = [
+            cluster_nodes.NodeRow("a", "A.Example.com", owner=True, reachable=True),
+            cluster_nodes.NodeRow("b", "B.example.com", owner=False, reachable=True),
+        ]
+        with self.assertRaisesRegex(cluster_nodes.FormProblem, "already reached"):
+            cluster_nodes.read_host_change(rows, "a", "a.example.com")
+        with self.assertRaisesRegex(cluster_nodes.FormProblem, "another node's host"):
+            cluster_nodes.read_host_change(rows, "a", "b.example.com")
+
     def test_removable_says_why_not(self) -> None:
         rows = [
             cluster_nodes.NodeRow("a", "a.example.com", owner=True, reachable=True),

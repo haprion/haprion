@@ -591,6 +591,17 @@ class CreatingACluster(unittest.TestCase):
             with self.assertRaisesRegex(EnrollmentError, "no certificate"):
                 site.add(site.spec(default_certificate="example.org"))
 
+    def test_a_host_a_cluster_file_wrote_with_capitals_is_still_taken(self) -> None:
+        """B594, A-4: the file keeps a host as written; the form's host is lower case."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            site = Site(Path(raw))
+            site.cluster_file.write_text(
+                site.cluster_file.read_text().replace("node-a.example.com", "Node-A.Example.com")
+            )
+            with self.assertRaisesRegex(EnrollmentError, "already in alpha; remove it there first"):
+                site.add(site.spec(hosts=["node-a.example.com", "node-d.example.com"]))
+
     def test_step_one_asks_the_engine_for_the_layout(self) -> None:
         """One template: step 1 once kept a copy, and the copy drifted (finding 53)."""
 

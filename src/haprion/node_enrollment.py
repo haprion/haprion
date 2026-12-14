@@ -71,6 +71,7 @@ from haprion.config import (
     RuntimeConfig,
     file_separator_free,
     load_runtime_config,
+    same_host,
 )
 from haprion.status_collect import NodeResponse
 
@@ -337,7 +338,7 @@ def hashed_host_line(host: str, key: str, *, salt: bytes | None = None) -> str:
     """A `known_hosts` line in the hashed form root's file already uses."""
 
     salt = salt if salt is not None else secrets.token_bytes(20)
-    digest = hmac.new(salt, host.encode(), hashlib.sha1).digest()
+    digest = hmac.new(salt, host.lower().encode(), hashlib.sha1).digest()
     return f"|1|{base64.b64encode(salt).decode()}|{base64.b64encode(digest).decode()} {key}"
 
 
@@ -345,11 +346,13 @@ def _names_host(field_: str, host: str) -> bool:
     if field_.startswith("|1|"):
         try:
             _, _, salt, digest = field_.split("|")
-            expected = hmac.new(base64.b64decode(salt), host.encode(), hashlib.sha1).digest()
+            expected = hmac.new(
+                base64.b64decode(salt), host.lower().encode(), hashlib.sha1
+            ).digest()
             return hmac.compare_digest(expected, base64.b64decode(digest))
         except (ValueError, binascii.Error):
             return False
-    return host in field_.split(",")
+    return host.lower() in (name.lower() for name in field_.split(","))
 
 
 def known_hosts_without(text: bytes, host: str) -> bytes:
@@ -666,9 +669,38 @@ def is_known_node(
     """
 
     return cluster in runtime.clusters and any(
-        node.name == enrollment.name and node.mgmt_host == host
+        node.name == enrollment.name and same_host(node.mgmt_host, host)
         for node in runtime.clusters[cluster].nodes
     )
+
+
+def holds_keys(
+    policy: PathPolicy,
+    enrollment: Enrollment,
+    *,
+    cluster: str,
+    host: str,
+    locations: Locations,
+) -> bool:
+    """Whether the manager already has the block's host key and its fetch keys for the node.
+
+    The test of a block that proves nothing itself: a repeat of what was stored
+    is harmless, a different set of keys is not (B594, A-1).
+    """
+
+    if not any(
+        other.split()[:2] == enrollment.host_key.split()[:2]
+        for other in host_keys(_read(locations.root_known_hosts), host)
+    ):
+        return False
+    wanted = [(policy.pull_account, CONFIG_PURPOSE, enrollment.config_pull_key)]
+    if policy.cert_pull_account is not None and policy.certificate_directory(cluster) is not None:
+        wanted.append((policy.cert_pull_account, CERT_PURPOSE, enrollment.cert_pull_key or ""))
+    for account, purpose, key_ in wanted:
+        held = node_keys(_read(locations.authorized_keys(account)), purpose).get(enrollment.name)
+        if held is None or held.split()[:2] != key_.split()[:2]:
+            return False
+    return True
 
 
 def plan_add(
@@ -693,7 +725,7 @@ def plan_add(
     for other in runtime.clusters.values():
         for existing in other.nodes:
             if existing.name == enrollment.name:
-                if other.cluster_id == cluster and existing.mgmt_host != host:
+                if other.cluster_id == cluster and not same_host(existing.mgmt_host, host):
                     raise EnrollmentError(
                         "node_exists",
                         f"{enrollment.name} is {existing.mgmt_host} in {cluster}; change its "
@@ -705,7 +737,7 @@ def plan_add(
                         f"{enrollment.name} is already a node of {other.cluster_id}; remove it "
                         "there first, or give this node another name",
                     )
-            elif existing.mgmt_host == host:
+            elif same_host(existing.mgmt_host, host):
                 raise EnrollmentError(
                     "node_exists",
                     f"{host} is already {existing.name} in {other.cluster_id}; remove that node "
@@ -880,11 +912,11 @@ def plan_change_host(
     node = next((entry for entry in runtime.clusters[cluster].nodes if entry.name == name), None)
     if node is None:
         raise EnrollmentError("node_unknown", f"{name} is not a node of {cluster}")
-    if node.mgmt_host == host:
+    if same_host(node.mgmt_host, host):
         raise EnrollmentError("host_unchanged", f"{name} is already reached at {host}")
     for other in runtime.clusters.values():
         for existing in other.nodes:
-            if existing.mgmt_host == host:
+            if same_host(existing.mgmt_host, host):
                 raise EnrollmentError(
                     "node_exists", f"{host} is already {existing.name} in {other.cluster_id}"
                 )
@@ -1274,6 +1306,14 @@ def add(
         )
         if name != node.name
     ]
+    #
+    # Read before anything is written. A block that was not joined in this call
+    # proves nothing about the node's keys now, so for a known node it is taken
+    # only when it says what the manager already holds (B594, A-1).
+    #
+    repeat = replaced and holds_keys(
+        policy, enrollment, cluster=cluster, host=host, locations=locations or Locations()
+    )
     backup_directories = backups.directories_to_make(policy.backup_root, (node.name,))
     with change_journal.transaction(
         Record(
@@ -1303,6 +1343,13 @@ def add(
                 ),
                 join_node,
                 ask,
+            )
+        if replaced and not joined and not repeat:
+            raise EnrollmentError(
+                "node_block_used",
+                f"{node.name}: this block was used or has expired, and its keys are not the ones "
+                "the manager has. Make a new one on the node: sudo haprion-node-key --again",
+                exit_codes.BLOCKED,
             )
         problem = verify(node, cluster, ask)
         if problem is not None:

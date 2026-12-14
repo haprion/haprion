@@ -68,6 +68,7 @@ from haprion.config import (
     RuntimeConfig,
     file_separator_free,
     load_runtime_config,
+    same_host,
     served_address_problem,
 )
 from haprion.git_command import GIT
@@ -908,7 +909,7 @@ def plan_add(
             )
         for node in other.nodes:
             for enrollment, host in spec.nodes:
-                if node.name == enrollment.name or node.mgmt_host == host:
+                if node.name == enrollment.name or same_host(node.mgmt_host, host):
                     raise EnrollmentError(
                         "node_exists",
                         f"{enrollment.name} ({host}) is already in {other.cluster_id}; remove it "

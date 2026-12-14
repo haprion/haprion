@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from haprion import cluster_definition, node_enrollment, node_join
-from haprion.config import MAX_NODES, MIN_NODES
+from haprion.config import MAX_NODES, MIN_NODES, same_host
 from haprion.dns_profile_keys import DnsProfilePublicKey
 
 from haprion_ui import jobs
@@ -207,7 +207,7 @@ def read_addition(
     # The helper's rule (`is_known_node`): the same name at the same host. Such a
     # node is not a ninth, and its block changes only its keys.
     #
-    replaces = any(row.name == enrollment.name and row.host == chosen for row in rows)
+    replaces = any(row.name == enrollment.name and same_host(row.host, chosen) for row in rows)
     if count >= MAX_NODES and not replaces:
         raise FormProblem(f"A cluster has at most {MAX_NODES} nodes.")
     return Addition(
@@ -280,9 +280,9 @@ def read_host_change(rows: list[NodeRow], name: str, host: str) -> str:
         checked = node_enrollment.host_name(host.strip())
     except node_enrollment.EnrollmentError:
         raise FormProblem("Host — not a host name or an address.") from None
-    if checked == row.host:
+    if same_host(checked, row.host):
         raise FormProblem(f"{name} is already reached at {checked}.")
-    if any(other.host == checked for other in rows):
+    if any(same_host(other.host, checked) for other in rows):
         raise FormProblem(f"{checked} is another node's host.")
     return checked
 

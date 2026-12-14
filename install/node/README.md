@@ -14,7 +14,6 @@ one is there.
 | `haprion-node-prepare` | runs step 4 again on a prepared node, with the answers read back from `node.conf`; run it by hand when an upgrade says to, with `--manager <new name or address>` when the manager has moved, or with `--key <purpose>=<public key>` to install or replace one of the manager's keys on a joined node (one a manager joined, or step 4 run by hand) |
 | `haprion-server-state-trigger` | unprivileged forced command for the server state key: validates the request, then escalates |
 | `haprion-server-state` | sets a server to ready, drain or maintenance and keeps it through reloads, which it performs itself, and blocks and unblocks addresses |
-| `haprion-node-guard` | run by the deploy on a release's keepalived and rsyslog files: refuses any line that is not a form the product's generators write, before anything is installed |
 | `haprion-node-status` | reports version, health, carried certificates, pool members and keepalived state |
 | `haprion-health-probe` | tries a health check against named servers, from this node, and reports whether they answered |
 | `haprion-keepalived-state` | records the keepalived transition to a state file |

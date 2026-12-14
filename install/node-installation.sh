@@ -9,9 +9,7 @@
 #
 # Not in the list, on purpose: haprion-node-key, haprion-node-join and
 # haprion-node-prepare. They join a node or prepare it again by hand, they are
-# run by an operator, and step 4's `dpkg --verify` covers them. Nor
-# haprion-node-guard, which the deploy runs on the release's keepalived and
-# rsyslog files and which `dpkg --verify` covers in the same way.
+# run by an operator, and step 4's `dpkg --verify` covers them.
 #
 # shellcheck disable=SC2034  # read by the files that source this one
 SCRIPTS=(

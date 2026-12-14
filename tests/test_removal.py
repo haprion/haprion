@@ -769,9 +769,6 @@ NODE_ACCOUNTED = {
     "/etc/ssh/ssh_host_ed25519_key.pub": "read",
     "/etc/ssh/sshd_config": "read by the state export",
     "/etc/ssh/sshd_config.d": "sshd's directory; Haprion's file in it is listed",
-    "/etc/ssl/certs/ca-certificates.crt": (
-        "the system's trust store, named in the rsyslog form the guard allows; never written"
-    ),
     "/etc/sudoers.d": "sudo's directory; Haprion's files in it are listed",
     "/etc/sysctl.d": "read by the state export",
     "/etc/systemd/system": "systemd's directory; haprion-* and the drop-ins are listed",

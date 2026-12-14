@@ -129,8 +129,7 @@ class NodeInstallationReadingTests(unittest.TestCase):
         }
         left_out = shipped - set(NODE_SCRIPTS)
         self.assertEqual(
-            left_out,
-            {"haprion-node-key", "haprion-node-join", "haprion-node-prepare", "haprion-node-guard"},
+            left_out, {"haprion-node-key", "haprion-node-join", "haprion-node-prepare"}
         )
         text = (INSTALLER.parent / "node-installation.sh").read_text()
         for name in left_out:

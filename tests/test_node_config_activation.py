@@ -102,12 +102,6 @@ class Node(unittest.TestCase):
             path = self.bin / name
             path.write_text(body)
             path.chmod(0o755)
-        #
-        # What these cases publish is not in a form the product writes; the guard has its
-        # own tests (test_node_guard), and here it is a program that passes.
-        #
-        (self.bin / "guard-stub").write_text("#!/bin/sh\nexit 0\n")
-        (self.bin / "guard-stub").chmod(0o755)
         conf = self.root / "node.conf"
         conf.write_text(
             "MANAGER=mgr.example.com\nCONFIG_PULL_USER=svc-app\nCONFIG_PULL_KEY=/dev/null\n"
@@ -127,9 +121,6 @@ class Node(unittest.TestCase):
             .replace(
                 'SERVER_STATE="/usr/sbin/haprion-server-state"',
                 f'SERVER_STATE="{self.bin}/haprion-server-state"',
-            )
-            .replace(
-                'NODE_GUARD="/usr/sbin/haprion-node-guard"', f'NODE_GUARD="{self.bin}/guard-stub"'
             )
             .replace('KEEPALIVED_CONF="/etc/keepalived/', f'KEEPALIVED_CONF="{self.root}/')
             .replace(

@@ -408,6 +408,12 @@ afterwards.
 Installing the packages starts nothing on a node. A service starts when a published configuration needs it, and
 stops when it no longer does.
 
+A node installs keepalived's and rsyslog's files from a release only when every line has a form the product writes
+(`haprion-node-guard`, in the node package): keepalived and rsyslog can run programs, and a release comes from the
+manager. A line of any other form refuses the whole deploy before anything is written, and the node's log names the
+file, the line and the directive. A person's own `keepalived.conf` is left as it is, but the address list and the IPVS
+file are held to the same rule. If the manager is newer than the node package, update the node package first.
+
 ### The WAF engine
 
 The engine runs when a release contains WAF rules. A release with rules is refused on a node that does not have

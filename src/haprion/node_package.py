@@ -89,6 +89,12 @@ JOIN_SCRIPTS = ("haprion-node-key", "haprion-node-join")
 #
 PREPARE_SCRIPTS = ("haprion-node-prepare",)
 #
+# The rule the deploy holds keepalived's and rsyslog's files from a release to
+# (B592): one program the deploy runs, so the deploy fails when it is missing.
+# Not attested either: `dpkg --verify` covers it as it covers the scripts above.
+#
+GUARD_SCRIPTS = ("haprion-node-guard",)
+#
 # Path in the package -> (path in the commit, mode). Data rather than programs
 # is 0644: the shell library the step sources - node-lib.sh, the node's part of
 # install/lib.sh, so that the step's digest (B361) moves only with the node's
@@ -100,7 +106,7 @@ PREPARE_SCRIPTS = ("haprion-node-prepare",)
 CONTENTS: dict[str, tuple[str, int]] = {
     **{
         f"usr/sbin/{name}": (f"install/node/{name}", 0o755)
-        for name in (*NODE_SCRIPTS, *JOIN_SCRIPTS, *PREPARE_SCRIPTS)
+        for name in (*NODE_SCRIPTS, *JOIN_SCRIPTS, *PREPARE_SCRIPTS, *GUARD_SCRIPTS)
     },
     f"{INSTALL_DIR[1:]}/04-node-prepare": ("install/04-node-prepare", 0o755),
     #

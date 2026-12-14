@@ -1,0 +1,494 @@
+#!/usr/bin/python3
+"""Refuse a keepalived or rsyslog file from a release that is not in a form the product writes (B592, N-01).
+
+    haprion-node-guard KIND FILE [LABEL]
+
+KIND is `keepalived` (this node's `keepalived.conf`, the product's, which starts
+with the product's line), `addresses` (`addresses.conf`), `ipvs` (`ipvs.conf`)
+or `rsyslog` (`forward.conf`). Exit 0 and no output when every line has a form
+the product's generators write; exit 1 and one line per refused line otherwise,
+naming LABEL (the file, as the release calls it), the line number and the
+directive. Nothing is written.
+
+Why: keepalived runs `script`, `notify_*` and the checkers as `script_user root`
+and rsyslog's `omprog` runs a program as rsyslog's own account, and both files
+come from whoever publishes to the node. A node that installed what it was
+given was root to whoever held the manager. So the node installs only what is a
+form the product writes, and the rule is a whitelist: a line that matches no
+form is refused, harmless or not.
+
+The forms are the generators' (`keepalived_conf.py`, `keepalived_fragment.py`,
+`ipvs_config.py`, `rsyslog_forward.py`), kept here because the node runs with
+the system's python3 and nothing of the manager's. A test holds the two
+together: every form a generator writes passes, and each executable directive
+is refused. A form a newer generator writes and this package does not know is
+refused too, and the message says to update the node package.
+
+The standard library alone, and no question about a path: the file is read once.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+import sys
+from collections.abc import Callable
+from typing import NamedTuple
+
+# keepalived_conf.py, keepalived_fragment.py, ipvs_config.py, rsyslog_forward.py.
+MARK = "# Written by Haprion - a deploy replaces this file."
+INTERFACE_FROM_NODE = "@INTERFACE@"
+ADDRESSES = "/etc/keepalived/addresses.conf"
+IPVS = "/etc/keepalived/ipvs.conf"
+STATE_HELPER = "/usr/sbin/haprion-keepalived-state"
+SOURCE_CHECK = "own_address"
+SOURCE_COMMAND = "/usr/bin/bash -c 'ip -o addr show to {address} | grep -q .'"
+FORWARD_TEMPLATE = "haprion-forward"
+SYSTEM_CA = "/etc/ssl/certs/ca-certificates.crt"
+# The chain against the trust store and no name (`rsyslog_forward`); a name of its own so that a
+# secret scanner does not read the table's key and value as a credential.
+CHAIN_ONLY = "x509/certvalid"
+
+KINDS = ("keepalived", "addresses", "ipvs", "rsyslog")
+MAX_REPORTED = 10
+
+ADDRESS = r"[0-9A-Fa-f:.]{2,45}"
+NUMBER = r"[0-9]{1,5}"
+SECONDS = r"[0-9]+(?:\.[0-9]+)?"
+NAME = r"[a-z][a-z0-9-]{0,62}"
+INTERFACE = r"[A-Za-z0-9._-]{1,15}"
+#
+# What a comment may hold. A comment is inert, but a trailing backslash joins a
+# line to the next in rsyslog's legacy syntax and `$` and `@` begin a macro and
+# a condition in keepalived, so none of them are allowed even there; nor the
+# braces a block counts.
+#
+COMMENT = re.compile(r"#(?: [ -~]*)?")
+COMMENT_FORBIDDEN = frozenset("\\$@{}")
+SAFE_WORD = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$@!/|^:,#{}-"
+)
+
+
+def plain_address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address `text` is, or None: no zone, no space, nothing but what an address holds."""
+
+    if not re.fullmatch(ADDRESS, text):
+        return None
+    try:
+        return ipaddress.ip_address(text)
+    except ValueError:
+        return None
+
+
+def is_address(match: re.Match[str]) -> bool:
+    return plain_address(match.group("address")) is not None
+
+
+def in_range(name: str, low: int, high: int) -> Callable[[re.Match[str]], bool]:
+    def check(match: re.Match[str]) -> bool:
+        return low <= int(match.group(name)) <= high
+
+    return check
+
+
+def both(*checks: Callable[[re.Match[str]], bool]) -> Callable[[re.Match[str]], bool]:
+    return lambda match: all(check(match) for check in checks)
+
+
+class Rule(NamedTuple):
+    pattern: re.Pattern[str]
+    opens: str | None = None
+    check: Callable[[re.Match[str]], bool] | None = None
+    fact: str | None = None
+
+
+class Context(NamedTuple):
+    indent: int
+    rules: tuple[Rule, ...]
+    closes: bool = True
+
+
+def rule(
+    pattern: str,
+    opens: str | None = None,
+    check: Callable[[re.Match[str]], bool] | None = None,
+    fact: str | None = None,
+) -> Rule:
+    return Rule(re.compile(pattern), opens, check, fact)
+
+
+PORT = in_range("port", 1, 65535)
+ADDRESS_AND_PORT = both(is_address, PORT)
+
+KEEPALIVED: dict[str, Context] = {
+    "top": Context(
+        0,
+        (
+            rule(r"global_defs \{", "global"),
+            rule(re.escape(f"include {IPVS}")),
+            rule(re.escape(f"vrrp_script {SOURCE_CHECK} ") + r"\{", "script"),
+            rule(rf"vrrp_instance (?P<name>{NAME}) \{{", "instance", fact="instance"),
+        ),
+        closes=False,
+    ),
+    "global": Context(4, (rule("enable_script_security"), rule("script_user root"))),
+    "script": Context(
+        4,
+        (
+            rule(r'script "(?P<command>[ -!#-~]*)"', fact="command"),
+            rule("interval 1"),
+            rule("fall 2"),
+            rule("rise 2"),
+        ),
+    ),
+    "instance": Context(
+        4,
+        (
+            rule("state BACKUP"),
+            rule("nopreempt"),
+            rule(rf"interface (?:{re.escape(INTERFACE_FROM_NODE)}|{INTERFACE})"),
+            rule(r"virtual_router_id (?P<n>[0-9]{1,3})", check=in_range("n", 1, 255)),
+            rule(r"priority (?P<n>[0-9]{1,3})", check=in_range("n", 1, 255)),
+            rule("advert_int 1"),
+            rule(rf"unicast_src_ip (?P<address>{ADDRESS})", check=is_address, fact="source"),
+            rule("check_unicast_src"),
+            rule(r"unicast_peer \{", "peers"),
+            rule(r"virtual_ipaddress \{", "vips"),
+            rule(r"track_script \{", "tracks"),
+            rule(re.escape(f'notify_master "{STATE_HELPER} MASTER"')),
+            rule(re.escape(f'notify_backup "{STATE_HELPER} BACKUP"')),
+            rule(re.escape(f'notify_fault  "{STATE_HELPER} FAULT"')),
+        ),
+    ),
+    "peers": Context(8, (rule(rf"(?P<address>{ADDRESS})", check=is_address),)),
+    "vips": Context(8, (rule(re.escape(f"include {ADDRESSES}")),)),
+    "tracks": Context(8, (rule(re.escape(SOURCE_CHECK)),)),
+}
+
+#
+# The list keepalived reads inside `virtual_ipaddress`: an address, its prefix
+# and device where the cluster names them, and the note that says what it is.
+#
+ADDRESS_LINE = rule(
+    rf"(?P<address>{ADDRESS})(?:/(?P<prefix>[0-9]{{1,3}}))?(?: dev {INTERFACE})?  #(?: [ -~]*)?",
+    check=lambda match: (
+        (address := plain_address(match.group("address"))) is not None
+        and (match.group("prefix") is None or int(match.group("prefix")) <= address.max_prefixlen)
+        and not COMMENT_FORBIDDEN & set(match.group(0).partition("#")[2])
+    ),
+)
+ADDRESSES_FILE: dict[str, Context] = {"top": Context(4, (ADDRESS_LINE,), closes=False)}
+
+IPVS_FILE: dict[str, Context] = {
+    "top": Context(
+        0,
+        (
+            rule(
+                rf"virtual_server (?P<address>{ADDRESS}) (?P<port>{NUMBER}) \{{",
+                "server",
+                ADDRESS_AND_PORT,
+            ),
+        ),
+        closes=False,
+    ),
+    "server": Context(
+        4,
+        (
+            rule("protocol UDP"),
+            rule("lvs_method NAT"),
+            rule("lvs_sched (?:rr|mh|fo)"),
+            rule("ops"),
+            rule(rf"delay_loop {SECONDS}"),
+            rule(
+                rf"real_server (?P<address>{ADDRESS}) (?P<port>{NUMBER}) \{{",
+                "receiver",
+                ADDRESS_AND_PORT,
+            ),
+        ),
+    ),
+    "receiver": Context(
+        8,
+        (
+            rule(r"weight (?P<n>[0-9]{1,5})"),
+            rule(r"(?:TCP_CHECK|UDP_CHECK) \{", "checker"),
+        ),
+    ),
+    "checker": Context(
+        12,
+        (
+            rule(r"connect_port (?P<port>[0-9]{1,5})", check=PORT),
+            rule(rf"connect_timeout {SECONDS}"),
+            rule(r"retry [0-9]{1,5}"),
+        ),
+    ),
+}
+
+
+class Finding(NamedTuple):
+    line: int
+    directive: str
+
+
+def directive_of(line: str) -> str:
+    """The first word of a refused line, as far as it is made of what a directive is."""
+
+    found = re.match(r"\s*([^\s({=]+)", line)
+    word = found.group(1) if found else "?"
+    return "".join(char if char in SAFE_WORD else "?" for char in word)[:40]
+
+
+def check_blocks(lines: list[str], contexts: dict[str, Context]) -> tuple[list[Finding], dict]:
+    """Each line against the forms of the block it is in, and the facts the forms recorded."""
+
+    findings: list[Finding] = []
+    facts: dict[str, list[tuple[int, re.Match[str]]]] = {}
+    stack = ["top"]
+    for number, line in enumerate(lines, 1):
+        if not line:
+            continue
+        if COMMENT.fullmatch(line) and not COMMENT_FORBIDDEN & set(line):
+            continue
+        context = contexts[stack[-1]]
+        if context.closes and line == " " * (context.indent - 4) + "}":
+            stack.pop()
+            continue
+        matched = None
+        if line.startswith(" " * context.indent) and not line[context.indent :].startswith(" "):
+            body = line[context.indent :]
+            for candidate in context.rules:
+                found = candidate.pattern.fullmatch(body)
+                if found and (candidate.check is None or candidate.check(found)):
+                    matched = candidate
+                    if candidate.fact:
+                        facts.setdefault(candidate.fact, []).append((number, found))
+                    break
+        if matched is None:
+            findings.append(Finding(number, directive_of(line)))
+            continue
+        if matched.opens:
+            stack.append(matched.opens)
+    if len(stack) > 1:
+        findings.append(Finding(len(lines), "{"))
+    return findings, facts
+
+
+def check_keepalived(lines: list[str]) -> list[Finding]:
+    if not lines or lines[0] != MARK:
+        first = directive_of(lines[0]) if lines else "?"
+        return [Finding(1, first)]
+    findings, facts = check_blocks(lines, KEEPALIVED)
+    instances = facts.get("instance", [])
+    sources = facts.get("source", [])
+    if len(instances) != 1:
+        findings.append(Finding(instances[1][0] if instances else len(lines), "vrrp_instance"))
+    if len(sources) != 1:
+        findings.append(Finding(sources[1][0] if sources else len(lines), "unicast_src_ip"))
+    commands = facts.get("command", [])
+    if commands:
+        #
+        # The one script the product writes: the check of the node's own
+        # address, for the address this very file sends from.
+        #
+        wanted = None
+        if len(sources) == 1:
+            own = plain_address(sources[0][1].group("address"))
+            if own is not None:
+                wanted = SOURCE_COMMAND.format(address=own)
+        for number, found in commands:
+            if len(commands) != 1 or found.group("command") != wanted:
+                findings.append(Finding(number, "script"))
+    return findings
+
+
+def check_rsyslog(lines: list[str]) -> list[Finding]:
+    """The forwarding file: one template, then the one `if` that sends and queues each receiver."""
+
+    template = (
+        f'template(name="{FORWARD_TEMPLATE}" type="string"',
+        '         string="<%PRI%>1 %TIMESTAMP:::date-rfc3339% %HOSTNAME% %APP-NAME% %PROCID% - - '
+        '%msg:2:$:drop-last-lf%")',
+    )
+    #
+    # The condition as the generator writes it now, and as it wrote it before
+    # the origin test (B-numbered release 4ef543d00): a node reverted to an
+    # older manager still takes it.
+    #
+    conditions = (
+        'if ($programname == "haproxy-traffic" and $!haprion!origin == "haproxy"'
+        ' and $msg startswith " {") then {',
+        'if ($programname == "haproxy-traffic" and $msg startswith " {") then {',
+    )
+    fixed = {
+        "protocol": "tcp",
+        "TCP_Framing": "octet-counted",
+        "template": FORWARD_TEMPLATE,
+        "queue.type": "LinkedList",
+        "queue.saveOnShutdown": "on",
+        "queue.timeoutEnqueue": "0",
+        "action.resumeRetryCount": "-1",
+        "action.resumeInterval": "10",
+        "StreamDriver": "gtls",
+        "StreamDriverMode": "1",
+        "StreamDriverAuthMode": CHAIN_ONLY,
+        "StreamDriver.CAFile": SYSTEM_CA,
+        "queue.size": "20000",
+        "queue.highWatermark": "2000",
+        "queue.lowWatermark": "1000",
+    }
+    pattern = {
+        "name": r"haprion-[a-z][a-z0-9-]{0,23}",
+        "queue.filename": r"haprion-[a-z][a-z0-9-]{0,23}",
+        "queue.maxDiskSpace": r"[0-9]{1,7}m",
+        "port": NUMBER,
+        "target": ADDRESS,
+    }
+    required = {
+        "name",
+        "target",
+        "port",
+        "protocol",
+        "TCP_Framing",
+        "template",
+        "queue.type",
+        "queue.filename",
+        "queue.maxDiskSpace",
+        "queue.saveOnShutdown",
+        "queue.timeoutEnqueue",
+        "action.resumeRetryCount",
+        "action.resumeInterval",
+    }
+    tls = {"StreamDriver", "StreamDriverMode", "StreamDriverAuthMode", "StreamDriver.CAFile"}
+    findings: list[Finding] = []
+    state = "top"
+    given: dict[str, str] = {}
+    opened = 0
+    parameter = re.compile(r'(?P<key>[A-Za-z][A-Za-z0-9_.]*)="(?P<value>[ -!#-~]*)"(?P<end>\))?')
+
+    def take(number: int, text: str, line: str) -> None:
+        nonlocal state
+        found = parameter.fullmatch(text)
+        key = found.group("key") if found else ""
+        value = found.group("value") if found else ""
+        good = found is not None and key not in given
+        if good:
+            if key in fixed:
+                good = value == fixed[key]
+            elif key in pattern:
+                good = re.fullmatch(pattern[key], value) is not None
+                if key == "port":
+                    good = good and 1 <= int(value) <= 65535
+                if key == "target":
+                    good = plain_address(value) is not None
+            else:
+                good = False
+        if not good:
+            findings.append(Finding(number, key or directive_of(line)))
+            state = "refused"
+            return
+        given[key] = value
+        if found is not None and found.group("end"):
+            problem = (
+                not required <= given.keys()
+                or given["name"] != given["queue.filename"]
+                or (tls & given.keys() and not tls <= given.keys())
+            )
+            if problem:
+                findings.append(Finding(number, "action"))
+            state = "block"
+
+    index = 0
+    while index < len(lines):
+        number, line = index + 1, lines[index]
+        index += 1
+        if not line:
+            continue
+        if state == "top" or state == "block":
+            if COMMENT.fullmatch(line) and not COMMENT_FORBIDDEN & set(line):
+                continue
+        if state == "top":
+            if line == template[0] and index < len(lines) and lines[index] == template[1]:
+                index += 1
+            elif line in conditions:
+                state = "block"
+                opened += 1
+            else:
+                findings.append(Finding(number, directive_of(line)))
+        elif state == "block":
+            if line == "}":
+                state = "top"
+                opened -= 1
+            elif line == "    stop":
+                pass
+            elif line.startswith('    action(type="omfwd"'):
+                given = {}
+                if line == '    action(type="omfwd"':
+                    state = "action"
+                else:
+                    findings.append(Finding(number, "action"))
+            else:
+                findings.append(Finding(number, directive_of(line)))
+        elif state == "action":
+            if line.startswith(" " * 11) and not line[11:].startswith(" "):
+                take(number, line[11:], line)
+            else:
+                findings.append(Finding(number, directive_of(line)))
+                state = "refused"
+        else:
+            # Inside an action that was refused: its remaining parameters are part of that one.
+            if line.startswith(" " * 11) and line.endswith(")"):
+                state = "block"
+    if state not in ("top",) or opened:
+        findings.append(Finding(len(lines), "{"))
+    return findings
+
+
+def check(kind: str, text: str) -> list[Finding]:
+    if not text.endswith("\n"):
+        return [Finding(text.count("\n") + 1, "end of file")]
+    lines = text[:-1].split("\n")
+    if kind == "keepalived":
+        return check_keepalived(lines)
+    if kind == "addresses":
+        return check_blocks(lines, ADDRESSES_FILE)[0]
+    if kind == "ipvs":
+        return check_blocks(lines, IPVS_FILE)[0]
+    return check_rsyslog(lines)
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) not in (3, 4) or argv[1] not in KINDS:
+        print(f"usage: haprion-node-guard {{{'|'.join(KINDS)}}} FILE [LABEL]", file=sys.stderr)
+        return 2
+    kind, path = argv[1], argv[2]
+    label = argv[3] if len(argv) == 4 else path
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"ERROR: {label}: cannot be read as text ({type(exc).__name__}).", file=sys.stderr)
+        return 1
+    if "\x00" in text or "\r" in text or "\t" in text:
+        print(f"ERROR: {label}: holds a NUL, a tab or a carriage return.", file=sys.stderr)
+        return 1
+    findings = check(kind, text)
+    if not findings:
+        return 0
+    for finding in sorted(set(findings))[:MAX_REPORTED]:
+        print(
+            f"ERROR: {label}:{finding.line}: {finding.directive}: not a form the product writes.",
+            file=sys.stderr,
+        )
+    if len(set(findings)) > MAX_REPORTED:
+        print(f"ERROR: {label}: and {len(set(findings)) - MAX_REPORTED} more.", file=sys.stderr)
+    print(
+        f"ERROR: {label}: refused. If the manager is newer than this node, update the node "
+        "package (haprion-node) and deploy again.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -78,6 +78,13 @@ class Step(unittest.TestCase):
             '[ "$1" = is-active ] && exit "${ACTIVE_EXIT:-0}"\n'
             'exit "${RELOAD_EXIT:-0}"\n'
         )
+        #
+        # What these cases publish is not in a form the product writes; the guard has its
+        # own tests (test_node_guard), and here it is a program that passes.
+        #
+        guard = self.root / "bin" / "guard"
+        guard.write_text("#!/bin/sh\nexit 0\n")
+        guard.chmod(0o755)
         installer = self.root / "bin" / "install"
         installer.write_text(INSTALL_STUB)
         installer.chmod(0o755)
@@ -96,6 +103,7 @@ class Step(unittest.TestCase):
             "set -Eeuo pipefail\n"
             'log() { echo "$*"; }\n'
             f'CURRENT="{self.root / "release"}"\n'
+            f'NODE_GUARD="{self.root / "bin" / "guard"}"\n'
             f'KEEPALIVED_CONF="{self.conf}"\n'
             f'KEEPALIVED_ADDRESSES="{self.root / "etc" / "addresses.conf"}"\n'
             f'KEEPALIVED_IPVS="{self.root / "etc" / "ipvs.conf"}"\n'

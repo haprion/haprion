@@ -144,6 +144,17 @@ KEEPALIVED_ADDRESSES="/etc/keepalived/addresses.conf"
 KEEPALIVED_IPVS="/etc/keepalived/ipvs.conf"
 
 #
+# What the node installs from a release in keepalived's and rsyslog's files is
+# only what the product's generators write (B592, N-01): keepalived runs
+# `script` and `notify_*` as root and rsyslog's `omprog` runs a program, and
+# the files come from whoever publishes. The rule is one program, not a copy of
+# the generators; a line it does not know is refused, and so is the whole
+# deploy, before anything is written and before keepalived's or rsyslog's own
+# test. A guard that is missing or breaks is a refusal too, never a pass.
+#
+NODE_GUARD="/usr/sbin/haprion-node-guard"
+
+#
 # A node restored in test mode (`haprion-node-restore --test-*`): a copy of a
 # cluster's node under another name and address, keepalived masked so it never
 # takes part in the cluster's VRRP. The restore writes this file (a test holds
@@ -176,6 +187,50 @@ keepalived_includes_at_top() {
         { depth += gsub(/\{/, "{") - gsub(/\}/, "}") }
         END { exit !found }
     ' "$KEEPALIVED_CONF"
+}
+
+guard_file() {
+    local kind="$1" file="$2" label="$3" output status=0 line
+
+    output="$("$NODE_GUARD" "$kind" "$file" "$label" 2>&1)" || status=$?
+    (( status )) || return 0
+    if [[ -n "$output" ]]; then
+        while IFS= read -r line; do
+            log "$line"
+        done <<< "$output"
+    else
+        log "ERROR: ${label}: ${NODE_GUARD} failed (exit ${status}) and said nothing; the file is refused."
+    fi
+    return 1
+}
+
+#
+# keepalived's three files of a release, all before the first is staged. The
+# node's keepalived.conf only when it would be installed: a person's is left as
+# it is (B57) and the release's is not read. The list and the IPVS file are
+# installed either way and are held to the same rule. A test restore installs
+# none of them (TEST_RESTORE_MARKER).
+#
+guard_keepalived_release() {
+    local dir="$1" name refused=0
+
+    test_restore && return 0
+    name="keepalived/node-$(node_name).conf"
+    if [[ -f "${dir}/${name}" ]] \
+        && { [[ ! -f "$KEEPALIVED_CONF" ]] \
+             || [[ "$(head -n 1 "$KEEPALIVED_CONF")" == "$KEEPALIVED_MARK" ]]; }; then
+        guard_file keepalived "${dir}/${name}" "$name" || refused=1
+    fi
+    if [[ -f "${dir}/keepalived/addresses.conf" ]]; then
+        guard_file addresses "${dir}/keepalived/addresses.conf" keepalived/addresses.conf || refused=1
+    fi
+    if [[ -f "${dir}/keepalived/ipvs.conf" ]]; then
+        guard_file ipvs "${dir}/keepalived/ipvs.conf" keepalived/ipvs.conf || refused=1
+    fi
+    if (( refused )); then
+        log "ERROR: keepalived's files from this release were refused. Nothing was changed."
+        return 1
+    fi
 }
 
 #
@@ -407,6 +462,7 @@ stage_keepalived_addresses() {
 }
 
 sync_keepalived_addresses() {
+    guard_keepalived_release "$CURRENT" || return 1
     stage_keepalived_addresses
     activate_keepalived
 }
@@ -435,6 +491,7 @@ refuse_unread_ipvs() {
 
 validate_ipvs_candidate() {
     test_restore && return 0
+    guard_keepalived_release "$1" || return 1
     if ipvs_unreadable "${1}/keepalived/ipvs.conf"; then
         refuse_unread_ipvs
         return 1
@@ -451,6 +508,7 @@ stage_keepalived_ipvs() {
 }
 
 sync_keepalived_ipvs() {
+    guard_keepalived_release "$CURRENT" || return 1
     stage_keepalived_ipvs || return 1
     activate_keepalived
 }
@@ -462,6 +520,7 @@ sync_keepalived_ipvs() {
 #
 sync_keepalived() {
     test_restore && return 0
+    guard_keepalived_release "$CURRENT" || return 1
     if ipvs_unreadable "${CURRENT}/keepalived/ipvs.conf"; then
         refuse_unread_ipvs
         return 1
@@ -811,6 +870,9 @@ validate_rsyslog_candidate() {
     local candidate="$1" check copy output status
 
     [[ -e "${candidate}/rsyslog" ]] || return 0
+    if [[ -f "${candidate}/rsyslog/forward.conf" ]]; then
+        guard_file rsyslog "${candidate}/rsyslog/forward.conf" rsyslog/forward.conf || return 1
+    fi
     if [[ ! -x "$RSYSLOGD" || ! -f "$RSYSLOG_FORWARD_RULE" || ! -d "$RSYSLOG_FORWARD_DIR" ]]; then
         log "ERROR: the release sends the traffic log to receivers, but this node is not prepared for it."
         log "ERROR: run  sudo haprion-node-prepare  on this node, then deploy again."
@@ -840,6 +902,7 @@ sync_rsyslog_forward() {
     local wanted="${CURRENT}/rsyslog/forward.conf" kept="${RSYSLOG_FORWARD}.rollback" output
 
     if [[ -f "$wanted" ]]; then
+        guard_file rsyslog "$wanted" rsyslog/forward.conf || return 1
         cmp -s "$wanted" "$RSYSLOG_FORWARD" 2>/dev/null && return 0
         log "Log forwarding: installing the receivers of this release."
     else

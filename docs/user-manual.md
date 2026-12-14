@@ -7701,6 +7701,11 @@ The file's first line, `# Written by Haprion - a deploy replaces this file.`, is
 file is the product's. Delete that line and the file is yours: from then on the deploy leaves it alone and
 writes only the address list.
 
+A deploy that ends with *not a form the product writes* names a file, a line and a directive in the
+release's keepalived or rsyslog files that the node does not recognise, and changed nothing: the node
+installs only the forms the product writes. If the manager is newer than the node, update the node
+package (`haprion-node`) and deploy again.
+
 **Adding a node** changes the peer lists. The change is published as a version, and the deploy (in the
 same job or the next) takes it to the nodes as a reload, so the address stays where it is. The new node is
 deployed after the node that owns the address, so it starts as a standby.

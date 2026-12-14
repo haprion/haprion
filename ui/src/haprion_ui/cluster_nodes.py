@@ -14,7 +14,7 @@ make - so a form the page accepts is a request the helper reads alike.
 from __future__ import annotations
 
 import base64
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -186,9 +186,13 @@ class Addition:
     suggested_host: str
     fingerprint: str
     certificates: bool
+    # The node is one the cluster has, at this host: its keys are replaced (B592).
+    replaces: bool = False
 
 
-def read_addition(block: str, *, cluster: str, host: str, count: int) -> Addition:
+def read_addition(
+    block: str, *, cluster: str, host: str, count: int, rows: Sequence[NodeRow] = ()
+) -> Addition:
     try:
         enrollment = node_enrollment.parse(block)
         chosen = node_enrollment.host_name(host) if host.strip() else enrollment.host
@@ -199,7 +203,12 @@ def read_addition(block: str, *, cluster: str, host: str, count: int) -> Additio
             f"This block was made for {enrollment.cluster}. Run 04-node-prepare on the node "
             f"with {cluster}."
         )
-    if count >= MAX_NODES:
+    #
+    # The helper's rule (`is_known_node`): the same name at the same host. Such a
+    # node is not a ninth, and its block changes only its keys.
+    #
+    replaces = any(row.name == enrollment.name and row.host == chosen for row in rows)
+    if count >= MAX_NODES and not replaces:
         raise FormProblem(f"A cluster has at most {MAX_NODES} nodes.")
     return Addition(
         block="".join(block.split()),
@@ -208,6 +217,7 @@ def read_addition(block: str, *, cluster: str, host: str, count: int) -> Additio
         suggested_host=enrollment.host,
         fingerprint=node_enrollment.fingerprint(enrollment.host_key),
         certificates=enrollment.cert_pull_key is not None,
+        replaces=replaces,
     )
 
 

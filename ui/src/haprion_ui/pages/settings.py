@@ -1115,12 +1115,14 @@ def build_router(config: Config) -> APIRouter:
             return forbidden_page(request, config)
         if cluster not in listed_clusters(request, config):
             return PlainTextResponse("Not found", status_code=404)
+        rows = cluster_nodes.node_rows(read_status_row(config, request, cluster))
         try:
             addition = cluster_nodes.read_addition(
                 block,
                 cluster=cluster,
                 host=host,
-                count=len(cluster_nodes.node_rows(read_status_row(config, request, cluster))),
+                count=len(rows),
+                rows=rows,
             )
         except cluster_nodes.FormProblem as problem:
             return _nodes_page(
@@ -1140,7 +1142,8 @@ def build_router(config: Config) -> APIRouter:
                 gate,
                 cluster,
                 addition=addition,
-                problem=f"Type {addition.name} to add it.",
+                problem=f"Type {addition.name} to "
+                + ("replace its keys." if addition.replaces else "add it."),
                 status_code=400,
             )
         try:

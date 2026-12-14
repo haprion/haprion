@@ -62,6 +62,20 @@ def with_third_node() -> list[Any]:
     return rows
 
 
+def with_eight_nodes() -> list[Any]:
+    rows = list(demo.status_rows(NOW))
+    edge = rows[0]
+    result = copy.deepcopy(edge.result)
+    base = result["nodes"][1]
+    result["nodes"] = result["nodes"][:2]
+    for index in range(2, 8):
+        extra = copy.deepcopy(base)
+        extra["name"], extra["mgmt_host"] = f"edge-{index}", f"edge-{index}.example.com"
+        result["nodes"].append(extra)
+    rows[0] = replace(edge, result=result)
+    return rows
+
+
 class NodesPage(QueueRouteTestCase):
     rows: list[Any] | None = None
 
@@ -330,6 +344,57 @@ class AddingANode(NodesPage):
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.queued, [])
+
+    def test_a_node_the_cluster_has_is_shown_as_new_keys_and_queued_as_an_addition(self) -> None:
+        """B592: the same block and name, the preview says the keys are replaced."""
+
+        self.rows = with_third_node()
+        client = self.client_for()
+
+        preview = self.post_to(client, "/settings/nodes/edge-demo/add", block=block())
+
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn("Replace the keys of edge-c", preview.text)
+        self.assertIn(node_enrollment.fingerprint(key(1)), preview.text)
+        self.assertIn("nothing is published or deployed", preview.text)
+        self.assertIn("Type edge-c to replace its keys", preview.text)
+        self.assertIn(">Replace keys</button>", preview.text)
+        self.assertNotIn("Certificates and configuration are then deployed", preview.text)
+        wrong = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(), confirm="x")
+        self.assertIn("Type edge-c to replace its keys.", wrong.text)
+        self.assertEqual(self.queued, [])
+
+        self.post_to(client, "/settings/nodes/edge-demo/add", block=block(), confirm="edge-c")
+
+        (queued,) = self.queued
+        self.assertEqual(queued["payload"]["action"], "add")
+        self.assertEqual(queued["payload"]["host"], "edge-c.example.com")
+
+    def test_a_name_known_at_another_host_is_not_shown_as_new_keys(self) -> None:
+        self.rows = with_third_node()
+
+        preview = self.post_to(
+            self.client_for(),
+            "/settings/nodes/edge-demo/add",
+            block=block(),
+            host="other.example.com",
+        )
+
+        self.assertIn(">Add edge-c</button>", preview.text)
+        self.assertNotIn("Replace the keys", preview.text)
+
+    def test_a_full_cluster_takes_new_keys_for_its_nodes_and_no_ninth(self) -> None:
+        self.rows = with_eight_nodes()
+        client = self.client_for()
+
+        self.assertIn('placeholder="haprion-node-v2:', client.get("/settings/nodes/edge-demo").text)
+        known = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(name="edge-3"))
+        ninth = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(name="edge-9"))
+
+        self.assertEqual(known.status_code, 200)
+        self.assertIn("Replace the keys of edge-3", known.text)
+        self.assertEqual(ninth.status_code, 400)
+        self.assertIn("at most 8 nodes", ninth.text)
 
     def test_a_block_for_another_cluster_is_refused_on_the_page(self) -> None:
         response = self.post_to(

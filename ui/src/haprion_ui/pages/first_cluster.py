@@ -201,12 +201,10 @@ def build_router(config: Config) -> APIRouter:
             return PlainTextResponse("Not found", status_code=404)
         reading = read_status_row(config, request, cluster)
         step = first_cluster.Guide(step=3, cluster=cluster, joined=first_cluster.joined(reading))
+        rows = cluster_nodes.node_rows(reading)
         try:
             addition = cluster_nodes.read_addition(
-                block,
-                cluster=cluster,
-                host=host.strip(),
-                count=len(cluster_nodes.node_rows(reading)),
+                block, cluster=cluster, host=host.strip(), count=len(rows), rows=rows
             )
         except cluster_nodes.FormProblem as problem:
             return _first_cluster_page(

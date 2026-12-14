@@ -609,6 +609,13 @@ def _owed_sentence(job: Job) -> str:
             f"Certificates deployed, configuration not. The nodes still run the previous "
             f"configuration until {job.cluster} is deployed."
         )
+    envelope = job.result
+    body = envelope.get("result") if isinstance(envelope, dict) else None
+    if isinstance(body, dict) and body.get("action") == "keys_replaced":
+        return (
+            f"Keys replaced, nothing published. {body.get('node')} still runs an older "
+            f"version until {job.cluster} is deployed."
+        )
     return (
         f"Published, not deployed. The nodes still run the previous version "
         f"until {job.cluster} is deployed."

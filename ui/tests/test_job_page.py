@@ -347,6 +347,23 @@ class WhatAFinishedJobStillOwes(unittest.TestCase):
         self.assertIn("alpha", view.follow_up or "")
         self.assertEqual(view.next_command, "haprion-deploy -c alpha")
 
+    def test_new_keys_for_a_node_behind_do_not_say_published(self) -> None:
+        """B592: nothing was published; the node runs an older version than the cluster's."""
+
+        view = self.view(
+            state="done",
+            outcome="done",
+            operation="cluster_node",
+            result=revert_result(action="keys_replaced", node="node-c"),
+        )
+
+        self.assertEqual(
+            view.follow_up,
+            "Keys replaced, nothing published. node-c still runs an older version until "
+            "alpha is deployed.",
+        )
+        self.assertEqual(view.next_command, "haprion-deploy -c alpha")
+
     def test_a_cluster_that_has_caught_up_is_not_captioned(self) -> None:
         """The rule that was missing, and the reason the line was wrong.
 

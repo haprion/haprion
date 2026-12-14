@@ -27,7 +27,7 @@ from haprion_ui.cluster_nodes import Creating
 from haprion_ui.jobs import InFlight
 from tests.test_busy_clusters import BadgeReading, held_job, workerless_job
 from tests.test_login import configuration
-from tests.test_settings_nodes import NOW, NodesPage, block, creation_job, key
+from tests.test_settings_nodes import NOW, NodesPage, block, creation_job, key, with_third_node
 
 
 def reading(
@@ -332,6 +332,21 @@ class TheSteps(NodesPage, BadgeReading):
 
         self.assertEqual(busy.status_code, 409, busy.text)
         self.assertEqual(self.pool.nested, [])
+
+    def test_a_node_the_cluster_has_is_shown_as_new_keys_here_too(self) -> None:
+        """B592: the guide's second node is Add node, so a known node's block replaces its keys."""
+
+        self.rows = with_third_node()
+
+        shown = self.post_to(
+            self.client_for(),
+            "/first-cluster/second-node",
+            cluster="edge-demo",
+            block=block("edge-demo", "edge-c"),
+        )
+
+        self.assertIn("already a node: its keys are replaced", shown.text)
+        self.assertIn(">Replace keys of edge-c</button>", shown.text)
 
     def test_the_second_node_is_add_node(self) -> None:
         client = self.client_for()

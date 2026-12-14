@@ -357,3 +357,26 @@ class TheRecoveryOfAManagerChangesKeysBeforeItJoinsNodes(unittest.TestCase):
         self.assertTrue(removing)
         for line in removing:
             self.assertIsNone(re.search(r"/etc/ssh/ssh_host_\*(?!_key)", line), line)
+
+
+class NoDocumentClearsANodeOfARootOnTheManager(unittest.TestCase):
+    """Review 26-12-14, B-1: a release runs as root on a node, so root on the manager is root on every node."""
+
+    def test_the_privilege_contract_says_root_on_the_manager_is_root_on_every_node(self) -> None:
+        text = " ".join((ROOT / "docs" / "PRIVILEGE.md").read_text().split())
+        self.assertIn("Root on the manager is therefore root on every node", text)
+        for reader in ("HAProxy", "dnsdist", "keepalived", "rsyslog"):
+            with self.subTest(reader=reader):
+                self.assertIn(reader, text)
+        self.assertNotIn("is not root on the nodes", text)
+
+    def test_the_recovery_installs_every_node_that_fetched_again(self) -> None:
+        text = " ".join((ROOT / "docs" / "DISASTER-RECOVERY.md").read_text().split())
+        self.assertIn("A node that fetched a release after the break-in may have run", text)
+        self.assertNotIn("node-guard", text)
+        self.assertNotIn("A node without", text)
+
+    def test_the_manual_says_a_node_does_not_protect_itself_against_its_manager(self) -> None:
+        text = " ".join((ROOT / "docs" / "user-manual.md").read_text().split())
+        self.assertIn("A node does not protect itself against its manager.", text)
+        self.assertIn("Whoever has root on the manager has root on the nodes", text)

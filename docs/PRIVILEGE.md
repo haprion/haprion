@@ -9,13 +9,12 @@ privileged action is a fixed command that checks its own input.** A compromised 
 be able to do what an administrator signed in to the interface can ask for, and nothing more.
 
 Root on the management host reaches every cluster it manages: it can publish to each and holds every
-certificate's key. It steers the traffic of every node and decides what HAProxy runs there. What a node
-installs of a release's keepalived and rsyslog files is limited to the forms the product writes
-(`haprion-node-guard`), so root on the manager is not root on the nodes through them. A node with a node
-package from before that check installs those files as they come: after a break-in on the manager, treat
-such a node as compromised ([Disaster recovery](DISASTER-RECOVERY.md)). Protect the manager as the trust
-anchor it is, along with the sign-in provider's administrators, the DNS provider credentials and the key
-that signs the packages.
+certificate's key. It steers the traffic of every node and decides what runs there. A node runs a release's
+HAProxy configuration (`lua-load` and `program` run as root, already under `haproxy -c`), dnsdist's Lua
+configuration, the keepalived scripts and rsyslog as root. **Root on the manager is therefore root on every node
+that deploys from it**; after a break-in on the manager, treat each node that fetched a release as compromised
+([Disaster recovery](DISASTER-RECOVERY.md)). Protect the manager as the trust anchor it is, along with the
+sign-in provider's administrators, the DNS provider credentials and the key that signs the packages.
 
 ## Identities
 

@@ -100,10 +100,9 @@ certificate registry, and the database with `sudo haprion-backup restore <dump>`
 Update the node package first on each node (`sudo apt install haprion-node`); an older one does not know
 `--new-keys`.
 
-- A node without `/usr/sbin/haprion-node-guard` that fetched a release after the break-in may have run
-  what the intruder published, as root. Install it again as a new node, as under *A node you suspect is
-  compromised*.
-- Every other node, one at a time:
+- A node that fetched a release after the break-in may have run what the intruder published, as root. Install
+  it again as a new node, as under *A node you suspect is compromised*.
+- Every other node (one that fetched nothing after the break-in), one at a time:
   1. Make its SSH host key new: `sudo rm /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub`,
      `sudo ssh-keygen -A`, then `sudo systemctl restart ssh.socket` (`ssh.service` when the socket is not
      active).

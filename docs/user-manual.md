@@ -6682,6 +6682,10 @@ in the section linked.
   the BMC made itself, and none of them could be tried here. *Check* refuses such a BMC
   ([Installing on a Supermicro BMC](#installing-on-a-supermicro-bmc)). Its certificate can still be made on
   the manager and installed by hand ([Certificates installed by hand](#certificates-installed-by-hand)).
+- **A node does not protect itself against its manager.** It runs what a release holds: HAProxy's and dnsdist's
+  configuration, the keepalived scripts and rsyslog's rules run as root there. Whoever has root on the manager has
+  root on the nodes. Protect the manager, and install a node again as a new node if a manager has been broken into
+  while it fetched ([Disaster recovery](DISASTER-RECOVERY.md)).
 - **A certificate's names are fixed when it is made.** A renewal asks for the same names again. Every name
   is asked for at each renewal. If one of them can no longer be proved, the certificate is not renewed at
   all. To cover another name, request a new certificate that names them all, with another name as its

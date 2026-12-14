@@ -1317,7 +1317,7 @@ def add(
     backup_directories = backups.directories_to_make(policy.backup_root, (node.name,))
     with change_journal.transaction(
         Record(
-            "node keys" if replaced else "node add",
+            "node key replacement" if replaced else "node add",
             cluster,
             tuple(changes),
             created=backup_directories,

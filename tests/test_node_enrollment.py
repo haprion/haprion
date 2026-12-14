@@ -974,7 +974,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                 locations=site.locations,
                 require_secure=False,
             )
-            record = change_journal.Record("node keys", "alpha", tuple(changes))
+            record = change_journal.Record("node key replacement", "alpha", tuple(changes))
             change_journal._write_record(site.locations.journal, record)
             change_journal.apply(changes)
             self.assertNotEqual(site.snapshot(), before)
@@ -982,7 +982,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
             recovered = change_journal.recover(site.locations.journal)
 
             assert recovered is not None
-            self.assertEqual(recovered.operation, "node keys")
+            self.assertEqual(recovered.operation, "node key replacement")
             self.assertEqual(site.snapshot(), before)
 
 
@@ -1760,7 +1760,7 @@ class TheCommand(unittest.TestCase):
                 self.assertIn("Changed: root's known_hosts, _haprion-pull's authorized_keys", text)
                 self.assertIn("no version was published", text)
                 self.assertNotIn("certificates yet", text)
-                self.assertEqual("older version" in text, behind)
+                self.assertEqual("; deploy it: haprion-deploy -c alpha" in text, behind)
                 self.assertEqual("haprion-deploy -c alpha" in text, behind)
 
     def test_add_says_a_cloned_host_key_after_the_host_key(self) -> None:

@@ -540,10 +540,12 @@ class TheFetchKeysAreMadeNewOnlyWhenAsked(unittest.TestCase):
         done = self.run_key("--new-keys", fail_mv_on="id_ed25519_cert_pull.new")
 
         self.assertNotEqual(done.returncode, 0)
+        self.assertTrue(list(self.ssh.glob("*.new*")))  # what the stopped run left
         self.assertNotEqual(self.config_key.read_bytes(), before["id_ed25519_config_pull"])
         self.assertTrue(mark.exists())
         again = self.run_key()
         self.assertIn("fetches no configuration or certificates", again.stdout)
+        self.assertEqual(sorted(path.name for path in self.ssh.glob("*.new*")), [])
 
     def test_a_run_that_changes_no_key_leaves_the_mark_as_it_was(self) -> None:
         self.made()

@@ -119,7 +119,7 @@
       <label><span class="field-title">Type {{ addition.name }} to {% if addition.replaces %}replace its keys{% else %}add it{% endif %}</span><input name="confirm" maxlength="64" spellcheck="false" autocomplete="off" required></label>
     </div>
     <div class="editor-actions editor-submit">
-      <div class="form-buttons"><a class="secondary-button" href="/settings/nodes/{{ cluster }}">Cancel</a><button type="submit" class="secondary-button deploy-button">{% if addition.replaces %}Replace keys{% else %}Add {{ addition.name }}{% endif %}</button></div>
+      <div class="form-buttons"><a class="secondary-button" href="/settings/nodes/{{ cluster }}">Cancel</a><button type="submit" class="secondary-button deploy-button">{% if addition.replaces %}Replace keys of {{ addition.name }}{% else %}Add {{ addition.name }}{% endif %}</button></div>
     </div>
   </section>
 </form>

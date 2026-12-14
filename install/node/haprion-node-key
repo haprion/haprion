@@ -163,6 +163,12 @@ install -d -m 755 "${SETUP_LOG%/*}"
         [[ -f "/home/${user}/.ssh/authorized_keys" ]] \
             || install -o root -g root -m 644 /dev/null "/home/${user}/.ssh/authorized_keys"
     done
+    #
+    # What a run stopped between the two key files left beside the keys: a private key
+    # nothing reads.
+    #
+    rm -f "${NODE_CONFIG_PULL_KEY}.new" "${NODE_CONFIG_PULL_KEY}.new.pub" \
+        "${NODE_CERT_PULL_KEY}.new" "${NODE_CERT_PULL_KEY}.new.pub"
     if [[ "$MODE" == --new-keys ]]; then
         #
         # The manager holds the old public keys until it joins the block that

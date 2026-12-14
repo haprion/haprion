@@ -358,7 +358,7 @@ class AddingANode(NodesPage):
         self.assertIn(node_enrollment.fingerprint(key(1)), preview.text)
         self.assertIn("nothing is published or deployed", preview.text)
         self.assertIn("Type edge-c to replace its keys", preview.text)
-        self.assertIn(">Replace keys</button>", preview.text)
+        self.assertIn(">Replace keys of edge-c</button>", preview.text)
         self.assertNotIn("Certificates and configuration are then deployed", preview.text)
         wrong = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(), confirm="x")
         self.assertIn("Type edge-c to replace its keys.", wrong.text)

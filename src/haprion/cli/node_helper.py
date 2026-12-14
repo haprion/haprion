@@ -111,6 +111,10 @@ NODE_ACTIONS = ACTIONS | {"host"}
 #
 DONE = {"add": "added", "remove": "removed", "host": "host_changed"}
 #
+# An `add` of a node the cluster already has (B592): its keys replaced, no version.
+#
+KEYS_REPLACED = "keys_replaced"
+#
 # Every change to the cluster file takes this as well as its cluster's own
 # lock: two changes to two different clusters would otherwise read the same
 # file and the second rename would lose the first.
@@ -552,11 +556,34 @@ def _comment(request: HelperRequest, outcome: Any) -> str | None:
     if request.operation == DEFINE:
         return f"cluster {request.cluster} created" if action == "add" else None
     node = getattr(getattr(outcome, "node", None), "name", parameters.get("node"))
+    if getattr(outcome, "keys_replaced", False):
+        return None
     if action == "add":
         return f"{node} added"
     if action == "remove":
         return f"{node} removed"
     return f"{node} moved to {parameters.get('host')}"
+
+
+def _node_behind(runtime: Any, cluster: str, node: Node, ask: AskNode) -> bool:
+    """Whether the node, read as `haprion-status` reads it, runs another version than the published one.
+
+    A node whose keys were replaced fetched nothing while its fetch key stood
+    unusable, so versions published meanwhile are not on it. False when that
+    cannot be read: no published version, or a node that does not name the one
+    it runs - nothing is claimed without a reading.
+    """
+
+    if cluster not in runtime.clusters:
+        return False
+    definition = runtime.clusters[cluster]
+    report = collect(
+        (node,),
+        ask,
+        target=read_target(Path(definition.publish_path), definition.node_path),
+    )
+    entries: list[dict[str, Any]] = report.result.get("nodes") or []
+    return bool(entries) and entries[0].get("current") is False
 
 
 def _converged(runtime: Any, cluster: str, ask: AskNode) -> bool:
@@ -746,6 +773,10 @@ def main(
             # removed has nothing left to publish.
             #
             comment = _comment(request, outcome)
+            behind = bool(
+                getattr(outcome, "keys_replaced", False)
+                and _node_behind(runtime, request.cluster, outcome.node, ask)
+            )
             #
             # A removal has published already, before its files (B319).
             #
@@ -783,9 +814,18 @@ def main(
     result = outcome.as_dict()
     if request.operation == OPERATION:
         result = {
-            "action": DONE[str(request.parameters["action"])],
+            "action": KEYS_REPLACED
+            if getattr(outcome, "keys_replaced", False)
+            else DONE[str(request.parameters["action"])],
             **result,
         }
+    if behind:
+        #
+        # Versions published while the node could not fetch: the node list is
+        # unchanged, but the node runs an older release than the published one.
+        #
+        result["deployment_required"] = True
+        result["next_command"] = f"haprion-deploy -c {request.cluster}"
     if publication is not None:
         result["publication"] = publication
         #

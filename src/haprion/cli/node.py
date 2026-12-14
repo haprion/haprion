@@ -246,6 +246,33 @@ def main(
             + node_publish.said(result.get("publication"), cluster)
         )
         return 0
+    if result.get("action") == "keys_replaced":
+        #
+        # The node was already a node of the cluster (B592): nothing was published, so
+        # `--deploy` has nothing of this change to roll out.
+        #
+        behind = result.get("next_command")
+        writer.write(
+            f"Replaced the keys of {result.get('node')} ({result.get('host')}) in {cluster}.\n"
+            f"Host key: {result.get('host_key_fingerprint')}\n"
+            + (
+                "WARNING: "
+                + node_enrollment.shared_key_warning(
+                    str(result.get("node")), result["shares_host_key_with"]
+                )
+                + "\n"
+                if result.get("shares_host_key_with")
+                else ""
+            )
+            + f"Changed: {', '.join(str(item) for item in result.get('files', []))}\n"
+            + "The node list is unchanged and no version was published.\n"
+            + (
+                f"{result.get('node')} runs an older version than the one published: {behind}\n"
+                if isinstance(behind, str)
+                else ""
+            )
+        )
+        return 0
     version, refusal = _deployable(result) if deploying else (None, "")
     #
     # What is left to run, unless --deploy is about to run it (B321).

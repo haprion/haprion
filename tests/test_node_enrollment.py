@@ -25,6 +25,7 @@ from haprion import node_enrollment as enrollment
 from haprion.cli import node as node_command
 from haprion.cli import node_helper
 from haprion.config import Cluster, Node, RuntimeConfig, load_policy, load_runtime_config
+from haprion.deploy_plan import ReleaseTarget
 from haprion.node_enrollment import AskNode, Enrollment, EnrollmentError, Locations, Outcome
 from haprion.status_collect import NodeResponse
 from tests.contract_schema import assert_contract, published
@@ -352,20 +353,6 @@ class AddingANode(unittest.TestCase):
             self.assertNotIn(key(7), (site.root / "_haprion-pull/.ssh/authorized_keys").read_text())
             self.assertEqual(self.pinned(site), [HOST_KEY])
 
-    def test_a_node_the_manager_already_has_is_refused_with_new_keys_too(self) -> None:
-        """The way to new keys for a known node is to remove it and add the new block."""
-
-        with tempfile.TemporaryDirectory() as raw:
-            site = Installation(Path(raw))
-            site.add()
-            before = site.snapshot()
-
-            with self.assertRaises(EnrollmentError) as caught:
-                site.add(block(config_pull_key=key(4), cert_pull_key=key(5), host_key=key(6)))
-
-            self.assertEqual(caught.exception.code, "node_exists")
-            self.assertEqual(site.snapshot(), before)
-
     def test_a_host_key_another_node_already_has_is_said_and_the_addition_stands(self) -> None:
         """Fynd 43 (B335): two nodes cloned from one machine carry one host key."""
 
@@ -470,7 +457,7 @@ class AddingANode(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             site = Installation(Path(raw))
             existing = site.runtime().cluster("alpha").nodes[0]
-            with self.assertRaisesRegex(EnrollmentError, "already a node"):
+            with self.assertRaisesRegex(EnrollmentError, "change its host first"):
                 site.add(block(name=existing.name))
             with self.assertRaisesRegex(EnrollmentError, "already"):
                 site.add(host=existing.mgmt_host)
@@ -515,6 +502,342 @@ class AddingANode(unittest.TestCase):
 
             self.assertEqual(keys.stat().st_mode & 0o777, 0o600)
             self.assertEqual(site.cluster_file.stat().st_mode & 0o777, 0o400)
+
+
+class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
+    """B592, N-04: a block from a node the cluster has replaces its keys in place."""
+
+    OLD = (key(4), key(5), key(6))
+    NEW = (key(14), key(15), key(16))
+
+    def old_block(self) -> Enrollment:
+        return block(config_pull_key=self.OLD[0], cert_pull_key=self.OLD[1], host_key=self.OLD[2])
+
+    def new_block(self, **overrides: object) -> Enrollment:
+        values: dict[str, object] = {
+            "config_pull_key": self.NEW[0],
+            "cert_pull_key": self.NEW[1],
+            "host_key": self.NEW[2],
+        }
+        values.update(overrides)
+        return block(**values)
+
+    def site_with_two_added(self, root: Path) -> Installation:
+        site = Installation(root)
+        site.add(self.old_block())
+        site.add(
+            block(
+                name="node-d",
+                host="node-d.example.com",
+                config_pull_key=key(21),
+                cert_pull_key=key(22),
+                host_key=key(23),
+            ),
+            host="node-d.example.com",
+            ask=answering("node-d"),
+        )
+        #
+        # What an operator's file can also hold: the node under its plain name
+        # and address, which `ssh-keygen -R` removes as well.
+        #
+        for path in (site.known_hosts, site.collector_known):
+            path.write_bytes(
+                path.read_bytes() + f"node-c.example.com,192.0.2.9 {self.OLD[2]}\n".encode()
+            )
+        return site
+
+    def keys_of(self, path: Path) -> list[str]:
+        return enrollment.host_keys(path.read_bytes(), "node-c.example.com")
+
+    def test_the_node_s_keys_are_replaced_in_every_file_and_nothing_else_moves(self) -> None:
+        """The invariant (B560): the listed files hold only the new keys; the node list is untouched."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            before = site.snapshot()
+            pull, certs = (
+                "_haprion-pull/.ssh/authorized_keys",
+                "_haprion-cert-pull/.ssh/authorized_keys",
+            )
+            other_rows = [
+                row
+                for row in (site.root / pull).read_text().splitlines()
+                if not row.endswith(" node-c config pull")
+            ] + [
+                row
+                for row in (site.root / certs).read_text().splitlines()
+                if not row.endswith(" node-c certificate pull")
+            ]
+            other_hosts = {
+                host: enrollment.host_keys(path.read_bytes(), host)
+                for host, path in (
+                    ("node-a.example.com", site.known_hosts),
+                    ("node-d.example.com", site.known_hosts),
+                    ("node-d.example.com", site.collector_known),
+                )
+            }
+
+            outcome = site.add(self.new_block())
+
+            self.assertTrue(outcome.keys_replaced)
+            self.assertEqual(outcome.fingerprint, enrollment.fingerprint(self.NEW[2]))
+            self.assertEqual(
+                sorted(outcome.files),
+                sorted(
+                    [
+                        "root's known_hosts",
+                        "_haprion-pull's authorized_keys",
+                        "_haprion-cert-pull's authorized_keys",
+                        "the traffic collector's known_hosts",
+                    ]
+                ),
+            )
+            after = site.snapshot()
+            changed = {name for name in after if after[name] != before.get(name)}
+            self.assertEqual(
+                changed,
+                {"known_hosts", pull, certs, "collector_known_hosts"},
+            )
+            #
+            # No node list moves: the cluster file and the collector's list are the bytes they were.
+            #
+            for name in ("clusters.yaml", "collector.json"):
+                self.assertEqual(after[name], before[name])
+            for path in (site.known_hosts, site.collector_known):
+                self.assertEqual(self.keys_of(path), [self.NEW[2]])
+            for account, purpose, new in (
+                ("_haprion-pull", "config pull", self.NEW[0]),
+                ("_haprion-cert-pull", "certificate pull", self.NEW[1]),
+            ):
+                [row] = site_rows(site, account, purpose)
+                self.assertIn(new, row)
+            for name, data in after.items():
+                if name.startswith(".journal"):
+                    continue
+                for old in self.OLD:
+                    self.assertNotIn(old.split()[1].encode(), data, name)
+            #
+            # The other nodes' lines are the ones they were.
+            #
+            kept = (site.root / pull).read_text().splitlines() + (
+                site.root / certs
+            ).read_text().splitlines()
+            for row in other_rows:
+                self.assertIn(row, kept)
+            for host, path in (
+                ("node-a.example.com", site.known_hosts),
+                ("node-d.example.com", site.known_hosts),
+                ("node-d.example.com", site.collector_known),
+            ):
+                self.assertEqual(enrollment.host_keys(path.read_bytes(), host), other_hosts[host])
+
+    def test_the_same_block_again_changes_nothing_a_reader_can_see(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            site.add(self.new_block())
+            first = site.snapshot()
+
+            outcome = site.add(self.new_block())
+
+            self.assertTrue(outcome.keys_replaced)
+            self.assertEqual(outcome.shares_host_key_with, ())
+            self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
+            self.assertEqual(len(site_rows(site, "_haprion-pull", "config pull")), 1)
+            after = site.snapshot()
+            for name in ("clusters.yaml", "collector.json", "_haprion-pull/.ssh/authorized_keys"):
+                self.assertEqual(after[name], first[name])
+
+    def test_a_known_name_on_another_host_is_refused_and_says_the_way(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            before = site.snapshot()
+
+            with self.assertRaises(EnrollmentError) as caught:
+                site.add(self.new_block(), host="elsewhere.example.com")
+
+            self.assertEqual(caught.exception.code, "node_exists")
+            self.assertEqual(
+                str(caught.exception),
+                "node-c is node-c.example.com in alpha; change its host first, then add the block",
+            )
+            self.assertEqual(site.snapshot(), before)
+
+    def test_a_known_host_under_another_name_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            before = site.snapshot()
+
+            with self.assertRaisesRegex(EnrollmentError, "node-c.example.com is already node-c"):
+                site.add(self.new_block(name="node-e"))
+
+            self.assertEqual(site.snapshot(), before)
+
+    def test_a_name_known_in_another_cluster_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = Installation(Path(raw))
+            clusters = yaml.safe_load(site.cluster_file.read_text())
+            beta = dict(clusters["clusters"]["alpha"])
+            beta["nodes"] = [{"name": "node-x", "mgmt_host": "node-x.example.com"}]
+            beta["publish_path"] = str(site.policy.publish_root / "beta")
+            clusters["clusters"]["beta"] = beta
+            site.cluster_file.write_text(yaml.safe_dump(clusters, sort_keys=False))
+            before = site.snapshot()
+
+            with self.assertRaises(EnrollmentError) as caught:
+                enrollment.plan_add(
+                    site.policy,
+                    site.runtime(),
+                    block(cluster="alpha", name="node-x", host="node-x.example.com"),
+                    cluster="alpha",
+                    host="node-x.example.com",
+                    locations=site.locations,
+                    require_secure=False,
+                )
+
+            self.assertEqual(str(caught.exception), "node-x is already a node of beta")
+            self.assertEqual(site.snapshot(), before)
+
+    def full_cluster(self, site: Installation) -> None:
+        clusters = yaml.safe_load(site.cluster_file.read_text())
+        clusters["clusters"]["alpha"]["nodes"] = [
+            {"name": f"node-{index}", "mgmt_host": f"node-{index}.example.com"}
+            for index in range(8)
+        ]
+        site.cluster_file.write_text(yaml.safe_dump(clusters, sort_keys=False))
+
+    def test_a_known_node_of_a_full_cluster_is_not_a_ninth(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = Installation(Path(raw))
+            self.full_cluster(site)
+            entry = block(name="node-3", host="node-3.example.com")
+
+            changes = enrollment.plan_add(
+                site.policy,
+                site.runtime(),
+                entry,
+                cluster="alpha",
+                host="node-3.example.com",
+                locations=site.locations,
+                require_secure=False,
+            )
+
+            self.assertNotIn("clusters.yaml", [change.what for change in changes])
+            with self.assertRaisesRegex(EnrollmentError, "at most 8"):
+                site.add(block(name="node-9", host="node-9.example.com"), host="node-9.example.com")
+
+    def test_the_connection_and_the_check_run_as_for_any_addition(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            asked: list[str] = []
+            joined: list[str] = []
+
+            def join(node: Node, key_: str, _document: dict[str, object]) -> NodeResponse:
+                joined.append(node.name)
+                return NodeResponse(exit_code=0, stdout=json.dumps({"ok": True}))
+
+            def ask(node: Node) -> NodeResponse:
+                asked.append(node.name)
+                return answering()(node)
+
+            entry = dataclasses.replace(self.new_block(), join_key="x" * 8)
+            with (
+                mock.patch.object(enrollment, "join", return_value=True) as connect,
+                mock.patch.object(enrollment, "join_document", return_value={}),
+            ):
+                outcome = enrollment.add(
+                    site.policy,
+                    site.runtime(),
+                    entry,
+                    cluster="alpha",
+                    host="node-c.example.com",
+                    ask=ask,
+                    join_node=join,
+                    locations=site.locations,
+                    require_secure=False,
+                )
+
+            self.assertTrue(outcome.keys_replaced)
+            connect.assert_called_once()
+            self.assertEqual(asked, ["node-c"])
+
+    def test_a_node_that_does_not_answer_leaves_every_file_as_it_was(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            before = site.snapshot()
+
+            with self.assertRaises(EnrollmentError) as caught:
+                site.add(self.new_block(), ask=silent)
+
+            self.assertEqual(caught.exception.code, "node_unverified")
+            self.assertEqual(site.snapshot(), before)
+
+    def test_a_failing_connection_puts_the_manager_s_files_back(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            before = site.snapshot()
+            entry = dataclasses.replace(self.new_block(), join_key="x" * 8)
+
+            with (
+                mock.patch.object(enrollment, "join_document", return_value={}),
+                mock.patch.object(
+                    enrollment,
+                    "join",
+                    side_effect=EnrollmentError("node_join_failed", "the join stopped"),
+                ),
+                self.assertRaises(EnrollmentError) as caught,
+            ):
+                site.add(entry)
+
+            self.assertEqual(caught.exception.code, "node_join_failed")
+            self.assertEqual(site.snapshot(), before)
+
+    def test_a_block_without_the_certificate_key_is_refused_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            before = site.snapshot()
+
+            with self.assertRaises(EnrollmentError) as caught:
+                site.add(self.new_block(cert_pull_key=None))
+
+            self.assertEqual(caught.exception.code, "enrollment_invalid")
+            self.assertEqual(site.snapshot(), before)
+
+    def test_a_host_key_another_node_has_is_still_said(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+
+            outcome = site.add(self.new_block(host_key=key(23)))
+
+            self.assertEqual(outcome.shares_host_key_with, ("node-d",))
+
+    def test_an_interrupted_rekeying_is_put_back_and_the_notice_says_node_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            before = site.snapshot()
+            changes = enrollment.plan_add(
+                site.policy,
+                site.runtime(),
+                self.new_block(),
+                cluster="alpha",
+                host="node-c.example.com",
+                locations=site.locations,
+                require_secure=False,
+            )
+            record = change_journal.Record("node keys", "alpha", tuple(changes))
+            change_journal._write_record(site.locations.journal, record)
+            change_journal.apply(changes)
+            self.assertNotEqual(site.snapshot(), before)
+
+            recovered = change_journal.recover(site.locations.journal)
+
+            assert recovered is not None
+            self.assertEqual(recovered.operation, "node keys")
+            self.assertEqual(site.snapshot(), before)
+
+
+def site_rows(site: Installation, account: str, purpose: str) -> list[str]:
+    text = (site.root / account / ".ssh/authorized_keys").read_text()
+    return [row for row in text.splitlines() if row.endswith(f" node-c {purpose}")]
 
 
 class RemovingANode(unittest.TestCase):
@@ -973,6 +1296,51 @@ class TheHelper(unittest.TestCase):
             self.assertIs(result["deployment_required"], True)
             self.assertEqual(result["next_command"], "haprion-deploy -c alpha")
 
+    def test_a_known_node_answers_keys_replaced_and_publishes_nothing(self) -> None:
+        """B592: the node list is unchanged, so no version; a node behind is told a deploy is owed."""
+
+        target = ReleaseTarget(version=3, hash="a" * 40)
+        for hash_, behind in (("b" * 40, True), ("a" * 40, False), (None, False)):
+            with (
+                self.subTest(hash=hash_),
+                tempfile.TemporaryDirectory() as raw,
+                mock.patch.object(node_helper, "read_target", return_value=target),
+            ):
+                site = Installation(Path(raw))
+                site.add()
+                self.published = []
+                request = node_helper.build_request(
+                    "alpha",
+                    REQUEST_ID,
+                    action="add",
+                    block=enrollment.render(block(host_key=key(16))),
+                    host="node-c.example.com",
+                )
+
+                def ask(node: Node, hash_: str | None = hash_) -> NodeResponse:
+                    status = reported_status(addresses())
+                    status["node"] = node.name
+                    status["cluster"] = "alpha"
+                    status["release"] = None if hash_ is None else {"version": 3, "hash": hash_}
+                    return NodeResponse(exit_code=0, stdout=json.dumps(status))
+
+                code, document, err = self.run_helper(site, request, ask=ask)
+
+                self.assertEqual((code, err), (0, ""))
+                assert document is not None
+                result = document["result"]
+                assert isinstance(result, dict)
+                self.assertEqual(result["action"], "keys_replaced")
+                self.assertEqual(result["host_key_fingerprint"], enrollment.fingerprint(key(16)))
+                assert_contract("haprion-cluster-node", json.dumps(document))
+                self.assertEqual(self.published, [])
+                self.assertNotIn("publication", result)
+                self.assertNotIn("clusters.yaml", result["files"])
+                self.assertIs(result.get("deployment_required", False), behind)
+                self.assertEqual(
+                    result.get("next_command"), "haprion-deploy -c alpha" if behind else None
+                )
+
     def interrupted_addition(self, site: Installation) -> None:
         """An addition killed after its files were written, before the node answered."""
         changes = enrollment.plan_add(
@@ -1153,6 +1521,49 @@ class TheCommand(unittest.TestCase):
         self.assertIn("no certificates yet: haprion-cert-deploy -c alpha", out.getvalue())
         self.assertIn("Published as version 5; haprion-deploy -c alpha", out.getvalue())
         self.assertNotIn("WARNING", out.getvalue())
+
+    def test_keys_replaced_says_so_and_never_deploys(self) -> None:
+        for behind in (False, True):
+            with self.subTest(behind=behind):
+
+                def run(_request: str, behind: bool = behind) -> subprocess.CompletedProcess[str]:
+                    result: dict[str, object] = {
+                        "action": "keys_replaced",
+                        "node": "node-c",
+                        "host": "node-c.example.com",
+                        "files": ["root's known_hosts", "_haprion-pull's authorized_keys"],
+                        "host_key_fingerprint": "SHA256:x",
+                    }
+                    if behind:
+                        result["deployment_required"] = True
+                        result["next_command"] = "haprion-deploy -c alpha"
+                    answer = {"operation": "cluster_node", "result": result}
+                    return subprocess.CompletedProcess([], 0, json.dumps(answer), "")
+
+                out = io.StringIO()
+                deployed: list[object] = []
+
+                def then_deploy(*args: object, sink: list[object] = deployed) -> int:
+                    sink.append(args)
+                    return 0
+
+                code = node_command.main(
+                    ["add", "-c", "alpha", "--host", "node-c.example.com", "--deploy"],
+                    stdin=io.StringIO(enrollment.render(block())),
+                    stdout=out,
+                    run=run,
+                    then_deploy=then_deploy,
+                )
+
+                text = out.getvalue()
+                self.assertEqual((code, deployed), (0, []))
+                self.assertIn("Replaced the keys of node-c (node-c.example.com) in alpha.", text)
+                self.assertIn("Host key: SHA256:x", text)
+                self.assertIn("Changed: root's known_hosts, _haprion-pull's authorized_keys", text)
+                self.assertIn("no version was published", text)
+                self.assertNotIn("certificates yet", text)
+                self.assertEqual("older version" in text, behind)
+                self.assertEqual("haprion-deploy -c alpha" in text, behind)
 
     def test_add_says_a_cloned_host_key_after_the_host_key(self) -> None:
         """Fynd 43 (B335), in the same words as the job page."""

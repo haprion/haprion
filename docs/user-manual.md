@@ -3780,6 +3780,13 @@ A host key another node already has - two machines cloned from one image - is ad
 job and the command's answer say so. SSH cannot tell the two apart, so give one of them a new host key
 and add it again.
 
+A block from a node the cluster already has (the same name and host) replaces that node's keys in
+place: its host key in root's and the collector's `known_hosts` and its two fetch keys. The join and the
+check run as for an addition, and the node list stays as it is: no version is published and nothing is
+deployed, so the node keeps serving. The page and the command say that the keys are replaced, and a node
+that missed versions published meanwhile is told to be deployed. A known name at another host is refused
+until its host is changed.
+
 **The join.** The manager then joins the node once. It connects with the one-time key as
 `_haprion-join`, whose only command is `haprion-node-join`, and hands over its own keys, its host key,
 the cluster and the VIP. The node prepares itself with them: the packages HAProxy needs, the release

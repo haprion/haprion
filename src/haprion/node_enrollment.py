@@ -656,6 +656,21 @@ def require_cert_key(policy: PathPolicy, cluster: str, enrollment: Enrollment) -
         )
 
 
+def is_known_node(
+    runtime: RuntimeConfig, enrollment: Enrollment, *, cluster: str, host: str
+) -> bool:
+    """Whether the block is from a node this cluster already has: its name and its host (B592).
+
+    Such a block replaces the node's keys on the spot and changes nothing else.
+    One reader for the engine and the interface.
+    """
+
+    return cluster in runtime.clusters and any(
+        node.name == enrollment.name and node.mgmt_host == host
+        for node in runtime.clusters[cluster].nodes
+    )
+
+
 def plan_add(
     policy: PathPolicy,
     runtime: RuntimeConfig,
@@ -674,17 +689,25 @@ def plan_add(
             f"the block was made for cluster {enrollment.cluster!r}, not {cluster!r}; "
             "run 04-node-prepare on the node with the right cluster",
         )
+    known = is_known_node(runtime, enrollment, cluster=cluster, host=host)
     for other in runtime.clusters.values():
         for existing in other.nodes:
             if existing.name == enrollment.name:
-                raise EnrollmentError(
-                    "node_exists", f"{enrollment.name} is already a node of {other.cluster_id}"
-                )
-            if existing.mgmt_host == host:
+                if other.cluster_id == cluster and existing.mgmt_host != host:
+                    raise EnrollmentError(
+                        "node_exists",
+                        f"{enrollment.name} is {existing.mgmt_host} in {cluster}; change its "
+                        "host first, then add the block",
+                    )
+                if not known:
+                    raise EnrollmentError(
+                        "node_exists", f"{enrollment.name} is already a node of {other.cluster_id}"
+                    )
+            elif existing.mgmt_host == host:
                 raise EnrollmentError(
                     "node_exists", f"{host} is already {existing.name} in {other.cluster_id}"
                 )
-    if len(runtime.clusters[cluster].nodes) >= MAX_NODES:
+    if not known and len(runtime.clusters[cluster].nodes) >= MAX_NODES:
         raise EnrollmentError("cluster_full", f"a cluster has at most {MAX_NODES} nodes")
     require_cert_key(policy, cluster, enrollment)
     cert_account, cert_root = policy.cert_pull_account, policy.certificate_directory(cluster)
@@ -692,17 +715,20 @@ def plan_add(
 
     node = Node(name=enrollment.name, mgmt_host=host)
     sources = pull_sources(host, locations.forward)
-    clusters_before = _read(policy.cluster_file)
-    clusters_after = clusters_with(clusters_before, cluster, node)
-    _candidate_runtime(policy, clusters_after, require_secure=require_secure)
-
-    changes = [Change(policy.cluster_file, clusters_before, clusters_after, "clusters.yaml")]
-    known = _read(locations.root_known_hosts)
+    changes: list[Change] = []
+    if not known:
+        clusters_before = _read(policy.cluster_file)
+        clusters_after = clusters_with(clusters_before, cluster, node)
+        _candidate_runtime(policy, clusters_after, require_secure=require_secure)
+        changes.append(
+            Change(policy.cluster_file, clusters_before, clusters_after, "clusters.yaml")
+        )
+    hosts_before = _read(locations.root_known_hosts)
     changes.append(
         Change(
             locations.root_known_hosts,
-            known,
-            known_hosts_with(known, host, enrollment.host_key),
+            hosts_before,
+            known_hosts_with(hosts_before, host, enrollment.host_key),
             "root's known_hosts",
         )
     )
@@ -744,15 +770,16 @@ def plan_add(
             )
         )
     if file_state.exists(locations.collector_config):
-        collector = _read(locations.collector_config)
-        changes.append(
-            Change(
-                locations.collector_config,
-                collector,
-                collector_with(collector, cluster, node),
-                "the traffic collector's node list",
+        if not known:
+            collector = _read(locations.collector_config)
+            changes.append(
+                Change(
+                    locations.collector_config,
+                    collector,
+                    collector_with(collector, cluster, node),
+                    "the traffic collector's node list",
+                )
             )
-        )
         collector_known = _read(locations.collector_known_hosts)
         changes.append(
             Change(
@@ -1171,6 +1198,11 @@ class Outcome:
 
     previous_host: str | None = None
     #
+    # A block from a node the cluster already had: its keys replaced in place,
+    # nothing published (B592).
+    #
+    keys_replaced: bool = False
+    #
     # A removal publishes before its files are written (B319), so it carries
     # its publication and whether the node stepped down; None elsewhere.
     #
@@ -1226,12 +1258,26 @@ def add(
         require_secure=require_secure,
     )
     node = Node(name=enrollment.name, mgmt_host=host)
-    sharing = sharing_host_key(
-        runtime, _read((locations or Locations()).root_known_hosts), enrollment.host_key
-    )
+    replaced = is_known_node(runtime, enrollment, cluster=cluster, host=host)
+    #
+    # Not the node itself: a block made again from the same host key pins the
+    # key it already had.
+    #
+    sharing = [
+        name
+        for name in sharing_host_key(
+            runtime, _read((locations or Locations()).root_known_hosts), enrollment.host_key
+        )
+        if name != node.name
+    ]
     backup_directories = backups.directories_to_make(policy.backup_root, (node.name,))
     with change_journal.transaction(
-        Record("node add", cluster, tuple(changes), created=backup_directories),
+        Record(
+            "node keys" if replaced else "node add",
+            cluster,
+            tuple(changes),
+            created=backup_directories,
+        ),
         (locations or Locations()).journal,
     ):
         for directory in backup_directories:
@@ -1272,6 +1318,7 @@ def add(
         files=tuple(change.what for change in changes),
         fingerprint=fingerprint(enrollment.host_key),
         shares_host_key_with=tuple(sharing),
+        keys_replaced=replaced,
     )
 
 

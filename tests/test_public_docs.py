@@ -284,3 +284,76 @@ class TheDocumentsNameWhatTheCodeAndTheScreenSay(unittest.TestCase):
         self.assertIsNotNone(card)
         manual = (ROOT / "docs" / "user-manual.md").read_text()
         self.assertIn(f"- **{card[1] if card else ''}.**", manual)
+
+
+class TheKeyRotationsNameEveryReader(unittest.TestCase):
+    """Review 26-12-14, N-06: a sealed secret has a rotation, and the rotation counts each reader of its pair."""
+
+    #
+    # Each module that holds the DNS profile pair's private key, and the words the manual's list of what the
+    # pair sealed uses for it. The sign-in helper holds a pair of its own, with its own rotation.
+    #
+    READERS = {
+        "blocklist_store": "blocklist's password or token",
+        "bmc_targets": "BMC's account",
+        "cert_upload": "uploaded certificate file",
+        "dns_profiles": "DNS profile",
+        "ndes_profiles": "NDES profile's challenge",
+        "node_join": "one-time key of a node block",
+    }
+    OWN_PAIR = {"dns_profile_keys", "oidc"}
+
+    def holders(self) -> set[str]:
+        found = set()
+        for tree in (ROOT / "src" / "haprion", ROOT / "ui" / "src"):
+            for path in tree.rglob("*.py"):
+                if "DnsProfilePrivateKey" in path.read_text():
+                    found.add(path.stem)
+        return found - self.OWN_PAIR
+
+    def test_the_manual_lists_every_module_that_opens_the_dns_profile_pair(self) -> None:
+        self.assertEqual(self.holders(), set(self.READERS))
+        manual = (ROOT / "docs" / "user-manual.md").read_text()
+        start = manual.index("**Replacing the key.**")
+        section = " ".join(
+            manual[start : manual.index("The private key file is part of", start)].split()
+        )
+        for module, words in self.READERS.items():
+            with self.subTest(module=module):
+                self.assertIn(words, section)
+
+    def test_the_sign_in_pair_has_its_own_rotation(self) -> None:
+        manual = (ROOT / "docs" / "user-manual.md").read_text()
+        start = manual.index("**Replacing the sign-in key.**")
+        section = manual[start : manual.index("**Checking the sign-in.**", start)]
+        self.assertIn("ROTATE=1 ./17-platform-oidc", section)
+        self.assertIn("client secret again", section)
+
+
+class TheRecoveryOfAManagerChangesKeysBeforeItJoinsNodes(unittest.TestCase):
+    """Review 26-12-14, N-02, N-03: a key the join sends to a node is made new before the join runs."""
+
+    def section(self) -> str:
+        text = (ROOT / "docs" / "DISASTER-RECOVERY.md").read_text()
+        start = text.index("**A management host you suspect is compromised.**")
+        return text[start : text.index("**No usable archive.**", start)]
+
+    def test_the_hosts_keys_come_before_the_nodes_new_keys(self) -> None:
+        section = self.section()
+        joining = section.index("haprion-node-key --new-keys")
+        for needle in (
+            "ssh-keygen -A",
+            "./03-manager-keys",
+            "./13-platform-traffic-collector",
+            "ROTATE=1 ./15-platform-dns-keys",
+            "ROTATE=1 ./17-platform-oidc",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, section)
+                self.assertLess(section.index(needle), joining)
+
+    def test_a_host_certificate_file_is_not_among_what_is_removed(self) -> None:
+        removing = [line for line in self.section().splitlines() if "rm /etc/ssh/" in line]
+        self.assertTrue(removing)
+        for line in removing:
+            self.assertIsNone(re.search(r"/etc/ssh/ssh_host_\*(?!_key)", line), line)

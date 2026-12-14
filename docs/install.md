@@ -342,7 +342,8 @@ A node that was prepared but never joined, with its key used up or expired, says
 starting with a letter; otherwise `haprion-node-key` says to rename the host first.
 `--again` keeps the keys the node fetches with. `sudo haprion-node-key --new-keys` makes those new too, and a
 new one-time key: the manager holds the old ones until it joins the block that carries the new ones, and the
-node's fetches of configuration and certificates are refused until then.
+node's fetches of configuration and certificates are refused until then. Add the block again on the manager (*Add a
+node*, or `haprion-node add`): the node stays in its cluster, its keys are replaced and nothing is published.
 How a node joins is under [How a node joins](#how-a-node-joins), and preparing one without the web interface under
 [A node prepared by hand](#a-node-prepared-by-hand).
 

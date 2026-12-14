@@ -1368,6 +1368,18 @@ means typing the secret again. A session that changes where sign-in goes, or who
 cannot also send the old secret there. A secret sealed without a CA named in it opens only while no CA
 certificate is set; with one set, type the secret again once.
 
+**Replacing the sign-in key.** The helper's pair is its own, apart from [the DNS profile
+pair](#the-dns-profile-key-pair). Run step 17 with `ROTATE=1`; it adds a second pair beside the first:
+
+```bash
+cd /usr/share/haprion-ui/install/platform
+sudo env ROTATE=1 ./17-platform-oidc /path/to/answers.env /usr/share/haprion-ui
+```
+
+Then point `[oidc] public_key` in `/etc/haprion/ui.toml` at the new `.pub` file in `/etc/haprion/oidc-keys/`,
+restart the web service, and enter the client secret again under *Settings → Users → OIDC configuration*.
+Remove the old pair last: its `.key` file in `/etc/haprion/oidc/` and its `.pub` file.
+
 **Checking the sign-in.** The helper verifies the id_token as OpenID Connect Core lays out for the
 authorization code flow (section 3.1.3, step 7):
 
@@ -8155,15 +8167,29 @@ A new runtime policy key needs a CLI release before the policy is edited, and a 
 in that order. `check-compatibility` reads the policy through the platform's own copy of the engine, and
 the installed engine refuses a key it does not know.
 
-**Replacing the key.** Run the step with `ROTATE=1`: it adds a second pair beside the first. Then:
+**Replacing the key.** Run the step with `ROTATE=1`: it adds a second pair beside the first.
+
+```bash
+cd /usr/share/haprion-ui/install/platform
+sudo env ROTATE=1 ./15-platform-dns-keys /path/to/answers.env /usr/share/haprion-ui
+```
+
+Then:
 
 1. List both private keys under `acme.dns_profiles.private_keys` in the runtime policy, and under
    `ndes.profiles.private_keys` too if the `ndes` block lists keys of its own.
 2. Point `ui.toml` at the new public key, and restart the web service.
-3. Re-enter each profile, so it is encrypted with the new key. A profile encrypted with a key the policy no
-   longer lists cannot be used until it is re-entered. The same holds for each BMC's account: open the
-   BMC page, press *Change…* and enter the password again. Until then, the BMC's installs fail with
-   *Install failed*.
+3. Enter again everything the pair sealed, so that it is sealed with the new key. Whatever is still sealed with
+   a key the policy no longer lists cannot be opened until it is entered again:
+   - each DNS profile (*Certificates → DNS profiles*);
+   - each NDES profile's challenge;
+   - each BMC's account: open the BMC page, press *Change…* and enter the password again. Until then, the
+     BMC's installs fail with *Install failed*;
+   - each blocklist's password or token: open the list under *Settings → Blocklists*, type it again and save.
+     Until then the list cannot be applied from its row;
+   - what waits in a queued job - an uploaded certificate file, or the one-time key of a node block pasted into
+     the interface - is sealed with the key the web used when the job was queued, and the job fails once that key
+     is gone. Queue such a job again.
 4. Remove the old pair last.
 
 The private key file is part of the host's disaster-recovery material, like the SSH keys in
@@ -8504,8 +8530,8 @@ adding the node writes them into the management host's pull accounts, `_haprion-
 
 `sudo haprion-node-key --new-keys` makes both fetch keys new, and a new one-time key; `--again` leaves the fetch keys
 as they are. The manager holds the old public keys until it adds the new block, so the node fetches
-nothing until then. Adding the block replaces the node's two lines; a node the manager already has is
-refused, so remove it first.
+nothing until then. Adding the block again replaces the node's two lines and its host key; the node stays in
+its cluster and nothing is published ([Adding and removing a node](#adding-and-removing-a-node)).
 
 **One line per node, not one per cluster.** Each node has its own key, so a node that is rebuilt or
 compromised can be revoked on its own. Each line reads one cluster's files, from one node's address:

@@ -586,7 +586,7 @@ class CreatingACluster(unittest.TestCase):
             site = Site(Path(raw))
             with self.assertRaisesRegex(EnrollmentError, "node path"):
                 site.add(site.spec(node_path="alpha"))
-            with self.assertRaisesRegex(EnrollmentError, "already in alpha"):
+            with self.assertRaisesRegex(EnrollmentError, "already in alpha; remove it there first"):
                 site.add(site.spec(hosts=["node-a.example.com", "node-d.example.com"]))
             with self.assertRaisesRegex(EnrollmentError, "no certificate"):
                 site.add(site.spec(default_certificate="example.org"))

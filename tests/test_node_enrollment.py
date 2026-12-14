@@ -647,6 +647,16 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
             for name in ("clusters.yaml", "collector.json", "_haprion-pull/.ssh/authorized_keys"):
                 self.assertEqual(after[name], first[name])
 
+    def test_a_taken_host_under_another_name_says_what_to_do(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+
+            with self.assertRaises(EnrollmentError) as caught:
+                site.add(self.new_block(name="node-z"), host="node-c.example.com")
+
+            self.assertEqual(caught.exception.code, "node_exists")
+            self.assertIn("remove that node first", str(caught.exception))
+
     def test_a_known_name_on_another_host_is_refused_and_says_the_way(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             site = self.site_with_two_added(Path(raw))
@@ -694,7 +704,11 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                     require_secure=False,
                 )
 
-            self.assertEqual(str(caught.exception), "node-x is already a node of beta")
+            self.assertEqual(
+                str(caught.exception),
+                "node-x is already a node of beta; remove it there first, "
+                "or give this node another name",
+            )
             self.assertEqual(site.snapshot(), before)
 
     def full_cluster(self, site: Installation) -> None:

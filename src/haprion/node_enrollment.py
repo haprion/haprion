@@ -701,11 +701,15 @@ def plan_add(
                     )
                 if not known:
                     raise EnrollmentError(
-                        "node_exists", f"{enrollment.name} is already a node of {other.cluster_id}"
+                        "node_exists",
+                        f"{enrollment.name} is already a node of {other.cluster_id}; remove it "
+                        "there first, or give this node another name",
                     )
             elif existing.mgmt_host == host:
                 raise EnrollmentError(
-                    "node_exists", f"{host} is already {existing.name} in {other.cluster_id}"
+                    "node_exists",
+                    f"{host} is already {existing.name} in {other.cluster_id}; remove that node "
+                    "first, or give this node a host of its own",
                 )
     if not known and len(runtime.clusters[cluster].nodes) >= MAX_NODES:
         raise EnrollmentError("cluster_full", f"a cluster has at most {MAX_NODES} nodes")

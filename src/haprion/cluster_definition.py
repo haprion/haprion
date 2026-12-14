@@ -911,7 +911,8 @@ def plan_add(
                 if node.name == enrollment.name or node.mgmt_host == host:
                     raise EnrollmentError(
                         "node_exists",
-                        f"{enrollment.name} ({host}) is already in {other.cluster_id}",
+                        f"{enrollment.name} ({host}) is already in {other.cluster_id}; remove it "
+                        "there first, or use another name and host",
                     )
     for enrollment, _host in spec.nodes:
         node_enrollment.require_cert_key(policy, spec.cluster, enrollment)

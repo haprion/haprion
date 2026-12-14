@@ -543,6 +543,85 @@ class TheFetchKeysAreMadeNewOnlyWhenAsked(unittest.TestCase):
         self.assertNotEqual(after["join_key"], before["join_key"])
         self.assertNotIn("fetches no configuration", done.stdout)
 
+    def public_of(self, path: Path) -> str:
+        shown = subprocess.run(  # the private half names the public half
+            [str(self.real_keygen), "-y", "-f", str(path)],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()[:2]
+        return " ".join(shown)
+
+    def test_a_pub_left_behind_by_a_stopped_renewal_is_not_carried_into_the_block(self) -> None:
+        """N-08: the private move done, the public move not; every run reads the private key."""
+
+        self.made()
+        old_pub = {
+            path: path.with_name(path.name + ".pub").read_bytes()
+            for path in (self.config_key, self.cert_key)
+        }
+        self.run_key("--new-keys")
+        for path, old in old_pub.items():  # the interruption: new private keys, old .pub files
+            path.with_name(path.name + ".pub").write_bytes(old)
+
+        for args in (("--again",), ()):
+            with self.subTest(args=args):
+                done = self.run_key(*args)
+
+                self.assertEqual(done.returncode, 0, done.stderr)
+                block = self.block(done)
+                self.assertEqual(block["config_pull_key"], self.public_of(self.config_key))
+                self.assertEqual(block["cert_pull_key"], self.public_of(self.cert_key))
+                for path in (self.config_key, self.cert_key):
+                    pub = path.with_name(path.name + ".pub")
+                    self.assertEqual(" ".join(pub.read_text().split()[:2]), self.public_of(path))
+                    self.assertEqual(pub.stat().st_mode & 0o777, 0o644)
+                for (
+                    path,
+                    old,
+                ) in old_pub.items():  # the next round starts from the stopped state again
+                    path.with_name(path.name + ".pub").write_bytes(old)
+
+    def test_a_run_without_the_flag_still_says_the_fetch_waits_until_the_join(self) -> None:
+        """K-2: the node knows by a file the flag makes and the join removes."""
+
+        self.made()
+        self.run_key("--new-keys")
+
+        done = self.run_key()
+
+        self.assertIn("fetches no configuration or certificates", done.stdout)
+        text = (BASE / "install" / "node" / "haprion-node-join").read_text()
+        self.assertIn('(JOIN_DIR / "fetch_waits").unlink(missing_ok=True)', text)
+        self.assertNotIn("fetches no configuration", self.run_after_join().stdout)
+
+    def run_after_join(self) -> subprocess.CompletedProcess[str]:
+        (self.root / "join" / "fetch_waits").unlink()  # what the join does
+        return self.run_key("--again")
+
+    def test_a_fetch_key_gets_its_form_in_one_place(self) -> None:
+        """N-12: `generate_pull_key` and `new_pull_key` do not each carry the ssh-keygen call."""
+
+        text = (BASE / "install" / "node-lib.sh").read_text()
+        self.assertEqual(text.count("ssh-keygen -t ed25519"), 1)
+        path = self.ssh / "made_by_generate"
+        done = subprocess.run(  # the first-time path, as 04-node-prepare calls it
+            [
+                "/bin/bash",
+                "-c",
+                f'source "{BASE / "install" / "node-lib.sh"}"; generate_pull_key "{path}" "haprion x"',
+            ],
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(path.with_name(path.name + ".pub").stat().st_mode & 0o777, 0o644)
+        self.assertEqual(sorted(p.name for p in self.ssh.glob("*.new*")), [])
+        self.assertIn("haprion x", path.with_name(path.name + ".pub").read_text())
+
     def test_the_flag_goes_with_nothing_else(self) -> None:
         for args in (
             ("--new-keys", "--again"),

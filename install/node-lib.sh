@@ -1007,10 +1007,13 @@ generate_pull_key() {
         return
     fi
     install -o root -g root -m 700 -d "$(dirname "$path")"
-    ssh-keygen -t ed25519 -N "" -C "$comment" -f "$path" >/dev/null
-    chown root:root "$path" "${path}.pub"
-    chmod 600 "$path"
-    chmod 644 "${path}.pub"
+    rm -f "${path}.new" "${path}.new.pub"
+    new_pull_key "$path" "$comment" || {
+        rm -f "${path}.new" "${path}.new.pub"
+        return 1
+    }
+    mv -f "${path}.new" "$path"
+    mv -f "${path}.new.pub" "${path}.pub"
     log "  created  ${path}"
 }
 
@@ -1040,11 +1043,33 @@ renew_pull_keys() {
     done
 }
 
+#
+# The one place a fetch key's form is decided: ed25519, no passphrase, root's, 600 and 644,
+# made beside the key as `<path>.new` for the caller to move over it.
+#
 new_pull_key() {
     local path="$1" comment="$2"
     ssh-keygen -t ed25519 -N "" -C "$comment" -f "${path}.new" >/dev/null || return 1
     chown root:root "${path}.new" "${path}.new.pub" || return 1
     chmod 600 "${path}.new" && chmod 644 "${path}.new.pub"
+}
+
+#
+# The public half of a fetch key, taken from the private one, which is what ssh signs
+# with. A .pub that is not its pair (the two moves of a renewal stopped between them)
+# is written again from the private key, so the file and the key cannot stay apart.
+#
+pull_public_half() {
+    local path="$1" public stored comment
+    public="$(ssh-keygen -y -f "$path" | cut -d' ' -f1,2)" || return 1
+    [[ -n "$public" ]] || return 1
+    stored="$(cut -d' ' -f1,2 < "${path}.pub" 2>/dev/null || true)"
+    if [[ "$stored" != "$public" ]]; then
+        comment="$(cut -d' ' -f3- < "${path}.pub" 2>/dev/null || true)"
+        printf '%s%s\n' "$public" "${comment:+ $comment}" > "${path}.pub.new" || return 1
+        chmod 644 "${path}.pub.new" && mv -f "${path}.pub.new" "${path}.pub" || return 1
+    fi
+    echo "$public"
 }
 
 #

@@ -291,6 +291,7 @@ def main() -> int:
     # account had.
     #
     (JOIN_DIR / "joined").touch(mode=0o600)
+    (JOIN_DIR / "fetch_waits").unlink(missing_ok=True)
     JOIN_KEYS.write_text("")
     for leftover in (JOIN_DIR / "join_key", JOIN_DIR / "join_key.pub"):
         leftover.unlink(missing_ok=True)

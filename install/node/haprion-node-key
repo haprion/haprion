@@ -43,6 +43,8 @@ NODE_CONF="${NODE_CONF:-/etc/haprion/node.conf}"
 JOIN_DIR="${JOIN_DIR:-/var/lib/haprion-node}"
 JOIN_KEY="${JOIN_DIR}/join_key"
 JOIN_MARK="${JOIN_DIR}/joined"
+# Made by --new-keys, removed by the join: while it is there no manager has these keys.
+FETCH_WAITS="${JOIN_DIR}/fetch_waits"
 # The account the manager joins as (the sysusers fragment and haprion-node-join
 # name it too; a test keeps them in step). Not in accounts.sh: the step does
 # not use it, and a change here asks no node to prepare again.
@@ -168,6 +170,8 @@ install -d -m 755 "${SETUP_LOG%/*}"
         #
         renew_pull_keys "$NODE_CONFIG_PULL_KEY" "haprion config pull" \
             "$NODE_CERT_PULL_KEY" "haprion cert pull" || die "the new fetch keys could not be made"
+        ensure_dir "$JOIN_DIR" root:root 700
+        : > "$FETCH_WAITS"
     else
         generate_pull_key "$NODE_CONFIG_PULL_KEY" "haprion config pull"
         generate_pull_key "$NODE_CERT_PULL_KEY" "haprion cert pull"
@@ -221,8 +225,15 @@ if command -v sshd >/dev/null && settings="$(sshd -T 2>/dev/null)"; then
     fi
 fi
 
+#
+# The public halves come from the private keys, which are what the node signs with: a .pub
+# left behind by a stopped renewal is written again here, not carried into the block.
+#
+CONFIG_PUBLIC="$(pull_public_half "$NODE_CONFIG_PULL_KEY")" || die "the fetch key ${NODE_CONFIG_PULL_KEY} cannot be read"
+CERT_PUBLIC="$(pull_public_half "$NODE_CERT_PULL_KEY")" || die "the fetch key ${NODE_CERT_PULL_KEY} cannot be read"
+
 BLOCK="$(/usr/bin/python3 - "$NODE_NAME" "$NODE_HOST" "$HOST_KEY_FILE" \
-    "${NODE_CONFIG_PULL_KEY}.pub" "${NODE_CERT_PULL_KEY}.pub" "$JOIN_KEY" <<'PY'
+    "$CONFIG_PUBLIC" "$CERT_PUBLIC" "$JOIN_KEY" <<'PY'
 import base64
 import json
 import sys
@@ -239,8 +250,8 @@ document = {
     "name": name,
     "host": host,
     "host_key": public(host_key),
-    "config_pull_key": public(config_key),
-    "cert_pull_key": public(cert_key),
+    "config_pull_key": config_key,
+    "cert_pull_key": cert_key,
     "join_key": base64.b64encode(Path(join_key).read_bytes()).decode(),
 }
 encoded = base64.urlsafe_b64encode(json.dumps(document, separators=(",", ":")).encode())
@@ -248,7 +259,7 @@ print("haprion-node-v2:" + encoded.decode())
 PY
 )"
 
-if [[ "$MODE" == --new-keys ]]; then
+if [[ -f "$FETCH_WAITS" ]]; then
     echo
     echo "This node fetches no configuration or certificates until a manager has joined the block below."
 fi

@@ -117,6 +117,10 @@ class Node(unittest.TestCase):
                 'INCOMPLETE="/var/lib/haprion/pull-deploy.incomplete"',
                 f'INCOMPLETE="{self.incomplete}"',
             )
+            .replace(
+                'FETCH_WAITS="/var/lib/haprion-node/fetch_waits"',
+                f'FETCH_WAITS="{self.root}/fetch_waits"',
+            )
             .replace("/run/haprion-deploy.lock", str(self.root / "deploy.lock"))
             .replace(
                 'SERVER_STATE="/usr/sbin/haprion-server-state"',
@@ -250,6 +254,29 @@ class TheActivationIsRememberedUntilHaproxyReloads(Node):
             with self.subTest(content=content):
                 self.pending.write_text(content)
                 self.assertIsNone(self.read_release()["hash"])
+
+
+class TheFetchMarkIsTakenOffByAFetchTheManagerAnswers(Node):
+    """B594, C-2: `--new-keys` leaves a mark; a fetch that works shows the manager has the keys."""
+
+    def test_a_fetch_that_works_removes_the_mark(self) -> None:
+        mark = self.root / "fetch_waits"
+        mark.touch()
+
+        code, output = self.deploy()
+
+        self.assertEqual(code, 0, output)
+        self.assertFalse(mark.exists())
+
+    def test_a_fetch_the_manager_refuses_leaves_the_mark(self) -> None:
+        mark = self.root / "fetch_waits"
+        mark.touch()
+        (self.bin / "rsync").write_text("#!/bin/sh\nexit 12\n")
+
+        code, _output = self.deploy()
+
+        self.assertNotEqual(code, 0)
+        self.assertTrue(mark.exists())
 
 
 class AConfigurationOfItsOwnIsRefused(Node):

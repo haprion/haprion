@@ -1021,7 +1021,8 @@ generate_pull_key() {
 # Both fetch keys made new (haprion-node-key --new-keys), each beside the old
 # one first: a key that cannot be made removes what was made and leaves both
 # old pairs as they were. Only when both are made are they moved over the old
-# ones, each file in one rename.
+# ones, each file in one rename. Returns 1 when the old keys are as they were, 2 when
+# a key file has been moved over (the caller says the fetch waits for the manager).
 #
 renew_pull_keys() {
     local config_path="$1" config_comment="$2" cert_path="$3" cert_comment="$4" path
@@ -1038,7 +1039,7 @@ renew_pull_keys() {
         return 1
     fi
     for path in "$config_path" "$cert_path"; do
-        { mv -f "${path}.new" "$path" && mv -f "${path}.new.pub" "${path}.pub"; } || return 1
+        { mv -f "${path}.new" "$path" && mv -f "${path}.new.pub" "${path}.pub"; } || return 2
         log "  renewed  ${path}"
     done
 }

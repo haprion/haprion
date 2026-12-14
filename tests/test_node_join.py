@@ -398,6 +398,10 @@ class TheFetchKeysAreMadeNewOnlyWhenAsked(unittest.TestCase):
         )
         self.shim("chown", "exit 0\n")
         self.shim("visudo", "exit 0\n")
+        self.shim(
+            "mv",
+            'case "$*" in *"$FAIL_MV_ON"*) [ -n "$FAIL_MV_ON" ] && exit 1;; esac\nexec /bin/mv "$@"\n',
+        )
         self.shim("hostname", '[ "$1" = -f ] && echo node-a.example.com && exit 0\necho node-a\n')
         self.shim(
             "ssh-keygen",
@@ -418,7 +422,9 @@ class TheFetchKeysAreMadeNewOnlyWhenAsked(unittest.TestCase):
         path.write_text("#!/bin/bash\n" + body)
         path.chmod(0o755)
 
-    def run_key(self, *args: str, fail_keygen_on: str = "") -> subprocess.CompletedProcess[str]:
+    def run_key(
+        self, *args: str, fail_keygen_on: str = "", fail_mv_on: str = ""
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(  # the script under test, its paths in a scratch directory
             ["/bin/bash", str(self.script), *args],
             env={
@@ -432,6 +438,7 @@ class TheFetchKeysAreMadeNewOnlyWhenAsked(unittest.TestCase):
                 "HOST_KEY_FILE": f"{self.host_key}.pub",
                 "SETUP_LOG": str(self.root / "log" / "node-key.log"),
                 "FAIL_KEYGEN_ON": fail_keygen_on,
+                "FAIL_MV_ON": fail_mv_on,
             },
             capture_output=True,
             text=True,
@@ -522,6 +529,33 @@ class TheFetchKeysAreMadeNewOnlyWhenAsked(unittest.TestCase):
                 self.assertEqual(self.keys(), before)
                 self.assertEqual(sorted(path.name for path in self.ssh.glob("*.new*")), [])
                 self.assertNotIn("haprion-node-v2:", done.stdout)
+
+    def test_a_run_that_stops_between_the_two_key_files_leaves_the_mark(self) -> None:
+        """B594, C-1: the mark comes before the keys change; a key made new always has it."""
+
+        before = self.made()
+        mark = self.root / "join" / "fetch_waits"
+        self.assertFalse(mark.exists())
+
+        done = self.run_key("--new-keys", fail_mv_on="id_ed25519_cert_pull.new")
+
+        self.assertNotEqual(done.returncode, 0)
+        self.assertNotEqual(self.config_key.read_bytes(), before["id_ed25519_config_pull"])
+        self.assertTrue(mark.exists())
+        again = self.run_key()
+        self.assertIn("fetches no configuration or certificates", again.stdout)
+
+    def test_a_run_that_changes_no_key_leaves_the_mark_as_it_was(self) -> None:
+        self.made()
+        mark = self.root / "join" / "fetch_waits"
+
+        self.run_key("--new-keys", fail_keygen_on="config_pull.new")
+        self.assertFalse(mark.exists())
+
+        self.run_key("--new-keys")
+        self.assertTrue(mark.exists())
+        self.run_key("--new-keys", fail_keygen_on="config_pull.new")
+        self.assertTrue(mark.exists())
 
     def test_again_leaves_the_fetch_keys_and_makes_a_new_one_time_key(self) -> None:
         """Before and after the flag: the routine way in the error messages stops no fetch."""

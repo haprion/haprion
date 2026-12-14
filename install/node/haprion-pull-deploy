@@ -48,6 +48,11 @@ CURRENT="${HAPROXY_DIR}/current"
 # it, and a rebooted HAProxy read `current` from disk.
 #
 PENDING="/run/haprion-pull-deploy.pending"
+#
+# Made by `haprion-node-key --new-keys`: the fetch waits for the manager to take the
+# new keys. A fetch with the config key that the manager accepts is the proof that it has.
+#
+FETCH_WAITS="/var/lib/haprion-node/fetch_waits"
 
 #
 # HAProxy has reloaded, but a step after it has not all succeeded: keepalived's
@@ -913,6 +918,7 @@ rsync -a --delete --timeout=120 \
     -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
     "${REMOTE_USER}@${MANAGER}:${REMOTE_PATH}" \
     "${STAGE}/"
+rm -f "$FETCH_WAITS"
 
 # Basic sanity checks
 if [[ ! -f "${STAGE}/haproxy.cfg" ]]; then

@@ -168,10 +168,21 @@ install -d -m 755 "${SETUP_LOG%/*}"
         # The manager holds the old public keys until it joins the block that
         # carries these: until then this node's fetches are refused.
         #
-        renew_pull_keys "$NODE_CONFIG_PULL_KEY" "haprion config pull" \
-            "$NODE_CERT_PULL_KEY" "haprion cert pull" || die "the new fetch keys could not be made"
+        # The mark first: a run stopped between the two key files has made a key new, and
+        # then the mark says the fetch waits. It is taken off again only when the keys are
+        # as they were (renew_pull_keys returns 1; 2 means a key file was moved over).
+        #
+        mark_was_there=0
+        [[ -f "$FETCH_WAITS" ]] && mark_was_there=1
         ensure_dir "$JOIN_DIR" root:root 700
         : > "$FETCH_WAITS"
+        renewed=0
+        renew_pull_keys "$NODE_CONFIG_PULL_KEY" "haprion config pull" \
+            "$NODE_CERT_PULL_KEY" "haprion cert pull" || renewed=$?
+        if (( renewed )); then
+            (( renewed == 2 || mark_was_there )) || rm -f "$FETCH_WAITS"
+            die "the new fetch keys could not be made"
+        fi
     else
         generate_pull_key "$NODE_CONFIG_PULL_KEY" "haprion config pull"
         generate_pull_key "$NODE_CERT_PULL_KEY" "haprion cert pull"

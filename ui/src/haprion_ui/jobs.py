@@ -1044,6 +1044,12 @@ def publication_note(job: Job) -> str | None:
     # it should not stay that way. A creation carries it among its warnings.
     #
     answer: dict[str, Any] = body if isinstance(body, dict) else {}
+    #
+    # Keys replaced and no deploy owed (B594, A-3): nothing else on the page says
+    # the node's keys changed; with a deploy owed, `_owed_sentence` says it.
+    #
+    if answer.get("action") == "keys_replaced" and answer.get("deployment_required") is not True:
+        notes.append("Keys replaced; the node list is unchanged and nothing was published.")
     shared = answer.get("shares_host_key_with")
     if isinstance(shared, list) and shared:
         names = [str(name) for name in shared]
@@ -1535,6 +1541,7 @@ NO_CLUSTER = "—"
 # the job carries - the list, the running badge and the failure in the same
 # words - and by the operation's own name when the payload has no action.
 #
+REPLACED_KEYS = ("Replace node keys", "Replacing node keys", "Replacing the node's keys failed")
 ACTION_NAMES: dict[tuple[str, str], tuple[str, str, str]] = {
     ("cluster_node", "add"): ("Add node", "Adding node", "Adding the node failed"),
     ("cluster_node", "remove"): ("Remove node", "Removing node", "Removing the node failed"),
@@ -1584,7 +1591,16 @@ def action_names(job: Job) -> tuple[str, str, str] | None:
             if payload.get("regenerate") is True
             else None
         )
+    if job.operation == "cluster_node" and action == "add" and _keys_replaced(job):
+        return REPLACED_KEYS
     return ACTION_NAMES.get((job.operation, action)) if isinstance(action, str) else None
+
+
+def _keys_replaced(job: Job) -> bool:
+    """Whether the helper answered that it replaced a known node's keys, not that it added a node (B594, A-3)."""
+
+    body = job.result.get("result") if isinstance(job.result, dict) else None
+    return isinstance(body, dict) and body.get("action") == "keys_replaced"
 
 
 def failure_label(job: Job, operation: str | None = None, state: str | None = None) -> str:

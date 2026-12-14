@@ -27,6 +27,7 @@ def job(
     operation: str = "deploy",
     cluster: str | None = "alpha",
     exit_code: int | None = None,
+    payload: dict[str, Any] | None = None,
 ) -> db.Job:
     now = datetime.now(UTC)
     return db.Job(
@@ -34,7 +35,7 @@ def job(
         request_id=uuid4(),
         operation=operation,
         cluster=cluster,
-        payload={},
+        payload=payload or {},
         state=state,
         created_at=now - timedelta(minutes=3),
         started_at=None if state == "pending" else now - timedelta(minutes=2),
@@ -322,6 +323,56 @@ def revert_result(**changes: object) -> dict[str, Any]:
     }
     body.update(changes)
     return {"ok": True, "outcome": "done", "result": body}
+
+
+class AJobNamesWhatTheHelperDid(unittest.TestCase):
+    """B594, A-3: the list and the page name the helper's action, not the form's."""
+
+    CASES = (
+        ("add", "added", "Add node", False),
+        ("add", "keys_replaced", "Replace node keys", True),
+        ("remove", "removed", "Remove node", False),
+        ("host", "host_changed", "Change node host", False),
+    )
+
+    def view(self, form: str, done: str, *, owed: bool = False) -> jobs.JobView:
+        row = job(
+            state="done",
+            outcome="done",
+            operation="cluster_node",
+            payload={"action": form},
+            result=revert_result(action=done, node="node-c", deployment_required=owed),
+        )
+        return jobs.build_job_overview([row], awaiting=frozenset(), writes=True).jobs[0]
+
+    def test_each_action_the_helper_answers_has_its_name(self) -> None:
+        for form, done, name, says_keys in self.CASES:
+            with self.subTest(action=done):
+                view = self.view(form, done)
+                self.assertEqual(view.operation, name)
+                self.assertEqual(
+                    "Keys replaced; the node list is unchanged" in (view.note or ""), says_keys
+                )
+
+    def test_a_replacement_with_a_deploy_owed_is_captioned_once(self) -> None:
+        view = self.view("add", "keys_replaced", owed=True)
+
+        self.assertEqual(view.operation, "Replace node keys")
+        self.assertNotIn("Keys replaced; the node list", view.note or "")
+
+    def test_a_job_with_no_answer_yet_keeps_the_form_s_name(self) -> None:
+        row = job(
+            state="failed",
+            outcome="failed",
+            operation="cluster_node",
+            payload={"action": "add"},
+            result=None,
+        )
+
+        self.assertEqual(
+            jobs.build_job_overview([row], awaiting=frozenset(), writes=True).jobs[0].operation,
+            "Add node",
+        )
 
 
 class WhatAFinishedJobStillOwes(unittest.TestCase):

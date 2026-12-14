@@ -20,7 +20,7 @@ from unittest import mock
 
 import yaml
 
-from haprion import accounts, change_journal
+from haprion import accounts, change_journal, cluster_lock
 from haprion import node_enrollment as enrollment
 from haprion.cli import node as node_command
 from haprion.cli import node_helper
@@ -1446,6 +1446,53 @@ class TheHelper(unittest.TestCase):
             self.assertIs(result["converged_before"], False)
             self.assertIs(result["deployment_required"], True)
             self.assertEqual(result["next_command"], "haprion-deploy -c alpha")
+
+    def test_a_held_lock_refuses_every_node_action_and_changes_nothing(self) -> None:
+        """B594, A-2: one lock path serves add, new keys for a known node, remove and host."""
+
+        requests = {
+            "add": node_helper.build_request(
+                "alpha",
+                REQUEST_ID,
+                action="add",
+                block=enrollment.render(block(name="node-e", host="node-e.example.com")),
+                host="node-e.example.com",
+            ),
+            "keys_replaced": node_helper.build_request(
+                "alpha",
+                REQUEST_ID,
+                action="add",
+                block=enrollment.render(block()),
+                host="node-c.example.com",
+            ),
+            "remove": node_helper.build_request(
+                "alpha", REQUEST_ID, action="remove", node="node-c"
+            ),
+            "host": node_helper.build_request(
+                "alpha", REQUEST_ID, action="host", node="node-c", host="node-f.example.com"
+            ),
+        }
+        self.assertEqual(
+            {"add", "remove", "host"},
+            node_helper.NODE_ACTIONS,
+            "a new action needs its request here",
+        )
+        for name, request in requests.items():
+            with self.subTest(action=name), tempfile.TemporaryDirectory() as raw:
+                site = Installation(Path(raw))
+                site.add()
+                self.published = []
+                with cluster_lock.hold("alpha", root=site.root / "locks"):
+                    before = site.snapshot()
+
+                    code, document, err = self.run_helper(site, request)
+
+                    self.assertEqual(site.snapshot(), before)
+                self.assertNotEqual(code, 0, err)
+                assert document is not None
+                self.assertEqual(document["outcome"], "blocked")
+                self.assertEqual(document["error"]["code"], "operation_locked")  # type: ignore[index]
+                self.assertEqual(self.published, [])
 
     def test_a_known_node_answers_keys_replaced_and_publishes_nothing(self) -> None:
         """B592: the node list is unchanged, so no version; a node behind is told a deploy is owed."""

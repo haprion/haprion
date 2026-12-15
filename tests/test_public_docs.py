@@ -285,6 +285,16 @@ class TheDocumentsNameWhatTheCodeAndTheScreenSay(unittest.TestCase):
         manual = (ROOT / "docs" / "user-manual.md").read_text()
         self.assertIn(f"- **{card[1] if card else ''}.**", manual)
 
+    def test_the_manual_says_what_a_final_dot_in_mgmt_host_does_to_the_nodes_key(self) -> None:
+        """Review 26-12-15, N-2: the refusal and the manual say the same about `known_hosts`."""
+
+        manual = (ROOT / "docs" / "user-manual.md").read_text()
+        item = re.search(r"- \*\*`mgmt_host`\*\*.*?(?=\n- \*\*)", manual, re.DOTALL)
+        self.assertIsNotNone(item)
+        text = item[0] if item else ""
+        for part in ("known_hosts", "haprion-node remove", "haprion-node add", "--again"):
+            self.assertIn(part, text)
+
 
 class TheKeyRotationsNameEveryReader(unittest.TestCase):
     """Review 26-12-14, N-06: a sealed secret has a rotation, and the rotation counts each reader of its pair."""

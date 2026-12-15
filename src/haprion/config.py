@@ -1293,21 +1293,38 @@ def same_host(first: str, second: str) -> bool:
     return host_identity(first) == host_identity(second)
 
 
-def _host(value: str, location: str, *, written_as_connected: bool = False) -> str:
-    """A host name or address; `written_as_connected` is a node's, which ssh is given as it is."""
+def _dot_advice(cluster: str, node: str) -> str:
+    """What to do about a node's host written with a final dot, which `clusters.yaml` may hold."""
+
+    return (
+        f". In clusters.yaml, cluster {cluster}, node {node}: change mgmt_host to the name "
+        "without the dot. Root's known_hosts holds the node's host key under the name as it was "
+        "written, so under the new name there is none: pin it again with "
+        f"`haprion-node remove -c {cluster} {node}`, then `haprion-node add -c {cluster} "
+        "--host <that name> < block`, the block being what "
+        "`sudo haprion-node-key --again` prints on the node"
+    )
+
+
+def _host(value: str, location: str, *, advice: str = "") -> str:
+    """A host name or address, as ssh is given it: the final dot is refused wherever it is read.
+
+    ssh looks a host up in `known_hosts` as it is written, so a name with the dot is another
+    name than the one without it. `advice` is what a caller adds about the file it came from.
+    """
 
     if len(value) > 253 or any(character.isspace() for character in value):
         raise ConfigError(f"{location} is not a valid management host")
-    if written_as_connected and value.endswith("."):
+    if value.endswith("."):
         raise ConfigError(
-            f"{location} must be written without the final dot: ssh looks a host up in "
-            "known_hosts as it is written, so the dot makes it another name"
+            f"{location} is {value!r}: write it without the final dot (ssh looks a host up in "
+            f"known_hosts as it is written, so the dot makes it another name){advice}"
         )
     try:
         address_ranges.plain_address(value)
         return value
     except ValueError:
-        labels = value.rstrip(".").split(".")
+        labels = value.split(".")
         if not labels or any(
             not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
             for label in labels
@@ -2138,7 +2155,7 @@ def load_runtime_config(policy: PathPolicy, *, require_secure: bool = True) -> R
                     mgmt_host=_host(
                         _required_string(raw_node, "mgmt_host", node_location),
                         f"{node_location}.mgmt_host",
-                        written_as_connected=True,
+                        advice=_dot_advice(cluster_id, name),
                     ),
                 )
             )

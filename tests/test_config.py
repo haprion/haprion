@@ -240,6 +240,41 @@ class ConfigTests(unittest.TestCase):
                 pass
         self.assertFalse(same_host("node-c.example.com", "node-c.example.com."))
 
+    def test_the_refusal_of_a_final_dot_says_where_what_and_what_becomes_of_the_key(self) -> None:
+        """Review 26-12-15, N-2: file, cluster, node, value, the change, and the host key."""
+
+        names: list[str] = []
+
+        def mutate(data: dict[str, Any]) -> None:
+            node = data["clusters"]["alpha"]["nodes"][1]
+            names.append(node["name"])
+            node["mgmt_host"] = "node-c.example.com."
+
+        with self.assertRaises(ConfigError) as raised, self.temporary_runtime(mutate):
+            pass
+        message = str(raised.exception)
+        for part in (
+            "clusters.yaml",
+            "cluster alpha",
+            f"node {names[0]}",
+            "'node-c.example.com.'",
+            "without the dot",
+            "known_hosts",
+            f"haprion-node remove -c alpha {names[0]}",
+            "haprion-node add -c alpha --host",
+        ):
+            self.assertIn(part, message)
+
+    def test_no_reader_of_a_host_takes_a_final_dot(self) -> None:
+        """K-3: `_host` has the one rule, also for a BMC's address."""
+
+        from haprion import config
+
+        for value in ("bmc-a.example.net.", "192.0.2.7."):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                config._host(value, "address")
+        self.assertEqual(config._host("bmc-a.example.net", "address"), "bmc-a.example.net")
+
     def test_trust_all_network_is_rejected(self) -> None:
         def mutate(data: dict[str, Any]) -> None:
             data["clusters"]["alpha"]["trusted_proxy_cidrs"] = ["192.0.2.0/0"]

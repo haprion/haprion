@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from haprion.config import ConfigError, bmc_target
+from haprion.config import ConfigError, bmc_target, receiver_id_names_a_bmc
 from haprion.digits import is_digits
 
 from haprion_ui import moments
@@ -58,6 +58,9 @@ def address_of(value: str) -> str:
         )
     except ConfigError:
         raise BmcProblem(f"{address} is not a name or address.") from None
+    # The ID the page registers it under (lower case) is held to what the helper holds it to.
+    if not receiver_id_names_a_bmc(address.lower()):
+        raise BmcProblem(f"{address} is not a name or address.")
     return address
 
 

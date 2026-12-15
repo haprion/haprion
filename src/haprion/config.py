@@ -569,6 +569,16 @@ DEFAULT_RECEIVER_LAYOUT = "per-certificate"
 DEFAULT_RECEIVER_FORMAT = "pem"
 
 
+def receiver_id_names_a_bmc(receiver_id: str) -> bool:
+    """Whether this is an ID a BMC may be registered under: a receiver ID that names a host.
+
+    The helper's refusal (`bmc_helper._receiver`) and the form's (`bmc_page.address_of`) are
+    this one answer, so the form stops what the helper would stop.
+    """
+
+    return bool(RECEIVER_ID.fullmatch(receiver_id)) and receiver_id_names_a_host(receiver_id)
+
+
 def receiver_id_names_a_host(receiver_id: str) -> bool:
     """B141: a receiver ID is the fetching host's DNS name or its IP address.
 

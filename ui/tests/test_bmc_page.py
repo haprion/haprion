@@ -20,7 +20,7 @@ from unittest import mock
 from haprion.bmc_socket import BmcAskError
 from haprion.dns_profile_keys import generate, open_sealed, render_public_key
 
-from haprion_ui import auth, db
+from haprion_ui import auth, bmc_page, db
 from haprion_ui.pages import certificate_bmc
 from tests.test_certificate_form import KEY, CertificateFormRouteTestCase
 from tests.test_certificates import reading as certificate_reading
@@ -232,6 +232,45 @@ class AddingABmc(BmcPageTestCase):
             page,
         )
         self.assertNotIn(SECRET, page)
+
+    def test_the_form_takes_exactly_the_addresses_the_helper_takes(self) -> None:
+        """Review 26-12-15, K-4: one rule, so the form says no where the helper would."""
+
+        from haprion.cli import bmc_helper
+        from haprion.helper_protocol import HelperProtocolError
+
+        addresses = (
+            "bmc-a.example.net",
+            "BMC-A.example.net",
+            "bmc-a.example.net.",
+            "bmc-a",
+            "192.0.2.7",
+            "2001:db8::1",
+            "2001:DB8::A",
+            "bmc_a.example.net",
+            "-bmc.example.net",
+            "bmc a.example.net",
+            "bmc-a.example.net:443",
+            f"{'a' * 63}.example.net",
+            f"{'a' * 64}.example.net",
+            "a" * 64,
+            "[2001:db8::1]",
+        )
+        for address in addresses:
+            with self.subTest(address=address):
+                try:
+                    bmc_helper._receiver({"id": address.lower()})
+                    helper_takes = True
+                except HelperProtocolError:
+                    helper_takes = False
+                try:
+                    bmc_page.address_of(address)
+                    form_takes = True
+                except bmc_page.BmcProblem:
+                    form_takes = False
+                self.assertEqual(form_takes, helper_takes)
+        with self.assertRaises(bmc_page.BmcProblem):
+            bmc_page.address_of(f"{'a' * 64}.example.net")
 
     def test_an_address_that_is_none_is_said_and_nothing_is_asked(self) -> None:
         page = self.check(self.writing_client(), address="bmc 01").text

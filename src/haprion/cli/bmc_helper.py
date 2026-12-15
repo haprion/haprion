@@ -44,7 +44,6 @@ from haprion.cli import cert_job
 from haprion.config import (
     CERTIFICATE_ID,
     DEFAULT_POLICY_PATH,
-    RECEIVER_ID,
     BmcTarget,
     ConfigError,
     Registry,
@@ -52,7 +51,7 @@ from haprion.config import (
     load_policy,
     load_registry,
     load_runtime_config,
-    receiver_id_names_a_host,
+    receiver_id_names_a_bmc,
 )
 from haprion.dns_profile_keys import KeyFileError, read_private_key
 from haprion.envelope import envelope
@@ -130,7 +129,7 @@ def _string(parameters: dict[str, Any], name: str) -> str:
 
 def _receiver(parameters: dict[str, Any]) -> str:
     receiver_id = _string(parameters, "id")
-    if not RECEIVER_ID.fullmatch(receiver_id) or not receiver_id_names_a_host(receiver_id):
+    if not receiver_id_names_a_bmc(receiver_id):
         raise HelperProtocolError(
             "parameters.id is not a BMC's name or address", exit_code=exit_codes.REFUSED
         )

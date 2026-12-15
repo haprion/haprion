@@ -28,6 +28,7 @@ from haprion.config import (
     load_registry,
     load_runtime_config,
     receiver_id_names_a_host,
+    same_host,
     valid_cluster_id,
 )
 
@@ -198,6 +199,46 @@ class ConfigTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ConfigError, "unique names"), self.temporary_runtime(mutate):
             pass
+
+    def test_a_management_host_is_unique_by_the_rule_every_comparison_uses(self) -> None:
+        """Review 26-12-15, F-7: the load tells two spellings of one host apart as `same_host` does."""
+
+        spellings = (
+            ("node-a.example.com", "NODE-A.example.com"),
+            ("Node-A.Example.com", "node-a.example.com"),
+            ("192.0.2.10", "192.0.2.10"),
+            ("2001:db8::A", "2001:DB8::a"),
+        )
+        for first, second in spellings:
+            self.assertTrue(same_host(first, second), (first, second))
+
+            def mutate(data: dict[str, Any], first: str = first, second: str = second) -> None:
+                nodes = data["clusters"]["alpha"]["nodes"]
+                nodes[0]["mgmt_host"] = first
+                nodes[1]["mgmt_host"] = second
+
+            with (
+                self.subTest(first=first, second=second),
+                self.assertRaisesRegex(ConfigError, "unique names and management hosts"),
+                self.temporary_runtime(mutate),
+            ):
+                pass
+
+    def test_a_management_host_written_with_a_final_dot_is_refused(self) -> None:
+        """Review 26-12-15, F-6: OpenSSH keeps the dot, so `known_hosts` holds it as another name."""
+
+        for host in ("node-c.example.com.", "NODE-C.example.com.", "node-c."):
+
+            def mutate(data: dict[str, Any], host: str = host) -> None:
+                data["clusters"]["alpha"]["nodes"][1]["mgmt_host"] = host
+
+            with (
+                self.subTest(host=host),
+                self.assertRaisesRegex(ConfigError, "without the final dot"),
+                self.temporary_runtime(mutate),
+            ):
+                pass
+        self.assertFalse(same_host("node-c.example.com", "node-c.example.com."))
 
     def test_trust_all_network_is_rejected(self) -> None:
         def mutate(data: dict[str, Any]) -> None:

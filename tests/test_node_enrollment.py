@@ -24,7 +24,14 @@ from haprion import accounts, change_journal, cluster_lock
 from haprion import node_enrollment as enrollment
 from haprion.cli import node as node_command
 from haprion.cli import node_helper
-from haprion.config import Cluster, Node, RuntimeConfig, load_policy, load_runtime_config
+from haprion.config import (
+    Cluster,
+    Node,
+    RuntimeConfig,
+    load_policy,
+    load_runtime_config,
+    same_host,
+)
 from haprion.deploy_plan import ReleaseTarget
 from haprion.node_enrollment import AskNode, Enrollment, EnrollmentError, Locations, Outcome
 from haprion.status_collect import NodeResponse
@@ -255,6 +262,65 @@ class KnownHosts(unittest.TestCase):
         self.assertEqual(left.count("\n"), 2)
         self.assertIn("# kept", left)
         self.assertIn(key(8), left)
+
+
+class AHostIsTheSameHostEverywhere(unittest.TestCase):
+    """Review 26-12-15, F-6, F-7: `same_host` is the one rule, and `known_hosts` is read by it."""
+
+    NAMES = (
+        "node-c.example.com",
+        "NODE-C.example.com",
+        "Node-C.Example.Com",
+        "node-c.example.com.",
+        "node-c.example.net",
+        "node-c",
+        "192.0.2.3",
+        "2001:db8::A",
+        "2001:DB8::a",
+    )
+
+    def lines(self, name: str) -> dict[str, bytes]:
+        return {
+            "plain": f"{name} {HOST_KEY}\n".encode(),
+            "list": f"other.example.com,{name},192.0.2.9 {HOST_KEY}\n".encode(),
+            "hashed": (enrollment.hashed_host_line(name, HOST_KEY) + "\n").encode(),
+        }
+
+    def test_hosts_that_are_the_same_host_find_each_other_in_known_hosts(self) -> None:
+        for written in self.NAMES:
+            for asked in self.NAMES:
+                same = same_host(written, asked)
+                for form, text in self.lines(written).items():
+                    with self.subTest(written=written, asked=asked, form=form):
+                        self.assertEqual(bool(enrollment.host_keys(text, asked)), same)
+                        self.assertEqual(enrollment.known_hosts_without(text, asked) != text, same)
+
+    def test_a_key_is_stored_under_the_name_it_is_found_by(self) -> None:
+        for written in self.NAMES:
+            stored = enrollment.known_hosts_with(b"", written, HOST_KEY)
+            for asked in self.NAMES:
+                with self.subTest(written=written, asked=asked):
+                    self.assertEqual(
+                        bool(enrollment.host_keys(stored, asked)), same_host(written, asked)
+                    )
+
+    def test_a_final_dot_is_another_name_to_openssh_as_it_is_here(self) -> None:
+        """Measured 26-12-15 (OpenSSH 10.2): `ssh-keygen -F host.` does not find `host`, nor the reverse."""
+
+        if SSH_KEYGEN is None:
+            self.skipTest("ssh-keygen is not installed")
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "known_hosts"
+            path.write_text(f"node-c.example.com {HOST_KEY}\n")
+            for asked in ("node-c.example.com.", "node-c.example.net"):
+                found = subprocess.run(
+                    [SSH_KEYGEN, "-F", asked, "-f", str(path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(found.returncode, 0, asked)
+                self.assertFalse(enrollment.host_keys(path.read_bytes(), asked), asked)
 
 
 class AddingANode(unittest.TestCase):

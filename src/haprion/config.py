@@ -1265,19 +1265,38 @@ def _publish_path(raw: str, root: Path, cluster_id: str, location: str) -> Path:
     return path
 
 
-def same_host(first: str, second: str) -> bool:
-    """Whether two management hosts name one machine: names are not case sensitive.
+def host_identity(host: str) -> str:
+    """The form in which two management hosts are one: names are not case sensitive.
 
     `clusters.yaml` keeps a host as it was written; a block's host is lower case.
-    Every comparison of one with the other goes through here.
+    OpenSSH looks a name up in `known_hosts` as it is written, folded to lower case and
+    with its final dot kept, so a name with one is another name there; `_host` refuses
+    that name, and no comparison has a second rule for it. The load, `same_host` and the
+    `known_hosts` lookups all use this one.
     """
 
-    return first.lower().rstrip(".") == second.lower().rstrip(".")
+    return host.lower()
 
 
-def _host(value: str, location: str) -> str:
+def same_host(first: str, second: str) -> bool:
+    """Whether two management hosts name one machine, by `host_identity`.
+
+    Every comparison of one host with another goes through here.
+    """
+
+    return host_identity(first) == host_identity(second)
+
+
+def _host(value: str, location: str, *, written_as_connected: bool = False) -> str:
+    """A host name or address; `written_as_connected` is a node's, which ssh is given as it is."""
+
     if len(value) > 253 or any(character.isspace() for character in value):
         raise ConfigError(f"{location} is not a valid management host")
+    if written_as_connected and value.endswith("."):
+        raise ConfigError(
+            f"{location} must be written without the final dot: ssh looks a host up in "
+            "known_hosts as it is written, so the dot makes it another name"
+        )
     try:
         address_ranges.plain_address(value)
         return value
@@ -2113,11 +2132,12 @@ def load_runtime_config(policy: PathPolicy, *, require_secure: bool = True) -> R
                     mgmt_host=_host(
                         _required_string(raw_node, "mgmt_host", node_location),
                         f"{node_location}.mgmt_host",
+                        written_as_connected=True,
                     ),
                 )
             )
         if len({node.name for node in nodes}) != len(nodes) or len(
-            {node.mgmt_host for node in nodes}
+            {host_identity(node.mgmt_host) for node in nodes}
         ) != len(nodes):
             raise ConfigError(f"{location}.nodes must have unique names and management hosts")
 

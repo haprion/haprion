@@ -7418,6 +7418,9 @@ clusters:
 
 - **`node_path`** is the subdirectory a node fetches from on the management host. It is the only
   per-cluster value the node side needs.
+- **`mgmt_host`** is the name the manager connects to, written without a final dot: SSH looks a host up in
+  `known_hosts` as it is written, so `node-a.example.com.` would be another name than `node-a.example.com`.
+  Two nodes may not have the same host in different capitals.
 - **`publish_path`** must be `<publish_root>/<cluster>` and nothing else. A node asks for
   `<cluster>/current/<node path>/`, and its fetch key can read only that tree.
 - **Which certificates a cluster carries** comes from the certificate registry, which the installation sets

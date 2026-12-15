@@ -70,6 +70,7 @@ from haprion.config import (
     PathPolicy,
     RuntimeConfig,
     file_separator_free,
+    host_identity,
     load_runtime_config,
     same_host,
 )
@@ -338,7 +339,7 @@ def hashed_host_line(host: str, key: str, *, salt: bytes | None = None) -> str:
     """A `known_hosts` line in the hashed form root's file already uses."""
 
     salt = salt if salt is not None else secrets.token_bytes(20)
-    digest = hmac.new(salt, host.lower().encode(), hashlib.sha1).digest()
+    digest = hmac.new(salt, host_identity(host).encode(), hashlib.sha1).digest()
     return f"|1|{base64.b64encode(salt).decode()}|{base64.b64encode(digest).decode()} {key}"
 
 
@@ -347,12 +348,12 @@ def _names_host(field_: str, host: str) -> bool:
         try:
             _, _, salt, digest = field_.split("|")
             expected = hmac.new(
-                base64.b64decode(salt), host.lower().encode(), hashlib.sha1
+                base64.b64decode(salt), host_identity(host).encode(), hashlib.sha1
             ).digest()
             return hmac.compare_digest(expected, base64.b64decode(digest))
         except (ValueError, binascii.Error):
             return False
-    return host.lower() in (name.lower() for name in field_.split(","))
+    return host_identity(host) in (host_identity(name) for name in field_.split(","))
 
 
 def known_hosts_without(text: bytes, host: str) -> bytes:

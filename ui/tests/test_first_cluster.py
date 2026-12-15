@@ -10,6 +10,7 @@ read and shown before anything is queued.
 from __future__ import annotations
 
 import copy
+import html
 import json
 import re
 import tempfile
@@ -342,11 +343,27 @@ class TheSteps(NodesPage, BadgeReading):
             self.client_for(),
             "/first-cluster/second-node",
             cluster="edge-demo",
-            block=block("edge-demo", "edge-c"),
+            block=block("edge-demo", "edge-c", one_time=True),
         )
 
         self.assertIn("already a node: its keys are replaced", shown.text)
         self.assertIn(">Replace keys of edge-c</button>", shown.text)
+
+    def test_a_block_without_a_one_time_key_says_so_here_too(self) -> None:
+        """Review 26-12-15, F-3: the guide's preview says what the page under Settings says."""
+
+        self.rows = with_third_node()
+
+        shown = self.post_to(
+            self.client_for(),
+            "/first-cluster/second-node",
+            cluster="edge-demo",
+            block=block("edge-demo", "edge-c"),
+        )
+
+        self.assertIn(html.escape(node_enrollment.BLOCK_WITHOUT_KEY), shown.text)
+        self.assertIn("sudo haprion-node-key --new-keys", shown.text)
+        self.assertNotIn("its keys are replaced and nothing else changes", shown.text)
 
     def test_the_second_node_is_add_node(self) -> None:
         client = self.client_for()

@@ -4184,7 +4184,7 @@ def _fallback(vip: Vip, protocol: str, unknown_host: UnknownHost) -> list[str]:
     name = _fallback_name(vip, protocol)
     lines = ["", f"backend {name}", f"    guid {_own_backend_guid(name)}", "    mode http"]
     if unknown_host.redirect is not None:
-        lines.append(f"    http-request redirect location {unknown_host.redirect} code 301")
+        lines.append(_redirect_location_rule(unknown_host.redirect, "code 301"))
     else:
         lines.append(
             f"    http-request return status {unknown_host.status} "
@@ -4961,7 +4961,7 @@ def _redirect_rules(route: Route) -> list[str]:
     code = f"code {redirect.status}"
 
     def rule(address: str, condition: str = "") -> str:
-        return f"    http-request redirect location '{address}' {code}{condition}"
+        return _redirect_location_rule(address, code, condition, quoted=True)
 
     if not redirect.keep_path:
         return [rule(location)]
@@ -4974,6 +4974,22 @@ def _redirect_rules(route: Route) -> list[str]:
         rule(location + rest, f" if {{ path -m str {route.path} }}"),
         rule(location.rstrip("/") + rest),
     ]
+
+
+def _redirect_location_rule(
+    address: str, code: str, condition: str = "", *, quoted: bool = False
+) -> str:
+    """The one place an `http-request redirect location` line is written.
+
+    The address is a log-format string: quoted, so a `#` is not a comment, and
+    with `%` doubled, so it is not read as an expression. `quoted` says the
+    address has had its `%` doubled already, for a caller that adds
+    `%[pathq]` expressions of its own to it.
+    """
+
+    if not quoted:
+        address = _header_value(address)
+    return f"    http-request redirect location '{address}' {code}{condition}"
 
 
 def _header_value(value: str) -> str:

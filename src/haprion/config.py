@@ -1199,13 +1199,11 @@ def _unknown_host(value: Any, location: str) -> UnknownHost | None:
     #
     # The address is read as a route's redirect is (`proxy_model.redirect_address_problem`), so
     # no field takes an address another refuses. Imported here because `proxy_model` imports
-    # this module. The generator writes this one without quotes, so a `"` is refused as well.
+    # this module. The generator writes it as it writes a route's (`generate._redirect_location_rule`).
     #
     from haprion.proxy_model import redirect_address_problem
 
     problem = redirect_address_problem(redirect)
-    if problem is None and isinstance(redirect, str) and '"' in redirect:
-        problem = "may not contain spaces, quotes or line breaks"
     if problem is not None:
         raise ConfigError(f"{location}.redirect {problem}")
     return UnknownHost(redirect=redirect)

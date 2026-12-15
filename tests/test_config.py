@@ -709,6 +709,8 @@ class NamedNetworksAndTheUnknownHostAnswer(unittest.TestCase):
         "https://www.example.com\\@example.net/",
         "https://www.example.com/a b",
         "https://www.example.com/a'b",
+        'https://www.example.com/a"b',
+        "https://www.example.com/a%41#f",
         "https://www.example.com/a\tb",
         "https://www.example.com:0/",
         "https://www.example.com:99999/",

@@ -242,7 +242,7 @@ class TheRuleIsOnePassAndFindsWhatTheExpressionFinds(unittest.TestCase):
         """
 
         masks = (traffic_collector.mask_assignments, migration().mask_assignments)
-        texts = (
+        texts: tuple[Callable[[int], str], ...] = (
             lambda size: "a" * size,
             lambda size: "a%41" * (size // 4),
             lambda size: "a=" * (size // 2),

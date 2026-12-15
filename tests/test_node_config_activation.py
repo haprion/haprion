@@ -34,6 +34,9 @@ BASE = Path(__file__).resolve().parents[1]
 DEPLOY = BASE / "install" / "node" / "haprion-pull-deploy"
 STATUS = BASE / "install" / "node" / "haprion-node-status"
 
+# The time of the fetch key's file in these tests; the mark is put before or after it.
+KEY_TIME = 1_700_000_000
+
 #
 # rsync as the script calls it: the last argument is the stage directory.
 #
@@ -103,8 +106,14 @@ class Node(unittest.TestCase):
             path.write_text(body)
             path.chmod(0o755)
         conf = self.root / "node.conf"
+        #
+        # A key file of its own, a day old: the mark `--new-keys` leaves is judged against its time.
+        #
+        self.key = self.root / "id_config_pull"
+        self.key.write_text("not a key\n")
+        os.utime(self.key, (KEY_TIME, KEY_TIME))
         conf.write_text(
-            "MANAGER=mgr.example.com\nCONFIG_PULL_USER=svc-app\nCONFIG_PULL_KEY=/dev/null\n"
+            f"MANAGER=mgr.example.com\nCONFIG_PULL_USER=svc-app\nCONFIG_PULL_KEY={self.key}\n"
             "CONFIG_REMOTE_PATH=/srv/alpha/\n"
         )
         self.script = self.bin / "haprion-pull-deploy"
@@ -257,26 +266,66 @@ class TheActivationIsRememberedUntilHaproxyReloads(Node):
 
 
 class TheFetchMarkIsTakenOffByAFetchTheManagerAnswers(Node):
-    """B594, C-2: `--new-keys` leaves a mark; a fetch that works shows the manager has the keys."""
+    """B594, C-2: `--new-keys` leaves a mark; a fetch that works shows the manager has the keys.
 
-    def test_a_fetch_that_works_removes_the_mark(self) -> None:
+    Only a fetch made with the new keys shows it (review 26-12-15, F-9): the mark is made before
+    the new key files, so a fetch with them used a key file newer than the mark.
+    """
+
+    def mark(self, seconds_from_key: int) -> Path:
         mark = self.root / "fetch_waits"
         mark.touch()
+        os.utime(mark, (KEY_TIME + seconds_from_key, KEY_TIME + seconds_from_key))
+        return mark
+
+    def test_a_fetch_that_works_with_the_keys_made_after_the_mark_removes_it(self) -> None:
+        mark = self.mark(-5)
 
         code, output = self.deploy()
 
         self.assertEqual(code, 0, output)
         self.assertFalse(mark.exists())
 
-    def test_a_fetch_the_manager_refuses_leaves_the_mark(self) -> None:
+    def test_a_fetch_that_works_with_keys_older_than_the_mark_leaves_it(self) -> None:
+        for seconds in (0, 5, 3600):
+            with self.subTest(seconds=seconds):
+                mark = self.mark(seconds)
+
+                code, output = self.deploy()
+
+                self.assertEqual(code, 0, output)
+                self.assertTrue(mark.exists())
+                mark.unlink()
+
+    def test_a_mark_made_while_the_fetch_runs_is_left_by_it(self) -> None:
+        """The old keys were used; `--new-keys` made the mark in the meantime."""
+
         mark = self.root / "fetch_waits"
-        mark.touch()
+        (self.bin / "rsync").write_text(
+            f"#!/bin/sh\ntouch '{mark}'\n" + RSYNC_STUB.split("\n", 1)[1]
+        )
+
+        code, output = self.deploy()
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue(mark.exists())
+
+    def test_a_fetch_the_manager_refuses_leaves_the_mark(self) -> None:
+        mark = self.mark(-5)
         (self.bin / "rsync").write_text("#!/bin/sh\nexit 12\n")
 
         code, _output = self.deploy()
 
         self.assertNotEqual(code, 0)
         self.assertTrue(mark.exists())
+
+    def test_a_key_that_cannot_be_read_is_said_before_anything_is_fetched(self) -> None:
+        self.key.unlink()
+
+        code, output = self.deploy()
+
+        self.assertEqual(code, 1, output)
+        self.assertIn("the fetch key", output)
 
 
 class AConfigurationOfItsOwnIsRefused(Node):

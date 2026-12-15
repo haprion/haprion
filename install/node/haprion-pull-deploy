@@ -51,6 +51,10 @@ PENDING="/run/haprion-pull-deploy.pending"
 #
 # Made by `haprion-node-key --new-keys`: the fetch waits for the manager to take the
 # new keys. A fetch with the config key that the manager accepts is the proof that it has.
+# The mark is made before the new keys are, so a fetch made with them used a key file newer
+# than the mark. One begun with the old keys while the mark was made did not, and the manager
+# answering it proves nothing about the new ones: it leaves the mark (review 26-12-15, F-9).
+# The key file's time is taken before the fetch starts, as KEY_TIME.
 #
 FETCH_WAITS="/var/lib/haprion-node/fetch_waits"
 
@@ -125,9 +129,10 @@ refuse_unlinked
 
 STAGE="$(mktemp -d -t haproxy-stage.XXXXXX)"
 VALIDATE="$(mktemp -d -t haproxy-validate.XXXXXX)"
+KEY_TIME="$(mktemp -t haproxy-key-time.XXXXXX)"
 
 cleanup() {
-    rm -rf "$STAGE" "$VALIDATE"
+    rm -rf "$STAGE" "$VALIDATE" "$KEY_TIME"
 }
 trap cleanup EXIT
 
@@ -910,6 +915,11 @@ settle_pending() {
 
 log "Fetching published configuration from ${MANAGER}..."
 
+touch -r "$SSH_KEY" "$KEY_TIME" || {
+    log "ERROR: the fetch key ${SSH_KEY} cannot be read."
+    exit 1
+}
+
 #
 # Bounded in time (review 2026-10-03, I3): a connection that goes silent ends
 # the run within a minute or two instead of holding the deploy lock for ever.
@@ -918,7 +928,9 @@ rsync -a --delete --timeout=120 \
     -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
     "${REMOTE_USER}@${MANAGER}:${REMOTE_PATH}" \
     "${STAGE}/"
-rm -f "$FETCH_WAITS"
+if [[ "$FETCH_WAITS" -ot "$KEY_TIME" ]]; then
+    rm -f "$FETCH_WAITS"
+fi
 
 # Basic sanity checks
 if [[ ! -f "${STAGE}/haproxy.cfg" ]]; then

@@ -1196,10 +1196,18 @@ def _unknown_host(value: Any, location: str) -> UnknownHost | None:
         if not isinstance(status, int) or isinstance(status, bool) or not 200 <= status <= 599:
             raise ConfigError(f"{location}.status must be an HTTP status code")
         return UnknownHost(status=status)
-    if not isinstance(redirect, str) or not redirect.startswith(("http://", "https://")):
-        raise ConfigError(f"{location}.redirect must be an absolute http or https URL")
-    if any(character in redirect for character in (" ", '"', "\\", "\r", "\n")):
-        raise ConfigError(f"{location}.redirect may not contain spaces, quotes or line breaks")
+    #
+    # The address is read as a route's redirect is (`proxy_model.redirect_address_problem`), so
+    # no field takes an address another refuses. Imported here because `proxy_model` imports
+    # this module. The generator writes this one without quotes, so a `"` is refused as well.
+    #
+    from haprion.proxy_model import redirect_address_problem
+
+    problem = redirect_address_problem(redirect)
+    if problem is None and isinstance(redirect, str) and '"' in redirect:
+        problem = "may not contain spaces, quotes or line breaks"
+    if problem is not None:
+        raise ConfigError(f"{location}.redirect {problem}")
     return UnknownHost(redirect=redirect)
 
 

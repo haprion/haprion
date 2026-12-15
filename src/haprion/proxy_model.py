@@ -2121,14 +2121,16 @@ def answers_for(hostnames: Iterable[str], host: str) -> bool:
     return any(host == own or wildcard_matches(own, host) for own in hostnames)
 
 
-def _redirect(value: Any, location: str) -> Redirect | None:
-    if value is None:
-        return None
-    data = _mapping(value, location)
-    _only_keys(data, {"location", "status", "keep_path"}, location)
-    target = data.get("location")
+def redirect_address_problem(target: Any) -> str | None:
+    """Why this is not an address a redirect may send a browser to, or None; the one reading of it.
+
+    Every field that holds one reads it here (`_redirect` for a route, the cluster's
+    `unknown_host.redirect` in `config`), and the answer starts so that it follows
+    the field's name: `<field> must be an absolute http or https URL`.
+    """
+
     if not isinstance(target, str) or not target.startswith(("http://", "https://")):
-        raise ModelError(f"{location}.location must be an absolute http or https URL")
+        return "must be an absolute http or https URL"
     #
     # An address Python and a browser read to different hosts (review 26-12-13,
     # GA-04): a browser takes `\` for `/` in an http(s) address, so
@@ -2138,9 +2140,7 @@ def _redirect(value: Any, location: str) -> Redirect | None:
     # browser warns about it or drops it, and no address needs one.
     #
     if "\\" in target or "@" in re.split(r"[/?#]", target.partition("//")[2], maxsplit=1)[0]:
-        raise ModelError(
-            f"{location}.location may not contain a backslash or a user name before the host"
-        )
+        return "may not contain a backslash or a user name before the host"
     #
     # A host and a port that is one (review 26-12-12, L2): `http://` and
     # `https:///destination` passed the prefix test above and sent the browser
@@ -2151,19 +2151,30 @@ def _redirect(value: Any, location: str) -> Redirect | None:
         port = parts.port
         host = ascii_hostname(parts.hostname or "")
     except ValueError:
-        raise ModelError(f"{location}.location has a port that is not one: {target}") from None
+        return f"has a port that is not one: {target}"
     if not host or not (HOSTNAME.fullmatch(host) or _is_address(host)):
-        raise ModelError(f"{location}.location names no host: {target}")
+        return f"names no host: {target}"
     if port == 0:
-        raise ModelError(f"{location}.location has a port that is not one: {target}")
+        return f"has a port that is not one: {target}"
     if (
         any(character in target for character in FORBIDDEN_IN_VALUE)
         or " " in target
         or CONTROL_IN_VALUE.search(target)
     ):
-        raise ModelError(
-            f"{location}.location may not contain spaces, quotes, line breaks or control characters"
-        )
+        return "may not contain spaces, quotes, line breaks or control characters"
+    return None
+
+
+def _redirect(value: Any, location: str) -> Redirect | None:
+    if value is None:
+        return None
+    data = _mapping(value, location)
+    _only_keys(data, {"location", "status", "keep_path"}, location)
+    target = data.get("location")
+    problem = redirect_address_problem(target)
+    if problem is not None:
+        raise ModelError(f"{location}.location {problem}")
+    assert isinstance(target, str)  # noqa: S101 - the check above refused anything else
     status = data.get("status", REDIRECT_STATUS[0])
     if status not in REDIRECT_STATUS:
         raise ModelError(

@@ -697,6 +697,54 @@ class NamedNetworksAndTheUnknownHostAnswer(unittest.TestCase):
 
         self.assertIn("absolute", str(raised.exception))
 
+    ADDRESSES = (
+        "https://www.example.com/",
+        "http://www.example.com",
+        "https://www.example.com:8443/a?b=c#d",
+        "https://192.0.2.7/",
+        "https://[2001:db8::1]:8443/x",
+        "https://user@www.example.com/",
+        "https://user:secret@www.example.com/",
+        "https://www.example.com@example.net/",
+        "https://www.example.com\\@example.net/",
+        "https://www.example.com/a b",
+        "https://www.example.com/a'b",
+        "https://www.example.com/a\tb",
+        "https://www.example.com:0/",
+        "https://www.example.com:99999/",
+        "https:///destination",
+        "http://",
+        "https://-bad-.example.com/",
+        "ftp://www.example.com/",
+        "//www.example.com/",
+        "/elsewhere",
+    )
+
+    def test_every_redirect_field_reads_an_address_as_a_route_does(self) -> None:
+        """Review 26-12-15, F-10: no field takes an address another refuses (GA-04 and the rest)."""
+
+        from haprion import proxy_model
+
+        for target in self.ADDRESSES:
+            with self.subTest(target=target):
+                try:
+                    proxy_model._redirect({"location": target}, "route")
+                    route_takes = True
+                except proxy_model.ModelError:
+                    route_takes = False
+                try:
+                    _cluster(unknown_host={"redirect": target})
+                    cluster_takes = True
+                except ConfigError:
+                    cluster_takes = False
+                self.assertEqual(cluster_takes, route_takes)
+
+    def test_a_user_name_before_the_host_is_refused_in_the_unknown_host_answer(self) -> None:
+        for target in ("https://user@www.example.com/", "https://user:secret@www.example.com/"):
+            with self.subTest(target=target), self.assertRaises(ConfigError) as raised:
+                _cluster(unknown_host={"redirect": target})
+            self.assertIn("user name before the host", str(raised.exception))
+
 
 class NamedSourceAddresses(unittest.TestCase):
     def test_a_cluster_may_name_sources_beyond_the_ones_its_vips_pair_with(self) -> None:

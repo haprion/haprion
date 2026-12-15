@@ -13,6 +13,7 @@ import random
 import re
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -233,20 +234,36 @@ class TheRuleIsOnePassAndFindsWhatTheExpressionFinds(unittest.TestCase):
                     self.fail(f"{module.__name__}: {text[:80]!r} ({len(text)} characters)")
 
     def test_a_long_post_is_masked_in_time_that_grows_with_its_size(self) -> None:
+        """Review 26-12-15, N-4: the ratio between two sizes, not a time that depends on the machine.
+
+        Four times the text may take about four times as long; a rule that rereads the text
+        from every start takes sixteen times as long. A loaded runner slows both sizes alike,
+        and the best of several runs leaves out a run it interrupted.
+        """
+
         masks = (traffic_collector.mask_assignments, migration().mask_assignments)
         texts = (
-            "a" * 16000,
-            "a%41" * 4000,
-            "a=" * 8000,
-            "token=" * 3000,
-            ("a" * 1500 + "=") * 10,
-            "%41" * 5000 + "=x",
+            lambda size: "a" * size,
+            lambda size: "a%41" * (size // 4),
+            lambda size: "a=" * (size // 2),
+            lambda size: "token=" * (size // 6),
+            lambda size: ("a" * 1500 + "=") * (size // 1501),
+            lambda size: "%41" * (size // 3) + "=x",
         )
-        for mask in masks:
-            for text in texts:
+
+        def best(mask: Callable[[str], object], text: str) -> float:
+            times = []
+            for _ in range(5):
                 started = time.perf_counter()
                 mask(text)
-                self.assertLess(time.perf_counter() - started, 0.1, text[:12])
+                times.append(time.perf_counter() - started)
+            return min(times)
+
+        for mask in masks:
+            for build in texts:
+                small, large = best(mask, build(8000)), best(mask, build(32000))
+                with self.subTest(text=build(24)):
+                    self.assertLess(large, 10 * max(small, 0.0005))
 
 
 if __name__ == "__main__":

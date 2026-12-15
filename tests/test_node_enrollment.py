@@ -1946,13 +1946,20 @@ class TheNodeSideBlock(unittest.TestCase):
 
     def test_the_node_s_block_is_the_manager_s_block(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
-            files = []
-            for index, value in enumerate((HOST_KEY, CONFIG_KEY, CERT_KEY)):
-                path = Path(raw) / f"{index}.pub"
-                path.write_text(f"{value} root@node-c\n")
-                files.append(str(path))
+            host_key = Path(raw) / "host.pub"
+            host_key.write_text(f"{HOST_KEY} root@node-c\n")
             printed = subprocess.run(
-                [sys.executable, "-", "alpha", "node-c", "node-c.example.com", *files],
+                # The fetch keys are given as the public halves `pull_public_half` printed.
+                [
+                    sys.executable,
+                    "-",
+                    "alpha",
+                    "node-c",
+                    "node-c.example.com",
+                    str(host_key),
+                    CONFIG_KEY,
+                    CERT_KEY,
+                ],
                 input=self.renderer(),
                 capture_output=True,
                 text=True,
@@ -1964,9 +1971,8 @@ class TheNodeSideBlock(unittest.TestCase):
 
     def test_without_a_certificate_key_the_block_has_none(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
-            host, config = Path(raw) / "h.pub", Path(raw) / "c.pub"
+            host = Path(raw) / "h.pub"
             host.write_text(HOST_KEY + "\n")
-            config.write_text(CONFIG_KEY + "\n")
             printed = subprocess.run(
                 [
                     sys.executable,
@@ -1975,7 +1981,7 @@ class TheNodeSideBlock(unittest.TestCase):
                     "node-c",
                     "node-c.example.com",
                     str(host),
-                    str(config),
+                    CONFIG_KEY,
                     "",
                 ],
                 input=self.renderer(),

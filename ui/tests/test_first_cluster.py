@@ -364,6 +364,8 @@ class TheSteps(NodesPage, BadgeReading):
         self.assertIn(html.escape(node_enrollment.BLOCK_WITHOUT_KEY), shown.text)
         self.assertIn("sudo haprion-node-key --new-keys", shown.text)
         self.assertNotIn("its keys are replaced and nothing else changes", shown.text)
+        self.assertNotIn("Replace", shown.text)
+        self.assertIn(">Add edge-c</button>", shown.text)
 
     def test_the_second_node_is_add_node(self) -> None:
         client = self.client_for()

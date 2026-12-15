@@ -48,7 +48,7 @@ sudo haprion-node-key</code></pre>
       {% if problem or guide.problem %}<p class="preview-notice"><strong>{{ problem or guide.problem }}</strong></p>{% endif %}
       {{ node_step("first") }}
     </div>
-    <div class="editor-actions editor-submit"><div class="form-buttons"><button class="secondary-button" type="submit" name="action" value="back" formnovalidate>Back</button>{% if preview %}<button class="secondary-button" type="submit" name="confirm" value="{{ preview.name }}">{% if preview.replaces %}Replace keys of{% else %}Add{% endif %} {{ preview.name }}</button>{% else %}<button class="secondary-button" type="submit" name="action" value="read">Read block</button>{% endif %}</div></div>
+    <div class="editor-actions editor-submit"><div class="form-buttons"><button class="secondary-button" type="submit" name="action" value="back" formnovalidate>Back</button>{% if preview %}<button class="secondary-button" type="submit" name="confirm" value="{{ preview.name }}">{% if preview.replaces_keys %}Replace keys of{% else %}Add{% endif %} {{ preview.name }}</button>{% else %}<button class="secondary-button" type="submit" name="action" value="read">Read block</button>{% endif %}</div></div>
   </form>
   {% elif guide.step == 3 %}
   <form method="post" action="/first-cluster/second-node">
@@ -60,7 +60,7 @@ sudo haprion-node-key</code></pre>
       {{ joined_rows() }}
       {{ node_step("second") }}
     </div>
-    <div class="editor-actions editor-submit"><div class="form-buttons"><a class="secondary-button" href="/first-cluster?first-cluster=skip">Skip</a>{% if preview %}<button class="secondary-button" type="submit" name="confirm" value="{{ preview.name }}">{% if preview.replaces %}Replace keys of{% else %}Add{% endif %} {{ preview.name }}</button>{% else %}<button class="secondary-button" type="submit" name="action" value="read">Read block</button>{% endif %}</div></div>
+    <div class="editor-actions editor-submit"><div class="form-buttons"><a class="secondary-button" href="/first-cluster?first-cluster=skip">Skip</a>{% if preview %}<button class="secondary-button" type="submit" name="confirm" value="{{ preview.name }}">{% if preview.replaces_keys %}Replace keys of{% else %}Add{% endif %} {{ preview.name }}</button>{% else %}<button class="secondary-button" type="submit" name="action" value="read">Read block</button>{% endif %}</div></div>
   </form>
   {% elif guide.step == 4 %}
   <form method="post" action="/operations">

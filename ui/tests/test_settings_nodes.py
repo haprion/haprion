@@ -399,6 +399,12 @@ class AddingANode(NodesPage):
         self.assertIn("sudo haprion-node-key --new-keys", preview.text)
         self.assertNotIn("The old keys stop working", preview.text)
         self.assertNotIn("Its keys on the manager are replaced", preview.text)
+        # N-3: heading, confirmation and button say what the block does, which is not replace keys.
+        self.assertNotIn("Replace", preview.text)
+        self.assertNotIn("replace its keys", preview.text)
+        self.assertIn("Add edge-c</h3>", preview.text)
+        self.assertIn("Type edge-c to add it", preview.text)
+        self.assertIn(">Add edge-c</button>", preview.text)
         new = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(name="edge-d"))
         self.assertNotIn("no one-time key", new.text)
 
@@ -443,7 +449,7 @@ class AddingANode(NodesPage):
         ninth = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(name="edge-9"))
 
         self.assertEqual(known.status_code, 200)
-        self.assertIn("Replace the keys of edge-3", known.text)
+        self.assertIn("Add edge-3</h3>", known.text)
         self.assertEqual(ninth.status_code, 400)
         self.assertIn("at most 8 nodes", ninth.text)
 

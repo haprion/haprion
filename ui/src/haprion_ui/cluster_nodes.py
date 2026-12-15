@@ -192,6 +192,16 @@ class Addition:
     # own sentences, so the preview and the refusal say one thing (review 26-12-15, F-3).
     note: str | None = None
 
+    @property
+    def replaces_keys(self) -> bool:
+        """Whether confirming changes the node's keys: not for a block that can only repeat them.
+
+        A block with no one-time key of a known node changes nothing unless it repeats what the
+        manager holds, which the manager cannot tell before the node answers (review 26-12-15, N-3).
+        """
+
+        return self.replaces and self.note is None
+
 
 def read_addition(
     block: str, *, cluster: str, host: str, count: int, rows: Sequence[NodeRow] = ()

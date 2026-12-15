@@ -188,6 +188,9 @@ class Addition:
     certificates: bool
     # The node is one the cluster has, at this host: its keys are replaced (B592).
     replaces: bool = False
+    # What a block with no one-time key can do against a node the cluster has: the engine's
+    # own sentences, so the preview and the refusal say one thing (review 26-12-15, F-3).
+    note: str | None = None
 
 
 def read_addition(
@@ -218,6 +221,12 @@ def read_addition(
         fingerprint=node_enrollment.fingerprint(enrollment.host_key),
         certificates=enrollment.cert_pull_key is not None,
         replaces=replaces,
+        note=(
+            f"{node_enrollment.BLOCK_WITHOUT_KEY}; any other keys are refused and nothing is "
+            f"changed. {node_enrollment.NEW_KEYS_ADVICE}"
+            if replaces and enrollment.join_key is None
+            else None
+        ),
     )
 
 

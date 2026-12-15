@@ -683,6 +683,8 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
 
             self.assertEqual(caught.exception.code, "node_block_used")
             self.assertIn("sudo haprion-node-key --again", str(caught.exception))
+            self.assertIn("has expired", str(caught.exception))
+            self.assertNotIn("no one-time key", str(caught.exception))
             self.assertEqual(site.snapshot(), before)
             self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
 
@@ -709,6 +711,13 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                 site.add(self.new_block())
 
             self.assertEqual(caught.exception.code, "node_block_used")
+            #
+            # A block with no one-time key has no key that could have been used or have expired
+            # (review 26-12-15, F-3): the refusal says what it is and where new keys come from.
+            #
+            self.assertIn(enrollment.BLOCK_WITHOUT_KEY, str(caught.exception))
+            self.assertIn("sudo haprion-node-key --new-keys", str(caught.exception))
+            self.assertNotIn("has expired", str(caught.exception))
             self.assertEqual(site.snapshot(), before)
             self.assertTrue(site.add(self.old_block()).keys_replaced)
             self.assertEqual(self.keys_of(site.known_hosts), [self.OLD[2]])

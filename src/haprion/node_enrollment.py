@@ -674,6 +674,26 @@ def is_known_node(
     )
 
 
+#: What a block without a one-time key can do against a node the cluster has; the
+#: refusal and the interface's preview say the same sentence (review 26-12-15, F-3).
+BLOCK_WITHOUT_KEY = (
+    "This block has no one-time key, so the manager takes it for a node it already has only "
+    "when its keys are the ones the manager holds"
+)
+NEW_KEYS_ADVICE = "To give the node new keys, run on it: sudo haprion-node-key --new-keys"
+
+
+def block_refused(name: str, enrollment: Enrollment) -> str:
+    """Why a known node's block was not taken, said for the block it is."""
+
+    if enrollment.join_key is None:
+        return f"{name}: {BLOCK_WITHOUT_KEY}, and these are not. {NEW_KEYS_ADVICE}"
+    return (
+        f"{name}: this block was used or has expired, and its keys are not the ones "
+        "the manager has. Make a new one on the node: sudo haprion-node-key --again"
+    )
+
+
 def holds_keys(
     policy: PathPolicy,
     enrollment: Enrollment,
@@ -1347,8 +1367,7 @@ def add(
         if replaced and not joined and not repeat:
             raise EnrollmentError(
                 "node_block_used",
-                f"{node.name}: this block was used or has expired, and its keys are not the ones "
-                "the manager has. Make a new one on the node: sudo haprion-node-key --again",
+                block_refused(node.name, enrollment),
                 exit_codes.BLOCKED,
             )
         problem = verify(node, cluster, ask)

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import html
 import re
 import tempfile
 from dataclasses import replace
@@ -38,15 +39,27 @@ def key(seed: int) -> str:
     return f"ssh-ed25519 {base64.b64encode(blob).decode()}"
 
 
-def block(cluster: str = "edge-demo", name: str = "edge-c") -> str:
+ONE_TIME_KEY = (
+    "-----BEGIN "
+    + "OPENSSH PRIVATE KEY-----\n"
+    + "A" * 120
+    + "\n-----END "
+    + "OPENSSH PRIVATE KEY-----\n"
+)
+
+
+def block(cluster: str = "edge-demo", name: str = "edge-c", *, one_time: bool = False) -> str:
+    """A block as `04-node-prepare` prints it (v1), or with a one-time key as `haprion-node-key` does (v2)."""
+
     return node_enrollment.render(
         Enrollment(
-            cluster=cluster,
+            cluster=None if one_time else cluster,
             name=name,
             host=f"{name}.example.com",
             host_key=key(1),
             config_pull_key=key(2),
             cert_pull_key=key(3),
+            join_key=ONE_TIME_KEY if one_time else None,
         )
     )
 
@@ -351,7 +364,7 @@ class AddingANode(NodesPage):
         self.rows = with_third_node()
         client = self.client_for()
 
-        preview = self.post_to(client, "/settings/nodes/edge-demo/add", block=block())
+        preview = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(one_time=True))
 
         self.assertEqual(preview.status_code, 200)
         self.assertIn("Replace the keys of edge-c", preview.text)
@@ -360,7 +373,10 @@ class AddingANode(NodesPage):
         self.assertIn("Type edge-c to replace its keys", preview.text)
         self.assertIn(">Replace keys of edge-c</button>", preview.text)
         self.assertNotIn("Certificates and configuration are then deployed", preview.text)
-        wrong = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(), confirm="x")
+        self.assertNotIn("no one-time key", preview.text)
+        wrong = self.post_to(
+            client, "/settings/nodes/edge-demo/add", block=block(one_time=True), confirm="x"
+        )
         self.assertIn("Type edge-c to replace its keys.", wrong.text)
         self.assertEqual(self.queued, [])
 
@@ -369,6 +385,41 @@ class AddingANode(NodesPage):
         (queued,) = self.queued
         self.assertEqual(queued["payload"]["action"], "add")
         self.assertEqual(queued["payload"]["host"], "edge-c.example.com")
+
+    def test_a_block_without_a_one_time_key_says_so_before_it_is_confirmed(self) -> None:
+        """Review 26-12-15, F-3: a block from 04-node-prepare replaces nothing the manager does not hold."""
+
+        self.rows = with_third_node()
+        client = self.client_for()
+
+        preview = self.post_to(client, "/settings/nodes/edge-demo/add", block=block())
+
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn(html.escape(node_enrollment.BLOCK_WITHOUT_KEY), preview.text)
+        self.assertIn("sudo haprion-node-key --new-keys", preview.text)
+        self.assertNotIn("The old keys stop working", preview.text)
+        self.assertNotIn("Its keys on the manager are replaced", preview.text)
+        new = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(name="edge-d"))
+        self.assertNotIn("no one-time key", new.text)
+
+    def test_the_refusal_and_the_preview_say_the_same_about_a_block_without_a_key(self) -> None:
+        enrollment = node_enrollment.parse(block())
+        addition = cluster_nodes.read_addition(
+            block(),
+            cluster="edge-demo",
+            host="",
+            count=3,
+            rows=[
+                cluster_nodes.NodeRow("edge-c", "edge-c.example.com", owner=False, reachable=True)
+            ],
+        )
+
+        refusal = node_enrollment.block_refused("edge-c", enrollment)
+
+        for text in (refusal, addition.note or ""):
+            self.assertIn(node_enrollment.BLOCK_WITHOUT_KEY, text)
+            self.assertIn(node_enrollment.NEW_KEYS_ADVICE, text)
+        self.assertNotIn("has expired", refusal)
 
     def test_a_name_known_at_another_host_is_not_shown_as_new_keys(self) -> None:
         self.rows = with_third_node()

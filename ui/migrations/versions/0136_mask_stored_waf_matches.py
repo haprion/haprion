@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 from alembic import op
 from sqlalchemy import text
@@ -66,11 +66,16 @@ WAF_SECRET_NAME = re.compile(
 # A `%XX` is part of a name unless it spells a delimiter (& ; = ? / # space quotes), once or
 # twice encoded: `pass%77ord=` names `password`, `a%26password%3D` is `a`, then `password=`.
 _WAF_DELIMITER = r"(?:25)*(?:26|3[Bb]|3[Dd]|3[Ff]|2[Ff]|23|20|22|27)"
-_WAF_NAME = rf"(?:[A-Za-z0-9_.\-\[\]+]|%(?!{_WAF_DELIMITER})[0-9A-Fa-f]{{2}}){{1,1024}}"
-_WAF_ASSIGNMENT = re.compile(
-    rf"(?<!%)(?<!%[0-9A-Fa-f])(?P<name>{_WAF_NAME})(?:=|%(?:25)*3[Dd])"
-    rf"(?=(?P<value>(?:[^&;\s%]|%(?!(?:25)*(?:26|3[Bb]|20)))+))"
-)
+_WAF_TOKEN = rf"(?:[A-Za-z0-9_.\-\[\]+]|%(?!{_WAF_DELIMITER})[0-9A-Fa-f]{{2}})"
+_WAF_NAME_TOKENS = 1024
+# A name is a run of tokens (at most `_WAF_NAME_TOKENS`), then `=` or `%3D`, then at least one value
+# character. Each part is found on its own so that no start is tried inside a run already read to its
+# end: one attempt per start cost up to 1024 characters of work per character of the text.
+_WAF_RUN = re.compile(rf"{_WAF_TOKEN}+")
+_WAF_START = re.compile(r"(?<!%)(?<!%[0-9A-Fa-f])")
+_WAF_TERMINATOR = re.compile(r"=|%(?:25)*3[Dd]")
+_WAF_VALUE_CHAR = re.compile(r"[^&;\s%]|%(?!(?:25)*(?:26|3[Bb]|20))")
+_WAF_VALUE = re.compile(r"(?:[^&;\s%]|%(?!(?:25)*(?:26|3[Bb]|20)))+")
 _WAF_JSON_ASSIGNMENT = re.compile(
     r"(?P<quote>[\"'])(?P<name>[^\"'\\]{1,1024})(?P=quote)(?P<colon>\s*:\s*)"
     r"(?P<value>\"(?:[^\"\\]|\\.)*(?:\"|$)|[^,}\]\s]+)"
@@ -90,6 +95,46 @@ def _secret_name(name: str) -> bool:
     return WAF_SECRET_NAME.search(name) is not None
 
 
+def _name_start(text: str, begin: int, end: int) -> int | None:
+    """Where the name in the run `text[begin:end]` starts: the first start the rule allows.
+
+    The earliest token boundary at most `_WAF_NAME_TOKENS` tokens before `end` whose
+    look-behind holds (a name does not start straight after `%` or `%X`).
+    """
+
+    start = begin
+    if end - begin > _WAF_NAME_TOKENS:
+        start = end
+        for _ in range(_WAF_NAME_TOKENS):
+            if start <= begin:
+                break
+            start -= 3 if start - 3 >= begin and text[start - 3] == "%" else 1
+    while start < end and _WAF_START.match(text, start) is None:
+        start += 3 if text[start] == "%" else 1
+    return start if start < end else None
+
+
+def _assignments(text: str) -> Iterator[tuple[str, int]]:
+    """Each `name=value` of `text` as (name, where its value starts), left to right.
+
+    A value is read only when its name is wanted, and a run of name characters
+    is read once, so the work is one pass over the text (review 26-12-15, F-5).
+    """
+
+    position = 0
+    while (run := _WAF_RUN.search(text, position)) is not None:
+        begin, end = run.span()
+        position = end
+        terminator = _WAF_TERMINATOR.match(text, end)
+        if terminator is None or _WAF_VALUE_CHAR.match(text, terminator.end()) is None:
+            continue
+        start = _name_start(text, begin, end)
+        if start is None:
+            continue
+        position = terminator.end()
+        yield text[start:end], position
+
+
 def mask_assignments(text: str) -> str:
     """`text` with the value of each `name=value` (and `"name": value`) whose name is secret masked.
 
@@ -103,9 +148,10 @@ def mask_assignments(text: str) -> str:
     #
     pieces: list[str] = []
     taken = 0
-    for found in _WAF_ASSIGNMENT.finditer(text):
-        start, end = found.span("value")
-        if start >= taken and _secret_name(found["name"]):
+    for name, start in _assignments(text):
+        if start >= taken and _secret_name(name):
+            value = _WAF_VALUE.match(text, start)
+            end = value.end() if value is not None else start
             pieces.append(text[taken:start])
             pieces.append(WAF_MASKED)
             taken = end

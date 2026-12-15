@@ -9,11 +9,14 @@ migration's filter on the rows to cover every case the rule changes.
 from __future__ import annotations
 
 import importlib.util
+import random
 import re
+import time
 import unittest
 from pathlib import Path
 from types import ModuleType
 
+from haprion import traffic_collector
 from haprion.traffic_collector import (
     WAF_RAW_FIELDS,
     _waf_data,
@@ -128,6 +131,122 @@ class TheMigrationMasksAsTheCollectorDoes(unittest.TestCase):
             if module.mask_value(field, value) != value:
                 with self.subTest(field=field, value=value):
                     self.assertIsNotNone(hint.search(f"{field}\n{value}"))
+
+
+#
+# The rule as one regular expression tried at every start (what both copies were until 26-12-15).
+# Its cost was up to 1024 characters of work per character of a long name, so the copies find the
+# same assignments in one pass; this holds them to the expression on everything it can be given.
+#
+_DELIMITER = r"(?:25)*(?:26|3[Bb]|3[Dd]|3[Ff]|2[Ff]|23|20|22|27)"
+_REFERENCE = re.compile(
+    rf"(?<!%)(?<!%[0-9A-Fa-f])(?P<name>(?:[A-Za-z0-9_.\-\[\]+]|%(?!{_DELIMITER})[0-9A-Fa-f]{{2}}){{1,1024}})"
+    r"(?:=|%(?:25)*3[Dd])"
+    r"(?=(?P<value>(?:[^&;\s%]|%(?!(?:25)*(?:26|3[Bb]|20)))+))"
+)
+ALPHABET = (
+    "a",
+    "b",
+    "z",
+    "0",
+    "1",
+    "3",
+    "4",
+    "5",
+    "9",
+    "D",
+    "d",
+    "F",
+    "2",
+    "6",
+    "%",
+    "%",
+    "=",
+    "=",
+    "&",
+    ";",
+    " ",
+    "-",
+    "[",
+    "/",
+    "?",
+)
+
+
+def reference(text: str) -> list[tuple[str, int, int]]:
+    return [(m["name"], *m.span("value")) for m in _REFERENCE.finditer(text)]
+
+
+def found(module: ModuleType, text: str) -> list[tuple[str, int, int]]:
+    out = []
+    for name, start in module._assignments(text):
+        value = module._WAF_VALUE.match(text, start)
+        out.append((name, start, value.end() if value else start))
+    return out
+
+
+def random_texts() -> list[str]:
+    chooser = random.Random(260112015)  # noqa: S311 - a fixed seed for a repeatable test
+    texts = [
+        "",
+        "%",
+        "%%41=x",
+        "%4g=x",
+        "%zz=x",
+        "%zab=x",
+        "x%3Dy",
+        "%3D%3Dx",
+        "a%253Db",
+        "a=&b=c",
+        "a%3D&b",
+        "a" * 1024 + "=x",
+        "a" * 1025 + "=x",
+        "a" * 3000 + "=x",
+        "%41" * 1024 + "=x",
+        "%41" * 1025 + "=x",
+        "%41" * 1100 + "a" * 30 + "=x",
+        "a%41" * 900 + "=x",
+        "%a" + "b" * 1030 + "=x",
+        "%4" + "b" * 1030 + "=x",
+        "%zz" + "b" * 1030 + "=x",
+        ("pass" * 300) + "=" + ("k=v&" * 50),
+        "a=" * 300,
+    ]
+    for _ in range(4000):
+        length = chooser.choice((3, 6, 12, 30, 80))
+        texts.append("".join(chooser.choice(ALPHABET) for _ in range(length)))
+    for _ in range(60):
+        parts = []
+        for _ in range(chooser.randint(1, 5)):
+            parts.append(chooser.choice(("a", "%41", "%zz", "%4", "x-")) * chooser.randint(1, 1500))
+            parts.append(chooser.choice(("=", "%3D", "%253d", "&", "=&", "=v&", "%")))
+        texts.append("".join(parts))
+    return texts
+
+
+class TheRuleIsOnePassAndFindsWhatTheExpressionFinds(unittest.TestCase):
+    def test_both_copies_find_the_assignments_the_expression_finds(self) -> None:
+        for module in (traffic_collector, migration()):
+            for text in random_texts():
+                wanted = reference(text)
+                if found(module, text) != wanted:
+                    self.fail(f"{module.__name__}: {text[:80]!r} ({len(text)} characters)")
+
+    def test_a_long_post_is_masked_in_time_that_grows_with_its_size(self) -> None:
+        masks = (traffic_collector.mask_assignments, migration().mask_assignments)
+        texts = (
+            "a" * 16000,
+            "a%41" * 4000,
+            "a=" * 8000,
+            "token=" * 3000,
+            ("a" * 1500 + "=") * 10,
+            "%41" * 5000 + "=x",
+        )
+        for mask in masks:
+            for text in texts:
+                started = time.perf_counter()
+                mask(text)
+                self.assertLess(time.perf_counter() - started, 0.1, text[:12])
 
 
 if __name__ == "__main__":

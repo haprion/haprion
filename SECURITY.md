@@ -18,8 +18,7 @@ the reporter unless they ask not to be named.
 
 ## Supported versions
 
-The project has not reached 1.0. Only the newest release receives fixes; there are no backports to
-earlier ones.
+Only the newest release receives fixes; there are no backports to earlier ones.
 
 ## Scope
 

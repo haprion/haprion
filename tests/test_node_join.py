@@ -699,6 +699,158 @@ class TheArrivalAddress(unittest.TestCase):
                 JOIN.arrival_address()
 
 
+class EveryBlockCarriesTheKeyTheNodeSignsWith(unittest.TestCase):
+    """Review 26-12-15, F-8: the public half is taken from the private key, never from a `.pub` beside it.
+
+    `haprion-node-key` makes a v2 block and `04-node-prepare` a v1 block; both take the halves
+    through `pull_public_half`, which also refuses a key that asks for a passphrase instead
+    of asking on the terminal.
+    """
+
+    LIB = BASE / "install" / "node-lib.sh"
+    STEP = BASE / "install" / "04-node-prepare"
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.keygen = shutil.which("ssh-keygen") or "ssh-keygen"
+        self.host_key = self.root / "host_key"
+        self.make(self.host_key)
+        self.config_key = self.root / "id_config"
+        self.cert_key = self.root / "id_cert"
+
+    def make(self, path: Path, passphrase: str = "") -> None:
+        subprocess.run(  # a scratch key
+            [self.keygen, "-q", "-t", "ed25519", "-N", passphrase, "-f", str(path)], check=True
+        )
+
+    def public_of(self, path: Path) -> str:
+        return " ".join(path.with_name(path.name + ".pub").read_text().split()[:2])
+
+    def step_block(self) -> subprocess.CompletedProcess[str]:
+        """The enrollment block section of 04-node-prepare, run against scratch keys."""
+
+        text = self.STEP.read_text()
+        section = text[text.index('step "Enrollment block"') : text.index("\nmark_joined() {")]
+        script = (
+            f'source "{self.LIB}"\n'
+            f'CLUSTER=alpha\nNODE_CONFIG_PULL_KEY="{self.config_key}"\n'
+            f'NODE_CERT_PULL_KEY="{self.cert_key}"\nHOST_KEY_FILE="{self.host_key}.pub"\n'
+            f'{section}\necho "$ENROLLMENT_BLOCK"\n'
+        )
+        return subprocess.run(  # the section under test, its keys in a scratch directory
+            ["/bin/bash", "-c", f"set -Eeuo pipefail\n{script}"],
+            env=os.environ,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    def block_of(self, done: subprocess.CompletedProcess[str]) -> dict[str, str]:
+        import base64
+
+        line = next(row for row in done.stdout.splitlines() if row.startswith("haproxy-node-v1:"))
+        document: dict[str, str] = json.loads(base64.urlsafe_b64decode(line.split(":", 1)[1]))
+        return document
+
+    def test_a_v1_block_carries_the_private_keys_public_half_when_the_pub_file_differs(
+        self,
+    ) -> None:
+        self.make(self.config_key)
+        self.make(self.cert_key)
+        other = self.root / "other"
+        self.make(other)
+        self.config_key.with_name("id_config.pub").write_text(
+            other.with_name("other.pub").read_text()
+        )
+        self.cert_key.with_name("id_cert.pub").write_text(other.with_name("other.pub").read_text())
+
+        done = self.step_block()
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        block = self.block_of(done)
+        self.assertEqual(block["config_pull_key"], self.public_of(self.config_key))
+        self.assertEqual(block["cert_pull_key"], self.public_of(self.cert_key))
+        self.assertNotEqual(
+            block["config_pull_key"], " ".join(other.with_name("other.pub").read_text().split()[:2])
+        )
+
+    def test_a_v1_block_without_a_certificate_key_carries_none(self) -> None:
+        self.make(self.config_key)
+        text = self.STEP.read_text()
+        section = text[text.index('step "Enrollment block"') : text.index("\nmark_joined() {")]
+        script = (
+            f'source "{self.LIB}"\nCLUSTER=alpha\nNODE_CONFIG_PULL_KEY="{self.config_key}"\n'
+            f'NODE_CERT_PULL_KEY=""\nHOST_KEY_FILE="{self.host_key}.pub"\n{section}\n'
+            'echo "$ENROLLMENT_BLOCK"\n'
+        )
+        done = subprocess.run(  # the same section, no certificate key
+            ["/bin/bash", "-c", f"set -Eeuo pipefail\n{script}"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("cert_pull_key", self.block_of(done))
+
+    def test_no_script_takes_a_fetch_key_from_a_pub_file_for_a_block(self) -> None:
+        for path in (self.STEP, BASE / "install" / "node" / "haprion-node-key"):
+            with self.subTest(path=path.name):
+                text = path.read_text()
+                self.assertIn("pull_public_half", text)
+                self.assertNotIn('PULL_KEY}.pub"', text.replace("${NODE_CONFIG_PULL_KEY}.new", ""))
+
+    def ask_on_a_terminal(self, call: str) -> tuple[int, str, bool]:
+        """Run bash with the library on a pseudo-terminal; (exit code, output, whether it waited)."""
+
+        import pty
+        import select
+        import signal
+
+        pid, master = pty.fork()
+        if pid == 0:
+            os.execv("/bin/bash", ["/bin/bash", "-c", f'source "{self.LIB}"; {call}'])  # noqa: S606
+        output = b""
+        waited = False
+        deadline = time.monotonic() + 15
+        status: int | None = None
+        while status is None:
+            if time.monotonic() > deadline:
+                waited = True
+                os.kill(pid, signal.SIGKILL)
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if ready:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    chunk = b""
+                output += chunk
+            done, state = os.waitpid(pid, os.WNOHANG)
+            if done:
+                status = state
+        os.close(master)
+        return os.waitstatus_to_exitcode(status), output.decode(errors="replace"), waited
+
+    def test_a_key_with_a_passphrase_is_refused_and_nothing_is_asked_on_the_terminal(self) -> None:
+        self.make(self.config_key, "a passphrase")
+
+        code, output, waited = self.ask_on_a_terminal(f'pull_public_half "{self.config_key}"')
+
+        self.assertFalse(waited, output)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("Enter passphrase", output)
+        self.assertIn("without a passphrase", output)
+
+    def test_a_key_that_is_not_there_is_refused_with_the_same_message(self) -> None:
+        code, output, waited = self.ask_on_a_terminal(f'pull_public_half "{self.root}/missing"')
+
+        self.assertFalse(waited, output)
+        self.assertNotEqual(code, 0)
+        self.assertIn("without a passphrase", output)
+
+
 class TheHandPreparedNodeIsMarkedJoined(unittest.TestCase):
     """Review 26-10-30, R2: step 4 by hand leaves the mark the join leaves."""
 

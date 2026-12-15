@@ -1178,8 +1178,18 @@ step "Enrollment block"
 #
 HOST_KEY_FILE="${HOST_KEY_FILE:-/etc/ssh/ssh_host_ed25519_key.pub}"
 [[ -r "$HOST_KEY_FILE" ]] || die "${HOST_KEY_FILE} is missing; sshd has no ed25519 host key"
+#
+# The public halves come from the private keys, which are what the node signs with, as
+# haprion-node-key takes them (review 26-12-15, F-8): a .pub that is not its key's pair is
+# written again here and not carried into the block.
+#
+CONFIG_PUBLIC="$(pull_public_half "$NODE_CONFIG_PULL_KEY")" || die "the fetch key ${NODE_CONFIG_PULL_KEY} cannot be read"
+CERT_PUBLIC=""
+if [[ -n "${NODE_CERT_PULL_KEY:-}" ]]; then
+    CERT_PUBLIC="$(pull_public_half "$NODE_CERT_PULL_KEY")" || die "the fetch key ${NODE_CERT_PULL_KEY} cannot be read"
+fi
 ENROLLMENT_BLOCK="$(/usr/bin/python3 - "$CLUSTER" "$(hostname)" "$(hostname -f 2>/dev/null || hostname)" \
-    "$HOST_KEY_FILE" "${NODE_CONFIG_PULL_KEY}.pub" "${NODE_CERT_PULL_KEY:+${NODE_CERT_PULL_KEY}.pub}" <<'PY'
+    "$HOST_KEY_FILE" "$CONFIG_PUBLIC" "$CERT_PUBLIC" <<'PY'
 import base64
 import json
 import sys
@@ -1196,10 +1206,10 @@ document = {
     "name": name,
     "host": host,
     "host_key": public(host_key),
-    "config_pull_key": public(config_key),
+    "config_pull_key": config_key,
 }
 if cert_key:
-    document["cert_pull_key"] = public(cert_key)
+    document["cert_pull_key"] = cert_key
 encoded = base64.urlsafe_b64encode(json.dumps(document, separators=(",", ":")).encode())
 print("haproxy-node-v1:" + encoded.decode())
 PY

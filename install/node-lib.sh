@@ -1062,8 +1062,15 @@ new_pull_key() {
 #
 pull_public_half() {
     local path="$1" public stored comment
-    public="$(ssh-keygen -y -f "$path" | cut -d' ' -f1,2)" || return 1
-    [[ -n "$public" ]] || return 1
+    #
+    # `-P ""` and no terminal: a key with a passphrase is refused here, with this message, and
+    # ssh-keygen never stops to ask. The node fetches unattended, so such a key cannot work.
+    #
+    public="$(ssh-keygen -y -P "" -f "$path" </dev/null 2>/dev/null | cut -d' ' -f1,2)" || public=""
+    if [[ -z "$public" ]]; then
+        echo "  failed   ${path} is not a key this node can sign with without a passphrase" >&2
+        return 1
+    fi
     stored="$(cut -d' ' -f1,2 < "${path}.pub" 2>/dev/null || true)"
     if [[ "$stored" != "$public" ]]; then
         comment="$(cut -d' ' -f3- < "${path}.pub" 2>/dev/null || true)"

@@ -20,7 +20,7 @@ your own answer.
 | Platform backup | A daily dump of the interface's database and a weekly proof that it restores. | [Backups](user-manual.md#backups-and-proving-they-restore) |
 
 What a node archive holds: hostname and hosts, Netplan, keepalived and its address list,
-`node.conf`, the node's SSH host keys and pull keys, its accounts and password hashes, the service
+`node.conf`, the node's SSH host keys and fetch keys, its accounts and password hashes, the service
 accounts' `authorized_keys`, package and service state, and any path you list in
 `EXTRA_BACKUP_PATHS`. What it does not hold: the HAProxy configuration and the certificates - a
 restored node fetches both from the management host, exactly as a deploy does.
@@ -47,7 +47,7 @@ is back: the restore runs from it. Restore the management host first.
 
 ## When the restore is the wrong tool
 
-**A node you suspect is compromised.** The archive carries the node's SSH host keys and its pull
+**A node you suspect is compromised.** The archive carries the node's SSH host keys and its fetch
 keys, and a restore always puts them back - there is no option for fresh ones. A restore would hand
 the attacker's knowledge of those keys to the new machine. Instead:
 

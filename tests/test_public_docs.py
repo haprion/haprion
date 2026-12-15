@@ -434,9 +434,10 @@ class AKnownNodesBlockWithoutAOneTimeKeyIsDescribedWhereverNodesPreparedByHandAr
         self.assertIn("haprion-node-key --again", paragraph)
 
     def test_the_fetch_keys_have_one_name_in_the_manual_and_the_install_guide(self) -> None:
-        for name in ("docs/user-manual.md", "docs/install.md"):
+        for name in ("docs/user-manual.md", "docs/install.md", "docs/DISASTER-RECOVERY.md"):
             with self.subTest(name=name):
                 text = self.flat(name)
+                self.assertNotIn("pull keys", text)
                 for other in (
                     "node's two lines",
                     "keys the node fetches with",

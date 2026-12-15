@@ -1061,16 +1061,33 @@ new_pull_key() {
 # is written again from the private key, so the file and the key cannot stay apart.
 #
 pull_public_half() {
-    local path="$1" public stored comment
-    #
-    # `-P ""` and no terminal: a key with a passphrase is refused here, with this message, and
-    # ssh-keygen never stops to ask. The node fetches unattended, so such a key cannot work.
-    #
-    public="$(ssh-keygen -y -P "" -f "$path" </dev/null 2>/dev/null | cut -d' ' -f1,2)" || public=""
-    if [[ -z "$public" ]]; then
-        echo "  failed   ${path} is not a key this node can sign with without a passphrase" >&2
+    local path="$1" public stored comment problem
+    if [[ ! -e "$path" ]]; then
+        echo "  failed   ${path} does not exist" >&2
         return 1
     fi
+    if [[ ! -f "$path" || ! -r "$path" ]]; then
+        echo "  failed   ${path} is not a file this node can read" >&2
+        return 1
+    fi
+    #
+    # `-P ""` and no terminal: a key with a passphrase is refused here, with its own message, and
+    # ssh-keygen never stops to ask. The node fetches unattended, so such a key cannot work.
+    #
+    problem="$(mktemp)" || return 1
+    public="$(ssh-keygen -y -P "" -f "$path" </dev/null 2>"$problem" | cut -d' ' -f1,2)" || public=""
+    if [[ -z "$public" ]]; then
+        if grep -q 'passphrase' "$problem"; then
+            echo "  failed   ${path} has a passphrase; this node fetches unattended and needs a key without one" >&2
+        elif grep -q 'bad permissions' "$problem"; then
+            echo "  failed   ${path} is readable by others; ssh ignores it until it is mode 600" >&2
+        else
+            echo "  failed   ${path} is not a private key ssh can read: $(tail -n 1 "$problem")" >&2
+        fi
+        rm -f "$problem"
+        return 1
+    fi
+    rm -f "$problem"
     stored="$(cut -d' ' -f1,2 < "${path}.pub" 2>/dev/null || true)"
     if [[ "$stored" != "$public" ]]; then
         comment="$(cut -d' ' -f3- < "${path}.pub" 2>/dev/null || true)"

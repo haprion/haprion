@@ -841,14 +841,39 @@ class EveryBlockCarriesTheKeyTheNodeSignsWith(unittest.TestCase):
         self.assertFalse(waited, output)
         self.assertNotEqual(code, 0)
         self.assertNotIn("Enter passphrase", output)
-        self.assertIn("without a passphrase", output)
+        self.assertIn("has a passphrase", output)
 
-    def test_a_key_that_is_not_there_is_refused_with_the_same_message(self) -> None:
+    def test_a_key_that_is_not_there_is_refused_and_says_so(self) -> None:
         code, output, waited = self.ask_on_a_terminal(f'pull_public_half "{self.root}/missing"')
 
         self.assertFalse(waited, output)
         self.assertNotEqual(code, 0)
-        self.assertIn("without a passphrase", output)
+        self.assertIn("does not exist", output)
+        self.assertNotIn("passphrase", output)
+
+    def test_a_key_that_is_not_a_key_or_is_open_to_others_says_which(self) -> None:
+        """Review 26-12-15, K-2: each failure has its own message; only a passphrase says passphrase."""
+
+        junk = Path(self.root) / "junk"
+        junk.write_text("not a key\n")
+        junk.chmod(0o600)
+        code, output, waited = self.ask_on_a_terminal(f'pull_public_half "{junk}"')
+        self.assertNotEqual(code, 0)
+        self.assertIn("is not a private key ssh can read", output)
+        self.assertNotIn("passphrase", output)
+
+        self.make(self.config_key, "")
+        self.config_key.chmod(0o666)
+        code, output, waited = self.ask_on_a_terminal(f'pull_public_half "{self.config_key}"')
+        self.assertNotEqual(code, 0)
+        self.assertIn("readable by others", output)
+        self.assertNotIn("passphrase", output)
+
+    def test_a_directory_is_refused_as_not_a_file(self) -> None:
+        code, output, waited = self.ask_on_a_terminal(f'pull_public_half "{self.root}"')
+
+        self.assertNotEqual(code, 0)
+        self.assertIn("not a file this node can read", output)
 
 
 class TheHandPreparedNodeIsMarkedJoined(unittest.TestCase):

@@ -603,11 +603,13 @@ sudo /usr/share/haprion-node/install/04-node-prepare answers.env alpha
 
 The step writes each key with `restrict` and its own forced command, and the manager's host key into root's
 `known_hosts`. It prints a block that names the cluster (`haproxy-node-v1:`). Add it the same way as a block from
-a joined node. A block without a one-time key is taken for a node the cluster already has only when it repeats the
-keys the manager holds (the node's host key and both fetch keys). To give a node prepared by hand new fetch keys,
-run `sudo haprion-node-key --new-keys` on it and add the block it prints: the manager joins the node, and from then
-on it is a joined node like any other. Running `04-node-prepare` again does not make new keys: it keeps the ones the node has. Drain, maintenance and ready also need the admin socket line in the cluster's `core/haproxy.cfg`; a
+a joined node. Drain, maintenance and ready also need the admin socket line in the cluster's `core/haproxy.cfg`; a
 cluster made in the web interface has it.
+
+A block without a one-time key is taken for a node the cluster already has only when it repeats the keys the manager
+holds (the node's host key and both fetch keys). To give a node prepared by hand new fetch keys, run
+`sudo haprion-node-key --new-keys` on it and add the block it prints: the manager joins the node, and from then on it
+is a joined node like any other. Running `04-node-prepare` again does not make new keys: it keeps the ones the node has.
 
 ### Keepalived written by hand
 

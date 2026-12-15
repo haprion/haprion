@@ -340,7 +340,7 @@ stops working.
 A node that was prepared but never joined, with its key used up or expired, says so and asks for
 `--again`. The node's name is its host name, which must be lowercase letters, digits and hyphens,
 starting with a letter; otherwise `haprion-node-key` says to rename the host first.
-`--again` keeps the keys the node fetches with. `sudo haprion-node-key --new-keys` makes those new too, and a
+`--again` keeps the node's fetch keys. `sudo haprion-node-key --new-keys` makes those new too, and a
 new one-time key: the manager holds the old ones until it joins the block that carries the new ones, and the
 node's fetches of configuration and certificates are refused until then. Add the block again on the manager (*Add a
 node*, or `haprion-node add`): the node stays in its cluster, its keys are replaced and nothing is published.
@@ -603,7 +603,10 @@ sudo /usr/share/haprion-node/install/04-node-prepare answers.env alpha
 
 The step writes each key with `restrict` and its own forced command, and the manager's host key into root's
 `known_hosts`. It prints a block that names the cluster (`haproxy-node-v1:`). Add it the same way as a block from
-a joined node. Drain, maintenance and ready also need the admin socket line in the cluster's `core/haproxy.cfg`; a
+a joined node. A block without a one-time key is taken for a node the cluster already has only when it repeats the
+keys the manager holds (the node's host key and both fetch keys). To give a node prepared by hand new fetch keys,
+run `sudo haprion-node-key --new-keys` on it and add the block it prints: the manager joins the node, and from then
+on it is a joined node like any other. Running `04-node-prepare` again does not make new keys: it keeps the ones the node has. Drain, maintenance and ready also need the admin socket line in the cluster's `core/haproxy.cfg`; a
 cluster made in the web interface has it.
 
 ### Keepalived written by hand

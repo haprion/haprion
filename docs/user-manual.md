@@ -3799,6 +3799,12 @@ deployed, so the node keeps serving. The page and the command say that the keys 
 that missed versions published meanwhile is told to be deployed. A known name at another host is refused
 until its host is changed.
 
+A block without a one-time key (`haproxy-node-v1:`, made by `04-node-prepare`) is taken for a node the
+cluster already has only when it repeats the keys the manager holds: the node's host key and both fetch keys.
+Any other set is refused, because nothing in such a block proves it comes from the node. To give a node
+prepared by hand new fetch keys, run `sudo haprion-node-key --new-keys` on it and add the block it prints
+(`haprion-node-v2:`). The manager joins the node, and from then on it is a joined node like any other.
+
 **The join.** The manager then joins the node once. It connects with the one-time key as
 `_haprion-join`, whose only command is `haprion-node-join`, and hands over its own keys, its host key,
 the cluster and the VIP. The node prepares itself with them: the packages HAProxy needs, the release
@@ -3810,7 +3816,8 @@ a few minutes, most of it apt.
 If adding the node is rolled back after the join, the node stays joined and its block is used up.
 Add the node again with the same block: the join is tried first, and when the block turns out to be
 used up, a node that already answers as itself in the cluster is not joined a second time. A join that stopped while preparing the node has not used the block up, and the
-same block may be tried again within the 24 hours.
+same block may be tried again within the 24 hours. For a node the cluster already has, the used block is
+refused: make a new one on the node (`sudo haprion-node-key --again`) and add that.
 
 The one-time key is valid for 24 hours and works once. Keep the block to yourself until it has been
 used: whoever holds it can join the node to a manager. The node package does not print it, so apt's
@@ -3832,8 +3839,9 @@ sudo haprion-node host -c alpha node-c --host lb-03.example.com
 envelope instead (`schemas/v1/haprion-cluster-node`); `haprion-cluster` takes it too.
 
 A node prepared by hand with `04-node-prepare` prints a block that names its cluster
-(`haproxy-node-v1:`) instead. It is added the same way, without a join
-([A node prepared by hand](install.md#a-node-prepared-by-hand)).
+(`haproxy-node-v1:`) instead. A node the cluster does not have yet is added the same way, without a join
+([A node prepared by hand](install.md#a-node-prepared-by-hand)); for a node it has, see above what such a block
+may do and how to give the node new keys.
 
 **The manager checks the node answers.** After writing, the manager asks the node for its status as
 the status identity, with strict host key checking. The node reports its own host name and cluster. So
@@ -8529,7 +8537,7 @@ adding the node writes them into the management host's pull accounts, `_haprion-
 
 `sudo haprion-node-key --new-keys` makes both fetch keys new, and a new one-time key; `--again` leaves the fetch keys
 as they are. The manager holds the old public keys until it adds the new block, so the node fetches
-nothing until then. Adding the block again replaces the node's two lines and its host key; the node stays in
+nothing until then. Adding the block again replaces the node's two fetch keys and its host key; the node stays in
 its cluster and nothing is published ([Adding and removing a node](#adding-and-removing-a-node)).
 
 **One line per node, not one per cluster.** Each node has its own key, so a node that is rebuilt or

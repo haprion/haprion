@@ -380,3 +380,66 @@ class NoDocumentClearsANodeOfARootOnTheManager(unittest.TestCase):
         text = " ".join((ROOT / "docs" / "user-manual.md").read_text().split())
         self.assertIn("A node does not protect itself against its manager.", text)
         self.assertIn("Whoever has root on the manager has root on the nodes", text)
+
+
+class AKnownNodesBlockWithoutAOneTimeKeyIsDescribedWhereverNodesPreparedByHandAre(
+    unittest.TestCase
+):
+    """Review 26-12-15, F-1, F-2, F-4, K-1: what a v1 block can do against a known node, said the same everywhere."""
+
+    REPEATS = "only when it repeats the keys the manager holds"
+
+    def flat(self, name: str) -> str:
+        return " ".join((ROOT / name).read_text().split())
+
+    def test_every_tracked_document_that_names_the_v1_block_says_what_it_can_do(self) -> None:
+        named = [
+            path
+            for path in markdown_files()
+            if "haproxy-node-v1" in path.read_text(encoding="utf-8")
+            and path.name != "test_public_docs.py"
+        ]
+        self.assertGreaterEqual(len(named), 3, named)
+        for path in named:
+            with self.subTest(path=path.relative_to(ROOT).as_posix()):
+                text = " ".join(path.read_text(encoding="utf-8").split())
+                self.assertIn("--new-keys", text)
+                self.assertIn("one-time key", text)
+
+    def test_the_manual_install_and_node_readme_give_the_limit_and_the_way_out(self) -> None:
+        for name in ("docs/user-manual.md", "docs/install.md", "install/node/README.md"):
+            with self.subTest(name=name):
+                text = self.flat(name)
+                self.assertIn(self.REPEATS, text)
+                self.assertIn("haprion-node-key", text)
+                self.assertIn("--new-keys", text)
+
+    def test_the_recovery_gives_a_node_prepared_by_hand_new_keys_through_the_node_key_command(
+        self,
+    ) -> None:
+        text = self.flat("docs/DISASTER-RECOVERY.md")
+        start = text.index("**Then the nodes.**")
+        section = text[start : text.index("**Then:**", start)]
+        self.assertIn("also one prepared by hand", section)
+        self.assertIn("A node prepared by hand takes the same three steps", section)
+        self.assertNotIn("MANAGER_HOST_KEY", section)
+        self.assertIn("Do not run `04-node-prepare` again for new keys", section)
+        self.assertIn("is refused by a manager that already has the node", section)
+
+    def test_a_used_block_of_a_known_node_is_not_said_to_be_addable_again(self) -> None:
+        text = self.flat("docs/user-manual.md")
+        start = text.index("Add the node again with the same block")
+        paragraph = text[start : text.index("The one-time key is valid for 24 hours", start)]
+        self.assertIn("already has", paragraph)
+        self.assertIn("haprion-node-key --again", paragraph)
+
+    def test_the_fetch_keys_have_one_name_in_the_manual_and_the_install_guide(self) -> None:
+        for name in ("docs/user-manual.md", "docs/install.md"):
+            with self.subTest(name=name):
+                text = self.flat(name)
+                for other in (
+                    "node's two lines",
+                    "keys the node fetches with",
+                    "the node's two keys",
+                ):
+                    self.assertNotIn(other, text)

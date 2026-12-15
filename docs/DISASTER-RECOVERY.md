@@ -102,7 +102,7 @@ Update the node package first on each node (`sudo apt install haprion-node`); an
 
 - A node that fetched a release after the break-in may have run what the intruder published, as root. Install
   it again as a new node, as under *A node you suspect is compromised*.
-- Every other node (one that fetched nothing after the break-in), one at a time:
+- Every other node (one that fetched nothing after the break-in), also one prepared by hand, one at a time:
   1. Make its SSH host key new: `sudo rm /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub`,
      `sudo ssh-keygen -A`, then `sudo systemctl restart ssh.socket` (`ssh.service` when the socket is not
      active).
@@ -112,8 +112,10 @@ Update the node package first on each node (`sudo apt install haprion-node`); an
      A node the manager has keeps its place and gets the new keys. A cluster the manager does not have is created
      with *Create cluster* and its first node's block, with the cluster ID and VIP it had; the others go in with
      *Add a node*.
-- A node prepared by hand: run `04-node-prepare` again with the new `MANAGER_HOST_KEY`, which `03-manager-keys`
-  prints.
+
+  A node prepared by hand takes the same three steps: the `haprion-node` package has `haprion-node-key`. Do not run
+  `04-node-prepare` again for new keys: it keeps the ones the node has, and its block (`haproxy-node-v1:`, with no
+  one-time key) is refused by a manager that already has the node. The node is joined, like the others, from step 3.
 
 **Then:**
 

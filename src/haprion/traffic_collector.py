@@ -1814,6 +1814,7 @@ _WAF_NAMED_AFTER = re.compile(
 #
 WAF_NAMED_VALUE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*(?::[^=]*)?")
 MAX_WAF_FIELD = 256
+MAX_WAF_DOUBLED = 2048
 MAX_WAF_MATCHED = 1024
 MAX_WAF_PATH = 2048
 WAF_CLIENT = re.compile(r"[0-9A-Fa-f.:]{2,64}")
@@ -1988,13 +1989,22 @@ def _waf_data(item: Any) -> tuple[str, str]:
 
 
 def _doubled_name(item: str) -> tuple[str, str] | None:
-    """The name and the value of `<name>=<name>=<value>`; ("", "") for more than one reading; None if it is not that form."""
+    """The name and the value of `<name>=<name>=<value>`; ("", "") for more than one reading; None if it is not that form.
 
-    found = [
-        at
-        for at, character in enumerate(item)
-        if character == "=" and at and item.startswith(item[:at] + "=", at + 1)
-    ]
+    A name over `MAX_WAF_DOUBLED` is not looked for: the requester's text is
+    unbounded, and such a name is no field an exception can hold either.
+    """
+
+    found = []
+    for at, character in enumerate(item[: MAX_WAF_DOUBLED + 1]):
+        if (
+            character == "="
+            and at
+            and 2 * at + 1 < len(item)
+            and item[at + 1] == item[0]
+            and item.startswith(item[:at] + "=", at + 1)
+        ):
+            found.append(at)
     if not found:
         return None
     if len(found) > 1:

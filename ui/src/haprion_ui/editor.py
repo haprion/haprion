@@ -318,8 +318,8 @@ def check_document(
     # A new exception on a part of the request its rule does not read lets
     # nothing through (B605): said as `haprion-objects apply` says it.
     #
-    if unread := waf_scope.unread_new_in(name, document, stored, crs.installed_reads()):
-        return Preview(document=document, problem=unread[0], about_the_object=True)
+    if refused := waf_scope.unread_new_in(name, document, stored, crs.installed_reads()):
+        return Preview(document=document, problem=refused[0], about_the_object=True)
 
     neighbours = []
     for other_name, other_document in others:

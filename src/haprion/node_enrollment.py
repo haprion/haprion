@@ -1260,6 +1260,11 @@ class Outcome:
     #
     keys_replaced: bool = False
     #
+    # A block from a node the cluster already had that carried no new keys: it
+    # repeated what the manager holds, so nothing was replaced (review 26-12-15, K-6).
+    #
+    keys_held: bool = False
+    #
     # A removal publishes before its files are written (B319), so it carries
     # its publication and whether the node stepped down; None elsewhere.
     #
@@ -1389,7 +1394,8 @@ def add(
         files=tuple(change.what for change in changes),
         fingerprint=fingerprint(enrollment.host_key),
         shares_host_key_with=tuple(sharing),
-        keys_replaced=replaced,
+        keys_replaced=replaced and joined,
+        keys_held=replaced and not joined,
     )
 
 

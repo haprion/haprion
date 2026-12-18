@@ -115,6 +115,10 @@ DONE = {"add": "added", "remove": "removed", "host": "host_changed"}
 #
 KEYS_REPLACED = "keys_replaced"
 #
+# The same, from a block that carried no new keys: it repeated what the manager holds.
+#
+KEYS_HELD = "keys_held"
+#
 # Every change to the cluster file takes this as well as its cluster's own
 # lock: two changes to two different clusters would otherwise read the same
 # file and the second rename would lose the first.
@@ -556,7 +560,7 @@ def _comment(request: HelperRequest, outcome: Any) -> str | None:
     if request.operation == DEFINE:
         return f"cluster {request.cluster} created" if action == "add" else None
     node = getattr(getattr(outcome, "node", None), "name", parameters.get("node"))
-    if getattr(outcome, "keys_replaced", False):
+    if getattr(outcome, "keys_replaced", False) or getattr(outcome, "keys_held", False):
         return None
     if action == "add":
         return f"{node} added"
@@ -814,7 +818,9 @@ def main(
     result = outcome.as_dict()
     if request.operation == OPERATION:
         result = {
-            "action": KEYS_REPLACED
+            "action": KEYS_HELD
+            if getattr(outcome, "keys_held", False)
+            else KEYS_REPLACED
             if getattr(outcome, "keys_replaced", False)
             else DONE[str(request.parameters["action"])],
             **result,

@@ -331,6 +331,7 @@ class AJobNamesWhatTheHelperDid(unittest.TestCase):
     CASES = (
         ("add", "added", "Add node", False),
         ("add", "keys_replaced", "Replace node keys", True),
+        ("add", "keys_held", "Confirm node keys", False),
         ("remove", "removed", "Remove node", False),
         ("host", "host_changed", "Change node host", False),
     )
@@ -353,6 +354,14 @@ class AJobNamesWhatTheHelperDid(unittest.TestCase):
                 self.assertEqual(
                     "Keys replaced; the node list is unchanged" in (view.note or ""), says_keys
                 )
+
+    def test_a_block_that_replaced_nothing_says_the_keys_are_in_place(self) -> None:
+        """Review 26-12-15, K-6: the same words as the terminal's."""
+
+        view = self.view("add", "keys_held")
+
+        self.assertIn("The keys of node-c are in place", view.note or "")
+        self.assertNotIn("replaced", (view.note or "").lower())
 
     def test_a_replacement_with_a_deploy_owed_is_captioned_once(self) -> None:
         view = self.view("add", "keys_replaced", owed=True)

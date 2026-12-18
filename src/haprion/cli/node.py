@@ -246,15 +246,19 @@ def main(
             + node_publish.said(result.get("publication"), cluster)
         )
         return 0
-    if result.get("action") == "keys_replaced":
+    if result.get("action") in ("keys_replaced", "keys_held"):
         #
         # The node was already a node of the cluster (B592): nothing was published, so
         # `--deploy` has nothing of this change to roll out.
         #
         behind = result.get("next_command")
         writer.write(
-            f"Replaced the keys of {result.get('node')} ({result.get('host')}) in {cluster}.\n"
-            f"Host key: {result.get('host_key_fingerprint')}\n"
+            (
+                f"The keys of {result.get('node')} ({result.get('host')}) in {cluster} are in place.\n"
+                if result.get("action") == "keys_held"
+                else f"Replaced the keys of {result.get('node')} ({result.get('host')}) in {cluster}.\n"
+            )
+            + f"Host key: {result.get('host_key_fingerprint')}\n"
             + (
                 "WARNING: "
                 + node_enrollment.shared_key_warning(

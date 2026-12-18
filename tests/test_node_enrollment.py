@@ -726,7 +726,8 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
 
             outcome = self.rekey(site, self.new_block(), exit_code=255)
 
-            self.assertTrue(outcome.keys_replaced)
+            self.assertTrue(outcome.keys_held)
+            self.assertFalse(outcome.keys_replaced)
             self.assertEqual(outcome.shares_host_key_with, ())
             self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
             self.assertEqual(len(site_rows(site, "_haprion-pull", "config pull")), 1)
@@ -785,7 +786,9 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
             self.assertIn("sudo haprion-node-key --new-keys", str(caught.exception))
             self.assertNotIn("has expired", str(caught.exception))
             self.assertEqual(site.snapshot(), before)
-            self.assertTrue(site.add(self.old_block()).keys_replaced)
+            repeated = site.add(self.old_block())
+            self.assertTrue(repeated.keys_held)
+            self.assertFalse(repeated.keys_replaced)
             self.assertEqual(self.keys_of(site.known_hosts), [self.OLD[2]])
             for name in ("clusters.yaml", "collector.json"):
                 self.assertEqual(site.snapshot()[name], before[name])
@@ -1428,7 +1431,12 @@ class TheHelper(unittest.TestCase):
         return published(request, cluster, **options)
 
     def run_helper(
-        self, site: Installation, request: str, *, ask: AskNode | None = None
+        self,
+        site: Installation,
+        request: str,
+        *,
+        ask: AskNode | None = None,
+        join_node: enrollment.JoinNode | None = None,
     ) -> tuple[int, dict[str, object] | None, str]:
         out, err = io.StringIO(), io.StringIO()
         policy = site.root / "runtime-policy.yaml"
@@ -1443,6 +1451,7 @@ class TheHelper(unittest.TestCase):
             lock_root=site.root / "locks",
             locations=site.locations,
             ask=ask or answering(),
+            join_node=join_node,
             publish=self.publishing,
         )
         printed = out.getvalue()
@@ -1572,12 +1581,19 @@ class TheHelper(unittest.TestCase):
     def test_a_known_node_answers_keys_replaced_and_publishes_nothing(self) -> None:
         """B592: the node list is unchanged, so no version; a node behind is told a deploy is owed."""
 
+        from tests.test_node_join_manager import PRIVATE
+
         target = ReleaseTarget(version=3, hash="a" * 40)
+
+        def join(_node: Node, _key: str, _document: dict[str, object]) -> NodeResponse:
+            return NodeResponse(exit_code=0, stdout=json.dumps({"ok": True}))
+
         for hash_, behind in (("b" * 40, True), ("a" * 40, False), (None, False)):
             with (
                 self.subTest(hash=hash_),
                 tempfile.TemporaryDirectory() as raw,
                 mock.patch.object(node_helper, "read_target", return_value=target),
+                mock.patch.object(enrollment, "join_document", return_value={"cluster": "alpha"}),
             ):
                 site = Installation(Path(raw))
                 site.add(block(host_key=key(16)))
@@ -1586,7 +1602,9 @@ class TheHelper(unittest.TestCase):
                     "alpha",
                     REQUEST_ID,
                     action="add",
-                    block=enrollment.render(block(host_key=key(16))),
+                    block=enrollment.render(
+                        dataclasses.replace(block(host_key=key(17)), cluster=None, join_key=PRIVATE)
+                    ),
                     host="node-c.example.com",
                 )
 
@@ -1597,14 +1615,14 @@ class TheHelper(unittest.TestCase):
                     status["release"] = None if hash_ is None else {"version": 3, "hash": hash_}
                     return NodeResponse(exit_code=0, stdout=json.dumps(status))
 
-                code, document, err = self.run_helper(site, request, ask=ask)
+                code, document, err = self.run_helper(site, request, ask=ask, join_node=join)
 
                 self.assertEqual((code, err), (0, ""))
                 assert document is not None
                 result = document["result"]
                 assert isinstance(result, dict)
                 self.assertEqual(result["action"], "keys_replaced")
-                self.assertEqual(result["host_key_fingerprint"], enrollment.fingerprint(key(16)))
+                self.assertEqual(result["host_key_fingerprint"], enrollment.fingerprint(key(17)))
                 assert_contract("haprion-cluster-node", json.dumps(document))
                 self.assertEqual(self.published, [])
                 self.assertNotIn("publication", result)
@@ -1613,6 +1631,32 @@ class TheHelper(unittest.TestCase):
                 self.assertEqual(
                     result.get("next_command"), "haprion-deploy -c alpha" if behind else None
                 )
+
+    def test_a_block_that_only_repeats_what_is_held_answers_keys_held(self) -> None:
+        """Review 26-12-15, K-6: no one-time key, the keys the manager holds: nothing was replaced."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            site = Installation(Path(raw))
+            site.add(block(host_key=key(16)))
+            self.published = []
+            request = node_helper.build_request(
+                "alpha",
+                REQUEST_ID,
+                action="add",
+                block=enrollment.render(block(host_key=key(16))),
+                host="node-c.example.com",
+            )
+
+            code, document, err = self.run_helper(site, request)
+
+            self.assertEqual((code, err), (0, ""))
+            assert document is not None
+            result = document["result"]
+            assert isinstance(result, dict)
+            self.assertEqual(result["action"], "keys_held")
+            assert_contract("haprion-cluster-node", json.dumps(document))
+            self.assertEqual(self.published, [])
+            self.assertNotIn("deployment_required", result)
 
     def interrupted_addition(self, site: Installation) -> None:
         """An addition killed after its files were written, before the node answered."""
@@ -1837,6 +1881,37 @@ class TheCommand(unittest.TestCase):
                 self.assertNotIn("certificates yet", text)
                 self.assertEqual("; deploy it: haprion-deploy -c alpha" in text, behind)
                 self.assertEqual("haprion-deploy -c alpha" in text, behind)
+
+    def test_a_block_that_replaced_nothing_does_not_say_it_replaced_the_keys(self) -> None:
+        """Review 26-12-15, K-6: `keys_held` is "in place", and never deploys."""
+
+        def run(_request: str) -> subprocess.CompletedProcess[str]:
+            result = {
+                "action": "keys_held",
+                "node": "node-c",
+                "host": "node-c.example.com",
+                "files": ["root's known_hosts"],
+                "host_key_fingerprint": "SHA256:x",
+            }
+            answer = {"operation": "cluster_node", "result": result}
+            return subprocess.CompletedProcess([], 0, json.dumps(answer), "")
+
+        out = io.StringIO()
+        deployed: list[object] = []
+        code = node_command.main(
+            ["add", "-c", "alpha", "--host", "node-c.example.com", "--deploy"],
+            stdin=io.StringIO(enrollment.render(block())),
+            stdout=out,
+            run=run,
+            then_deploy=lambda *args: deployed.append(args) or 0,
+        )
+
+        self.assertEqual((code, deployed), (0, []))
+        self.assertIn(
+            "The keys of node-c (node-c.example.com) in alpha are in place.", out.getvalue()
+        )
+        self.assertNotIn("Replaced", out.getvalue())
+        self.assertIn("no version was published", out.getvalue())
 
     def test_add_says_a_cloned_host_key_after_the_host_key(self) -> None:
         """Fynd 43 (B335), in the same words as the job page."""

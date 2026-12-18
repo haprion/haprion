@@ -1050,6 +1050,11 @@ def publication_note(job: Job) -> str | None:
     #
     if answer.get("action") == "keys_replaced" and answer.get("deployment_required") is not True:
         notes.append("Keys replaced; the node list is unchanged and nothing was published.")
+    if answer.get("action") == "keys_held":
+        notes.append(
+            f"The keys of {answer.get('node')} are in place; the node list is unchanged and "
+            "nothing was published."
+        )
     shared = answer.get("shares_host_key_with")
     if isinstance(shared, list) and shared:
         names = [str(name) for name in shared]
@@ -1542,6 +1547,7 @@ NO_CLUSTER = "—"
 # words - and by the operation's own name when the payload has no action.
 #
 REPLACED_KEYS = ("Replace node keys", "Replacing node keys", "Replacing the node's keys failed")
+HELD_KEYS = ("Confirm node keys", "Confirming node keys", "Confirming the node's keys failed")
 ACTION_NAMES: dict[tuple[str, str], tuple[str, str, str]] = {
     ("cluster_node", "add"): ("Add node", "Adding node", "Adding the node failed"),
     ("cluster_node", "remove"): ("Remove node", "Removing node", "Removing the node failed"),
@@ -1591,16 +1597,19 @@ def action_names(job: Job) -> tuple[str, str, str] | None:
             if payload.get("regenerate") is True
             else None
         )
-    if job.operation == "cluster_node" and action == "add" and _keys_replaced(job):
-        return REPLACED_KEYS
+    if job.operation == "cluster_node" and action == "add":
+        if _answered(job, "keys_replaced"):
+            return REPLACED_KEYS
+        if _answered(job, "keys_held"):
+            return HELD_KEYS
     return ACTION_NAMES.get((job.operation, action)) if isinstance(action, str) else None
 
 
-def _keys_replaced(job: Job) -> bool:
-    """Whether the helper answered that it replaced a known node's keys, not that it added a node (B594, A-3)."""
+def _answered(job: Job, action: str) -> bool:
+    """Whether the helper answered `action` for a known node's block, not that it added a node (B594, A-3)."""
 
     body = job.result.get("result") if isinstance(job.result, dict) else None
-    return isinstance(body, dict) and body.get("action") == "keys_replaced"
+    return isinstance(body, dict) and body.get("action") == action
 
 
 def failure_label(job: Job, operation: str | None = None, state: str | None = None) -> str:

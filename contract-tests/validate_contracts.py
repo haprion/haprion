@@ -2138,9 +2138,11 @@ def format_errors(errors: list[object]) -> str:
 # Every `action` a schema lists, request or outcome, wherever it sits and however it is
 # written (an enum, a const, a $ref to either), has a valid fixture that carries it: one
 # added without one would pass every check here and be a contract nothing had read (Z-2,
-# S-4). The enums are found by walking the schema, not named in a table. A command listed
-# here must have one under the definition named, or the check would pass on finding
-# nothing to check (S-3).
+# S-4). The enums are found by walking the schema, not named in a table. The check is per
+# schema, not per place in it: a value listed in two places of one schema (`changes[]` and
+# `jobs[]`) counts as covered when a fixture carries it in either, so the fixtures carry it
+# in each (K6-k4). A command listed here must have one under the definition named, or the
+# check would pass on finding nothing to check (S-3).
 #
 MUST_LIST_ACTIONS = {"haprion-cluster-node": "node_result"}
 # A value that cannot have a valid fixture, by command, with the reason.

@@ -724,7 +724,7 @@ def holds_keys(
     ):
         return False
     wanted = [(policy.pull_account, CONFIG_PURPOSE, enrollment.config_pull_key)]
-    if policy.cert_pull_account is not None and policy.certificate_directory(cluster) is not None:
+    if policy.certificate_directory(cluster) is not None:
         wanted.append((policy.cert_pull_account, CERT_PURPOSE, enrollment.cert_pull_key or ""))
     for account, purpose, key_ in wanted:
         held = node_keys(_read(locations.authorized_keys(account)), purpose).get(enrollment.name)
@@ -755,7 +755,7 @@ def changed_in_substance(
 
         return pinned(change.before) != pinned(change.after)
     accounts = (policy.pull_account, policy.cert_pull_account)
-    if change.path in (locations.authorized_keys(a) for a in accounts if a is not None):
+    if change.path in (locations.authorized_keys(a) for a in accounts):
         return Counter(change.before.decode().splitlines()) != Counter(
             change.after.decode().splitlines()
         )
@@ -1131,6 +1131,14 @@ JOINED_BUT_UNVERIFIED = (
     "{node} had joined by then: its block is used up. Add it again with the same block once "
     "it answers over SSH, or make a new block on the node with  sudo haprion-node-key --again"
 )
+#
+# A node the cluster already has: a used block that carries other keys is refused when it is
+# added again (`node_block_used`), so the same block is not the way (K6-4).
+#
+JOINED_BUT_UNVERIFIED_KNOWN = (
+    "{node} had joined by then: its block is used up. Make a new block on the node with "
+    "sudo haprion-node-key --again and add that once it answers over SSH"
+)
 
 
 #
@@ -1217,7 +1225,7 @@ def verify(node: Node, cluster: str, ask: AskNode) -> str | None:
         return (
             f"{node.mgmt_host} did not answer over SSH (exit {response.exit_code}). Check that "
             "the management host's key lines are in the node's authorized_keys and that the "
-            "host key in the block is the node's."
+            "host key in the block is the node's"
         )
     try:
         status = json.loads(response.stdout)
@@ -1428,7 +1436,10 @@ def add(
                 "node_unverified",
                 f"{problem}. "
                 + (
-                    f"The manager's files were put back, but {JOINED_BUT_UNVERIFIED.format(node=node.name)}"
+                    "The manager's files were put back, but "
+                    + (JOINED_BUT_UNVERIFIED_KNOWN if replaced else JOINED_BUT_UNVERIFIED).format(
+                        node=node.name
+                    )
                     if joined
                     else "Nothing was changed."
                 ),

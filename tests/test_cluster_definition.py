@@ -448,6 +448,7 @@ class CreatingACluster(unittest.TestCase):
                 site.add(ask=silent)
 
             self.assertEqual(caught.exception.code, "node_unverified")
+            self.assertNotIn("..", str(caught.exception))
             self.assertEqual(site.snapshot(), before)
             self.assertFalse((site.config_root / "gamma").exists())
             self.assertFalse((site.publish_root / "gamma").exists())

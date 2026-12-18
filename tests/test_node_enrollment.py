@@ -1287,6 +1287,98 @@ def site_rows(site: Installation, account: str, purpose: str) -> list[str]:
     return [row for row in text.splitlines() if row.endswith(f" node-c {purpose}")]
 
 
+class AFailedCheckAdvisesOnlyWhatWorksAndSaysItOnce(unittest.TestCase):
+    """K6-4, K6-k1: a node that joined and then did not answer; no advice the helper refuses, no `..`."""
+
+    OLD = (key(4), key(5), key(6))
+    NEW = (key(14), key(15), key(16))
+
+    def joined(self, _node: Node, _key: str, _document: dict[str, object]) -> NodeResponse:
+        return NodeResponse(exit_code=0, stdout=json.dumps({"ok": True}))
+
+    def added(self, site: Installation, entry: Enrollment, ask: AskNode, host: str) -> None:
+        with mock.patch.object(enrollment, "join_document", return_value={"cluster": "alpha"}):
+            site.add(
+                dataclasses.replace(entry, join_key="x" * 8),
+                host=host,
+                ask=ask,
+                join_node=self.joined,
+            )
+
+    def answers(self) -> dict[str, AskNode]:
+        def reply(**fields: object) -> AskNode:
+            def ask(_node: Node) -> NodeResponse:
+                return NodeResponse(**fields)  # type: ignore[arg-type]
+
+            return ask
+
+        return {
+            "no answer": silent,
+            "not json": reply(exit_code=0, stdout="x"),
+            "not a document": reply(exit_code=0, stdout="[]"),
+            "another node": answering("node-z"),
+            "another cluster": answering("node-c", "beta"),
+        }
+
+    def test_a_known_node_that_joined_is_told_only_to_make_a_new_block(self) -> None:
+        for label, ask in self.answers().items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as raw:
+                site = Installation(Path(raw))
+                site.add(
+                    block(
+                        host_key=self.OLD[2], config_pull_key=self.OLD[0], cert_pull_key=self.OLD[1]
+                    )
+                )
+                before = site.snapshot()
+                new = block(
+                    host_key=self.NEW[2], config_pull_key=self.NEW[0], cert_pull_key=self.NEW[1]
+                )
+
+                with self.assertRaises(EnrollmentError) as caught:
+                    self.added(site, new, ask, "node-c.example.com")
+
+                said = str(caught.exception)
+                self.assertEqual(caught.exception.code, "node_unverified")
+                self.assertIn("sudo haprion-node-key --again", said)
+                self.assertNotIn("same block", said)
+                self.assertNotIn("..", said)
+                self.assertEqual(site.snapshot(), before)
+
+    def test_a_new_node_that_joined_may_be_added_again_with_the_same_block(self) -> None:
+        for label, ask in self.answers().items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as raw:
+                site = Installation(Path(raw))
+
+                with self.assertRaises(EnrollmentError) as caught:
+                    self.added(site, block(), ask, "node-c.example.com")
+
+                said = str(caught.exception)
+                self.assertIn("Add it again with the same block", said)
+                self.assertIn("sudo haprion-node-key --again", said)
+                self.assertNotIn("..", said)
+
+    def test_a_host_change_that_is_not_answered_says_it_once(self) -> None:
+        for label, ask in self.answers().items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as raw:
+                site = Installation(Path(raw))
+                site.add()
+
+                with self.assertRaises(EnrollmentError) as caught:
+                    enrollment.change_host(
+                        site.policy,
+                        site.runtime(),
+                        cluster="alpha",
+                        name="node-c",
+                        host="lb-03.example.com",
+                        ask=ask,
+                        locations=site.locations,
+                        require_secure=False,
+                    )
+
+                self.assertEqual(caught.exception.code, "node_unverified")
+                self.assertNotIn("..", str(caught.exception))
+
+
 class RemovingANode(unittest.TestCase):
     def added(self, raw: str) -> Installation:
         site = Installation(Path(raw))

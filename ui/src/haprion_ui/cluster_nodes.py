@@ -186,8 +186,9 @@ class Addition:
     suggested_host: str
     fingerprint: str
     certificates: bool
-    # The node is one the cluster has, at this host: its keys are replaced (B592).
-    replaces: bool = False
+    # The node is one the cluster has, at this host: its block is for its keys (B592). Named so that
+    # no other row type shares the attribute; a test finds every reader by it.
+    known_node: bool = False
     # What a block with no one-time key can do against a node the cluster has: the engine's
     # own sentences, so the preview and the refusal say one thing (review 26-12-15, F-3).
     note: str | None = None
@@ -200,7 +201,7 @@ class Addition:
         manager holds, which the manager cannot tell before the node answers (review 26-12-15, N-3).
         """
 
-        return self.replaces and self.note is None
+        return self.known_node and self.note is None
 
     @property
     def confirm_sentence(self) -> str:
@@ -226,8 +227,8 @@ def read_addition(
     # The helper's rule (`is_known_node`): the same name at the same host. Such a
     # node is not a ninth, and its block changes only its keys.
     #
-    replaces = any(row.name == enrollment.name and same_host(row.host, chosen) for row in rows)
-    if count >= MAX_NODES and not replaces:
+    known_node = any(row.name == enrollment.name and same_host(row.host, chosen) for row in rows)
+    if count >= MAX_NODES and not known_node:
         raise FormProblem(f"A cluster has at most {MAX_NODES} nodes.")
     return Addition(
         block="".join(block.split()),
@@ -236,11 +237,11 @@ def read_addition(
         suggested_host=enrollment.host,
         fingerprint=node_enrollment.fingerprint(enrollment.host_key),
         certificates=enrollment.cert_pull_key is not None,
-        replaces=replaces,
+        known_node=known_node,
         note=(
             f"{node_enrollment.BLOCK_WITHOUT_KEY}; any other keys are refused and nothing is "
             f"changed. {node_enrollment.NEW_KEYS_ADVICE}"
-            if replaces and enrollment.join_key is None
+            if known_node and enrollment.join_key is None
             else None
         ),
     )

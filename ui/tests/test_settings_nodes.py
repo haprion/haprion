@@ -10,6 +10,7 @@ refused on the page and never reach the worker.
 
 from __future__ import annotations
 
+import ast
 import base64
 import copy
 import html
@@ -87,6 +88,33 @@ def with_eight_nodes() -> list[Any]:
         result["nodes"].append(extra)
     rows[0] = replace(edge, result=result)
     return rows
+
+
+def readers_of_known_node(text: str, *, python: bool) -> list[int]:
+    """The lines that read an attribute called `known_node`, on any object: the Addition's own."""
+
+    if not python:
+        return [
+            number
+            for number, line in enumerate(text.splitlines(), 1)
+            if re.search(r"\.known_node\b", line)
+        ]
+    found = []
+    for node in ast.walk(ast.parse(text)):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr == "known_node"
+            or (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value == "known_node"
+            )
+        ):
+            found.append(node.lineno)
+    return sorted(found)
 
 
 class NodesPage(QueueRouteTestCase):
@@ -370,7 +398,7 @@ class AddingANode(NodesPage):
         self.assertIn("Replace the keys of edge-c", preview.text)
         self.assertIn(node_enrollment.fingerprint(key(1)), preview.text)
         self.assertIn("nothing is published or deployed", preview.text)
-        # A block that repeats the keys held changes none, and the preview cannot tell which.
+        # M-1: a block that repeats the keys held changes none, and the preview cannot tell which.
         self.assertIn("replaced when the block carries new ones", preview.text)
         self.assertIn("repeats the keys the manager holds changes none", preview.text)
         self.assertIn("Type edge-c to replace its keys", preview.text)
@@ -418,13 +446,13 @@ class AddingANode(NodesPage):
     def test_one_sentence_asks_for_the_name_wherever_it_is_asked(self) -> None:
         """N-5: every combination of the block and the node says "add" or "replace" once, from one property."""
 
-        for replaces, note, sentence in (
+        for known_node, note, sentence in (
             (False, None, "Type edge-c to add it."),
             (False, "n", "Type edge-c to add it."),
             (True, "n", "Type edge-c to add it."),
             (True, None, "Type edge-c to replace its keys."),
         ):
-            with self.subTest(replaces=replaces, note=note):
+            with self.subTest(known_node=known_node, note=note):
                 addition = cluster_nodes.Addition(
                     block="b",
                     name="edge-c",
@@ -432,11 +460,11 @@ class AddingANode(NodesPage):
                     suggested_host="edge-c.example.com",
                     fingerprint="f",
                     certificates=True,
-                    replaces=replaces,
+                    known_node=known_node,
                     note=note,
                 )
                 self.assertEqual(addition.confirm_sentence, sentence)
-        # No other source writes the sentence, and none reads the bare `replaces` of an Addition.
+        # No other source writes the sentence, and none reads the bare `known_node` of an Addition.
         source = Path(cluster_nodes.__file__).parent
         for path in sorted(source.rglob("*.py")) + sorted(source.rglob("*.html")):
             if path.name == "cluster_nodes.py":
@@ -444,7 +472,29 @@ class AddingANode(NodesPage):
             with self.subTest(path=path.name):
                 text = path.read_text(encoding="utf-8")
                 self.assertNotIn("replace its keys", text)
-                self.assertNotRegex(text, r"(?:addition|preview)\.replaces\b(?!_)")
+                self.assertEqual(readers_of_known_node(text, python=path.suffix == ".py"), [])
+
+    def test_a_reader_of_replaces_is_found_whatever_its_variable_is_called(self) -> None:
+        """Review 26-12-18, L-2: the attribute is searched for, not the names the readers use today."""
+
+        for name in ("addition", "preview", "a", "self.pending", "node.addition"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    readers_of_known_node(f"x = {name}.known_node\n", python=True), [1]
+                )
+                self.assertEqual(
+                    readers_of_known_node(
+                        f"{{% if {name}.known_node %}}x{{% endif %}}", python=False
+                    ),
+                    [1],
+                )
+        self.assertEqual(readers_of_known_node("x = getattr(a, 'known_node')\n", python=True), [1])
+        self.assertEqual(
+            readers_of_known_node("x = a.known_node_x\ny = s.replace('a')\n", python=True), []
+        )
+        self.assertEqual(
+            readers_of_known_node("{% if a.replaces_keys %}x{% endif %}", python=False), []
+        )
 
     def test_the_refusal_and_the_preview_say_the_same_about_a_block_without_a_key(self) -> None:
         enrollment = node_enrollment.parse(block())

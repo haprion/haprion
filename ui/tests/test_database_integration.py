@@ -9144,6 +9144,24 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
                     sorted(path for _field, path, _n in self.parts(scope)), sorted(covered)
                 )
 
+    def test_a_field_spelt_two_ways_is_one_finding_shown_as_the_commoner(self) -> None:
+        """Follow-up: the page's rows group on the field's key, as the engine and the exceptions do."""
+
+        self.insert_matches(942300, "ARGS:redirectUri", "/a", "/b", "/c")
+        self.insert_matches(942300, "ARGS:redirecturi", "/d")
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            found = [
+                row
+                for row in db.waf_findings(
+                    connection, clusters=["ct-a"], since=self.now - timedelta(days=1)
+                )
+                if row.rule_id == 942300
+            ]
+        self.assertEqual(
+            [(row.field, row.requests, row.clients, row.path_count) for row in found],
+            [("ARGS:redirectUri", 4, 3, 4)],
+        )
+
     def test_an_exception_counts_from_when_it_was_made(self) -> None:
         """P3-8: what an edited or merged exception shows starts at 0, not at the week's start."""
 

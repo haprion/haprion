@@ -70,10 +70,15 @@ def waf_findings(
     The window starts on the hour `since` falls in, which is how they are kept.
     """
 
+    #
+    # A field is one however it is spelt (`proxy_model.waf_field_key`: its lower case),
+    # so the rows are grouped on that, and the spelling shown is the one with the
+    # most requests (the first in order on a tie).
+    #
     with connection.cursor(row_factory=class_row(WafFinding)) as cursor:
         cursor.execute(
             "with paths as ("
-            "  select cluster, object, rule_id, field, observed, "
+            "  select cluster, object, rule_id, lower(field) as fkey, observed, "
             "         sum(requests)::int as requests, "
             "         max(last_seen) as last_seen, "
             "         (array_agg(matched order by last_seen desc))[1] as matched, "
@@ -82,24 +87,39 @@ def waf_findings(
             "    from waf_finding_path "
             "   where cluster = any(%(clusters)s) and hour >= date_trunc('hour', %(since)s, 'UTC') "
             "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s) "
-            "   group by cluster, object, rule_id, field, observed"
+            "   group by cluster, object, rule_id, lower(field), observed"
+            "), spelling as ("
+            "  select distinct on (cluster, object, rule_id, lower(field), observed) "
+            "         cluster, object, rule_id, lower(field) as fkey, observed, field "
+            "    from ("
+            "      select cluster, object, rule_id, field, observed, sum(requests) as requests "
+            "        from waf_finding_path "
+            "       where cluster = any(%(clusters)s) "
+            "         and hour >= date_trunc('hour', %(since)s, 'UTC') "
+            "         and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s) "
+            "       group by cluster, object, rule_id, field, observed"
+            "    ) spelt "
+            "   order by cluster, object, rule_id, lower(field), observed, requests desc, field"
             "), clients as ("
-            "  select cluster, object, rule_id, field, observed, "
+            "  select cluster, object, rule_id, lower(field) as fkey, observed, "
             "         count(distinct nullif(client, ''))::int as clients "
             "    from waf_finding_client "
             "   where cluster = any(%(clusters)s) and hour >= date_trunc('hour', %(since)s, 'UTC') "
             "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s) "
-            "   group by cluster, object, rule_id, field, observed"
+            "   group by cluster, object, rule_id, lower(field), observed"
             ") "
             "select cluster, object, rule_id, field, requests, clients, last_seen, matched, "
             "       paths, path_count, observed "
             "  from ("
-            "    select paths.cluster, paths.object, paths.rule_id, paths.field, paths.requests, "
+            "    select paths.cluster, paths.object, paths.rule_id, spelling.field, "
+            "           paths.requests, "
             "           coalesce(clients.clients, 0) as clients, paths.last_seen, paths.matched, "
             "           paths.paths, paths.path_count, paths.observed, "
             "           row_number() over (partition by paths.observed "
             "                              order by paths.last_seen desc) as place "
-            "      from paths left join clients using (cluster, object, rule_id, field, observed)"
+            "      from paths "
+            "      join spelling using (cluster, object, rule_id, fkey, observed) "
+            "      left join clients using (cluster, object, rule_id, fkey, observed)"
             "  ) ranked "
             " where place <= %(limit)s "
             " order by last_seen desc",

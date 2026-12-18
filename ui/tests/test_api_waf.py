@@ -193,6 +193,7 @@ class TheExceptions(WafCase):
                         "added_at": "2026-10-02T14:00:00+00:00",
                         "in_draft": False,
                         "not_working": True,
+                        "covered_by": None,
                         "let_through": {
                             "counted": True,
                             "requests": 5,
@@ -202,6 +203,19 @@ class TheExceptions(WafCase):
                     }
                 ],
             },
+        )
+
+    def test_an_exception_another_covers_says_by_which(self) -> None:
+        """B597: the wider exception's words, null for the one that covers."""
+
+        document = LOGGING + (
+            "  exceptions: [{rule: 942100, field: 'ARGS:q', paths: [/search]}, {rule: 942100}]\n"
+        )
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=objects_with(document)):
+            listed = self.get("exceptions").json()["result"]["exceptions"]
+        self.assertEqual(
+            [(e["field"], e["covered_by"]) for e in listed],
+            [("ARGS:q", "Everywhere on shop"), (None, None)],
         )
 
     def test_each_route_stays_in_its_cluster(self) -> None:

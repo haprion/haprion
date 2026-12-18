@@ -75,6 +75,8 @@ def _exception(row: ExceptionRow) -> dict[str, Any]:
         "added_at": moment(added) if (added := exception_moment(row.exception)) else None,
         "in_draft": row.in_draft,
         "not_working": row.ineffective,
+        # Where another exception on the object lets through all this one does, else null.
+        "covered_by": row.covered_by or None,
         "let_through": {
             "counted": row.counted,
             "requests": row.requests,

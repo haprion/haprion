@@ -13,7 +13,7 @@
       "description": "The exceptions, by object.",
       "items": {
         "type": "object",
-        "required": ["object", "rule", "kind", "explanation", "message", "severity", "field", "paths", "reason", "added_by", "added_at", "in_draft", "not_working", "let_through"],
+        "required": ["object", "rule", "kind", "explanation", "message", "severity", "field", "paths", "reason", "added_by", "added_at", "in_draft", "not_working", "covered_by", "let_through"],
         "properties": {
           "object": { "type": "string", "description": "Value. The object that carries the exception." },
           "rule": { "type": "integer", "description": "Value. The rule set's number for the rule the exception lets through." },
@@ -28,6 +28,7 @@
           "added_at": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When it was added; null where not recorded." },
           "in_draft": { "type": "boolean", "description": "Value. True where it was made in the draft and is not yet published." },
           "not_working": { "type": "boolean", "description": "Value. True where the rule still matched what the exception covers after it reached the nodes." },
+          "covered_by": { "type": ["string", "null"], "description": "Text. Where another exception on the object lets through all this one does, in words; this one then lets nothing more through. Null where none does." },
           "let_through": {
             "type": "object",
             "description": "What the exception let through over the period.",

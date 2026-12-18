@@ -387,7 +387,7 @@ class AddingANode(NodesPage):
         self.assertEqual(self.queued, [])
 
     def test_a_node_the_cluster_has_is_shown_as_new_keys_and_queued_as_an_addition(self) -> None:
-        """B592: the same block and name, the preview says the keys are replaced."""
+        """B592, B599: the same block and name, the preview says the keys are updated."""
 
         self.rows = with_third_node()
         client = self.client_for()
@@ -399,8 +399,11 @@ class AddingANode(NodesPage):
         self.assertIn(node_enrollment.fingerprint(key(1)), preview.text)
         self.assertIn("nothing is published or deployed", preview.text)
         # M-1: a block that repeats the keys held changes none, and the preview cannot tell which.
-        self.assertIn("replaced when the block carries new ones", preview.text)
-        self.assertIn("repeats the keys the manager holds changes none", preview.text)
+        self.assertIn("Its keys on the manager are updated to the block's", preview.text)
+        self.assertIn("repeats the keys the manager holds changes none.", preview.text)
+        # K7-1, B599: one outcome, so no "replaced", and the job page names no such case.
+        self.assertNotIn("replaced", preview.text)
+        self.assertNotIn("the job says so", preview.text)
         self.assertIn("Type edge-c to update its keys", preview.text)
         self.assertIn(">Update keys of edge-c</button>", preview.text)
         self.assertNotIn("Replace", preview.text)
@@ -430,8 +433,8 @@ class AddingANode(NodesPage):
         self.assertEqual(preview.status_code, 200)
         self.assertIn(html.escape(node_enrollment.BLOCK_WITHOUT_KEY), preview.text)
         self.assertIn("sudo haprion-node-key --new-keys", preview.text)
-        self.assertNotIn("The old keys stop working", preview.text)
-        self.assertNotIn("Its keys on the manager are replaced", preview.text)
+        self.assertNotIn("Keys the block does not carry then stop working", preview.text)
+        self.assertNotIn("Its keys on the manager are updated", preview.text)
         # N-3, B598: heading, confirmation and button say "update" for a node the cluster has.
         self.assertNotIn("Replace", preview.text)
         self.assertNotIn("replace its keys", preview.text)

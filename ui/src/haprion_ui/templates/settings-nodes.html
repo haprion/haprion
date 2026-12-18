@@ -110,7 +110,7 @@
       <li>{{ addition.name }} is a node of {{ cluster }}. {{ addition.note }}.</li>
       <li>The manager then asks the node for its status and takes the change back if it does not answer as {{ addition.name }}. The node list stays as it is, and nothing is published or deployed.</li>
       {% elif addition.updates_keys %}
-      <li>{{ addition.name }} is a node of {{ cluster }}. Its keys on the manager are replaced when the block carries new ones, the new host key being <code>{{ addition.fingerprint }}</code> — compare it with the one the node printed. The old keys then stop working. A block that repeats the keys the manager holds changes none, and the job says so.</li>
+      <li>{{ addition.name }} is a node of {{ cluster }}. Its keys on the manager are updated to the block's, the host key being <code>{{ addition.fingerprint }}</code> — compare it with the one the node printed. Keys the block does not carry then stop working. A block that repeats the keys the manager holds changes none.</li>
       <li>The manager then asks the node for its status and takes the change back if it does not answer as {{ addition.name }}. The node list stays as it is, and nothing is published or deployed.</li>
       {% else %}
       <li>Host key <code>{{ addition.fingerprint }}</code> — compare it with the one the node printed.</li>

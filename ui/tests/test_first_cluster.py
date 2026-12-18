@@ -347,8 +347,10 @@ class TheSteps(NodesPage, BadgeReading):
         )
 
         self.assertIn(
-            "already a node: its keys are replaced when the block carries new ones", shown.text
+            "already a node: its keys are updated to the block's, and nothing else changes",
+            shown.text,
         )
+        self.assertNotIn("replaced", shown.text)
         self.assertIn(">Update keys of edge-c</button>", shown.text)
 
     def test_a_block_without_a_one_time_key_says_so_here_too(self) -> None:
@@ -365,7 +367,7 @@ class TheSteps(NodesPage, BadgeReading):
 
         self.assertIn(html.escape(node_enrollment.BLOCK_WITHOUT_KEY), shown.text)
         self.assertIn("sudo haprion-node-key --new-keys", shown.text)
-        self.assertNotIn("its keys are replaced and nothing else changes", shown.text)
+        self.assertNotIn("its keys are updated to the block's", shown.text)
         self.assertNotIn("Replace", shown.text)
         self.assertIn(">Update keys of edge-c</button>", shown.text)
 

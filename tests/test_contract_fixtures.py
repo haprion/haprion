@@ -22,7 +22,10 @@ def contract_checks() -> Any:
 
 
 def node_schema() -> dict[str, Any]:
-    return json.loads((ROOT / "schemas/v1/haprion-cluster-node.schema.json").read_text())
+    schema: dict[str, Any] = json.loads(
+        (ROOT / "schemas/v1/haprion-cluster-node.schema.json").read_text()
+    )
+    return schema
 
 
 class AnOutcomeCheckThatFindsNothingFails(unittest.TestCase):

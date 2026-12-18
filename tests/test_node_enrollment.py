@@ -920,8 +920,8 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
             site = Installation(Path(raw))
             path = site.locations.authorized_keys("_haprion-pull")
             one, two = f"{key(1)} one\n".encode(), f"{key(2)} two\n".encode()
-            reordered = enrollment.Change(path, one + two, two + one, "a label of any kind")
-            other = enrollment.Change(
+            reordered = change_journal.FileChange(path, one + two, two + one, "a label of any kind")
+            other = change_journal.FileChange(
                 site.root / "other", one + two, two + one, "x's authorized_keys"
             )
 

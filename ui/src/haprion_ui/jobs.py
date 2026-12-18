@@ -1609,12 +1609,20 @@ def action_names(job: Job) -> tuple[str, str, str] | None:
         if _answered(job, "keys_held"):
             return HELD_KEYS
         #
-        # A block for a node the cluster has: until the helper says whether the keys were
-        # replaced or only confirmed, it is neither an addition nor either of those (B598).
+        # A block for a node the cluster has: until the helper answers, it is neither an
+        # addition nor either of those (B598); an answer of its own (`added`: the page's
+        # reading was stale) names the job as it names any other.
         #
-        if payload.get("known_node") is True:
+        if payload.get("known_node") is True and not _answered_any(job):
             return UPDATING_KEYS
     return ACTION_NAMES.get((job.operation, action)) if isinstance(action, str) else None
+
+
+def _answered_any(job: Job) -> bool:
+    """Whether the helper answered at all, with whichever action."""
+
+    body = job.result.get("result") if isinstance(job.result, dict) else None
+    return isinstance(body, dict) and isinstance(body.get("action"), str)
 
 
 def _answered(job: Job, action: str) -> bool:

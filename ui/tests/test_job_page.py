@@ -429,6 +429,37 @@ class AJobForAKnownNodeIsNamedForItsKeysUntilTheHelperAnswers(unittest.TestCase)
 
                 self.assertEqual((jobs.action_names(answered) or ("",))[0], name)
 
+    def test_every_combination_of_form_answer_and_state_has_the_name_the_answer_gives(self) -> None:
+        """Review 26-12-18, S-2: `known_node` names the job only while there is no answer."""
+
+        added = jobs.ACTION_NAMES[("cluster_node", "add")]
+        by_answer = {
+            "added": added,
+            "keys_replaced": jobs.REPLACED_KEYS,
+            "keys_held": jobs.HELD_KEYS,
+        }
+        for known in (True, False, None):
+            for answer in (*by_answer, None):
+                for state in ("pending", "running", "done", "failed", "blocked"):
+                    with self.subTest(known=known, answer=answer, state=state):
+                        payload: dict[str, Any] = {"action": "add"}
+                        if known is not None:
+                            payload["known_node"] = known
+                        result = (
+                            None if answer is None else revert_result(action=answer, node="node-c")
+                        )
+                        row = self.row(payload, state=state, outcome=state, result=result)
+                        if answer is not None:
+                            wanted = by_answer[answer]
+                        elif known is True:
+                            wanted = jobs.UPDATING_KEYS
+                        else:
+                            wanted = added
+
+                        self.assertEqual(jobs.action_names(row), wanted)
+                        if state in ("failed", "blocked"):
+                            self.assertTrue(jobs.failure_label(row).startswith(wanted[2][:-7]))
+
 
 class WhatAFinishedJobStillOwes(unittest.TestCase):
     """A job that reads `Completed` and has left the nodes on the old version.

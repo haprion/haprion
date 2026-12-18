@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "outcome": "done",
+  "operation": "cluster_node",
+  "cluster": "alpha",
+  "request_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+  "warnings": [],
+  "error": null,
+  "result": {
+    "action": "keys_replaced",
+    "cluster": "alpha",
+    "node": "node-c",
+    "host": "node-c.example.com",
+    "files": [
+      "root's known_hosts",
+      "svc-pull's authorized_keys",
+      "svc-cert-pull's authorized_keys",
+      "the traffic collector's known_hosts"
+    ],
+    "host_key_fingerprint": "SHA256:Qm9vdHN0cmFwLWZpbmdlcnByaW50LWV4YW1wbGUtMDA",
+    "deployment_required": true,
+    "next_command": "haprion-deploy -c alpha"
+  }
+}

@@ -29,6 +29,7 @@ from haprion.traffic_collector import (
     JOINING_SECONDS,
     MAX_WAF_DOUBLED,
     RETENTION_DAYS,
+    WAF_MASKED,
     WAF_RAW_FIELDS,
     CollectorConfig,
     CollectorError,
@@ -2074,6 +2075,28 @@ class WafJournalCollectorTests(unittest.TestCase):
                 self.assertEqual(field, name if waf_field(name) else "")
         self.assertGreater(named, 150)
         self.assertGreater(other, 10)
+
+    def test_a_value_is_masked_in_the_ambiguous_form_where_a_candidate_name_carries_a_secret(
+        self,
+    ) -> None:
+        """S-1: `N=N=N=N=v` reads as no field (two readings), and masks where N says a credential."""
+
+        for name in (
+            "REQUEST_COOKIES:sid",
+            "REQUEST_HEADERS:Authorization",
+            "REQUEST_HEADERS:X-Api-Key",
+            "ARGS:password",
+            "ARGS_GET:token",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(_waf_data(f"{name}=" * 4 + "v"), ("", WAF_MASKED))
+        for name in ("ARGS:q", "REQUEST_HEADERS:User-Agent", "ARGS_NAMES:q"):
+            with self.subTest(name=name):
+                self.assertEqual(_waf_data(f"{name}=" * 4 + "v"), ("", f"{name}=" * 4 + "v"))
+        # Over the bound too: the name that may be the doubled one is the one judged.
+        long_name = "ARGS:password=" + "x" * MAX_WAF_DOUBLED
+        text = f"{long_name}={long_name}=v"
+        self.assertEqual(_waf_data(text), ("", WAF_MASKED))
 
     def test_a_name_over_the_bound_is_no_field_and_never_a_shorter_name(self) -> None:
         """O1-P3-3: a field is the whole name the engine logged or none, across `MAX_WAF_DOUBLED`."""

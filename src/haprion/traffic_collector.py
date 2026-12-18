@@ -1967,7 +1967,15 @@ def _waf_data(item: Any) -> tuple[str, str]:
         return "", ""
     doubled = _doubled_name(item)
     if doubled is not None:
-        return _waf_field_and_value(*doubled) if doubled[0] else ("", _kept_text(item))
+        if doubled[0]:
+            return _waf_field_and_value(*doubled)
+        #
+        # Read as no field, but a value is masked where any name the text may
+        # be the doubled form of carries a credential (S1).
+        #
+        if any(_secret_field(_member_name(name)) for name in _doubled_candidates(item)):
+            return "", WAF_MASKED
+        return "", _kept_text(item)
     #
     # The `=` form first: its name is a variable's, which has no space in it,
     # so what a requester writes after it cannot be taken for the other form.
@@ -1994,21 +2002,12 @@ def _doubled_name(item: str) -> tuple[str, str] | None:
     A name over `MAX_WAF_DOUBLED` is no field an exception can hold, and the
     requester's text is unbounded, so it is not looked for at length; but a
     text that may bear one is read as no field, never as a shorter name
-    inside it (`_may_hold_long_doubled_name`).
+    inside it (`_long_doubled_names`).
     """
 
-    if _may_hold_long_doubled_name(item):
+    if _long_doubled_names(item):
         return "", ""
-    found = []
-    for at, character in enumerate(item[: MAX_WAF_DOUBLED + 1]):
-        if (
-            character == "="
-            and at
-            and 2 * at + 1 < len(item)
-            and item[at + 1] == item[0]
-            and item.startswith(item[:at] + "=", at + 1)
-        ):
-            found.append(at)
+    found = _short_doubled_at(item)
     if not found:
         return None
     if len(found) > 1:
@@ -2016,26 +2015,55 @@ def _doubled_name(item: str) -> tuple[str, str] | None:
     return item[: found[0]], item[2 * found[0] + 2 :]
 
 
-def _may_hold_long_doubled_name(item: str) -> bool:
-    """Whether `item` may be `<name>=<name>=<value>` with a name over `MAX_WAF_DOUBLED`.
+def _short_doubled_at(item: str) -> list[int]:
+    """Where a name of at most `MAX_WAF_DOUBLED` characters ends, for every reading of `item`."""
+
+    return [
+        at
+        for at, character in enumerate(item[: MAX_WAF_DOUBLED + 1])
+        if (
+            character == "="
+            and at
+            and 2 * at + 1 < len(item)
+            and item[at + 1] == item[0]
+            and item.startswith(item[:at] + "=", at + 1)
+        )
+    ]
+
+
+def _doubled_candidates(item: str) -> list[str]:
+    """Every name `item` may be the doubled form of, for a text read as no field.
+
+    A value is masked where any of them carries a credential (S1): what the
+    text says it is cannot be told, so it is treated as any of them.
+    """
+
+    return [item[:at] for at in _short_doubled_at(item)] + _long_doubled_names(item)
+
+
+def _long_doubled_names(item: str) -> list[str]:
+    """The names over `MAX_WAF_DOUBLED` that `item` may be `<name>=<name>=<value>` with.
 
     Only a text of more than twice that can. The candidates are the `=` that
     begin a repeat of the text's own start; a check that is costly for a text
-    built to make it so is given up after a few, and then it may.
+    built to make it so is given up after a few, and then every one tried may.
     """
 
     if len(item) <= 2 * MAX_WAF_DOUBLED + 2:
-        return False
+        return []
     start = item[:32]
+    names: list[str] = []
     tried = 0
     at = item.find("=", MAX_WAF_DOUBLED + 1)
     while at != -1 and 2 * at + 1 < len(item):
         if item.startswith(start, at + 1):
             tried += 1
-            if tried > 16 or item.startswith(item[:at] + "=", at + 1):
-                return True
+            if tried > 16:
+                return [*names, item[:at]]
+            if item.startswith(item[:at] + "=", at + 1):
+                names.append(item[:at])
         at = item.find("=", at + 1)
-    return False
+    return names
 
 
 def _member_name(name: str) -> str:

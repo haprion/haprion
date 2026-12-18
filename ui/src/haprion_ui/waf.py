@@ -29,6 +29,7 @@ from haprion.proxy_model import (
     load_proxy,
     read_document,
     waf_field,
+    waf_field_key,
     waf_rule_refusal,
 )
 
@@ -777,9 +778,9 @@ def counter_scope_for(
     seventh on one rule or one on a rule the installed rule set lacks.
     """
 
-    wanted = (rule, field, tuple(sorted(paths)))
+    wanted = scope_of(rule, field, paths)
     for exception, counter in _counters(object_exceptions(published) or ()).items():
-        if (exception.rule, exception.field, tuple(sorted(exception.paths))) == wanted:
+        if scope_of(exception.rule, exception.field, exception.paths) == wanted:
             return _counter_scope(key, exception, counter) if rule in rules else None
     return None
 
@@ -1149,12 +1150,23 @@ def edit_choices(current: ObjectException, parts: Sequence[WafCountedPart]) -> l
             )
         add("field_paths" if own else "field", current.field, own, unseen, True)
         return choices
-    fields: dict[str, int] = {}
+    #
+    # A field is one however it is spelt (`waf_field_key`); the spelling shown is the one
+    # with the most requests, the first in order on a tie.
+    #
+    spelt: dict[str, dict[str, int]] = {}
     for part in parts:
         if part.field and waf_field(part.field):
-            fields[part.field] = fields.get(part.field, 0) + part.requests
+            by_spelling = spelt.setdefault(waf_field_key(part.field), {})
+            by_spelling[part.field] = by_spelling.get(part.field, 0) + part.requests
+    fields = {
+        sorted(spellings.items(), key=lambda it: (-it[1], it[0]))[0][0]: sum(spellings.values())
+        for spellings in spelt.values()
+    }
     for field, requests in sorted(fields.items(), key=lambda it: (-it[1], it[0]))[:EDIT_FIELDS]:
-        paths = own or _seen_paths(part for part in parts if part.field == field)
+        paths = own or _seen_paths(
+            part for part in parts if waf_field_key(part.field) == waf_field_key(field)
+        )
         if paths:
             add("field_paths", field, paths, f"{requests} of {total} let through.", False)
     if own:
@@ -1166,14 +1178,24 @@ def edit_choices(current: ObjectException, parts: Sequence[WafCountedPart]) -> l
     return choices
 
 
+def scope_of(rule: Any, field: str, paths: Iterable[str]) -> tuple[Any, str, tuple[str, ...]]:
+    """What names an exception on a proxy: its rule, its field (as `waf_field_key` takes it) and its paths."""
+
+    return (rule, waf_field_key(field), tuple(sorted(paths)))
+
+
+def same_field(one: str, other: str) -> bool:
+    return waf_field_key(one) == waf_field_key(other)
+
+
 def _scope(item: Any) -> tuple[Any, str, tuple[str, ...]]:
     if not isinstance(item, Mapping):
         return (None, "", ())
     paths = item.get("paths", [])
-    return (
+    return scope_of(
         item.get("rule"),
         str(item.get("field", "") or ""),
-        tuple(sorted(str(p) for p in paths)) if isinstance(paths, list) else (),
+        (str(p) for p in paths) if isinstance(paths, list) else (),
     )
 
 
@@ -1218,7 +1240,7 @@ def _said(name: str, item: Any, beside: WafException | None = None) -> str:
     seen = _as_exception(item)
     if seen is None:
         return ""
-    if beside is not None and seen.field and seen.field == beside.field:
+    if beside is not None and seen.field and same_field(seen.field, beside.field):
         return ", ".join(seen.paths) if seen.paths else "every path"
     return waf_scope.where(seen.field, seen.paths, name)
 
@@ -1245,7 +1267,11 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
     if new.paths:
         for place, item in enumerate(items):
             seen = _as_exception(item)
-            if seen is None or not seen.paths or (seen.rule, seen.field) != (new.rule, new.field):
+            if (
+                seen is None
+                or not seen.paths
+                or (seen.rule, waf_field_key(seen.field)) != (new.rule, waf_field_key(new.field))
+            ):
                 continue
             paths = sorted({*seen.paths, *new.paths})
             said = _said(name, item, new)
@@ -1356,7 +1382,7 @@ def edited_exception(
     if not isinstance(block, dict):
         raise ValueError(f"{name} has no WAF exceptions")
     listed = list(block.get("exceptions", []))
-    wanted = (rule, field, tuple(sorted(paths)))
+    wanted = scope_of(rule, field, paths)
     place = next((n for n, item in enumerate(listed) if _scope(item) == wanted), None)
     if place is None:
         raise ValueError("that exception is no longer on the proxy")
@@ -1395,7 +1421,7 @@ def without_exception(
     block = canonical_waf(data.get("waf"))
     if not isinstance(block, dict):
         raise ValueError(f"{name} has no WAF exceptions")
-    wanted = (rule, field, tuple(sorted(paths)))
+    wanted = scope_of(rule, field, paths)
     listed = list(block.get("exceptions", []))
     kept = [item for item in listed if _scope(item) != wanted]
     if len(kept) == len(listed):

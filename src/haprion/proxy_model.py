@@ -3665,6 +3665,20 @@ def waf_field(value: str) -> bool:
     return collection in WAF_KEYED_FIELDS and WAF_FIELD_KEY.fullmatch(key) is not None
 
 
+def waf_field_key(field: str) -> str:
+    """What two spellings of a field must share to be one field.
+
+    The engine takes a key of a collection without regard to case, for a
+    field's exception and for a rule's own targets alike (measured 26-12-18:
+    `ARGS:MyParam` takes `myparam` and the reverse, in ARGS, ARGS_GET,
+    ARGS_NAMES, REQUEST_COOKIES, REQUEST_COOKIES_NAMES and REQUEST_HEADERS), and
+    the log can give a key in lower case (a chain's variable, B602). The
+    collection names and the keyless fields are upper case in every spelling.
+    """
+
+    return field.lower()
+
+
 def _waf_path(value: Any, location: str) -> str:
     if not isinstance(value, str) or WAF_PATH.fullmatch(value) is None:
         raise ModelError(

@@ -1232,10 +1232,14 @@ def _waf_counter(exception: WafException, counter: int, definition: crs.Definiti
         variables, operator = _counter_reads(link, index, counter, renamed)
         #
         # The field narrows the rule's first link, as the exception's own
-        # `ctl:ruleRemoveTargetById` takes it from the first link only.
+        # `ctl:ruleRemoveTargetById` takes it from the first link only. The key
+        # in lower case: the engine takes a key of the exception without regard
+        # to case but a variable's selector of `ARGS_NAMES` only as it stores it
+        # (measured 26-12-18, B602: `ARGS_NAMES:Base64_Decode` selected nothing).
         #
         if index == 0 and exception.field:
-            variables = exception.field
+            collection, separator, key = exception.field.partition(":")
+            variables = f"{collection}{separator}{key.lower()}"
         actions = _counter_actions(link, renamed)
         if chained:
             #

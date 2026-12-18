@@ -150,7 +150,7 @@ def waf_finding_matched(
 
     row = connection.execute(
         "select matched from waf_finding_path"
-        " where cluster = %s and object = %s and rule_id = %s and field = %s"
+        " where cluster = %s and object = %s and rule_id = %s and lower(field) = lower(%s)"
         "   and hour >= date_trunc('hour', %s, 'UTC')"
         " order by last_seen desc limit 1",
         (cluster, object_, rule_id, field, since),
@@ -231,17 +231,17 @@ def waf_counted(
             "  (select coalesce(sum(p.requests), 0)::int from waf_finding_path p "
             "    where p.cluster = scope.cluster and p.object = scope.object "
             "      and p.rule_id = scope.counter and p.hour >= date_trunc('hour', %(since)s, 'UTC') "
-            "      and (scope.field = '' or p.field = scope.field) "
+            "      and (scope.field = '' or lower(p.field) = lower(scope.field)) "
             "      and (cardinality(scope.paths) = 0 or p.path = any(scope.paths))), "
             "  (select count(distinct nullif(c.client, ''))::int from waf_finding_client c "
             "    where c.cluster = scope.cluster and c.object = scope.object "
             "      and c.rule_id = scope.counter and c.hour >= date_trunc('hour', %(since)s, 'UTC') "
-            "      and (scope.field = '' or c.field = scope.field) "
+            "      and (scope.field = '' or lower(c.field) = lower(scope.field)) "
             "      and (cardinality(scope.paths) = 0 or c.path = any(scope.paths))), "
             "  (select max(p.last_seen) from waf_finding_path p "
             "    where p.cluster = scope.cluster and p.object = scope.object "
             "      and p.rule_id = scope.counter and p.hour >= date_trunc('hour', %(since)s, 'UTC') "
-            "      and (scope.field = '' or p.field = scope.field) "
+            "      and (scope.field = '' or lower(p.field) = lower(scope.field)) "
             "      and (cardinality(scope.paths) = 0 or p.path = any(scope.paths))) "
             "  from scope",
             {"scopes": Jsonb(listed), "since": since},
@@ -288,7 +288,7 @@ def waf_counted_parts(
             "select field, path, sum(requests)::int from waf_finding_path "
             " where cluster = %(cluster)s and object = %(object)s and rule_id = %(counter)s "
             "   and hour >= date_trunc('hour', %(since)s, 'UTC') "
-            "   and (%(field)s = '' or field = %(field)s) "
+            "   and (%(field)s = '' or lower(field) = lower(%(field)s)) "
             "   and (cardinality(%(likes)s::text[]) = 0 or path like any(%(likes)s::text[])) "
             " group by field, path order by sum(requests) desc, field, path limit %(limit)s",
             {

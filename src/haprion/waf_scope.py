@@ -12,19 +12,21 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
-from haprion.proxy_model import WafException, waf_path_covers
+from haprion.proxy_model import WafException, waf_field_key, waf_path_covers
 
 
 def covers(exception: WafException, rule: int, field: str, paths: Iterable[str]) -> bool:
     """Whether the exception lets the rule through wherever it was found.
 
     The same rule; an exception on no field covers every field and one on a
-    field only that field; an exception on no paths covers every path and one
+    field only that field (a key without regard to case, `waf_field_key`); an exception on no paths covers every path and one
     on paths covers a path that one of them covers (`waf_path_covers`, which
     reads `*` for a segment).
     """
 
-    if rule != exception.rule or (exception.field and exception.field != field):
+    if rule != exception.rule or (
+        exception.field and waf_field_key(exception.field) != waf_field_key(field)
+    ):
         return False
     return not exception.paths or all(
         any(waf_path_covers(pattern, path) for pattern in exception.paths) for path in paths

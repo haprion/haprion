@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 import unittest
 
-from haprion.proxy_model import WafException
+from haprion.proxy_model import WAF_KEYED_FIELDS, WafException
 from haprion.waf_scope import (
     coverage_warnings,
     covering_exceptions,
@@ -82,6 +82,25 @@ class ACoveringExceptionLetsThroughWhatTheOtherDoes(unittest.TestCase):
         self.assertEqual(covering_exceptions(listed), {0: 1, 1: 2})
         self.assertEqual(covering_exceptions([]), {})
         self.assertEqual(covering_exceptions([exception()]), {})
+
+
+class ACollectionKeyIsTheSameInEveryCase(unittest.TestCase):
+    """B602: the engine takes `ARGS:MyParam` and `ARGS:myparam` as one field; the collection is as written."""
+
+    def test_every_keyed_collection(self) -> None:
+        for collection in WAF_KEYED_FIELDS:
+            with self.subTest(collection=collection):
+                held = exception(920230, f"{collection}:MyParam", "/a")
+                self.assertTrue(covers(held, 920230, f"{collection}:myparam", ["/a"]))
+                self.assertTrue(covers(held, 920230, f"{collection}:MYPARAM", ["/a"]))
+                self.assertFalse(covers(held, 920230, f"{collection}:other", ["/a"]))
+                self.assertTrue(
+                    covers_exception(held, exception(920230, f"{collection}:myparam", "/a"))
+                )
+
+    def test_a_keyless_field_and_a_collection_are_what_they_are(self) -> None:
+        self.assertFalse(covers(exception(920230, "ARGS:q"), 920230, "ARGS_GET:q", []))
+        self.assertFalse(covers(exception(920230, "REQUEST_URI"), 920230, "REQUEST_URI_RAW", []))
 
 
 class FollowingEveryWarningLetsThroughTheSame(unittest.TestCase):

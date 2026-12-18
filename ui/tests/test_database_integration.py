@@ -9102,6 +9102,46 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
         self.assertIsNotNone(found[root].last_seen)
         self.assertEqual(self.counted(), {})
 
+    def test_a_field_is_one_whatever_the_case_of_its_key(self) -> None:
+        """B602: a chain's counter logs the key in lower case, the exception may spell it as the request did."""
+
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            for index, field in enumerate(("ARGS:MyParam", "ARGS:myparam")):
+                connection.execute(
+                    "insert into waf_match (event_id, cluster, node, occurred_at, request_id, "
+                    "object, rule_id, field, matched, path, client) values "
+                    "(%s, 'ct-a', 'node-a', %s, %s, 'shop', 331130, %s, 'x', '/m', %s)",
+                    (
+                        os.urandom(32),
+                        self.now - timedelta(minutes=30 + index),
+                        f"shop.{uuid4()}",
+                        field,
+                        f"192.0.2.{20 + index}",
+                    ),
+                )
+            connection.commit()
+        for spelling in ("ARGS:MyParam", "ARGS:myparam", "ARGS:MYPARAM"):
+            scope = db.CounterScope("ct-a", "shop", 331130, spelling, ())
+            with self.subTest(spelling=spelling):
+                found = self.counted(scope)
+                self.assertEqual((found[scope].requests, found[scope].clients), (2, 2))
+                self.assertEqual(
+                    sorted(self.parts(scope)),
+                    [("ARGS:MyParam", "/m", 1), ("ARGS:myparam", "/m", 1)],
+                )
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            self.assertEqual(
+                db.waf_finding_matched(
+                    connection,
+                    cluster="ct-a",
+                    object_="shop",
+                    rule_id=331130,
+                    field="ARGS:MYPARAM",
+                    since=self.now - timedelta(days=1),
+                ),
+                "x",
+            )
+
     def parts(self, scope: db.CounterScope) -> list[tuple[str, str, int]]:
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
             found = db.waf_counted_parts(

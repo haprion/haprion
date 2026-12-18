@@ -17,7 +17,12 @@ from unittest import mock
 import yaml
 from haprion import waf_scope
 from haprion.generate import waf_counter_ids
-from haprion.proxy_model import MAX_WAF_EXCEPTION_PATHS, WafException
+from haprion.proxy_model import (
+    MAX_WAF_EXCEPTION_PATHS,
+    WAF_KEYED_FIELDS,
+    WafException,
+    waf_field_key,
+)
 
 from haprion_ui import waf
 from haprion_ui.db import CounterScope, WafCounted, WafCountedPart
@@ -289,6 +294,113 @@ def part(field: str, path: str, requests: int) -> WafCountedPart:
 
 def current(field: str = "", paths: tuple[str, ...] = ()) -> waf.ObjectException:
     return waf.ObjectException(942100, field, paths, "admin", "2026-10-01T08:00:00Z")
+
+
+class AFieldIsOneWhateverTheCaseOfItsKey(unittest.TestCase):
+    """B602: the engine takes `ARGS:MyParam` and `ARGS:myparam` as one, so everything that compares fields does.
+
+    The log gives a chain's key in lower case; an exception may spell it as
+    the request did. Every collection an exception can name, every reader.
+    """
+
+    SPELLINGS = [(c, f"{c}:MyParam", f"{c}:myparam") for c in WAF_KEYED_FIELDS]
+
+    def test_the_key_is_compared_without_case_and_the_collection_and_keyless_fields_as_written(
+        self,
+    ) -> None:
+        self.assertEqual(waf_field_key("ARGS:MyParam"), waf_field_key("ARGS:myparam"))
+        self.assertNotEqual(waf_field_key("ARGS:q"), waf_field_key("ARGS_GET:q"))
+        self.assertNotEqual(waf_field_key("ARGS:q"), waf_field_key("ARGS:r"))
+        self.assertNotEqual(waf_field_key("REQUEST_URI"), waf_field_key("REQUEST_URI_RAW"))
+
+    def test_covering_reads_them_as_one(self) -> None:
+        for collection, exact, lower in self.SPELLINGS:
+            for held, seen in ((exact, lower), (lower, exact)):
+                with self.subTest(collection=collection, held=held, seen=seen):
+                    one = WafException(942100, held, ("/a",))
+                    self.assertTrue(waf_scope.covers(one, 942100, seen, ["/a"]))
+                    self.assertTrue(
+                        waf_scope.covers_exception(one, WafException(942100, seen, ("/a",)))
+                    )
+                    self.assertEqual(
+                        waf_scope.covering_exceptions(
+                            [one, WafException(942100, seen, ("/a", "/b"))]
+                        ),
+                        {0: 1},
+                    )
+                    self.assertTrue(
+                        waf.let_through([exception(field=held, paths=("/a",))], 942100, seen, "/a")
+                    )
+                    self.assertFalse(
+                        waf.let_through(
+                            [exception(field=held, paths=("/a",))],
+                            942100,
+                            f"{collection}:other",
+                            "/a",
+                        )
+                    )
+
+    def test_adding_merges_into_the_one_with_the_other_spelling(self) -> None:
+        for collection, exact, lower in self.SPELLINGS:
+            with self.subTest(collection=collection):
+                text = document(exception(field=exact, paths=("/b",), **OLD))
+                [merged] = listed(
+                    waf.with_exception("shop", text, exception(field=lower, paths=("/a",), **NEW))
+                )
+                self.assertEqual((merged["field"], merged["paths"]), (exact, ["/a", "/b"]))
+                covering = document(exception(field=exact))
+                result, plan = waf.planned_exception(
+                    "shop", covering, exception(field=lower, paths=("/a",), **NEW)
+                )
+                self.assertEqual((plan.kind, result), ("covered", covering))
+
+    def test_editing_and_removing_find_the_exception_whichever_spelling_names_it(self) -> None:
+        for collection, exact, lower in self.SPELLINGS:
+            with self.subTest(collection=collection):
+                text = document(exception(field=exact, paths=("/a", "/b")))
+                made, plan = waf.edited_exception(
+                    "shop",
+                    text,
+                    narrowed=exception(field=lower, paths=("/a",), **NEW),
+                    rule=942100,
+                    field=lower,
+                    paths=("/a", "/b"),
+                )
+                self.assertEqual(plan.kind, "edited")
+                self.assertEqual(listed(made)[0]["paths"], ["/a"])
+                gone = waf.without_exception(
+                    "shop", text, rule=942100, field=lower, paths=("/b", "/a")
+                )
+                self.assertEqual(listed(gone), [])
+
+    def test_the_counter_is_found_whichever_spelling_names_it(self) -> None:
+        for collection, exact, lower in self.SPELLINGS:
+            with self.subTest(collection=collection):
+                text = document(exception(field=exact, paths=("/a",)))
+                scope = waf.counter_scope_for(
+                    ("alpha", "shop"),
+                    text,
+                    {942100: object()},
+                    rule=942100,
+                    field=lower,
+                    paths=("/a",),
+                )
+                self.assertIsNotNone(scope)
+
+    def test_edit_offers_one_choice_for_the_two_spellings_with_both_counted(self) -> None:
+        for collection, exact, lower in self.SPELLINGS:
+            with self.subTest(collection=collection):
+                found = waf.edit_choices(
+                    current(),
+                    [part(exact, "/a", 3), part(lower, "/a", 4), part(f"{collection}:z", "/a", 1)],
+                )
+                self.assertEqual(
+                    [(c.scope, c.field, c.paths, c.note) for c in found[:2]],
+                    [
+                        ("field_paths", lower, ("/a",), "7 of 8 let through."),
+                        ("field_paths", f"{collection}:z", ("/a",), "1 of 8 let through."),
+                    ],
+                )
 
 
 class WhatEditOffers(unittest.TestCase):

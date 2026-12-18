@@ -3551,6 +3551,9 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             "chain": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n  exceptions:\n"
             "    - rule: 942440\n      paths: [/whole]\n    - rule: 920450\n      paths: [/hx]\n"
             "    - rule: 942130\n      paths: [/whole]\n    - rule: 932200\n      paths: [/whole]",
+            # B602: a field with capitals in its key, in the collection that selects by case.
+            "mixed": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n  exceptions:\n"
+            "    - rule: 932260\n      field: ARGS_NAMES:Base64_Decode",
             # B601: a level 3 rule's counter on an object that blocks at 2 and observes 3.
             "level3": "  mode: block\n  paranoia: 2\n  observe: 3\n  on_engine_error: allow\n"
             "  exceptions:\n    - rule: 920272",
@@ -4056,6 +4059,17 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         [(_, data)] = [d for d in self.counted(marker) if d[0] == 320450]
         self.assertEqual(data, "TX:hc320450_v0_proxy=TX:hc320450_v0_proxy=/proxy/")
 
+    def test_a_counter_selects_a_key_with_capitals_in_every_spelling_of_it(self) -> None:
+        """B602: `ARGS_NAMES:Base64_Decode` selected nothing in the counter, and the exception took both."""
+
+        for sent in ("Base64_Decode", "base64_decode", "BASE64_DECODE"):
+            with self.subTest(sent):
+                marker = uuid.uuid4().hex[:12]
+                answer = self.ask(f"/?{sent}=1&m={marker}", name="mixed", headers=CLIENT_HEADERS)
+                self.assertEqual(answer[0], 403)  # 932236 is not excepted
+                counters = {row[6]: row[7] for row in self.collected(marker, counters=True)}
+                self.assertEqual(counters, {332260: f"ARGS_NAMES:{sent}"})
+
     def test_a_name_with_an_equals_sign_is_no_field(self) -> None:
         """B602: `a%3Db` is the parameter `a=b`; `ARGS:a` is another one."""
 
@@ -4486,6 +4500,9 @@ class WafEngineThatDoesNotAnswer(WafEngineAnswersInTheRealHaproxy):
         self.skipTest("the engine is not running")
 
     def test_a_name_with_an_equals_sign_is_no_field(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_a_counter_selects_a_key_with_capitals_in_every_spelling_of_it(self) -> None:
         self.skipTest("the engine is not running")
 
     def test_a_counter_carries_the_level_of_its_rule(self) -> None:

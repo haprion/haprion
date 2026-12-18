@@ -541,12 +541,12 @@ def edit_waf_exception(request: Request, config: Config, form: Any) -> Response:
         return target
     cluster, name, rule, field, paths = target
     stored, drafted = _object_document(request, config, cluster, name)
-    wanted = (rule, field, tuple(sorted(paths)))
+    wanted = waf.scope_of(rule, field, paths)
     current = next(
         (
             e
             for e in waf.object_exceptions(drafted or stored) or ()
-            if (e.rule, e.field, tuple(sorted(e.paths))) == wanted
+            if waf.scope_of(e.rule, e.field, e.paths) == wanted
         ),
         None,
     )

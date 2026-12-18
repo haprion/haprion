@@ -49,7 +49,7 @@ import re
 import secrets
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -762,6 +762,19 @@ def changed_in_substance(
     return True
 
 
+def changed_files(
+    changes: Sequence[Change], host: str, policy: PathPolicy, locations: Locations
+) -> tuple[str, ...]:
+    """The planned files whose content changes in substance: `files` of every outcome (K6-3).
+
+    `host` is the node's host as the files hold it before the change.
+    """
+
+    return tuple(
+        change.what for change in changes if changed_in_substance(change, host, policy, locations)
+    )
+
+
 def plan_add(
     policy: PathPolicy,
     runtime: RuntimeConfig,
@@ -1429,9 +1442,7 @@ def add(
         # block rewrites a known_hosts line with a new salt, which no reader can see,
         # but a lost pinning or a new address in `from=` is a change.
         #
-        files=tuple(
-            change.what for change in changes if changed_in_substance(change, host, policy, where)
-        ),
+        files=changed_files(changes, host, policy, where),
         fingerprint=fingerprint(enrollment.host_key),
         shares_host_key_with=tuple(sharing),
         keys_updated=replaced,
@@ -1482,14 +1493,13 @@ def remove(
     #
     publication = publish(remaining) if publish is not None else None
     problem = step_down(node, publication, leave, ask) if leave is not None else None
-    with change_journal.transaction(
-        Record("node removal", cluster, tuple(changes)), (locations or Locations()).journal
-    ):
+    where = locations or Locations()
+    with change_journal.transaction(Record("node removal", cluster, tuple(changes)), where.journal):
         change_journal.apply(changes)
     return Outcome(
         node=node,
         cluster=cluster,
-        files=tuple(change.what for change in changes),
+        files=changed_files(changes, node.mgmt_host, policy, where),
         publication=publication,
         step_down=problem,
         stepped_down=None if leave is None else problem is None,
@@ -1515,17 +1525,18 @@ def change_host(
     as far as answering, and the answer must name the node and its cluster.
     """
 
+    where = locations or Locations()
     node, moved, keys, changes = plan_change_host(
         policy,
         runtime,
         cluster=cluster,
         name=name,
         host=host,
-        locations=locations or Locations(),
+        locations=where,
         require_secure=require_secure,
     )
     with change_journal.transaction(
-        Record("node host change", cluster, tuple(changes)), (locations or Locations()).journal
+        Record("node host change", cluster, tuple(changes)), where.journal
     ):
         change_journal.apply(changes)
         problem = verify(moved, cluster, ask)
@@ -1538,7 +1549,7 @@ def change_host(
     return Outcome(
         node=moved,
         cluster=cluster,
-        files=tuple(change.what for change in changes),
+        files=changed_files(changes, node.mgmt_host, policy, where),
         fingerprint=fingerprint(keys[0]),
         previous_host=node.mgmt_host,
     )

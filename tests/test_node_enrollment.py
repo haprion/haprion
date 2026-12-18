@@ -1373,6 +1373,94 @@ def node_status(*, serving: bool, owner: bool = False) -> AskNode:
     return ask
 
 
+class FilesAreTheOnesWhoseContentChangedWhateverTheAction(unittest.TestCase):
+    """K6-3 (B598): `files` lists what changed in substance for a removal and a move as for an addition."""
+
+    LABELS = {
+        "clusters.yaml": "clusters.yaml",
+        "known_hosts": "root's known_hosts",
+        "_haprion-pull/.ssh/authorized_keys": "_haprion-pull's authorized_keys",
+        "_haprion-cert-pull/.ssh/authorized_keys": "_haprion-cert-pull's authorized_keys",
+        "collector.json": "the traffic collector's node list",
+        "collector_known_hosts": "the traffic collector's known_hosts",
+    }
+
+    def run_action(self, site: Installation, action: str) -> Outcome:
+        if action == "remove":
+            return enrollment.remove(
+                site.policy,
+                site.runtime(),
+                cluster="alpha",
+                name="node-c",
+                ask=silent,
+                locations=site.locations,
+                require_secure=False,
+            )
+        return enrollment.change_host(
+            site.policy,
+            site.runtime(),
+            cluster="alpha",
+            name="node-c",
+            host="lb-03.example.com",
+            ask=answering(),
+            locations=site.locations,
+            require_secure=False,
+        )
+
+    def test_a_removal_and_a_move_list_the_files_whose_bytes_changed_and_no_other(self) -> None:
+        def collector_never_pinned_it(site: Installation) -> None:
+            site.collector_known.write_text("")
+
+        def nothing(site: Installation) -> None:
+            return None
+
+        seen = 0
+        for action in ("remove", "move"):
+            for certificates in (True, False):
+                for collector in (True, False):
+                    for setup in (nothing, collector_never_pinned_it):
+                        with (
+                            self.subTest(
+                                action=action,
+                                certificates=certificates,
+                                collector=collector,
+                                setup=setup.__name__,
+                            ),
+                            tempfile.TemporaryDirectory() as raw,
+                        ):
+                            site = Installation(
+                                Path(raw), collector=collector, certificates=certificates
+                            )
+                            site.add()
+                            setup(site)
+                            before = site.snapshot()
+
+                            outcome = self.run_action(site, action)
+
+                            after = site.snapshot()
+                            changed = {
+                                self.LABELS[name]
+                                for name in after
+                                if name in self.LABELS and after[name] != before.get(name)
+                            }
+                            self.assertEqual(set(outcome.files), changed)
+                            self.assertEqual(len(outcome.files), len(set(outcome.files)))
+                            seen += 1
+        self.assertEqual(seen, 16)
+
+    def test_a_removal_without_certificate_distribution_does_not_list_the_cert_account(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = Installation(Path(raw), certificates=False)
+            site.add()
+
+            outcome = self.run_action(site, "remove")
+
+            self.assertNotIn("_haprion-cert-pull's authorized_keys", outcome.files)
+            self.assertIn("_haprion-pull's authorized_keys", outcome.files)
+
+
 class ARemovedNodeStepsDown(unittest.TestCase):
     """B319, Fas 18 finding 73: removed and left running, the node took the VIP."""
 

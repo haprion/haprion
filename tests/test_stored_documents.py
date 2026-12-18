@@ -129,6 +129,17 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
         self.assertIn(f"refused {label}", done.stdout)
         self.assertTrue(done.stdout.rstrip().endswith("outcome: refused"))
 
+    def test_an_exception_for_an_uploaded_file_is_refused_and_named(self) -> None:
+        """B604: a stored object that names `FILES:x` is stopped with the exception in the message."""
+
+        shop = SHOP.replace(
+            "routes:", "waf:\n  exceptions:\n    - {rule: 933110, field: 'FILES:upload'}\nroutes:"
+        )
+        done = self.check(self.committed({**TREE, PROXY + "shop.yaml": shop}), rows_json())
+        self.assertRefused(done, "shop in cluster alpha:")
+        self.assertIn("'FILES:upload' cannot be named", done.stdout)
+        self.assertIn("does not name the field of an upload", done.stdout)
+
     def test_what_the_target_reads_is_counted_and_is_ok(self) -> None:
         rows = rows_json(
             drafts=[

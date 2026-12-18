@@ -22,6 +22,7 @@ from haprion.proxy_model import (
     REDIRECT_STATUS,
     SYSLOG_REFUSED_KEYS,
     TCP_ONLY_KEYS,
+    WAF_KEYED_FIELDS,
     DynamicBlock,
     Health,
     ModelError,
@@ -30,6 +31,7 @@ from haprion.proxy_model import (
     WafException,
     load_proxy,
     name_refusal,
+    waf_field,
 )
 
 MINIMAL = b"""
@@ -131,6 +133,39 @@ class ANoteForWhoeverComesNext(unittest.TestCase):
             with self.subTest(value), self.assertRaises(ModelError) as raised:
                 load_proxy("shop", with_lines(("listen:", f"description: {value}\nlisten:")))
             self.assertIn(word, str(raised.exception))
+
+    def test_an_exception_cannot_name_an_uploaded_file(self) -> None:
+        """B604: the engine names no upload field, so `FILES:x` would be taken and change nothing."""
+
+        for field in ("FILES:upload", "FILES_NAMES:photo.png"):
+            with self.subTest(field=field):
+                document = with_lines(
+                    (
+                        "routes:",
+                        f"waf:\n  exceptions:\n    - {{rule: 933110, field: {field}}}\nroutes:",
+                    )
+                )
+                with self.assertRaises(ModelError) as raised:
+                    load_proxy("shop", document)
+                said = str(raised.exception)
+                self.assertIn(field, said)
+                self.assertIn("does not name the field of an upload", said)
+                self.assertIn("whole rule or a path", said)
+
+    def test_every_collection_an_exception_can_name_was_measured(self) -> None:
+        """B604: a collection joins the list only when the engine was seen to respect an exception for it."""
+
+        measured = {
+            "ARGS",
+            "ARGS_GET",
+            "ARGS_NAMES",
+            "REQUEST_COOKIES",
+            "REQUEST_COOKIES_NAMES",
+            "REQUEST_HEADERS",
+        }
+        unmeasured = {"ARGS_POST"}  # no rule of the rule set reads it in its first link
+        self.assertEqual(set(WAF_KEYED_FIELDS), measured | unmeasured)
+        self.assertFalse(waf_field("FILES:x") or waf_field("FILES_NAMES:x"))
 
     def test_a_waf_exception_keeps_its_reason(self) -> None:
         waf = load_proxy(

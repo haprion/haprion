@@ -10,6 +10,7 @@ from typing import Any
 from unittest import mock
 
 import yaml
+from haprion.proxy_model import ModelError, load_written
 
 from haprion_ui import waf
 from haprion_ui.db import ClusterObjects, FeatureSwitch, ProxyDraft
@@ -154,6 +155,25 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
         self.assertNotIn(
             "large_bodies", yaml.safe_load(build_document(dict(form, waf_large_bodies="")))["waf"]
         )
+
+    def test_an_exception_for_an_uploaded_file_is_refused_with_the_models_reason(self) -> None:
+        """B604: the editor saves through the model, as the command line does."""
+
+        form = dict(
+            DEFAULTS,
+            name="shop",
+            hostnames="shop.example.com",
+            servers="198.51.100.10:8080",
+            waf_mode="log",
+            waf_exceptions=json.dumps([{"rule": 933110, "field": "FILES:upload"}]),
+        )
+        document = build_document(dict(form, redirect_http=False)).replace(
+            "protocol: https", "protocol: http"
+        )
+        with self.assertRaises(ModelError) as raised:
+            load_written("shop", document.encode())
+        self.assertIn("'FILES:upload' cannot be named", str(raised.exception))
+        self.assertIn("does not name the field of an upload", str(raised.exception))
 
     def test_exceptions_the_form_cannot_read_are_refused(self) -> None:
         for carried in ("{", '{"rule": 1}', "[1"):

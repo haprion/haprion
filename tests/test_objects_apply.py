@@ -326,6 +326,24 @@ class ObjectsFromFiles(unittest.TestCase):
         self.assertIn("not a usable object name - capital letters are not allowed", err)
         self.assertIn("not a usable object name - capital letters are not allowed", said)
 
+    def test_an_exception_for_an_uploaded_file_is_refused_with_the_models_reason(self) -> None:
+        """B604: `FILES:x` is taken by no engine, so it is refused here as any model error is."""
+
+        upload = document("shop") + (
+            "waf:\n  mode: block\n  exceptions:\n    - {rule: 933110, field: 'FILES:upload'}\n"
+        )
+        self.write("shop", upload)
+        fakes = Fakes({})
+
+        code, _, err = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root))
+        coded, answer, _ = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root), "--json")
+
+        self.assertEqual((code, coded), (65, 65))
+        self.assertIn("'FILES:upload' cannot be named", err)
+        self.assertIn("does not name the field of an upload", err)
+        self.assertIn("does not name the field of an upload", answer)
+        self.assertEqual(fakes.published, [])
+
     def test_check_refuses_what_the_publish_refuses(self) -> None:
         """K05: it said *Would add* for an object the publish then refused."""
 

@@ -2480,6 +2480,9 @@ own tests run through the engine before a new version is taken.
   paths only.
 - Without `field`, the rule is off for the whole request on those paths. Without `paths`, it is off on
   every path. Without either, it is off on the whole object.
+- An exception can name a parameter (`ARGS`, `ARGS_GET`, `ARGS_NAMES`), a cookie (`REQUEST_COOKIES`,
+  `REQUEST_COOKIES_NAMES`), a header (`REQUEST_HEADERS`) or one of the request's own parts (the address, the
+  path, the query string, the body). An uploaded file cannot be named ([What it does not do](#what-it-does-not-do)).
 - A field name with characters other than letters, digits and `_ . - [ ]` cannot be named. Except the path
   instead.
 - Only the rules that detect can be excepted: CRS 911xxx to 944xxx for requests and 950xxx to 956xxx for
@@ -6738,6 +6741,9 @@ in the section linked.
   932240 the part is the member that made the rule hit; for a rule whose steps name none, 920450 among them,
   *Allow* offers the rule or a path. The rules over the names of the headers give no part either
   ([The WAF engine](#the-waf-engine)).
+- **An exception cannot name an uploaded file.** The engine logs an upload without saying which field it
+  came in, and an exception for `FILES` or `FILES_NAMES` lets nothing through, so it is refused. Allow the
+  rule on a path, or for the whole request, instead.
 - **A parameter name can come back in lower case, and an exception takes every spelling.** The engine reads
   `ARGS:MyParam` and `ARGS:myparam` as one, so an exception for either covers both.
 - **A name with `=` in it gets no part of the request.** A parameter named `a=b` is logged as `a=b`, and

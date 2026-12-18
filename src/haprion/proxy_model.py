@@ -3627,6 +3627,14 @@ MAX_WAF_EXCEPTION_PATHS = 20
 # configuration, where `;`, `,`, quotes and spaces would change what the
 # directive says (measured 26-10-03).
 #
+# Only a collection an exception is known to take is on the list. Measured
+# 26-12-18 with a real request: ARGS, ARGS_GET, ARGS_NAMES, REQUEST_COOKIES,
+# REQUEST_COOKIES_NAMES and REQUEST_HEADERS (B602). ARGS_POST is not measured:
+# no rule of the rule set reads it in its first link. FILES and FILES_NAMES
+# are not here: the engine logs an upload without naming the field, and an
+# exception for `FILES:<name>` or `FILES_NAMES:<name>` let every rule through
+# unchanged (B604), so one that was accepted would do nothing.
+#
 WAF_KEYED_FIELDS = (
     "ARGS",
     "ARGS_GET",
@@ -3635,9 +3643,8 @@ WAF_KEYED_FIELDS = (
     "REQUEST_HEADERS",
     "REQUEST_COOKIES",
     "REQUEST_COOKIES_NAMES",
-    "FILES",
-    "FILES_NAMES",
 )
+WAF_UPLOAD_FIELDS = ("FILES", "FILES_NAMES")
 WAF_KEYLESS_FIELDS = (
     "REQUEST_FILENAME",
     "REQUEST_BASENAME",
@@ -3663,6 +3670,22 @@ def waf_field(value: str) -> bool:
     if not separator:
         return collection in WAF_KEYLESS_FIELDS
     return collection in WAF_KEYED_FIELDS and WAF_FIELD_KEY.fullmatch(key) is not None
+
+
+def waf_field_refusal(value: str) -> str:
+    """Why `value` is not a part of a request an exception may name, or an empty string when it is.
+
+    The text follows `<location>.field`.
+    """
+
+    if waf_field(value):
+        return ""
+    if value.partition(":")[0] in WAF_UPLOAD_FIELDS:
+        return (
+            f"{value!r} cannot be named: the engine does not name the field of an upload, so "
+            "such an exception would change nothing; allow the whole rule or a path instead"
+        )
+    return "must name a part of the request such as ARGS:q or REQUEST_HEADERS:User-Agent"
 
 
 def waf_field_key(field: str) -> str:
@@ -3732,11 +3755,10 @@ def _waf_exception(value: Any, location: str) -> WafException:
     if refusal:
         raise ModelError(f"{location}.rule {refusal}")
     field = data.get("field", "")
-    if not isinstance(field, str) or (field and not waf_field(field)):
-        raise ModelError(
-            f"{location}.field must name a part of the request such as ARGS:q or "
-            "REQUEST_HEADERS:User-Agent"
-        )
+    if not isinstance(field, str):
+        raise ModelError(f"{location}.field must be text such as ARGS:q")
+    if field and (why := waf_field_refusal(field)):
+        raise ModelError(f"{location}.field {why}")
     paths = data.get("paths", [])
     if not isinstance(paths, list) or len(paths) > MAX_WAF_EXCEPTION_PATHS:
         raise ModelError(f"{location}.paths must list at most {MAX_WAF_EXCEPTION_PATHS} paths")

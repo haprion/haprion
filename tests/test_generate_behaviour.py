@@ -5000,7 +5000,7 @@ class ARuleThatNamesNoFieldIsGivenLogTextThatDoes(unittest.TestCase):
         listed = waf_unnamed_rules(self.definitions)
         self.assertEqual(
             listed,
-            (920120, 920121, 920230, 921170, 931130, 932200, 932240, 944150, 944151, 944152),
+            (920230, 921170, 931130, 932200, 932240, 944150, 944151, 944152),
         )
         for rule in (920450, 920451, 922120, 922130, 922150, 931130, 942440, 920272, 942100):
             with self.subTest(rule=rule):

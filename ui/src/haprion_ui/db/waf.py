@@ -8,7 +8,6 @@ from datetime import datetime
 from typing import Any
 
 from haprion import crs
-from haprion.proxy_model import waf_path_covers
 from psycopg import Connection, sql
 from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
@@ -174,6 +173,13 @@ class CounterScope:
     same rule, so a number can pass to another exception when one is removed;
     reading only within what this one covers - its field where it names one,
     its paths where it names any - keeps another's matches off its row.
+
+    It is read from when the exception was made (`at`) where that is later than
+    the window, so one that was edited, merged or put in another's place
+    starts at 0. What stays is the counts' own grain: they are kept per hour,
+    so the hour it was made in counts whole, and a number that moved to an
+    exception made earlier still shows what an exception that went on that
+    number let through inside the overlap of the two scopes.
     """
 
     cluster: str
@@ -181,6 +187,7 @@ class CounterScope:
     counter: int
     field: str
     paths: tuple[str, ...]
+    at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +203,33 @@ def _counted_paths(paths: Sequence[str]) -> list[str]:
     """The paths as the collector stores them: the root also as `//`, which the counter counts."""
 
     return sorted({*paths, *(("//",) if "/" in paths else ())})
+
+
+def _path_regex(path: str) -> str:
+    """A path of an exception as an anchored regular expression: `*` is one non-empty segment.
+
+    The comparison of `proxy_model.waf_path_covers`, which a `like` is not (`%`
+    also matches a `/`), for every reader of a scope's paths.
+    """
+
+    def literal(segment: str) -> str:
+        return "".join(ch if ch.isalnum() else "\\" + ch for ch in segment)
+
+    return (
+        "^"
+        + "/".join("[^/]+" if segment == "*" else literal(segment) for segment in path.split("/"))
+        + "$"
+    )
+
+
+def _path_regexes(paths: Sequence[str]) -> list[str]:
+    return [_path_regex(path) for path in _counted_paths(paths)]
+
+
+def _from(scope: CounterScope, since: datetime) -> datetime:
+    """Where a scope's counts start: the window, or when the exception was made if later."""
+
+    return max(since, scope.at) if scope.at is not None else since
 
 
 def waf_counted(
@@ -217,7 +251,8 @@ def waf_counted(
             "object": scope.object,
             "counter": scope.counter,
             "field": scope.field,
-            "paths": _counted_paths(scope.paths),
+            "paths": _path_regexes(scope.paths) if scope.paths else [],
+            "since": _from(scope, since).isoformat(),
         }
         for index, scope in enumerate(scopes)
     ]
@@ -225,26 +260,27 @@ def waf_counted(
         cursor.execute(
             "with scope as ("
             "  select * from jsonb_to_recordset(%(scopes)s) "
-            "    as s (id int, cluster text, object text, counter int, field text, paths text[])"
+            "    as s (id int, cluster text, object text, counter int, field text, paths text[],"
+            "          since timestamptz)"
             ") "
             "select scope.id, "
             "  (select coalesce(sum(p.requests), 0)::int from waf_finding_path p "
             "    where p.cluster = scope.cluster and p.object = scope.object "
-            "      and p.rule_id = scope.counter and p.hour >= date_trunc('hour', %(since)s, 'UTC') "
+            "      and p.rule_id = scope.counter and p.hour >= date_trunc('hour', scope.since, 'UTC') "
             "      and (scope.field = '' or lower(p.field) = lower(scope.field)) "
-            "      and (cardinality(scope.paths) = 0 or p.path = any(scope.paths))), "
+            "      and (cardinality(scope.paths) = 0 or p.path ~ any(scope.paths))), "
             "  (select count(distinct nullif(c.client, ''))::int from waf_finding_client c "
             "    where c.cluster = scope.cluster and c.object = scope.object "
-            "      and c.rule_id = scope.counter and c.hour >= date_trunc('hour', %(since)s, 'UTC') "
+            "      and c.rule_id = scope.counter and c.hour >= date_trunc('hour', scope.since, 'UTC') "
             "      and (scope.field = '' or lower(c.field) = lower(scope.field)) "
-            "      and (cardinality(scope.paths) = 0 or c.path = any(scope.paths))), "
+            "      and (cardinality(scope.paths) = 0 or c.path ~ any(scope.paths))), "
             "  (select max(p.last_seen) from waf_finding_path p "
             "    where p.cluster = scope.cluster and p.object = scope.object "
-            "      and p.rule_id = scope.counter and p.hour >= date_trunc('hour', %(since)s, 'UTC') "
+            "      and p.rule_id = scope.counter and p.hour >= date_trunc('hour', scope.since, 'UTC') "
             "      and (scope.field = '' or lower(p.field) = lower(scope.field)) "
-            "      and (cardinality(scope.paths) = 0 or p.path = any(scope.paths))) "
+            "      and (cardinality(scope.paths) = 0 or p.path ~ any(scope.paths))) "
             "  from scope",
-            {"scopes": Jsonb(listed), "since": since},
+            {"scopes": Jsonb(listed)},
         )
         rows = cursor.fetchall()
     return {
@@ -265,13 +301,6 @@ class WafCountedPart:
 WAF_COUNTED_PARTS = 500
 
 
-def _like(path: str) -> str:
-    """A path as a `like` pattern: a `*` segment is anything, a `%` or `_` itself."""
-
-    escaped = path.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return escaped.replace("*", "%")
-
-
 def waf_counted_parts(
     connection: Connection[Any], *, scope: CounterScope, since: datetime
 ) -> list[WafCountedPart]:
@@ -282,22 +311,21 @@ def waf_counted_parts(
     root is counted as `/` and `//`; it is one path here.
     """
 
-    wanted = _counted_paths(scope.paths)
     with connection.cursor() as cursor:
         cursor.execute(
             "select field, path, sum(requests)::int from waf_finding_path "
             " where cluster = %(cluster)s and object = %(object)s and rule_id = %(counter)s "
             "   and hour >= date_trunc('hour', %(since)s, 'UTC') "
             "   and (%(field)s = '' or lower(field) = lower(%(field)s)) "
-            "   and (cardinality(%(likes)s::text[]) = 0 or path like any(%(likes)s::text[])) "
+            "   and (cardinality(%(patterns)s::text[]) = 0 or path ~ any(%(patterns)s::text[])) "
             " group by field, path order by sum(requests) desc, field, path limit %(limit)s",
             {
                 "cluster": scope.cluster,
                 "object": scope.object,
                 "counter": scope.counter,
-                "since": since,
+                "since": _from(scope, since),
                 "field": scope.field,
-                "likes": [_like(path) for path in wanted] if scope.paths else [],
+                "patterns": _path_regexes(scope.paths) if scope.paths else [],
                 "limit": WAF_COUNTED_PARTS,
             },
         )
@@ -305,8 +333,6 @@ def waf_counted_parts(
     merged: dict[tuple[str, str], int] = {}
     for field, path, requests in rows:
         shown = "/" if path == "//" else path
-        if scope.paths and not any(waf_path_covers(pattern, shown) for pattern in scope.paths):
-            continue
         merged[(field, shown)] = merged.get((field, shown), 0) + requests
     return [
         WafCountedPart(field, path, requests)

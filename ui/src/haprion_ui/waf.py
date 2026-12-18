@@ -792,6 +792,7 @@ def _counter_scope(key: tuple[str, str], exception: ObjectException, counter: in
         counter=counter,
         field=exception.field,
         paths=exception.paths,
+        at=exception_moment(exception),
     )
 
 

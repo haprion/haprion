@@ -9102,6 +9102,60 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
         self.assertIsNotNone(found[root].last_seen)
         self.assertEqual(self.counted(), {})
 
+    def insert_matches(self, rule: int, field: str, *paths: str) -> None:
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            for index, path in enumerate(paths):
+                connection.execute(
+                    "insert into waf_match (event_id, cluster, node, occurred_at, request_id, "
+                    "object, rule_id, field, matched, path, client) values "
+                    "(%s, 'ct-a', 'node-a', %s, %s, 'shop', %s, %s, 'x', %s, %s)",
+                    (
+                        os.urandom(32),
+                        self.now - timedelta(minutes=30 + index),
+                        f"shop.{uuid4()}",
+                        rule,
+                        field,
+                        path,
+                        f"192.0.2.{100 + index}",
+                    ),
+                )
+            connection.commit()
+
+    def test_a_path_with_a_star_is_read_alike_by_every_reader(self) -> None:
+        """P2-3: `*` is one non-empty segment in the counts, the clients, the last seen and Edit's parts."""
+
+        covered = (
+            "/api/assets/1/thumbnail",
+            "/api/assets/22/thumbnail",
+            "/api/assets/x_y%/thumbnail",
+        )
+        apart = ("/api/assets/1/2/thumbnail", "/api/assets/thumbnail", "/api/assets/1/thumbnails")
+        self.insert_matches(342200, "ARGS:q", *covered, *apart)
+        for patterns in (
+            ("/api/assets/*/thumbnail",),
+            ("/api/assets/*/thumbnail", "/zzz"),
+        ):
+            scope = db.CounterScope("ct-a", "shop", 342200, "ARGS:q", patterns)
+            with self.subTest(patterns=patterns):
+                found = self.counted(scope)[scope]
+                self.assertEqual((found.requests, found.clients), (3, 3))
+                self.assertIsNotNone(found.last_seen)
+                self.assertEqual(
+                    sorted(path for _field, path, _n in self.parts(scope)), sorted(covered)
+                )
+
+    def test_an_exception_counts_from_when_it_was_made(self) -> None:
+        """P3-8: what an edited or merged exception shows starts at 0, not at the week's start."""
+
+        old = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", (), self.now - timedelta(hours=5))
+        new = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", (), self.now + timedelta(hours=1))
+        found = self.counted(old, new)
+        self.assertEqual(found[old].requests, 4)
+        self.assertEqual((found[new].requests, found[new].clients), (0, 0))
+        self.assertIsNone(found[new].last_seen)
+        self.assertEqual(self.parts(new), [])
+        self.assertEqual(len(self.parts(old)), 2)
+
     def test_a_field_is_one_whatever_the_case_of_its_key(self) -> None:
         """B602: a chain's counter logs the key in lower case, the exception may spell it as the request did."""
 

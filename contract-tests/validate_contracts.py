@@ -1136,7 +1136,9 @@ def check_cluster_node_semantics(document: dict[str, object], path: Path) -> Non
     #
     files = result["files"]
     if (result["action"] in ("added", "removed", "host_changed")) != ("clusters.yaml" in files):
-        raise AssertionError(f"{path}: clusters.yaml is listed for a node list change, and only then")
+        raise AssertionError(
+            f"{path}: clusters.yaml is listed for a node list change, and only then"
+        )
     if result["action"] == "keys_replaced" and not files:
         raise AssertionError(f"{path}: a replacement of keys lists no file it rewrote")
 
@@ -2153,9 +2155,12 @@ def actions_without_a_fixture(schema: object, command: str, paths: Sequence[Path
 
     listed: set[str] = set()
     definitions = schema.get("$defs", {}) if isinstance(schema, dict) else {}
-    values = definitions.get(OUTCOME_ACTIONS.get(command, ""), {}).get("properties", {}).get(
-        "action", {}
-    ).get("enum")
+    values = (
+        definitions.get(OUTCOME_ACTIONS.get(command, ""), {})
+        .get("properties", {})
+        .get("action", {})
+        .get("enum")
+    )
     if isinstance(values, list):
         listed.update(str(value) for value in values)
     used: set[str] = set()

@@ -1155,7 +1155,11 @@ class DefiningClusters(unittest.TestCase):
                 operation="cluster_node", cluster="gamma", request_id=REQUEST, payload=payload
             )
 
-        add = {"action": "add", "block": "block-one", "host": "node-c.example.com"}
+        add: dict[str, object] = {
+            "action": "add",
+            "block": "block-one",
+            "host": "node-c.example.com",
+        }
         known = json.loads(node({**add, "known_node": True}).request)
         self.assertEqual(known["parameters"], json.loads(node(add).request)["parameters"])
         for bad in ({**add, "known_node": False}, {**add, "known_node": "yes"}):

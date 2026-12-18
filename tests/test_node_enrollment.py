@@ -2145,7 +2145,9 @@ class TheCommand(unittest.TestCase):
         for files, said in (([], False), (["the traffic collector's known_hosts"], True)):
             with self.subTest(files=files):
 
-                def run(_request: str, files: list[str] = files) -> subprocess.CompletedProcess[str]:
+                def run(
+                    _request: str, files: list[str] = files
+                ) -> subprocess.CompletedProcess[str]:
                     result = {
                         "action": "keys_held",
                         "node": "node-c",
@@ -2165,9 +2167,7 @@ class TheCommand(unittest.TestCase):
                 )
                 text = out.getvalue()
                 self.assertIn("are in place.", text)
-                self.assertEqual(
-                    "Changed: the traffic collector's known_hosts\n" in text, said
-                )
+                self.assertEqual("Changed: the traffic collector's known_hosts\n" in text, said)
                 self.assertEqual("Changed:" in text, said)
 
     def test_add_says_a_cloned_host_key_after_the_host_key(self) -> None:

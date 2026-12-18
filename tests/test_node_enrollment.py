@@ -2331,7 +2331,7 @@ class TheCommand(unittest.TestCase):
     def test_keys_updated_says_so_lists_what_changed_and_never_deploys(self) -> None:
         """B599: one outcome; `Changed:` follows `files`, or `No file changed.`; the tip follows the node."""
 
-        files_cases = (
+        files_cases: tuple[list[str], ...] = (
             [],
             ["root's known_hosts", "_haprion-pull's authorized_keys"],
         )

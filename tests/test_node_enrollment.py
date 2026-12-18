@@ -592,7 +592,7 @@ class AddingANode(unittest.TestCase):
 
 
 class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
-    """B592, N-04: a block from a node the cluster has replaces its keys in place."""
+    """B592, N-04, B599: a block from a node the cluster has updates its keys in place."""
 
     OLD = (key(4), key(5), key(6))
     NEW = (key(14), key(15), key(16))

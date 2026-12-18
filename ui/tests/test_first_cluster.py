@@ -335,7 +335,7 @@ class TheSteps(NodesPage, BadgeReading):
         self.assertEqual(self.pool.nested, [])
 
     def test_a_node_the_cluster_has_is_shown_as_new_keys_here_too(self) -> None:
-        """B592: the guide's second node is Add node, so a known node's block replaces its keys."""
+        """B592, B599: the guide's second node is Add node, so a known node's block updates its keys."""
 
         self.rows = with_third_node()
 

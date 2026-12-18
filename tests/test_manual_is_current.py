@@ -11,7 +11,8 @@ import re
 import unittest
 from pathlib import Path
 
-MANUAL = Path(__file__).resolve().parents[1] / "docs/user-manual.md"
+BASE = Path(__file__).resolve().parents[1]
+MANUAL = BASE / "docs/user-manual.md"
 HISTORY = re.compile(r"\(schema\s+`\d{4}`\)|\bpredates?\b")
 
 
@@ -43,6 +44,25 @@ class TheManualIsCurrent(unittest.TestCase):
             "*Confirm node keys*",
         ):
             self.assertNotIn(gone, text)
+
+    def test_no_document_says_a_known_nodes_block_replaces_its_keys(self) -> None:
+        """B599, review 2026-12-18 K8-k1: every document a reader gets says *update*, as the page does."""
+
+        documents = [
+            *sorted((BASE / "docs").glob("*.md")),
+            *sorted((BASE / "install").rglob("README.md")),
+            BASE / "README.md",
+        ]
+        self.assertIn(BASE / "install/node/README.md", documents)
+        found = []
+        for path in documents:
+            text = " ".join(path.read_text(encoding="utf-8").split())
+            found += [
+                f"{path.relative_to(BASE)}: {gone}"
+                for gone in ("replaces the keys", "replaces its keys", "keys are replaced")
+                if gone in text
+            ]
+        self.assertEqual(found, [])
 
     def test_the_manual_says_what_a_rollback_and_the_observed_figures_need_said(self) -> None:
         """Review 2026-12-06 R09, B558 and B562: a new stored field blocks a way back; two meanings of observed."""

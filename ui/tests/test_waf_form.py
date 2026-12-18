@@ -472,6 +472,36 @@ class TheGroupOnTheEditor(EditorTestCase):
                 **{"action": "save", "waf_engine_error": "allow", "waf_paranoia": "1", **fields},
             )
 
+    COVERED = [
+        {"rule": 942100, "field": "ARGS:q", "paths": ["/search"], "by": "admin"},
+        {"rule": 942100, "by": "admin"},
+    ]
+
+    def test_an_exception_another_covers_is_warned_of_and_the_save_stays_in_the_editor(
+        self,
+    ) -> None:
+        """B597: said where the editor says the rest; nothing is refused, the save goes through."""
+
+        document = stored(yaml.safe_dump({"waf": {"mode": "log", "exceptions": self.COVERED}}))
+        page = self.page(document)
+        self.assertIn('class="preview-notice notice-warning" data-covered-exception', page)
+        self.assertIn(
+            "shop: the exception for 942100 on parameter q on /search is covered by the one "
+            "on everything; it lets nothing more through and can be removed.",
+            page,
+        )
+        answer = self.post(
+            document, waf_mode="log", waf_exceptions=json.dumps(self.COVERED), action="save"
+        )
+        self.assertEqual(answer.status_code, 303, answer.text)
+        self.assertEqual(answer.headers["location"], "/proxies/alpha/shop/edit?saved=1")
+        self.assertEqual(len(self.saved), 1)
+        clean = self.post(
+            document, waf_mode="log", waf_exceptions=json.dumps(self.COVERED[1:]), action="save"
+        )
+        self.assertEqual(clean.headers["location"], "/proxies")
+        self.assertNotIn("data-covered-exception", self.page(stored("waf:\n  mode: log\n")))
+
     def test_an_observed_level_at_or_below_the_strictness_is_refused_and_nothing_saved(
         self,
     ) -> None:

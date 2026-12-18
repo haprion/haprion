@@ -33,6 +33,24 @@ class TheManualIsCurrent(unittest.TestCase):
         ]
         self.assertEqual(found, [])
 
+    def test_the_waf_exceptions_are_told_as_they_are_and_their_corners_are_said(self) -> None:
+        """Pass 27: no "now" or "Before" for a rule's log text, and the corners in *What it does not do*."""
+
+        text = " ".join(MANUAL.read_text(encoding="utf-8").split())
+        waf = text[text.index("## The WAF engine") : text.index("## Certificates")]
+        self.assertNotRegex(waf, r"\bnow name\b|\bBefore, only\b")
+        self.assertIn("The eight busiest parts of the request are offered", waf)
+        limits = text[text.index("## What it does not do") :]
+        for said in (
+            "names a part of the request only when its steps do",
+            "can come back in lower case",
+            "A name with `=` in it gets no part",
+            "multipart_headers_content_types",
+            "*Not run · N*",
+        ):
+            with self.subTest(said=said):
+                self.assertIn(said, limits)
+
     def test_the_manual_names_the_words_a_known_nodes_block_is_met_with(self) -> None:
         """B599: the heading and the button read differently; one word, *update*; the command lists the files."""
 

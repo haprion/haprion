@@ -26,7 +26,7 @@ from haprion.proxy_model import (
 )
 
 from haprion_ui import waf
-from haprion_ui.db import CounterScope, WafCounted, WafCountedPart
+from haprion_ui.db import CounterScope, WafCounted, WafCountedPart, WafCountedParts
 from tests.test_editor_page import SHOP, EditorTestCase
 from tests.test_waf_page import CATALOG, finding, objects
 
@@ -526,6 +526,17 @@ class WhatEditOffers(unittest.TestCase):
                 ("object", "", (), "", True),
             ],
         )
+
+    def test_the_total_is_all_the_counter_saw_and_a_cut_list_says_at_least(self) -> None:
+        """O1-P3-5: the parts beyond the cap are in M, so N is then a lower bound and says so."""
+
+        whole = WafCountedParts(self.PARTS)
+        cut = WafCountedParts(self.PARTS)
+        cut.unlisted = 58
+        self.assertEqual(waf.edit_choices(current(), whole)[0].note, "38 of 42 let through.")
+        found = waf.edit_choices(current(), cut)
+        self.assertEqual(found[0].note, "At least 38 of 100 let through.")
+        self.assertEqual(found[2].note, "At least 42 of 100 let through.")
 
     def test_a_field_on_paths_keeps_its_own_paths_to_take_some_out(self) -> None:
         [only] = waf.edit_choices(current("ARGS:q", ("/b", "/a")), self.PARTS)

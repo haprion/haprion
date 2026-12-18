@@ -321,24 +321,53 @@ class WafCountedPart:
 WAF_COUNTED_PARTS = 500
 
 
+class WafCountedParts(list[WafCountedPart]):
+    """The parts a counter counted, busiest first, and what the cap left out.
+
+    `unlisted` is the requests of the parts beyond `WAF_COUNTED_PARTS`, so that
+    the total a page says is all the counter saw, and a figure taken from the
+    list is known to be a lower bound where there are any.
+    """
+
+    unlisted: int = 0
+
+
 def waf_counted_parts(
     connection: Connection[Any], *, scope: CounterScope, since: datetime
-) -> list[WafCountedPart]:
+) -> WafCountedParts:
     """What the exception's counter counted since then, per part of the request and path.
 
     Within what the exception covers (`CounterScope`), the busiest first and at
     most `WAF_COUNTED_PARTS`: what *Edit* offers to narrow the exception to. The
-    root is counted as `/` and `//`; it is one path here.
+    root is counted as `/` and `//`; it is one path here. A part is one however
+    its field is spelt (`proxy_model.waf_field_key`, grouped before the cap), shown
+    as the spelling with the most requests.
     """
 
     with connection.cursor() as cursor:
         cursor.execute(
-            "select field, path, sum(requests)::int from waf_finding_path "
-            " where cluster = %(cluster)s and object = %(object)s and rule_id = %(counter)s "
-            "   and hour >= date_trunc('hour', %(since)s, 'UTC') "
-            "   and (%(field)s = '' or lower(field) = lower(%(field)s)) "
-            "   and (cardinality(%(patterns)s::text[]) = 0 or path ~ any(%(patterns)s::text[])) "
-            " group by field, path order by sum(requests) desc, field, path limit %(limit)s",
+            "with per as ("
+            "  select field, case when path = '//' then '/' else path end as path, "
+            "         sum(requests)::bigint as n "
+            "    from waf_finding_path "
+            "   where cluster = %(cluster)s and object = %(object)s and rule_id = %(counter)s "
+            "     and hour >= date_trunc('hour', %(since)s, 'UTC') "
+            "     and (%(field)s = '' or lower(field) = lower(%(field)s)) "
+            "     and (cardinality(%(patterns)s::text[]) = 0 or path ~ any(%(patterns)s::text[])) "
+            "   group by field, 2"
+            "), spelling as ("
+            "  select distinct on (lower(field)) lower(field) as fkey, field "
+            "    from (select field, sum(n) as n from per group by field) spelt "
+            "   order by lower(field), n desc, field"
+            "), grouped as ("
+            "  select lower(field) as fkey, path, sum(n)::int as n from per "
+            "   group by lower(field), path order by sum(n) desc, lower(field), path "
+            "   limit %(limit)s"
+            ") "
+            "select spelling.field, grouped.path, grouped.n, "
+            "       (select coalesce(sum(n), 0)::int from per) "
+            "  from grouped join spelling using (fkey) "
+            " order by grouped.n desc, spelling.field, grouped.path",
             {
                 "cluster": scope.cluster,
                 "object": scope.object,
@@ -350,14 +379,9 @@ def waf_counted_parts(
             },
         )
         rows = cursor.fetchall()
-    merged: dict[tuple[str, str], int] = {}
-    for field, path, requests in rows:
-        shown = "/" if path == "//" else path
-        merged[(field, shown)] = merged.get((field, shown), 0) + requests
-    return [
-        WafCountedPart(field, path, requests)
-        for (field, path), requests in sorted(merged.items(), key=lambda it: (-it[1], it[0]))
-    ]
+    found = WafCountedParts(WafCountedPart(field, path, n) for field, path, n, _ in rows)
+    found.unlisted = max(0, rows[0][3] - sum(part.requests for part in found)) if rows else 0
+    return found
 
 
 def deploys_carrying(

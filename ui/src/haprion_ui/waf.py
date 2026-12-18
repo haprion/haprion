@@ -1181,7 +1181,8 @@ def edit_choices(
     """
 
     own = tuple(sorted(current.paths))
-    total = sum(part.requests for part in parts)
+    unlisted = getattr(parts, "unlisted", 0)
+    total = sum(part.requests for part in parts) + unlisted
     unseen = "" if parts else NOTHING_SEEN if counted else NOTHING_COUNTED
     choices: list[EditChoice] = []
 
@@ -1199,7 +1200,12 @@ def edit_choices(
         choices.append(EditChoice(f"c{len(choices)}", scope, field, paths, note, checked))
 
     def of_all(field: str, paths: tuple[str, ...]) -> str:
-        return f"{_kept(parts, field, paths)} of {total} let through."
+        kept = _kept(parts, field, paths)
+        return (
+            f"At least {kept} of {total} let through."
+            if unlisted
+            else f"{kept} of {total} let through."
+        )
 
     if current.field:
         if parts and not own:

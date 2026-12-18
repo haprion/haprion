@@ -9197,10 +9197,7 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
             with self.subTest(spelling=spelling):
                 found = self.counted(scope)
                 self.assertEqual((found[scope].requests, found[scope].clients), (2, 2))
-                self.assertEqual(
-                    sorted(self.parts(scope)),
-                    [("ARGS:MyParam", "/m", 1), ("ARGS:myparam", "/m", 1)],
-                )
+                self.assertEqual(self.parts(scope), [("ARGS:MyParam", "/m", 2)])
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
             self.assertEqual(
                 db.waf_finding_matched(
@@ -9236,6 +9233,35 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
         pattern = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", ("/*",))
         self.assertEqual(self.parts(pattern), [("ARGS:q", "/x", 1)])
         self.assertEqual(self.parts(db.CounterScope("ct-a", "shop", 342999, "", ())), [])
+
+    def test_the_cap_follows_the_field_key_and_the_total_is_all_the_counter_saw(self) -> None:
+        """O1-P3-5 and S-2: groups on `waf_field_key` before the cap; what the cap leaves out is counted."""
+
+        wide = [f"/item/{n}/view" for n in range(300)]
+        self.insert_matches(343000, "ARGS:Wide", *wide)
+        self.insert_matches(343000, "ARGS:wide", *wide)
+        self.insert_matches(343000, "ARGS:z", *[f"/other/{n}" for n in range(400)])
+        scope = db.CounterScope("ct-a", "shop", 343000, "", ())
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            found = db.waf_counted_parts(
+                connection, scope=scope, since=self.now - timedelta(days=1)
+            )
+        self.assertEqual(len(found), db.WAF_COUNTED_PARTS)
+        self.assertEqual({part.field for part in found[:300]}, {"ARGS:Wide"})
+        self.assertEqual([part.requests for part in found[:300]], [2] * 300)
+        self.assertEqual(sum(part.requests for part in found) + found.unlisted, 1000)
+        self.assertEqual(found.unlisted, 200)
+        self.assertEqual(self.counted(scope)[scope].requests, 1000)
+        # A scope narrower than the cap is whole.
+        narrow = db.CounterScope("ct-a", "shop", 343000, "ARGS:wide", ())
+        self.assertEqual(len(self.parts(narrow)), 300)
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            self.assertEqual(
+                db.waf_counted_parts(
+                    connection, scope=narrow, since=self.now - timedelta(days=1)
+                ).unlisted,
+                0,
+            )
 
     def test_only_a_counter_s_clients_carry_their_path(self) -> None:
         with (

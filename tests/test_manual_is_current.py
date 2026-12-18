@@ -14,6 +14,13 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parents[1]
 MANUAL = BASE / "docs/user-manual.md"
 HISTORY = re.compile(r"\(schema\s+`\d{4}`\)|\bpredates?\b")
+# B599: a known node's block updates its keys. Any form of the verb, any case; not
+# "replace one of the manager's keys", which is haprion-node-prepare --key.
+REPLACED_KEYS = re.compile(
+    r"\breplac(?:e|es|ed|ing) (?:the|its|that node's|the node's) keys\b"
+    r"|\bkeys (?:are|were|get) replaced\b",
+    re.IGNORECASE,
+)
 
 
 class TheManualIsCurrent(unittest.TestCase):
@@ -57,12 +64,12 @@ class TheManualIsCurrent(unittest.TestCase):
         found = []
         for path in documents:
             text = " ".join(path.read_text(encoding="utf-8").split())
-            found += [
-                f"{path.relative_to(BASE)}: {gone}"
-                for gone in ("replaces the keys", "replaces its keys", "keys are replaced")
-                if gone in text
-            ]
+            found += [f"{path.relative_to(BASE)}: {m[0]}" for m in REPLACED_KEYS.finditer(text)]
         self.assertEqual(found, [])
+        # K9-k1: the forms a writer reaches for, and the one sentence that must pass.
+        for said in ("Replace the keys", "replacing the keys", "Its keys are replaced"):
+            self.assertRegex(said, REPLACED_KEYS)
+        self.assertNotRegex("install or replace one of the manager's keys", REPLACED_KEYS)
 
     def test_the_manual_says_what_a_rollback_and_the_observed_figures_need_said(self) -> None:
         """Review 2026-12-06 R09, B558 and B562: a new stored field blocks a way back; two meanings of observed."""

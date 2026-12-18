@@ -32,6 +32,7 @@ from haprion.proxy_model import (
     waf_field_key,
     waf_path_covers,
     waf_rule_refusal,
+    waf_scope_key,
 )
 
 from haprion_ui import objects
@@ -1234,9 +1235,9 @@ def edit_choices(
 
 
 def scope_of(rule: Any, field: str, paths: Iterable[str]) -> tuple[Any, str, tuple[str, ...]]:
-    """What names an exception on a proxy: its rule, its field (as `waf_field_key` takes it) and its paths."""
+    """What names an exception on a proxy (`proxy_model.waf_scope_key`, which the model's own check uses)."""
 
-    return (rule, waf_field_key(field), tuple(sorted(paths)))
+    return waf_scope_key(rule, field, paths)
 
 
 def same_field(one: str, other: str) -> bool:

@@ -3702,6 +3702,16 @@ def waf_field_key(field: str) -> str:
     return field.lower()
 
 
+def waf_scope_key(rule: Any, field: str, paths: Iterable[str]) -> tuple[Any, str, tuple[str, ...]]:
+    """What names an exception on a proxy: its rule, its field (as `waf_field_key` takes it) and its paths.
+
+    The model's duplicate check and every reader that finds, edits or removes an exception use
+    this one function, so they agree on when two exceptions are the same.
+    """
+
+    return (rule, waf_field_key(field), tuple(sorted(paths)))
+
+
 def _waf_path(value: Any, location: str) -> str:
     if not isinstance(value, str) or WAF_PATH.fullmatch(value) is None:
         raise ModelError(
@@ -3841,7 +3851,7 @@ def _waf(value: Any, location: str) -> Waf | None:
     exceptions = tuple(
         _waf_exception(item, f"{location}.exceptions[{index}]") for index, item in enumerate(listed)
     )
-    scopes = [(e.rule, e.field, e.paths) for e in exceptions]
+    scopes = [waf_scope_key(e.rule, e.field, e.paths) for e in exceptions]
     if len(set(scopes)) != len(scopes):
         raise ModelError(
             f"{location}.exceptions lets the same rule through on the same scope twice"

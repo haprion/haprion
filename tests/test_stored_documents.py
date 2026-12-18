@@ -140,6 +140,18 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
         self.assertIn("'FILES:upload' cannot be named", done.stdout)
         self.assertIn("does not name the field of an upload", done.stdout)
 
+    def test_a_stored_object_with_two_spellings_of_one_field_is_refused(self) -> None:
+        """O1-P3-1: `ARGS:Q` and `ARGS:q` on one scope are one exception twice."""
+
+        shop = SHOP.replace(
+            "routes:",
+            "waf:\n  exceptions:\n    - {rule: 942100, field: 'ARGS:Q', paths: [/a]}\n"
+            "    - {rule: 942100, field: 'ARGS:q', paths: [/a]}\nroutes:",
+        )
+        done = self.check(self.committed({**TREE, PROXY + "shop.yaml": shop}), rows_json())
+        self.assertRefused(done, "shop in cluster alpha:")
+        self.assertIn("same rule through on the same scope twice", done.stdout)
+
     def test_what_the_target_reads_is_counted_and_is_ok(self) -> None:
         rows = rows_json(
             drafts=[

@@ -1168,6 +1168,28 @@ class TheWafEngineOnAnObject(unittest.TestCase):
         # The same rule on another scope is another exception.
         self.load("waf: {exceptions: [{rule: 942100, paths: [/a]}, {rule: 942100, field: ARGS:q}]}")
 
+    def test_two_spellings_of_one_field_are_the_same_scope_twice(self) -> None:
+        """O1-P3-1: the engine takes a key without regard to case, so the check does (`waf_field_key`)."""
+
+        for collection in WAF_KEYED_FIELDS:
+            for one, other in (
+                (f"{collection}:Q", f"{collection}:q"),
+                (f"{collection}:q", f"{collection}:Q"),
+            ):
+                with self.subTest(one=one, other=other):
+                    self.assertIn(
+                        "twice",
+                        self.refused(
+                            f"waf: {{exceptions: [{{rule: 942100, field: '{one}', paths: [/b, /a]}}, "
+                            f"{{rule: 942100, field: '{other}', paths: [/a, /b]}}]}}"
+                        ),
+                    )
+        # Another collection, rule or path is another exception.
+        self.load(
+            "waf: {exceptions: [{rule: 942100, field: 'ARGS:Q'}, {rule: 942100, field: 'ARGS_GET:q'}, "
+            "{rule: 942100, field: 'ARGS:q', paths: [/a]}, {rule: 942110, field: 'ARGS:q'}]}"
+        )
+
     def test_off_keeps_the_settings_and_inspects_nothing(self) -> None:
         proxy = self.load("waf: {mode: off, paranoia: 3, exceptions: [{rule: 920350}]}")
         assert proxy.waf is not None

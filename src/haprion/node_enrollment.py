@@ -1391,11 +1391,15 @@ def add(
     return Outcome(
         node=node,
         cluster=cluster,
-        files=tuple(change.what for change in changes),
+        #
+        # Only what changed in substance: a repeated block rewrites a known_hosts
+        # line with a new salt and the same pinning, which no reader can see.
+        #
+        files=() if repeat else tuple(change.what for change in changes),
         fingerprint=fingerprint(enrollment.host_key),
         shares_host_key_with=tuple(sharing),
-        keys_replaced=replaced and joined,
-        keys_held=replaced and not joined,
+        keys_replaced=replaced and not repeat,
+        keys_held=replaced and repeat,
     )
 
 

@@ -370,6 +370,9 @@ class AddingANode(NodesPage):
         self.assertIn("Replace the keys of edge-c", preview.text)
         self.assertIn(node_enrollment.fingerprint(key(1)), preview.text)
         self.assertIn("nothing is published or deployed", preview.text)
+        # A block that repeats the keys held changes none, and the preview cannot tell which.
+        self.assertIn("replaced when the block carries new ones", preview.text)
+        self.assertIn("repeats the keys the manager holds changes none", preview.text)
         self.assertIn("Type edge-c to replace its keys", preview.text)
         self.assertIn(">Replace keys of edge-c</button>", preview.text)
         self.assertNotIn("Certificates and configuration are then deployed", preview.text)

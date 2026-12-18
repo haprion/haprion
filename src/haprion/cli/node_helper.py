@@ -777,8 +777,12 @@ def main(
             # removed has nothing left to publish.
             #
             comment = _comment(request, outcome)
+            #
+            # The node's version, not its keys: a node that repeated the keys held can
+            # still have missed versions, so both answers say when a deploy is owed.
+            #
             behind = bool(
-                getattr(outcome, "keys_replaced", False)
+                (getattr(outcome, "keys_replaced", False) or getattr(outcome, "keys_held", False))
                 and _node_behind(runtime, request.cluster, outcome.node, ask)
             )
             #

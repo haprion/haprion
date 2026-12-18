@@ -346,7 +346,9 @@ class TheSteps(NodesPage, BadgeReading):
             block=block("edge-demo", "edge-c", one_time=True),
         )
 
-        self.assertIn("already a node: its keys are replaced", shown.text)
+        self.assertIn(
+            "already a node: its keys are replaced when the block carries new ones", shown.text
+        )
         self.assertIn(">Replace keys of edge-c</button>", shown.text)
 
     def test_a_block_without_a_one_time_key_says_so_here_too(self) -> None:

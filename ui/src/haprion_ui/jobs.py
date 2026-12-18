@@ -616,6 +616,11 @@ def _owed_sentence(job: Job) -> str:
             f"Keys replaced, nothing published. {body.get('node')} still runs an older "
             f"version until {job.cluster} is deployed."
         )
+    if isinstance(body, dict) and body.get("action") == "keys_held":
+        return (
+            f"Keys in place, nothing published. {body.get('node')} still runs an older "
+            f"version until {job.cluster} is deployed."
+        )
     return (
         f"Published, not deployed. The nodes still run the previous version "
         f"until {job.cluster} is deployed."
@@ -1050,7 +1055,7 @@ def publication_note(job: Job) -> str | None:
     #
     if answer.get("action") == "keys_replaced" and answer.get("deployment_required") is not True:
         notes.append("Keys replaced; the node list is unchanged and nothing was published.")
-    if answer.get("action") == "keys_held":
+    if answer.get("action") == "keys_held" and answer.get("deployment_required") is not True:
         notes.append(
             f"The keys of {answer.get('node')} are in place; the node list is unchanged and "
             "nothing was published."

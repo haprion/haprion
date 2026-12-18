@@ -268,7 +268,11 @@ def main(
                 if result.get("shares_host_key_with")
                 else ""
             )
-            + f"Changed: {', '.join(str(item) for item in result.get('files', []))}\n"
+            + (
+                ""
+                if result.get("action") == "keys_held"
+                else f"Changed: {', '.join(str(item) for item in result.get('files', []))}\n"
+            )
             + "The node list is unchanged and no version was published.\n"
             + (
                 f"{result.get('node')} runs an older version than the one published; deploy it: {behind}\n"

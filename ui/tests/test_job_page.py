@@ -363,6 +363,14 @@ class AJobNamesWhatTheHelperDid(unittest.TestCase):
         self.assertIn("The keys of node-c are in place", view.note or "")
         self.assertNotIn("replaced", (view.note or "").lower())
 
+    def test_keys_in_place_with_a_deploy_owed_are_noted_once(self) -> None:
+        """Review 26-12-18, M-3: the follow-up says it; the note does not say it twice."""
+
+        view = self.view("add", "keys_held", owed=True)
+
+        self.assertEqual(view.operation, "Confirm node keys")
+        self.assertNotIn("are in place", view.note or "")
+
     def test_a_replacement_with_a_deploy_owed_is_captioned_once(self) -> None:
         view = self.view("add", "keys_replaced", owed=True)
 
@@ -423,6 +431,24 @@ class WhatAFinishedJobStillOwes(unittest.TestCase):
             "alpha is deployed.",
         )
         self.assertEqual(view.next_command, "haprion-deploy -c alpha")
+
+    def test_keys_held_for_a_node_behind_are_captioned_and_name_the_deploy(self) -> None:
+        """Review 26-12-18, M-3: the deploy tip is about the node's version, whichever keys were held."""
+
+        view = self.view(
+            state="done",
+            outcome="done",
+            operation="cluster_node",
+            result=revert_result(action="keys_held", node="node-c"),
+        )
+
+        self.assertEqual(
+            view.follow_up,
+            "Keys in place, nothing published. node-c still runs an older version until "
+            "alpha is deployed.",
+        )
+        self.assertEqual(view.next_command, "haprion-deploy -c alpha")
+        self.assertNotIn("Published", view.follow_up or "")
 
     def test_a_cluster_that_has_caught_up_is_not_captioned(self) -> None:
         """The rule that was missing, and the reason the line was wrong.

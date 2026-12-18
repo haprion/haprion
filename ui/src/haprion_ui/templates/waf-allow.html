@@ -19,20 +19,27 @@
   <input type="hidden" name="rule" value="{{ rule }}">
   <input type="hidden" name="field" value="{{ field }}">
   {% for path in paths %}<input type="hidden" name="path" value="{{ path }}">{% endfor %}
-  {% macro path_choices() %}<div class="paths">{% for path in paths %}<label><input type="checkbox" name="chosen_path" value="{{ path }}" checked><code>{{ path }}</code></label>{% endfor %}</div>{% endmacro %}
+  {#- The paths a choice offers; one an exception already lets through is greyed and not posted (B597). -#}
+  {% macro path_choices(rows) %}<div class="paths">{% for path, already in rows %}{% if already %}<label class="covered"><input type="checkbox" checked disabled><code>{{ path }}</code><em>already let through</em></label>{% else %}<label><input type="checkbox" name="chosen_path" value="{{ path }}" checked><code>{{ path }}</code></label>{% endif %}{% endfor %}</div>{% endmacro %}
   {#- "the parameter c", "the cookie session", "the path" (26-12-08). -#}
   {% macro field_part() %}{% if field_words[0] %}{{ field_words[0] }} <code>{{ field_words[1] }}</code>{% else %}{{ field_words[1] }}{% endif %}{% endmacro %}
+  {#- What the choice does to the exceptions there are, under its label (B597). -#}
+  {% macro scope_note(choice) %}{% if choice.note %}<span class="scope-note">{{ choice.note }}</span>{% endif %}{% endmacro %}
   <fieldset>
     {% if field %}
-    <label><input type="radio" name="scope" value="field_paths"{% if scope == 'field_paths' %} checked{% endif %}{% if not paths %} disabled{% endif %}> Only in the {{ field_part() }}, on {{ 'this path' if paths | length == 1 else 'these paths' }}</label>
-    {% if paths %}<div class="scope-sub">{{ path_choices() }}</div>{% endif %}
-    <label><input type="radio" name="scope" value="field"{% if scope == 'field' %} checked{% endif %}> Only in the {{ field_part() }}, on every path</label>
+    {% set choice = choices['field_paths'] if paths else none %}
+    <label><input type="radio" name="scope" value="field_paths"{% if scope == 'field_paths' %} checked{% endif %}{% if not paths or not choice.enabled %} disabled{% endif %}> Only in the {{ field_part() }}, on {{ 'this path' if paths | length == 1 else 'these paths' }}</label>
+    {% if paths %}{{ scope_note(choice) }}<div class="scope-sub">{{ path_choices(choice.paths) }}</div>{% endif %}
+    <label><input type="radio" name="scope" value="field"{% if scope == 'field' %} checked{% endif %}{% if not choices['field'].enabled %} disabled{% endif %}> Only in the {{ field_part() }}, on every path</label>
+    {{ scope_note(choices['field']) }}
     {% endif %}
     {% if paths %}
-    <label><input type="radio" name="scope" value="paths"{% if scope == 'paths' %} checked{% endif %}> In the whole request, on {{ 'this path' if paths | length == 1 else 'these paths' }}</label>
-    {% if not field %}<div class="scope-sub">{{ path_choices() }}</div>{% endif %}
+    <label><input type="radio" name="scope" value="paths"{% if scope == 'paths' %} checked{% endif %}{% if not choices['paths'].enabled %} disabled{% endif %}> In the whole request, on {{ 'this path' if paths | length == 1 else 'these paths' }}</label>
+    {{ scope_note(choices['paths']) }}
+    {% if not field %}<div class="scope-sub">{{ path_choices(choices['paths'].paths) }}</div>{% endif %}
     {% endif %}
-    <label><input type="radio" name="scope" value="object"{% if scope == 'object' %} checked{% endif %}> Everywhere on {{ name }}</label>
+    <label><input type="radio" name="scope" value="object"{% if scope == 'object' %} checked{% endif %}{% if not choices['object'].enabled %} disabled{% endif %}> Everywhere on {{ name }}</label>
+    {{ scope_note(choices['object']) }}
   </fieldset>
   <label class="allow-reason">Reason <span class="optional">(optional)</span><input name="reason" value="{{ reason }}" maxlength="200" placeholder="Why this traffic is let through"></label>
   <div class="dialog-buttons"><a class="secondary-button" href="/waf" data-allow-cancel>Cancel</a><button type="submit" class="secondary-button">Allow</button></div>

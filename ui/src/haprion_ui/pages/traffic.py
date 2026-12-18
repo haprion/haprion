@@ -53,6 +53,7 @@ from haprion_ui.traffic_log_scope import log_scope
 from haprion_ui.views import log_freshness_warnings, log_time_filter, posted_form, traffic_marks
 from haprion_ui.waf_work import (
     allow_waf_exception,
+    edit_waf_exception,
     remove_waf_exception,
     shown_choice,
     waf_overview,
@@ -625,6 +626,14 @@ def build_router(config: Config) -> APIRouter:
     @router.post("/waf/allow", response_class=HTMLResponse)
     def waf_allow(request: Request) -> Response:
         return allow_waf_exception(request, config, posted_form(request))
+
+    @router.get("/waf/exceptions/edit", response_class=HTMLResponse)
+    def waf_edit_exception_page(request: Request) -> Response:
+        return edit_waf_exception(request, config, None)
+
+    @router.post("/waf/exceptions/edit", response_class=HTMLResponse)
+    def waf_edit_exception(request: Request) -> Response:
+        return edit_waf_exception(request, config, posted_form(request))
 
     @router.post("/waf/exceptions/remove", response_class=HTMLResponse)
     def waf_remove_exception(request: Request) -> Response:

@@ -1,0 +1,675 @@
+"""WAF exceptions that never cover one another, and *Edit* (B597).
+
+What adding an exception does to the ones an object has, what *Allow…* says of
+each choice, narrowing one in place, and the Exceptions table's marks.
+"""
+
+from __future__ import annotations
+
+import re
+import unittest
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+import yaml
+from haprion import waf_scope
+from haprion.generate import waf_counter_ids
+from haprion.proxy_model import MAX_WAF_EXCEPTION_PATHS, WafException
+
+from haprion_ui import waf
+from haprion_ui.db import CounterScope, WafCounted, WafCountedPart
+from tests.test_editor_page import SHOP, EditorTestCase
+from tests.test_waf_page import CATALOG, finding, objects
+
+OLD: dict[str, Any] = {"by": "old", "at": "2026-10-01T08:00:00Z"}
+NEW: dict[str, Any] = {"by": "new", "at": "2026-12-18T10:00:00Z"}
+
+
+def document(*exceptions: dict[str, Any], mode: str = "log", paranoia: int = 1) -> str:
+    block: dict[str, Any] = {"mode": mode, "exceptions": list(exceptions)}
+    if paranoia != 1:
+        block["paranoia"] = paranoia
+    return SHOP + yaml.safe_dump({"waf": block})
+
+
+def listed(text: str) -> list[dict[str, Any]]:
+    return list(yaml.safe_load(text)["waf"].get("exceptions", []))
+
+
+def exception(rule: int = 942100, field: str = "", paths: tuple[str, ...] = (), **more: Any) -> Any:
+    made: dict[str, Any] = {"rule": rule}
+    if field:
+        made["field"] = field
+    if paths:
+        made["paths"] = list(paths)
+    return {**made, **more}
+
+
+class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
+    def test_what_another_covers_changes_nothing_and_says_by_which(self) -> None:
+        for existing, new in (
+            (exception(), exception(field="ARGS:q", paths=("/a",))),
+            (exception(field="ARGS:q"), exception(field="ARGS:q", paths=("/a",))),
+            (exception(paths=("/a", "/b")), exception(paths=("/b",))),
+            (exception(paths=("/api/*/x",)), exception(paths=("/api/1/x",))),
+        ):
+            with self.subTest(existing=existing, new=new):
+                text = document(existing)
+                result, plan = waf.planned_exception("shop", text, {**new, **NEW})
+                self.assertEqual(result, text)
+                self.assertEqual(plan.kind, "covered")
+                self.assertEqual(len(plan.others), 1)
+                self.assertEqual(waf.with_exception("shop", text, {**new, **NEW}), text)
+
+    def test_the_same_rule_and_field_on_paths_goes_into_the_list_in_its_place(self) -> None:
+        text = document(
+            exception(920350),
+            exception(field="ARGS:q", paths=("/b",), reason="old reason", **OLD),
+            exception(942431, paths=("/z",)),
+        )
+        result = listed(
+            waf.with_exception("shop", text, exception(field="ARGS:q", paths=("/a",), **NEW))
+        )
+        self.assertEqual([e["rule"] for e in result], [920350, 942100, 942431])
+        merged = result[1]
+        self.assertEqual(merged["paths"], ["/a", "/b"])
+        # Made now: *Not working* is measured from `at`, and a hit before it is no sign.
+        self.assertEqual((merged["by"], merged["at"]), ("new", NEW["at"]))
+        self.assertEqual(merged["reason"], "old reason")
+        said = waf.with_exception(
+            "shop", text, exception(field="ARGS:q", paths=("/a",), reason="new reason", **NEW)
+        )
+        self.assertEqual(listed(said)[1]["reason"], "new reason")
+
+    def test_without_a_field_the_paths_merge_too(self) -> None:
+        text = document(exception(paths=("/b",), **OLD))
+        [merged] = listed(waf.with_exception("shop", text, exception(paths=("/a",), **NEW)))
+        self.assertEqual((merged["paths"], merged["by"]), (["/a", "/b"], "new"))
+
+    def test_a_field_and_none_are_not_merged(self) -> None:
+        text = document(exception(field="ARGS:q", paths=("/b",)))
+        result, plan = waf.planned_exception("shop", text, exception(paths=("/a",), **NEW))
+        self.assertEqual((plan.kind, len(listed(result))), ("added", 2))
+
+    def test_a_full_list_is_not_merged_into_and_the_new_one_stands_alone(self) -> None:
+        full = tuple(f"/p{n:02}" for n in range(MAX_WAF_EXCEPTION_PATHS))
+        text = document(exception(paths=full))
+        result, plan = waf.planned_exception("shop", text, exception(paths=("/z",), **NEW))
+        self.assertEqual(plan.kind, "separate")
+        self.assertEqual([e["paths"] for e in listed(result)], [list(full), ["/z"]])
+        # One path fewer in the list and it merges to exactly the most.
+        text = document(exception(paths=full[:-1]))
+        [merged] = listed(waf.with_exception("shop", text, exception(paths=("/z",), **NEW)))
+        self.assertEqual(len(merged["paths"]), MAX_WAF_EXCEPTION_PATHS)
+
+    def test_what_the_new_one_covers_goes_and_it_takes_the_first_ones_place(self) -> None:
+        text = document(
+            exception(920350),
+            exception(field="ARGS:q", paths=("/a",), **OLD),
+            exception(942431, paths=("/z",)),
+            exception(field="ARGS:q", paths=("/c",), **OLD),
+        )
+        made, plan = waf.planned_exception("shop", text, exception(field="ARGS:q", **NEW))
+        result = listed(made)
+        self.assertEqual(plan.kind, "replaced")
+        self.assertEqual(len(plan.others), 2)
+        self.assertEqual(
+            [(e["rule"], e.get("field"), e.get("paths")) for e in result],
+            [(920350, None, None), (942100, "ARGS:q", None), (942431, None, ["/z"])],
+        )
+        self.assertEqual((result[1]["by"], result[1]["at"]), ("new", NEW["at"]))
+
+    def test_the_whole_rule_replaces_every_narrower_one_of_it_only(self) -> None:
+        text = document(
+            exception(field="ARGS:q"),
+            exception(920350, field="ARGS:q"),
+            exception(paths=("/a",)),
+        )
+        result = listed(waf.with_exception("shop", text, exception(**NEW)))
+        self.assertEqual(
+            [(e["rule"], e.get("field")) for e in result], [(942100, None), (920350, "ARGS:q")]
+        )
+
+    def test_no_exception_ends_up_covered_by_another(self) -> None:
+        """The invariant, over every pair of the kinds a dialog makes."""
+
+        kinds = [
+            exception(),
+            exception(field="ARGS:q"),
+            exception(field="ARGS:id"),
+            exception(paths=("/a",)),
+            exception(paths=("/a", "/b")),
+            exception(field="ARGS:q", paths=("/a",)),
+            exception(field="ARGS:q", paths=("/c",)),
+            exception(paths=("/api/*/x",)),
+            exception(paths=("/api/1/x",)),
+        ]
+        for first in kinds:
+            for second in kinds:
+                for third in kinds:
+                    text = document(first)
+                    for new in (second, third):
+                        text = waf.with_exception("shop", text, {**new, **NEW})
+                    found = [
+                        WafException(e["rule"], e.get("field", ""), tuple(e.get("paths", [])))
+                        for e in listed(text)
+                    ]
+                    self.assertEqual(
+                        waf_scope.covering_exceptions(found), {}, (first, second, third)
+                    )
+
+    def test_a_replaced_exception_leaves_the_counters_of_the_rest_in_their_places(self) -> None:
+        text = document(
+            exception(field="ARGS:q", paths=("/a",)),
+            exception(920350),
+            exception(field="ARGS:q", paths=("/c",)),
+        )
+        result = listed(waf.with_exception("shop", text, exception(field="ARGS:q", **NEW)))
+        ids = waf_counter_ids([WafException(e["rule"], e.get("field", "")) for e in result])
+        # 942100 now has one exception, in the first slot; 920350 keeps its own.
+        self.assertEqual(ids, (300000 + 42100, 300000 + 20350))
+
+    def test_an_object_without_the_engine_takes_none(self) -> None:
+        with self.assertRaises(ValueError):
+            waf.with_exception("shop", SHOP, exception(**NEW))
+
+
+class WhatEachChoiceOfAllowSays(unittest.TestCase):
+    def choices(self, *existing: dict[str, Any], paths: tuple[str, ...] = ("/a",)) -> Any:
+        return waf.allow_choices("shop", list(existing), rule=942100, field="ARGS:q", paths=paths)
+
+    def test_a_choice_that_adds_to_one_says_so(self) -> None:
+        found = self.choices(exception(field="ARGS:q", paths=("/b",)))
+        self.assertEqual(found["field_paths"].note, "Added to the exception on parameter q on /b.")
+        self.assertEqual(found["field"].note, "Replaces the exception on parameter q on /b.")
+        self.assertEqual(found["object"].note, "Replaces the exception on parameter q on /b.")
+        self.assertEqual(found["paths"].note, "")
+
+    def test_several_replaced_are_counted(self) -> None:
+        found = self.choices(
+            exception(field="ARGS:q", paths=("/b",)), exception(field="ARGS:q", paths=("/c",))
+        )
+        self.assertEqual(found["field"].note, "Replaces 2 exceptions.")
+
+    def test_a_path_already_let_through_is_greyed_and_a_choice_with_none_left_is_off(self) -> None:
+        found = self.choices(exception(field="ARGS:q", paths=("/a",)), paths=("/a", "/b"))
+        self.assertEqual(found["field_paths"].paths, (("/a", True), ("/b", False)))
+        self.assertTrue(found["field_paths"].enabled)
+        found = self.choices(exception(field="ARGS:q", paths=("/a", "/b")), paths=("/a", "/b"))
+        self.assertFalse(found["field_paths"].enabled)
+        self.assertEqual(found["field_paths"].paths, (("/a", True), ("/b", True)))
+
+    def test_what_another_covers_whole_is_off_and_names_it(self) -> None:
+        found = self.choices(exception(field="ARGS:q"))
+        self.assertFalse(found["field"].enabled)
+        self.assertEqual(
+            found["field"].note, "Already let through by the exception on parameter q, every path."
+        )
+        self.assertFalse(found["field_paths"].enabled)
+        # The whole request is wider than a field: still a choice.
+        self.assertTrue(found["paths"].enabled)
+        self.assertTrue(found["object"].enabled)
+
+    def test_a_full_list_says_it_stands_alone(self) -> None:
+        full = tuple(f"/p{n:02}" for n in range(MAX_WAF_EXCEPTION_PATHS))
+        found = self.choices(exception(field="ARGS:q", paths=full))
+        self.assertIn("exception of its own", found["field_paths"].note)
+
+    def test_the_notes_are_what_saving_does(self) -> None:
+        """Both read `plan_exception`: a note never promises what a save does not do."""
+
+        existing = [exception(field="ARGS:q", paths=("/b",))]
+        for scope, new in (
+            ("field_paths", exception(field="ARGS:q", paths=("/a",))),
+            ("field", exception(field="ARGS:q")),
+            ("object", exception()),
+        ):
+            with self.subTest(scope=scope):
+                plan = waf.plan_exception("shop", existing, new)
+                self.assertEqual(self.choices(*existing)[scope].note, waf.plan_note(plan))
+
+
+class NarrowingOneInPlace(unittest.TestCase):
+    def edit(self, text: str, narrowed: dict[str, Any], **current: Any) -> Any:
+        scope = {"rule": 942100, "field": "", "paths": (), **current}
+        return waf.edited_exception("shop", text, narrowed=narrowed, **scope)
+
+    def test_it_keeps_its_place_and_is_made_now(self) -> None:
+        text = document(exception(920350), exception(**OLD, reason="why"), exception(942431))
+        made, plan = self.edit(text, exception(field="ARGS:q", paths=("/a",), reason="why", **NEW))
+        self.assertEqual(plan.kind, "edited")
+        self.assertEqual(
+            [(e["rule"], e.get("field")) for e in listed(made)],
+            [(920350, None), (942100, "ARGS:q"), (942431, None)],
+        )
+        self.assertEqual((listed(made)[1]["by"], listed(made)[1]["at"]), ("new", NEW["at"]))
+
+    def test_never_wider_than_it_is(self) -> None:
+        text = document(exception(field="ARGS:q", paths=("/a",)))
+        for wider in (
+            exception(),
+            exception(field="ARGS:q"),
+            exception(field="ARGS:q", paths=("/a", "/b")),
+            exception(field="ARGS:id", paths=("/a",)),
+        ):
+            with self.subTest(wider=wider), self.assertRaises(ValueError):
+                self.edit(text, {**wider, **NEW}, field="ARGS:q", paths=("/a",))
+
+    def test_the_same_scope_changes_only_the_reason_and_keeps_who_and_when(self) -> None:
+        text = document(exception(paths=("/a",), reason="before", **OLD))
+        same, plan = self.edit(
+            text, exception(paths=("/a",), reason="before", **NEW), paths=("/a",)
+        )
+        self.assertEqual((same, plan.kind), (text, "unchanged"))
+        made, plan = self.edit(text, exception(paths=("/a",), reason="after", **NEW), paths=("/a",))
+        self.assertEqual(plan.kind, "reason")
+        [kept] = listed(made)
+        self.assertEqual((kept["reason"], kept["by"], kept["at"]), ("after", "old", OLD["at"]))
+
+    def test_one_that_is_gone_is_said_so(self) -> None:
+        with self.assertRaisesRegex(ValueError, "that exception is no longer on the proxy"):
+            self.edit(document(exception(920350)), exception(**NEW))
+
+    def test_one_another_covers_is_removed_and_the_other_is_named(self) -> None:
+        text = document(exception(field="ARGS:q"), exception(paths=("/a", "/b")))
+        made, plan = self.edit(
+            text, exception(field="ARGS:q", paths=("/a",), **NEW), paths=("/a", "/b")
+        )
+        self.assertEqual(plan.kind, "covered")
+        self.assertEqual(plan.others, ("parameter q, every path",))
+        self.assertEqual(listed(made), [exception(field="ARGS:q")])
+
+
+def part(field: str, path: str, requests: int) -> WafCountedPart:
+    return WafCountedPart(field, path, requests)
+
+
+def current(field: str = "", paths: tuple[str, ...] = ()) -> waf.ObjectException:
+    return waf.ObjectException(942100, field, paths, "admin", "2026-10-01T08:00:00Z")
+
+
+class WhatEditOffers(unittest.TestCase):
+    PARTS = [
+        part("ARGS:json.token", "/flow", 38),
+        part("ARGS:query", "/flow", 3),
+        part("ARGS:query", "/other", 1),
+    ]
+
+    def test_each_part_of_the_request_seen_with_how_much_of_it_it_keeps(self) -> None:
+        found = waf.edit_choices(current(), self.PARTS)
+        self.assertEqual(
+            [(c.scope, c.field, c.paths, c.note, c.checked) for c in found],
+            [
+                ("field_paths", "ARGS:json.token", ("/flow",), "38 of 42 let through.", False),
+                ("field_paths", "ARGS:query", ("/flow", "/other"), "4 of 42 let through.", False),
+                ("paths", "", ("/flow", "/other"), "", False),
+                ("object", "", (), "", True),
+            ],
+        )
+
+    def test_a_field_on_paths_keeps_its_own_paths_to_take_some_out(self) -> None:
+        [only] = waf.edit_choices(current("ARGS:q", ("/b", "/a")), self.PARTS)
+        self.assertEqual(
+            (only.scope, only.paths, only.checked), ("field_paths", ("/a", "/b"), True)
+        )
+
+    def test_nothing_seen_offers_only_its_own_paths(self) -> None:
+        [only] = waf.edit_choices(current("", ("/a", "/b")), [])
+        self.assertEqual(
+            (only.scope, only.paths, only.note), ("paths", ("/a", "/b"), waf.NOTHING_SEEN)
+        )
+        self.assertEqual(waf.NOTHING_SEEN, "Nothing let through in the last 7 days.")
+
+    def test_a_field_without_paths_can_be_narrowed_to_the_paths_seen(self) -> None:
+        found = waf.edit_choices(current("ARGS:q"), [part("ARGS:q", "/a", 5)])
+        self.assertEqual(
+            [(c.scope, c.paths, c.checked) for c in found],
+            [("field_paths", ("/a",), False), ("field", (), True)],
+        )
+
+    def test_a_path_seen_with_ids_is_offered_as_a_pattern(self) -> None:
+        uuids = [
+            part("ARGS:q", f"/api/assets/{n:08x}-0000-4000-8000-000000000000/thumbnail", 1)
+            for n in range(3)
+        ]
+        [first, *_] = waf.edit_choices(current(), uuids)
+        self.assertEqual(first.paths, ("/api/assets/*/thumbnail",))
+
+    def test_a_field_the_engine_would_refuse_is_not_offered(self) -> None:
+        found = waf.edit_choices(current(), [part("TX:score", "/a", 9), part("", "/a", 1)])
+        self.assertEqual([c.scope for c in found], ["paths", "object"])
+
+
+class TheTableOfExceptions(unittest.TestCase):
+    def rows(
+        self, text: str, rules: dict[int, Any] | None = None, counted: dict[Any, Any] | None = None
+    ) -> Any:
+        return waf.build_exceptions({("alpha", "shop"): text}, {}, rules or CATALOG, (), counted)
+
+    def test_an_exception_another_covers_says_by_which(self) -> None:
+        text = document(exception(field="ARGS:q", paths=("/a",)), exception(), exception(920350))
+        covered, wide, other = self.rows(text)
+        self.assertEqual(covered.covered_by, "Everywhere on shop")
+        self.assertEqual((wide.covered_by, other.covered_by), ("", ""))
+
+    def test_a_rule_above_what_the_object_blocks_at_is_observed(self) -> None:
+        rules = {**CATALOG, 942431: replace(CATALOG[942100], id=942431, paranoia=3)}
+        text = document(exception(942431), exception(942100), mode="block", paranoia=2)
+        observed, blocking = self.rows(text, rules)
+        self.assertEqual((observed.observed, blocking.observed), (3, 0))
+
+    def test_edit_is_there_where_it_has_something_to_narrow_to(self) -> None:
+        text = document(exception(paths=("/a",)), exception(920350), exception(field="ARGS:q"))
+        counter = CounterScope("alpha", "shop", 320350, "", ())
+        scope = {counter: WafCounted(4, 1, datetime(2026, 12, 18, tzinfo=UTC))}
+        with_paths, counted_row, nothing_seen = self.rows(text, counted=scope)
+        self.assertTrue(with_paths.editable)
+        # No paths, but its counter saw requests: there is something to narrow it to.
+        self.assertTrue(counted_row.editable)
+        # No paths and nothing seen in the week: nothing to narrow it to.
+        self.assertFalse(nothing_seen.editable)
+        self.assertIn("path=%2Fa", with_paths.edit_href)
+        self.assertIn("rule=942100", with_paths.edit_href)
+
+
+class TheDialogsAndTheTable(EditorTestCase):
+    STORED = document(
+        exception(field="ARGS:q", paths=("/b",), reason="why", **OLD),
+        exception(920350, paths=("/health",), **OLD),
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.parts: list[WafCountedPart] = []
+        for target, value in (
+            ("haprion_ui.db.waf_findings", [finding()]),
+            ("haprion_ui.db.waf_verdicts", {("alpha", "shop"): (14, 3)}),
+            ("haprion_ui.db.waf_observed", {}),
+            ("haprion_ui.db.waf_request_count", 1297),
+            ("haprion_ui.db.waf_counted", {}),
+            ("haprion_ui.db.waf_finding_matched", "1' OR 1=1--"),
+            ("haprion_ui.db.cluster_objects", objects(self.STORED)),
+            ("haprion.crs.installed_catalog", CATALOG),
+        ):
+            patch = mock.patch(target, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch(
+            "haprion_ui.db.waf_counted_parts", side_effect=lambda *_a, **_k: self.parts
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def allow(self, client: Any, **more: Any) -> Any:
+        data = {
+            "csrf_token": self.token(client),
+            "cluster": "alpha",
+            "object": "shop",
+            "rule": "942100",
+            "field": "ARGS:q",
+            "path": ["/a", "/b"],
+            "chosen_path": ["/a"],
+            "scope": "field_paths",
+            **more,
+        }
+        return client.post("/waf/allow", data=data, follow_redirects=False)
+
+    def saved_exceptions(self) -> list[dict[str, Any]]:
+        return listed(self.saved[-1]["yaml"])
+
+    # Allow...
+
+    def test_the_dialog_says_what_each_choice_does_and_greys_what_is_let_through(self) -> None:
+        text = (
+            self.editor()
+            .get("/waf/allow?cluster=alpha&object=shop&rule=942100&field=ARGS:q&path=/a&path=/b")
+            .text
+        )
+        self.assertIn(
+            '<span class="scope-note">Added to the exception on parameter q on /b.</span>', text
+        )
+        self.assertIn(
+            '<span class="scope-note">Replaces the exception on parameter q on /b.</span>', text
+        )
+        self.assertIn(
+            '<label class="covered"><input type="checkbox" checked disabled><code>/b</code>'
+            "<em>already let through</em></label>",
+            text,
+        )
+        self.assertIn('name="chosen_path" value="/a" checked', text)
+        self.assertNotIn('name="chosen_path" value="/b"', text)
+
+    def test_a_choice_with_every_path_let_through_is_off_and_not_the_one_chosen(self) -> None:
+        text = (
+            self.editor()
+            .get("/waf/allow?cluster=alpha&object=shop&rule=942100&field=ARGS:q&path=/b")
+            .text
+        )
+        radio = re.search(r'<input type="radio" name="scope" value="field_paths"[^>]*>', text)
+        self.assertIsNotNone(radio)
+        self.assertIn("disabled", radio.group(0))  # type: ignore[union-attr]
+        self.assertNotIn(" checked disabled> Only", text)
+        chosen = re.search(r'<input type="radio" name="scope" value="(\w+)" checked', text)
+        self.assertEqual(chosen.group(1) if chosen else None, "field")
+
+    def test_allow_adds_the_path_to_the_exception_it_belongs_in(self) -> None:
+        answer = self.allow(self.editor())
+        self.assertEqual(answer.status_code, 303)
+        result = self.saved_exceptions()
+        self.assertEqual([e["rule"] for e in result], [942100, 920350])
+        self.assertEqual(result[0]["paths"], ["/a", "/b"])
+        self.assertEqual(result[0]["reason"], "why")
+        self.assertEqual(result[0]["by"], "operator")
+        self.assertNotEqual(result[0]["at"], OLD["at"])
+
+    def test_allow_replaces_what_it_covers(self) -> None:
+        client = self.editor()
+        self.allow(client, scope="field", chosen_path=[])
+        self.assertEqual(
+            [(e["rule"], e.get("field"), e.get("paths")) for e in self.saved_exceptions()],
+            [(942100, "ARGS:q", None), (920350, None, ["/health"])],
+        )
+
+    def test_allow_of_what_is_let_through_already_saves_nothing_and_says_by_which(self) -> None:
+        answer = self.allow(self.editor(), path=["/b"], chosen_path=["/b"])
+        self.assertEqual(answer.status_code, 409)
+        self.assertIn("Already let through by the exception on parameter q on /b.", answer.text)
+        self.assertEqual(self.saved, [])
+
+    def test_allow_leaves_out_a_path_that_is_let_through_already(self) -> None:
+        self.allow(self.editor(), chosen_path=["/a", "/b"])
+        self.assertEqual(self.saved_exceptions()[0]["paths"], ["/a", "/b"])
+
+    # Edit
+
+    def edit_link(self, **more: Any) -> str:
+        query = {
+            "cluster": "alpha",
+            "object": "shop",
+            "rule": "942100",
+            "field": "ARGS:q",
+            **more,
+        }
+        return "/waf/exceptions/edit?" + "&".join(f"{k}={v}" for k, v in query.items()) + "&path=/b"
+
+    def test_edit_offers_what_the_counter_let_through_with_the_current_one_chosen(self) -> None:
+        self.parts = [part("ARGS:q", "/b", 7)]
+        text = self.editor().get(self.edit_link()).text
+        self.assertIn("<h2>Change where this is let through on shop</h2>", text)
+        self.assertIn('value="why"', text)
+        self.assertIn('<input type="radio" name="scope" value="c0" checked>', text)
+        self.assertIn('<button type="submit" class="secondary-button">Save</button>', text)
+
+    def test_edit_with_several_fields_says_how_much_each_keeps(self) -> None:
+        self.parts = [part("ARGS:q", "/b", 38), part("ARGS:r", "/b", 3)]
+        stored = document(exception(), mode="log")
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(stored)):
+            text = (
+                self.editor()
+                .get("/waf/exceptions/edit?cluster=alpha&object=shop&rule=942100&field=")
+                .text
+            )
+        self.assertIn('<span class="scope-note">38 of 41 let through.</span>', text)
+        self.assertIn('<span class="scope-note">3 of 41 let through.</span>', text)
+        chosen = re.search(r'value="(c\d)" checked', text)
+        self.assertEqual(chosen.group(1) if chosen else None, "c3")
+
+    def test_edit_without_anything_counted_says_so(self) -> None:
+        text = self.editor().get(self.edit_link()).text
+        self.assertIn(
+            '<span class="scope-note">Nothing let through in the last 7 days.</span>', text
+        )
+        self.assertIn('name="chosen_c0" value="/b" checked', text)
+
+    def post_edit(self, client: Any, **more: Any) -> Any:
+        data = {
+            "csrf_token": self.token(client),
+            "cluster": "alpha",
+            "object": "shop",
+            "rule": "942100",
+            "field": "ARGS:q",
+            "path": ["/b"],
+            "scope": "c0",
+            "kind_c0": "field_paths",
+            "field_c0": "ARGS:q",
+            "chosen_c0": ["/b"],
+            "reason": "why",
+            **more,
+        }
+        return client.post("/waf/exceptions/edit", data=data, follow_redirects=False)
+
+    def test_edit_narrows_in_place_and_keeps_the_exceptions_place(self) -> None:
+        stored = document(
+            exception(field="ARGS:q", paths=("/a", "/b"), reason="why", **OLD),
+            exception(920350, **OLD),
+        )
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(stored)):
+            answer = self.post_edit(self.editor(), path=["/a", "/b"], chosen_c0=["/b"])
+        self.assertEqual(answer.status_code, 303)
+        self.assertEqual(answer.headers["location"], "/waf?view=exceptions&saved=shop&in=alpha")
+        result = self.saved_exceptions()
+        self.assertEqual(
+            [(e["rule"], e.get("paths")) for e in result], [(942100, ["/b"]), (920350, None)]
+        )
+        self.assertEqual(result[0]["by"], "operator")
+        self.assertNotEqual(result[0]["at"], OLD["at"])
+
+    def test_edit_to_the_same_scope_saves_nothing(self) -> None:
+        answer = self.post_edit(self.editor())
+        self.assertEqual(answer.status_code, 303)
+        self.assertEqual(answer.headers["location"], "/waf?view=exceptions")
+        self.assertEqual(self.saved, [])
+
+    def test_edit_that_changes_only_the_reason_is_saved_and_keeps_who_and_when(self) -> None:
+        self.post_edit(self.editor(), reason="better")
+        [kept, _other] = self.saved_exceptions()
+        self.assertEqual((kept["reason"], kept["by"], kept["at"]), ("better", "old", OLD["at"]))
+
+    def test_edit_of_one_that_is_gone_answers_on_the_exceptions_page(self) -> None:
+        answer = self.post_edit(self.editor(), path=["/nowhere"])
+        self.assertEqual(answer.status_code, 409)
+        self.assertIn("that exception is no longer on the proxy", answer.text)
+        self.assertIn("<h1>WAF logs</h1>", answer.text)
+        self.assertEqual(self.saved, [])
+        gone = self.editor().get(self.edit_link().replace("rule=942100", "rule=920273"))
+        self.assertEqual(gone.status_code, 409)
+
+    def test_edit_cannot_be_made_wider_by_a_hand_made_post(self) -> None:
+        for more in (
+            {"kind_c0": "object"},
+            {"kind_c0": "field", "chosen_c0": []},
+            {"field_c0": "ARGS:other"},
+            {"chosen_c0": ["/b", "/c"]},
+        ):
+            with self.subTest(more=more):
+                answer = self.post_edit(self.editor(), **more)
+                self.assertEqual(answer.status_code, 409, answer.text)
+        self.assertEqual(self.saved, [])
+
+    def test_edit_to_what_another_covers_removes_it_and_says_by_which(self) -> None:
+        stored = document(
+            exception(field="ARGS:q", **OLD), exception(field="ARGS:q", paths=("/a", "/b"), **OLD)
+        )
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(stored)):
+            answer = self.post_edit(self.editor(), path=["/a", "/b"], chosen_c0=["/a"])
+        self.assertEqual(answer.status_code, 303)
+        self.assertIn("covered=parameter+q%2C+every+path", answer.headers["location"])
+        self.assertEqual(self.saved_exceptions(), [exception(field="ARGS:q", **OLD)])
+        page = self.editor().get(answer.headers["location"]).text
+        self.assertIn(
+            "The exception was removed instead: the one on parameter q, every path already lets the same through.",
+            page,
+        )
+
+    def test_edit_that_collides_with_a_save_made_since_is_a_conflict_as_before(self) -> None:
+        self.conflict = True
+        answer = self.post_edit(self.editor(), chosen_c0=["/b"], reason="other")
+        self.assertEqual(answer.status_code, 409)
+        self.assertIn("Reload the page and try again.", answer.text)
+
+    # The table
+
+    def test_a_reader_reads_the_table_without_edit_or_remove(self) -> None:
+        self.account = replace(self.account, role="reader")
+        text = self.table()
+        self.assertIn("parameter q on /b", text)
+        self.assertNotIn("/waf/exceptions/edit", text)
+        self.assertNotIn("/waf/exceptions/remove", text)
+        answer = self.editor().get(self.edit_link(), follow_redirects=False)
+        self.assertNotEqual(answer.status_code, 200)
+
+    def table(self, stored: str | None = None, **more: Any) -> str:
+        with mock.patch(
+            "haprion_ui.db.cluster_objects", return_value=objects(stored or self.STORED)
+        ):
+            return str(self.editor().get("/waf?view=exceptions").text)
+
+    def test_each_row_has_edit_beside_remove(self) -> None:
+        text = self.table()
+        self.assertEqual(text.count('data-waf-allow href="/waf/exceptions/edit?'), 2)
+        self.assertIn('class="exception-actions"', text)
+        self.assertIn("rule=942100&amp;field=ARGS%3Aq&amp;path=%2Fb", text)
+
+    def test_one_with_nothing_to_narrow_to_has_edit_greyed_and_says_why(self) -> None:
+        text = self.table(document(exception(920350)))
+        self.assertIn(
+            '<button type="button" class="secondary-button" disabled title="Nothing let through '
+            'in the last 7 days to narrow it to">Edit</button>',
+            text,
+        )
+        self.assertNotIn("/waf/exceptions/edit?", text)
+
+    def test_covered_is_marked_beside_the_kind_with_its_cover_in_the_hover(self) -> None:
+        text = self.table(document(exception(field="ARGS:q", paths=("/a",)), exception()))
+        self.assertEqual(text.count(">Covered</span>"), 1)
+        self.assertIn(
+            'class="status-badge status-badge-warning finding-observed" title="Covered by the '
+            'exception on Everywhere on shop: this one lets nothing more through">Covered</span>',
+            text,
+        )
+        self.assertLess(text.index(">SQL injection</span>"), text.index(">Covered</span>"))
+
+    def test_a_rule_above_what_the_object_blocks_at_is_marked_observed_as_on_findings(self) -> None:
+        rules = {**CATALOG, 942431: replace(CATALOG[942100], id=942431, paranoia=3)}
+        with mock.patch("haprion.crs.installed_catalog", return_value=rules):
+            text = self.table(
+                document(
+                    exception(942431, paths=("/a",)),
+                    exception(paths=("/a",)),
+                    mode="block",
+                    paranoia=2,
+                )
+            )
+        self.assertEqual(text.count(">Observed · 3</span>"), 1)
+
+    def test_the_columns_are_as_wide_as_the_mock(self) -> None:
+        css = (Path(__file__).parents[1] / "src/haprion_ui/static/app.css").read_text()
+        for column, width in ((2, 170), (3, 120), (8, 150)):
+            self.assertIn(
+                f".exception-table th:nth-child({column}), .exception-table td:nth-child({column}) "
+                f"{{ width: {width}px;",
+                css,
+            )

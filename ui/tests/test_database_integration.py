@@ -9102,6 +9102,29 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
         self.assertIsNotNone(found[root].last_seen)
         self.assertEqual(self.counted(), {})
 
+    def parts(self, scope: db.CounterScope) -> list[tuple[str, str, int]]:
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            found = db.waf_counted_parts(
+                connection, scope=scope, since=self.now - timedelta(days=1)
+            )
+        return [(part.field, part.path, part.requests) for part in found]
+
+    def test_edit_reads_what_a_counter_let_through_per_field_and_path(self) -> None:
+        """B597: the root is one path, the busiest first, within what the exception covers."""
+
+        everything = db.CounterScope("ct-a", "shop", 342100, "", ())
+        self.assertEqual(
+            self.parts(everything),
+            [("ARGS:q", "/", 3), ("ARGS:q", "/x", 1), ("ARGS:z", "/", 1)],
+        )
+        field = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", ())
+        self.assertEqual(self.parts(field), [("ARGS:q", "/", 3), ("ARGS:q", "/x", 1)])
+        paths = db.CounterScope("ct-a", "shop", 342100, "", ("/x",))
+        self.assertEqual(self.parts(paths), [("ARGS:q", "/x", 1)])
+        pattern = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", ("/*",))
+        self.assertEqual(self.parts(pattern), [("ARGS:q", "/x", 1)])
+        self.assertEqual(self.parts(db.CounterScope("ct-a", "shop", 342999, "", ())), [])
+
     def test_only_a_counter_s_clients_carry_their_path(self) -> None:
         with (
             self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection,

@@ -12,7 +12,7 @@
 </section>
 {% include "_waf-views.html" %}
 {% if problem %}<p class="preview-notice form-problem" role="alert"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ problem }}</strong></p>{% endif %}
-{% if saved and saved_in %}<p class="preview-notice notice-done"><span class="status-orb status-healthy" aria-hidden="true"></span>Saved for <a href="/proxies/{{ saved_in | urlencode }}/{{ saved | urlencode }}/edit?open=waf">{{ saved }}</a>, not published yet. Publish it on <a href="/history">Versions</a>, or with Publish &amp; deploy on the dashboard.</p>{% endif %}
+{% if saved and saved_in %}<p class="preview-notice notice-done"><span class="status-orb status-healthy" aria-hidden="true"></span>Saved for <a href="/proxies/{{ saved_in | urlencode }}/{{ saved | urlencode }}/edit?open=waf">{{ saved }}</a>, not published yet. Publish it on <a href="/history">Versions</a>, or with Publish &amp; deploy on the dashboard.{% if covered %} The exception was removed instead: the one on {{ covered }} already lets the same through.{% endif %}</p>{% endif %}
 
 {% from "_waf-finding.html" import finding_what %}
 
@@ -71,7 +71,7 @@
     <tbody>
       {% for row in rows %}
       <tr>
-        <td title="{{ row.message }}">{{ finding_what(row.kind, row.explanation, row.severity, row.message, true) }}</td>
+        <td title="{{ row.message }}">{{ finding_what(row.kind, row.explanation, row.severity, row.message, true, row.observed, false, row.covered_by) }}</td>
         <td title="{{ where(row.exception, row.name) }}">{{ where(row.exception, row.name) }}</td>
         <td{% if row.exception.reason %} title="{{ row.exception.reason }}">{{ row.exception.reason }}{% else %}><span class="table-empty">—</span>{% endif %}</td>
         {#- What the exception let through, as its counter counted it (B273); a dash where nothing counts it. -#}
@@ -80,13 +80,16 @@
         <td>{% if row.last_seen %}<span class="users-date">{{ row.last_seen | shown_at }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
         {#- Who in the title, beside the counts (B273): the time is what a row is compared by. -#}
         <td{% if row.exception.by %} title="Added by {{ row.exception.by }}"{% endif %}><span class="users-date">{% if row.exception.at %}{{ row.exception.at[2:10] }} {{ row.exception.at[11:19] }}{% elif row.exception.by %}{{ row.exception.by }}{% endif %}</span>{% if row.in_draft %} <span class="finding-draft">Not published</span>{% endif %}</td>
-        <td>{% if can_write %}<form method="post" action="/waf/exceptions/remove" class="inline-form">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="cluster" value="{{ row.cluster }}"><input type="hidden" name="object" value="{{ row.name }}">
-          <input type="hidden" name="rule" value="{{ row.exception.rule }}"><input type="hidden" name="field" value="{{ row.exception.field }}">
-          {% for path in row.exception.paths %}<input type="hidden" name="path" value="{{ path }}">{% endfor %}
-          <button type="submit" class="secondary-button">Remove</button>
-        </form>{% endif %}</td>
+        <td>{% if can_write %}<div class="exception-actions">
+          {% if row.editable %}<a class="secondary-button" data-waf-allow href="{{ row.edit_href }}">Edit</a>{% else %}<button type="button" class="secondary-button" disabled title="Nothing let through in the last {{ days }} days to narrow it to">Edit</button>{% endif %}
+          <form method="post" action="/waf/exceptions/remove" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="cluster" value="{{ row.cluster }}"><input type="hidden" name="object" value="{{ row.name }}">
+            <input type="hidden" name="rule" value="{{ row.exception.rule }}"><input type="hidden" name="field" value="{{ row.exception.field }}">
+            {% for path in row.exception.paths %}<input type="hidden" name="path" value="{{ path }}">{% endfor %}
+            <button type="submit" class="secondary-button">Remove</button>
+          </form>
+        </div>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

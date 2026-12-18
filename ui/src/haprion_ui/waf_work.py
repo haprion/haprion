@@ -270,6 +270,7 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "where": waf.where,
             "saved": request.query_params.get("saved", "")[:40],
             "saved_in": cluster_id_of(request.query_params.get("in", "")),
+            "covered": request.query_params.get("covered", "")[:300],
             "can_write": config.management_writes and session.role == "admin",
             "problem": problem,
         },
@@ -324,6 +325,15 @@ def _waf_target(request: Request, config: Config, cluster: str, name: str) -> bo
     return cluster in listed_clusters(request, config) and bool(proxy_model.NAME.fullmatch(name))
 
 
+def _object_document(request: Request, config: Config, cluster: str, name: str) -> tuple[str, str]:
+    """The object's stored document and its saved change's, where it has one; empty where not."""
+
+    rows = waf_objects(request, config)
+    with request.app.state.pool.connection() as connection:
+        stored, drafted = _waf_documents(rows, connection, [cluster], drafts=True)
+    return stored.get((cluster, name), ""), drafted.get((cluster, name), "")
+
+
 def allow_waf_exception(request: Request, config: Config, form: Any) -> Response:
     """The Allow dialog (B234, B235): where to let a finding through, as narrow as it allows."""
 
@@ -366,35 +376,78 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
     if form is not None:
         chosen = str(values.get("scope", ""))
         at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        try:
-            exception = waf.exception_for(
+        taken = [path for path in values.getlist("chosen_path") if path in paths]
+        plans: list[waf.ExceptionPlan] = []
+
+        def allow(base: str) -> str:
+            #
+            # What the object lets through now decides what is made: a path an
+            # exception already covers is left out, and the change is the plan
+            # the dialog's notes were made from (B597).
+            #
+            listed = waf.exceptions_in(base)
+            scope_field = field if chosen.startswith("field") else ""
+            wanted = taken
+            if chosen == "paths" and field:
+                wanted = [
+                    path
+                    for path in paths
+                    if path in taken or waf.let_through(listed, rule, field, path)
+                ]
+            left: list[str] = []
+            if chosen in ("field_paths", "paths"):
+                left = [
+                    path
+                    for path in wanted
+                    if waf.let_through_by(listed, rule, scope_field, path) is None
+                ]
+                if wanted and not left:
+                    first = waf.let_through_by(listed, rule, scope_field, wanted[0])
+                    raise ValueError(
+                        waf.plan_note(waf.ExceptionPlan("covered", [], (waf.said_of(name, first),)))
+                    )
+            made = waf.exception_for(
                 chosen,
                 rule=rule,
                 field=field,
-                paths=[path for path in values.getlist("chosen_path") if path in paths],
+                paths=left,
                 by=session.username,
                 at=at,
                 reason=reason,
             )
-        except ValueError as exc:
-            problem = str(exc)
-        else:
-            problem = (
-                _waf_save(
-                    request,
-                    config,
-                    session,
-                    cluster=cluster,
-                    name=name,
-                    change=lambda base: waf.with_exception(name, base, exception),
-                    detail={"waf_exception": {k: v for k, v in exception.items() if k != "at"}},
-                )
-                or ""
+            document, plan = waf.planned_exception(name, base, made)
+            plans.append(plan)
+            return document
+
+        problem = (
+            _waf_save(
+                request,
+                config,
+                session,
+                cluster=cluster,
+                name=name,
+                change=allow,
+                detail={
+                    "waf_exception": {
+                        k: v
+                        for k, v in {
+                            "rule": rule,
+                            "field": field if chosen.startswith("field") else "",
+                            "paths": taken if chosen in ("field_paths", "paths") else [],
+                            "reason": reason,
+                        }.items()
+                        if v
+                    }
+                },
             )
-            if not problem:
-                return RedirectResponse(
-                    "/waf?" + urlencode({"saved": name, "in": cluster}), status_code=303
-                )
+            or ""
+        )
+        if not problem and plans and plans[-1].kind == "covered":
+            problem = waf.plan_note(plans[-1])
+        if not problem:
+            return RedirectResponse(
+                "/waf?" + urlencode({"saved": name, "in": cluster}), status_code=303
+            )
     #
     # What it matched, read here rather than taken from the link (S1), in the
     # window the WAF page reads its findings from.
@@ -404,6 +457,23 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
         matched = db.waf_finding_matched(
             connection, cluster=cluster, object_=name, rule_id=rule, field=field, since=since
         )
+    stored, drafted = _object_document(request, config, cluster, name)
+    choices = waf.allow_choices(
+        name, waf.exceptions_in(drafted or stored), rule=rule, field=field, paths=paths
+    )
+    asked = str(values.get("scope", ""))
+    scope = (
+        asked
+        if asked in choices
+        else next(
+            (
+                scope
+                for scope in ("field_paths", "field", "paths", "object")
+                if scope in choices and choices[scope].enabled
+            ),
+            "object",
+        )
+    )
     catalog = crs.installed_catalog().get(rule)
     kind, explanation = waf.kind(rule // 1000)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
@@ -423,6 +493,7 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             "shown_field": waf.shown_field(field) if field else "",
             "field_words": waf.field_words(field) if field else ("", ""),
             "paths": paths,
+            "choices": choices,
             "kind": kind,
             "explanation": explanation,
             "message": catalog.message
@@ -431,16 +502,155 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             "severity": catalog.severity if catalog is not None else "",
             "matched": matched,
             "reason": reason,
-            "scope": str(values.get("scope", ""))
-            or (
-                "field_paths"
-                if field and paths
-                else "field"
-                if field
-                else "paths"
-                if paths
-                else "object"
-            ),
+            "scope": scope,
+            "problem": problem,
+        },
+        status_code=409 if problem else 200,
+    )
+
+
+GONE = "that exception is no longer on the proxy"
+
+
+def _edit_target(
+    request: Request, config: Config, values: Any
+) -> tuple[str, str, int, str, list[str]] | Response:
+    """The exception *Edit* is about, as the form names it: cluster, object, rule, field, paths."""
+
+    cluster = cluster_id_of(str(values.get("cluster", "")))
+    name = str(values.get("object", ""))[:40]
+    rule_text = str(values.get("rule", ""))[:6]
+    if not _waf_target(request, config, cluster, name) or not is_digits(rule_text):
+        return PlainTextResponse("Not found", status_code=404)
+    paths = [str(path)[:1024] for path in values.getlist("path")][:20]
+    return cluster, name, int(rule_text), str(values.get("field", ""))[:256], paths
+
+
+def edit_waf_exception(request: Request, config: Config, form: Any) -> Response:
+    """The Edit dialog (B597): an exception narrowed in place, from what its counter let through."""
+
+    values = form if form is not None else request.query_params
+    gate = _waf_write_gate(
+        request, config, str(values.get("csrf_token", "")) if form is not None else None
+    )
+    if not isinstance(gate, AuthenticatedSession):
+        return gate
+    session = gate
+    target = _edit_target(request, config, values)
+    if isinstance(target, Response):
+        return target
+    cluster, name, rule, field, paths = target
+    stored, drafted = _object_document(request, config, cluster, name)
+    wanted = (rule, field, tuple(sorted(paths)))
+    current = next(
+        (
+            e
+            for e in waf.object_exceptions(drafted or stored) or ()
+            if (e.rule, e.field, tuple(sorted(e.paths))) == wanted
+        ),
+        None,
+    )
+    if current is None:
+        return waf_work_page(request, config, "exceptions", problem=GONE)
+    #
+    # Why, in one line, as when it was made; the same text goes back unchanged.
+    #
+    reason = " ".join(str(values.get("reason", current.reason))[: proxy_model.MAX_NOTE].split())
+    problem = ""
+    asked = str(values.get("scope", ""))
+    if form is not None:
+        key = asked[:4]
+        chosen = str(values.get(f"kind_{key}", ""))
+        picked = str(values.get(f"field_{key}", ""))[:256]
+        taken = [str(p)[:1024] for p in values.getlist(f"chosen_{key}")][:20]
+        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        plans: list[waf.ExceptionPlan] = []
+
+        def narrow(base: str) -> str:
+            made = waf.exception_for(
+                chosen,
+                rule=rule,
+                field=picked,
+                paths=taken,
+                by=session.username,
+                at=at,
+                reason=reason,
+            )
+            document, plan = waf.edited_exception(
+                name, base, rule=rule, field=field, paths=paths, narrowed=made
+            )
+            plans.append(plan)
+            return document
+
+        problem = (
+            _waf_save(
+                request,
+                config,
+                session,
+                cluster=cluster,
+                name=name,
+                change=narrow,
+                detail={
+                    "waf_exception_edited": {
+                        "rule": rule,
+                        "from": {"field": field, "paths": paths},
+                        "to": {"field": picked, "paths": taken},
+                    }
+                },
+            )
+            or ""
+        )
+        if problem == GONE:
+            return waf_work_page(request, config, "exceptions", problem=problem)
+        if not problem:
+            query = {"view": "exceptions"}
+            if plans and plans[-1].kind != "unchanged":
+                query |= {"saved": name, "in": cluster}
+            if plans and plans[-1].kind == "covered":
+                query["covered"] = plans[-1].others[0]
+            return RedirectResponse("/waf?" + urlencode(query), status_code=303)
+    since = datetime.now(UTC) - timedelta(days=min(WAF_DAYS, config.traffic_logs.retention_days))
+    rules = crs.installed_catalog()
+    counter = waf.counter_scope_for(
+        (cluster, name), stored, rules, rule=rule, field=field, paths=paths
+    )
+    with request.app.state.pool.connection() as connection:
+        parts = (
+            db.waf_counted_parts(connection, scope=counter, since=since)
+            if counter is not None
+            else []
+        )
+    choices = waf.edit_choices(current, parts)
+    shown = next((c.key for c in choices if c.key == asked), None) or next(
+        (c.key for c in choices if c.checked), choices[0].key
+    )
+    catalog = rules.get(rule)
+    kind, explanation = waf.kind(rule // 1000)
+    token = request.cookies.get(auth.SESSION_COOKIE, "")
+    return TEMPLATES.TemplateResponse(
+        request,
+        "waf-edit.html",
+        {
+            "username": session.username,
+            "role": session.role,
+            "csrf_token": auth.csrf_token(token),
+            "section": "waf",
+            "management_writes": config.management_writes,
+            "cluster": cluster,
+            "name": name,
+            "rule": rule,
+            "field": field,
+            "paths": paths,
+            "choices": choices,
+            "chosen": shown,
+            "words": waf.field_words,
+            "kind": kind,
+            "explanation": explanation,
+            "message": catalog.message
+            if catalog is not None and catalog.message
+            else f"Rule {rule}",
+            "severity": catalog.severity if catalog is not None else "",
+            "reason": reason,
             "problem": problem,
         },
         status_code=409 if problem else 200,

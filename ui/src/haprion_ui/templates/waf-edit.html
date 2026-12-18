@@ -1,0 +1,34 @@
+{% extends "layout.html" %}
+{% from "_back.html" import back_button %}
+{% block title %}Edit exception on {{ name }} — Haprion{% endblock %}
+{% block content %}
+{#
+  Edit (B597): an exception narrowed in place, from what its counter let
+  through. The same choices as Allow…, never wider than the exception is, the
+  current one chosen; saved into the object's draft in the exception's place.
+#}
+<section class="page-heading"><div class="heading-title">{{ back_button('/waf?view=exceptions', 'WAF logs') }}<h1>WAF logs</h1></div></section>
+<form class="allow-dialog" method="post" action="/waf/exceptions/edit">
+  <h2>Change where this is let through on {{ name }}</h2>
+  <span class="finding-what"><span class="status-dot status-{{ 'critical' if severity in ('critical', 'error') else 'warning' if severity else 'unknown' }}"></span><span class="finding-kind"{% if explanation %} title="{{ explanation }}"{% endif %}>{{ kind }}</span><span>{{ message }}</span></span>
+  {% if problem %}<p class="preview-notice form-problem" role="alert"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ problem }}</strong></p>{% endif %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="cluster" value="{{ cluster }}">
+  <input type="hidden" name="object" value="{{ name }}">
+  <input type="hidden" name="rule" value="{{ rule }}">
+  <input type="hidden" name="field" value="{{ field }}">
+  {% for path in paths %}<input type="hidden" name="path" value="{{ path }}">{% endfor %}
+  <fieldset>
+    {% for choice in choices %}
+    {% set part = words(choice.field) if choice.field else ('', '') %}
+    <input type="hidden" name="kind_{{ choice.key }}" value="{{ choice.scope }}">
+    <input type="hidden" name="field_{{ choice.key }}" value="{{ choice.field }}">
+    <label><input type="radio" name="scope" value="{{ choice.key }}"{% if choice.key == chosen %} checked{% endif %}> {% if choice.scope == 'object' %}Everywhere on {{ name }}{% elif choice.scope == 'paths' %}In the whole request, on {{ 'this path' if choice.paths | length == 1 else 'these paths' }}{% else %}Only in the {% if part[0] %}{{ part[0] }} <code>{{ part[1] }}</code>{% else %}{{ part[1] }}{% endif %}, on {% if choice.scope == 'field' %}every path{% else %}{{ 'this path' if choice.paths | length == 1 else 'these paths' }}{% endif %}{% endif %}</label>
+    {% if choice.note %}<span class="scope-note">{{ choice.note }}</span>{% endif %}
+    {% if choice.paths %}<div class="scope-sub"><div class="paths">{% for path in choice.paths %}<label><input type="checkbox" name="chosen_{{ choice.key }}" value="{{ path }}" checked><code>{{ path }}</code></label>{% endfor %}</div></div>{% endif %}
+    {% endfor %}
+  </fieldset>
+  <label class="allow-reason">Reason <span class="optional">(optional)</span><input name="reason" value="{{ reason }}" maxlength="200" placeholder="Why this traffic is let through"></label>
+  <div class="dialog-buttons"><a class="secondary-button" href="/waf?view=exceptions" data-allow-cancel>Cancel</a><button type="submit" class="secondary-button">Save</button></div>
+</form>
+{% endblock %}

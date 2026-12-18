@@ -107,6 +107,7 @@ READER_REFUSED_PAGES = {
     "/settings/users/{name}",
     "/settings/users/{name}/delete",
     "/waf/allow",
+    "/waf/exceptions/edit",
 }
 
 

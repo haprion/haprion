@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from haprion import crs
+from haprion.proxy_model import waf_path_covers
 from psycopg import Connection, sql
 from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
@@ -250,6 +251,67 @@ def waf_counted(
         scopes[index]: WafCounted(requests=requests, clients=clients, last_seen=last_seen)
         for index, requests, clients, last_seen in rows
     }
+
+
+@dataclass(frozen=True, slots=True)
+class WafCountedPart:
+    """What a counter counted on one part of the request and one path (B597)."""
+
+    field: str
+    path: str
+    requests: int
+
+
+WAF_COUNTED_PARTS = 500
+
+
+def _like(path: str) -> str:
+    """A path as a `like` pattern: a `*` segment is anything, a `%` or `_` itself."""
+
+    escaped = path.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return escaped.replace("*", "%")
+
+
+def waf_counted_parts(
+    connection: Connection[Any], *, scope: CounterScope, since: datetime
+) -> list[WafCountedPart]:
+    """What the exception's counter counted since then, per part of the request and path.
+
+    Within what the exception covers (`CounterScope`), the busiest first and at
+    most `WAF_COUNTED_PARTS`: what *Edit* offers to narrow the exception to. The
+    root is counted as `/` and `//`; it is one path here.
+    """
+
+    wanted = _counted_paths(scope.paths)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "select field, path, sum(requests)::int from waf_finding_path "
+            " where cluster = %(cluster)s and object = %(object)s and rule_id = %(counter)s "
+            "   and hour >= date_trunc('hour', %(since)s, 'UTC') "
+            "   and (%(field)s = '' or field = %(field)s) "
+            "   and (cardinality(%(likes)s::text[]) = 0 or path like any(%(likes)s::text[])) "
+            " group by field, path order by sum(requests) desc, field, path limit %(limit)s",
+            {
+                "cluster": scope.cluster,
+                "object": scope.object,
+                "counter": scope.counter,
+                "since": since,
+                "field": scope.field,
+                "likes": [_like(path) for path in wanted] if scope.paths else [],
+                "limit": WAF_COUNTED_PARTS,
+            },
+        )
+        rows = cursor.fetchall()
+    merged: dict[tuple[str, str], int] = {}
+    for field, path, requests in rows:
+        shown = "/" if path == "//" else path
+        if scope.paths and not any(waf_path_covers(pattern, shown) for pattern in scope.paths):
+            continue
+        merged[(field, shown)] = merged.get((field, shown), 0) + requests
+    return [
+        WafCountedPart(field, path, requests)
+        for (field, path), requests in sorted(merged.items(), key=lambda it: (-it[1], it[0]))
+    ]
 
 
 def deploys_carrying(

@@ -1366,9 +1366,7 @@ def add(
     #
     sharing = [
         name
-        for name in sharing_host_key(
-            runtime, _read(where.root_known_hosts), enrollment.host_key
-        )
+        for name in sharing_host_key(runtime, _read(where.root_known_hosts), enrollment.host_key)
         if name != node.name
     ]
     #
@@ -1436,9 +1434,7 @@ def add(
         # but a lost pinning or a new address in `from=` is a change.
         #
         files=tuple(
-            change.what
-            for change in changes
-            if changed_in_substance(change, host, policy, where)
+            change.what for change in changes if changed_in_substance(change, host, policy, where)
         ),
         fingerprint=fingerprint(enrollment.host_key),
         shares_host_key_with=tuple(sharing),

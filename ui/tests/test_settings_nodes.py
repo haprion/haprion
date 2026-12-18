@@ -405,8 +405,43 @@ class AddingANode(NodesPage):
         self.assertIn("Add edge-c</h3>", preview.text)
         self.assertIn("Type edge-c to add it", preview.text)
         self.assertIn(">Add edge-c</button>", preview.text)
+        wrong = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(), confirm="x")
+        self.assertEqual(wrong.status_code, 400)
+        self.assertNotIn("replace its keys", wrong.text)
+        self.assertIn("Type edge-c to add it.", wrong.text)
         new = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(name="edge-d"))
         self.assertNotIn("no one-time key", new.text)
+
+    def test_one_sentence_asks_for_the_name_wherever_it_is_asked(self) -> None:
+        """N-5: every combination of the block and the node says "add" or "replace" once, from one property."""
+
+        for replaces, note, sentence in (
+            (False, None, "Type edge-c to add it."),
+            (False, "n", "Type edge-c to add it."),
+            (True, "n", "Type edge-c to add it."),
+            (True, None, "Type edge-c to replace its keys."),
+        ):
+            with self.subTest(replaces=replaces, note=note):
+                addition = cluster_nodes.Addition(
+                    block="b",
+                    name="edge-c",
+                    host="edge-c.example.com",
+                    suggested_host="edge-c.example.com",
+                    fingerprint="f",
+                    certificates=True,
+                    replaces=replaces,
+                    note=note,
+                )
+                self.assertEqual(addition.confirm_sentence, sentence)
+        # No other source writes the sentence, and none reads the bare `replaces` of an Addition.
+        source = Path(cluster_nodes.__file__).parent
+        for path in sorted(source.rglob("*.py")) + sorted(source.rglob("*.html")):
+            if path.name == "cluster_nodes.py":
+                continue
+            with self.subTest(path=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("replace its keys", text)
+                self.assertNotRegex(text, r"(?:addition|preview)\.replaces\b(?!_)")
 
     def test_the_refusal_and_the_preview_say_the_same_about_a_block_without_a_key(self) -> None:
         enrollment = node_enrollment.parse(block())

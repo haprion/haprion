@@ -1142,8 +1142,7 @@ def build_router(config: Config) -> APIRouter:
                 gate,
                 cluster,
                 addition=addition,
-                problem=f"Type {addition.name} to "
-                + ("replace its keys." if addition.replaces else "add it."),
+                problem=addition.confirm_sentence,
                 status_code=400,
             )
         try:

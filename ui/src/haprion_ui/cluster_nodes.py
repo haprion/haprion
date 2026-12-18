@@ -202,6 +202,12 @@ class Addition:
 
         return self.replaces and self.note is None
 
+    @property
+    def confirm_sentence(self) -> str:
+        """The sentence asking for the name: the one place that says what confirming does."""
+
+        return f"Type {self.name} to " + ("replace its keys." if self.replaces_keys else "add it.")
+
 
 def read_addition(
     block: str, *, cluster: str, host: str, count: int, rows: Sequence[NodeRow] = ()

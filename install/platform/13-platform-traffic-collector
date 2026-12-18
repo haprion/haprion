@@ -138,7 +138,7 @@ done
 [[ -z "$missing" ]] \
     || die "no pinned host key in ${ROOT_KNOWN_HOSTS} for:${missing}
   Accept each one once from this host, deliberately, then run this step again:
-    ssh -o StrictHostKeyChecking=ask <node> true"
+    ssh -o StrictHostKeyChecking=ask -o UpdateHostKeys=no <node> true"
 
 install -o root -g "$COLLECTOR_USER" -m 640 "$pinned" "$COLLECTOR_KNOWN_HOSTS"
 log "  installed ${COLLECTOR_KNOWN_HOSTS}  ($(counted "${count}" node), copied not scanned)"

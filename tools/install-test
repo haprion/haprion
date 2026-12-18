@@ -707,7 +707,7 @@ class Run:
         )
         script = (
             "set -u; . /etc/haprion/node.conf; rm -rf /tmp/fetched; mkdir /tmp/fetched; "
-            'fetch() { rsync -r --timeout=30 -e "ssh -i $1 -o BatchMode=yes '
+            'fetch() { rsync -r --timeout=30 -e "ssh -i $1 -o BatchMode=yes -o UpdateHostKeys=no '
             '-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10" '
             '"$2@${MANAGER}:$3" /tmp/fetched/ >/dev/null 2>&1; }; '
             'fetch "$CONFIG_PULL_KEY" "$CONFIG_PULL_USER" "$CONFIG_REMOTE_PATH" '

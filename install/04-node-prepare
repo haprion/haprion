@@ -1260,6 +1260,6 @@ Accept the management host's host key once from this node, as root, or the first
 fetch fails on an unknown host - or add the MANAGER_HOST_KEY line step 3 printed
 to the answers file and run this step again:
 
-  ssh -o StrictHostKeyChecking=ask ${MANAGER_HOST} true
+  ssh -o StrictHostKeyChecking=ask -o UpdateHostKeys=no ${MANAGER_HOST} true
 HOSTKEY
 fi

@@ -208,21 +208,35 @@ class NoSessionLearnsHostKeysOnItsOwn(unittest.TestCase):
         # The builders this holds for: every one goes through ssh_argv.
         self.assertGreaterEqual(len(callers), 8, callers)
 
-    def test_the_scripts_that_run_ssh_as_root_say_it_too(self) -> None:
-        """The node's rsync -e ssh and the install check name ssh and its options as text."""
+    # An ssh started with options, in a script or in advice a script prints;
+    # not ssh-keygen, and not a word in a sentence.
+    SSH_WITH_OPTIONS = re.compile(r"""(?:^|[\s"'(])ssh\s+-""")
 
+    def test_every_ssh_a_script_runs_or_advises_says_it_too(self) -> None:
+        """K6-1, K7-k1: the node's rsync -e ssh, the install check, the rig and the advice to accept a key.
+
+        Every ssh with options under install/, which runs as root, not only the
+        ones in BatchMode: a host key accepted by hand goes into the same root
+        file. And the rig, which fetches as a node does. tools/install-node-package
+        is not among them: it runs as the operator, into the operator's own file.
+        """
+
+        paths = [*sorted((self.BASE / "install").rglob("*")), self.BASE / "tools" / "install-test"]
         found = []
-        for path in sorted((self.BASE / "install").rglob("*")):
+        for path in paths:
             if not path.is_file() or path.suffix in (".md", ".conf", ".service"):
                 continue
             try:
                 lines = path.read_text(encoding="utf-8").splitlines()
             except UnicodeDecodeError:
                 continue
+            where = path.relative_to(self.BASE)
             for number, line in enumerate(lines, 1):
-                if "BatchMode=yes" in line and "ssh" in line:
-                    found.append((f"{path.name}:{number}", "UpdateHostKeys=no" in line))
-        self.assertTrue(found)
+                if line.lstrip().startswith("#") or not self.SSH_WITH_OPTIONS.search(line):
+                    continue
+                found.append((f"{where}:{number}", "UpdateHostKeys=no" in line))
+        # The four node fetches, the install check, the rig and the two pieces of advice.
+        self.assertGreaterEqual(len(found), 8, found)
         self.assertEqual([where for where, said in found if not said], [])
 
 

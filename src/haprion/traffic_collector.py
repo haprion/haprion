@@ -1794,6 +1794,12 @@ def _ingest_database(
 WAF_CURSOR = re.compile(r"[A-Za-z0-9=;_-]{1,512}")
 WAF_MATCHED_PREFIX = "Matched Data: "
 WAF_MATCHED_WITHIN = " found within "
+WAF_MATCHED_VARS = "MATCHED_VARS:"
+#
+# The name before the first `=` in `<field>=<value>` (a variable of the rule
+# set: upper case, `_` between words, and a key after `:`).
+#
+WAF_NAMED_VALUE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*(?::[^=]*)?")
 MAX_WAF_FIELD = 256
 MAX_WAF_MATCHED = 1024
 MAX_WAF_PATH = 2048
@@ -1919,27 +1925,49 @@ def _storable(text: str, maximum: int) -> str:
 def _waf_data(item: Any) -> tuple[str, str]:
     """The field and the value out of a rule's log data, as far as they can be told.
 
-    The rule set writes `Matched Data: <match> found within <field>: <value>`
-    for most attack rules, and every part after the prefix is the requester's
-    own text. The first ` found within ` after the prefix is taken, and the
-    field ends at the first `: ` after it; a request built to say otherwise can
-    move where the split falls, which changes what the page shows and nothing
-    else. The field is kept only where an exception could name it
-    (`waf_field`), so it is never more than a suggestion the model checks
-    again. Data in any other form is the value, with no field.
+    The rule set writes the field in one of two forms. Most attack rules write
+    `Matched Data: <match> found within <field>: <value>` (a few leave out the
+    prefix: `Invalid Cache-Control value in request found within ...`), and
+    every part after the fixed text is the requester's own: the first
+    ` found within ` is taken, and the field ends at the first `: ` after it;
+    a request built to say otherwise can move where the split falls, which
+    changes what the page shows and nothing else. The other form is
+    `<field>=<value>` (920272's `REQUEST_URI_RAW=...`, and the text the
+    generator gives a rule that names no field, B601), where the field is
+    what stands before the first `=`. A chain's last link names its field as
+    `MATCHED_VARS:ARGS:c`, and the prefix is not part of the field. The field
+    is kept only where an exception could name it (`waf_field`), so it is
+    never more than a suggestion the model checks again. Data in any other
+    form is the value, with no field.
     """
 
     if not isinstance(item, str):
         return "", ""
-    if item.startswith(WAF_MATCHED_PREFIX):
-        within = item.find(WAF_MATCHED_WITHIN, len(WAF_MATCHED_PREFIX))
-        if within >= 0:
-            name, separator, value = item[within + len(WAF_MATCHED_WITHIN) :].partition(": ")
-            if separator:
-                field = name if len(name) <= MAX_WAF_FIELD and waf_field(name) else ""
-                kept = WAF_MASKED if _secret_field(name) else _kept_text(value)
-                return field, kept
+    #
+    # The `=` form first: its name is a variable's, which has no space in it,
+    # so what a requester writes after it cannot be taken for the other form.
+    #
+    name, separator, value = item.partition("=")
+    name = name.removeprefix(WAF_MATCHED_VARS)
+    if (
+        separator
+        and WAF_NAMED_VALUE.fullmatch(name) is not None
+        and (":" in name or "_" in name or waf_field(name))
+    ):
+        return _waf_field_and_value(name, value)
+    within = item.find(WAF_MATCHED_WITHIN)
+    if within >= 0:
+        name, separator, value = item[within + len(WAF_MATCHED_WITHIN) :].partition(": ")
+        if separator:
+            return _waf_field_and_value(name.removeprefix(WAF_MATCHED_VARS), value)
     return "", _kept_text(item)
+
+
+def _waf_field_and_value(name: str, value: str) -> tuple[str, str]:
+    """A named field a rule matched in, and its value, masked where the name says it carries a credential."""
+
+    field = name if len(name) <= MAX_WAF_FIELD and waf_field(name) else ""
+    return field, WAF_MASKED if _secret_field(name) else _kept_text(value)
 
 
 def _kept_text(value: str) -> str:

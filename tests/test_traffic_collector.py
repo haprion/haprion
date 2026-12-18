@@ -20,7 +20,9 @@ from unittest.mock import MagicMock, patch
 
 import psycopg
 
-from haprion import traffic_collector
+from haprion import crs, traffic_collector
+from haprion.generate import _waf_counter
+from haprion.proxy_model import WafException, waf_field
 from haprion.traffic_collector import (
     _TRAFFIC_COPY,
     CLOSED_DAY_GRACE,
@@ -1815,6 +1817,7 @@ class TrafficCollectorTests(unittest.TestCase):
             forget_database_positions(self.config)
 
 
+RULE_SET = Path("/usr/share/haprion/crs")
 REQUEST_ID = "shop.0b5e3c1a-7d42-4f0e-9c1b-2a6d8e4f7a90"
 WAF_AT = int(NOW.timestamp()) * 1_000_000 + 123_456
 
@@ -1905,6 +1908,108 @@ class WafJournalCollectorTests(unittest.TestCase):
         ):
             with self.subTest(data=data):
                 self.assertEqual(_waf_data(data), wanted)
+
+    def test_the_field_is_read_from_both_forms_and_without_the_prefix_of_a_chain(self) -> None:
+        """B601: `<field>=<value>` and `MATCHED_VARS:` before the field, as the rule set and the generator write them."""
+
+        for data, wanted in (
+            # 942440's last link names the field through MATCHED_VARS.
+            (
+                "Matched Data: /* found within MATCHED_VARS:ARGS:c: a/*b*/",
+                ("ARGS:c", "a/*b*/"),
+            ),
+            # 920272, and the text the generator gives a rule that names no field.
+            ("REQUEST_URI_RAW=/?q=%41", ("REQUEST_URI_RAW", "/?q=%41")),
+            ("ARGS:q=%41", ("ARGS:q", "%41")),
+            # Another rule's text without the prefix (920510).
+            (
+                "Invalid Cache-Control value in request found within REQUEST_HEADERS:Cache-Control: x",
+                ("REQUEST_HEADERS:Cache-Control", "x"),
+            ),
+            # A value that says ` found within ` does not move the field of the `=` form.
+            ("ARGS:q=x found within ARGS:z: y", ("ARGS:q", "x found within ARGS:z: y")),
+            ("REQUEST_HEADERS:X-Id=a=b", ("REQUEST_HEADERS:X-Id", "a=b")),
+            # What the model would refuse as a field is a value without one.
+            ("TX:score=5", ("", "5")),
+            ("REQUEST_HEADERS_NAMES:x=y", ("", "y")),
+            ("MATCHED_VARS:TX:x: y", ("", "MATCHED_VARS:TX:x: y")),
+            # Text that only looks like a field is no field.
+            ("SELECT=1", ("", "SELECT=1")),
+            ("a=b", ("", "a=b")),
+            ("Restricted header detected: x=y", ("", "Restricted header detected: x=y")),
+            ("=x", ("", "=x")),
+            # A credential is masked in every form, by the field's name.
+            ("ARGS:password=x1y2z3", ("ARGS:password", "(masked)")),
+            ("REQUEST_HEADERS:Authorization=abc", ("REQUEST_HEADERS:Authorization", "(masked)")),
+            (
+                "Matched Data: x found within MATCHED_VARS:ARGS:token: abc",
+                ("ARGS:token", "(masked)"),
+            ),
+        ):
+            with self.subTest(data=data):
+                self.assertEqual(_waf_data(data), wanted)
+
+    @unittest.skipUnless(RULE_SET.is_dir(), "the rule set is not installed here")
+    def test_every_rule_set_log_form_that_names_a_collection_member_gives_the_field(self) -> None:
+        """B601: each rule's own log text, with synthetic values, read as the engine writes it."""
+
+        installed = crs.installed(RULE_SET)
+        assert installed is not None
+        named = other = 0
+        for rule, definition in sorted(crs.definitions(installed).items()):
+            logdata = next(
+                (
+                    action[len("logdata:") :].strip("'")
+                    for action in definition.links[0].actions
+                    if action.startswith("logdata:")
+                ),
+                None,
+            )
+            if logdata is None:
+                continue
+            found = re.search(r" found within (%\{[^}]+\}|[^%\s]\S*?): ", logdata)
+            leading = re.match(r"%\{MATCHED_VAR_NAME\}=", logdata)
+            if leading is not None:
+                name, text = "ARGS:q", logdata
+            elif found is not None:
+                name = "ARGS:q" if found.group(1).startswith("%{") else found.group(1)
+                text = logdata[: found.start(1)] + name + logdata[found.end(1) :]
+            else:
+                other += 1
+                continue
+            text = re.sub(r"%\{MATCHED_VAR_NAME\}", "ARGS:q", text)
+            text = re.sub(r"%\{[^}]*\}", "v", text)
+            with self.subTest(rule=rule, text=text):
+                named += 1
+                field, _ = _waf_data(text)
+                self.assertEqual(field, name if waf_field(name) else "")
+        self.assertGreater(named, 150)
+        self.assertGreater(other, 10)
+
+    def test_a_counter_the_generator_tags_is_observed_where_its_rule_is(self) -> None:
+        """B601: the counter's own first link carries the rule's level, which the collector compares with the object's."""
+
+        definition = crs.Definition(
+            920272,
+            (
+                crs.Link(
+                    "REQUEST_URI_RAW",
+                    "@validateByteRange 32-36",
+                    ("id:920272", "phase:2", "block", "tag:'paranoia-level/3'"),
+                ),
+            ),
+        )
+        text = "\n".join(_waf_counter(WafException(rule=920272), 320272, definition))
+        tag = re.search(r"tag:'([^']+)'", text)
+        assert tag is not None
+        level = "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+        for blocking, observed in ((1, True), (2, True), (3, False)):
+            with self.subTest(blocking=blocking):
+                row = self.row(
+                    engine_line(320272, unique_id=f"shop.p{blocking}.{level}", tags=[tag.group(1)])
+                )
+                assert row is not None
+                self.assertEqual(row[-1], observed)
 
     def test_an_exception_s_counter_is_stored_as_the_engine_logged_it(self) -> None:
         """B273: a counter's line, as the generator writes its log data, is a row."""

@@ -988,7 +988,6 @@ WAF_RULES_AFTER_COUNTERS = ("REQUEST-90[2-9]-*.conf", "REQUEST-9[1-9]?-*.conf", 
 #
 _COUNTER_KEPT = ("t:", "multiMatch", "capture", "chain")
 _FROM_FILE = re.compile(r"^(!?@(?:pmFromFile|pmf|ipMatchFromFile|ipMatchF)\s+)(.*)$")
-_SETVAR = re.compile(r"^setvar:'?tx\.([A-Za-z0-9_]+)=", re.IGNORECASE)
 
 
 def waf_counter_ids(exceptions: Sequence[WafException]) -> tuple[int | None, ...]:
@@ -1028,17 +1027,114 @@ def _counter_operator(operator: str) -> str:
     return found.group(1) + " ".join(files)
 
 
-def _counter_actions(links: Sequence[crs.Link], index: int) -> list[str]:
+#
+# What a counter's later links read of what an earlier link set (B601). The
+# rule's own `setvar` writes a name the rule set reads too (931130's
+# `rfi_parameter_*`, read by an unanchored `TX:/rfi_parameter_.*/` in its own
+# second link), so a counter that set the same name would have its variable
+# read by the rule's links in a request where the rule did not set it
+# (measured 26-12-18: a request the rule lets through became a 403). A counter
+# sets every variable a later link reads under a name of its own,
+# `hc<counter>_v<n>` and, for a name the rule builds from a match, the same
+# macro after it, and the later links are rewritten to read that. Nothing in
+# the rule set reads an `hc` name (`TheCounterVariablesAreTheCounters`).
+#
+_SETVAR_NAME = re.compile(r"^(setvar:'?)tx\.([^=']+)(=.*)$", re.IGNORECASE | re.DOTALL)
+_TX_TARGET = re.compile(
+    r"(?P<lead>[&!]*)TX:(?:/(?P<regex>(?:\\.|[^/\\])*)/|(?P<name>[^|/][^|]*))", re.IGNORECASE
+)
+_TX_MACRO = re.compile(r"%\{tx\.([^}%]+)\}", re.IGNORECASE)
+
+
+def _target_reads(target: re.Match[str], name: str) -> bool:
+    """Whether a `TX:` target of a link reads the variable `name` (lower case, as the rule writes it)."""
+
+    regex = target.group("regex")
+    literal = "%{" not in name
+    if regex is None:
+        return literal and target.group("name").lower() == name
+    try:
+        pattern = re.compile(regex, re.IGNORECASE)
+    except re.error:
+        return True
+    stem = name if literal else name.partition("%{")[0]
+    return bool(pattern.search(stem) or (not literal and pattern.search(stem + "a")))
+
+
+def _link_reads(link: crs.Link, name: str) -> bool:
+    """Whether a link reads the variable `name` in its targets or, for a plain name, its operator."""
+
+    if any(_target_reads(target, name) for target in _TX_TARGET.finditer(link.variables)):
+        return True
+    return "%{" not in name and any(
+        found.group(1).lower() == name for found in _TX_MACRO.finditer(link.operator)
+    )
+
+
+def counter_variables(counter: int, links: Sequence[crs.Link]) -> dict[str, tuple[str, int, int]]:
+    """The variables a counter sets in place of the rule's: name -> (counter's name, first link, number).
+
+    The key is the rule's name in lower case. A name is here only if a later
+    link reads it; a score is never kept.
+    """
+
+    first: dict[str, tuple[int, str]] = {}
+    for index, link in enumerate(links):
+        for action in link.actions:
+            found = _SETVAR_NAME.match(action)
+            if found is not None and "score" not in found.group(2).lower():
+                first.setdefault(found.group(2).lower(), (index, found.group(2)))
+    renamed: dict[str, tuple[str, int, int]] = {}
+    for name, (index, written) in first.items():
+        if any(_link_reads(link, name) for link in links[index + 1 :]):
+            number = len(renamed)
+            tail = written[written.index("%{") :] if "%{" in written else ""
+            renamed[name] = (
+                f"hc{counter}_v{number}" + (f"_{tail}" if tail else ""),
+                index,
+                number,
+            )
+    return renamed
+
+
+def _counter_reads(
+    link: crs.Link, index: int, counter: int, renamed: Mapping[str, tuple[str, int, int]]
+) -> tuple[str, str]:
+    """A link's variables and operator reading what the counter set, not what the rule did."""
+
+    earlier = {name: item for name, item in renamed.items() if item[1] < index}
+    variables = link.variables
+    for target in reversed(list(_TX_TARGET.finditer(link.variables))):
+        read = [item for name, item in earlier.items() if _target_reads(target, name)]
+        if not read:
+            continue
+        if target.group("regex") is None:
+            replacement = f"{target.group('lead')}TX:{read[0][0]}"
+        else:
+            numbers = "|".join(str(item[2]) for item in read)
+            replacement = f"{target.group('lead')}TX:/^hc{counter}_v(?:{numbers})(?:_|$)/"
+        variables = variables[: target.start()] + replacement + variables[target.end() :]
+    operator = _TX_MACRO.sub(
+        lambda found: (
+            f"%{{tx.{earlier[found.group(1).lower()][0]}}}"
+            if found.group(1).lower() in earlier
+            else found.group(0)
+        ),
+        link.operator,
+    )
+    return variables, operator
+
+
+def _counter_actions(link: crs.Link, renamed: Mapping[str, tuple[str, int, int]]) -> list[str]:
     """What one of the rule's links keeps in a counter."""
 
-    later = " ".join(f"{link.variables} {link.operator}" for link in links[index + 1 :]).lower()
     kept = []
-    for action in links[index].actions:
-        variable = _SETVAR.match(action)
+    for action in link.actions:
+        variable = _SETVAR_NAME.match(action)
         if variable is not None:
-            name = variable.group(1).lower()
-            if "score" not in name and (f"tx:{name}" in later or f"tx.{name}" in later):
-                kept.append(action)
+            item = renamed.get(variable.group(2).lower())
+            if item is not None:
+                kept.append(f"{variable.group(1)}tx.{item[0]}{variable.group(3)}")
             continue
         if action.startswith(_COUNTER_KEPT) and action != "chain":
             kept.append(action)
@@ -1068,36 +1164,90 @@ def _waf_counter(exception: WafException, counter: int, definition: crs.Definiti
                 ["t:none", "t:urlDecodeUni", "t:normalisePath"],
             )
         )
+    renamed = counter_variables(counter, definition.links)
+    chained = len(definition.links) > 1
+    target = f"hc{counter}_target"
     for index, link in enumerate(definition.links):
+        variables, operator = _counter_reads(link, index, counter, renamed)
         #
         # The field narrows the rule's first link, as the exception's own
         # `ctl:ruleRemoveTargetById` takes it from the first link only.
         #
-        variables = exception.field if index == 0 and exception.field else link.variables
-        links.append(
-            (variables, _counter_operator(link.operator), _counter_actions(definition.links, index))
-        )
+        if index == 0 and exception.field:
+            variables = exception.field
+        actions = _counter_actions(link, renamed)
+        if index == 0 and chained:
+            actions.append(f"setvar:'tx.{target}=%{{MATCHED_VAR_NAME}}'")
+        links.append((variables, _counter_operator(operator), actions))
     #
     # Where the field was found, for the collector's `found within`. A chain's
-    # last match is its last link's, so a chained rule's counter names the
-    # exception's field itself; without one, the field is not known.
+    # last match is its last link's, so a chained rule's counter keeps the
+    # first link's name in a variable of its own (B601, measured 26-12-18).
     #
-    within = "%{MATCHED_VAR_NAME}" if len(definition.links) == 1 else exception.field or "REQUEST"
+    within = f"%{{tx.{target}}}" if chained else "%{MATCHED_VAR_NAME}"
     first = [
         f"id:{counter}",
         f"phase:{definition.phase}",
         "pass",
         "log",
+        f"tag:'paranoia-level/{definition.paranoia}'",
         f"msg:'{WAF_COUNTER_MESSAGE} {exception.rule}'",
         f"logdata:'Matched Data: %{{MATCHED_VAR}} found within {within}: %{{MATCHED_VAR}}'",
     ]
     lines = []
     for index, (variables, operator, actions) in enumerate(links):
-        chained = ["chain"] if index < len(links) - 1 else []
-        written = ",".join([*(first if index == 0 else []), *actions, *chained])
+        more = ["chain"] if index < len(links) - 1 else []
+        written = ",".join([*(first if index == 0 else []), *actions, *more])
         indent = "" if index == 0 else "  "
         lines.append(f'{indent}SecRule {variables} "{operator}" "{written}"')
     return lines
+
+
+#
+# A rule whose target is a collection but whose log text does not say which
+# member matched (920230 over ARGS, 920450 over the header names, ...) leaves
+# the WAF page nothing to narrow an exception by: it can offer the whole rule
+# or a path, and 920230 was turned off whole in a real object (B601,
+# 26-12-18). Such a rule is given the log text `NAME=value` after the rule set
+# has defined it. The list is read from the rule set's own definitions, so a
+# rule it adds or changes is judged as these are. The engine refuses a `:` in
+# the text of an action (measured 26-12-18), hence the form.
+#
+WAF_NAMED_LOGDATA = "logdata:'%{MATCHED_VAR_NAME}=%{MATCHED_VAR}'"
+_WAF_COLLECTIONS = frozenset(
+    {
+        "ARGS",
+        "ARGS_GET",
+        "ARGS_POST",
+        "ARGS_NAMES",
+        "ARGS_GET_NAMES",
+        "ARGS_POST_NAMES",
+        "FILES",
+        "FILES_NAMES",
+        "MULTIPART_PART_HEADERS",
+        "REQUEST_COOKIES",
+        "REQUEST_COOKIES_NAMES",
+        "REQUEST_HEADERS",
+        "REQUEST_HEADERS_NAMES",
+    }
+)
+_WAF_TARGET_NAME = re.compile(r"(?<![A-Za-z0-9_:/!&])([A-Za-z_]+)(:(?:/(?:\\.|[^/\\])*/|[^|]*))?")
+
+
+def waf_unnamed_rules(definitions: Mapping[int, crs.Definition]) -> tuple[int, ...]:
+    """The rules that look in a whole collection and whose log text does not name where they found it."""
+
+    unnamed = []
+    for rule, definition in sorted(definitions.items()):
+        first = definition.links[0]
+        collection = any(
+            found.group(2) is None and found.group(1).upper() in _WAF_COLLECTIONS
+            for found in _WAF_TARGET_NAME.finditer(first.variables)
+        )
+        logged = " ".join(a for a in first.actions if a.lower().startswith("logdata")).lower()
+        if collection and "matched_var_name" not in logged and "found within" not in logged:
+            unnamed.append(rule)
+    return tuple(unnamed)
 
 
 def _waf_counter_directives(
@@ -1184,6 +1334,7 @@ def _waf_files(
     if not guarded:
         return {}
     crs = f"{WAF_DIRECTORY}/crs"
+    named = waf_unnamed_rules(definitions)
     applications = []
     for proxy in guarded:
         assert proxy.waf is not None  # noqa: S101 - `guarded` holds only these
@@ -1241,6 +1392,7 @@ def _waf_files(
             *_waf_counter_directives(proxy.waf.exceptions, definitions),
             *(f"Include {crs}/rules/{pattern}" for pattern in WAF_RULES_AFTER_COUNTERS),
             *plugin_after,
+            *(f'SecRuleUpdateActionById {rule} "{WAF_NAMED_LOGDATA}"' for rule in named),
             *after,
         ]
         applications.append(_waf_application(proxy.name, directives))

@@ -1913,7 +1913,8 @@ class Duplicating(EditorTestCase):
     def test_a_proxy_that_is_not_stored_copies_nothing_and_says_so(self) -> None:
         page = self.opened("?from=nowhere")
 
-        self.assertIn("nowhere is not stored in alpha, so nothing was copied.", page)
+        self.assertIn("That proxy is not stored in alpha, so nothing was copied.", page)
+        self.assertNotIn("nowhere", page)
         self.assertNotIn("Copied from", page)
 
     def test_advanced_config_and_the_waf_s_allowances_are_left_behind(self) -> None:

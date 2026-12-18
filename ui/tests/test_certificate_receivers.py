@@ -924,7 +924,18 @@ class TheJobs(ReceiverRouteTestCase):
                 follow_redirects=False,
             )
 
-        self.assertIn("has no SSH key to replace", ask("192.0.2.9", KEY).text)
+        self.assertIn("192.0.2.9 has no SSH key to replace", ask("192.0.2.9", KEY).text)
+        # A name the registry does not have is not said back, from a form or from the address.
+        for said in (
+            ask("forged-name.example.net", KEY).text,
+            client.get("/certificates/receivers/key?receiver=forged-name.example.net").text,
+        ):
+            self.assertIn("That receiver is not registered", said)
+            self.assertNotIn("forged-name", said)
+        self.assertIn(
+            "192.0.2.9 has no SSH key to replace",
+            client.get("/certificates/receivers/key?receiver=192.0.2.9").text,
+        )
         wrong = ask("lb-02.example.net", "not a key")
         self.assertIn("The pasted text does not hold a public key in OpenSSH", wrong.text)
         self.assertIn(">not a key</textarea>", wrong.text)

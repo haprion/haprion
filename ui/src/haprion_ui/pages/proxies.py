@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
@@ -81,6 +81,32 @@ from haprion_ui.views import (
     posted_form,
     traffic_marks,
 )
+
+DISCARD_NOTICE_MINUTES = 10
+
+
+def _discarded_by(request: Request, actor: str, asked: str) -> str:
+    """`asked` when `actor` discarded the only draft of a proxy by that name a moment ago, else "".
+
+    The name travels in the address, and the page says it only where the record
+    of what was done says the same (nothing on the page is text out of the
+    address).
+    """
+
+    if not proxy_model.NAME.fullmatch(asked):
+        return ""
+    with request.app.state.pool.connection() as connection:
+        events = db.audit_events(
+            connection,
+            actor=actor,
+            search=asked,
+            since=datetime.now(UTC) - timedelta(minutes=DISCARD_NOTICE_MINUTES),
+            limit=20,
+        )
+    done = any(
+        event.action == "discard_draft" and event.detail.get("object") == asked for event in events
+    )
+    return asked if done else ""
 
 
 def _held(recent: Sequence[db.Job], name: str, operation: str, key: str) -> frozenset[str]:
@@ -677,7 +703,9 @@ def build_router(config: Config) -> APIRouter:
                 "csrf_token": auth.csrf_token(token),
                 **listing,
                 "section": "proxies",
-                "discarded": request.query_params.get("discarded", ""),
+                "discarded": _discarded_by(
+                    request, session.username, request.query_params.get("discarded", "")
+                ),
                 "management_writes": config.management_writes,
                 "demo_fixture": config.demo_fixture,
                 "proxy_sort": sort,

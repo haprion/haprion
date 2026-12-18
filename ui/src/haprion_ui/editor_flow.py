@@ -591,7 +591,7 @@ def editor_page(
             source = original.document
             notice = DUPLICATE_NOTICE.format(name=original.name)
         elif copy_from and not name:
-            notice = f"{copy_from} is not stored in {cluster}, so nothing was copied."
+            notice = f"That proxy is not stored in {cluster}, so nothing was copied."
         if not source:
             #
             # Every blocklist is chosen under Denied for a new object (B496,

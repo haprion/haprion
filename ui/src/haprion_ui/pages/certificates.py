@@ -1858,6 +1858,26 @@ def build_router(config: Config) -> APIRouter:
             None,
         )
 
+    def _no_key_to_replace(request: Request, receiver: str) -> str:
+        """Why there is no key to replace, naming a receiver only where the registry has it.
+
+        The name comes in the address or a form; the page says it only as the
+        registry spells it.
+        """
+
+        registry = registry_overview(config, request)
+        known = next(
+            (
+                row.identifier
+                for row in (registry.receiver_rows if registry else ())
+                if row.identifier == receiver
+            ),
+            None,
+        )
+        if known is None:
+            return "That receiver is not registered, so there is no SSH key to replace."
+        return f"{known} has no SSH key to replace."
+
     @router.get("/certificates/receivers/key", response_class=HTMLResponse)
     def certificate_receiver_key_form(request: Request) -> Response:
         gate = admin_write_gate(config, request)
@@ -1866,7 +1886,7 @@ def build_router(config: Config) -> APIRouter:
         receiver = request.query_params.get("receiver", "")
         transport = _ssh_transport(request, receiver)
         if transport is None:
-            return _receivers_page(request, gate, problem=f"{receiver} has no SSH key to replace.")
+            return _receivers_page(request, gate, problem=_no_key_to_replace(request, receiver))
         return _receiver_key_page(request, gate, receiver, transport)
 
     @router.post("/certificates/receivers/key", response_class=HTMLResponse)
@@ -1891,7 +1911,7 @@ def build_router(config: Config) -> APIRouter:
             return PlainTextResponse("A request key is required", status_code=400)
         transport = _ssh_transport(request, receiver)
         if transport is None:
-            return _receivers_page(request, gate, problem=f"{receiver} has no SSH key to replace.")
+            return _receivers_page(request, gate, problem=_no_key_to_replace(request, receiver))
         #
         # The helper's own shape check, here first, so a wrong paste is said
         # beside the field rather than as a failed job.

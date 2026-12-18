@@ -1081,7 +1081,7 @@ def counter_variables(counter: int, links: Sequence[crs.Link]) -> dict[str, tupl
     first: dict[str, tuple[int, str]] = {}
     for index, link in enumerate(links):
         for action in link.actions:
-            found = _SETVAR_NAME.match(action)
+            found = _SETVAR_NAME.fullmatch(action)
             if found is not None and "score" not in found.group(2).lower():
                 first.setdefault(found.group(2).lower(), (index, found.group(2)))
     renamed: dict[str, tuple[str, int, int]] = {}
@@ -1130,7 +1130,7 @@ def _counter_actions(link: crs.Link, renamed: Mapping[str, tuple[str, int, int]]
 
     kept = []
     for action in link.actions:
-        variable = _SETVAR_NAME.match(action)
+        variable = _SETVAR_NAME.fullmatch(action)
         if variable is not None:
             item = renamed.get(variable.group(2).lower())
             if item is not None:

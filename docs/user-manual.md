@@ -3795,9 +3795,12 @@ and add it again.
 A block from a node the cluster already has (the same name and host) replaces that node's keys in
 place: its host key in root's and the collector's `known_hosts` and its two fetch keys. The join and the
 check run as for an addition, and the node list stays as it is: no version is published and nothing is
-deployed, so the node keeps serving. When the block carries new keys the page and the command say that the
-keys are replaced; when it only repeats the keys the manager holds (a block made again with
-`haprion-node-key --again` keeps them) they say that the keys are in place and list no changed files. In both
+deployed, so the node keeps serving. The page cannot tell before the node answers whether the keys change, so
+its heading and button say *Update the keys of node-c*, and the job is *Update node keys* until the node has
+answered. When the block carries new keys the page and the command then say that the keys are replaced; when
+it only repeats the keys the manager holds (a block made again with `haprion-node-key --again` keeps them) they
+say that the keys are in place. Either way the changed files are listed when there are any: a repeated block
+can still rewrite the traffic collector's `known_hosts` or the addresses a fetch key is limited to. In both
 cases a node that missed versions published meanwhile is told to be deployed. A known name at another host is refused
 until its host is changed.
 
@@ -8546,7 +8549,7 @@ adding the node writes them into the management host's pull accounts, `_haprion-
 
 `sudo haprion-node-key --new-keys` makes both fetch keys new, and a new one-time key; `--again` leaves the fetch keys
 as they are. The manager holds the old public keys until it adds the new block, so the node fetches
-nothing until then. Adding the block again replaces the node's two fetch keys and its host key; the node stays in
+nothing until then. Adding the block again replaces the node's two fetch keys and its host key when the block carries new ones, and leaves them as they are otherwise; the node stays in
 its cluster and nothing is published ([Adding and removing a node](#adding-and-removing-a-node)).
 
 **One line per node, not one per cluster.** Each node has its own key, so a node that is rebuilt or

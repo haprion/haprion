@@ -194,20 +194,44 @@ class Addition:
     note: str | None = None
 
     @property
-    def replaces_keys(self) -> bool:
-        """Whether confirming changes the node's keys: not for a block that can only repeat them.
+    def updates_keys(self) -> bool:
+        """Whether confirming is for the keys of a node the cluster has, not for a new node.
 
-        A block with no one-time key of a known node changes nothing unless it repeats what the
-        manager holds, which the manager cannot tell before the node answers (review 26-12-15, N-3).
+        The page cannot tell whether the keys are replaced or only confirmed: that depends
+        on the keys the manager holds, which only root reads, so the preview says "update"
+        and the job says which it was when the helper has answered (B598).
         """
 
-        return self.known_node and self.note is None
+        return self.known_node
+
+    @property
+    def heading(self) -> str:
+        return f"Update the keys of {self.name}" if self.updates_keys else f"Add {self.name}"
+
+    @property
+    def button(self) -> str:
+        return f"Update keys of {self.name}" if self.updates_keys else f"Add {self.name}"
 
     @property
     def confirm_sentence(self) -> str:
         """The sentence asking for the name: the one place that says what confirming does."""
 
-        return f"Type {self.name} to " + ("replace its keys." if self.replaces_keys else "add it.")
+        return f"Type {self.name} to " + ("update its keys." if self.updates_keys else "add it.")
+
+    def job_payload(self, stored: str, join_key: dict[str, str] | None = None) -> dict[str, Any]:
+        """What the job carries: the block, the host, and that the node is one the cluster has."""
+
+        payload: dict[str, Any] = {
+            "action": "add",
+            "block": stored,
+            "host": self.host,
+            "deploy": True,
+        }
+        if join_key is not None:
+            payload["join_key"] = join_key
+        if self.updates_keys:
+            payload["known_node"] = True
+        return payload
 
 
 def read_addition(
@@ -321,6 +345,12 @@ class NewNode:
     name: str
     host: str
     fingerprint: str
+
+    @property
+    def button(self) -> str:
+        """What the guide's first-node button says, as an `Addition`'s does for any other."""
+
+        return f"Add {self.name}"
 
 
 @dataclass(frozen=True, slots=True)

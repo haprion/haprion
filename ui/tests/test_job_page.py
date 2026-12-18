@@ -392,6 +392,44 @@ class AJobNamesWhatTheHelperDid(unittest.TestCase):
         )
 
 
+class AJobForAKnownNodeIsNamedForItsKeysUntilTheHelperAnswers(unittest.TestCase):
+    """B598: the page knows the node is one the cluster has, not whether its keys changed."""
+
+    def row(self, payload: dict[str, Any], **fields: Any) -> db.Job:
+        return job(operation="cluster_node", payload=payload, **fields)
+
+    def test_a_known_node_is_updated_and_a_new_node_is_added_before_the_answer(self) -> None:
+        for state in ("pending", "running"):
+            with self.subTest(state=state):
+                known = self.row({"action": "add", "known_node": True}, state=state)
+                new = self.row({"action": "add"}, state=state)
+
+                self.assertEqual(
+                    jobs.action_names(known),
+                    ("Update node keys", "Updating node keys", "Updating the node's keys failed"),
+                )
+                self.assertEqual((jobs.action_names(new) or ("",))[0], "Add node")
+        failed = self.row(
+            {"action": "add", "known_node": True}, state="failed", outcome="failed", result=None
+        )
+        self.assertEqual(jobs.failure_label(failed), "Updating the node's keys failed")
+
+    def test_the_answer_names_what_the_helper_did_whatever_the_form_said(self) -> None:
+        for done, name in (
+            ("keys_replaced", "Replace node keys"),
+            ("keys_held", "Confirm node keys"),
+        ):
+            with self.subTest(done=done):
+                answered = self.row(
+                    {"action": "add", "known_node": True},
+                    state="done",
+                    outcome="done",
+                    result=revert_result(action=done, node="node-c"),
+                )
+
+                self.assertEqual((jobs.action_names(answered) or ("",))[0], name)
+
+
 class WhatAFinishedJobStillOwes(unittest.TestCase):
     """A job that reads `Completed` and has left the nodes on the old version.
 

@@ -1419,10 +1419,26 @@ def prepare(
         # sudo, for the receiver's reason: the helper writes root's
         # known_hosts and the pull accounts' keys, outside this unit's sandbox.
         #
-        _only(payload, "action", "block", "host", "node", "join_key", "deploy", "requested_by")
+        _only(
+            payload,
+            "action",
+            "block",
+            "host",
+            "node",
+            "join_key",
+            "deploy",
+            "known_node",
+            "requested_by",
+        )
         action = payload.get("action")
         requested_by = _requested_by(payload)
         given = set(payload) - {"deploy", "requested_by"}
+        #
+        # Only the page's note that the block is for a node the cluster has, so the job is
+        # named for it before the helper answers (B598); the helper is never told.
+        #
+        if "known_node" in payload and (payload["known_node"] is not True or action != "add"):
+            raise BadPayload("known_node is true, and only for an addition")
         #
         # Whether the change is deployed in the same job when it is the only
         # thing a deploy would roll out (B321). The worker's to act on; the

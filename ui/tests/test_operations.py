@@ -1147,6 +1147,23 @@ class DefiningClusters(unittest.TestCase):
         with self.assertRaisesRegex(operations.BadPayload, "nothing else"):
             self.prepare({"action": "remove", "vip": "198.51.100.30"})
 
+    def test_a_known_node_is_said_to_the_worker_and_never_to_the_helper(self) -> None:
+        """B598: `known_node` names the job before the answer; the request is as it was."""
+
+        def node(payload: dict[str, object]) -> operations.Prepared:
+            return operations.prepare(
+                operation="cluster_node", cluster="gamma", request_id=REQUEST, payload=payload
+            )
+
+        add = {"action": "add", "block": "block-one", "host": "node-c.example.com"}
+        known = json.loads(node({**add, "known_node": True}).request)
+        self.assertEqual(known["parameters"], json.loads(node(add).request)["parameters"])
+        for bad in ({**add, "known_node": False}, {**add, "known_node": "yes"}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(operations.BadPayload, "known_node"):
+                node(bad)
+        with self.assertRaisesRegex(operations.BadPayload, "known_node"):
+            node({"action": "remove", "node": "node-b", "known_node": True})
+
     def test_a_node_change_asked_to_deploy_tells_the_helper_nothing_of_it(self) -> None:
         """B321: `deploy` is the worker's to act on; the helper's request is as before."""
 

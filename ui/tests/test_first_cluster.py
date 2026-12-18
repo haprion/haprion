@@ -349,7 +349,7 @@ class TheSteps(NodesPage, BadgeReading):
         self.assertIn(
             "already a node: its keys are replaced when the block carries new ones", shown.text
         )
-        self.assertIn(">Replace keys of edge-c</button>", shown.text)
+        self.assertIn(">Update keys of edge-c</button>", shown.text)
 
     def test_a_block_without_a_one_time_key_says_so_here_too(self) -> None:
         """Review 26-12-15, F-3: the guide's preview says what the page under Settings says."""
@@ -367,7 +367,7 @@ class TheSteps(NodesPage, BadgeReading):
         self.assertIn("sudo haprion-node-key --new-keys", shown.text)
         self.assertNotIn("its keys are replaced and nothing else changes", shown.text)
         self.assertNotIn("Replace", shown.text)
-        self.assertIn(">Add edge-c</button>", shown.text)
+        self.assertIn(">Update keys of edge-c</button>", shown.text)
 
     def test_the_second_node_is_add_node(self) -> None:
         client = self.client_for()

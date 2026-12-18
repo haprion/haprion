@@ -16,7 +16,7 @@ sudo haprion-node-key</code></pre>
 <p><a class="text-link" href="/first-cluster/{{ node_package }}" download>Download {{ node_package }}</a></p>
 <label><span class="field-title">Paste what it printed</span><textarea name="block" rows="3" spellcheck="false" placeholder="haprion-node-v2:…" required>{{ block }}</textarea></label>
 <div class="form-grid"><label><span class="field-title">DNS name or IP <span class="optional">(optional)</span></span><input name="host" value="{{ host }}" maxlength="253" spellcheck="false" placeholder="From the block"></label></div>
-{% if preview %}<p class="preview-notice settings-notice"><strong>{{ preview.name }}</strong> — {{ preview.host }} · host key <code>{{ preview.fingerprint }}</code>{% if preview.note %} · already a node. {{ preview.note }}.{% elif preview.replaces_keys %} · already a node: its keys are replaced when the block carries new ones, and nothing else changes{% endif %}</p>{% endif %}
+{% if preview %}<p class="preview-notice settings-notice"><strong>{{ preview.name }}</strong> — {{ preview.host }} · host key <code>{{ preview.fingerprint }}</code>{% if preview.note %} · already a node. {{ preview.note }}.{% elif preview.updates_keys %} · already a node: its keys are replaced when the block carries new ones, and nothing else changes{% endif %}</p>{% endif %}
 {% endmacro %}
 {% macro joined_rows() %}{% for node in guide.joined %}<div class="guide-joined"><span class="status-badge status-badge-healthy">Joined</span><strong>{{ node.name }}</strong><code>{{ node.host }}</code></div>{% endfor %}{% endmacro %}
 <section class="page-heading"><div class="heading-title">{{ back_button('/', 'Dashboard') }}<h1>First cluster</h1></div><div class="heading-badges"></div></section>
@@ -48,7 +48,7 @@ sudo haprion-node-key</code></pre>
       {% if problem or guide.problem %}<p class="preview-notice"><strong>{{ problem or guide.problem }}</strong></p>{% endif %}
       {{ node_step("first") }}
     </div>
-    <div class="editor-actions editor-submit"><div class="form-buttons"><button class="secondary-button" type="submit" name="action" value="back" formnovalidate>Back</button>{% if preview %}<button class="secondary-button" type="submit" name="confirm" value="{{ preview.name }}">{% if preview.replaces_keys %}Replace keys of{% else %}Add{% endif %} {{ preview.name }}</button>{% else %}<button class="secondary-button" type="submit" name="action" value="read">Read block</button>{% endif %}</div></div>
+    <div class="editor-actions editor-submit"><div class="form-buttons"><button class="secondary-button" type="submit" name="action" value="back" formnovalidate>Back</button>{% if preview %}<button class="secondary-button" type="submit" name="confirm" value="{{ preview.name }}">{{ preview.button }}</button>{% else %}<button class="secondary-button" type="submit" name="action" value="read">Read block</button>{% endif %}</div></div>
   </form>
   {% elif guide.step == 3 %}
   <form method="post" action="/first-cluster/second-node">
@@ -60,7 +60,7 @@ sudo haprion-node-key</code></pre>
       {{ joined_rows() }}
       {{ node_step("second") }}
     </div>
-    <div class="editor-actions editor-submit"><div class="form-buttons"><a class="secondary-button" href="/first-cluster?first-cluster=skip">Skip</a>{% if preview %}<button class="secondary-button" type="submit" name="confirm" value="{{ preview.name }}">{% if preview.replaces_keys %}Replace keys of{% else %}Add{% endif %} {{ preview.name }}</button>{% else %}<button class="secondary-button" type="submit" name="action" value="read">Read block</button>{% endif %}</div></div>
+    <div class="editor-actions editor-submit"><div class="form-buttons"><a class="secondary-button" href="/first-cluster?first-cluster=skip">Skip</a>{% if preview %}<button class="secondary-button" type="submit" name="confirm" value="{{ preview.name }}">{{ preview.button }}</button>{% else %}<button class="secondary-button" type="submit" name="action" value="read">Read block</button>{% endif %}</div></div>
   </form>
   {% elif guide.step == 4 %}
   <form method="post" action="/operations">

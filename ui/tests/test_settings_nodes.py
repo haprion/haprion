@@ -395,20 +395,21 @@ class AddingANode(NodesPage):
         preview = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(one_time=True))
 
         self.assertEqual(preview.status_code, 200)
-        self.assertIn("Replace the keys of edge-c", preview.text)
+        self.assertIn("Update the keys of edge-c</h3>", preview.text)
         self.assertIn(node_enrollment.fingerprint(key(1)), preview.text)
         self.assertIn("nothing is published or deployed", preview.text)
         # M-1: a block that repeats the keys held changes none, and the preview cannot tell which.
         self.assertIn("replaced when the block carries new ones", preview.text)
         self.assertIn("repeats the keys the manager holds changes none", preview.text)
-        self.assertIn("Type edge-c to replace its keys", preview.text)
-        self.assertIn(">Replace keys of edge-c</button>", preview.text)
+        self.assertIn("Type edge-c to update its keys", preview.text)
+        self.assertIn(">Update keys of edge-c</button>", preview.text)
+        self.assertNotIn("Replace", preview.text)
         self.assertNotIn("Certificates and configuration are then deployed", preview.text)
         self.assertNotIn("no one-time key", preview.text)
         wrong = self.post_to(
             client, "/settings/nodes/edge-demo/add", block=block(one_time=True), confirm="x"
         )
-        self.assertIn("Type edge-c to replace its keys.", wrong.text)
+        self.assertIn("Type edge-c to update its keys.", wrong.text)
         self.assertEqual(self.queued, [])
 
         self.post_to(client, "/settings/nodes/edge-demo/add", block=block(), confirm="edge-c")
@@ -416,6 +417,7 @@ class AddingANode(NodesPage):
         (queued,) = self.queued
         self.assertEqual(queued["payload"]["action"], "add")
         self.assertEqual(queued["payload"]["host"], "edge-c.example.com")
+        self.assertIs(queued["payload"]["known_node"], True)
 
     def test_a_block_without_a_one_time_key_says_so_before_it_is_confirmed(self) -> None:
         """Review 26-12-15, F-3: a block from 04-node-prepare replaces nothing the manager does not hold."""
@@ -430,27 +432,39 @@ class AddingANode(NodesPage):
         self.assertIn("sudo haprion-node-key --new-keys", preview.text)
         self.assertNotIn("The old keys stop working", preview.text)
         self.assertNotIn("Its keys on the manager are replaced", preview.text)
-        # N-3: heading, confirmation and button say what the block does, which is not replace keys.
+        # N-3, B598: heading, confirmation and button say "update" for a node the cluster has.
         self.assertNotIn("Replace", preview.text)
         self.assertNotIn("replace its keys", preview.text)
-        self.assertIn("Add edge-c</h3>", preview.text)
-        self.assertIn("Type edge-c to add it", preview.text)
-        self.assertIn(">Add edge-c</button>", preview.text)
+        self.assertIn("Update the keys of edge-c</h3>", preview.text)
+        self.assertIn("Type edge-c to update its keys", preview.text)
+        self.assertIn(">Update keys of edge-c</button>", preview.text)
         wrong = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(), confirm="x")
         self.assertEqual(wrong.status_code, 400)
         self.assertNotIn("replace its keys", wrong.text)
-        self.assertIn("Type edge-c to add it.", wrong.text)
+        self.assertIn("Type edge-c to update its keys.", wrong.text)
         new = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(name="edge-d"))
         self.assertNotIn("no one-time key", new.text)
 
     def test_one_sentence_asks_for_the_name_wherever_it_is_asked(self) -> None:
-        """N-5: every combination of the block and the node says "add" or "replace" once, from one property."""
+        """N-5, B598: heading, button and sentence say "add" or "update" once, from the Addition."""
 
-        for known_node, note, sentence in (
-            (False, None, "Type edge-c to add it."),
-            (False, "n", "Type edge-c to add it."),
-            (True, "n", "Type edge-c to add it."),
-            (True, None, "Type edge-c to replace its keys."),
+        for known_node, note, heading, button, sentence in (
+            (False, None, "Add edge-c", "Add edge-c", "Type edge-c to add it."),
+            (False, "n", "Add edge-c", "Add edge-c", "Type edge-c to add it."),
+            (
+                True,
+                "n",
+                "Update the keys of edge-c",
+                "Update keys of edge-c",
+                "Type edge-c to update its keys.",
+            ),
+            (
+                True,
+                None,
+                "Update the keys of edge-c",
+                "Update keys of edge-c",
+                "Type edge-c to update its keys.",
+            ),
         ):
             with self.subTest(known_node=known_node, note=note):
                 addition = cluster_nodes.Addition(
@@ -463,7 +477,11 @@ class AddingANode(NodesPage):
                     known_node=known_node,
                     note=note,
                 )
-                self.assertEqual(addition.confirm_sentence, sentence)
+                self.assertEqual(
+                    (addition.heading, addition.button, addition.confirm_sentence),
+                    (heading, button, sentence),
+                )
+                self.assertEqual(addition.job_payload("b").get("known_node", False), known_node)
         # No other source writes the sentence, and none reads the bare `known_node` of an Addition.
         source = Path(cluster_nodes.__file__).parent
         for path in sorted(source.rglob("*.py")) + sorted(source.rglob("*.html")):
@@ -472,6 +490,8 @@ class AddingANode(NodesPage):
             with self.subTest(path=path.name):
                 text = path.read_text(encoding="utf-8")
                 self.assertNotIn("replace its keys", text)
+                # The words come from the Addition's properties, never from a copy in a template.
+                self.assertNotRegex(text, r"Replace (the )?keys")
                 self.assertEqual(readers_of_known_node(text, python=path.suffix == ".py"), [])
 
     def test_a_reader_of_replaces_is_found_whatever_its_variable_is_called(self) -> None:
@@ -493,7 +513,7 @@ class AddingANode(NodesPage):
             readers_of_known_node("x = a.known_node_x\ny = s.replace('a')\n", python=True), []
         )
         self.assertEqual(
-            readers_of_known_node("{% if a.replaces_keys %}x{% endif %}", python=False), []
+            readers_of_known_node("{% if a.updates_keys %}x{% endif %}", python=False), []
         )
 
     def test_the_refusal_and_the_preview_say_the_same_about_a_block_without_a_key(self) -> None:
@@ -537,7 +557,7 @@ class AddingANode(NodesPage):
         ninth = self.post_to(client, "/settings/nodes/edge-demo/add", block=block(name="edge-9"))
 
         self.assertEqual(known.status_code, 200)
-        self.assertIn("Add edge-3</h3>", known.text)
+        self.assertIn("Update the keys of edge-3</h3>", known.text)
         self.assertEqual(ninth.status_code, 400)
         self.assertIn("at most 8 nodes", ninth.text)
 

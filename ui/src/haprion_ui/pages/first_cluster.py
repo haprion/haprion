@@ -224,14 +224,7 @@ def build_router(config: Config) -> APIRouter:
             return _first_cluster_page(
                 request, step, block=block, host=host, problem=str(problem), status_code=400
             )
-        payload: dict[str, Any] = {
-            "action": "add",
-            "block": stored,
-            "host": addition.host,
-            "deploy": True,
-        }
-        if join_key is not None:
-            payload["join_key"] = join_key
+        payload = addition.job_payload(stored, join_key)
         return queue_node_job(
             config,
             request,

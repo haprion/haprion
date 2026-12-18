@@ -104,12 +104,12 @@
   <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
   <input type="hidden" name="block" value="{{ addition.block }}">
   <section class="cluster-card {{ accent | accent_class }}">
-    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>{% if addition.replaces_keys %}Replace the keys of{% else %}Add{% endif %} {{ addition.name }}</h3></div></div></header>
+    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>{{ addition.heading }}</h3></div></div></header>
     <ul class="removal-consequences">
       {% if addition.note %}
       <li>{{ addition.name }} is a node of {{ cluster }}. {{ addition.note }}.</li>
       <li>The manager then asks the node for its status and takes the change back if it does not answer as {{ addition.name }}. The node list stays as it is, and nothing is published or deployed.</li>
-      {% elif addition.replaces_keys %}
+      {% elif addition.updates_keys %}
       <li>{{ addition.name }} is a node of {{ cluster }}. Its keys on the manager are replaced when the block carries new ones, the new host key being <code>{{ addition.fingerprint }}</code> — compare it with the one the node printed. The old keys then stop working. A block that repeats the keys the manager holds changes none, and the job says so.</li>
       <li>The manager then asks the node for its status and takes the change back if it does not answer as {{ addition.name }}. The node list stays as it is, and nothing is published or deployed.</li>
       {% else %}
@@ -122,7 +122,7 @@
       <label><span class="field-title">{{ addition.confirm_sentence }}</span><input name="confirm" maxlength="64" spellcheck="false" autocomplete="off" required></label>
     </div>
     <div class="editor-actions editor-submit">
-      <div class="form-buttons"><a class="secondary-button" href="/settings/nodes/{{ cluster }}">Cancel</a><button type="submit" class="secondary-button deploy-button">{% if addition.replaces_keys %}Replace keys of {{ addition.name }}{% else %}Add {{ addition.name }}{% endif %}</button></div>
+      <div class="form-buttons"><a class="secondary-button" href="/settings/nodes/{{ cluster }}">Cancel</a><button type="submit" class="secondary-button deploy-button">{{ addition.button }}</button></div>
     </div>
   </section>
 </form>

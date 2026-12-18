@@ -1551,6 +1551,7 @@ NO_CLUSTER = "—"
 # the job carries - the list, the running badge and the failure in the same
 # words - and by the operation's own name when the payload has no action.
 #
+UPDATING_KEYS = ("Update node keys", "Updating node keys", "Updating the node's keys failed")
 REPLACED_KEYS = ("Replace node keys", "Replacing node keys", "Replacing the node's keys failed")
 HELD_KEYS = ("Confirm node keys", "Confirming node keys", "Confirming the node's keys failed")
 ACTION_NAMES: dict[tuple[str, str], tuple[str, str, str]] = {
@@ -1607,6 +1608,12 @@ def action_names(job: Job) -> tuple[str, str, str] | None:
             return REPLACED_KEYS
         if _answered(job, "keys_held"):
             return HELD_KEYS
+        #
+        # A block for a node the cluster has: until the helper says whether the keys were
+        # replaced or only confirmed, it is neither an addition nor either of those (B598).
+        #
+        if payload.get("known_node") is True:
+            return UPDATING_KEYS
     return ACTION_NAMES.get((job.operation, action)) if isinstance(action, str) else None
 
 

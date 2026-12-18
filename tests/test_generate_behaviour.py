@@ -45,7 +45,7 @@ from typing import Any
 
 import yaml
 
-from haprion import cluster_definition, crs, geo, tls_policy
+from haprion import cluster_definition, crs, geo, tls_policy, waf_scope
 from haprion.cluster_settings import ClusterSettings, Metrics
 from haprion.config import AbuseProtection, Vip
 from haprion.generate import (
@@ -3561,6 +3561,12 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             "named": "  mode: block\n  paranoia: 2\n  on_engine_error: allow",
             "namedx": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n"
             "  exceptions:\n    - rule: 920230\n      field: ARGS:q",
+            # B605: an exception on a collection its rule reads (ARGS for 942100, ARGS_GET for
+            # 921151) and one on a collection it does not (ARGS_GET for 942100).
+            "reads": "  mode: block\n  on_engine_error: allow\n  exceptions:\n"
+            "    - rule: 942100\n      field: ARGS_GET:g\n    - rule: 942100\n      field: ARGS:q",
+            "readsget": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n  exceptions:\n"
+            "    - rule: 921151\n      field: ARGS_GET:h",
             # B569, B573: the same calendar upload, without and with an application.
             "dav": DAV,
             "app": f"{DAV}\n  application: nextcloud",
@@ -3878,6 +3884,27 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         ):
             with self.subTest(target):
                 self.assertEqual(self.ask(target, name="blocks")[0], status)
+
+    def test_an_exception_works_only_on_a_collection_its_rule_reads(self) -> None:
+        """B605: `ARGS_GET:g` on 942100, which reads ARGS, lets nothing through; `ARGS:q` does."""
+
+        for target, status in (
+            (f"/?g={ATTACK}", 403),  # 942100 reads ARGS: an ARGS_GET exception does nothing
+            (f"/?q={ATTACK}", 200),  # the collection it reads
+        ):
+            with self.subTest(target):
+                self.assertEqual(self.ask(target, name="reads")[0], status)
+        for target, status in (
+            ("/?h=a%0Ab", 200),  # 921151 reads ARGS_GET: the exception works
+            ("/?i=a%0Ab", 403),  # and it is the exception that lets it through
+        ):
+            with self.subTest(target):
+                self.assertEqual(self.ask(target, name="readsget")[0], status)
+        reads = crs.installed_reads(WAF_RULES)
+        assert reads is not None
+        self.assertEqual(waf_scope.unread_field(942100, "ARGS_GET:g", reads) != "", True)
+        self.assertEqual(waf_scope.unread_field(942100, "ARGS:q", reads), "")
+        self.assertEqual(waf_scope.unread_field(921151, "ARGS_GET:h", reads), "")
 
     def matches(self, marker: str, *, counters: bool = False) -> list[tuple[str, dict[str, Any]]]:
         """Every match the engine logged for the request carrying `marker`: the log line and its match.

@@ -26,6 +26,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any
 
+from haprion import crs, waf_scope
 from haprion.cluster_settings import NOTHING as NO_SETTINGS
 from haprion.cluster_settings import ClusterSettings
 from haprion.config import AbuseProtection, ConfigError, UnknownHost, Vip
@@ -258,8 +259,12 @@ def check(
     cluster: EditorCluster,
     *,
     others: Iterable[tuple[str, str]] = (),
+    stored: str | None = None,
 ) -> Preview:
     """The document this form produces, and the first thing wrong with it.
+
+    `stored` is the object as it is stored, which a new WAF exception on a part
+    of the request its rule does not read is told from one it already had.
 
     `others` are the cluster's remaining objects as `(name, document)`, passed
     through the generator alongside this one. Without them the refusals that
@@ -281,7 +286,9 @@ def check(
             problem_routes=refused_routes(exc, str(form.get("name", "") or "").strip()),
         )
 
-    return check_document(str(form.get("name", "") or "").strip(), document, cluster, others=others)
+    return check_document(
+        str(form.get("name", "") or "").strip(), document, cluster, others=others, stored=stored
+    )
 
 
 def check_document(
@@ -290,6 +297,7 @@ def check_document(
     cluster: EditorCluster,
     *,
     others: Iterable[tuple[str, str]] = (),
+    stored: str | None = None,
 ) -> Preview:
     """`check` for a document already written: the form's, or one handed over whole (the API's)."""
 
@@ -306,6 +314,12 @@ def check_document(
             about_the_object=True,
             problem_routes=refused_routes(exc, name),
         )
+    #
+    # A new exception on a part of the request its rule does not read lets
+    # nothing through (B605): said as `haprion-objects apply` says it.
+    #
+    if unread := waf_scope.unread_new_in(name, document, stored, crs.installed_reads()):
+        return Preview(document=document, problem=unread[0], about_the_object=True)
 
     neighbours = []
     for other_name, other_document in others:

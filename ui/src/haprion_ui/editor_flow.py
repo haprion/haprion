@@ -673,6 +673,7 @@ def editor_page(
         fields,
         state.choices,
         others=tuple((view.name, view.document) for view in state.stored),
+        stored=stored.document if stored is not None else None,
     )
     dns_form = fields.get("protocol") == "dns"
     #
@@ -1300,7 +1301,10 @@ def editor_submit(
     # publish question, and refusing to save until every clash is resolved
     # would stop somebody from working towards resolving them.
     #
-    result = editor_module.check(form.fields(), state.choices)
+    before = next(
+        (view.document for view in state.stored if view.name == (replaces or object_id)), None
+    )
+    result = editor_module.check(form.fields(), state.choices, stored=before)
     if result.about_the_object:
         return editor_page(
             request, config, cluster, name, form, draft_revision=form.expected_revision

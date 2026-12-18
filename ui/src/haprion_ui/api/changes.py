@@ -258,7 +258,12 @@ def checked_document(state: EditorState, name: str, text: str) -> tuple[str, Pre
         document = text
     except ValueError as refused:
         raise _bad(str(refused)) from None
-    preview = editor_module.check_document(name, document, state.choices)
+    preview = editor_module.check_document(
+        name,
+        document,
+        state.choices,
+        stored=next((view.document for view in state.stored if view.name == name), None),
+    )
     if preview.about_the_object:
         raise _bad(preview.problem or "The document is not an object.")
     return document, preview

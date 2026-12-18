@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from haprion import exit_codes
+from haprion import crs, exit_codes
 from haprion.cli import changes_publish, objects, objects_apply
 from tests.contract_schema import assert_contract
 from tests.test_proxy_model import MINIMAL
@@ -343,6 +343,42 @@ class ObjectsFromFiles(unittest.TestCase):
         self.assertIn("does not name the field of an upload", err)
         self.assertIn("does not name the field of an upload", answer)
         self.assertEqual(fakes.published, [])
+
+    @unittest.skipIf(crs.installed_reads() is None, "the rule set is not installed here")
+    def test_a_new_exception_on_a_collection_its_rule_does_not_read_is_refused(self) -> None:
+        """B605: `ARGS_GET:q` on 942100 (which reads ARGS) changes nothing, so it is not taken."""
+
+        def shop(exception: str) -> str:
+            return document("shop") + f"waf:\n  mode: block\n  exceptions:\n    - {exception}\n"
+
+        unread = shop("{rule: 942100, field: 'ARGS_GET:q'}")
+        self.write("shop", unread)
+        for wanted in (("--check",), ()):
+            fakes = Fakes({})
+            code, _, err = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root), *wanted)
+            coded, answer, _ = self.run_cli(
+                fakes, "apply", "-c", "alpha", str(self.root), "--json", *wanted
+            )
+            with self.subTest(wanted):
+                self.assertEqual((code, coded), (65, 65))
+                for said in (err, answer):
+                    self.assertIn("shop.waf.exceptions[0].field rule 942100 reads ARGS", said)
+                    self.assertIn("not ARGS_GET", said)
+                self.assertEqual(fakes.published, [])
+        # The collection the rule reads, and one 921151 reads, are taken.
+        for exception in ("{rule: 942100, field: 'ARGS:q'}", "{rule: 921151, field: 'ARGS_GET:q'}"):
+            self.write("shop", shop(exception))
+            code, _, err = self.run_cli(
+                Fakes({}), "apply", "-c", "alpha", str(self.root), "--check"
+            )
+            with self.subTest(exception):
+                self.assertEqual(code, 0, err)
+        # An object stored with one is read as before: the same exception is not new.
+        self.write("shop", unread)
+        code, _, err = self.run_cli(
+            Fakes({"shop": unread}), "apply", "-c", "alpha", str(self.root), "--check"
+        )
+        self.assertEqual(code, 0, err)
 
     def test_check_refuses_what_the_publish_refuses(self) -> None:
         """K05: it said *Would add* for an object the publish then refused."""

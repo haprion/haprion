@@ -4,24 +4,33 @@ An exception lets a rule through on a field and on paths, and a narrower
 exception beside a wider one lets nothing more through. The page, the editor
 and `haprion-objects apply` all ask the same question - does this exception
 cover that field on those paths - so the answer is given here once. The
-model does not refuse a covered exception (an object stored with one is read
-as before); the readers say so.
+model does not refuse a covered exception (an object stored with one is
+accepted); the readers say so.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
-from haprion.proxy_model import WafException, waf_field_key, waf_path_covers
+from haprion.proxy_model import (
+    WAF_KEYED_FIELDS,
+    ModelError,
+    Proxy,
+    WafException,
+    load_proxy,
+    waf_field_key,
+    waf_path_covers,
+    waf_scope_key,
+)
 
 
 def covers(exception: WafException, rule: int, field: str, paths: Iterable[str]) -> bool:
     """Whether the exception lets the rule through wherever it was found.
 
     The same rule; an exception on no field covers every field and one on a
-    field only that field (a key without regard to case, `waf_field_key`); an exception on no paths covers every path and one
-    on paths covers a path that one of them covers (`waf_path_covers`, which
-    reads `*` for a segment).
+    field only that field (a key without regard to case, `waf_field_key`); an
+    exception on no paths covers every path and one on paths covers a path that
+    one of them covers (`waf_path_covers`, which reads `*` for a segment).
     """
 
     if rule != exception.rule or (
@@ -31,6 +40,78 @@ def covers(exception: WafException, rule: int, field: str, paths: Iterable[str])
     return not exception.paths or all(
         any(waf_path_covers(pattern, path) for pattern in exception.paths) for path in paths
     )
+
+
+def unread_field(rule: int, field: str, reads: Mapping[int, frozenset[str]] | None) -> str:
+    """Why an exception for `field` on `rule` would change nothing, or an empty string (B605).
+
+    The engine takes a field out of what the rule reads, so it works only where
+    the rule's first link reads the field's collection (`crs.installed_reads`,
+    the installed rule set): `ARGS:q` for a rule that reads `ARGS`, not
+    `ARGS_GET:q`. Nothing is said where the rule set could not be read, the rule
+    is not one it defines, or the field is no collection with a key.
+    """
+
+    collection, separator, _key = field.partition(":")
+    if reads is None or not separator or collection not in WAF_KEYED_FIELDS or rule not in reads:
+        return ""
+    read = reads[rule]
+    if collection in read:
+        return ""
+    named = sorted(name for name in read if name in WAF_KEYED_FIELDS)
+    if not named:
+        return (
+            f"rule {rule} reads no named part of the request, so an exception for {field} would "
+            "change nothing; allow the whole rule or a path instead"
+        )
+    return (
+        f"rule {rule} reads {', '.join(named)}, not {collection}, so an exception for {field} "
+        "would change nothing"
+    )
+
+
+def unread_new_fields(
+    proxy: Proxy, before: Proxy | None, reads: Mapping[int, frozenset[str]] | None
+) -> list[str]:
+    """One sentence for each exception of `proxy` that is new and would change nothing.
+
+    The same sentence in the editor and in `haprion-objects apply`. An exception
+    the object already had is read as before: only a new one is refused.
+    """
+
+    if proxy.waf is None:
+        return []
+    had = (
+        {waf_scope_key(e.rule, e.field, e.paths) for e in before.waf.exceptions}
+        if before is not None and before.waf is not None
+        else set()
+    )
+    said = []
+    for place, exception in enumerate(proxy.waf.exceptions):
+        if waf_scope_key(exception.rule, exception.field, exception.paths) in had:
+            continue
+        why = unread_field(exception.rule, exception.field, reads)
+        if why:
+            said.append(f"{proxy.name}.waf.exceptions[{place}].field {why}")
+    return said
+
+
+def unread_new_in(
+    name: str, document: str, before: str | None, reads: Mapping[int, frozenset[str]] | None
+) -> list[str]:
+    """`unread_new_fields` for two documents: the one written and the one it replaces, if any."""
+
+    if reads is None:
+        return []
+    try:
+        proxy = load_proxy(name, document.encode())
+    except ModelError:
+        return []
+    try:
+        earlier = load_proxy(name, before.encode()) if before else None
+    except ModelError:
+        earlier = None
+    return unread_new_fields(proxy, earlier, reads)
 
 
 def covers_exception(covering: WafException, covered: WafException) -> bool:

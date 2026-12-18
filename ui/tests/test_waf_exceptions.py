@@ -15,7 +15,8 @@ from typing import Any
 from unittest import mock
 
 import yaml
-from haprion import waf_scope
+from haprion import crs, waf_scope
+from haprion.config import Vip
 from haprion.generate import waf_counter_ids
 from haprion.proxy_model import (
     MAX_WAF_EXCEPTION_PATHS,
@@ -25,6 +26,7 @@ from haprion.proxy_model import (
     waf_path_covers,
 )
 
+from haprion_ui import editor as editor_module
 from haprion_ui import waf
 from haprion_ui.db import CounterScope, WafCounted, WafCountedPart, WafCountedParts
 from tests.test_editor_page import SHOP, EditorTestCase
@@ -654,6 +656,47 @@ class TheNumberUnderAChoiceIsWhatItLetsThrough(unittest.TestCase):
         self.assertEqual(only.note, waf.NOTHING_SEEN)
 
 
+class TheEditorRefusesAnExceptionItsRuleDoesNotRead(unittest.TestCase):
+    """B605: a new exception on a collection its rule does not read changes nothing; one already stored is read as before."""
+
+    CLUSTER = editor_module.EditorCluster(
+        cluster="alpha",
+        default_vip="main",
+        vips={"main": Vip(name="main", address="192.0.2.20", source="192.0.2.25")},
+        sources={},
+        networks={},
+        certificate_ids=(),
+        certificate_sans={},
+        complete=False,
+    )
+
+    def check(self, text: str, stored: str | None = None) -> str:
+        return editor_module.check_document("shop", text, self.CLUSTER, stored=stored).problem or ""
+
+    @unittest.skipIf(crs.installed_reads() is None, "the rule set is not installed here")
+    def test_new_ones_are_refused_with_the_same_sentence_as_apply_and_stored_ones_are_not(
+        self,
+    ) -> None:
+        unread = document(exception(942100, "ARGS_GET:q"), mode="block")
+        sentence = (
+            "shop.waf.exceptions[0].field rule 942100 reads ARGS, ARGS_NAMES, REQUEST_COOKIES, "
+            "REQUEST_COOKIES_NAMES, REQUEST_HEADERS, not ARGS_GET, so an exception for "
+            "ARGS_GET:q would change nothing"
+        )
+        self.assertEqual(self.check(unread), sentence)
+        self.assertEqual(self.check(unread, stored=document(mode="block")), sentence)
+        # Read as before: the object already had it.
+        self.assertEqual(self.check(unread, stored=unread), "")
+        # Every collection the rule reads, on any rule that reads it.
+        for rule, field in (
+            (942100, "ARGS:q"),
+            (921151, "ARGS_GET:q"),
+            (913100, "REQUEST_HEADERS:X"),
+        ):
+            with self.subTest(rule=rule, field=field):
+                self.assertEqual(self.check(document(exception(rule, field), mode="block")), "")
+
+
 class TheTableOfExceptions(unittest.TestCase):
     def rows(
         self, text: str, rules: dict[int, Any] | None = None, counted: dict[Any, Any] | None = None
@@ -665,6 +708,34 @@ class TheTableOfExceptions(unittest.TestCase):
         covered, wide, other = self.rows(text)
         self.assertEqual(covered.covered_by, "Everywhere on shop")
         self.assertEqual((wide.covered_by, other.covered_by), ("", ""))
+
+    def test_an_exception_on_a_collection_its_rule_does_not_read_is_marked(self) -> None:
+        """B605: marked as *Covered* is, with the reason as its hover; read from the rule set, never the model."""
+
+        reads = {942100: frozenset({"ARGS", "ARGS_NAMES"}), 921151: frozenset({"ARGS_GET"})}
+        text = document(
+            exception(942100, "ARGS_GET:q"),
+            exception(942100, "ARGS:q"),
+            exception(921151, "ARGS_GET:q"),
+            exception(942100),
+            exception(920230, "ARGS:q"),
+        )
+        found = waf.build_exceptions({("alpha", "shop"): text}, {}, CATALOG, (), None, reads)
+        self.assertEqual(
+            [row.unread for row in found],
+            [
+                "Rule 942100 reads ARGS, ARGS_NAMES, not ARGS_GET, so an exception for ARGS_GET:q "
+                "would change nothing",
+                "",
+                "",
+                "",
+                "",
+            ],
+        )
+        # Without a rule set nothing is said.
+        self.assertEqual(
+            {row.unread for row in self.rows(document(exception(942100, "ARGS_GET:q")))}, {""}
+        )
 
     def test_a_rule_the_proxy_observes_is_observed_and_one_it_does_not_run_is_not_run(self) -> None:
         """P3-9 over level, blocking and observe: where the rule runs, what it does."""

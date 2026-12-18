@@ -77,6 +77,8 @@ def _exception(row: ExceptionRow) -> dict[str, Any]:
         "not_working": row.ineffective,
         # Where another exception on the object lets through all this one does, else null.
         "covered_by": row.covered_by or None,
+        # Why it lets nothing through where its rule does not read the part of the request, else null.
+        "not_read": row.unread or None,
         "let_through": {
             "counted": row.counted,
             "requests": row.requests,

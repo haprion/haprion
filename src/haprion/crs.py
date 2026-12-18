@@ -396,6 +396,53 @@ def definitions(rule_set: RuleSet) -> dict[int, Definition]:
     return found
 
 
+_TARGET = re.compile(r"(?P<denied>!)?&?(?P<collection>[A-Za-z_]+)(?::(?:/(?:\\.|[^/\\])*/|[^|]*))?")
+
+
+def first_link_collections(definition: Definition) -> frozenset[str]:
+    """The collections the rule's first link reads: `ARGS` for `ARGS|!ARGS:z|ARGS_NAMES:/^x/`.
+
+    An exception removes a target from what the rule reads, so one on a field
+    works only where the rule's first link names the field's collection
+    (B605). A target the link excludes (`!ARGS:z`) is not one it reads; a key or
+    a regular expression after the colon is the collection's own.
+    """
+
+    return frozenset(
+        found["collection"]
+        for found in _TARGET.finditer(definition.links[0].variables)
+        if not found["denied"]
+    )
+
+
+_reads: dict[tuple[Path, str], dict[int, frozenset[str]]] = {}
+
+
+def installed_reads(root: Path = ROOT) -> dict[int, frozenset[str]] | None:
+    """For each rule of the installed rule set, the collections its first link reads (B605).
+
+    Read once per version, as `installed_catalog` is. None where the rule set
+    cannot be read: a check that depends on it is then not made.
+    """
+
+    try:
+        version = _read(root / "VERSION").decode("ascii", "replace").strip()
+        known = _reads.get((root, version))
+        if known is not None:
+            return known
+        rule_set = installed(root)
+    except RuleSetError:
+        return None
+    if rule_set is None:
+        return None
+    reads = {
+        rule: first_link_collections(definition)
+        for rule, definition in definitions(rule_set).items()
+    }
+    _reads[(root, version)] = reads
+    return reads
+
+
 _catalogs: dict[tuple[Path, str], dict[int, Rule]] = {}
 
 

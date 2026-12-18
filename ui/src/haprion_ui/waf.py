@@ -730,6 +730,8 @@ class ExceptionRow:
     last_seen: datetime | None = None
     covered_by: str = ""
     """Where another exception on the object lets through all this one does; empty for none."""
+    unread: str = ""
+    """Why this one lets nothing through: its rule does not read the part of the request it names (B605); empty otherwise."""
     observed: int = 0
     """The rule's level where the proxy only observes it (above what it blocks at, up to what it observes); 0 otherwise."""
     not_run: int = 0
@@ -808,6 +810,7 @@ def build_exceptions(
     rules: Mapping[int, Any],
     ineffective: Iterable[tuple[str, str, ObjectException]] = (),
     counted: Mapping[CounterScope, WafCounted] | None = None,
+    reads: Mapping[int, frozenset[str]] | None = None,
 ) -> list[ExceptionRow]:
     """Every exception the objects carry: the draft's where there is one, marked when unpublished.
 
@@ -856,6 +859,7 @@ def build_exceptions(
                     clients=tally.clients if tally is not None else 0,
                     last_seen=tally.last_seen if tally is not None else None,
                     covered_by=covered.get(exception, ""),
+                    unread=_said_unread(exception, reads),
                     observed=level if blocking < level <= (observe or 0) else 0,
                     not_run=level if level > max(blocking, observe or 0) else 0,
                     runs_to=max(blocking, observe or 0),
@@ -864,6 +868,13 @@ def build_exceptions(
                 )
             )
     return rows
+
+
+def _said_unread(exception: ObjectException, reads: Mapping[int, frozenset[str]] | None) -> str:
+    """`waf_scope.unread_field` as a sentence for the page: why it lets nothing through, or empty."""
+
+    why = waf_scope.unread_field(exception.rule, exception.field, reads)
+    return why[:1].upper() + why[1:]
 
 
 def _edit_href(key: tuple[str, str], exception: ObjectException) -> str:

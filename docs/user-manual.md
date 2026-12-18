@@ -2480,9 +2480,14 @@ own tests run through the engine before a new version is taken.
   paths only.
 - Without `field`, the rule is off for the whole request on those paths. Without `paths`, it is off on
   every path. Without either, it is off on the whole object.
-- An exception can name a parameter (`ARGS`, `ARGS_GET`, `ARGS_NAMES`), a cookie (`REQUEST_COOKIES`,
-  `REQUEST_COOKIES_NAMES`), a header (`REQUEST_HEADERS`) or one of the request's own parts (the address, the
-  path, the query string, the body). An uploaded file cannot be named ([What it does not do](#what-it-does-not-do)).
+- An exception can name a parameter (`ARGS`, `ARGS_GET`, `ARGS_POST`, `ARGS_NAMES`), a cookie
+  (`REQUEST_COOKIES`, `REQUEST_COOKIES_NAMES`), a header (`REQUEST_HEADERS`) or one of the request's own
+  parts (the address, the path, the query string, the body). An uploaded file cannot be named ([What it does
+  not do](#what-it-does-not-do)).
+- The part must be one the rule reads. Rule 942100 reads `ARGS`, so `ARGS:q` lets it through and `ARGS_GET:q`
+  does not; rule 921151 reads `ARGS_GET`. The proxy editor and `haprion-objects apply` refuse a new
+  exception on a part its rule does not read, and say which parts it reads. No rule of the installed rule
+  set reads `ARGS_POST`.
 - A field name with characters other than letters, digits and `_ . - [ ]` cannot be named. Except the path
   instead.
 - Only the rules that detect can be excepted: CRS 911xxx to 944xxx for requests and 950xxx to 956xxx for
@@ -2529,6 +2534,10 @@ text names the one that covers it. It can be removed. An object stored with such
 by `haprion-objects apply`, is read as before: the proxy editor warns when you save it, and
 `haprion-objects apply` prints a `WARNING:` line, but nothing is refused. The API gives `covered_by` on each
 exception, with the same words or null.
+
+**Not read.** An exception on a part of the request its rule does not read lets nothing through. One already
+stored is marked *Not read* beside its kind; the hover text says which parts the rule reads. The API gives
+`not_read` on each exception, with the same words or null.
 
 **Observed and Not run.** An exception for a rule above the level the object blocks at is marked *Observed ·
 N* where the object observes that level: the rule is found and logged, not counted. Above the level the

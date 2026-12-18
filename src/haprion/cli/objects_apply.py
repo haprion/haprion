@@ -29,6 +29,7 @@ from typing import Any, TextIO
 
 from haprion import (
     check_policy,
+    crs,
     exit_codes,
     file_state,
     held_ports,
@@ -199,6 +200,15 @@ def plan_apply(wanted: Mapping[str, str], current: Mapping[str, str], *, prune: 
             load_written(name, wanted[name].encode())
         except ModelError as exc:
             raise Refused("object_invalid", f"{name}: {exc}") from exc
+        #
+        # A new WAF exception on a part of the request its rule does not read
+        # would change nothing (B605); one the object already had is read as
+        # before.
+        #
+        if unread := waf_scope.unread_new_in(
+            name, wanted[name], current.get(name), crs.installed_reads()
+        ):
+            raise Refused("object_invalid", f"{name}: {unread[0]}")
     #
     # Removed first, then changed, then added: when the plan is published in
     # more than one batch, a name, port or pool a removed or changed object

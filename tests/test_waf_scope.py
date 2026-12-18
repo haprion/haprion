@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import unittest
 
+from haprion import crs
 from haprion.proxy_model import WAF_KEYED_FIELDS, WafException
 from haprion.waf_scope import (
     coverage_warnings,
@@ -13,6 +14,7 @@ from haprion.waf_scope import (
     covers_exception,
     field_words,
     shown_field,
+    unread_field,
     where,
 )
 
@@ -201,3 +203,59 @@ class TheWordsAreThePagesAndTheEngine(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
+    """B605: the engine takes a field out of what the rule reads, so the rule's first link names the collection."""
+
+    @unittest.skipIf(crs.installed_reads() is None, "the rule set is not installed here")
+    def test_every_rule_of_the_installed_rule_set_against_every_collection_an_exception_names(
+        self,
+    ) -> None:
+        installed = crs.installed()
+        assert installed is not None
+        reads = crs.installed_reads()
+        assert reads is not None
+        definitions = crs.definitions(installed)
+        self.assertEqual(set(reads), set(definitions))
+        refused = allowed = 0
+        for rule, definition in sorted(definitions.items()):
+            # The first link's targets, read as plainly as can be: split on `|`, drop the ones it
+            # excludes, take the collection before the colon.
+            targets = {
+                token.lstrip("&").partition(":")[0]
+                for token in definition.links[0].variables.split("|")
+                if not token.startswith("!")
+            }
+            for collection in WAF_KEYED_FIELDS:
+                with self.subTest(rule=rule, collection=collection):
+                    said = unread_field(rule, f"{collection}:q", reads)
+                    self.assertEqual(said == "", collection in targets, said)
+                    refused += said != ""
+                    allowed += said == ""
+        self.assertGreater(refused, 1000)
+        self.assertGreater(allowed, 300)
+        # ARGS_POST is read by no rule of the installed set (4.25.2), and so is refused for all.
+        self.assertTrue(all("ARGS_POST" not in names for names in reads.values()))
+        for rule in (942100, 921151, 920230):
+            self.assertNotEqual(unread_field(rule, "ARGS_POST:q", reads), "")
+
+    def test_what_the_sentence_says(self) -> None:
+        reads = {
+            942100: frozenset({"ARGS", "ARGS_NAMES", "XML"}),
+            920100: frozenset({"REQUEST_LINE"}),
+        }
+        self.assertEqual(unread_field(942100, "ARGS:q", reads), "")
+        self.assertEqual(
+            unread_field(942100, "ARGS_GET:q", reads),
+            "rule 942100 reads ARGS, ARGS_NAMES, not ARGS_GET, so an exception for ARGS_GET:q "
+            "would change nothing",
+        )
+        self.assertIn("reads no named part of the request", unread_field(920100, "ARGS:q", reads))
+        # No check where nothing can be said: no rule set, a rule it does not define, a field
+        # without a key or a collection no exception names.
+        self.assertEqual(unread_field(942100, "ARGS_GET:q", None), "")
+        self.assertEqual(unread_field(999999, "ARGS_GET:q", reads), "")
+        self.assertEqual(unread_field(942100, "REQUEST_URI", reads), "")
+        self.assertEqual(unread_field(942100, "", reads), "")
+        self.assertEqual(unread_field(942100, "FILES:x", reads), "")

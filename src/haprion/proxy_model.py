@@ -3629,8 +3629,13 @@ MAX_WAF_EXCEPTION_PATHS = 20
 #
 # Only a collection an exception is known to take is on the list. Measured
 # 26-12-18 with a real request: ARGS, ARGS_GET, ARGS_NAMES, REQUEST_COOKIES,
-# REQUEST_COOKIES_NAMES and REQUEST_HEADERS (B602). ARGS_POST is not measured:
-# no rule of the rule set reads it in its first link. FILES and FILES_NAMES
+# REQUEST_COOKIES_NAMES and REQUEST_HEADERS (B602). The engine removes the
+# field from what the rule reads, so an exception works only on a collection
+# the rule's first link names: `ARGS:q` for 942100, which reads ARGS, but not
+# `ARGS_GET:q`. That depends on the rule set's version, so it is not decided
+# here but where the rule set is read (`waf_scope.unread_field`, B605).
+# ARGS_POST stays on the list: no rule of 4.25.2 reads it, and one that does
+# later works without a change here. FILES and FILES_NAMES
 # are not here: the engine logs an upload without naming the field, and an
 # exception for `FILES:<name>` or `FILES_NAMES:<name>` let every rule through
 # unchanged (B604), so one that was accepted would do nothing.

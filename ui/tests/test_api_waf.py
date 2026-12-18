@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest import mock
+
+from haprion import crs
 
 from haprion_ui import waf
 from haprion_ui.db import ProxyDraft, WafCounted, WafFindings
@@ -194,6 +197,7 @@ class TheExceptions(WafCase):
                         "in_draft": False,
                         "not_working": True,
                         "covered_by": None,
+                        "not_read": None,
                         "let_through": {
                             "counted": True,
                             "requests": 5,
@@ -216,6 +220,28 @@ class TheExceptions(WafCase):
         self.assertEqual(
             [(e["field"], e["covered_by"]) for e in listed],
             [("ARGS:q", "Everywhere on shop"), (None, None)],
+        )
+
+    @unittest.skipIf(crs.installed_reads() is None, "the rule set is not installed here")
+    def test_an_exception_on_a_collection_its_rule_does_not_read_says_so(self) -> None:
+        """B605: 942100 reads ARGS; an exception on ARGS_GET:q lets nothing through."""
+
+        document = LOGGING + (
+            "  exceptions: [{rule: 942100, field: 'ARGS_GET:q'}, {rule: 942100, field: 'ARGS:q'}]\n"
+        )
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=objects_with(document)):
+            listed = self.get("exceptions").json()["result"]["exceptions"]
+        self.assertEqual(
+            [(e["field"], e["not_read"]) for e in listed],
+            [
+                (
+                    "ARGS_GET:q",
+                    "Rule 942100 reads ARGS, ARGS_NAMES, REQUEST_COOKIES, REQUEST_COOKIES_NAMES, "
+                    "REQUEST_HEADERS, not ARGS_GET, so an exception for ARGS_GET:q would change "
+                    "nothing",
+                ),
+                ("ARGS:q", None),
+            ],
         )
 
     def test_each_route_stays_in_its_cluster(self) -> None:

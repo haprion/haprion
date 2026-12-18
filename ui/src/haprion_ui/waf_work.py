@@ -206,7 +206,12 @@ def waf_overview(
         days=days,
         findings=waf.build_findings(rows, verdicts, stored, drafted, rules, reached, observed),
         exceptions=waf.build_exceptions(
-            stored, drafted, rules, waf.ineffective_exceptions(rows, stored, reached), counted
+            stored,
+            drafted,
+            rules,
+            waf.ineffective_exceptions(rows, stored, reached),
+            counted,
+            crs.installed_reads(),
         ),
         request_count=request_count,
         truncated_blocking=getattr(rows, "truncated_blocking", False),

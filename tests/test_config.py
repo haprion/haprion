@@ -12,6 +12,7 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import yaml
 
@@ -1386,6 +1387,58 @@ class AReceiverIdNamesAHost(unittest.TestCase):
     def test_anything_else_is_not(self) -> None:
         for value in ("lb-01", "pve-cluster", "192.0.2.0/24", "lb-01.example.net."):
             self.assertFalse(receiver_id_names_a_host(value), value)
+
+
+class AReceiverIdIsMatchedOncePerReceiver(unittest.TestCase):
+    """Review 26-12-18, L-3: loading asks `RECEIVER_ID` once of a BMC, as of every other receiver."""
+
+    def test_a_bmc_receiver_is_matched_once_and_a_bad_one_is_still_refused(self) -> None:
+        from haprion import config
+
+        real = config.RECEIVER_ID
+
+        class Counting:
+            def __init__(self) -> None:
+                self.asked: list[str] = []
+
+            def fullmatch(self, value: str) -> object:
+                self.asked.append(value)
+                return real.fullmatch(value)
+
+        for receiver_id, refused in (
+            ("bmc01.example.com", False),
+            ("192.0.2.31", False),
+            ("bmc01", True),
+            ("bmc 01", True),
+        ):
+            with (
+                self.subTest(receiver_id=receiver_id),
+                tempfile.TemporaryDirectory() as raw,
+            ):
+                path = Path(raw) / "certificates.yaml"
+                path.write_text(
+                    yaml.safe_dump(
+                        {
+                            "schema_version": 1,
+                            "receivers": {
+                                receiver_id: {
+                                    "transport": "redfish",
+                                    "fingerprint_sha256": "a" * 64,
+                                    "username": "admin",
+                                }
+                            },
+                            "certificates": {},
+                        }
+                    )
+                )
+                counting = Counting()
+                with mock.patch.object(config, "RECEIVER_ID", counting):
+                    if refused:
+                        with self.assertRaises(ConfigError):
+                            load_registry(path, require_secure=False)
+                    else:
+                        self.assertIn(receiver_id, load_registry(path, require_secure=False).bmcs)
+                self.assertEqual(counting.asked.count(receiver_id), 1)
 
 
 class ABmcIdIsWrittenOnce(unittest.TestCase):

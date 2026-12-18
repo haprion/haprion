@@ -1857,7 +1857,11 @@ def _bmc_receiver(receiver_id: str, raw: Mapping[str, Any], location: str) -> Bm
     """A `transport: redfish` receiver: its ID is the BMC's name or address (B141, B538)."""
 
     _only_keys(raw, {"transport", "port", "fingerprint_sha256", "username"}, location)
-    if not receiver_id_names_a_bmc(receiver_id):
+    #
+    # The caller has matched RECEIVER_ID already, for every receiver; only the second half of
+    # `receiver_id_names_a_bmc` is asked here.
+    #
+    if not receiver_id_names_a_host(receiver_id):
         raise ConfigError(f"{location}: a BMC's receiver ID is its name or address")
     fields = {key: value for key, value in raw.items() if key != "transport"}
     target = bmc_target({**fields, "address": receiver_id}, location)

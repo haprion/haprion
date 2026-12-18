@@ -105,7 +105,9 @@ def is_deploy(job: Job) -> bool:
     A finished job is asked through `jobs.ending_step`, the one reading of
     which helper a job ended in: a *Publish & deploy* whose publish failed
     never deployed, and its state is the publish's. A running one has no
-    answer yet and is judged by what it was asked to do.
+    answer yet and is judged by what it was asked to do - except a block for a
+    node the cluster already has, which updates keys and deploys nothing (B599,
+    K6-k5): it is drawn only if it finishes with a deploy behind it.
     """
 
     if job.operation not in OPERATIONS:
@@ -115,7 +117,7 @@ def is_deploy(job: Job) -> bool:
     if not asked:
         return False
     if job.state == "running":
-        return True
+        return payload.get("known_node") is not True
     return jobs.ending_step(job) == "deploy"
 
 

@@ -90,6 +90,23 @@ def drawn(*found: db.Job, now: datetime = END) -> tuple[deploy_bands.DeployBand,
 
 
 class WhichJobsAreBands(unittest.TestCase):
+    def test_a_running_node_change_is_a_band_unless_it_is_for_a_known_node(self) -> None:
+        """K6-k5: a block for a node the cluster has updates keys; nothing is deployed."""
+
+        for known, expected in ((None, 1), (False, 1), (True, 0)):
+            with self.subTest(known=known):
+                payload: dict[str, Any] = {"action": "add", "deploy": True}
+                if known is not None:
+                    payload["known_node"] = known
+                running = deploy_job(
+                    began=END - timedelta(minutes=1),
+                    state="running",
+                    operation="cluster_node",
+                    payload=payload,
+                )
+
+                self.assertEqual(len(drawn(running)), expected)
+
     def test_a_deploy_that_updated_a_node_is_a_band(self) -> None:
         band = drawn(
             deploy_job(began=END - timedelta(hours=2), result=deployed(("node-a", "updated")))

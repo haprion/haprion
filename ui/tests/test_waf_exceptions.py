@@ -172,7 +172,7 @@ class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
         coming = [*plain, exception(field="ARGS:q", paths=("/api/*/x", "/api/1/x", "/c"))]
 
         def scopes(items: list[dict[str, Any]]) -> set[Any]:
-            return {waf._scope(item) for item in items}
+            return {waf.item_scope(item) for item in items}
 
         for first in plain:
             for second in plain:
@@ -518,7 +518,7 @@ class WhatEditOffers(unittest.TestCase):
             [
                 ("field_paths", "ARGS:json.token", ("/flow",), "38 of 42 let through.", False),
                 ("field_paths", "ARGS:query", ("/flow", "/other"), "4 of 42 let through.", False),
-                ("paths", "", ("/flow", "/other"), "", False),
+                ("paths", "", ("/flow", "/other"), "42 of 42 let through.", False),
                 ("object", "", (), "", True),
             ],
         )
@@ -554,6 +554,89 @@ class WhatEditOffers(unittest.TestCase):
     def test_a_field_the_engine_would_refuse_is_not_offered(self) -> None:
         found = waf.edit_choices(current(), [part("TX:score", "/a", 9), part("", "/a", 1)])
         self.assertEqual([c.scope for c in found], ["paths", "object"])
+
+
+class TheNumberUnderAChoiceIsWhatItLetsThrough(unittest.TestCase):
+    """P2-1: of what the counter saw, what the choice keeps by its own fields and paths."""
+
+    @staticmethod
+    def covers(pattern: str, path: str) -> bool:
+        wanted, given = pattern.split("/"), path.split("/")
+        return len(wanted) == len(given) and all(
+            w == g or (w == "*" and g) for w, g in zip(wanted, given, strict=True)
+        )
+
+    def check(self, current: waf.ObjectException, parts: list[WafCountedPart]) -> list[Any]:
+        found = waf.edit_choices(current, parts)
+        total = sum(p.requests for p in parts)
+        for choice in found:
+            if choice.checked:
+                continue
+            kept = sum(
+                p.requests
+                for p in parts
+                if (not choice.field or p.field.lower() == choice.field.lower())
+                and any(self.covers(pattern, p.path) for pattern in choice.paths)
+            )
+            self.assertEqual(choice.note, f"{kept} of {total} let through.", choice)
+            self.assertLessEqual(len(choice.paths), MAX_WAF_EXCEPTION_PATHS)
+        return found
+
+    def test_the_busiest_paths_are_kept_and_a_percent_path_is_not_kept(self) -> None:
+        parts = [
+            *(part("ARGS:q", f"/page{n:02}", 1) for n in range(20)),
+            *(part("ARGS:q", f"/page{n:02}", 10) for n in range(20, 25)),
+            part("ARGS:q", "/a%20b", 30),
+        ]
+        found = self.check(current(), parts)
+        [only] = [c for c in found if c.scope == "field_paths"]
+        self.assertEqual(only.note, "65 of 100 let through.")
+        self.assertEqual(
+            set(only.paths),
+            {f"/page{n:02}" for n in range(20, 25)} | {f"/page{n:02}" for n in range(15)},
+        )
+        for current_one in (current("ARGS:q"), current("ARGS:q", ("/page00",))):
+            with self.subTest(current=current_one):
+                self.check(current_one, parts)
+
+    def test_every_choice_has_its_number_over_scenarios(self) -> None:
+        ids = [part("ARGS:q", f"/api/assets/{n}/thumbnail", 2 + n) for n in range(4)]
+        scenarios = [
+            [*ids, part("ARGS:id", "/api/assets/9/thumbnail", 5), part("ARGS:id", "/x", 1)],
+            [part("ARGS:Q", "/a", 3), part("ARGS:q", "/b", 4), part("HEADERS", "/c", 1)],
+            [*(part(f"ARGS:p{n}", "/same", n + 1) for n in range(12))],
+            [part("ARGS:q", "/a b", 7), part("ARGS:q", "/ok", 1)],
+        ]
+        for parts in scenarios:
+            for one in (current(), current("ARGS:q"), current("", ("/api/assets/*/thumbnail",))):
+                with self.subTest(parts=parts[:2], current=one):
+                    self.check(
+                        one, [p for p in parts if not one.paths or p.path.startswith("/api")]
+                    )
+
+    def test_the_whole_request_on_the_paths_has_its_number_too(self) -> None:
+        found = waf.edit_choices(current(), [part("ARGS:q", "/a", 3), part("ARGS:z", "/b", 2)])
+        [paths] = [c for c in found if c.scope == "paths"]
+        self.assertEqual(paths.note, "5 of 5 let through.")
+
+    def test_a_choice_that_covers_another_exception_says_it_replaces_it(self) -> None:
+        others = [exception(field="ARGS:q", paths=("/a",)), exception(920350)]
+        found = waf.edit_choices(
+            current(),
+            [part("ARGS:q", "/a", 3), part("ARGS:q", "/b", 2)],
+            others=others,
+            name="shop",
+        )
+        by_scope = {(c.scope, c.field): c.note for c in found}
+        self.assertEqual(
+            by_scope[("field_paths", "ARGS:q")], "5 of 5 let through. Replaces the exception on /a."
+        )
+
+    def test_without_a_counter_it_says_nothing_is_counted(self) -> None:
+        [only] = waf.edit_choices(current("", ("/a",)), [], counted=False)
+        self.assertEqual(only.note, waf.NOTHING_COUNTED)
+        [only] = waf.edit_choices(current("", ("/a",)), [])
+        self.assertEqual(only.note, waf.NOTHING_SEEN)
 
 
 class TheTableOfExceptions(unittest.TestCase):
@@ -852,6 +935,18 @@ class TheDialogsAndTheTable(EditorTestCase):
             text,
         )
         self.assertNotIn("/waf/exceptions/edit?", text)
+
+    def test_one_without_a_counter_says_nothing_is_counted_and_not_that_nothing_passed(
+        self,
+    ) -> None:
+        self.assertNotIn(942777, CATALOG)
+        text = self.table(document(exception(942777)))
+        self.assertIn(
+            'disabled title="Nothing is counted for this exception, so there is nothing to '
+            'narrow it to">Edit</button>',
+            text,
+        )
+        self.assertNotIn("Nothing let through", text)
 
     def test_covered_is_marked_beside_the_kind_with_its_cover_in_the_hover(self) -> None:
         text = self.table(document(exception(field="ARGS:q", paths=("/a",)), exception()))

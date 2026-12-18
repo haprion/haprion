@@ -1124,42 +1124,85 @@ EDIT_FIELDS = 8
 
 NOTHING_SEEN = "Nothing let through in the last 7 days."
 
+NOTHING_COUNTED = "Nothing is counted for this exception."
+
 
 def _seen_paths(parts: Iterable[WafCountedPart]) -> tuple[str, ...]:
-    """The paths a counter saw, as *Allow…* would offer them: IDs as `*`, at most a list's worth."""
+    """The paths a counter saw, as *Allow…* would offer them: IDs as `*`, at most a list's worth.
 
-    usable = {part.path for part in parts if WAF_PATH.fullmatch(part.path)}
-    return path_patterns(usable)[:MAX_WAF_EXCEPTION_PATHS]
+    The patterns with the most requests are the ones kept when there are more
+    than a list holds, not the first in the alphabet.
+    """
+
+    usable: dict[str, int] = {}
+    for part in parts:
+        if WAF_PATH.fullmatch(part.path):
+            usable[part.path] = usable.get(part.path, 0) + part.requests
+    traffic = {
+        pattern: sum(n for path, n in usable.items() if waf_path_covers(pattern, path))
+        for pattern in path_patterns(usable)
+    }
+    busiest = sorted(traffic, key=lambda pattern: (-traffic[pattern], pattern))
+    return tuple(sorted(busiest[:MAX_WAF_EXCEPTION_PATHS]))
 
 
-def edit_choices(current: ObjectException, parts: Sequence[WafCountedPart]) -> list[EditChoice]:
+def _kept(parts: Iterable[WafCountedPart], field: str, paths: Iterable[str]) -> int:
+    """What a choice lets through of what was counted: the requests in its field, on a path it names."""
+
+    wanted = tuple(paths)
+    return sum(
+        part.requests
+        for part in parts
+        if (not field or same_field(part.field, field))
+        and (not wanted or any(waf_path_covers(pattern, part.path) for pattern in wanted))
+    )
+
+
+def edit_choices(
+    current: ObjectException,
+    parts: Sequence[WafCountedPart],
+    *,
+    others: Sequence[Any] = (),
+    name: str = "",
+    counted: bool = True,
+) -> list[EditChoice]:
     """The choices *Edit* offers for an exception, from what its counter let through (B597).
 
     Never wider than the exception is: the part of the request and the paths it
     names are kept, and what its counter saw inside them is what it can be
     narrowed to - one part of the request on the paths seen, each saying how
-    much of what was let through it keeps. With nothing seen there is only
+    much of what was let through it keeps: the requests on the paths the
+    choice names, of all that was seen. With nothing seen there is only
     the exception's own scope, its paths to take some out of. The current
-    scope is the one chosen.
+    scope is the one chosen. `others` are the object's other exceptions, which
+    a choice that covers one says it replaces.
     """
 
     own = tuple(sorted(current.paths))
     total = sum(part.requests for part in parts)
-    unseen = "" if parts else NOTHING_SEEN
+    unseen = "" if parts else NOTHING_SEEN if counted else NOTHING_COUNTED
     choices: list[EditChoice] = []
 
     def add(scope: str, field: str, paths: tuple[str, ...], note: str, checked: bool) -> None:
+        if not checked:
+            made = WafException(rule=current.rule, field=field, paths=paths)
+            gone = [
+                _said(name, item, made)
+                for item in others
+                if (seen := _as_exception(item)) is not None
+                and waf_scope.covers_exception(made, seen)
+            ]
+            if gone:
+                note = f"{note} Replaces {_exceptions_on(gone)}.".strip()
         choices.append(EditChoice(f"c{len(choices)}", scope, field, paths, note, checked))
+
+    def of_all(field: str, paths: tuple[str, ...]) -> str:
+        return f"{_kept(parts, field, paths)} of {total} let through."
 
     if current.field:
         if parts and not own:
-            add(
-                "field_paths",
-                current.field,
-                _seen_paths(parts),
-                f"{total} of {total} let through.",
-                False,
-            )
+            seen_paths = _seen_paths(parts)
+            add("field_paths", current.field, seen_paths, of_all(current.field, seen_paths), False)
         add("field_paths" if own else "field", current.field, own, unseen, True)
         return choices
     #
@@ -1175,17 +1218,16 @@ def edit_choices(current: ObjectException, parts: Sequence[WafCountedPart]) -> l
         sorted(spellings.items(), key=lambda it: (-it[1], it[0]))[0][0]: sum(spellings.values())
         for spellings in spelt.values()
     }
-    for field, requests in sorted(fields.items(), key=lambda it: (-it[1], it[0]))[:EDIT_FIELDS]:
-        paths = own or _seen_paths(
-            part for part in parts if waf_field_key(part.field) == waf_field_key(field)
-        )
+    for field, _requests in sorted(fields.items(), key=lambda it: (-it[1], it[0]))[:EDIT_FIELDS]:
+        paths = own or _seen_paths(part for part in parts if same_field(part.field, field))
         if paths:
-            add("field_paths", field, paths, f"{requests} of {total} let through.", False)
+            add("field_paths", field, paths, of_all(field, paths), False)
     if own:
         add("paths", "", own, unseen, True)
         return choices
-    if parts and _seen_paths(parts):
-        add("paths", "", _seen_paths(parts), "", False)
+    seen_paths = _seen_paths(parts)
+    if parts and seen_paths:
+        add("paths", "", seen_paths, of_all("", seen_paths), False)
     add("object", "", (), unseen, True)
     return choices
 
@@ -1200,7 +1242,7 @@ def same_field(one: str, other: str) -> bool:
     return waf_field_key(one) == waf_field_key(other)
 
 
-def _scope(item: Any) -> tuple[Any, str, tuple[str, ...]]:
+def item_scope(item: Any) -> tuple[Any, str, tuple[str, ...]]:
     if not isinstance(item, Mapping):
         return (None, "", ())
     paths = item.get("paths", [])
@@ -1415,7 +1457,7 @@ def edited_exception(
         raise ValueError(f"{name} has no WAF exceptions")
     listed = list(block.get("exceptions", []))
     wanted = scope_of(rule, field, paths)
-    place = next((n for n, item in enumerate(listed) if _scope(item) == wanted), None)
+    place = next((n for n, item in enumerate(listed) if item_scope(item) == wanted), None)
     if place is None:
         raise ValueError("that exception is no longer on the proxy")
     current = listed[place]
@@ -1426,7 +1468,7 @@ def edited_exception(
     before = _as_exception(current)
     if new is None or before is None or not waf_scope.covers_exception(before, new):
         raise ValueError("choose where it is let through now, or narrower")
-    if _scope(narrowed) == wanted:
+    if item_scope(narrowed) == wanted:
         if (narrowed.get("reason") or "") == (current.get("reason") or ""):
             return document, ExceptionPlan("unchanged", listed)
         kept = dict(current)
@@ -1460,7 +1502,7 @@ def without_exception(
         raise ValueError(f"{name} has no WAF exceptions")
     wanted = scope_of(rule, field, paths)
     listed = list(block.get("exceptions", []))
-    kept = [item for item in listed if _scope(item) != wanted]
+    kept = [item for item in listed if item_scope(item) != wanted]
     if len(kept) == len(listed):
         raise ValueError("that exception is no longer on the proxy")
     if kept:

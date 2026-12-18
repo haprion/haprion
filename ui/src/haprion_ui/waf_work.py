@@ -620,7 +620,16 @@ def edit_waf_exception(request: Request, config: Config, form: Any) -> Response:
             if counter is not None
             else []
         )
-    choices = waf.edit_choices(current, parts)
+    own = waf.scope_of(rule, field, paths)
+    choices = waf.edit_choices(
+        current,
+        parts,
+        others=[
+            item for item in waf.exceptions_in(drafted or stored) if waf.item_scope(item) != own
+        ],
+        name=name,
+        counted=counter is not None,
+    )
     shown = next((c.key for c in choices if c.key == asked), None) or next(
         (c.key for c in choices if c.checked), choices[0].key
     )

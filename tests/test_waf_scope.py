@@ -1,0 +1,136 @@
+"""What one WAF exception covers of another and of a finding (B597, B601)."""
+
+from __future__ import annotations
+
+import unittest
+
+from haprion.proxy_model import WafException
+from haprion.waf_scope import (
+    coverage_warnings,
+    covering_exceptions,
+    covers,
+    covers_exception,
+    field_words,
+    shown_field,
+    where,
+)
+
+
+def exception(rule: int = 920230, field: str = "", *paths: str) -> WafException:
+    return WafException(rule=rule, field=field, paths=paths)
+
+
+class ACoveringExceptionLetsThroughWhatTheOtherDoes(unittest.TestCase):
+    def test_a_finding_is_covered_by_the_rule_the_field_and_the_paths(self) -> None:
+        for covering, rule, field, paths, wanted in (
+            # The rule.
+            (exception(), 920230, "ARGS:q", ["/a"], True),
+            (exception(), 920231, "ARGS:q", ["/a"], False),
+            # No field covers every field; a field covers itself and no other, nor no field.
+            (exception(), 920230, "", ["/a"], True),
+            (exception(field="ARGS:q"), 920230, "ARGS:q", ["/a"], True),
+            (exception(field="ARGS:q"), 920230, "ARGS:r", ["/a"], False),
+            (exception(field="ARGS:q"), 920230, "", ["/a"], False),
+            # No paths cover every path; paths cover a finding that every path of is covered.
+            (exception(field="ARGS:q"), 920230, "ARGS:q", ["/a", "/b"], True),
+            (exception(rule=920230), 920230, "ARGS:q", ["/anything"], True),
+            (exception(920230, "", "/a", "/b"), 920230, "ARGS:q", ["/a"], True),
+            (exception(920230, "", "/a", "/b"), 920230, "ARGS:q", ["/a", "/b"], True),
+            (exception(920230, "", "/a", "/b"), 920230, "ARGS:q", ["/a", "/c"], False),
+            # `*` stands for one whole segment.
+            (exception(920230, "", "/api/*/thumb"), 920230, "", ["/api/1/thumb"], True),
+            (exception(920230, "", "/api/*/thumb"), 920230, "", ["/api/1/2/thumb"], False),
+            (exception(920230, "", "/api/*/thumb"), 920230, "", ["/api//thumb"], False),
+        ):
+            with self.subTest(covering=covering, rule=rule, field=field, paths=paths):
+                self.assertEqual(covers(covering, rule, field, paths), wanted)
+
+    def test_an_exception_is_covered_as_a_finding_is_but_no_paths_are_every_path(self) -> None:
+        wide, field, paths = exception(), exception(field="ARGS:q"), exception(920230, "", "/a")
+        both = exception(920230, "ARGS:q", "/a", "/b")
+        star = exception(920230, "", "/a/*")
+        for covering, covered, wanted in (
+            (wide, field, True),
+            (wide, paths, True),
+            (wide, both, True),
+            (field, wide, False),
+            (field, both, True),
+            (field, paths, False),
+            (paths, wide, False),  # every path is more than /a
+            (paths, field, False),
+            (paths, both, False),
+            (both, paths, False),
+            (exception(920230, "", "/a", "/b"), paths, True),
+            (paths, exception(920230, "", "/a", "/b"), False),
+            (star, exception(920230, "ARGS:q", "/a/x", "/a/y"), True),
+            (star, exception(920230, "", "/a/x/y"), False),
+            (exception(920231), field, False),
+            # Itself: the model refuses the same scope twice, so this is never a pair of two.
+            (field, field, True),
+        ):
+            with self.subTest(covering=covering, covered=covered):
+                self.assertEqual(covers_exception(covering, covered), wanted)
+
+    def test_an_exception_names_the_first_that_covers_it_and_never_itself(self) -> None:
+        listed = [
+            exception(920230, "ARGS:q", "/a"),
+            exception(920230, "ARGS:q"),
+            exception(920230),
+            exception(942100, "ARGS:c", "/b"),
+        ]
+        self.assertEqual(covering_exceptions(listed), {0: 1, 1: 2})
+        self.assertEqual(covering_exceptions([]), {})
+        self.assertEqual(covering_exceptions([exception()]), {})
+
+
+class TheWarningSaysWhichIsCoveredAndByWhich(unittest.TestCase):
+    def test_a_covered_exception_is_one_sentence(self) -> None:
+        self.assertEqual(
+            coverage_warnings(
+                "shop",
+                [exception(920230, "ARGS:q", "/a", "/b"), exception(920230, "ARGS:q")],
+            ),
+            [
+                "shop: the exception for 920230 on parameter q on /a, /b is covered by the one "
+                "on parameter q, every path; it lets nothing more through and can be removed."
+            ],
+        )
+
+    def test_an_exception_on_everything_is_said_as_everything(self) -> None:
+        [sentence] = coverage_warnings("shop", [exception(920230, "", "/a"), exception(920230)])
+        self.assertEqual(
+            sentence,
+            "shop: the exception for 920230 on /a is covered by the one on everything; "
+            "it lets nothing more through and can be removed.",
+        )
+
+    def test_no_covered_exception_is_no_sentence(self) -> None:
+        self.assertEqual(
+            coverage_warnings("shop", [exception(920230, "ARGS:q"), exception(920230, "ARGS:r")]),
+            [],
+        )
+
+
+class TheWordsAreThePagesAndTheEngine(unittest.TestCase):
+    def test_a_field_is_named_as_a_person_names_it(self) -> None:
+        for field, words, shown in (
+            ("ARGS:q", ("parameter", "q"), "q"),
+            ("ARGS_NAMES:q", ("parameter name", "q"), "field name q"),
+            ("REQUEST_COOKIES:session", ("cookie", "session"), "cookie session"),
+            ("REQUEST_HEADERS:User-Agent", ("header", "User-Agent"), "User-Agent"),
+            ("REQUEST_FILENAME", ("", "path"), "path"),
+            ("REQUEST_BODY", ("", "body"), "body"),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(field_words(field), words)
+                self.assertEqual(shown_field(field), shown)
+
+    def test_where_an_exception_applies_in_words(self) -> None:
+        self.assertEqual(where("ARGS:q", ["/a", "/b"], "shop"), "parameter q on /a, /b")
+        self.assertEqual(where("ARGS:q", [], "shop"), "parameter q, every path")
+        self.assertEqual(where("", ["/a"], "shop"), "/a")
+        self.assertEqual(where("", [], "shop"), "Everywhere on shop")
+
+
+if __name__ == "__main__":
+    unittest.main()

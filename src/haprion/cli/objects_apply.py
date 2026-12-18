@@ -27,7 +27,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
-from haprion import check_policy, exit_codes, file_state, held_ports, labels, server_names
+from haprion import (
+    check_policy,
+    exit_codes,
+    file_state,
+    held_ports,
+    labels,
+    server_names,
+    waf_scope,
+)
 from haprion.cli import arguments, changes_publish
 from haprion.cli.apply_common import (
     PartlyDone,
@@ -421,6 +429,11 @@ def _summary(
         #
         "check_tls_mismatches": _tls_mismatches(plan),
         #
+        # Likewise: an exception another one on the same object covers lets
+        # nothing more through (B601). A warning; the object is applied.
+        #
+        "covered_exceptions": _covered_exceptions(plan),
+        #
         # Nodes that were not asked what an object now needs from them (W05).
         #
         "unchecked_nodes": _unchecked(versions, checked, "unchecked_nodes"),
@@ -460,6 +473,20 @@ def _tls_mismatches(plan: Plan) -> list[str]:
     return said
 
 
+def _covered_exceptions(plan: Plan) -> list[str]:
+    said: list[str] = []
+    for name, document in plan.documents.items():
+        if document is None:
+            continue
+        try:
+            proxy = load_proxy(name, document.encode())
+        except ModelError:
+            continue
+        if proxy.waf is not None:
+            said.extend(waf_scope.coverage_warnings(name, proxy.waf.exceptions))
+    return said
+
+
 NAMES_SHOWN = server_names.SAID_ONE_BY_ONE
 
 
@@ -489,6 +516,8 @@ def _render(cluster: str, plan: Plan, summary: Mapping[str, Any], writer: TextIO
     if summary["unasked_servers"]:
         writer.write(f"WARNING: {server_names.unasked_warning(summary['unasked_servers'])}\n")
     for sentence in summary["check_tls_mismatches"]:
+        writer.write(f"WARNING: {sentence}\n")
+    for sentence in summary["covered_exceptions"]:
         writer.write(f"WARNING: {sentence}\n")
     if summary["unchecked_nodes"]:
         writer.write(

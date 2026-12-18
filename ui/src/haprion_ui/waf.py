@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
-from haprion import crs
+from haprion import crs, waf_scope
 from haprion.generate import waf_counter_ids
 from haprion.proxy_model import (
     WAF_APPLICATIONS,
@@ -26,7 +26,6 @@ from haprion.proxy_model import (
     dump_document,
     load_proxy,
     read_document,
-    waf_path_covers,
     waf_rule_refusal,
 )
 
@@ -284,12 +283,10 @@ class ObjectException:
     reason: str = ""
 
     def covers(self, rule: int, field: str, paths: Iterable[str]) -> bool:
-        """Whether this lets the rule through wherever it was found."""
+        """Whether this lets the rule through wherever it was found (the engine's rule, `waf_scope`)."""
 
-        if rule != self.rule or (self.field and self.field != field):
-            return False
-        return not self.paths or all(
-            any(waf_path_covers(pattern, path) for pattern in self.paths) for path in paths
+        return waf_scope.covers(
+            WafException(rule=self.rule, field=self.field, paths=self.paths), rule, field, paths
         )
 
 
@@ -436,48 +433,13 @@ def shown_findings(cards: Sequence[ObjectFindings], show: str) -> list[ObjectFin
 def shown_field(field: str) -> str:
     """The part of the request as a person names it: `q` for `ARGS:q`, a header by its name."""
 
-    collection, separator, key = field.partition(":")
-    if not separator:
-        return {
-            "REQUEST_FILENAME": "path",
-            "REQUEST_BASENAME": "file name",
-            "REQUEST_URI": "address",
-            "REQUEST_URI_RAW": "address",
-            "REQUEST_LINE": "request line",
-            "REQUEST_BODY": "body",
-            "QUERY_STRING": "query",
-        }.get(collection, field.lower())
-    if collection in ("ARGS", "ARGS_GET", "ARGS_POST"):
-        return key.removeprefix("json.")
-    if collection in ("REQUEST_COOKIES", "REQUEST_COOKIES_NAMES"):
-        return f"cookie {key}"
-    if collection in ("ARGS_NAMES",):
-        return f"field name {key}"
-    return key
+    return waf_scope.shown_field(field)
 
 
 def field_words(field: str) -> tuple[str, str]:
-    """The kind of part a field is and its name, as *Allow…* says them (26-12-08).
+    """The kind of part a field is and its name, as *Allow…* says them (the engine's words)."""
 
-    `("parameter", "c")` for `ARGS:c`, `("cookie", "session")`, `("header",
-    "User-Agent")`; a part without a name of its own is all name: `("", "path")`.
-    "The field c" said nothing about where c was.
-    """
-
-    collection, separator, key = field.partition(":")
-    if not separator:
-        return "", shown_field(field)
-    kind = {
-        "ARGS": "parameter",
-        "ARGS_GET": "parameter",
-        "ARGS_POST": "parameter",
-        "ARGS_NAMES": "parameter name",
-        "REQUEST_COOKIES": "cookie",
-        "REQUEST_COOKIES_NAMES": "cookie name",
-        "REQUEST_HEADERS": "header",
-        "REQUEST_HEADERS_NAMES": "header name",
-    }.get(collection, "field")
-    return kind, key.removeprefix("json.") if kind == "parameter" else key
+    return waf_scope.field_words(field)
 
 
 #
@@ -916,15 +878,7 @@ def without_form_exception(carried: str, index: int) -> str:
 def where(exception: ObjectException, name: str) -> str:
     """Where an exception applies, in words."""
 
-    field = " ".join(filter(None, field_words(exception.field))) if exception.field else ""
-    paths = ", ".join(exception.paths)
-    if field and paths:
-        return f"{field} on {paths}"
-    if field:
-        return f"{field}, every path"
-    if paths:
-        return paths
-    return f"Everywhere on {name}"
+    return waf_scope.where(exception.field, exception.paths, name)
 
 
 #

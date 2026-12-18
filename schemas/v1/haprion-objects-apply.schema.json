@@ -77,6 +77,11 @@
           "description": "The applied objects' pools whose health check and traffic disagree about TLS on the same port, one sentence each. A warning.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
+        },
+        "covered_exceptions": {
+          "description": "The applied objects' WAF exceptions that another exception of the same object covers, one sentence each: they let nothing more through and can be removed. A warning.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
         }
       },
       "additionalProperties": true

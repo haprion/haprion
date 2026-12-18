@@ -201,6 +201,41 @@ class ObjectsFromFiles(unittest.TestCase):
         result = assert_contract("haprion-objects-apply", answer)["result"]
         self.assertEqual(len(result["check_tls_mismatches"]), 1)
 
+    def test_an_exception_another_covers_is_a_warning_and_the_object_is_applied(self) -> None:
+        """B601: the model reads such an object as before; the terminal says it can be trimmed."""
+
+        covered = document("shop") + (
+            "waf:\n  mode: block\n  exceptions:\n"
+            "    - {rule: 920230, field: 'ARGS:q'}\n"
+            "    - {rule: 920230, field: 'ARGS:q', paths: [/search]}\n"
+            "    - {rule: 942100}\n"
+        )
+        self.write("shop", covered)
+        self.write("fine", document("fine"))
+        sentence = (
+            "shop: the exception for 920230 on parameter q on /search is covered by the one on "
+            "parameter q, every path; it lets nothing more through and can be removed."
+        )
+
+        code, out, _ = self.run_cli(Fakes({}), "apply", "-c", "alpha", str(self.root), "--check")
+        _, answer, _ = self.run_cli(
+            Fakes({}), "apply", "-c", "alpha", str(self.root), "--check", "--json"
+        )
+        (self.root / "shop.yaml").unlink()
+        _, clean, _ = self.run_cli(
+            Fakes({}), "apply", "-c", "alpha", str(self.root), "--check", "--json"
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count("WARNING: "), 1)
+        self.assertIn(f"WARNING: {sentence}\n", out)
+        result = assert_contract("haprion-objects-apply", answer)["result"]
+        self.assertEqual(result["covered_exceptions"], [sentence])
+        self.assertEqual(result["added"], ["fine", "shop"])
+        self.assertEqual(
+            assert_contract("haprion-objects-apply", clean)["result"]["covered_exceptions"], []
+        )
+
     def test_a_node_that_was_not_asked_is_a_warning_in_the_text_and_in_the_document(self) -> None:
         """W05: the publish could not check the nodes for what the object now needs."""
 

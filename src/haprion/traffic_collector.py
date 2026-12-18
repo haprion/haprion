@@ -1991,10 +1991,14 @@ def _waf_data(item: Any) -> tuple[str, str]:
 def _doubled_name(item: str) -> tuple[str, str] | None:
     """The name and the value of `<name>=<name>=<value>`; ("", "") for more than one reading; None if it is not that form.
 
-    A name over `MAX_WAF_DOUBLED` is not looked for: the requester's text is
-    unbounded, and such a name is no field an exception can hold either.
+    A name over `MAX_WAF_DOUBLED` is no field an exception can hold, and the
+    requester's text is unbounded, so it is not looked for at length; but a
+    text that may bear one is read as no field, never as a shorter name
+    inside it (`_may_hold_long_doubled_name`).
     """
 
+    if _may_hold_long_doubled_name(item):
+        return "", ""
     found = []
     for at, character in enumerate(item[: MAX_WAF_DOUBLED + 1]):
         if (
@@ -2010,6 +2014,28 @@ def _doubled_name(item: str) -> tuple[str, str] | None:
     if len(found) > 1:
         return "", ""
     return item[: found[0]], item[2 * found[0] + 2 :]
+
+
+def _may_hold_long_doubled_name(item: str) -> bool:
+    """Whether `item` may be `<name>=<name>=<value>` with a name over `MAX_WAF_DOUBLED`.
+
+    Only a text of more than twice that can. The candidates are the `=` that
+    begin a repeat of the text's own start; a check that is costly for a text
+    built to make it so is given up after a few, and then it may.
+    """
+
+    if len(item) <= 2 * MAX_WAF_DOUBLED + 2:
+        return False
+    start = item[:32]
+    tried = 0
+    at = item.find("=", MAX_WAF_DOUBLED + 1)
+    while at != -1 and 2 * at + 1 < len(item):
+        if item.startswith(start, at + 1):
+            tried += 1
+            if tried > 16 or item.startswith(item[:at] + "=", at + 1):
+                return True
+        at = item.find("=", at + 1)
+    return False
 
 
 def _member_name(name: str) -> str:

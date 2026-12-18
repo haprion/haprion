@@ -27,6 +27,7 @@ from haprion.traffic_collector import (
     _TRAFFIC_COPY,
     CLOSED_DAY_GRACE,
     JOINING_SECONDS,
+    MAX_WAF_DOUBLED,
     RETENTION_DAYS,
     WAF_RAW_FIELDS,
     CollectorConfig,
@@ -2073,6 +2074,28 @@ class WafJournalCollectorTests(unittest.TestCase):
                 self.assertEqual(field, name if waf_field(name) else "")
         self.assertGreater(named, 150)
         self.assertGreater(other, 10)
+
+    def test_a_name_over_the_bound_is_no_field_and_never_a_shorter_name(self) -> None:
+        """O1-P3-3: a field is the whole name the engine logged or none, across `MAX_WAF_DOUBLED`."""
+
+        for length in (
+            MAX_WAF_DOUBLED - 1,
+            MAX_WAF_DOUBLED,
+            MAX_WAF_DOUBLED + 1,
+            3 * MAX_WAF_DOUBLED,
+        ):
+            for head in ("a=ARGS:a=", "ARGS:a=ARGS:a=", "ARGS:a=", "ARGS:a=b="):
+                name = head + "x" * length
+                with self.subTest(length=length, head=head):
+                    self.assertEqual(_waf_data(f"{name}={name}=v")[0], "")
+        # A name inside the bound is still read, and a long value after it does not matter.
+        for value in ("v", "=" * 6000, "ARGS:z=" * 2000):
+            with self.subTest(value=value[:12]):
+                self.assertEqual(_waf_data(f"ARGS:q=ARGS:q={value}")[0], "ARGS:q")
+        # A text built to make the check costly is given up, as no field.
+        head = "ARGS:a=" + "x" * 25
+        many = head + "x" * MAX_WAF_DOUBLED + ("=" + head) * 40 + "y" * 3000
+        self.assertEqual(_waf_data(many)[0], "")
 
     def test_a_counter_the_generator_tags_is_observed_where_its_rule_is(self) -> None:
         """B601: the counter's own first link carries the rule's level, which the collector compares with the object's."""

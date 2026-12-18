@@ -1931,12 +1931,17 @@ class TheCommand(unittest.TestCase):
 
         out = io.StringIO()
         deployed: list[object] = []
+
+        def then_deploy(*args: object) -> int:
+            deployed.append(args)
+            return 0
+
         code = node_command.main(
             ["add", "-c", "alpha", "--host", "node-c.example.com", "--deploy"],
             stdin=io.StringIO(enrollment.render(block())),
             stdout=out,
             run=run,
-            then_deploy=lambda *args: deployed.append(args) or 0,
+            then_deploy=then_deploy,
         )
 
         self.assertEqual((code, deployed), (0, []))

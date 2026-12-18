@@ -2496,8 +2496,11 @@ the same rule already covers, because the narrower one would let nothing more th
 the dialog says what it does:
 
 - *Added to the exception on ...* when the rule and the part of the request are the same as in an existing
-  exception: the paths go into its list. A list holds at most 20 paths;
-  a full one is not added to, and the choice says it becomes an exception of its own.
+  exception: the paths go into its list, and a path that another path of the list covers (`/api/assets/*`
+  covers `/api/assets/7`) is left out. A list holds at most 20 paths. A full one is passed by for the next
+  with the same rule and part of the request; the choice becomes an exception of its own only when none has
+  room. Where the result also covers other exceptions they go, and the choice says so: *Added to the
+  exception on ...; replaces the exception on ...*.
 - *Replaces the exception on ...* (or *Replaces N exceptions.*) when the choice covers existing ones. The
   new exception takes the first one's place and the others go.
 - *Already let through by the exception on ...* when another exception covers the whole choice. The choice
@@ -2506,13 +2509,17 @@ the dialog says what it does:
   not sent. A choice with every path greyed cannot be made.
 
 **Edit** narrows an exception in place, from the *Exceptions* list. The dialog offers what the exception's
-counter let through in the last seven days: one part of the request on the paths seen, each with *N of M
-let through*, and the current choice selected. It never offers anything wider than the exception is, and
-its place in the list stays. *Save* makes it new, so *Not working* is measured from the save. Without
-anything counted, *Edit* offers only the exception's own paths, to take some out, and says *Nothing let
-through in the last 7 days.* An exception with no paths and nothing counted has nothing to narrow to, and
-*Edit* is greyed. A narrowing that another exception covers removes the exception instead, and the page
-says by which. Changing only the reason keeps who made it and when.
+counter let through in the last seven days: one part of the request on the paths seen, or the whole request
+on those paths, each with *N of M let through* - the requests the choice keeps, of all that were counted -
+and the current choice selected. The eight busiest parts of the request are offered, each on at most 20
+paths, the busiest. A path with a `%` or a space in it cannot be named and is not offered. It never offers
+anything wider than the exception is, and its place in the list stays. *Save* makes it new, so *Not working*
+is measured from the save, and what it let through counts from the save too. Without anything counted,
+*Edit* offers only the exception's own paths, to take some out, and says *Nothing let through in the last 7
+days.* An exception that has no counter (below) says *Nothing is counted for this exception.* One with no
+paths and nothing counted has nothing to narrow to, and *Edit* is greyed. A narrowing that another
+exception covers removes the exception instead, and the page says by which. A choice that covers other
+exceptions says it replaces them. Changing only the reason keeps who made it and when.
 
 **Covered.** An exception that another on the object covers is marked *Covered* beside its kind; the hover
 text names the one that covers it. It can be removed. An object stored with such an exception, or written
@@ -2520,11 +2527,14 @@ by `haprion-objects apply`, is read as before: the proxy editor warns when you s
 `haprion-objects apply` prints a `WARNING:` line, but nothing is refused. The API gives `covered_by` on each
 exception, with the same words or null.
 
-**Observed.** An exception for a rule above the level the object blocks at is marked *Observed · N*, as on
-*Findings*: the rule is found and logged, not counted.
+**Observed and Not run.** An exception for a rule above the level the object blocks at is marked *Observed ·
+N* where the object observes that level: the rule is found and logged, not counted. Above the level the
+object observes too, the rule is not run at all, and the exception is marked *Not run · N*: it lets nothing
+through until the level is raised.
 
-**Rules that look in every parameter, file or header name** now name the part they matched in the log, so
-*Allow* can offer the field. Before, only the whole rule or a path could be offered for them.
+**The part of the request in the log.** Most rules name the part they matched. A few that look in every
+parameter are given a log text that does, and a rule of several steps gives the part that made the whole
+rule hit, so *Allow* can offer the field.
 
 A finding that an exception covers leaves *Findings* - unless the rule still matches it after the first
 deploy that followed the exception. Then the finding stays, and both it and the exception are marked *Not
@@ -2546,6 +2556,9 @@ rules refuse.
   draft.
 - The counter is written when the cluster is published, so an exception counts from the publish that
   carries its counter.
+- What an exception shows starts when it was made or changed, so one that was edited, added to or put in
+  another's place shows 0 and counts from there. The counts are kept per hour, so the hour it was made in
+  counts whole.
 
 **A body longer than the engine reads.** HAProxy hands the engine as much of the body as its buffer holds:
 about 15 kB of 16 kB (`tune.bufsize`). The rest would reach the backend unread, so an attack hidden after
@@ -6721,6 +6734,22 @@ These gaps are not on the way to being filled. Each one is either impossible wit
 the manager does not own, or left out because the alternative is better done elsewhere. The details are
 in the section linked.
 
+- **A rule of several steps names a part of the request only when its steps do.** For 931130, 932200 and
+  932240 the part is the member that made the rule hit; for a rule whose steps name none, 920450 among them,
+  *Allow* offers the rule or a path. The rules over the names of the headers give no part either
+  ([The WAF engine](#the-waf-engine)).
+- **A parameter name can come back in lower case, and an exception takes every spelling.** The engine reads
+  `ARGS:MyParam` and `ARGS:myparam` as one, so an exception for either covers both.
+- **A name with `=` in it gets no part of the request.** A parameter named `a=b` is logged as `a=b`, and
+  *Allow* offers no field for it. In the rule set's own log forms the name is read as the shorter one before
+  the `=`.
+- **While an exception for 931130 or 920450 is active, a made-up name can be blocked.** A request whose
+  parameter or header name holds `multipart_headers_content_types`, `paramcounter_` or `rfi_parameter_` can
+  be refused by another rule of the rule set, because the counter's variable carries the name. Only names
+  no real client uses, and only in the refusing direction.
+- **An exception for a rule the proxy does not run does nothing.** A rule above both the strictness the
+  object blocks at and the one it observes is not run, so its exception is marked *Not run · N* and lets
+  nothing through until the level is raised ([The WAF engine](#the-waf-engine)).
 - **A credential the WAF matched is still in the node's own journal.** The manager keeps it masked, but
   the engine logs the value as the rule set writes it, and Coraza has no way to leave it out. The journal
   (`journalctl --namespace=haprion-waf`) is readable by root and the `adm` group on the node

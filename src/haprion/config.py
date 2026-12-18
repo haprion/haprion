@@ -1309,10 +1309,10 @@ def _dot_advice(cluster: str, node: str) -> str:
     return (
         f". In clusters.yaml, cluster {cluster}, node {node}: change mgmt_host to the name "
         "without the dot. Root's known_hosts holds the node's host key under the name as it was "
-        "written, so under the new name there is none: pin it again with "
-        f"`haprion-node remove -c {cluster} {node}`, then `haprion-node add -c {cluster} "
-        "--host <that name> < block`, the block being what "
-        "`sudo haprion-node-key --again` prints on the node"
+        "written, so under the new name there is none: pin it again without taking the node "
+        "out of service. On the node run `sudo haprion-node-key --again`, then here "
+        f"`haprion-node add -c {cluster} --host <that name> < block`, the block being what "
+        "the node printed"
     )
 
 

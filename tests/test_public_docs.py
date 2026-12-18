@@ -292,8 +292,9 @@ class TheDocumentsNameWhatTheCodeAndTheScreenSay(unittest.TestCase):
         item = re.search(r"- \*\*`mgmt_host`\*\*.*?(?=\n- \*\*)", manual, re.DOTALL)
         self.assertIsNotNone(item)
         text = item[0] if item else ""
-        for part in ("known_hosts", "haprion-node remove", "haprion-node add", "--again"):
+        for part in ("known_hosts", "haprion-node add -c <cluster> --host", "--again"):
             self.assertIn(part, text)
+        self.assertNotIn("haprion-node remove", text)
 
 
 class TheKeyRotationsNameEveryReader(unittest.TestCase):

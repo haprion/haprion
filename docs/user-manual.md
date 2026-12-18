@@ -7421,8 +7421,9 @@ clusters:
 - **`mgmt_host`** is the name the manager connects to, written without a final dot: SSH looks a host up in
   `known_hosts` as it is written, so `node-a.example.com.` would be another name than `node-a.example.com`.
   A file that holds a final dot is refused; after you remove it, the node's host key in root's `known_hosts`
-  is still filed under the name with the dot, so remove the node (`haprion-node remove`) and add it again
-  with `haprion-node add` and a new block (`sudo haprion-node-key --again` on the node) to pin it under the new name.
+  is still filed under the name with the dot. Pin it again under the new name without taking the node out of
+  service: run `sudo haprion-node-key --again` on the node, then `haprion-node add -c <cluster> --host <name> < block`
+  on the manager with the block it printed. The node stays in the cluster.
   Two nodes may not have the same host in different capitals.
 - **`publish_path`** must be `<publish_root>/<cluster>` and nothing else. A node asks for
   `<cluster>/current/<node path>/`, and its fetch key can read only that tree.

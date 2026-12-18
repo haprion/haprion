@@ -816,6 +816,39 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                 node["mgmt_host"] = "Node-C.Example.com"
         site.cluster_file.write_text(yaml.safe_dump(clusters, sort_keys=False))
 
+    def test_a_host_written_without_its_final_dot_is_pinned_again_by_add_alone(self) -> None:
+        """Review 26-12-15, N-6: the advice of a refused final dot works with no `remove`.
+
+        The node's key is pinned under the name with the dot; the file now names it without.
+        The block from `haprion-node-key --again` is a known node's, and `add` pins it under
+        the name the file holds, the node staying in the cluster throughout.
+        """
+
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            dotted = "node-c.example.com."
+            pinned = enrollment.known_hosts_without(
+                site.known_hosts.read_bytes(), "node-c.example.com"
+            )
+            site.known_hosts.write_bytes(
+                pinned + (enrollment.hashed_host_line(dotted, self.OLD[2]) + "\n").encode()
+            )
+            self.assertEqual(self.keys_of(site.known_hosts), [])
+            self.assertEqual(
+                enrollment.host_keys(site.known_hosts.read_bytes(), dotted), [self.OLD[2]]
+            )
+            nodes_before = [node.name for node in site.runtime().cluster("alpha").nodes]
+            clusters_before = site.cluster_file.read_bytes()
+
+            outcome = self.rekey(site, self.new_block())
+
+            self.assertTrue(outcome.keys_replaced)
+            self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
+            self.assertEqual(
+                [node.name for node in site.runtime().cluster("alpha").nodes], nodes_before
+            )
+            self.assertEqual(site.cluster_file.read_bytes(), clusters_before)
+
     def test_a_host_written_with_capitals_is_still_the_known_node(self) -> None:
         """B594, A-4: the block's host is lower case; the file's is as written."""
 

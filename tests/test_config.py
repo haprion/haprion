@@ -260,10 +260,12 @@ class ConfigTests(unittest.TestCase):
             "'node-c.example.com.'",
             "without the dot",
             "known_hosts",
-            f"haprion-node remove -c alpha {names[0]}",
+            "sudo haprion-node-key --again",
             "haprion-node add -c alpha --host",
         ):
             self.assertIn(part, message)
+        # The way that goes in every cluster and takes no node out of service: no `remove`.
+        self.assertNotIn("haprion-node remove", message)
 
     def test_no_reader_of_a_host_takes_a_final_dot(self) -> None:
         """K-3: `_host` has the one rule, also for a BMC's address."""

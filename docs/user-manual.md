@@ -3792,16 +3792,16 @@ A host key another node already has - two machines cloned from one image - is ad
 job and the command's answer say so. SSH cannot tell the two apart, so give one of them a new host key
 and add it again.
 
-A block from a node the cluster already has (the same name and host) replaces that node's keys in
+A block from a node the cluster already has (the same name and host) updates that node's keys in
 place: its host key in root's and the collector's `known_hosts` and its two fetch keys. The join and the
 check run as for an addition, and the node list stays as it is: no version is published and nothing is
 deployed, so the node keeps serving. The page cannot tell before the node answers whether the keys change, so
-its heading says *Update the keys of node-c*, its button *Update keys of node-c*, and the job is *Update node keys* until the node has
-answered. When the block carries new keys the page and the command then say that the keys are replaced; when
-it only repeats the keys the manager holds (a block made again with `haprion-node-key --again` keeps them) they
-say that the keys are in place. Either way the command lists the changed files when there are any: a repeated block
-can still rewrite the traffic collector's `known_hosts` or the addresses a fetch key is limited to. In both
-cases a node that missed versions published meanwhile is told to be deployed. A known name at another host is refused
+its heading says *Update the keys of node-c*, its button *Update keys of node-c*, and the job is *Update node keys*
+before the node has answered and after. The page and the command then say that the keys are updated, and the
+command lists the files whose content changed, or says that no file changed: a block that only repeats the keys
+the manager holds (one made again with `haprion-node-key --again` does) changes none, unless the traffic
+collector's `known_hosts` or the addresses a fetch key is limited to had to be put right. A node that missed
+versions published meanwhile is told to be deployed. A known name at another host is refused
 until its host is changed.
 
 A block without a one-time key (`haproxy-node-v1:`, made by `04-node-prepare`) is taken for a node the
@@ -8549,7 +8549,7 @@ adding the node writes them into the management host's pull accounts, `_haprion-
 
 `sudo haprion-node-key --new-keys` makes both fetch keys new, and a new one-time key; `--again` leaves the fetch keys
 as they are. The manager holds the old public keys until it adds the new block, so the node fetches
-nothing until then. Adding the block again replaces the node's two fetch keys and its host key when the block carries new ones, and leaves them as they are otherwise; the node stays in
+nothing until then. Adding the block again updates the node's keys on the manager to the block's, whether it carries new ones or the ones held; the node stays in
 its cluster and nothing is published ([Adding and removing a node](#adding-and-removing-a-node)).
 
 **One line per node, not one per cluster.** Each node has its own key, so a node that is rebuilt or

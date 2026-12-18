@@ -1131,17 +1131,14 @@ def check_cluster_node_semantics(document: dict[str, object], path: Path) -> Non
     #
     # What the helper always does (B598): a change of the node list rewrites
     # clusters.yaml, a change of the node's keys leaves the list alone, and
-    # `keys_replaced` is the one key outcome that always rewrites a file (a repeated
-    # block lists none, or only what else was rewritten). `files` is otherwise
-    # the helper's to fill: `keys_held` may list files.
+    # `keys_updated` may list none (a block that repeats the keys held) or some.
+    # `files` is otherwise the helper's to fill.
     #
     files = result["files"]
     if (result["action"] in ("added", "removed", "host_changed")) != ("clusters.yaml" in files):
         raise AssertionError(
             f"{path}: clusters.yaml is listed for a node list change, and only then"
         )
-    if result["action"] == "keys_replaced" and not files:
-        raise AssertionError(f"{path}: a replacement of keys lists no file it rewrote")
 
 
 def check_cluster_define_semantics(document: dict[str, object], path: Path) -> None:
@@ -2101,14 +2098,10 @@ def _node_result(document: dict[str, object], *actions: str) -> dict[str, object
 
 
 def list_the_node_list_for_a_key_change(document: dict[str, object]) -> None:
-    result = _node_result(document, "keys_replaced", "keys_held")
+    result = _node_result(document, "keys_updated")
     files = result["files"]
     assert isinstance(files, list)
     files.append("clusters.yaml")
-
-
-def list_no_file_for_a_replacement(document: dict[str, object]) -> None:
-    _node_result(document, "keys_replaced")["files"] = []
 
 
 def leave_the_node_list_out_of_its_change(document: dict[str, object]) -> None:
@@ -2128,7 +2121,6 @@ EXTRA_MUTATIONS: dict[str, tuple[Callable[[dict[str, object]], None], ...]] = {
     "cluster_define": (drop_a_created_node_key,),
     "cluster_node": (
         list_the_node_list_for_a_key_change,
-        list_no_file_for_a_replacement,
         leave_the_node_list_out_of_its_change,
     ),
 }

@@ -685,7 +685,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
 
             outcome = self.rekey(site, self.new_block())
 
-            self.assertTrue(outcome.keys_replaced)
+            self.assertTrue(outcome.keys_updated)
             self.assertEqual(outcome.fingerprint, enrollment.fingerprint(self.NEW[2]))
             self.assertEqual(
                 sorted(outcome.files),
@@ -757,8 +757,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
 
             outcome = self.rekey(site, self.new_block(), exit_code=255)
 
-            self.assertTrue(outcome.keys_held)
-            self.assertFalse(outcome.keys_replaced)
+            self.assertTrue(outcome.keys_updated)
             self.assertEqual(outcome.shares_host_key_with, ())
             self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
             self.assertEqual(len(site_rows(site, "_haprion-pull", "config pull")), 1)
@@ -799,7 +798,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                 self.assertEqual(site.snapshot(), before)
 
     def test_the_outcome_follows_what_the_block_repeats_not_whether_it_joined(self) -> None:
-        """Review 26-12-18, M-1/M-2: every (one-time key) x (same keys, new keys, new pinning)."""
+        """B599: every (one-time key) x (same keys, new keys, new pinning): `keys_updated` or a refusal."""
 
         def dotted(site: Installation) -> None:
             # The N-6 way: the node is pinned under another spelling than the file's.
@@ -816,11 +815,11 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
 
         cases = (
             # (one-time key, block, setup, outcome)
-            (True, self.old_block, nothing, "keys_held"),
-            (True, self.new_block, nothing, "keys_replaced"),
-            (True, self.old_block, dotted, "keys_replaced"),
-            (True, self.new_block, dotted, "keys_replaced"),
-            (False, self.old_block, nothing, "keys_held"),
+            (True, self.old_block, nothing, "keys_updated"),
+            (True, self.new_block, nothing, "keys_updated"),
+            (True, self.old_block, dotted, "keys_updated"),
+            (True, self.new_block, dotted, "keys_updated"),
+            (False, self.old_block, nothing, "keys_updated"),
             (False, self.new_block, nothing, "node_block_used"),
             (False, self.old_block, dotted, "node_block_used"),
             (False, self.new_block, dotted, "node_block_used"),
@@ -841,19 +840,16 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                     self.assertEqual(site.snapshot(), before)
                     continue
                 outcome = self.rekey(site, made()) if one_time else site.add(made())
-                self.assertEqual(
-                    (outcome.keys_replaced, outcome.keys_held),
-                    (expected == "keys_replaced", expected == "keys_held"),
-                )
+                self.assertTrue(outcome.keys_updated)
                 #
                 # The files that are said to have changed are the ones whose content did:
-                # none when the keys were only held, the four of a replacement with new
+                # none when the keys were only held, the four of an update with new
                 # keys, and only the pinning when the same keys were pinned under another spelling.
                 #
                 after = site.snapshot()
-                if expected == "keys_replaced" and made.__name__ == "old_block":
+                if made.__name__ == "old_block" and setup.__name__ == "dotted":
                     self.assertEqual(outcome.files, ("root's known_hosts",))
-                elif expected == "keys_held":
+                elif made.__name__ == "old_block":
                     self.assertEqual(outcome.files, ())
                     for name in ("_haprion-pull", "_haprion-cert-pull"):
                         path = f"{name}/.ssh/authorized_keys"
@@ -865,7 +861,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                     self.assertEqual(len(outcome.files), 4)
 
     def test_files_are_the_ones_whose_content_changed_whatever_the_keys_did(self) -> None:
-        """B598: `keys_held` says the keys stayed; `files` still lists what else was rewritten."""
+        """B598, B599: `files` lists what changed in substance, whatever the block's keys were."""
 
         def stale_key(site: Installation) -> None:
             site.known_hosts.write_bytes(
@@ -895,8 +891,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                 before = site.snapshot()
                 outcome = site.add(self.old_block())
                 after = site.snapshot()
-                self.assertTrue(outcome.keys_held)
-                self.assertFalse(outcome.keys_replaced)
+                self.assertTrue(outcome.keys_updated)
                 self.assertEqual(sorted(outcome.files), sorted(expected))
                 #
                 # And only those: every other file is the bytes it was or only re-salted.
@@ -910,7 +905,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             site = self.site_with_two_added(Path(raw))
             outcome = self.rekey(site, self.new_block())
-            self.assertTrue(outcome.keys_replaced)
+            self.assertTrue(outcome.keys_updated)
             self.assertEqual(len(outcome.files), 4)
 
     def test_a_file_is_known_by_its_path_not_by_what_it_is_called(self) -> None:
@@ -955,7 +950,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                     self.assertEqual(
                         enrollment.host_keys(held, c), [old] if repeated else [self.NEW[2]]
                     )
-                    self.assertEqual(outcome.keys_held, repeated)
+                    self.assertTrue(outcome.keys_updated)
                     self.assertEqual("root's known_hosts" in outcome.files, not repeated)
 
     def test_a_block_without_a_one_time_key_replaces_nothing_unless_it_repeats_what_is_held(
@@ -978,8 +973,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
             self.assertNotIn("has expired", str(caught.exception))
             self.assertEqual(site.snapshot(), before)
             repeated = site.add(self.old_block())
-            self.assertTrue(repeated.keys_held)
-            self.assertFalse(repeated.keys_replaced)
+            self.assertTrue(repeated.keys_updated)
             self.assertEqual(self.keys_of(site.known_hosts), [self.OLD[2]])
             for name in ("clusters.yaml", "collector.json"):
                 self.assertEqual(site.snapshot()[name], before[name])
@@ -995,7 +989,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
 
             outcome = self.rekey(site, self.new_block())
 
-            self.assertTrue(outcome.keys_replaced)
+            self.assertTrue(outcome.keys_updated)
             self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
 
     def written_with_capitals(self, site: Installation) -> None:
@@ -1033,7 +1027,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
 
             outcome = self.rekey(site, self.new_block())
 
-            self.assertTrue(outcome.keys_replaced)
+            self.assertTrue(outcome.keys_updated)
             self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
             self.assertEqual(
                 [node.name for node in site.runtime().cluster("alpha").nodes], nodes_before
@@ -1049,7 +1043,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
 
             outcome = self.rekey(site, self.new_block())
 
-            self.assertTrue(outcome.keys_replaced)
+            self.assertTrue(outcome.keys_updated)
             self.assertEqual(self.keys_of(site.known_hosts), [self.NEW[2]])
             self.assertEqual(
                 enrollment.host_keys(site.known_hosts.read_bytes(), "Node-C.Example.com"),
@@ -1209,7 +1203,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                     require_secure=False,
                 )
 
-            self.assertTrue(outcome.keys_replaced)
+            self.assertTrue(outcome.keys_updated)
             connect.assert_called_once()
             self.assertEqual(asked, ["node-c"])
 
@@ -1276,7 +1270,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                 locations=site.locations,
                 require_secure=False,
             )
-            record = change_journal.Record("node key replacement", "alpha", tuple(changes))
+            record = change_journal.Record("node key update", "alpha", tuple(changes))
             change_journal._write_record(site.locations.journal, record)
             change_journal.apply(changes)
             self.assertNotEqual(site.snapshot(), before)
@@ -1284,7 +1278,7 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
             recovered = change_journal.recover(site.locations.journal)
 
             assert recovered is not None
-            self.assertEqual(recovered.operation, "node key replacement")
+            self.assertEqual(recovered.operation, "node key update")
             self.assertEqual(site.snapshot(), before)
 
 
@@ -1778,7 +1772,7 @@ class TheHelper(unittest.TestCase):
                 block=enrollment.render(block(name="node-e", host="node-e.example.com")),
                 host="node-e.example.com",
             ),
-            "keys_replaced": node_helper.build_request(
+            "keys_updated": node_helper.build_request(
                 "alpha",
                 REQUEST_ID,
                 action="add",
@@ -1814,7 +1808,7 @@ class TheHelper(unittest.TestCase):
                 self.assertEqual(document["error"]["code"], "operation_locked")  # type: ignore[index]
                 self.assertEqual(self.published, [])
 
-    def test_a_known_node_answers_keys_replaced_and_publishes_nothing(self) -> None:
+    def test_a_known_node_answers_keys_updated_and_publishes_nothing(self) -> None:
         """B592: the node list is unchanged, so no version; a node behind is told a deploy is owed."""
 
         from tests.test_node_join_manager import PRIVATE
@@ -1857,7 +1851,7 @@ class TheHelper(unittest.TestCase):
                 assert document is not None
                 result = document["result"]
                 assert isinstance(result, dict)
-                self.assertEqual(result["action"], "keys_replaced")
+                self.assertEqual(result["action"], "keys_updated")
                 self.assertEqual(result["host_key_fingerprint"], enrollment.fingerprint(key(17)))
                 assert_contract("haprion-cluster-node", json.dumps(document))
                 self.assertEqual(self.published, [])
@@ -1868,8 +1862,26 @@ class TheHelper(unittest.TestCase):
                     result.get("next_command"), "haprion-deploy -c alpha" if behind else None
                 )
 
-    def test_a_block_that_only_repeats_what_is_held_answers_keys_held(self) -> None:
-        """Review 26-12-15, K-6: no one-time key, the keys the manager holds: nothing was replaced."""
+    def test_a_known_node_has_the_one_outcome_whatever_the_block_carried(self) -> None:
+        """B599: `keys_replaced` and `keys_held` are gone; the schema lists `keys_updated` alone."""
+
+        schema = json.loads(
+            (
+                Path(__file__).resolve().parents[1] / "schemas/v1/haprion-cluster-node.schema.json"
+            ).read_text()
+        )
+        node = schema["$defs"]["node_result"]
+        self.assertEqual(
+            node["properties"]["action"]["enum"],
+            ["added", "removed", "host_changed", "keys_updated"],
+        )
+        self.assertEqual(
+            {field.name for field in dataclasses.fields(Outcome) if field.name.startswith("keys")},
+            {"keys_updated"},
+        )
+
+    def test_a_block_that_only_repeats_what_is_held_answers_keys_updated_with_no_file(self) -> None:
+        """B599: no one-time key, the keys the manager holds: the one outcome, no file listed."""
 
         with tempfile.TemporaryDirectory() as raw:
             site = Installation(Path(raw))
@@ -1889,13 +1901,13 @@ class TheHelper(unittest.TestCase):
             assert document is not None
             result = document["result"]
             assert isinstance(result, dict)
-            self.assertEqual(result["action"], "keys_held")
+            self.assertEqual(result["action"], "keys_updated")
             assert_contract("haprion-cluster-node", json.dumps(document))
             self.assertEqual(self.published, [])
             self.assertNotIn("deployment_required", result)
             self.assertEqual(result["files"], [])
 
-    def test_keys_held_and_keys_replaced_both_owe_a_deploy_to_a_node_that_is_behind(self) -> None:
+    def test_keys_updated_owes_a_deploy_to_a_node_that_is_behind(self) -> None:
         """Review 26-12-18, M-3: the tip is about the node's version, not about its keys."""
 
         from tests.test_node_join_manager import PRIVATE
@@ -1907,9 +1919,9 @@ class TheHelper(unittest.TestCase):
 
         # (the block's keys, a one-time key in it, the answer)
         for new_keys, one_time, action in (
-            (False, False, "keys_held"),
-            (False, True, "keys_held"),
-            (True, True, "keys_replaced"),
+            (False, False, "keys_updated"),
+            (False, True, "keys_updated"),
+            (True, True, "keys_updated"),
         ):
             for hash_, behind in (("b" * 40, True), ("a" * 40, False), (None, False)):
                 with (
@@ -2136,127 +2148,66 @@ class TheCommand(unittest.TestCase):
         self.assertIn("Published as version 5; haprion-deploy -c alpha", out.getvalue())
         self.assertNotIn("WARNING", out.getvalue())
 
-    def test_keys_replaced_says_so_and_never_deploys(self) -> None:
-        for behind in (False, True):
-            with self.subTest(behind=behind):
+    def test_keys_updated_says_so_lists_what_changed_and_never_deploys(self) -> None:
+        """B599: one outcome; `Changed:` follows `files`, or `No file changed.`; the tip follows the node."""
 
-                def run(_request: str, behind: bool = behind) -> subprocess.CompletedProcess[str]:
-                    result: dict[str, object] = {
-                        "action": "keys_replaced",
-                        "node": "node-c",
-                        "host": "node-c.example.com",
-                        "files": ["root's known_hosts", "_haprion-pull's authorized_keys"],
-                        "host_key_fingerprint": "SHA256:x",
-                    }
-                    if behind:
-                        result["deployment_required"] = True
-                        result["next_command"] = "haprion-deploy -c alpha"
-                    answer = {"operation": "cluster_node", "result": result}
-                    return subprocess.CompletedProcess([], 0, json.dumps(answer), "")
+        files_cases = (
+            [],
+            ["root's known_hosts", "_haprion-pull's authorized_keys"],
+        )
+        for files in files_cases:
+            for behind in (False, True):
+                with self.subTest(files=files, behind=behind):
 
-                out = io.StringIO()
-                deployed: list[object] = []
+                    def run(
+                        _request: str, behind: bool = behind, files: list[str] = files
+                    ) -> subprocess.CompletedProcess[str]:
+                        result: dict[str, object] = {
+                            "action": "keys_updated",
+                            "node": "node-c",
+                            "host": "node-c.example.com",
+                            "files": files,
+                            "host_key_fingerprint": "SHA256:x",
+                        }
+                        if behind:
+                            result["deployment_required"] = True
+                            result["next_command"] = "haprion-deploy -c alpha"
+                        answer = {"operation": "cluster_node", "result": result}
+                        return subprocess.CompletedProcess([], 0, json.dumps(answer), "")
 
-                def then_deploy(*args: object, sink: list[object] = deployed) -> int:
-                    sink.append(args)
-                    return 0
+                    out = io.StringIO()
+                    deployed: list[object] = []
 
-                code = node_command.main(
-                    ["add", "-c", "alpha", "--host", "node-c.example.com", "--deploy"],
-                    stdin=io.StringIO(enrollment.render(block())),
-                    stdout=out,
-                    run=run,
-                    then_deploy=then_deploy,
-                )
+                    def then_deploy(*args: object, sink: list[object] = deployed) -> int:
+                        sink.append(args)
+                        return 0
 
-                text = out.getvalue()
-                self.assertEqual((code, deployed), (0, []))
-                self.assertIn("Replaced the keys of node-c (node-c.example.com) in alpha.", text)
-                self.assertIn("Host key: SHA256:x", text)
-                self.assertIn("Changed: root's known_hosts, _haprion-pull's authorized_keys", text)
-                self.assertIn("no version was published", text)
-                self.assertNotIn("certificates yet", text)
-                self.assertEqual("; deploy it: haprion-deploy -c alpha" in text, behind)
-                self.assertEqual("haprion-deploy -c alpha" in text, behind)
+                    code = node_command.main(
+                        ["add", "-c", "alpha", "--host", "node-c.example.com", "--deploy"],
+                        stdin=io.StringIO(enrollment.render(block())),
+                        stdout=out,
+                        run=run,
+                        then_deploy=then_deploy,
+                    )
 
-    def test_a_block_that_replaced_nothing_does_not_say_it_replaced_the_keys(self) -> None:
-        """Review 26-12-15, K-6: `keys_held` is "in place", never deploys, lists nothing as changed.
-
-        Review 26-12-18, M-2 and M-3: no `Changed:` line, and the deploy tip as for `keys_replaced`.
-        """
-
-        for behind in (False, True):
-            with self.subTest(behind=behind):
-
-                def run(_request: str, behind: bool = behind) -> subprocess.CompletedProcess[str]:
-                    result: dict[str, object] = {
-                        "action": "keys_held",
-                        "node": "node-c",
-                        "host": "node-c.example.com",
-                        "files": [],
-                        "host_key_fingerprint": "SHA256:x",
-                    }
-                    if behind:
-                        result["deployment_required"] = True
-                        result["next_command"] = "haprion-deploy -c alpha"
-                    answer = {"operation": "cluster_node", "result": result}
-                    return subprocess.CompletedProcess([], 0, json.dumps(answer), "")
-
-                out = io.StringIO()
-                deployed: list[object] = []
-
-                def then_deploy(*args: object, sink: list[object] = deployed) -> int:
-                    sink.append(args)
-                    return 0
-
-                code = node_command.main(
-                    ["add", "-c", "alpha", "--host", "node-c.example.com", "--deploy"],
-                    stdin=io.StringIO(enrollment.render(block())),
-                    stdout=out,
-                    run=run,
-                    then_deploy=then_deploy,
-                )
-
-                text = out.getvalue()
-                self.assertEqual((code, deployed), (0, []))
-                self.assertIn(
-                    "The keys of node-c (node-c.example.com) in alpha are in place.", text
-                )
-                self.assertNotIn("Replaced", text)
-                self.assertNotIn("Changed:", text)
-                self.assertIn("no version was published", text)
-                self.assertEqual("deploy it: haprion-deploy -c alpha" in text, behind)
-
-    def test_a_block_that_held_the_keys_still_says_which_files_changed(self) -> None:
-        """B598: `Changed:` follows `files`, for `keys_held` as for every other outcome."""
-
-        for files, said in (([], False), (["the traffic collector's known_hosts"], True)):
-            with self.subTest(files=files):
-
-                def run(
-                    _request: str, files: list[str] = files
-                ) -> subprocess.CompletedProcess[str]:
-                    result = {
-                        "action": "keys_held",
-                        "node": "node-c",
-                        "host": "node-c.example.com",
-                        "files": files,
-                        "host_key_fingerprint": "SHA256:x",
-                    }
-                    answer = {"operation": "cluster_node", "result": result}
-                    return subprocess.CompletedProcess([], 0, json.dumps(answer), "")
-
-                out = io.StringIO()
-                node_command.main(
-                    ["add", "-c", "alpha", "--host", "node-c.example.com"],
-                    stdin=io.StringIO(enrollment.render(block())),
-                    stdout=out,
-                    run=run,
-                )
-                text = out.getvalue()
-                self.assertIn("are in place.", text)
-                self.assertEqual("Changed: the traffic collector's known_hosts\n" in text, said)
-                self.assertEqual("Changed:" in text, said)
+                    text = out.getvalue()
+                    self.assertEqual((code, deployed), (0, []))
+                    self.assertIn("Updated the keys of node-c (node-c.example.com) in alpha.", text)
+                    self.assertNotIn("Replaced", text)
+                    self.assertNotIn("in place", text)
+                    self.assertIn("Host key: SHA256:x", text)
+                    if files:
+                        self.assertIn(
+                            "Changed: root's known_hosts, _haprion-pull's authorized_keys\n", text
+                        )
+                        self.assertNotIn("No file changed.", text)
+                    else:
+                        self.assertIn("No file changed.\n", text)
+                        self.assertNotIn("Changed:", text)
+                    self.assertIn("no version was published", text)
+                    self.assertNotIn("certificates yet", text)
+                    self.assertEqual("; deploy it: haprion-deploy -c alpha" in text, behind)
+                    self.assertEqual("haprion-deploy -c alpha" in text, behind)
 
     def test_add_says_a_cloned_host_key_after_the_host_key(self) -> None:
         """Fynd 43 (B335), in the same words as the job page."""

@@ -26,14 +26,23 @@ class TheManualIsCurrent(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_the_manual_names_the_words_a_known_nodes_block_is_met_with(self) -> None:
-        """Review 26-12-18, Y-1, Y-2: the heading and the button read differently; the command lists the files."""
+        """B599: the heading and the button read differently; one word, *update*; the command lists the files."""
 
         text = " ".join(MANUAL.read_text(encoding="utf-8").split())
         self.assertIn(
             "heading says *Update the keys of node-c*, its button *Update keys of node-c*", text
         )
-        self.assertIn("Either way the command lists the changed files", text)
-        self.assertNotIn("Either way the changed files are listed", text)
+        self.assertIn(
+            "the command lists the files whose content changed, or says that no file changed", text
+        )
+        self.assertIn("the job is *Update node keys* before the node has answered and after", text)
+        for gone in (
+            "keys are replaced",
+            "keys are in place",
+            "*Replace node keys*",
+            "*Confirm node keys*",
+        ):
+            self.assertNotIn(gone, text)
 
     def test_the_manual_says_what_a_rollback_and_the_observed_figures_need_said(self) -> None:
         """Review 2026-12-06 R09, B558 and B562: a new stored field blocks a way back; two meanings of observed."""

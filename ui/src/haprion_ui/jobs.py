@@ -609,16 +609,10 @@ def _owed_sentence(job: Job) -> str:
             f"Certificates deployed, configuration not. The nodes still run the previous "
             f"configuration until {job.cluster} is deployed."
         )
-    envelope = job.result
-    body = envelope.get("result") if isinstance(envelope, dict) else None
-    if isinstance(body, dict) and body.get("action") == "keys_replaced":
+    body = node_answer(job)
+    if body is not None and body.get("action") == "keys_updated":
         return (
-            f"Keys replaced, nothing published. {body.get('node')} still runs an older "
-            f"version until {job.cluster} is deployed."
-        )
-    if isinstance(body, dict) and body.get("action") == "keys_held":
-        return (
-            f"Keys in place, nothing published. {body.get('node')} still runs an older "
+            f"Keys updated, nothing published. {body.get('node')} still runs an older "
             f"version until {job.cluster} is deployed."
         )
     return (
@@ -1027,9 +1021,7 @@ def publication_note(job: Job) -> str | None:
     # A node change deployed in the same job (B321) ends as the deploy ended,
     # with its own answer beside it under `node`.
     #
-    embedded = job.result.get("node")
-    envelope = embedded if isinstance(embedded, dict) else job.result
-    body = envelope.get("result")
+    body = node_answer(job)
     publication = body.get("publication") if isinstance(body, dict) else None
     error = publication.get("error") if isinstance(publication, dict) else None
     message = error.get("message") if isinstance(error, dict) else None
@@ -1050,14 +1042,12 @@ def publication_note(job: Job) -> str | None:
     #
     answer: dict[str, Any] = body if isinstance(body, dict) else {}
     #
-    # Keys replaced and no deploy owed (B594, A-3): nothing else on the page says
-    # the node's keys changed; with a deploy owed, `_owed_sentence` says it.
+    # Keys updated and no deploy owed (B594, A-3, B599): nothing else on the page says
+    # what happened to the node's keys; with a deploy owed, `_owed_sentence` says it.
     #
-    if answer.get("action") == "keys_replaced" and answer.get("deployment_required") is not True:
-        notes.append("Keys replaced; the node list is unchanged and nothing was published.")
-    if answer.get("action") == "keys_held" and answer.get("deployment_required") is not True:
+    if answer.get("action") == "keys_updated" and answer.get("deployment_required") is not True:
         notes.append(
-            f"The keys of {answer.get('node')} are in place; the node list is unchanged and "
+            f"The keys of {answer.get('node')} are updated; the node list is unchanged and "
             "nothing was published."
         )
     shared = answer.get("shares_host_key_with")
@@ -1552,8 +1542,6 @@ NO_CLUSTER = "—"
 # words - and by the operation's own name when the payload has no action.
 #
 UPDATING_KEYS = ("Update node keys", "Updating node keys", "Updating the node's keys failed")
-REPLACED_KEYS = ("Replace node keys", "Replacing node keys", "Replacing the node's keys failed")
-HELD_KEYS = ("Confirm node keys", "Confirming node keys", "Confirming the node's keys failed")
 ACTION_NAMES: dict[tuple[str, str], tuple[str, str, str]] = {
     ("cluster_node", "add"): ("Add node", "Adding node", "Adding the node failed"),
     ("cluster_node", "remove"): ("Remove node", "Removing node", "Removing the node failed"),
@@ -1604,32 +1592,30 @@ def action_names(job: Job) -> tuple[str, str, str] | None:
             else None
         )
     if job.operation == "cluster_node" and action == "add":
-        if _answered(job, "keys_replaced"):
-            return REPLACED_KEYS
-        if _answered(job, "keys_held"):
-            return HELD_KEYS
         #
-        # A block for a node the cluster has: until the helper answers, it is neither an
-        # addition nor either of those (B598); an answer of its own (`added`: the page's
-        # reading was stale) names the job as it names any other.
+        # A block for a node the cluster has is an update of its keys, before the helper
+        # answers and after (B599). Only an answer of another kind (`added`: the page's
+        # reading was stale) names the job as it names any other. The answer is the node's,
+        # also when a deploy followed in the same job (K6-2).
         #
-        if payload.get("known_node") is True and not _answered_any(job):
+        answered = (node_answer(job) or {}).get("action")
+        if answered == "keys_updated" or (
+            payload.get("known_node") is True and not isinstance(answered, str)
+        ):
             return UPDATING_KEYS
     return ACTION_NAMES.get((job.operation, action)) if isinstance(action, str) else None
 
 
-def _answered_any(job: Job) -> bool:
-    """Whether the helper answered at all, with whichever action."""
+def node_answer(job: Job) -> dict[str, Any] | None:
+    """The node helper's own answer, also when a deploy in the same job carries it under `node`."""
 
-    body = job.result.get("result") if isinstance(job.result, dict) else None
-    return isinstance(body, dict) and isinstance(body.get("action"), str)
-
-
-def _answered(job: Job, action: str) -> bool:
-    """Whether the helper answered `action` for a known node's block, not that it added a node (B594, A-3)."""
-
-    body = job.result.get("result") if isinstance(job.result, dict) else None
-    return isinstance(body, dict) and body.get("action") == action
+    result = job.result
+    if not isinstance(result, dict):
+        return None
+    embedded = result.get("node")
+    envelope = embedded if isinstance(embedded, dict) else result
+    body = envelope.get("result")
+    return body if isinstance(body, dict) else None
 
 
 def failure_label(job: Job, operation: str | None = None, state: str | None = None) -> str:

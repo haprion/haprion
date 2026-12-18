@@ -246,18 +246,14 @@ def main(
             + node_publish.said(result.get("publication"), cluster)
         )
         return 0
-    if result.get("action") in ("keys_replaced", "keys_held"):
+    if result.get("action") == "keys_updated":
         #
         # The node was already a node of the cluster (B592): nothing was published, so
         # `--deploy` has nothing of this change to roll out.
         #
         behind = result.get("next_command")
         writer.write(
-            (
-                f"The keys of {result.get('node')} ({result.get('host')}) in {cluster} are in place.\n"
-                if result.get("action") == "keys_held"
-                else f"Replaced the keys of {result.get('node')} ({result.get('host')}) in {cluster}.\n"
-            )
+            f"Updated the keys of {result.get('node')} ({result.get('host')}) in {cluster}.\n"
             + f"Host key: {result.get('host_key_fingerprint')}\n"
             + (
                 "WARNING: "
@@ -271,7 +267,7 @@ def main(
             + (
                 f"Changed: {', '.join(str(item) for item in files)}\n"
                 if (files := result.get("files"))
-                else ""
+                else "No file changed.\n"
             )
             + "The node list is unchanged and no version was published.\n"
             + (

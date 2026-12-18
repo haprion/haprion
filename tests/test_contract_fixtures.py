@@ -117,7 +117,7 @@ class EveryActionTheSchemasListHasAFixture(unittest.TestCase):
             ("haprion-profiles-apply", "remove"),
             ("haprion-deploy", "skip"),
             ("haprion-cert-deploy", "none"),
-            ("haprion-cluster-node", "keys_held"),
+            ("haprion-cluster-node", "keys_updated"),
         ):
             with self.subTest(command=command, value=value):
                 schema = next(item for name, item in self.commands() if name == command)

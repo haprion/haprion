@@ -195,11 +195,11 @@ class Addition:
 
     @property
     def updates_keys(self) -> bool:
-        """Whether confirming is for the keys of a node the cluster has, not for a new node.
+        """Whether the block is for the keys of a node the cluster has, not for a new node.
 
-        The page cannot tell whether the keys are replaced or only confirmed: that depends
-        on the keys the manager holds, which only root reads, so the preview says "update"
-        and the job says which it was when the helper has answered (B598).
+        The page cannot tell whether the keys change: that depends on the keys the manager
+        holds, which only root reads. So the preview, the job and the answer all say
+        "update", and the answer's `files` say what changed (B598, B599).
         """
 
         return self.known_node

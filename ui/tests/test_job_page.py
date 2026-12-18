@@ -330,8 +330,7 @@ class AJobNamesWhatTheHelperDid(unittest.TestCase):
 
     CASES = (
         ("add", "added", "Add node", False),
-        ("add", "keys_replaced", "Replace node keys", True),
-        ("add", "keys_held", "Confirm node keys", False),
+        ("add", "keys_updated", "Update node keys", True),
         ("remove", "removed", "Remove node", False),
         ("host", "host_changed", "Change node host", False),
     )
@@ -352,30 +351,27 @@ class AJobNamesWhatTheHelperDid(unittest.TestCase):
                 view = self.view(form, done)
                 self.assertEqual(view.operation, name)
                 self.assertEqual(
-                    "Keys replaced; the node list is unchanged" in (view.note or ""), says_keys
+                    "The keys of node-c are updated; the node list is unchanged"
+                    in (view.note or ""),
+                    says_keys,
                 )
 
-    def test_a_block_that_replaced_nothing_says_the_keys_are_in_place(self) -> None:
-        """Review 26-12-15, K-6: the same words as the terminal's."""
+    def test_updated_keys_are_said_in_one_way(self) -> None:
+        """B599: one outcome, one sentence, the same words as the terminal's."""
 
-        view = self.view("add", "keys_held")
+        view = self.view("add", "keys_updated")
 
-        self.assertIn("The keys of node-c are in place", view.note or "")
-        self.assertNotIn("replaced", (view.note or "").lower())
+        self.assertIn("The keys of node-c are updated", view.note or "")
+        for gone in ("replaced", "in place"):
+            self.assertNotIn(gone, (view.note or "").lower())
 
-    def test_keys_in_place_with_a_deploy_owed_are_noted_once(self) -> None:
+    def test_updated_keys_with_a_deploy_owed_are_captioned_once(self) -> None:
         """Review 26-12-18, M-3: the follow-up says it; the note does not say it twice."""
 
-        view = self.view("add", "keys_held", owed=True)
+        view = self.view("add", "keys_updated", owed=True)
 
-        self.assertEqual(view.operation, "Confirm node keys")
-        self.assertNotIn("are in place", view.note or "")
-
-    def test_a_replacement_with_a_deploy_owed_is_captioned_once(self) -> None:
-        view = self.view("add", "keys_replaced", owed=True)
-
-        self.assertEqual(view.operation, "Replace node keys")
-        self.assertNotIn("Keys replaced; the node list", view.note or "")
+        self.assertEqual(view.operation, "Update node keys")
+        self.assertNotIn("are updated", view.note or "")
 
     def test_a_job_with_no_answer_yet_keeps_the_form_s_name(self) -> None:
         row = job(
@@ -415,10 +411,7 @@ class AJobForAKnownNodeIsNamedForItsKeysUntilTheHelperAnswers(unittest.TestCase)
         self.assertEqual(jobs.failure_label(failed), "Updating the node's keys failed")
 
     def test_the_answer_names_what_the_helper_did_whatever_the_form_said(self) -> None:
-        for done, name in (
-            ("keys_replaced", "Replace node keys"),
-            ("keys_held", "Confirm node keys"),
-        ):
+        for done, name in (("keys_updated", "Update node keys"), ("added", "Add node")):
             with self.subTest(done=done):
                 answered = self.row(
                     {"action": "add", "known_node": True},
@@ -430,35 +423,52 @@ class AJobForAKnownNodeIsNamedForItsKeysUntilTheHelperAnswers(unittest.TestCase)
                 self.assertEqual((jobs.action_names(answered) or ("",))[0], name)
 
     def test_every_combination_of_form_answer_and_state_has_the_name_the_answer_gives(self) -> None:
-        """Review 26-12-18, S-2: `known_node` names the job only while there is no answer."""
+        """B599, K6-2: `known_node` names the job until an answer of another kind; the answer
+        is the node's, as the helper gave it or carried under `node` beside a deploy's."""
 
         added = jobs.ACTION_NAMES[("cluster_node", "add")]
-        by_answer = {
-            "added": added,
-            "keys_replaced": jobs.REPLACED_KEYS,
-            "keys_held": jobs.HELD_KEYS,
-        }
+        by_answer = {"added": added, "keys_updated": jobs.UPDATING_KEYS}
+        shapes = (
+            lambda body: revert_result(action=body, node="node-c"),
+            lambda body: {
+                **revert_result(),
+                "node": revert_result(action=body, node="node-c"),
+                "step": "deploy",
+            },
+            lambda body: {
+                **revert_result(),
+                "node": revert_result(action=body, node="node-c"),
+                "step": "cert_deploy",
+            },
+        )
+        seen = 0
         for known in (True, False, None):
             for answer in (*by_answer, None):
-                for state in ("pending", "running", "done", "failed", "blocked"):
-                    with self.subTest(known=known, answer=answer, state=state):
-                        payload: dict[str, Any] = {"action": "add"}
-                        if known is not None:
-                            payload["known_node"] = known
-                        result = (
-                            None if answer is None else revert_result(action=answer, node="node-c")
-                        )
-                        row = self.row(payload, state=state, outcome=state, result=result)
-                        if answer is not None:
-                            wanted = by_answer[answer]
-                        elif known is True:
-                            wanted = jobs.UPDATING_KEYS
-                        else:
-                            wanted = added
+                for shape in shapes if answer is not None else (None,):
+                    for state in ("pending", "running", "done", "failed", "blocked"):
+                        with self.subTest(known=known, answer=answer, state=state):
+                            payload: dict[str, Any] = {"action": "add"}
+                            if known is not None:
+                                payload["known_node"] = known
+                            result = None if shape is None else shape(answer)
+                            row = self.row(payload, state=state, outcome=state, result=result)
+                            if answer is not None:
+                                wanted = by_answer[answer]
+                            elif known is True:
+                                wanted = jobs.UPDATING_KEYS
+                            else:
+                                wanted = added
 
-                        self.assertEqual(jobs.action_names(row), wanted)
-                        if state in ("failed", "blocked"):
-                            self.assertTrue(jobs.failure_label(row).startswith(wanted[2][:-7]))
+                            self.assertEqual(jobs.action_names(row), wanted)
+                            seen += 1
+                            if state in ("failed", "blocked"):
+                                self.assertTrue(jobs.failure_label(row).startswith(wanted[2][:-7]))
+        self.assertEqual(seen, 3 * (1 + 2 * 3) * 5)
+
+    def test_no_name_says_replace_or_confirm(self) -> None:
+        for name in (*jobs.UPDATING_KEYS,):
+            self.assertNotRegex(name, r"(?i)replac|confirm")
+        self.assertFalse(hasattr(jobs, "REPLACED_KEYS") or hasattr(jobs, "HELD_KEYS"))
 
 
 class WhatAFinishedJobStillOwes(unittest.TestCase):
@@ -491,33 +501,15 @@ class WhatAFinishedJobStillOwes(unittest.TestCase):
             state="done",
             outcome="done",
             operation="cluster_node",
-            result=revert_result(action="keys_replaced", node="node-c"),
+            result=revert_result(action="keys_updated", node="node-c"),
         )
 
         self.assertEqual(
             view.follow_up,
-            "Keys replaced, nothing published. node-c still runs an older version until "
+            "Keys updated, nothing published. node-c still runs an older version until "
             "alpha is deployed.",
         )
         self.assertEqual(view.next_command, "haprion-deploy -c alpha")
-
-    def test_keys_held_for_a_node_behind_are_captioned_and_name_the_deploy(self) -> None:
-        """Review 26-12-18, M-3: the deploy tip is about the node's version, whichever keys were held."""
-
-        view = self.view(
-            state="done",
-            outcome="done",
-            operation="cluster_node",
-            result=revert_result(action="keys_held", node="node-c"),
-        )
-
-        self.assertEqual(
-            view.follow_up,
-            "Keys in place, nothing published. node-c still runs an older version until "
-            "alpha is deployed.",
-        )
-        self.assertEqual(view.next_command, "haprion-deploy -c alpha")
-        self.assertNotIn("Published", view.follow_up or "")
 
     def test_a_cluster_that_has_caught_up_is_not_captioned(self) -> None:
         """The rule that was missing, and the reason the line was wrong.

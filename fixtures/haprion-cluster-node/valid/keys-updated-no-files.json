@@ -8,13 +8,11 @@
   "warnings": [],
   "error": null,
   "result": {
-    "action": "keys_held",
+    "action": "keys_updated",
     "cluster": "alpha",
     "node": "node-c",
     "host": "node-c.example.com",
     "files": [],
-    "host_key_fingerprint": "SHA256:Qm9vdHN0cmFwLWZpbmdlcnByaW50LWV4YW1wbGUtMDA",
-    "deployment_required": true,
-    "next_command": "haprion-deploy -c alpha"
+    "host_key_fingerprint": "SHA256:Qm9vdHN0cmFwLWZpbmdlcnByaW50LWV4YW1wbGUtMDA"
   }
 }

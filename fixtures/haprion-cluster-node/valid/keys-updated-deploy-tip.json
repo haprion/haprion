@@ -8,7 +8,7 @@
   "warnings": [],
   "error": null,
   "result": {
-    "action": "keys_replaced",
+    "action": "keys_updated",
     "cluster": "alpha",
     "node": "node-c",
     "host": "node-c.example.com",

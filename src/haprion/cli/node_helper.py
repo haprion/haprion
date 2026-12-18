@@ -111,13 +111,10 @@ NODE_ACTIONS = ACTIONS | {"host"}
 #
 DONE = {"add": "added", "remove": "removed", "host": "host_changed"}
 #
-# An `add` of a node the cluster already has (B592): its keys replaced, no version.
+# An `add` of a node the cluster already has (B592, B599): its keys updated, no version.
+# What changed is the result's `files`.
 #
-KEYS_REPLACED = "keys_replaced"
-#
-# The same, from a block that carried no new keys: it repeated what the manager holds.
-#
-KEYS_HELD = "keys_held"
+KEYS_UPDATED = "keys_updated"
 #
 # Every change to the cluster file takes this as well as its cluster's own
 # lock: two changes to two different clusters would otherwise read the same
@@ -560,7 +557,7 @@ def _comment(request: HelperRequest, outcome: Any) -> str | None:
     if request.operation == DEFINE:
         return f"cluster {request.cluster} created" if action == "add" else None
     node = getattr(getattr(outcome, "node", None), "name", parameters.get("node"))
-    if getattr(outcome, "keys_replaced", False) or getattr(outcome, "keys_held", False):
+    if getattr(outcome, "keys_updated", False):
         return None
     if action == "add":
         return f"{node} added"
@@ -572,7 +569,7 @@ def _comment(request: HelperRequest, outcome: Any) -> str | None:
 def _node_behind(runtime: Any, cluster: str, node: Node, ask: AskNode) -> bool:
     """Whether the node, read as `haprion-status` reads it, runs another version than the published one.
 
-    A node whose keys were replaced fetched nothing while its fetch key stood
+    A node whose keys were updated fetched nothing while its fetch key stood
     unusable, so versions published meanwhile are not on it. False when that
     cannot be read: no published version, or a node that does not name the one
     it runs - nothing is claimed without a reading.
@@ -782,7 +779,7 @@ def main(
             # still have missed versions, so both answers say when a deploy is owed.
             #
             behind = bool(
-                (getattr(outcome, "keys_replaced", False) or getattr(outcome, "keys_held", False))
+                getattr(outcome, "keys_updated", False)
                 and _node_behind(runtime, request.cluster, outcome.node, ask)
             )
             #
@@ -822,10 +819,8 @@ def main(
     result = outcome.as_dict()
     if request.operation == OPERATION:
         result = {
-            "action": KEYS_HELD
-            if getattr(outcome, "keys_held", False)
-            else KEYS_REPLACED
-            if getattr(outcome, "keys_replaced", False)
+            "action": KEYS_UPDATED
+            if getattr(outcome, "keys_updated", False)
             else DONE[str(request.parameters["action"])],
             **result,
         }

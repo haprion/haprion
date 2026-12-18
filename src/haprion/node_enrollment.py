@@ -674,7 +674,7 @@ def is_known_node(
 ) -> bool:
     """Whether the block is from a node this cluster already has: its name and its host (B592).
 
-    Such a block replaces the node's keys on the spot and changes nothing else.
+    Such a block updates the manager's keys for the node on the spot and changes nothing else.
     One reader for the engine and the interface.
     """
 
@@ -715,7 +715,7 @@ def holds_keys(
     """Whether the manager already has the block's host key and its fetch keys for the node.
 
     The test of a block that proves nothing itself: a repeat of what was stored
-    is harmless, a different set of keys is not (B594, A-1).
+    is harmless, a different set of keys is not (B596, A-1).
     """
 
     if not any(
@@ -1293,15 +1293,11 @@ class Outcome:
 
     previous_host: str | None = None
     #
-    # A block from a node the cluster already had: its keys replaced in place,
-    # nothing published (B592).
+    # A block from a node the cluster already had: the manager's keys for it are now
+    # the block's, nothing published (B592). What changed is `files`, and only that
+    # (B599): a block that repeats the keys held changes none or a few.
     #
-    keys_replaced: bool = False
-    #
-    # A block from a node the cluster already had that carried no new keys: it
-    # repeated what the manager holds, so nothing was replaced (review 26-12-15, K-6).
-    #
-    keys_held: bool = False
+    keys_updated: bool = False
     #
     # A removal publishes before its files are written (B319), so it carries
     # its publication and whether the node stepped down; None elsewhere.
@@ -1372,7 +1368,7 @@ def add(
     #
     # Read before anything is written. A block that was not joined in this call
     # proves nothing about the node's keys now, so for a known node it is taken
-    # only when it says what the manager already holds (B594, A-1).
+    # only when it says what the manager already holds (B596, A-1).
     #
     repeat = replaced and holds_keys(
         policy, enrollment, cluster=cluster, host=host, locations=where
@@ -1380,7 +1376,7 @@ def add(
     backup_directories = backups.directories_to_make(policy.backup_root, (node.name,))
     with change_journal.transaction(
         Record(
-            "node key replacement" if replaced else "node add",
+            "node key update" if replaced else "node add",
             cluster,
             tuple(changes),
             created=backup_directories,
@@ -1438,8 +1434,7 @@ def add(
         ),
         fingerprint=fingerprint(enrollment.host_key),
         shares_host_key_with=tuple(sharing),
-        keys_replaced=replaced and not repeat,
-        keys_held=replaced and repeat,
+        keys_updated=replaced,
     )
 
 

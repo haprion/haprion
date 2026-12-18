@@ -1796,6 +1796,19 @@ WAF_MATCHED_PREFIX = "Matched Data: "
 WAF_MATCHED_WITHIN = " found within "
 WAF_MATCHED_VARS = "MATCHED_VARS:"
 #
+# A chain's last link may read a variable the rule (931130) or a counter
+# named after the member, `rfi_parameter_%{MATCHED_VAR_NAME}`, and the engine
+# keeps a variable's name in lower case: `TX:rfi_parameter_args:b`,
+# `TX:hc331130_v0_args:b`. The member is what stands after the name's own
+# words, a collection of `WAF_KEYED_FIELDS` and its key, with the collection
+# in the case the rule set writes it (a key is matched without case).
+#
+_WAF_NAMED_AFTER = re.compile(
+    r"TX:[a-z0-9]+(?:_[a-z0-9]+)*?_(?=(?:"
+    + "|".join(sorted((c.lower() for c in WAF_KEYED_FIELDS), key=len, reverse=True))
+    + "):)"
+)
+#
 # The name before the first `=` in `<field>=<value>` (a variable of the rule
 # set: upper case, `_` between words, and a key after `:`).
 #
@@ -1935,14 +1948,25 @@ def _waf_data(item: Any) -> tuple[str, str]:
     `<field>=<value>` (920272's `REQUEST_URI_RAW=...`, and the text the
     generator gives a rule that names no field, B601), where the field is
     what stands before the first `=`. A chain's last link names its field as
-    `MATCHED_VARS:ARGS:c`, and the prefix is not part of the field. The field
-    is kept only where an exception could name it (`waf_field`), so it is
-    never more than a suggestion the model checks again. Data in any other
+    `MATCHED_VARS:ARGS:c`, and the prefix is not part of the field. The
+    field is kept only where an exception could name it (`waf_field`), so it
+    is never more than a suggestion the model checks again. Data in any other
     form is the value, with no field.
+
+    What the generator writes (a counter, and a rule it gives log text) is
+    `<field>=<field>=<value>`: a name can hold an `=` (`a%3Db`, a JSON key),
+    so the field is the name before an `=` only when what follows is the same
+    name and `=`, and the text is read at more than one such `=` as no field
+    at all (B602). A rule set's own `<field>=<value>` and `found within` give
+    no such proof: a name with an `=` or a `: ` in it is read as the shorter
+    name before it.
     """
 
     if not isinstance(item, str):
         return "", ""
+    doubled = _doubled_name(item)
+    if doubled is not None:
+        return _waf_field_and_value(*doubled) if doubled[0] else ("", _kept_text(item))
     #
     # The `=` form first: its name is a variable's, which has no space in it,
     # so what a requester writes after it cannot be taken for the other form.
@@ -1963,9 +1987,36 @@ def _waf_data(item: Any) -> tuple[str, str]:
     return "", _kept_text(item)
 
 
+def _doubled_name(item: str) -> tuple[str, str] | None:
+    """The name and the value of `<name>=<name>=<value>`; ("", "") for more than one reading; None if it is not that form."""
+
+    found = [
+        at
+        for at, character in enumerate(item)
+        if character == "=" and at and item.startswith(item[:at] + "=", at + 1)
+    ]
+    if not found:
+        return None
+    if len(found) > 1:
+        return "", ""
+    return item[: found[0]], item[2 * found[0] + 2 :]
+
+
+def _member_name(name: str) -> str:
+    """The member of a request a name in the log is: the prefix of a chain's variable and of `MATCHED_VARS:` is not part of it."""
+
+    name = name.removeprefix(WAF_MATCHED_VARS)
+    after = _WAF_NAMED_AFTER.match(name)
+    if after is None:
+        return name
+    collection, separator, key = name[after.end() :].partition(":")
+    return f"{collection.upper()}{separator}{key}"
+
+
 def _waf_field_and_value(name: str, value: str) -> tuple[str, str]:
     """A named field a rule matched in, and its value, masked where the name says it carries a credential."""
 
+    name = _member_name(name)
     field = name if len(name) <= MAX_WAF_FIELD and waf_field(name) else ""
     return field, WAF_MASKED if _secret_field(name) else _kept_text(value)
 

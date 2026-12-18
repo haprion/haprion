@@ -73,6 +73,7 @@ from haprion.proxy_model import (
     REDIRECT_FOLLOW_LIMIT,
     URL_PLACEHOLDER,
     WAF_APPLICATIONS,
+    WAF_KEYED_FIELDS,
     WAF_PATH_ANY,
     Advanced,
     Backend,
@@ -1037,7 +1038,18 @@ def _counter_operator(operator: str) -> str:
 # sets every variable a later link reads under a name of its own,
 # `hc<counter>_v<n>` and, for a name the rule builds from a match, the same
 # macro after it, and the later links are rewritten to read that. Nothing in
-# the rule set reads an `hc` name (`TheCounterVariablesAreTheCounters`).
+# the rule set reads an `hc` name in a request that has no stem in its names
+# (`TheCounterVariablesAreTheCounters`).
+#
+# The corner (B602): the macro tail is the request's own text, so the name of
+# a parameter or a header ends up in the variable's name, and a regex target
+# the rule set leaves unanchored (922110 `MULTIPART_HEADERS_CONTENT_TYPES_*`,
+# 921180 `paramcounter_.*`, 931130 `rfi_parameter_.*`) reads the variable of
+# a request whose name holds the stem. That request can be refused by the
+# rule that reads it while an exception for 931130 or 920450 is in force:
+# only in the refusing direction, and only with names no client uses. The
+# alternative, numbered names, gives 931130 no field to name, which is what
+# the counter is for. The manual says so.
 #
 _SETVAR_NAME = re.compile(r"^(setvar:'?)tx\.([^=']+)(=.*)$", re.IGNORECASE | re.DOTALL)
 _TX_TARGET = re.compile(
@@ -1141,10 +1153,57 @@ def _counter_actions(link: crs.Link, renamed: Mapping[str, tuple[str, int, int]]
     return kept
 
 
-def _waf_counter(exception: WafException, counter: int, definition: crs.Definition) -> list[str]:
-    """One exception's counter: guards, then the rule's links, as one chain."""
+#
+# What a counter logs, and the part of the log text the collector reads as the
+# field (B601, B602, P3-2): the name twice, then the value, with no blank in
+# it (`SecRuleUpdateActionById` hands the engine its argument split at blanks,
+# so a blank in the text stops the engine, measured 26-12-18; a `:` goes
+# through). The collector takes the field only when what follows the name is
+# the same name and `=`, so a name that holds an `=` (`a%3Db`, a JSON key) is
+# not read as the shorter name before it.
+#
+WAF_NAMED_TEXT = "%{MATCHED_VAR_NAME}=%{MATCHED_VAR_NAME}=%{MATCHED_VAR}"
+WAF_NAMED_LOGDATA = f"logdata:'{WAF_NAMED_TEXT}'"
+_WAF_MATCHED = ("MATCHED_VARS", "MATCHED_VAR")
 
-    links: list[tuple[str, str, list[str]]] = []
+
+def _names_the_member(
+    links: Sequence[crs.Link], renamed: Mapping[str, tuple[str, int, int]], *, named_by: str = ""
+) -> bool:
+    """Whether the last link of a chain is read in what the first link matched, so its match names the member.
+
+    A link over `MATCHED_VARS` or `MATCHED_VAR` holds what the earlier links
+    matched, and one over a variable the rule names after a match
+    (931130's `rfi_parameter_%{MATCHED_VAR_NAME}`, 920450's
+    `header_name_920450_%{tx.0}`) holds one entry for each. In either, the
+    name of the last link's match is the member (B602). A last link over
+    anything else (`TX:1`, a capture of the first link's last match) is
+    decided by the first link's last match, whose name is what the first
+    link's own `setvar` keeps. With `named_by` only a variable named after
+    that macro is meant, as the collector can read it as a field.
+    """
+
+    last = links[-1]
+    for found in _WAF_TARGET_NAME.finditer(last.variables):
+        if found.group(2) is None and found.group(1).upper() in _WAF_MATCHED:
+            return True
+    return any(
+        "%{" in name and named_by.lower() in name and _link_reads(last, name) for name in renamed
+    )
+
+
+def _waf_counter(exception: WafException, counter: int, definition: crs.Definition) -> list[str]:
+    """One exception's counter: guards, then the rule's links, as one chain.
+
+    A rule of one link has the guards first. A chain has them last: a link
+    over `MATCHED_VARS` reads every variable matched so far in the chain, the
+    guards' too (`/whole`, measured 26-12-18 as a counter that counted a
+    request the rule lets through and named `REQUEST_FILENAME` as the field), so
+    a guard goes after the rule's last link and the rule's last link keeps what
+    the log text needs, as the guards would overwrite it.
+    """
+
+    guards: list[tuple[str, str, list[str]]] = []
     #
     # The level the rule runs at, not the one it blocks at: an object that
     # observes a higher level runs that level's rules, and an exception there
@@ -1154,10 +1213,10 @@ def _waf_counter(exception: WafException, counter: int, definition: crs.Definiti
     # none, so the guard is the same as before there.
     #
     if definition.paranoia > 1:
-        links.append(("TX:DETECTION_PARANOIA_LEVEL", f"@ge {definition.paranoia}", ["t:none"]))
+        guards.append(("TX:DETECTION_PARANOIA_LEVEL", f"@ge {definition.paranoia}", ["t:none"]))
     if exception.paths:
         alternatives = "|".join(_waf_path_pattern(path) for path in exception.paths)
-        links.append(
+        guards.append(
             (
                 "REQUEST_FILENAME",
                 f"@rx ^(?:{alternatives})$",
@@ -1166,7 +1225,9 @@ def _waf_counter(exception: WafException, counter: int, definition: crs.Definiti
         )
     renamed = counter_variables(counter, definition.links)
     chained = len(definition.links) > 1
-    target = f"hc{counter}_target"
+    target, data = f"hc{counter}_target", f"hc{counter}_data"
+    last_names = chained and _names_the_member(definition.links, renamed)
+    links: list[tuple[str, str, list[str]]] = []
     for index, link in enumerate(definition.links):
         variables, operator = _counter_reads(link, index, counter, renamed)
         #
@@ -1176,15 +1237,25 @@ def _waf_counter(exception: WafException, counter: int, definition: crs.Definiti
         if index == 0 and exception.field:
             variables = exception.field
         actions = _counter_actions(link, renamed)
-        if index == 0 and chained:
-            actions.append(f"setvar:'tx.{target}=%{{MATCHED_VAR_NAME}}'")
+        if chained:
+            #
+            # Where the chain hit, kept in variables of the counter's own:
+            # the last link's name where that is the member, else the first
+            # link's (it is the one the chain was decided on).
+            #
+            if index == 0 and not last_names:
+                actions.append(f"setvar:'tx.{target}=%{{MATCHED_VAR_NAME}}'")
+            if index == len(definition.links) - 1:
+                if last_names:
+                    actions.append(f"setvar:'tx.{target}=%{{MATCHED_VAR_NAME}}'")
+                actions.append(f"setvar:'tx.{data}=%{{MATCHED_VAR}}'")
         links.append((variables, _counter_operator(operator), actions))
     #
-    # Where the field was found, for the collector's `found within`. A chain's
-    # last match is its last link's, so a chained rule's counter keeps the
-    # first link's name in a variable of its own (B601, measured 26-12-18).
+    # The whole chain's text. A chain's last match is its last link's, which a
+    # guard link after the rule's would be, so the chain's own variables carry
+    # the field and the value.
     #
-    within = f"%{{tx.{target}}}" if chained else "%{MATCHED_VAR_NAME}"
+    text = f"%{{tx.{target}}}=%{{tx.{target}}}=%{{tx.{data}}}" if chained else WAF_NAMED_TEXT
     first = [
         f"id:{counter}",
         f"phase:{definition.phase}",
@@ -1192,11 +1263,12 @@ def _waf_counter(exception: WafException, counter: int, definition: crs.Definiti
         "log",
         f"tag:'paranoia-level/{definition.paranoia}'",
         f"msg:'{WAF_COUNTER_MESSAGE} {exception.rule}'",
-        f"logdata:'Matched Data: %{{MATCHED_VAR}} found within {within}: %{{MATCHED_VAR}}'",
+        f"logdata:'{text}'",
     ]
+    chain = [*links, *guards] if chained else [*guards, *links]
     lines = []
-    for index, (variables, operator, actions) in enumerate(links):
-        more = ["chain"] if index < len(links) - 1 else []
+    for index, (variables, operator, actions) in enumerate(chain):
+        more = ["chain"] if index < len(chain) - 1 else []
         written = ",".join([*(first if index == 0 else []), *actions, *more])
         indent = "" if index == 0 else "  "
         lines.append(f'{indent}SecRule {variables} "{operator}" "{written}"')
@@ -1204,48 +1276,58 @@ def _waf_counter(exception: WafException, counter: int, definition: crs.Definiti
 
 
 #
-# A rule whose target is a collection but whose log text does not say which
-# member matched (920230 over ARGS, 920450 over the header names, ...) leaves
-# the WAF page nothing to narrow an exception by: it can offer the whole rule
-# or a path, and 920230 was turned off whole in a real object (B601,
-# 26-12-18). Such a rule is given the log text `NAME=value` after the rule set
-# has defined it. The list is read from the rule set's own definitions, so a
-# rule it adds or changes is judged as these are. The engine refuses a `:` in
-# the text of an action (measured 26-12-18), hence the form.
+# A rule whose log text does not say which member of a collection made it hit
+# leaves the WAF page nothing to narrow an exception by: it can offer the
+# whole rule or a path, and 920230 was turned off whole in a real object
+# (B601, 26-12-18). Such a rule is given the log text of `WAF_NAMED_TEXT`
+# after the rule set has defined it. Two kinds are on the list, read from the
+# rule set's own definitions, so a rule it adds or changes is judged as these
+# are:
 #
-WAF_NAMED_LOGDATA = "logdata:'%{MATCHED_VAR_NAME}=%{MATCHED_VAR}'"
-_WAF_COLLECTIONS = frozenset(
-    {
-        "ARGS",
-        "ARGS_GET",
-        "ARGS_POST",
-        "ARGS_NAMES",
-        "ARGS_GET_NAMES",
-        "ARGS_POST_NAMES",
-        "FILES",
-        "FILES_NAMES",
-        "MULTIPART_PART_HEADERS",
-        "REQUEST_COOKIES",
-        "REQUEST_COOKIES_NAMES",
-        "REQUEST_HEADERS",
-        "REQUEST_HEADERS_NAMES",
-    }
-)
+# - a rule over a collection an exception can name (`WAF_KEYED_FIELDS`) whose
+#   text names no member (920230 over ARGS), and, for a chain, whose last link
+#   reads that collection or what it matched; a chain that reads something
+#   else (920450 over the header names, which no exception names) gets none;
+# - a chain that names the member through a variable its first link set
+#   (931130's `tx.original_target`, 932200's `TX.932200_MATCHED_VAR_NAME`),
+#   which is the first link's last match and not the member the later links
+#   accepted (B602), and whose last link is read in the member.
+#
+_WAF_COLLECTIONS = frozenset(WAF_KEYED_FIELDS)
 _WAF_TARGET_NAME = re.compile(r"(?<![A-Za-z0-9_:/!&])([A-Za-z_]+)(:(?:/(?:\\.|[^/\\])*/|[^|]*))?")
 
 
 def waf_unnamed_rules(definitions: Mapping[int, crs.Definition]) -> tuple[int, ...]:
-    """The rules that look in a whole collection and whose log text does not name where they found it."""
+    """The rules whose log text does not name the member of a collection that made them hit."""
 
     unnamed = []
     for rule, definition in sorted(definitions.items()):
-        first = definition.links[0]
-        collection = any(
+        links = definition.links
+        if not any(
             found.group(2) is None and found.group(1).upper() in _WAF_COLLECTIONS
-            for found in _WAF_TARGET_NAME.finditer(first.variables)
+            for found in _WAF_TARGET_NAME.finditer(links[0].variables)
+        ):
+            continue
+        logged = " ".join(a for a in links[0].actions if a.lower().startswith("logdata")).lower()
+        through_variable = "found within %{tx." in logged
+        names = "matched_var_name" in logged or "found within" in logged
+        if len(links) == 1:
+            if not names:
+                unnamed.append(rule)
+            continue
+        member = _names_the_member(
+            links, counter_variables(0, links), named_by="%{matched_var_name}"
         )
-        logged = " ".join(a for a in first.actions if a.lower().startswith("logdata")).lower()
-        if collection and "matched_var_name" not in logged and "found within" not in logged:
+        if through_variable:
+            if member:
+                unnamed.append(rule)
+        elif not names and (
+            member
+            or any(
+                found.group(2) is None and found.group(1).upper() in _WAF_COLLECTIONS
+                for found in _WAF_TARGET_NAME.finditer(links[-1].variables)
+            )
+        ):
             unnamed.append(rule)
     return tuple(unnamed)
 

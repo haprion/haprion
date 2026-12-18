@@ -21,7 +21,7 @@ from unittest.mock import MagicMock, patch
 import psycopg
 
 from haprion import crs, traffic_collector
-from haprion.generate import _waf_counter
+from haprion.generate import _waf_counter, waf_unnamed_rules
 from haprion.proxy_model import WafException, waf_field
 from haprion.traffic_collector import (
     _TRAFFIC_COPY,
@@ -1948,6 +1948,94 @@ class WafJournalCollectorTests(unittest.TestCase):
         ):
             with self.subTest(data=data):
                 self.assertEqual(_waf_data(data), wanted)
+
+    def test_the_generator_s_text_names_the_field_twice_and_a_name_with_an_equals_sign_is_no_field(
+        self,
+    ) -> None:
+        """B602: `<name>=<name>=<value>`; the name is the field only if what follows it is the name and `=`."""
+
+        eq = "="
+
+        for data, wanted in (
+            ("ARGS:q=ARGS:q=%41", ("ARGS:q", "%41")),
+            ("ARGS:q=ARGS:q=", ("ARGS:q", "")),
+            ("ARGS:q=ARGS:q=a=b", ("ARGS:q", "a=b")),
+            ("MATCHED_VARS:ARGS:c=MATCHED_VARS:ARGS:c=1/*x", ("ARGS:c", "1/*x")),
+            # `a%3Db` is the parameter `a=b`, not `a`; a JSON key can hold an `=` too.
+            ("ARGS:a=b=ARGS:a=b=%41", ("", "%41")),
+            ("ARGS:json.a=b=ARGS:json.a=b=1", ("", "1")),
+            ("ARGS:a=b=c=ARGS:a=b=c=1", ("", "1")),
+            # A name made to read as two: more than one reading is no field.
+            ("ARGS:a=ARGS:a=x=ARGS:a=ARGS:a=x=v", ("", "ARGS:a=ARGS:a=x=ARGS:a=ARGS:a=x=v")),
+            # A value that repeats the name does not make a second.
+            ("ARGS:q=ARGS:q=ARGS:q=x", ("ARGS:q", "ARGS:q=x")),
+            # A chain's variable, named after the member and in lower case.
+            (
+                "TX:hc331130_v0_args:b=TX:hc331130_v0_args:b=.evil.example.net",
+                ("ARGS:b", ".evil.example.net"),
+            ),
+            ("TX:rfi_parameter_args_get:q=TX:rfi_parameter_args_get:q=.x", ("ARGS_GET:q", ".x")),
+            (
+                "TX:rfi_parameter_request_cookies:ref=TX:rfi_parameter_request_cookies:ref=.x",
+                ("REQUEST_COOKIES:ref", "(masked)"),
+            ),
+            ("TX:hc331130_v0_args:a=b=TX:hc331130_v0_args:a=b=.x", ("", ".x")),
+            # Nothing a rule can name, or nothing after the prefix: no field.
+            ("TX:hc320450_v0_proxy=TX:hc320450_v0_proxy=/proxy/", ("", "/proxy/")),
+            ("TX:hc322100_v0_1=TX:hc322100_v0_1=x", ("", "x")),
+            ("TX:content_type=TX:content_type=|a|", ("", "|a|")),
+            ("TX:hc1_v0_request_headers_names:x=TX:hc1_v0_request_headers_names:x=y", ("", "y")),
+            # A credential is masked by the field's name in this form too.
+            (f"ARGS:password{eq}ARGS:password{eq}x1y2z3", ("ARGS:password", "(masked)")),
+            (f"TX:hc3_v0_args:token{eq}TX:hc3_v0_args:token{eq}abc", ("ARGS:token", "(masked)")),
+        ):
+            with self.subTest(data=data):
+                self.assertEqual(_waf_data(data), wanted)
+
+    @unittest.skipUnless(RULE_SET.is_dir(), "the rule set is not installed here")
+    def test_a_name_with_an_equals_sign_or_a_colon_in_every_log_form_of_the_rule_set(self) -> None:
+        """B602: the text each rule logs, as the generator leaves it, read for the names a client can make.
+
+        The text the generator writes proves the name; a rule set's own form
+        (`found within <name>: <value>`, `<name>=<value>`) does not, and reads
+        a name with `=` or `: ` as the shorter name before it. That is the
+        corner the manual says; the count of the forms it is in is pinned.
+        """
+
+        installed = crs.installed(RULE_SET)
+        assert installed is not None
+        definitions = crs.definitions(installed)
+        given = set(waf_unnamed_rules(definitions))
+        proven = unproven = 0
+        for rule, definition in sorted(definitions.items()):
+            logdata = next(
+                (
+                    action[len("logdata:") :].strip("'")
+                    for action in definition.links[0].actions
+                    if action.startswith("logdata:")
+                ),
+                "",
+            )
+            for key, shorter in (("a=b", "ARGS:a"), ("a: b", "ARGS:a")):
+                name = f"ARGS:{key}"
+                if rule in given:
+                    text = f"{name}={name}=v"
+                elif logdata.startswith("%{MATCHED_VAR_NAME}="):
+                    text = f"{name}=v"
+                elif " found within " in logdata:
+                    text = f"Matched Data: x found within {name}: v"
+                else:
+                    continue
+                with self.subTest(rule=rule, name=name):
+                    field = _waf_data(text)[0]
+                    if rule in given:
+                        proven += 1
+                        self.assertEqual(field, "")
+                    else:
+                        unproven += 1
+                        self.assertIn(field, ("", shorter))
+        self.assertEqual(proven, 2 * len(given))
+        self.assertGreater(unproven, 200)
 
     @unittest.skipUnless(RULE_SET.is_dir(), "the rule set is not installed here")
     def test_every_rule_set_log_form_that_names_a_collection_member_gives_the_field(self) -> None:

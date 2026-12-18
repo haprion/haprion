@@ -63,7 +63,7 @@ from haprion.generate import (
     waf_counter_rule,
     waf_unnamed_rules,
 )
-from haprion.proxy_model import Proxy, WafException, load_proxy
+from haprion.proxy_model import WAF_KEYED_FIELDS, Proxy, WafException, load_proxy
 from haprion.route_match import order_routes, redirect_target, rewrite, select
 from haprion.traffic_collector import _waf_row
 from tests import spawned
@@ -3547,6 +3547,10 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             # one on a path.
             "rfi": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n  exceptions:\n"
             "    - rule: 931130\n      field: ARGS:u\n    - rule: 931130\n      paths: [/whole]",
+            # B602: chains whose counters name the member that made the chain hit.
+            "chain": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n  exceptions:\n"
+            "    - rule: 942440\n      paths: [/whole]\n    - rule: 920450\n      paths: [/hx]\n"
+            "    - rule: 942130\n      paths: [/whole]\n    - rule: 932200\n      paths: [/whole]",
             # B601: a level 3 rule's counter on an object that blocks at 2 and observes 3.
             "level3": "  mode: block\n  paranoia: 2\n  observe: 3\n  on_engine_error: allow\n"
             "  exceptions:\n    - rule: 920272",
@@ -3971,6 +3975,97 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         self.assertEqual((status, rule, rules), (200, "", ""))
         self.assertEqual({rule for rule, _ in self.counted(marker)}, {342440})
 
+    def test_a_chained_rule_s_counter_names_the_member_that_made_the_chain_hit(self) -> None:
+        """B602: the last link's match names the field, not the first link's last match.
+
+        931130 reads `TX:/rfi_parameter_.*/` in its second link: a parameter
+        that holds the object's own address sets a variable and the link skips
+        it, yet it was the last the first link matched.
+        """
+
+        foreign = "http%3A%2F%2Fevil.example.net%2Fx"
+        own = "http%3A%2F%2Frfi.example.com%2Fx"
+        for query, field in (
+            (f"b={foreign}&zz={own}", "ARGS:b"),
+            (f"b={foreign}&x1={own}&x2={own}&x3={own}&x4={own}", "ARGS:b"),
+            (f"x1={own}&x2={own}&x3={own}&x4={own}&b={foreign}", "ARGS:b"),
+            (f"MyParam={foreign}", "ARGS:myparam"),
+            # A name that holds an `=` is no field an exception could name.
+            (f"a%3Db={foreign}", ""),
+        ):
+            #
+            # The engine takes the members in no order a request fixes, so a
+            # wrong member is named by chance in some of the requests.
+            #
+            for attempt in range(5):
+                with self.subTest(query, attempt=attempt):
+                    marker = uuid.uuid4().hex[:12]
+                    self.ask(f"/whole?{query}&m={marker}", name="rfi", headers=CLIENT_HEADERS)
+                    [row] = self.collected(marker, counters=True)
+                    self.assertEqual((row[6], row[7]), (431130, field))
+
+    def test_the_rule_set_s_own_931130_names_the_member_that_made_it_hit(self) -> None:
+        foreign = "http%3A%2F%2Fevil.example.net%2Fx"
+        own = "http%3A%2F%2Fnamed.example.com%2Fx"
+        for query, field in (
+            (f"b={foreign}&zz={own}", "ARGS:b"),
+            (f"b={foreign}&x1={own}&x2={own}&x3={own}&x4={own}", "ARGS:b"),
+        ):
+            for attempt in range(5):
+                with self.subTest(query, attempt=attempt):
+                    marker = uuid.uuid4().hex[:12]
+                    answer = self.ask(f"/?{query}&m={marker}", name="named", headers=CLIENT_HEADERS)
+                    self.assertEqual(answer[0], 403)
+                    rows = {row[6]: row[7] for row in self.collected(marker, counters=False)}
+                    self.assertEqual(rows[931130], field)
+
+    def test_a_chain_over_what_the_first_link_matched_counts_only_what_the_rule_would(self) -> None:
+        """B602: the guards stood first and `MATCHED_VARS` held the path they matched.
+
+        942440 does not hit a value that is all of `[-0-9A-Za-z_]`; the counter
+        counted it, with `REQUEST_FILENAME` as the field.
+        """
+
+        marker = uuid.uuid4().hex[:12]
+        self.ask(f"/whole?a=x--y-&m={marker}", name="chain", headers=CLIENT_HEADERS)
+        time.sleep(0.3)
+        self.assertEqual(self.counted(marker), [])
+        for query in ("c=1/*x&a=x--y-", "a=x--y-&c=1/*x"):
+            for attempt in range(4):
+                with self.subTest(query, attempt=attempt):
+                    marker = uuid.uuid4().hex[:12]
+                    self.ask(f"/whole?{query}&m={marker}", name="chain", headers=CLIENT_HEADERS)
+                    rows = [r for r in self.collected(marker, counters=True) if r[6] == 342440]
+                    self.assertEqual([(row[7], row[8]) for row in rows], [("ARGS:c", "1/*x")])
+
+    def test_a_chain_decided_on_the_first_link_s_last_match_names_that_match(self) -> None:
+        """B602: 942130 compares captures of the first link's last match; whichever was last, it is named."""
+
+        for _ in range(4):
+            marker = uuid.uuid4().hex[:12]
+            self.ask(f"/whole?a=1=1&b=1=2&m={marker}", name="chain", headers=CLIENT_HEADERS)
+            time.sleep(0.2)
+            fields = {row[7] for row in self.collected(marker, counters=True) if row[6] == 342130}
+            self.assertLessEqual(fields, {"ARGS:a"}, fields)
+
+    def test_a_chain_over_header_names_gives_no_field(self) -> None:
+        marker = uuid.uuid4().hex[:12]
+        self.ask(f"/hx?m={marker}", name="chain", headers={**CLIENT_HEADERS, "Proxy": "a"})
+        [row] = [r for r in self.collected(marker, counters=True) if r[6] == 320450]
+        self.assertEqual(row[7], "")
+        [(_, data)] = [d for d in self.counted(marker) if d[0] == 320450]
+        self.assertEqual(data, "TX:hc320450_v0_proxy=TX:hc320450_v0_proxy=/proxy/")
+
+    def test_a_name_with_an_equals_sign_is_no_field(self) -> None:
+        """B602: `a%3Db` is the parameter `a=b`; `ARGS:a` is another one."""
+
+        marker = uuid.uuid4().hex[:12]
+        self.assertEqual(
+            self.ask(f"/?a%3Db=%2541&m={marker}", name="named", headers=CLIENT_HEADERS)[0], 200
+        )
+        [row] = self.collected(marker, counters=False)
+        self.assertEqual((row[6], row[7], row[8]), (920230, "", "%41"))
+
     def test_a_counter_reads_what_the_rule_set_initialises(self) -> None:
         """911100 compares the method to `tx.allowed_methods`, which 901 sets.
 
@@ -3999,8 +4094,7 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         self.ask(f"/search?q={ATTACK}&m={marker}", name="blocks")
         [(rule, data)] = self.counted(marker)
         self.assertEqual(rule, 342100)
-        self.assertTrue(data.startswith("Matched Data: "), data)
-        self.assertIn(" found within ARGS:q: ", data)
+        self.assertEqual(data, f"ARGS:q=ARGS:q={ATTACK.replace('%20', ' ')}")
 
     def collected(self, marker: str, *, counters: bool) -> list[tuple[Any, ...]]:
         """The rows the collector makes of what the engine logged for `marker`."""
@@ -4376,6 +4470,24 @@ class WafEngineThatDoesNotAnswer(WafEngineAnswersInTheRealHaproxy):
     def test_a_chained_rule_s_counter_names_the_field_it_found(self) -> None:
         self.skipTest("the engine is not running")
 
+    def test_a_chained_rule_s_counter_names_the_member_that_made_the_chain_hit(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_the_rule_set_s_own_931130_names_the_member_that_made_it_hit(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_a_chain_over_what_the_first_link_matched_counts_only_what_the_rule_would(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_a_chain_decided_on_the_first_link_s_last_match_names_that_match(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_a_chain_over_header_names_gives_no_field(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_a_name_with_an_equals_sign_is_no_field(self) -> None:
+        self.skipTest("the engine is not running")
+
     def test_a_counter_carries_the_level_of_its_rule(self) -> None:
         self.skipTest("the engine is not running")
 
@@ -4619,8 +4731,9 @@ class EachExceptionHasACounter(unittest.TestCase):
             first,
             'SecRule REQUEST_FILENAME "@rx ^(?://?|/a[.]b[(]c[)])$" "id:342100,phase:2,pass,log,'
             "tag:'paranoia-level/1',"
-            "msg:'Allowed by exception 942100',logdata:'Matched Data: %{MATCHED_VAR} found within "
-            "%{MATCHED_VAR_NAME}: %{MATCHED_VAR}',t:none,t:urlDecodeUni,t:normalisePath,chain\"",
+            "msg:'Allowed by exception 942100',"
+            "logdata:'%{MATCHED_VAR_NAME}=%{MATCHED_VAR_NAME}=%{MATCHED_VAR}',"
+            't:none,t:urlDecodeUni,t:normalisePath,chain"',
         )
         self.assertEqual(second, 'SecRule ARGS:q "@detectSQLi" "capture,t:none,t:urlDecodeUni"')
 
@@ -4639,22 +4752,20 @@ class EachExceptionHasACounter(unittest.TestCase):
 
     def test_a_chain_its_list_file_its_level_and_what_a_later_link_reads(self) -> None:
         written = self.counters("  exceptions:\n    - {rule: 930120}")
+        # The variable the rule sets for a later link is the counter's own (B601); the first link
+        # says where it matched and the last keeps what it matched. The guards come last: a link
+        # over `MATCHED_VARS` would read what they matched (B602).
         self.assertEqual(
-            written[0],
-            'SecRule TX:DETECTION_PARANOIA_LEVEL "@ge 2" "id:330120,phase:1,pass,log,'
-            "tag:'paranoia-level/2',"
-            "msg:'Allowed by exception 930120',logdata:'Matched Data: %{MATCHED_VAR} found within "
-            "%{tx.hc330120_target}: %{MATCHED_VAR}',t:none,chain\"",
-        )
-        # The variable the rule sets for a later link is the counter's own (B601), and the
-        # first link of the rule says where it matched.
-        self.assertEqual(
-            written[1:],
+            written,
             [
                 'SecRule ARGS "@pmFromFile /etc/haproxy/waf/crs/rules/lfi-os-files.data" '
-                "\"setvar:'tx.hc330120_target=%{MATCHED_VAR_NAME}',chain\"",
+                "\"id:330120,phase:1,pass,log,tag:'paranoia-level/2',"
+                "msg:'Allowed by exception 930120',"
+                "logdata:'%{tx.hc330120_target}=%{tx.hc330120_target}=%{tx.hc330120_data}',"
+                "setvar:'tx.hc330120_target=%{MATCHED_VAR_NAME}',chain\"",
                 'SecRule MATCHED_VARS "!@rx ^%{tx.kept}$" "t:none,setvar:\'tx.hc330120_v0=1\',chain"',
-                'SecRule TX:hc330120_v0 "@eq 1" "t:none"',
+                'SecRule TX:hc330120_v0 "@eq 1" "t:none,setvar:\'tx.hc330120_data=%{MATCHED_VAR}\',chain"',
+                'SecRule TX:DETECTION_PARANOIA_LEVEL "@ge 2" "t:none"',
             ],
         )
 
@@ -4712,7 +4823,7 @@ class TheCounterVariablesAreTheCounters(unittest.TestCase):
                 for line in lines:
                     for name in re.findall(r"setvar:'tx\.([^=']+)=", line, re.IGNORECASE):
                         self.assertTrue(name.startswith(f"hc{number}_"), (name, line))
-                for line in lines[len(lines) - len(definition.links) + 1 :]:
+                for line in lines[1 : len(definition.links)]:
                     variables, operator = re.match(r'\s*SecRule (\S+) "(.*)" "', line).groups()  # type: ignore[union-attr]
                     for target in re.finditer(
                         r"TX:(?:/((?:\\.|[^/\\])*)/|([^|/][^|]*))", variables, re.IGNORECASE
@@ -4731,8 +4842,15 @@ class TheCounterVariablesAreTheCounters(unittest.TestCase):
                         if not macro.startswith(f"hc{number}_"):
                             self.assertNotIn(macro.lower(), own, line)
 
-    def test_no_regex_target_in_the_rule_set_reads_a_counter_variable(self) -> None:
-        """A `TX:/…/` anywhere in the rule set that matches a counter's name would read the counter's variable."""
+    def test_no_regex_target_of_the_rule_set_reads_a_counter_variable_of_an_ordinary_request(
+        self,
+    ) -> None:
+        """A `TX:/…/` of the rule set against the counters' names, with no word of the request in them.
+
+        What this proves: for a request whose parameter and header names hold
+        no stem a regex target reads, no counter variable is read by one. It
+        does not prove it for a name that does (B602, see the next test).
+        """
 
         regexes = {
             target.group(1)
@@ -4744,13 +4862,56 @@ class TheCounterVariablesAreTheCounters(unittest.TestCase):
         for rule in self.definitions:
             for slot in range(WAF_COUNTER_SLOTS):
                 number = (3 + slot) * 100000 + rule % 100000
-                names = [f"hc{number}_target"] + [
+                names = [f"hc{number}_target", f"hc{number}_data"] + [
                     f"hc{number}_v{n}{tail}" for n in range(4) for tail in ("", "_x")
                 ]
                 for regex in regexes:
                     pattern = re.compile(regex, re.IGNORECASE)
                     for name in names:
                         self.assertIsNone(pattern.search(name), (regex, name))
+
+    def test_a_name_in_the_request_that_holds_a_stem_the_rule_set_reads_is_read_as_one_of_its_own(
+        self,
+    ) -> None:
+        """The corner (B602): a counter's variable keeps the request's name, and three regexes read a stem.
+
+        922110 reads `MULTIPART_HEADERS_CONTENT_TYPES_*`, 921180
+        `paramcounter_.*` and 931130 `rfi_parameter_.*`, none anchored. A
+        parameter or header named with one makes the counter's variable one of
+        theirs, so a request that holds such a name can be refused by another
+        rule while an exception for 931130 or 920450 is in force; only in the
+        refusing direction, and with names no client uses. If this list
+        changes, the corner has changed: read the manual's *What it does not
+        do* and `counter_variables` again.
+        """
+
+        readers: dict[str, set[int]] = {}
+        for rule, definition in self.definitions.items():
+            for link in definition.links:
+                for target in re.finditer(r"TX:/((?:\\.|[^/\\])*)/", link.variables, re.IGNORECASE):
+                    for stem in (
+                        "multipart_headers_content_types",
+                        "paramcounter_",
+                        "rfi_parameter_",
+                    ):
+                        for name in (f"hc331130_v0_args:{stem}x", f"hc320450_v0_{stem}x"):
+                            if re.search(target.group(1), name, re.IGNORECASE):
+                                readers.setdefault(stem, set()).add(rule)
+        self.assertEqual(
+            readers,
+            {
+                "multipart_headers_content_types": {922110},
+                "paramcounter_": {921180},
+                "rfi_parameter_": {931130},
+            },
+        )
+        # No name of a counter, built without a name from the request, is read by any.
+        self.assertEqual(
+            counter_variables(331130, self.definitions[931130].links)[
+                "rfi_parameter_%{matched_var_name}"
+            ][0],
+            "hc331130_v0_%{MATCHED_VAR_NAME}",
+        )
 
     def test_a_chained_rule_s_counter_keeps_where_it_matched_and_names_it(self) -> None:
         for rule, definition in sorted(self.definitions.items()):
@@ -4759,7 +4920,38 @@ class TheCounterVariablesAreTheCounters(unittest.TestCase):
                 with self.subTest(rule=rule):
                     text = "\n".join(lines)
                     self.assertIn(f"setvar:'tx.hc{number}_target=%{{MATCHED_VAR_NAME}}'", text)
-                    self.assertIn(f"found within %{{tx.hc{number}_target}}: ", text)
+                    self.assertIn(f"setvar:'tx.hc{number}_data=%{{MATCHED_VAR}}'", text)
+                    self.assertIn(
+                        f"logdata:'%{{tx.hc{number}_target}}=%{{tx.hc{number}_target}}="
+                        f"%{{tx.hc{number}_data}}'",
+                        lines[0],
+                    )
+                    #
+                    # The guards come after the rule's links, and the first
+                    # line is the rule's first link.
+                    #
+                    self.assertFalse(lines[0].startswith("SecRule REQUEST_FILENAME "), lines[0])
+                    self.assertFalse(lines[0].startswith("SecRule TX:DETECTION_PARANOIA"), lines[0])
+
+    def test_the_member_a_chain_names_is_the_last_link_s_where_it_holds_the_member(self) -> None:
+        """B602: which chains log the last link's name and which the first link's."""
+
+        by_last = set()
+        for rule, definition in self.definitions.items():
+            if len(definition.links) > 1:
+                number, lines = self.counter(rule, definition)
+                if f"setvar:'tx.hc{number}_target=%{{MATCHED_VAR_NAME}}'" in "\n".join(lines[1:]):
+                    by_last.add(rule)
+        # Over `MATCHED_VARS`/`MATCHED_VAR`, or a variable the rule named after the member.
+        self.assertEqual(
+            by_last,
+            {920450, 920451, 922100, 931130, 932180, 932200, 932206, 932207, 932240, 933150}
+            | {941310, 942200, 942440, 944110, 944120},
+        )
+        for rule in (942130, 942131, 942521, 943110, 920420, 920440, 920480):
+            number, lines = self.counter(rule, self.definitions[rule])
+            with self.subTest(rule=rule):
+                self.assertIn(f"setvar:'tx.hc{number}_target=%{{MATCHED_VAR_NAME}}'", lines[0])
 
     def test_every_counter_carries_the_tag_of_its_rule(self) -> None:
         for rule, definition in sorted(self.definitions.items()):
@@ -4781,22 +4973,80 @@ class ARuleThatNamesNoFieldIsGivenLogTextThatDoes(unittest.TestCase):
         cls.definitions = crs.definitions(installed)
 
     def test_the_rules_are_those_the_installed_rule_set_defines_without_a_name(self) -> None:
-        """CRS 4.25.2; 931130 names its field through a variable and is not on the list."""
+        """CRS 4.25.2: each over a collection an exception can name, whose text does not name a member.
+
+        931130, 932200 and 932240 name it through a variable the first link
+        set, which is the first link's last match and not the one the later
+        links accepted (B602).
+        """
 
         listed = waf_unnamed_rules(self.definitions)
         self.assertEqual(
             listed,
-            (920120, 920121, 920230, 920450, 920451, 921170, 922120, 922130, 922150)
-            + (944150, 944151, 944152),
+            (920120, 920121, 920230, 921170, 931130, 932200, 932240, 944150, 944151, 944152),
         )
-        for rule in listed:
-            logdata = " ".join(
-                action for action in self.definitions[rule].links[0].actions if "logdata" in action
+        for rule in (920450, 920451, 922120, 922130, 922150, 931130, 942440, 920272, 942100):
+            with self.subTest(rule=rule):
+                self.assertEqual(rule in listed, rule == 931130)
+
+    def test_every_rule_on_the_list_names_a_collection_an_exception_can_name(self) -> None:
+        """B602: a rule is given the text only if a field of the log text can be an exception's."""
+
+        for rule in waf_unnamed_rules(self.definitions):
+            links = self.definitions[rule].links
+            with self.subTest(rule=rule):
+                targets = [
+                    (found.group(1).upper(), found.group(2))
+                    for found in re.finditer(
+                        r"(?<![A-Za-z0-9_:/!&])([A-Za-z_]+)(:[^|]*)?", links[0].variables
+                    )
+                ]
+                self.assertTrue(
+                    any(key is None and name in WAF_KEYED_FIELDS for name, key in targets),
+                    targets,
+                )
+                if len(links) > 1:
+                    last = links[-1].variables.upper()
+                    self.assertTrue(
+                        any(name in last for name in (*WAF_KEYED_FIELDS, "MATCHED_VAR", "TX:/")),
+                        last,
+                    )
+
+    def test_no_text_the_generator_gives_an_engine_directive_holds_a_blank(self) -> None:
+        """B602: `SecRuleUpdateActionById` splits its argument at blanks, and an engine given one does not start.
+
+        A `:` goes through (measured 26-12-18); a blank in the text of an action
+        stopped the engine on every node.
+        """
+
+        self.assertEqual(
+            WAF_NAMED_LOGDATA, "logdata:'%{MATCHED_VAR_NAME}=%{MATCHED_VAR_NAME}=%{MATCHED_VAR}'"
+        )
+        layer = generate(
+            [
+                load_proxy(
+                    "shop",
+                    WAF_OBJECT.format(name="shop", waf="  mode: block", web=8080).encode(),
+                )
+            ],
+            vips={"main": Vip(name="main", address="192.0.2.1")},
+            default_vip="main",
+            rule_definitions=self.definitions,
+        )
+        updates = [
+            line.strip()
+            for line in layer.waf_files["coraza.yaml"].splitlines()
+            if line.strip().startswith("SecRuleUpdateActionById")
+        ]
+        self.assertEqual(len(updates), len(waf_unnamed_rules(self.definitions)))
+        for line in updates:
+            [directive, rule, action] = line.split(" ")
+            self.assertEqual(
+                (directive, action),
+                ("SecRuleUpdateActionById", f'"{WAF_NAMED_LOGDATA}"'),
             )
-            self.assertNotIn("MATCHED_VAR_NAME", logdata.upper())
-            self.assertNotIn("found within", logdata)
-        for rule in (931130, 942440, 920272, 942100):
-            self.assertNotIn(rule, listed)
+            self.assertRegex(rule, r"^9[0-9]{5}$")
+            self.assertEqual(len(line.split()), 3, line)
 
     def test_the_directive_follows_every_rule_include_and_the_plugin_and_precedes_the_exceptions(
         self,
@@ -4826,7 +5076,6 @@ class ARuleThatNamesNoFieldIsGivenLogTextThatDoes(unittest.TestCase):
                 for rule in waf_unnamed_rules(self.definitions)
             ],
         )
-        self.assertEqual(WAF_NAMED_LOGDATA, "logdata:'%{MATCHED_VAR_NAME}=%{MATCHED_VAR}'")
         last_include = max(
             i
             for i, line in enumerate(lines)

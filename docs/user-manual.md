@@ -2491,6 +2491,41 @@ own tests run through the engine before a new version is taken.
 reason in a column of its own, because why the traffic is let through outlives the findings that led to
 it.
 
+**No exception covers another.** *Allow* never leaves an object with an exception that another one on
+the same rule already covers, because the narrower one would let nothing more through. Under each choice
+the dialog says what it does:
+
+- *Added to the exception on ...* when the rule and the part of the request are the same as in an existing
+  exception: the paths go into its list. A list holds at most 20 paths;
+  a full one is not added to, and the choice says it becomes an exception of its own.
+- *Replaces the exception on ...* (or *Replaces N exceptions.*) when the choice covers existing ones. The
+  new exception takes the first one's place and the others go.
+- *Already let through by the exception on ...* when another exception covers the whole choice. The choice
+  cannot be made.
+- A path an exception already lets through is shown greyed and ticked, with *already let through*. It is
+  not sent. A choice with every path greyed cannot be made.
+
+**Edit** narrows an exception in place, from the *Exceptions* list. The dialog offers what the exception's
+counter let through in the last seven days: one part of the request on the paths seen, each with *N of M
+let through*, and the current choice selected. It never offers anything wider than the exception is, and
+its place in the list stays. *Save* makes it new, so *Not working* is measured from the save. Without
+anything counted, *Edit* offers only the exception's own paths, to take some out, and says *Nothing let
+through in the last 7 days.* An exception with no paths and nothing counted has nothing to narrow to, and
+*Edit* is greyed. A narrowing that another exception covers removes the exception instead, and the page
+says by which. Changing only the reason keeps who made it and when.
+
+**Covered.** An exception that another on the object covers is marked *Covered* beside its kind; the hover
+text names the one that covers it. It can be removed. An object stored with such an exception, or written
+by `haprion-objects apply`, is read as before: the proxy editor warns when you save it, and
+`haprion-objects apply` prints a `WARNING:` line, but nothing is refused. The API gives `covered_by` on each
+exception, with the same words or null.
+
+**Observed.** An exception for a rule above the level the object blocks at is marked *Observed · N*, as on
+*Findings*: the rule is found and logged, not counted.
+
+**Rules that look in every parameter, file or header name** now name the part they matched in the log, so
+*Allow* can offer the field. Before, only the whole rule or a path could be offered for them.
+
 A finding that an exception covers leaves *Findings* - unless the rule still matches it after the first
 deploy that followed the exception. Then the finding stays, and both it and the exception are marked *Not
 working*. An exception without its time (`at`), or one deployed only from the command line, cannot be
@@ -5799,7 +5834,7 @@ What a token can read:
 | `/certificates` | The certificates, when they end and where they are (`limit`). `registry` says what the list is: `read` (the registry), `unreadable` (the registry could not be read, or not yet: the list is what the clusters say they serve, `stale` is true and an empty list says nothing) or `none` (the installation declares no registry: the clusters' own lists). |
 | `/clusters/{cluster}/traffic` | The traffic log (`from`, `to`, `inserted_after`, `status`, `q`, `object`, `waf`, `limit`, `before`). `waf=hits` keeps the requests a rule met - an access rule, dynamic blocking or the WAF, including one served because only an observed WAF level found something (`rule` is `crs:observe`, `rule_action` is `observed`) - `waf=blocking` those a rule refused or would have refused, `waf=observed` only the observed ones, and `waf=none` the rest; a request its client cancelled while the WAF was checking it is under `none`. `q` is the page's search, as [described](#a-basic-log-viewer-on-purpose) for the page. Without `to` it reads up to now, and without `from` the hour before `to`; with `inserted_after` and neither, the whole log. The answer says the `from` and `to` it read, and those are the times it asked the database for; a `from` after the `to` is refused, whether `to` was given or not. Both ends are included. When `truncated` is true, `next` is where the next page begins: pass it as `before`, with the same other parameters, and each request is listed once even where several share a time. The place also holds the window the first page was read from, so a later page stays in it when the call named no `from` or `to`; a request that arrives late with a time inside that window can still appear on a later page. Each request's `proxy` is the object it belongs to, as the page's row says, or empty where that is not certain |
 | `/clusters/{cluster}/connection-errors` | The connections that failed before a request (`from`, `to`, `inserted_after`, `q`, `limit`, `before`), as [the page](#connections-that-failed-before-a-request) shows them, newest first, read and paged as the traffic log is. `error` and `tls_error` are HAProxy's and the TLS library's own words, `status` the answer to a request HAProxy could not read, `happened` what the page says, and `offered_versions` and `offered_ciphers` what the client's hello offered. `dropped` is how many in the window were not kept, counted by minute, the window's first minute included; it is `null` when `q` narrowed the list, as the nodes count by minute and not by what a connection named |
-| `/clusters/{cluster}/waf/findings`, `…/waf/exceptions` | What the WAF found, and what its exceptions let through, over the last `days` days (in the answer). The newest findings are given, blocking and observed ones counted apart, so observed ones never push out what blocks; `truncated` says when older ones were left out of either class, `truncated_blocking` when older ones that block were, and `truncated_observed` when older observed ones were. The exceptions answer carries `truncated` too: where it is true, `not_working` is read from the newest findings only, so a false is not an answer. The exceptions and findings include what an admin has drafted and not yet published (`in_draft`). Per object, `observe` is the level it observes and `requests_observed` and `clients_observed` count what only that level found, and `application` names the application whose ready-made exceptions it runs (or is null); per finding, `observed` says it matched above the strictness and `level` is the rule's |
+| `/clusters/{cluster}/waf/findings`, `…/waf/exceptions` | What the WAF found, and what its exceptions let through, over the last `days` days (in the answer). The newest findings are given, blocking and observed ones counted apart, so observed ones never push out what blocks; `truncated` says when older ones were left out of either class, `truncated_blocking` when older ones that block were, and `truncated_observed` when older observed ones were. The exceptions answer carries `truncated` too: where it is true, `not_working` is read from the newest findings only, so a false is not an answer. The exceptions and findings include what an admin has drafted and not yet published (`in_draft`). Each exception gives `covered_by`, where another exception on the object lets through all it does, or null. Per object, `observe` is the level it observes and `requests_observed` and `clients_observed` count what only that level found, and `application` names the application whose ready-made exceptions it runs (or is null); per finding, `observed` says it matched above the strictness and `level` is the rule's |
 | `/jobs`, `/jobs/{job_id}` | Jobs and how they went (`cluster`, `state`, `limit`); a `cluster` that does not exist and has no jobs is a 404 |
 
 Times are ISO 8601 with their offset, and `from` and `to` take the same. A time without an offset is read as UTC, not as the manager's own zone. A `+` in an offset must be URL-encoded as `%2B`, or it reaches the manager as a space and the call is refused; `curl --data-urlencode` does it. A time before 1970 or after year 9998 is refused. A query parameter a call does not take, such as `since` for `from`, is refused with `bad_input` naming it, never ignored. A server's check is given as a

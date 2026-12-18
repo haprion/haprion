@@ -65,7 +65,7 @@ from haprion.config import (
     RECEIVER_FORMATS,
     RECEIVER_ID,
     RECEIVER_TRANSPORTS,
-    receiver_id_names_a_host,
+    receiver_id_names_a_bmc,
 )
 from haprion.proxy_model import NAME, PATH_LIST_NAME
 from haprion.server_state import MAX_ADDRESSES, MAX_SERVERS, STATES, UNBLOCK_OPERATION
@@ -790,11 +790,7 @@ def _certificate_operation(
         receiver_id = payload.get("id")
         certificate_id = payload.get("certificate")
         by = payload.get("by")
-        if (
-            not isinstance(receiver_id, str)
-            or not RECEIVER_ID.fullmatch(receiver_id)
-            or not receiver_id_names_a_host(receiver_id)
-        ):
+        if not isinstance(receiver_id, str) or not receiver_id_names_a_bmc(receiver_id):
             raise BadPayload("bmc_install needs a BMC's name or address")
         if certificate_id is not None and (
             not isinstance(certificate_id, str) or not CERTIFICATE_ID.fullmatch(certificate_id)

@@ -25,7 +25,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from haprion import bmc_socket
 from haprion.bmc_socket import BmcAskError
 from haprion.bmc_targets import TargetError, seal_account
-from haprion.config import CERTIFICATE_ID, RECEIVER_ID, receiver_id_names_a_host
+from haprion.config import CERTIFICATE_ID, receiver_id_names_a_bmc
 
 from haprion_ui import auth, bmc_page, certificates, db, features, moments, operations, refusals
 from haprion_ui.access import admin_write_gate, forbidden_page
@@ -86,7 +86,7 @@ def just_saved(
 def is_bmc_id(value: str) -> bool:
     """A BMC receiver's ID as the registry takes it: its name or address."""
 
-    return bool(RECEIVER_ID.fullmatch(value)) and receiver_id_names_a_host(value)
+    return receiver_id_names_a_bmc(value)
 
 
 def build_router(config: Config) -> APIRouter:

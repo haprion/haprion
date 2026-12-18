@@ -46,10 +46,9 @@ from haprion.cli.arguments import ArgumentParser
 from haprion.config import (
     CERTIFICATE_ID,
     DEFAULT_POLICY_PATH,
-    RECEIVER_ID,
     ConfigError,
     bmc_target,
-    receiver_id_names_a_host,
+    receiver_id_names_a_bmc,
 )
 from haprion.dns_profile_keys import DnsProfilePublicKey, key_id_of
 from haprion.envelope import envelope, failure
@@ -229,7 +228,7 @@ def main(
     # The call is judged before anything is read: an ID, an address, a port
     # and a fingerprint each have the registry's own form.
     #
-    if not RECEIVER_ID.fullmatch(arguments.id) or not receiver_id_names_a_host(arguments.id):
+    if not receiver_id_names_a_bmc(arguments.id):
         return refuse(
             "bad_input", f"{arguments.id} is not a BMC's name or address", exit_codes.USAGE
         )

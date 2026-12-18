@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import copy
 import grp
 import io
@@ -1385,6 +1386,68 @@ class AReceiverIdNamesAHost(unittest.TestCase):
     def test_anything_else_is_not(self) -> None:
         for value in ("lb-01", "pve-cluster", "192.0.2.0/24", "lb-01.example.net."):
             self.assertFalse(receiver_id_names_a_host(value), value)
+
+
+class ABmcIdIsWrittenOnce(unittest.TestCase):
+    """Review 26-12-15, K-5: "a BMC's ID" is `receiver_id_names_a_bmc`, in no reader's own words."""
+
+    @staticmethod
+    def written_by_hand(source: str) -> list[int]:
+        """The lines of every `and`/`or` that asks both halves of the question in one expression.
+
+        Not the function's own, which is where it is written.
+        """
+
+        def calls(node: ast.AST) -> set[str]:
+            names = set()
+            for part in ast.walk(node):
+                if isinstance(part, ast.Call):
+                    function = part.func
+                    if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name):
+                        names.add(f"{function.value.id}.{function.attr}")
+                    elif isinstance(function, ast.Name):
+                        names.add(function.id)
+            return names
+
+        tree = ast.parse(source)
+        own = {
+            id(part)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "receiver_id_names_a_bmc"
+            for part in ast.walk(node)
+        }
+        return [
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.BoolOp)
+            and id(node) not in own
+            and {"RECEIVER_ID.fullmatch", "receiver_id_names_a_host"} <= calls(node)
+        ]
+
+    def test_no_source_asks_both_halves_by_hand_but_the_function(self) -> None:
+        self.assertEqual(
+            self.written_by_hand("ok = RECEIVER_ID.fullmatch(x) and receiver_id_names_a_host(x)"),
+            [1],
+        )
+        self.assertEqual(
+            self.written_by_hand(
+                "def receiver_id_names_a_bmc(x):\n    return RECEIVER_ID.fullmatch(x) and receiver_id_names_a_host(x)"
+            ),
+            [],
+        )
+        self.assertEqual(
+            self.written_by_hand(
+                "ok = not (RECEIVER_ID.fullmatch(x) or not receiver_id_names_a_host(x))"
+            ),
+            [1],
+        )
+        sources = sorted((BASE / "src").rglob("*.py")) + sorted((BASE / "ui" / "src").rglob("*.py"))
+        for path in sources:
+            text = path.read_text(encoding="utf-8")
+            if "receiver_id_names_a_host" not in text:
+                continue
+            with self.subTest(path=str(path.relative_to(BASE))):
+                self.assertEqual(self.written_by_hand(text), [])
 
 
 class TheReceiverRoot(unittest.TestCase):

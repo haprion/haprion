@@ -50,7 +50,7 @@ from haprion.config import (
     Registry,
     RuntimeConfig,
     load_registry,
-    receiver_id_names_a_host,
+    receiver_id_names_a_bmc,
 )
 from haprion.dns_profile_keys import (
     DnsProfilePrivateKey,
@@ -181,7 +181,7 @@ def open_account(
 
 
 def _receiver_id(receiver_id: str) -> str:
-    if not receiver_id_names_a_host(receiver_id):
+    if not receiver_id_names_a_bmc(receiver_id):
         raise TargetError("bad_input", "not a BMC's name or address")
     return receiver_id
 
@@ -189,7 +189,7 @@ def _receiver_id(receiver_id: str) -> str:
 def _state_key(key: str) -> str:
     """A key of the state file: a BMC's ID, or a certificate's from before B538."""
 
-    if not (receiver_id_names_a_host(key) or CERTIFICATE_ID.fullmatch(key)):
+    if not (receiver_id_names_a_bmc(key) or CERTIFICATE_ID.fullmatch(key)):
         raise TargetError("bad_input", "not a BMC's name or address")
     return key
 

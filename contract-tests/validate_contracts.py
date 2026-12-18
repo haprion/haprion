@@ -2161,6 +2161,8 @@ def actions_without_a_fixture(schema: object, command: str, paths: Sequence[Path
         .get("action", {})
         .get("enum")
     )
+    if command in OUTCOME_ACTIONS and not isinstance(values, list):
+        raise AssertionError(f"{command}: no action enum under {OUTCOME_ACTIONS[command]}")
     if isinstance(values, list):
         listed.update(str(value) for value in values)
     used: set[str] = set()

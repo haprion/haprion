@@ -358,15 +358,23 @@ def _names_host(field_: str, host: str) -> bool:
 
 
 def known_hosts_without(text: bytes, host: str) -> bytes:
-    """Every line that names `host` removed, hashed or plain, as `ssh-keygen -R` does."""
+    """`host` taken out of every line that names it, hashed or plain.
 
-    kept = [
-        line
-        for line in text.decode().splitlines(keepends=True)
-        if line.lstrip().startswith("#")
-        or not line.split()
-        or not _names_host(line.split()[0], host)
-    ]
+    A plain line keeps its other names (`node-a,node-c <key>` stays pinned for
+    node-a); a line left with no name goes, and a hashed line has one name.
+    """
+
+    kept: list[str] = []
+    for line in text.decode().splitlines(keepends=True):
+        fields = line.split()
+        if line.lstrip().startswith("#") or not fields or not _names_host(fields[0], host):
+            kept.append(line)
+            continue
+        if fields[0].startswith("|1|"):
+            continue
+        names = [name for name in fields[0].split(",") if not _names_host(name, host)]
+        if names:
+            kept.append(line.replace(fields[0], ",".join(names), 1))
     return "".join(kept).encode()
 
 
@@ -725,7 +733,9 @@ def holds_keys(
     return True
 
 
-def changed_in_substance(change: Change, host: str, locations: Locations) -> bool:
+def changed_in_substance(
+    change: Change, host: str, policy: PathPolicy, locations: Locations
+) -> bool:
     """Whether the file means something else afterwards, not only reads differently.
 
     A `known_hosts` line is rewritten with a new salt and the same pinning, and
@@ -744,7 +754,8 @@ def changed_in_substance(change: Change, host: str, locations: Locations) -> boo
             return frozenset(host_keys(text, host)), Counter(rest)
 
         return pinned(change.before) != pinned(change.after)
-    if change.what.endswith("authorized_keys"):
+    accounts = (policy.pull_account, policy.cert_pull_account)
+    if change.path in (locations.authorized_keys(a) for a in accounts if a is not None):
         return Counter(change.before.decode().splitlines()) != Counter(
             change.after.decode().splitlines()
         )
@@ -1337,13 +1348,14 @@ def add(
     locations: Locations | None = None,
     require_secure: bool = True,
 ) -> Outcome:
+    where = locations or Locations()
     changes = plan_add(
         policy,
         runtime,
         enrollment,
         cluster=cluster,
         host=host,
-        locations=locations or Locations(),
+        locations=where,
         require_secure=require_secure,
     )
     node = Node(name=enrollment.name, mgmt_host=host)
@@ -1355,7 +1367,7 @@ def add(
     sharing = [
         name
         for name in sharing_host_key(
-            runtime, _read((locations or Locations()).root_known_hosts), enrollment.host_key
+            runtime, _read(where.root_known_hosts), enrollment.host_key
         )
         if name != node.name
     ]
@@ -1365,7 +1377,7 @@ def add(
     # only when it says what the manager already holds (B594, A-1).
     #
     repeat = replaced and holds_keys(
-        policy, enrollment, cluster=cluster, host=host, locations=locations or Locations()
+        policy, enrollment, cluster=cluster, host=host, locations=where
     )
     backup_directories = backups.directories_to_make(policy.backup_root, (node.name,))
     with change_journal.transaction(
@@ -1375,7 +1387,7 @@ def add(
             tuple(changes),
             created=backup_directories,
         ),
-        (locations or Locations()).journal,
+        where.journal,
     ):
         for directory in backup_directories:
             directory.mkdir(mode=0o700)
@@ -1391,8 +1403,8 @@ def add(
                     cluster=cluster,
                     node_path=target.node_path,
                     vip=target.vip,
-                    host_key=(locations or Locations()).manager_host_key,
-                    collector_key=(locations or Locations()).collector_key,
+                    host_key=where.manager_host_key,
+                    collector_key=where.collector_key,
                 ),
                 join_node,
                 ask,
@@ -1426,7 +1438,7 @@ def add(
         files=tuple(
             change.what
             for change in changes
-            if changed_in_substance(change, host, locations or Locations())
+            if changed_in_substance(change, host, policy, where)
         ),
         fingerprint=fingerprint(enrollment.host_key),
         shares_host_key_with=tuple(sharing),

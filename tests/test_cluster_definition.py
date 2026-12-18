@@ -698,6 +698,18 @@ class RemovingACluster(unittest.TestCase):
                 site.ran,
             )
 
+    def test_removal_leaves_the_names_another_host_shares_a_known_hosts_line_with(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.added(raw)
+            line = f"node-a.example.com,node-z.example.com {key(91)}\n"
+            for path in (site.known_hosts, site.collector_known):
+                path.write_text(line)
+
+            site.remove("alpha")
+
+            for path in (site.known_hosts, site.collector_known):
+                self.assertEqual(path.read_text(), f"node-z.example.com {key(91)}\n")
+
     def test_removal_takes_its_repositories_out_of_safe_directory(self) -> None:
         """Review 2026-09-30 F4: the entries go, and a cluster that had none is no error."""
 

@@ -259,9 +259,28 @@ class KnownHosts(unittest.TestCase):
 
         left = enrollment.known_hosts_without(text, "node-c.example.com").decode()
 
-        self.assertEqual(left.count("\n"), 2)
+        self.assertEqual(left.count("\n"), 3)
         self.assertIn("# kept", left)
         self.assertIn(key(8), left)
+        self.assertIn(f"192.0.2.3 {HOST_KEY}\n", left)
+
+    def test_a_line_keeps_the_names_that_are_not_the_one_removed(self) -> None:
+        a, c = "node-a.example.com", "node-c.example.com"
+        text = (
+            f"{a},{c} {HOST_KEY}\n"
+            f"{c},192.0.2.9 {key(8)}\n"
+            f"{c} {key(9)}\n"
+            f"{c.upper()},{a} {key(10)}\n"
+            f"@revoked {c} {key(11)}\n"
+        ).encode()
+
+        left = enrollment.known_hosts_without(text, c).decode()
+
+        self.assertEqual(
+            left,
+            f"{a} {HOST_KEY}\n192.0.2.9 {key(8)}\n{a} {key(10)}\n@revoked {c} {key(11)}\n",
+        )
+        self.assertEqual(enrollment.host_keys(left.encode(), a), [HOST_KEY, key(10)])
 
 
 class AHostIsTheSameHostEverywhere(unittest.TestCase):
@@ -702,7 +721,15 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                 if name.startswith(".journal"):
                     continue
                 for old in self.OLD:
-                    self.assertNotIn(old.split()[1].encode(), data, name)
+                    #
+                    # The address that shared the node's line is not the node's name: it keeps
+                    # what it was pinned with (S-1), and nothing else holds an old key.
+                    #
+                    held = data.count(old.split()[1].encode())
+                    aliased = name in ("known_hosts", "collector_known_hosts") and old == self.OLD[2]
+                    self.assertEqual(held, 1 if aliased else 0, name)
+            for path in (site.known_hosts, site.collector_known):
+                self.assertEqual(enrollment.host_keys(path.read_bytes(), "192.0.2.9"), [self.OLD[2]])
             #
             # The other nodes' lines are the ones they were.
             #
@@ -881,6 +908,49 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
             outcome = self.rekey(site, self.new_block())
             self.assertTrue(outcome.keys_replaced)
             self.assertEqual(len(outcome.files), 4)
+
+    def test_a_file_is_known_by_its_path_not_by_what_it_is_called(self) -> None:
+        """Review 26-12-18, Y-3: the label is text for people; the path says which file."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            site = Installation(Path(raw))
+            path = site.locations.authorized_keys("_haprion-pull")
+            one, two = f"{key(1)} one\n".encode(), f"{key(2)} two\n".encode()
+            reordered = enrollment.Change(path, one + two, two + one, "a label of any kind")
+            other = enrollment.Change(site.root / "other", one + two, two + one, "x's authorized_keys")
+
+            self.assertFalse(
+                enrollment.changed_in_substance(reordered, "node-c", site.policy, site.locations)
+            )
+            self.assertTrue(
+                enrollment.changed_in_substance(other, "node-c", site.policy, site.locations)
+            )
+
+    def test_pinning_a_node_again_touches_only_that_nodes_name(self) -> None:
+        """Review 26-12-18, S-1: a line that names another node or an alias keeps them."""
+
+        a, c = "node-a.example.com", "node-c.example.com"
+        old = self.OLD[2]
+        shared = f"{a},{c} {old}\n"
+        aliased = f"{c},192.0.2.9 {old}\n"
+        for label, text, other in (("another node", shared, a), ("an alias", aliased, "192.0.2.9")):
+            for repeated in (True, False):
+                with self.subTest(label, repeated=repeated), tempfile.TemporaryDirectory() as raw:
+                    site = Installation(Path(raw))
+                    site.add(self.old_block())
+                    site.known_hosts.write_text(text)
+                    outcome = (
+                        site.add(self.old_block())
+                        if repeated
+                        else self.rekey(site, self.new_block())
+                    )
+                    held = site.known_hosts.read_bytes()
+                    self.assertEqual(enrollment.host_keys(held, other), [old])
+                    self.assertEqual(
+                        enrollment.host_keys(held, c), [old] if repeated else [self.NEW[2]]
+                    )
+                    self.assertEqual(outcome.keys_held, repeated)
+                    self.assertEqual("root's known_hosts" in outcome.files, not repeated)
 
     def test_a_block_without_a_one_time_key_replaces_nothing_unless_it_repeats_what_is_held(
         self,
@@ -1249,6 +1319,18 @@ class RemovingANode(unittest.TestCase):
                 self.assertIn("node-a config pull", keys)
             self.assertEqual(site.known_hosts.read_text().count("\n"), 1)
             self.assertNotIn("node-c", site.collector.read_text())
+
+    def test_removing_a_node_leaves_the_names_another_node_shares_its_line_with(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.added(raw)
+            site.known_hosts.write_text(f"node-a.example.com,node-c.example.com {key(8)}\n")
+
+            outcome = self.remove(site)
+
+            kept = site.known_hosts.read_bytes()
+            self.assertEqual(enrollment.host_keys(kept, "node-a.example.com"), [key(8)])
+            self.assertEqual(enrollment.host_keys(kept, "node-c.example.com"), [])
+            self.assertIn("root's known_hosts", outcome.files)
 
     def test_the_node_holding_the_vip_is_not_removed(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

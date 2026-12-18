@@ -4482,6 +4482,9 @@ class WafEngineThatDoesNotAnswer(WafEngineAnswersInTheRealHaproxy):
     def test_an_exception_lets_through_exactly_what_it_names(self) -> None:
         self.skipTest("the engine is not running")
 
+    def test_an_exception_works_only_on_a_collection_its_rule_reads(self) -> None:
+        self.skipTest("the engine is not running")
+
     def test_the_engine_hands_its_transaction_id_back_to_haproxy(self) -> None:
         self.skipTest("the engine is not running")
 

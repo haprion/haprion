@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "outcome": "done",
+  "operation": "cert_receiver",
+  "cluster": null,
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "result": {
+    "id": "lb-02.example.net",
+    "action": "key",
+    "layers": [
+      { "layer": "lock", "state": "created", "detail": "/srv/certdist/receivers/lb-02.example.net/.ssh/authorized_keys" }
+    ],
+    "instructions": []
+  },
+  "warnings": [],
+  "error": null
+}

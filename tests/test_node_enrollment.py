@@ -726,10 +726,14 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                     # what it was pinned with (S-1), and nothing else holds an old key.
                     #
                     held = data.count(old.split()[1].encode())
-                    aliased = name in ("known_hosts", "collector_known_hosts") and old == self.OLD[2]
+                    aliased = (
+                        name in ("known_hosts", "collector_known_hosts") and old == self.OLD[2]
+                    )
                     self.assertEqual(held, 1 if aliased else 0, name)
             for path in (site.known_hosts, site.collector_known):
-                self.assertEqual(enrollment.host_keys(path.read_bytes(), "192.0.2.9"), [self.OLD[2]])
+                self.assertEqual(
+                    enrollment.host_keys(path.read_bytes(), "192.0.2.9"), [self.OLD[2]]
+                )
             #
             # The other nodes' lines are the ones they were.
             #
@@ -917,7 +921,9 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
             path = site.locations.authorized_keys("_haprion-pull")
             one, two = f"{key(1)} one\n".encode(), f"{key(2)} two\n".encode()
             reordered = enrollment.Change(path, one + two, two + one, "a label of any kind")
-            other = enrollment.Change(site.root / "other", one + two, two + one, "x's authorized_keys")
+            other = enrollment.Change(
+                site.root / "other", one + two, two + one, "x's authorized_keys"
+            )
 
             self.assertFalse(
                 enrollment.changed_in_substance(reordered, "node-c", site.policy, site.locations)

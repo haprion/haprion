@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "outcome": "done",
+  "operation": "blocklists_apply",
+  "cluster": null,
+  "request_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "result": {
+    "changed": true,
+    "check": false,
+    "changes": [
+      {
+        "name": "community",
+        "action": "apply"
+      }
+    ],
+    "jobs": [
+      {
+        "name": "community",
+        "action": "apply",
+        "job": 41,
+        "state": "done"
+      }
+    ],
+    "unchanged": [
+      "drop"
+    ]
+  },
+  "warnings": [],
+  "error": null
+}

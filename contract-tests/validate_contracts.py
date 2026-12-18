@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable, Sequence
 from copy import deepcopy
 from pathlib import Path
+from urllib.parse import urljoin
 
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
@@ -1849,10 +1850,8 @@ def make_semantically_invalid(document: dict[str, object]) -> dict[str, object]:
         "changes_publish",
     ):
         result["deployment_required"] = False
-    elif operation == "deploy":
-        result["converged"] = True
-    elif operation == "cert_deploy":
-        result["converged"] = False
+    elif operation in ("deploy", "cert_deploy"):
+        result["converged"] = not result["converged"]
     elif operation == "cert_publish":
         result["changed_clusters"] = ["a-cluster-nothing-changed-on"]
     elif operation == "cert_issue":
@@ -2144,34 +2143,116 @@ def format_errors(errors: list[object]) -> str:
 
 
 #
-# Commands whose result's `action` names what the helper did, by the definition that lists
-# them: each has a fixture of its own.
+# Every `action` a schema lists, request or outcome, wherever it sits and however it is
+# written (an enum, a const, a $ref to either), has a valid fixture that carries it: one
+# added without one would pass every check here and be a contract nothing had read (Z-2,
+# S-4). The enums are found by walking the schema, not named in a table. A command listed
+# here must have one under the definition named, or the check would pass on finding
+# nothing to check (S-3).
 #
-OUTCOME_ACTIONS = {"haprion-cluster-node": "node_result"}
+MUST_LIST_ACTIONS = {"haprion-cluster-node": "node_result"}
+# A value that cannot have a valid fixture, by command, with the reason.
+NO_FIXTURE_POSSIBLE: dict[str, dict[str, str]] = {}
 
 
-def actions_without_a_fixture(schema: object, command: str, paths: Sequence[Path]) -> list[str]:
-    """The outcomes the result definition lists that no valid fixture's result carries."""
+def _resolve(
+    ref: str, document: dict[str, object], schemas: dict[str, object]
+) -> tuple[object, dict[str, object]]:
+    """The node a `$ref` names and the schema document it lives in."""
 
-    listed: set[str] = set()
-    definitions = schema.get("$defs", {}) if isinstance(schema, dict) else {}
-    values = (
-        definitions.get(OUTCOME_ACTIONS.get(command, ""), {})
-        .get("properties", {})
-        .get("action", {})
-        .get("enum")
-    )
-    if command in OUTCOME_ACTIONS and not isinstance(values, list):
-        raise AssertionError(f"{command}: no action enum under {OUTCOME_ACTIONS[command]}")
-    if isinstance(values, list):
-        listed.update(str(value) for value in values)
+    target, _, pointer = ref.partition("#")
+    if target:
+        found = schemas.get(urljoin(str(document.get("$id", "")), target))
+        if not isinstance(found, dict):
+            raise AssertionError(f"{ref}: no such schema among those loaded")
+        document = found
+    node: object = document
+    for part in (piece for piece in pointer.split("/") if piece):
+        part = part.replace("~1", "/").replace("~0", "~")
+        if not isinstance(node, dict) or part not in node:
+            raise AssertionError(f"{ref}: nothing at {pointer}")
+        node = node[part]
+    return node, document
+
+
+def _action_values(
+    node: object, document: dict[str, object], schemas: dict[str, object]
+) -> set[str]:
+    while isinstance(node, dict) and "$ref" in node:
+        node, document = _resolve(str(node["$ref"]), document, schemas)
+    if not isinstance(node, dict):
+        return set()
+    if isinstance(node.get("enum"), list):
+        return {str(value) for value in node["enum"]}
+    return {str(node["const"])} if "const" in node else set()
+
+
+def action_enums(schema: object, schemas: dict[str, object] | None = None) -> dict[str, set[str]]:
+    """Where the schema lists `action` values, by place in the schema, and what it lists there."""
+
+    found: dict[str, set[str]] = {}
+    if not isinstance(schema, dict):
+        return found
+    seen: set[tuple[str, str]] = set()
+
+    def walk(node: object, document: dict[str, object], place: str) -> None:
+        if isinstance(node, dict):
+            if "$ref" in node:
+                target, home = _resolve(str(node["$ref"]), document, schemas or {})
+                key = (str(home.get("$id", "")), str(node["$ref"]))
+                if key not in seen:
+                    seen.add(key)
+                    walk(
+                        target, home, f"{home.get('$id', '')}{str(node['$ref']).partition('#')[2]}"
+                    )
+            properties = node.get("properties")
+            if isinstance(properties, dict) and "action" in properties:
+                values = _action_values(properties["action"], document, schemas or {})
+                if values:
+                    found.setdefault(place, set()).update(values)
+            for name, child in node.items():
+                walk(child, document, f"{place}/{name}")
+        elif isinstance(node, list):
+            for index, child in enumerate(node):
+                walk(child, document, f"{place}[{index}]")
+
+    walk(schema, schema, str(schema.get("$id", "")))
+    return found
+
+
+def _actions_carried(node: object) -> set[str]:
+    """Every `action` string in a document, at any depth."""
+
+    carried: set[str] = set()
+    if isinstance(node, dict):
+        for name, child in node.items():
+            if name == "action" and isinstance(child, str):
+                carried.add(child)
+            carried |= _actions_carried(child)
+    elif isinstance(node, list):
+        for child in node:
+            carried |= _actions_carried(child)
+    return carried
+
+
+def actions_without_a_fixture(
+    schema: object,
+    command: str,
+    paths: Sequence[Path],
+    schemas: dict[str, object] | None = None,
+) -> list[str]:
+    """The `action` values the schema lists that no valid fixture carries."""
+
+    enums = action_enums(schema, schemas)
+    if command in MUST_LIST_ACTIONS:
+        definition = MUST_LIST_ACTIONS[command]
+        if not any(place.endswith(f"/$defs/{definition}") for place in enums):
+            raise AssertionError(f"{command}: no action enum under {definition}")
     used: set[str] = set()
     for path in paths:
-        document = load_json(path)
-        result = document.get("result") if isinstance(document, dict) else None
-        if isinstance(result, dict) and "action" in result:
-            used.add(str(result["action"]))
-    return sorted(listed - used)
+        used |= _actions_carried(load_json(path))
+    listed = set().union(*enums.values())
+    return sorted(listed - used - set(NO_FIXTURE_POSSIBLE.get(command, {})))
 
 
 def main() -> int:
@@ -2202,7 +2283,7 @@ def main() -> int:
         # Every outcome the schema names has a fixture of its own: one added without one
         # would pass every check here and be a contract nothing had read (Z-2).
         #
-        missing = actions_without_a_fixture(schema, command, valid_paths)
+        missing = actions_without_a_fixture(schema, command, valid_paths, schemas)
         if missing:
             raise AssertionError(f"{command}: no valid fixture for action {', '.join(missing)}")
 

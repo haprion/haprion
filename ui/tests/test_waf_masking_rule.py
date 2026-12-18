@@ -237,8 +237,9 @@ class TheRuleIsOnePassAndFindsWhatTheExpressionFinds(unittest.TestCase):
         """Review 26-12-15, N-4: the ratio between two sizes, not a time that depends on the machine.
 
         Four times the text may take about four times as long; a rule that rereads the text
-        from every start takes sixteen times as long. A loaded runner slows both sizes alike,
-        and the best of several runs leaves out a run it interrupted.
+        from every start takes sixteen times as long. The processor's time, not the clock's: a
+        runner that shares its cores takes the time of the larger text from it, not the smaller's,
+        and the best of several runs leaves out a run it interrupted (review 26-12-15, N-7).
         """
 
         masks = (traffic_collector.mask_assignments, migration().mask_assignments)
@@ -254,9 +255,9 @@ class TheRuleIsOnePassAndFindsWhatTheExpressionFinds(unittest.TestCase):
         def best(mask: Callable[[str], object], text: str) -> float:
             times = []
             for _ in range(5):
-                started = time.perf_counter()
+                started = time.thread_time()
                 mask(text)
-                times.append(time.perf_counter() - started)
+                times.append(time.thread_time() - started)
             return min(times)
 
         for mask in masks:

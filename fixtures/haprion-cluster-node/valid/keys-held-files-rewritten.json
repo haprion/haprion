@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "outcome": "done",
+  "operation": "cluster_node",
+  "cluster": "alpha",
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "warnings": [],
+  "error": null,
+  "result": {
+    "action": "keys_held",
+    "cluster": "alpha",
+    "node": "node-c",
+    "host": "node-c.example.com",
+    "files": [
+      "the traffic collector's known_hosts"
+    ],
+    "host_key_fingerprint": "SHA256:Qm9vdHN0cmFwLWZpbmdlcnByaW50LWV4YW1wbGUtMDA"
+  }
+}

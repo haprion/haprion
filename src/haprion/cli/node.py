@@ -269,9 +269,9 @@ def main(
                 else ""
             )
             + (
-                ""
-                if result.get("action") == "keys_held"
-                else f"Changed: {', '.join(str(item) for item in result.get('files', []))}\n"
+                f"Changed: {', '.join(str(item) for item in files)}\n"
+                if (files := result.get("files"))
+                else ""
             )
             + "The node list is unchanged and no version was published.\n"
             + (

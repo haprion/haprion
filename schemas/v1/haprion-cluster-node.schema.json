@@ -16,7 +16,7 @@
   "additionalProperties": true,
   "$defs": {
     "node_result": {
-      "description": "One node added to or removed from one cluster, or moved to another host name (`host_changed`), or - a block from a node the cluster already has, the same name and host - given new keys on the spot (`keys_replaced`: the node's host key and fetch keys replaced, no version published, no deploy run; `keys_held` when that block carried no new keys and only repeated what the manager holds, so nothing was replaced): which files changed, and - after an addition or a host change - the host key's fingerprint the node answered with. `blocked` is a node that did not answer as itself (everything put back), the node holding the VIP, or a cluster already busy.",
+      "description": "One node added to or removed from one cluster, or moved to another host name (`host_changed`), or - a block from a node the cluster already has, the same name and host - given new keys on the spot (`keys_replaced`: the node's host key and fetch keys replaced, no version published, no deploy run; `keys_held` when that block carried no new keys and only repeated what the manager holds, so nothing was replaced): which files changed (`files` lists the files whose content changed, for every outcome, `keys_held` included: a repeated block can still rewrite the traffic collector's known_hosts or the `from=` addresses; a file rewritten only with a new salt or in another order is not listed), and - after an addition or a host change - the host key's fingerprint the node answered with. `blocked` is a node that did not answer as itself (everything put back), the node holding the VIP, or a cluster already busy.",
       "type": "object",
       "required": ["action", "cluster", "node", "host", "files", "host_key_fingerprint"],
       "properties": {
@@ -49,7 +49,7 @@
           ]
         },
         "deployment_required": {
-          "description": "B321: the change was published as a version the nodes do not run until a deploy; after `keys_replaced`, the node runs an older version than the published one.",
+          "description": "B321: the change was published as a version the nodes do not run until a deploy; after `keys_replaced` or `keys_held`, the node runs an older version than the published one.",
           "type": "boolean"
         },
         "next_command": {

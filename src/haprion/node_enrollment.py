@@ -48,6 +48,7 @@ import pwd
 import re
 import secrets
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -724,6 +725,32 @@ def holds_keys(
     return True
 
 
+def changed_in_substance(change: Change, host: str, locations: Locations) -> bool:
+    """Whether the file means something else afterwards, not only reads differently.
+
+    A `known_hosts` line is rewritten with a new salt and the same pinning, and
+    `keys_with` moves a node's line to the end of an `authorized_keys` file; no
+    reader can see either, so neither counts. A `known_hosts` file is compared by
+    the keys it pins for `host` and by its other lines, an `authorized_keys` file
+    by its lines as a multiset (the order of different keys decides nothing).
+    """
+
+    if change.before == change.after:
+        return False
+    if change.path in (locations.root_known_hosts, locations.collector_known_hosts):
+
+        def pinned(text: bytes) -> tuple[frozenset[str], Counter[str]]:
+            rest = known_hosts_without(text, host).decode().splitlines()
+            return frozenset(host_keys(text, host)), Counter(rest)
+
+        return pinned(change.before) != pinned(change.after)
+    if change.what.endswith("authorized_keys"):
+        return Counter(change.before.decode().splitlines()) != Counter(
+            change.after.decode().splitlines()
+        )
+    return True
+
+
 def plan_add(
     policy: PathPolicy,
     runtime: RuntimeConfig,
@@ -1392,10 +1419,15 @@ def add(
         node=node,
         cluster=cluster,
         #
-        # Only what changed in substance: a repeated block rewrites a known_hosts
-        # line with a new salt and the same pinning, which no reader can see.
+        # Only what changed in substance, whatever the keys did (B598): a repeated
+        # block rewrites a known_hosts line with a new salt, which no reader can see,
+        # but a lost pinning or a new address in `from=` is a change.
         #
-        files=() if repeat else tuple(change.what for change in changes),
+        files=tuple(
+            change.what
+            for change in changes
+            if changed_in_substance(change, host, locations or Locations())
+        ),
         fingerprint=fingerprint(enrollment.host_key),
         shares_host_key_with=tuple(sharing),
         keys_replaced=replaced and not repeat,

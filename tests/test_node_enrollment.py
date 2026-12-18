@@ -816,10 +816,13 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                 )
                 #
                 # The files that are said to have changed are the ones whose content did:
-                # none when the keys were only held, the four of a replacement otherwise.
+                # none when the keys were only held, the four of a replacement with new
+                # keys, and only the pinning when the same keys were pinned under another spelling.
                 #
                 after = site.snapshot()
-                if expected == "keys_held":
+                if expected == "keys_replaced" and made.__name__ == "old_block":
+                    self.assertEqual(outcome.files, ("root's known_hosts",))
+                elif expected == "keys_held":
                     self.assertEqual(outcome.files, ())
                     for name in ("_haprion-pull", "_haprion-cert-pull"):
                         path = f"{name}/.ssh/authorized_keys"
@@ -829,6 +832,55 @@ class ReplacingTheKeysOfAKnownNode(unittest.TestCase):
                         )
                 else:
                     self.assertEqual(len(outcome.files), 4)
+
+    def test_files_are_the_ones_whose_content_changed_whatever_the_keys_did(self) -> None:
+        """B598: `keys_held` says the keys stayed; `files` still lists what else was rewritten."""
+
+        def stale_key(site: Installation) -> None:
+            site.known_hosts.write_bytes(
+                site.known_hosts.read_bytes() + f"node-c.example.com {self.NEW[2]}\n".encode()
+            )
+
+        def collector_lost_it(site: Installation) -> None:
+            site.collector_known.write_text("")
+
+        def moved_address(site: Installation) -> None:
+            site.locations = dataclasses.replace(site.locations, forward=lambda _n: ("192.0.2.77",))
+
+        cases = (
+            ("a second key pinned", stale_key, ["root's known_hosts"]),
+            ("the collector forgot it", collector_lost_it, ["the traffic collector's known_hosts"]),
+            (
+                "a new address",
+                moved_address,
+                ["_haprion-pull's authorized_keys", "_haprion-cert-pull's authorized_keys"],
+            ),
+        )
+        for label, setup, expected in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as raw:
+                site = Installation(Path(raw))
+                site.add(self.old_block())
+                setup(site)
+                before = site.snapshot()
+                outcome = site.add(self.old_block())
+                after = site.snapshot()
+                self.assertTrue(outcome.keys_held)
+                self.assertFalse(outcome.keys_replaced)
+                self.assertEqual(sorted(outcome.files), sorted(expected))
+                #
+                # And only those: every other file is the bytes it was or only re-salted.
+                #
+                moved = {name for name in after if after[name] != before.get(name)}
+                self.assertGreaterEqual(len(moved), len(expected))
+        with tempfile.TemporaryDirectory() as raw:
+            site = Installation(Path(raw))
+            site.add(self.old_block())
+            self.assertEqual(site.add(self.old_block()).files, ())
+        with tempfile.TemporaryDirectory() as raw:
+            site = self.site_with_two_added(Path(raw))
+            outcome = self.rekey(site, self.new_block())
+            self.assertTrue(outcome.keys_replaced)
+            self.assertEqual(len(outcome.files), 4)
 
     def test_a_block_without_a_one_time_key_replaces_nothing_unless_it_repeats_what_is_held(
         self,
@@ -2086,6 +2138,37 @@ class TheCommand(unittest.TestCase):
                 self.assertNotIn("Changed:", text)
                 self.assertIn("no version was published", text)
                 self.assertEqual("deploy it: haprion-deploy -c alpha" in text, behind)
+
+    def test_a_block_that_held_the_keys_still_says_which_files_changed(self) -> None:
+        """B598: `Changed:` follows `files`, for `keys_held` as for every other outcome."""
+
+        for files, said in (([], False), (["the traffic collector's known_hosts"], True)):
+            with self.subTest(files=files):
+
+                def run(_request: str, files: list[str] = files) -> subprocess.CompletedProcess[str]:
+                    result = {
+                        "action": "keys_held",
+                        "node": "node-c",
+                        "host": "node-c.example.com",
+                        "files": files,
+                        "host_key_fingerprint": "SHA256:x",
+                    }
+                    answer = {"operation": "cluster_node", "result": result}
+                    return subprocess.CompletedProcess([], 0, json.dumps(answer), "")
+
+                out = io.StringIO()
+                node_command.main(
+                    ["add", "-c", "alpha", "--host", "node-c.example.com"],
+                    stdin=io.StringIO(enrollment.render(block())),
+                    stdout=out,
+                    run=run,
+                )
+                text = out.getvalue()
+                self.assertIn("are in place.", text)
+                self.assertEqual(
+                    "Changed: the traffic collector's known_hosts\n" in text, said
+                )
+                self.assertEqual("Changed:" in text, said)
 
     def test_add_says_a_cloned_host_key_after_the_host_key(self) -> None:
         """Fynd 43 (B335), in the same words as the job page."""

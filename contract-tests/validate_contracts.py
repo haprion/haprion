@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from pathlib import Path
 
@@ -1127,6 +1127,18 @@ def check_cluster_node_semantics(document: dict[str, object], path: Path) -> Non
         raise AssertionError(f"{path}: previous_host belongs to a host change, and only to one")
     if result["action"] == "removed" and result["host_key_fingerprint"] is not None:
         raise AssertionError(f"{path}: a removed node carries a host key")
+    #
+    # What the helper always does (B598): a change of the node list rewrites
+    # clusters.yaml, a change of the node's keys leaves the list alone, and
+    # `keys_replaced` is the one key outcome that always rewrites a file (a repeated
+    # block lists none, or only what else was rewritten). `files` is otherwise
+    # the helper's to fill: `keys_held` may list files.
+    #
+    files = result["files"]
+    if (result["action"] in ("added", "removed", "host_changed")) != ("clusters.yaml" in files):
+        raise AssertionError(f"{path}: clusters.yaml is listed for a node list change, and only then")
+    if result["action"] == "keys_replaced" and not files:
+        raise AssertionError(f"{path}: a replacement of keys lists no file it rewrote")
 
 
 def check_cluster_define_semantics(document: dict[str, object], path: Path) -> None:
@@ -2079,6 +2091,31 @@ def report_a_profile_from_no_stored_document(document: dict[str, object]) -> Non
     result["stored"] = False
 
 
+def _node_result(document: dict[str, object], *actions: str) -> dict[str, object]:
+    result = document["result"]
+    assert isinstance(result, dict)
+    if result["action"] not in actions:
+        raise NotApplicable
+    return result
+
+
+def list_the_node_list_for_a_key_change(document: dict[str, object]) -> None:
+    result = _node_result(document, "keys_replaced", "keys_held")
+    files = result["files"]
+    assert isinstance(files, list)
+    files.append("clusters.yaml")
+
+
+def list_no_file_for_a_replacement(document: dict[str, object]) -> None:
+    _node_result(document, "keys_replaced")["files"] = []
+
+
+def leave_the_node_list_out_of_its_change(document: dict[str, object]) -> None:
+    files = _node_result(document, "added", "removed", "host_changed")["files"]
+    assert isinstance(files, list)
+    files.remove("clusters.yaml")
+
+
 EXTRA_MUTATIONS: dict[str, tuple[Callable[[dict[str, object]], None], ...]] = {
     "cluster_settings": (
         give_a_tls_1_3_profile_a_tls_1_2_cipher,
@@ -2088,6 +2125,11 @@ EXTRA_MUTATIONS: dict[str, tuple[Callable[[dict[str, object]], None], ...]] = {
     "status": (flip_release_state, flip_node_current),
     "cert_list": (claim_current_on_an_empty_receiver, drop_the_shared_distribution_copy),
     "cluster_define": (drop_a_created_node_key,),
+    "cluster_node": (
+        list_the_node_list_for_a_key_change,
+        list_no_file_for_a_replacement,
+        leave_the_node_list_out_of_its_change,
+    ),
 }
 
 
@@ -2097,6 +2139,32 @@ def format_errors(errors: list[object]) -> str:
         location = "/".join(str(part) for part in error.absolute_path) or "<root>"
         lines.append(f"  {location}: {error.message}")
     return "\n".join(lines)
+
+
+#
+# Commands whose result's `action` names what the helper did, by the definition that lists
+# them: each has a fixture of its own.
+#
+OUTCOME_ACTIONS = {"haprion-cluster-node": "node_result"}
+
+
+def actions_without_a_fixture(schema: object, command: str, paths: Sequence[Path]) -> list[str]:
+    """The outcomes the result definition lists that no valid fixture's result carries."""
+
+    listed: set[str] = set()
+    definitions = schema.get("$defs", {}) if isinstance(schema, dict) else {}
+    values = definitions.get(OUTCOME_ACTIONS.get(command, ""), {}).get("properties", {}).get(
+        "action", {}
+    ).get("enum")
+    if isinstance(values, list):
+        listed.update(str(value) for value in values)
+    used: set[str] = set()
+    for path in paths:
+        document = load_json(path)
+        result = document.get("result") if isinstance(document, dict) else None
+        if isinstance(result, dict) and "action" in result:
+            used.add(str(result["action"]))
+    return sorted(listed - used)
 
 
 def main() -> int:
@@ -2122,6 +2190,14 @@ def main() -> int:
             registry=registry,
             format_checker=FormatChecker(),
         )
+
+        #
+        # Every outcome the schema names has a fixture of its own: one added without one
+        # would pass every check here and be a contract nothing had read (Z-2).
+        #
+        missing = actions_without_a_fixture(schema, command, valid_paths)
+        if missing:
+            raise AssertionError(f"{command}: no valid fixture for action {', '.join(missing)}")
 
         for path in valid_paths:
             document = load_json(path)

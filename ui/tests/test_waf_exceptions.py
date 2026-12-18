@@ -22,6 +22,7 @@ from haprion.proxy_model import (
     WAF_KEYED_FIELDS,
     WafException,
     waf_field_key,
+    waf_path_covers,
 )
 
 from haprion_ui import waf
@@ -109,6 +110,106 @@ class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
         text = document(exception(paths=full[:-1]))
         [merged] = listed(waf.with_exception("shop", text, exception(paths=("/z",), **NEW)))
         self.assertEqual(len(merged["paths"]), MAX_WAF_EXCEPTION_PATHS)
+
+    def test_a_full_list_is_passed_by_for_one_with_room(self) -> None:
+        full = tuple(f"/p{n:02}" for n in range(MAX_WAF_EXCEPTION_PATHS))
+        for before in (
+            (exception(field="ARGS:q", paths=full), exception(field="ARGS:q", paths=("/r",))),
+            (exception(field="ARGS:q", paths=("/r",)), exception(field="ARGS:q", paths=full)),
+        ):
+            text = document(*before)
+            made, plan = waf.planned_exception(
+                "shop", text, exception(field="ARGS:q", paths=("/z",), **NEW)
+            )
+            with self.subTest(before=[e["paths"][:2] for e in before]):
+                self.assertEqual(plan.kind, "merged")
+                self.assertEqual(
+                    sorted(len(e["paths"]) for e in listed(made)), [2, MAX_WAF_EXCEPTION_PATHS]
+                )
+        # With no room in any, it stands alone, and says which it passed by.
+        text = document(
+            exception(field="ARGS:q", paths=full), exception(field="ARGS:q", paths=full[::-1][:20])
+        )
+        made, plan = waf.planned_exception(
+            "shop", text, exception(field="ARGS:q", paths=("/z",), **NEW)
+        )
+        self.assertEqual((plan.kind, len(listed(made))), ("separate", 3))
+
+    def test_a_path_one_of_the_list_covers_is_left_out_and_what_goes_is_named(self) -> None:
+        text = document(exception(field="ARGS:q", paths=("/api/assets/123/thumbnail",), **OLD))
+        made, plan = waf.planned_exception(
+            "shop", text, exception(field="ARGS:q", paths=("/api/assets/*/thumbnail",), **NEW)
+        )
+        self.assertEqual([e["paths"] for e in listed(made)], [["/api/assets/*/thumbnail"]])
+        self.assertEqual(plan.kind, "merged")
+        # B is covered by what the list becomes, and goes: the row says so.
+        text = document(
+            exception(field="ARGS:q", paths=("/a",)), exception(field="ARGS:q", paths=("/x/1",))
+        )
+        made, plan = waf.planned_exception(
+            "shop", text, exception(field="ARGS:q", paths=("/x/*",), **NEW)
+        )
+        self.assertEqual([e["paths"] for e in listed(made)], [["/a", "/x/*"]])
+        self.assertEqual(plan.removed, ("/x/1",))
+        self.assertEqual(
+            waf.plan_note(plan), "Added to the exception on /a; replaces the exception on /x/1."
+        )
+
+    def test_a_change_leaves_no_exception_or_path_covering_another_and_says_what_went(self) -> None:
+        """Every pair and triple of the kinds a dialog makes; the note names all that disappeared."""
+
+        plain = [
+            exception(),
+            exception(field="ARGS:q"),
+            exception(paths=("/a",)),
+            exception(paths=("/a", "/b")),
+            exception(field="ARGS:q", paths=("/a",)),
+            exception(field="ARGS:q", paths=("/api/1/x",)),
+            exception(field="ARGS:q", paths=("/api/*/x",)),
+            exception(field="ARGS:q", paths=("/c",)),
+            exception(920350, paths=("/a",)),
+        ]
+        coming = [*plain, exception(field="ARGS:q", paths=("/api/*/x", "/api/1/x", "/c"))]
+
+        def scopes(items: list[dict[str, Any]]) -> set[Any]:
+            return {waf._scope(item) for item in items}
+
+        for first in plain:
+            for second in plain:
+                for third in coming:
+                    text = document(first)
+                    for new in (second, third):
+                        before = listed(text)
+                        text, plan = waf.planned_exception("shop", text, {**new, **NEW})
+                        after = listed(text)
+                        found = [
+                            WafException(e["rule"], e.get("field", ""), tuple(e.get("paths", [])))
+                            for e in after
+                        ]
+                        label = (first, second, third, new)
+                        self.assertEqual(waf_scope.covering_exceptions(found), {}, label)
+                        for e in after:
+                            paths = e.get("paths", [])
+                            self.assertFalse(
+                                any(a != b and waf_path_covers(a, b) for a in paths for b in paths),
+                                label,
+                            )
+                        if plan.kind == "covered":
+                            continue
+                        # What is in the list before and not after was merged into, replaced or removed.
+                        went = len(scopes(before) - scopes(after))
+                        said = len(plan.others) if plan.kind == "replaced" else 0
+                        if plan.kind == "merged":
+                            said = 1 + len(plan.removed)
+                        self.assertEqual(went, said, (label, plan))
+                        note = waf.plan_note(plan)
+                        if plan.removed:
+                            self.assertTrue(
+                                note.endswith(f"the exception on {plan.removed[0]}.")
+                                if len(plan.removed) == 1
+                                else f"{len(plan.removed)} exceptions" in note,
+                                (label, note),
+                            )
 
     def test_what_the_new_one_covers_goes_and_it_takes_the_first_ones_place(self) -> None:
         text = document(

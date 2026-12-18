@@ -30,6 +30,7 @@ from haprion.proxy_model import (
     read_document,
     waf_field,
     waf_field_key,
+    waf_path_covers,
     waf_rule_refusal,
 )
 
@@ -1023,17 +1024,27 @@ def plan_note(plan: ExceptionPlan) -> str:
     if plan.kind == "covered":
         return f"Already let through by the exception on {plan.others[0]}."
     if plan.kind == "merged":
-        return f"Added to the exception on {plan.others[0]}."
+        return f"Added to the exception on {plan.others[0]}" + _also_replaces(plan, "; replaces ")
     if plan.kind == "replaced":
-        if len(plan.others) == 1:
-            return f"Replaces the exception on {plan.others[0]}."
-        return f"Replaces {len(plan.others)} exceptions."
+        return f"Replaces {_exceptions_on(plan.others)}."
     if plan.kind == "separate":
         return (
             f"Becomes an exception of its own: the one on {plan.others[0]} "
             f"lists {MAX_WAF_EXCEPTION_PATHS} paths already."
         )
     return ""
+
+
+def _exceptions_on(said: Sequence[str]) -> str:
+    """Where exceptions are, in a phrase: the one, or the number of them."""
+
+    return f"the exception on {said[0]}" if len(said) == 1 else f"{len(said)} exceptions"
+
+
+def _also_replaces(plan: ExceptionPlan, lead: str) -> str:
+    """What else a change takes away, after `lead`: each exception it removes."""
+
+    return f"{lead}{_exceptions_on(plan.removed)}." if plan.removed else "."
 
 
 def let_through_by(listed: Sequence[Any], rule: int, field: str, path: str) -> Any:
@@ -1210,12 +1221,14 @@ class ExceptionPlan:
     `covered` (another already lets through all of it), `edited` (an
     exception narrowed in place), `reason` (only its reason changed) or
     `unchanged`. `others` is where each of the exceptions it merged into,
-    replaced or was covered by lets through, in words.
+    replaced or was covered by lets through, in words; `removed` where each
+    of the further ones that go because the result covers them did.
     """
 
     kind: str
     exceptions: list[Any]
     others: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
 
 
 def _as_exception(item: Any) -> WafException | None:
@@ -1260,6 +1273,9 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
     items = [dict(item) if isinstance(item, Mapping) else item for item in listed]
     if new is None:
         return ExceptionPlan("added", [*items, canonical_waf_exception(dict(exception))])
+    if new.paths:
+        new = replace(new, paths=tuple(_irredundant(new.paths)))
+        exception = {**exception, "paths": list(new.paths)}
     for item in items:
         seen = _as_exception(item)
         if seen is not None and waf_scope.covers_exception(seen, new):
@@ -1274,18 +1290,21 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
                 or (seen.rule, waf_field_key(seen.field)) != (new.rule, waf_field_key(new.field))
             ):
                 continue
-            paths = sorted({*seen.paths, *new.paths})
+            paths = _irredundant({*seen.paths, *new.paths})
             said = _said(name, item, new)
             if len(paths) > MAX_WAF_EXCEPTION_PATHS:
-                full = said
-                break
+                full = full or said
+                continue
             merged = dict(item)
             merged["paths"] = paths
             for key in ("by", "at"):
                 merged[key] = exception.get(key, "")
             merged["reason"] = exception.get("reason") or item.get("reason", "")
             items[place] = canonical_waf_exception(merged)
-            return ExceptionPlan("merged", _without_covered(items, place), (said,))
+            kept, gone = _without_covered(items, place)
+            return ExceptionPlan(
+                "merged", kept, (said,), tuple(_said(name, item, new) for item in gone)
+            )
     covered = [
         place
         for place, item in enumerate(items)
@@ -1302,19 +1321,31 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
     return ExceptionPlan("replaced", kept, replaced_said)
 
 
-def _without_covered(items: list[Any], place: int) -> list[Any]:
-    """The list without the exceptions the one at `place` covers."""
+def _irredundant(paths: Iterable[str]) -> list[str]:
+    """The paths sorted, each one that another of them covers left out (`/a/*` covers `/a/1`)."""
+
+    unique = sorted(set(paths))
+    return [
+        path
+        for path in unique
+        if not any(other != path and waf_path_covers(other, path) for other in unique)
+    ]
+
+
+def _without_covered(items: list[Any], place: int) -> tuple[list[Any], list[Any]]:
+    """The list without the exceptions the one at `place` covers, and those it left out."""
 
     keeper = _as_exception(items[place])
     if keeper is None:
-        return items
-    return [
-        item
-        for other, item in enumerate(items)
-        if other == place
-        or (seen := _as_exception(item)) is None
-        or not waf_scope.covers_exception(keeper, seen)
-    ]
+        return items, []
+    kept, gone = [], []
+    for other, item in enumerate(items):
+        seen = _as_exception(item)
+        if other != place and seen is not None and waf_scope.covers_exception(keeper, seen):
+            gone.append(item)
+        else:
+            kept.append(item)
+    return kept, gone
 
 
 def exceptions_in(document: str) -> list[Any]:
@@ -1389,6 +1420,9 @@ def edited_exception(
         raise ValueError("that exception is no longer on the proxy")
     current = listed[place]
     new = _as_exception(narrowed)
+    if new is not None and new.paths:
+        narrowed = {**narrowed, "paths": _irredundant(new.paths)}
+        new = _as_exception(narrowed)
     before = _as_exception(current)
     if new is None or before is None or not waf_scope.covers_exception(before, new):
         raise ValueError("choose where it is let through now, or narrower")
@@ -1409,8 +1443,10 @@ def edited_exception(
                 "covered", others, (_said(name, item),)
             )
     listed[place] = canonical_waf_exception(dict(narrowed))
-    listed = _without_covered(listed, place)
-    return _written(name, document, listed), ExceptionPlan("edited", listed)
+    listed, gone = _without_covered(listed, place)
+    return _written(name, document, listed), ExceptionPlan(
+        "edited", listed, (), tuple(_said(name, item, new) for item in gone)
+    )
 
 
 def without_exception(

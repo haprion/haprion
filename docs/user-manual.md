@@ -3796,10 +3796,10 @@ A block from a node the cluster already has (the same name and host) replaces th
 place: its host key in root's and the collector's `known_hosts` and its two fetch keys. The join and the
 check run as for an addition, and the node list stays as it is: no version is published and nothing is
 deployed, so the node keeps serving. The page cannot tell before the node answers whether the keys change, so
-its heading and button say *Update the keys of node-c*, and the job is *Update node keys* until the node has
+its heading says *Update the keys of node-c*, its button *Update keys of node-c*, and the job is *Update node keys* until the node has
 answered. When the block carries new keys the page and the command then say that the keys are replaced; when
 it only repeats the keys the manager holds (a block made again with `haprion-node-key --again` keeps them) they
-say that the keys are in place. Either way the changed files are listed when there are any: a repeated block
+say that the keys are in place. Either way the command lists the changed files when there are any: a repeated block
 can still rewrite the traffic collector's `known_hosts` or the addresses a fetch key is limited to. In both
 cases a node that missed versions published meanwhile is told to be deployed. A known name at another host is refused
 until its host is changed.

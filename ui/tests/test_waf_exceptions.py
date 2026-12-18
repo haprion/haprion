@@ -910,13 +910,60 @@ class TheDialogsAndTheTable(EditorTestCase):
         with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(stored)):
             answer = self.post_edit(self.editor(), path=["/a", "/b"], chosen_c0=["/a"])
         self.assertEqual(answer.status_code, 303)
-        self.assertIn("covered=parameter+q%2C+every+path", answer.headers["location"])
+        self.assertIn("covered_rule=942100&covered_field=ARGS%3Aq", answer.headers["location"])
+        self.assertNotIn("covered=", answer.headers["location"])
         self.assertEqual(self.saved_exceptions(), [exception(field="ARGS:q", **OLD)])
-        page = self.editor().get(answer.headers["location"]).text
+        with (
+            mock.patch("haprion_ui.db.cluster_objects", return_value=objects(stored)),
+            mock.patch("haprion_ui.db.deploys_carrying", return_value={}),
+        ):
+            page = self.editor().get(answer.headers["location"]).text
         self.assertIn(
             "The exception was removed instead: the one on parameter q, every path already lets the same through.",
             page,
         )
+
+    def test_nothing_on_the_page_is_text_out_of_the_address(self) -> None:
+        """P3-11: a name or an exception the proxy does not have says nothing; one it has is said by the server."""
+
+        page = "/waf?view=exceptions&saved=shop&in=alpha"
+        said = "The exception was removed instead"
+        forged = (
+            f"{page}&covered=anything+at+all",
+            f"{page}&covered_rule=942100&covered_field=ARGS%3Anone",
+            f"{page}&covered_rule=942100&covered_field=ARGS%3Aq&covered_path=%2Fnot-there",
+            "/waf?view=exceptions&saved=%3Cb%3Eforged%3C%2Fb%3E&in=alpha",
+            "/waf?view=exceptions&saved=nosuch&in=alpha&covered_rule=942100",
+        )
+        for link in forged:
+            with self.subTest(link=link):
+                text = self.editor().get(link).text
+                self.assertNotIn(said, text)
+                self.assertNotIn("anything at all", text)
+                self.assertNotIn("forged", text)
+                if "saved=shop" not in link:
+                    self.assertNotIn("Saved for", text)
+        with (
+            mock.patch(
+                "haprion_ui.db.cluster_objects",
+                return_value=objects(document(exception(field="ARGS:q", **OLD))),
+            ),
+            mock.patch("haprion_ui.db.deploys_carrying", return_value={}),
+        ):
+            text = self.editor().get(f"{page}&covered_rule=942100&covered_field=ARGS%3Aq").text
+        self.assertIn(f"{said}: the one on parameter q, every path already lets", text)
+
+    def test_the_audit_log_names_the_paths_that_were_made_not_the_ones_ticked(self) -> None:
+        stored = document(exception(field="ARGS:q", paths=("/a",), **OLD))
+        with (
+            mock.patch("haprion_ui.db.cluster_objects", return_value=objects(stored)),
+            mock.patch("haprion_ui.db.record_audit_event") as audit,
+        ):
+            # /a is let through already: ticked, but not made.
+            answer = self.allow(self.editor(), path=["/a", "/b"], chosen_path=["/a", "/b"])
+        self.assertEqual(answer.status_code, 303)
+        [call] = [c for c in audit.call_args_list if c.kwargs["action"] == "save_change"]
+        self.assertEqual(call.kwargs["detail"]["waf_exception"]["paths"], ["/b"])
 
     def test_edit_that_collides_with_a_save_made_since_is_a_conflict_as_before(self) -> None:
         self.conflict = True

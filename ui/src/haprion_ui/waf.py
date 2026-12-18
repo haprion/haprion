@@ -1272,6 +1272,8 @@ class ExceptionPlan:
     exceptions: list[Any]
     others: tuple[str, ...] = ()
     removed: tuple[str, ...] = ()
+    covering: tuple[Any, ...] = ()
+    """For `covered`: the exceptions of the list that cover it, as the document writes them."""
 
 
 def _as_exception(item: Any) -> WafException | None:
@@ -1285,6 +1287,12 @@ def _as_exception(item: Any) -> WafException | None:
         field=str(item.get("field", "") or ""),
         paths=tuple(str(p) for p in paths) if isinstance(paths, list) else (),
     )
+
+
+def exception_of(item: Any) -> WafException | None:
+    """The exception an item of the document's list is; None where it is not one."""
+
+    return _as_exception(item)
 
 
 def _said(name: str, item: Any, beside: WafException | None = None) -> str:
@@ -1322,7 +1330,7 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
     for item in items:
         seen = _as_exception(item)
         if seen is not None and waf_scope.covers_exception(seen, new):
-            return ExceptionPlan("covered", items, (_said(name, item, new),))
+            return ExceptionPlan("covered", items, (_said(name, item, new),), covering=(item,))
     full = ""
     if new.paths:
         for place, item in enumerate(items):
@@ -1483,7 +1491,7 @@ def edited_exception(
         seen = _as_exception(item)
         if seen is not None and waf_scope.covers_exception(seen, new):
             return _written(name, document, others), ExceptionPlan(
-                "covered", others, (_said(name, item),)
+                "covered", others, (_said(name, item),), covering=(item,)
             )
     listed[place] = canonical_waf_exception(dict(narrowed))
     listed, gone = _without_covered(listed, place)

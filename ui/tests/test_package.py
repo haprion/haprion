@@ -174,6 +174,17 @@ class VersionsPublishesWhatIsSaved(EditorTestCase):
     def test_nothing_saved_draws_no_list(self) -> None:
         self.assertNotIn("Pending changes", self.page(self.editor()))
 
+    def test_the_publishing_line_names_a_cluster_and_no_text_of_the_address(self) -> None:
+        client = self.editor()
+        self.assertIn(
+            "<strong>Publishing alpha.</strong>", str(client.get("/history?published=alpha").text)
+        )
+        for forged in ("%3Cb%3Eforged%3C%2Fb%3E", "nosuch", ""):
+            with self.subTest(published=forged):
+                text = str(client.get(f"/history?published={forged}").text)
+                self.assertNotIn("<strong>Publishing", text)
+                self.assertNotIn("forged", text)
+
     def test_one_publish_carries_objects_network_and_settings(self) -> None:
         self.rows = [row(), row("staging", deleted=True, yaml=SHOP, id=uuid4(), revision=1)]
         self.cluster_changes = {

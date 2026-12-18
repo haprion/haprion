@@ -268,14 +268,62 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "uncollected": uncollected,
             "exceptions": exceptions,
             "where": waf.where,
-            "saved": request.query_params.get("saved", "")[:40],
-            "saved_in": cluster_id_of(request.query_params.get("in", "")),
-            "covered": request.query_params.get("covered", "")[:300],
+            **_saved_notice(request, config),
             "can_write": config.management_writes and session.role == "admin",
             "problem": problem,
         },
         status_code=409 if problem else 200,
     )
+
+
+def _saved_notice(request: Request, config: Config) -> dict[str, str]:
+    """What the *Saved* line says, from what the proxy holds and not from the address.
+
+    The address names an object and, where an exception was removed because
+    another covers it, that one's rule, field and paths. Each is looked up
+    among what the proxy has: a name or an exception it does not have says
+    nothing, so no text of the address is shown.
+    """
+
+    values = request.query_params
+    cluster, name = cluster_id_of(values.get("in", "")), str(values.get("saved", ""))[:40]
+    nothing = {"saved": "", "saved_in": "", "covered": ""}
+    if not name or not _waf_target(request, config, cluster, name):
+        return nothing
+    stored, drafted = _object_document(request, config, cluster, name)
+    if not stored and not drafted:
+        return nothing
+    covered = ""
+    rule_text = str(values.get("covered_rule", ""))[:6]
+    if is_digits(rule_text):
+        wanted = waf.scope_of(
+            int(rule_text),
+            str(values.get("covered_field", ""))[:256],
+            (str(path)[:1024] for path in values.getlist("covered_path")[:20]),
+        )
+        found = next(
+            (
+                e
+                for e in waf.object_exceptions(drafted or stored) or ()
+                if waf.scope_of(e.rule, e.field, e.paths) == wanted
+            ),
+            None,
+        )
+        covered = waf.where(found, name) if found is not None else ""
+    return {"saved": name, "saved_in": cluster, "covered": covered}
+
+
+def _covered_query(plan: waf.ExceptionPlan) -> list[tuple[str, str]]:
+    """The exception that covered the one removed, as the address names it for `_saved_notice`."""
+
+    covering = waf.exception_of(plan.covering[0]) if plan.covering else None
+    if covering is None:
+        return []
+    return [
+        ("covered_rule", str(covering.rule)),
+        ("covered_field", covering.field),
+        *(("covered_path", path) for path in covering.paths),
+    ]
 
 
 def _waf_write_gate(
@@ -378,6 +426,22 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
         at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         taken = [path for path in values.getlist("chosen_path") if path in paths]
         plans: list[waf.ExceptionPlan] = []
+        #
+        # What the audit log says was made: the paths the exception got, which
+        # the change settles (a path already let through is left out), not the
+        # ones ticked.
+        #
+        detail: dict[str, Any] = {
+            "waf_exception": {
+                k: v
+                for k, v in {
+                    "rule": rule,
+                    "field": field if chosen.startswith("field") else "",
+                    "reason": reason,
+                }.items()
+                if v
+            }
+        }
 
         def allow(base: str) -> str:
             #
@@ -417,6 +481,8 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             )
             document, plan = waf.planned_exception(name, base, made)
             plans.append(plan)
+            if made.get("paths"):
+                detail["waf_exception"]["paths"] = list(made["paths"])
             return document
 
         problem = (
@@ -427,18 +493,7 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
                 cluster=cluster,
                 name=name,
                 change=allow,
-                detail={
-                    "waf_exception": {
-                        k: v
-                        for k, v in {
-                            "rule": rule,
-                            "field": field if chosen.startswith("field") else "",
-                            "paths": taken if chosen in ("field_paths", "paths") else [],
-                            "reason": reason,
-                        }.items()
-                        if v
-                    }
-                },
+                detail=detail,
             )
             or ""
         )
@@ -603,11 +658,11 @@ def edit_waf_exception(request: Request, config: Config, form: Any) -> Response:
         if problem == GONE:
             return waf_work_page(request, config, "exceptions", problem=problem)
         if not problem:
-            query = {"view": "exceptions"}
+            query = [("view", "exceptions")]
             if plans and plans[-1].kind != "unchanged":
-                query |= {"saved": name, "in": cluster}
+                query += [("saved", name), ("in", cluster)]
             if plans and plans[-1].kind == "covered":
-                query["covered"] = plans[-1].others[0]
+                query += _covered_query(plans[-1])
             return RedirectResponse("/waf?" + urlencode(query), status_code=303)
     since = datetime.now(UTC) - timedelta(days=min(WAF_DAYS, config.traffic_logs.retention_days))
     rules = crs.installed_catalog()

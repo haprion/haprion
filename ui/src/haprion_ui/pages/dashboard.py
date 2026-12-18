@@ -587,7 +587,15 @@ def build_router(config: Config) -> APIRouter:
             {
                 "pending": pending,
                 "behind": {row.cluster for row in status_rows if dashboard.behind(row)},
-                "published": request.query_params.get("published", "")[:40],
+                # A cluster the address names, as the page knows it; no other text is shown.
+                "published": next(
+                    (
+                        view.cluster
+                        for view in overview.clusters
+                        if view.cluster == request.query_params.get("published", "")
+                    ),
+                    "",
+                ),
                 "username": session.username,
                 "role": session.role,
                 "csrf_token": auth.csrf_token(token),

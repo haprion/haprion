@@ -183,8 +183,10 @@ class WhatEachChoiceOfAllowSays(unittest.TestCase):
 
     def test_a_choice_that_adds_to_one_says_so(self) -> None:
         found = self.choices(exception(field="ARGS:q", paths=("/b",)))
-        self.assertEqual(found["field_paths"].note, "Added to the exception on parameter q on /b.")
-        self.assertEqual(found["field"].note, "Replaces the exception on parameter q on /b.")
+        # The mock (26-12-18): the choice's label names the field; one on the same field is told
+        # by its paths, one on another field (here: none) in full.
+        self.assertEqual(found["field_paths"].note, "Added to the exception on /b.")
+        self.assertEqual(found["field"].note, "Replaces the exception on /b.")
         self.assertEqual(found["object"].note, "Replaces the exception on parameter q on /b.")
         self.assertEqual(found["paths"].note, "")
 
@@ -205,9 +207,7 @@ class WhatEachChoiceOfAllowSays(unittest.TestCase):
     def test_what_another_covers_whole_is_off_and_names_it(self) -> None:
         found = self.choices(exception(field="ARGS:q"))
         self.assertFalse(found["field"].enabled)
-        self.assertEqual(
-            found["field"].note, "Already let through by the exception on parameter q, every path."
-        )
+        self.assertEqual(found["field"].note, "Already let through by the exception on every path.")
         self.assertFalse(found["field_paths"].enabled)
         # The whole request is wider than a field: still a choice.
         self.assertTrue(found["paths"].enabled)
@@ -428,9 +428,7 @@ class TheDialogsAndTheTable(EditorTestCase):
             .get("/waf/allow?cluster=alpha&object=shop&rule=942100&field=ARGS:q&path=/a&path=/b")
             .text
         )
-        self.assertIn(
-            '<span class="scope-note">Added to the exception on parameter q on /b.</span>', text
-        )
+        self.assertIn('<span class="scope-note">Added to the exception on /b.</span>', text)
         self.assertIn(
             '<span class="scope-note">Replaces the exception on parameter q on /b.</span>', text
         )

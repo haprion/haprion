@@ -1208,9 +1208,19 @@ def _as_exception(item: Any) -> WafException | None:
     )
 
 
-def _said(name: str, item: Any) -> str:
+def _said(name: str, item: Any, beside: WafException | None = None) -> str:
+    """Where an exception lets through, in words; beside the one being made, only what differs.
+
+    The choice's own label already names the field (the mock, 26-12-18): one on
+    the same field is told by its paths alone.
+    """
+
     seen = _as_exception(item)
-    return waf_scope.where(seen.field, seen.paths, name) if seen is not None else ""
+    if seen is None:
+        return ""
+    if beside is not None and seen.field and seen.field == beside.field:
+        return ", ".join(seen.paths) if seen.paths else "every path"
+    return waf_scope.where(seen.field, seen.paths, name)
 
 
 def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any]) -> ExceptionPlan:
@@ -1230,7 +1240,7 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
     for item in items:
         seen = _as_exception(item)
         if seen is not None and waf_scope.covers_exception(seen, new):
-            return ExceptionPlan("covered", items, (_said(name, item),))
+            return ExceptionPlan("covered", items, (_said(name, item, new),))
     full = ""
     if new.paths:
         for place, item in enumerate(items):
@@ -1238,7 +1248,7 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
             if seen is None or not seen.paths or (seen.rule, seen.field) != (new.rule, new.field):
                 continue
             paths = sorted({*seen.paths, *new.paths})
-            said = _said(name, item)
+            said = _said(name, item, new)
             if len(paths) > MAX_WAF_EXCEPTION_PATHS:
                 full = said
                 break
@@ -1259,7 +1269,7 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
         return ExceptionPlan(
             "separate" if full else "added", [*items, added], (full,) if full else ()
         )
-    replaced_said = tuple(_said(name, items[place]) for place in covered)
+    replaced_said = tuple(_said(name, items[place], new) for place in covered)
     items[covered[0]] = added
     kept = [item for place, item in enumerate(items) if place not in covered[1:]]
     return ExceptionPlan("replaced", kept, replaced_said)

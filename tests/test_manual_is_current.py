@@ -51,6 +51,22 @@ class TheManualIsCurrent(unittest.TestCase):
             with self.subTest(said=said):
                 self.assertIn(said, limits)
 
+    def test_the_manual_says_a_moved_counter_number_and_the_parts_a_rule_reads(self) -> None:
+        """O1-P3-2 and O1-P3-6: the corners the code has, in the present tense."""
+
+        text = " ".join(MANUAL.read_text(encoding="utf-8").split())
+        waf = text[text.index("## The WAF engine") : text.index("## Certificates")]
+        for said in (
+            "the next takes its number, and what the removed one let through in the hours both "
+            "cover shows on the next one's row too",
+            "The part must be one the rule reads",
+            "**Not read.**",
+            "The API gives `not_read` on each exception",
+        ):
+            with self.subTest(said=said):
+                self.assertIn(said, waf)
+        self.assertNotIn("is read as before", waf)
+
     def test_the_manual_names_the_words_a_known_nodes_block_is_met_with(self) -> None:
         """B599: the heading and the button read differently; one word, *update*; the command lists the files."""
 

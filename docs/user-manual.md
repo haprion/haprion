@@ -2531,7 +2531,7 @@ exceptions says it replaces them. Changing only the reason keeps who made it and
 
 **Covered.** An exception that another on the object covers is marked *Covered* beside its kind; the hover
 text names the one that covers it. It can be removed. An object stored with such an exception, or written
-by `haprion-objects apply`, is read as before: the proxy editor warns when you save it, and
+by `haprion-objects apply`, is accepted: the proxy editor warns when you save it, and
 `haprion-objects apply` prints a `WARNING:` line, but nothing is refused. The API gives `covered_by` on each
 exception, with the same words or null.
 
@@ -2570,7 +2570,9 @@ rules refuse.
   carries its counter.
 - What an exception shows starts when it was made or changed, so one that was edited, added to or put in
   another's place shows 0 and counts from there. The counts are kept per hour, so the hour it was made in
-  counts whole.
+  counts whole. The counter's number is the exception's place among those on its rule, so when one is
+  removed the next takes its number, and what the removed one let through in the hours both cover shows on
+  the next one's row too.
 
 **A body longer than the engine reads.** HAProxy hands the engine as much of the body as its buffer holds:
 about 15 kB of 16 kB (`tune.bufsize`). The rest would reach the backend unread, so an attack hidden after

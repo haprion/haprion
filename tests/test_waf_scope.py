@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import unittest
 
 from haprion.proxy_model import WafException
@@ -81,6 +82,53 @@ class ACoveringExceptionLetsThroughWhatTheOtherDoes(unittest.TestCase):
         self.assertEqual(covering_exceptions(listed), {0: 1, 1: 2})
         self.assertEqual(covering_exceptions([]), {})
         self.assertEqual(covering_exceptions([exception()]), {})
+
+
+class FollowingEveryWarningLetsThroughTheSame(unittest.TestCase):
+    """Removing each exception that is named covered leaves an object that lets through what it did (B602)."""
+
+    SCOPES = [
+        exception(rule, field, *paths)
+        for rule in (920230, 942100)
+        for field in ("", "ARGS:q")
+        for paths in ((), ("/a",), ("/a/*",), ("/a/*", "/a/x"), ("/a/x", "/a/*"), ("/b",))
+    ]
+    FINDINGS = [
+        (rule, field, path)
+        for rule in (920230, 942100)
+        for field in ("", "ARGS:q", "ARGS:r")
+        for path in ("/a", "/a/x", "/a/y", "/a/x/y", "/b")
+    ]
+
+    def let_through(self, listed: list[WafException]) -> set[tuple[int, str, str]]:
+        return {
+            (rule, field, path)
+            for rule, field, path in self.FINDINGS
+            if any(covers(e, rule, field, [path]) for e in listed)
+        }
+
+    def check(self, listed: list[WafException]) -> None:
+        covered = covering_exceptions(listed)
+        kept = [e for place, e in enumerate(listed) if place not in covered]
+        self.assertEqual(self.let_through(kept), self.let_through(listed), listed)
+        for place, other in covered.items():
+            self.assertNotEqual(place, other)
+            self.assertTrue(covers_exception(listed[other], listed[place]), listed)
+
+    def test_every_pair_and_every_triple_of_a_small_universe(self) -> None:
+        for size in (1, 2):
+            for listed in itertools.product(self.SCOPES, repeat=size):
+                self.check(list(listed))
+        for listed in itertools.product(self.SCOPES[:12], repeat=3):
+            self.check(list(listed))
+
+    def test_two_that_cover_each_other_mark_only_the_later(self) -> None:
+        wide, wider = exception(942100, "", "/a/*"), exception(942100, "", "/a/*", "/a/x")
+        self.assertEqual(covering_exceptions([wide, wider]), {1: 0})
+        self.assertEqual(covering_exceptions([wider, wide]), {1: 0})
+        same = exception(942100, "", "/a/x", "/a/y"), exception(942100, "", "/a/y", "/a/x")
+        self.assertEqual(covering_exceptions(list(same)), {1: 0})
+        self.assertEqual(len(coverage_warnings("shop", [wide, wider])), 1)
 
 
 class TheWarningSaysWhichIsCoveredAndByWhich(unittest.TestCase):

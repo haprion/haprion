@@ -44,14 +44,22 @@ def covers_exception(covering: WafException, covered: WafException) -> bool:
 
 
 def covering_exceptions(exceptions: Sequence[WafException]) -> dict[int, int]:
-    """For each exception another one covers, its place and the place of the first that does."""
+    """For each exception another one covers, its place and the place of the first that does.
+
+    Two that cover each other let through the same: only the later is
+    covered, by the earlier, so that removing every one this names leaves
+    an object that lets through exactly what it did (B602).
+    """
 
     found: dict[int, int] = {}
     for place, exception in enumerate(exceptions):
         for other, candidate in enumerate(exceptions):
-            if other != place and covers_exception(candidate, exception):
-                found[place] = other
-                break
+            if other == place or not covers_exception(candidate, exception):
+                continue
+            if place < other and covers_exception(exception, candidate):
+                continue
+            found[place] = other
+            break
     return found
 
 

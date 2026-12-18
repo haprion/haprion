@@ -110,7 +110,7 @@ for cluster in $clusters; do
     while IFS=$'\t' read -r name host; do
         [[ -n "$name" ]] || continue
         # -n: the node list is this loop's input, and ssh would read the rest of it.
-        if out="$(sudo -n ssh -n -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
+        if out="$(sudo -n ssh -n -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ConnectTimeout=10 \
                     -i "${KEY_DIR}/${NODE_STATUS_KEY}" "${STATUS_USER}@${host}" 2>&1)"; then
             pass "${name} reports status" "$(head -c 60 <<<"$out")"
         else

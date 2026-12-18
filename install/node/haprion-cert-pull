@@ -217,7 +217,7 @@ pull_authorities() {
         dest="${ca_dir}/${id}.pem"
         log "Fetching CA ${id}..."
         rsync -t --timeout=120 \
-            -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
+            -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o UpdateHostKeys=no" \
             "${REMOTE_USER}@${MANAGER}:ca/${id}.pem" \
             "$candidate" \
             || fail "CA ${id} could not be fetched"
@@ -346,7 +346,7 @@ pull_blocklists() {
         dest="${list_dir}/${name}.lst"
         log "Fetching blocklist ${name}..."
         rsync -t --timeout=120 \
-            -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
+            -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o UpdateHostKeys=no" \
             "${REMOTE_USER}@${MANAGER}:blocklists/${name}.lst" \
             "$candidate" \
             || fail "blocklist ${name} could not be fetched"
@@ -472,7 +472,7 @@ for id in "$@"; do
     log "Fetching ${id}..."
 
     rsync -t --timeout=120 \
-        -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
+        -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o UpdateHostKeys=no" \
         "${REMOTE_USER}@${MANAGER}:${id}.pem" \
         "$candidate" \
         || fail "${id} could not be fetched"

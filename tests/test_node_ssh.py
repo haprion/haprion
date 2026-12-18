@@ -7,7 +7,9 @@ not control, so each case is an answer a hostile or broken one could give.
 
 from __future__ import annotations
 
+import ast
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -143,6 +145,85 @@ class NoOtherCallBuildsItsOwn(unittest.TestCase):
             if self.OWN_SSH.search(line)
         ]
         self.assertEqual(found, [], "build the call with haprion.node_ssh.ssh_argv")
+
+
+class NoSessionLearnsHostKeysOnItsOwn(unittest.TestCase):
+    """K6-1 (code review 2026-12-18): root's ssh must not write known_hosts by itself.
+
+    OpenSSH turns UpdateHostKeys on for the default known_hosts file and writes
+    the node's other keys after any authenticated session. Done inside a node
+    change that rewrites a journaled file, and the recovery stops on it.
+    """
+
+    BASE = Path(__file__).resolve().parents[1]
+    # Where a caller's own options go on top of the shared ones.
+    OPTION_SETS = (
+        (),
+        ("-o", "UserKnownHostsFile=/nonexistent/known_hosts"),
+        (
+            "-o",
+            "UserKnownHostsFile=/nonexistent/known_hosts",
+            "-o",
+            "GlobalKnownHostsFile=/dev/null",
+        ),
+    )
+
+    def effective(self, argv: list[str]) -> dict[str, str]:
+        ssh = shutil.which("ssh")
+        if ssh is None:
+            self.skipTest("no ssh client to ask")
+        completed = subprocess.run(
+            [ssh, "-G", *argv[1:]], capture_output=True, text=True, check=True, timeout=30
+        )
+        return dict(line.split(" ", 1) for line in completed.stdout.splitlines() if " " in line)
+
+    def test_every_argv_builder_asks_for_no_update(self) -> None:
+        for options in self.OPTION_SETS:
+            with self.subTest(options=options):
+                argv = node_ssh.ssh_argv(
+                    "/nonexistent/key", "svc", "node-a.example.com", "request", options=options
+                )
+                self.assertEqual(self.effective(argv)["updatehostkeys"], "false")
+
+    def test_no_caller_sets_the_option_itself_or_builds_the_call(self) -> None:
+        callers = []
+        for root in (self.BASE / "src" / "haprion", self.BASE / "ui" / "src" / "haprion_ui"):
+            for path in sorted(root.rglob("*.py")):
+                if path.name == "node_ssh.py":
+                    continue
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("UpdateHostKeys", text, path.name)
+                for node in ast.walk(ast.parse(text)):
+                    if (
+                        isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "ssh_argv"
+                    ):
+                        callers.append(f"{path.name}:{node.lineno}")
+                    if isinstance(node, ast.Constant) and node.value in (
+                        "/usr/bin/scp",
+                        "/usr/bin/sftp",
+                    ):
+                        self.fail(f"{path.name}:{node.lineno} starts {node.value} itself")
+        # The builders this holds for: every one goes through ssh_argv.
+        self.assertGreaterEqual(len(callers), 8, callers)
+
+    def test_the_scripts_that_run_ssh_as_root_say_it_too(self) -> None:
+        """The node's rsync -e ssh and the install check name ssh and its options as text."""
+
+        found = []
+        for path in sorted((self.BASE / "install").rglob("*")):
+            if not path.is_file() or path.suffix in (".md", ".conf", ".service"):
+                continue
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except UnicodeDecodeError:
+                continue
+            for number, line in enumerate(lines, 1):
+                if "BatchMode=yes" in line and "ssh" in line:
+                    found.append((f"{path.name}:{number}", "UpdateHostKeys=no" in line))
+        self.assertTrue(found)
+        self.assertEqual([where for where, said in found if not said], [])
 
 
 if __name__ == "__main__":

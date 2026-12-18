@@ -37,6 +37,12 @@ SSH = "/usr/bin/ssh"
 # silent is noticed within a minute rather than never (review 2026-10-03, I3):
 # ssh asks every 15 s and gives up after four unanswered.
 #
+# UpdateHostKeys=no (code review 2026-12-18, K6-1): OpenSSH learns the node's
+# other host keys into the default known_hosts after any authenticated session,
+# even one whose forced command failed. Run as root inside a node change, that
+# rewrites a file the change journals, and the recovery then stops on it. The
+# manager pins the key a block carried and changes it only by its own plan.
+#
 SSH_OPTIONS = (
     "-T",
     "-o",
@@ -53,6 +59,8 @@ SSH_OPTIONS = (
     "ServerAliveCountMax=4",
     "-o",
     "LogLevel=ERROR",
+    "-o",
+    "UpdateHostKeys=no",
 )
 #
 # The handshake. A status read keeps it short, because a poll waits on the

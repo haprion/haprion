@@ -925,7 +925,7 @@ touch -r "$SSH_KEY" "$KEY_TIME" || {
 # the run within a minute or two instead of holding the deploy lock for ever.
 #
 rsync -a --delete --timeout=120 \
-    -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
+    -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o UpdateHostKeys=no" \
     "${REMOTE_USER}@${MANAGER}:${REMOTE_PATH}" \
     "${STAGE}/"
 if [[ "$FETCH_WAITS" -ot "$KEY_TIME" ]]; then

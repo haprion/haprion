@@ -730,7 +730,11 @@ class ExceptionRow:
     covered_by: str = ""
     """Where another exception on the object lets through all this one does; empty for none."""
     observed: int = 0
-    """The rule's level where it is above the level the object blocks at; 0 otherwise."""
+    """The rule's level where the proxy only observes it (above what it blocks at, up to what it observes); 0 otherwise."""
+    not_run: int = 0
+    """The rule's level where the proxy does not run it at all (above both levels); 0 otherwise."""
+    runs_to: int = 0
+    """The highest level the proxy runs rules at, where `not_run` is set."""
     edit_href: str = ""
     """Where *Edit* goes; empty where it has nothing to narrow it to."""
     editable: bool = True
@@ -820,12 +824,14 @@ def build_exceptions(
         published = object_exceptions(stored.get(key, "")) or ()
         current = object_exceptions(drafted[key]) or () if key in drafted else published
         counters = _counters(published)
-        blocking = object_paranoia(drafted.get(key) or stored.get(key, ""))
+        document = drafted.get(key) or stored.get(key, "")
+        blocking, observe = object_paranoia(document), object_observe(document)
         covered = covered_by(key[1], current)
         for exception in current:
             rule = rules.get(exception.rule)
             name, explanation = kind(exception.rule // 1000)
             counter = counters.get(exception) if rule is not None else None
+            level = int(getattr(rule, "paranoia", 0) or 0)
             tally = (
                 tallies.get(_counter_scope(key, exception, counter))
                 if counter is not None
@@ -849,7 +855,9 @@ def build_exceptions(
                     clients=tally.clients if tally is not None else 0,
                     last_seen=tally.last_seen if tally is not None else None,
                     covered_by=covered.get(exception, ""),
-                    observed=_observed_level(rule, blocking),
+                    observed=level if blocking < level <= (observe or 0) else 0,
+                    not_run=level if level > max(blocking, observe or 0) else 0,
+                    runs_to=max(blocking, observe or 0),
                     edit_href=_edit_href(key, exception),
                     editable=bool(exception.paths) or (tally is not None and tally.requests > 0),
                 )
@@ -868,13 +876,6 @@ def _edit_href(key: tuple[str, str], exception: ObjectException) -> str:
         *(("path", path) for path in exception.paths),
     ]
     return "/waf/exceptions/edit?" + urlencode(query)
-
-
-def _observed_level(rule: Any, blocking: int) -> int:
-    """The rule's level where it is above the level the object blocks at, else 0."""
-
-    level = int(getattr(rule, "paranoia", 0) or 0)
-    return level if level > blocking else 0
 
 
 def _waf_exceptions(exceptions: Iterable[ObjectException]) -> list[WafException]:

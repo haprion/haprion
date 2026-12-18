@@ -34,10 +34,14 @@ OLD: dict[str, Any] = {"by": "old", "at": "2026-10-01T08:00:00Z"}
 NEW: dict[str, Any] = {"by": "new", "at": "2026-12-18T10:00:00Z"}
 
 
-def document(*exceptions: dict[str, Any], mode: str = "log", paranoia: int = 1) -> str:
+def document(
+    *exceptions: dict[str, Any], mode: str = "log", paranoia: int = 1, observe: int | None = None
+) -> str:
     block: dict[str, Any] = {"mode": mode, "exceptions": list(exceptions)}
     if paranoia != 1:
         block["paranoia"] = paranoia
+    if observe is not None:
+        block["observe"] = observe
     return SHOP + yaml.safe_dump({"waf": block})
 
 
@@ -651,11 +655,27 @@ class TheTableOfExceptions(unittest.TestCase):
         self.assertEqual(covered.covered_by, "Everywhere on shop")
         self.assertEqual((wide.covered_by, other.covered_by), ("", ""))
 
-    def test_a_rule_above_what_the_object_blocks_at_is_observed(self) -> None:
-        rules = {**CATALOG, 942431: replace(CATALOG[942100], id=942431, paranoia=3)}
-        text = document(exception(942431), exception(942100), mode="block", paranoia=2)
-        observed, blocking = self.rows(text, rules)
-        self.assertEqual((observed.observed, blocking.observed), (3, 0))
+    def test_a_rule_the_proxy_observes_is_observed_and_one_it_does_not_run_is_not_run(self) -> None:
+        """P3-9 over level, blocking and observe: where the rule runs, what it does."""
+
+        for level in (1, 2, 3, 4):
+            for blocking in (1, 2, 3):
+                for observe in (None, *(n for n in (2, 3, 4) if n > blocking)):
+                    rules = {**CATALOG, 942431: replace(CATALOG[942100], id=942431, paranoia=level)}
+                    text = document(
+                        exception(942431), mode="block", paranoia=blocking, observe=observe
+                    )
+                    [row] = self.rows(text, rules)
+                    highest = max(blocking, observe or 0)
+                    if level <= blocking:
+                        expected = (0, 0)
+                    elif observe and level <= observe:
+                        expected = (level, 0)
+                    else:
+                        expected = (0, level)
+                    with self.subTest(level=level, blocking=blocking, observe=observe):
+                        self.assertEqual((row.observed, row.not_run), expected)
+                        self.assertEqual(row.runs_to if row.not_run else highest, highest)
 
     def test_edit_is_there_where_it_has_something_to_narrow_to(self) -> None:
         text = document(exception(paths=("/a",)), exception(920350), exception(field="ARGS:q"))
@@ -958,7 +978,7 @@ class TheDialogsAndTheTable(EditorTestCase):
         )
         self.assertLess(text.index(">SQL injection</span>"), text.index(">Covered</span>"))
 
-    def test_a_rule_above_what_the_object_blocks_at_is_marked_observed_as_on_findings(self) -> None:
+    def test_a_rule_above_what_the_object_blocks_and_observes_at_is_marked_not_run(self) -> None:
         rules = {**CATALOG, 942431: replace(CATALOG[942100], id=942431, paranoia=3)}
         with mock.patch("haprion.crs.installed_catalog", return_value=rules):
             text = self.table(
@@ -969,7 +989,23 @@ class TheDialogsAndTheTable(EditorTestCase):
                     paranoia=2,
                 )
             )
-        self.assertEqual(text.count(">Observed · 3</span>"), 1)
+        self.assertEqual(text.count(">Not run · 3</span>"), 1)
+        self.assertNotIn("Observed ·", text)
+
+    def test_the_marks_and_hovers_of_what_the_proxy_runs(self) -> None:
+        rules = {**CATALOG, 942431: replace(CATALOG[942100], id=942431, paranoia=3)}
+        with mock.patch("haprion.crs.installed_catalog", return_value=rules):
+            observed = self.table(document(exception(942431), mode="block", paranoia=2, observe=3))
+            not_run = self.table(document(exception(942431), mode="block", paranoia=2))
+        self.assertEqual(observed.count(">Observed · 3</span>"), 1)
+        self.assertIn("The proxy observes this rule at strictness 3 without blocking", observed)
+        self.assertNotIn("found, not counted", observed)
+        self.assertEqual(not_run.count(">Not run · 3</span>"), 1)
+        self.assertIn(
+            'title="The proxy runs rules up to strictness 2; this exception lets nothing '
+            'through until that is raised."',
+            not_run,
+        )
 
     def test_the_columns_are_as_wide_as_the_mock(self) -> None:
         css = (Path(__file__).parents[1] / "src/haprion_ui/static/app.css").read_text()

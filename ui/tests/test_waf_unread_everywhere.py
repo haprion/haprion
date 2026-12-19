@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from haprion_ui.db import WafCountedPart
 from tests.test_api_changes import ChangesTestCase, saved_row
 from tests.test_editor_page import OBJECTS, SHOP
 
@@ -83,6 +84,7 @@ class EveryPathThatSavesAnException(ChangesTestCase):
             action="save",
             waf_mode="block",
             waf_exceptions=json.dumps([{**e} for e in exceptions]),
+            expected_revision="3" if self.rows and self.rows[0].stage == "draft" else "",
         )
         return answer.status_code != 303, answer.text
 
@@ -107,7 +109,36 @@ class EveryPathThatSavesAnException(ChangesTestCase):
         )
         return answer.status_code != 303, answer.text
 
+    def by_edit(self, exceptions: list[dict[str, Any]]) -> tuple[bool, str]:
+        """*Edit* narrows what it is given to what the counter saw; the rest of the object is carried."""
+
+        del exceptions
+        client = self.editor()
+        patch = mock.patch(
+            "haprion_ui.db.waf_counted_parts", return_value=[WafCountedPart("ARGS:q", "/b", 7)]
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        answer = client.post(
+            "/waf/exceptions/edit",
+            data={
+                "csrf_token": self.token(client),
+                "cluster": "alpha",
+                "object": "shop",
+                "rule": "942100",
+                "field": "ARGS:q",
+                "scope": "c0",
+                "kind_c0": "field_paths",
+                "field_c0": "ARGS:q",
+                "chosen_c0": ["/b"],
+            },
+            follow_redirects=False,
+        )
+        return answer.status_code != 303, answer.text
+
     WAYS = ("by_the_editor", "by_the_api", "by_allow")
+    # What carries an object's own exceptions along without adding one.
+    CARRYING = (*WAYS, "by_edit")
 
     def test_a_new_exception_on_a_collection_its_rule_does_not_read_is_refused_on_every_path(
         self,
@@ -141,6 +172,38 @@ class EveryPathThatSavesAnException(ChangesTestCase):
                 refused, text = getattr(self, way)([READ, UNREAD, added])
                 self.assertFalse(refused, text)
                 self.assertEqual(len(self.saved), 1, way)
+
+    def test_an_exception_the_saved_change_carries_is_read_as_before_on_every_path(self) -> None:
+        """P3-2: what the object already had is its saved change where it has one, on every path.
+
+        The published object lacks the unread exception, as an object saved before the rule set
+        was upgraded, or before it could be read, does; its saved change carries it. The editor
+        and the API compared with the published one and refused what *Allow* and *Edit*, which
+        read the saved change, took.
+        """
+
+        self.holds(with_waf(READ))
+        self.rows = [saved_row(yaml=with_waf(READ, UNREAD), revision=3)]
+        added = {"rule": 942100, "field": "ARGS:other"}
+        for way in self.CARRYING:
+            with self.subTest(way=way):
+                self.saved.clear()
+                refused, text = getattr(self, way)([READ, UNREAD, added])
+                self.assertFalse(refused, text)
+                self.assertEqual(len(self.saved), 1, way)
+
+    def test_an_exception_only_a_draft_carries_is_new_on_every_path(self) -> None:
+        """P3-2: a draft is unfinished work and may carry just what is being saved now."""
+
+        self.holds(with_waf(READ))
+        self.rows = [saved_row(yaml=with_waf(READ, UNREAD), stage="draft", revision=3)]
+        for way in ("by_the_editor", "by_the_api"):
+            with self.subTest(way=way):
+                self.saved.clear()
+                refused, text = getattr(self, way)([READ, UNREAD])
+                self.assertTrue(refused, text)
+                self.assertIn(SENTENCE, text.replace("&gt;", ">"))
+                self.assertEqual(self.saved, [], way)
 
     def test_the_editor_does_not_say_of_a_stored_exception_that_it_is_new(self) -> None:
         # Opened, and answered to Check: the page's own check reads the stored object too.
@@ -220,28 +283,53 @@ class EveryPathThatSavesAnException(ChangesTestCase):
         refused = self.send("PUT", "/clusters/alpha/objects/bazaar", body=worse)
         self.assertEqual(refused.status_code, 400, refused.text)
 
-    def test_every_check_of_a_document_says_under_which_name_it_was_stored(self) -> None:
-        """A way to check a document that does not pass `stored_name` reads a renamed object under
-        its new name, as nothing; so each call is counted here and must pass it."""
+    def test_every_check_of_a_document_asks_earlier_document_what_the_object_had(self) -> None:
+        """P3-2: a way to check a document that works out for itself what the object already had
+        reads it by another rule than the rest; each function that checks one calls
+        `earlier_document` and hands on both what it gives (`stored`, `stored_name`)."""
 
         source = Path(__file__).resolve().parents[1] / "src" / "haprion_ui"
-        found: dict[str, list[bool]] = {}
+        found: dict[str, list[tuple[bool, bool]]] = {}
         for path in sorted(source.rglob("*.py")):
-            for call in ast.walk(ast.parse(path.read_text())):
-                if (
-                    isinstance(call, ast.Call)
-                    and isinstance(call.func, ast.Attribute)
-                    and call.func.attr in ("check", "check_document")
-                    and isinstance(call.func.value, ast.Name)
-                    and call.func.value.id in ("editor_module", "editor")
-                ):
-                    found.setdefault(str(path.relative_to(source)), []).append(
-                        any(keyword.arg == "stored_name" for keyword in call.keywords)
-                    )
+            for function in ast.walk(ast.parse(path.read_text())):
+                if not isinstance(function, ast.FunctionDef):
+                    continue
+                calls = [call for call in ast.walk(function) if isinstance(call, ast.Call)]
+                asks = any(
+                    isinstance(call.func, ast.Name) and call.func.id == "earlier_document"
+                    for call in calls
+                )
+                for call in calls:
+                    if (
+                        isinstance(call.func, ast.Attribute)
+                        and (
+                            call.func.attr in ("check", "check_document")
+                            and isinstance(call.func.value, ast.Name)
+                            and call.func.value.id in ("editor_module", "editor")
+                            or call.func.attr == "unread_new_in"
+                        )
+                        and path.name != "editor.py"
+                    ):
+                        names = {keyword.arg for keyword in call.keywords}
+                        hands = {"stored", "stored_name"} <= names or "before_name" in names
+                        found.setdefault(str(path.relative_to(source)), []).append((asks, hands))
         self.assertEqual(
             found,
-            {"editor_flow.py": [True, True], "api/changes.py": [True]},
+            {
+                "editor_flow.py": [(True, True), (True, True)],
+                "api/changes.py": [(True, True)],
+                "finished_change.py": [(True, True)],
+            },
         )
+
+    def test_no_ui_path_reads_the_draft_for_what_an_object_had(self) -> None:
+        """P3-2: `earlier_document` never looks at `work.draft`."""
+
+        source = (
+            Path(__file__).resolve().parents[1] / "src" / "haprion_ui" / "saved_work.py"
+        ).read_text()
+        function = source[source.index("def earlier_document") : source.index("def _settled_row")]
+        self.assertNotIn(".draft", function)
 
     def test_edit_cannot_make_one_either(self) -> None:
         client = self.editor()

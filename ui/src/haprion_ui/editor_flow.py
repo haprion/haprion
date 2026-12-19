@@ -86,8 +86,8 @@ from haprion_ui.refusals import refusal_page
 from haprion_ui.saved_work import (
     ObjectsReading,
     ObjectWork,
+    earlier_document,
     reading_head,
-    renamed_from,
     saved_network_rows,
     settled_changes,
     settled_draft,
@@ -581,8 +581,7 @@ def editor_page(
     # What the object already had, read under the name it had: a saved rename is the same
     # object (B606), and Check on its page says what Save will say.
     #
-    was = renamed_from(work, name, (view.name for view in state.stored))
-    before = next((view for view in state.stored if view.name == (was or name)), None)
+    before, before_name = earlier_document(state.stored, work, name)
     unexpressible = ""
     #
     # Whether this page is an answer to a question about the object. Read
@@ -697,8 +696,8 @@ def editor_page(
         fields,
         state.choices,
         others=tuple((view.name, view.document) for view in state.stored),
-        stored=before.document if before is not None else None,
-        stored_name=was or name,
+        stored=before,
+        stored_name=before_name,
     )
     dns_form = fields.get("protocol") == "dns"
     #
@@ -1336,11 +1335,9 @@ def editor_submit(
     # The document the object had before, read under its own name: a rename in the
     # editor is the same object, so what it already had is read as before (B606).
     #
-    before = next(
-        (view.document for view in state.stored if view.name == (replaces or object_id)), None
-    )
+    before, before_name = earlier_document(state.stored, work, object_id, replaces)
     result = editor_module.check(
-        form.fields(), state.choices, stored=before, stored_name=replaces or object_id
+        form.fields(), state.choices, stored=before, stored_name=before_name
     )
     if result.about_the_object:
         return editor_page(

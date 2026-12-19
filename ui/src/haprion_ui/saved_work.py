@@ -191,6 +191,29 @@ def renamed_from(work: ObjectWork, name: str, published: Iterable[str]) -> str |
     return replaces
 
 
+def earlier_document(
+    stored: Iterable[Any], work: ObjectWork | None, name: str, replaces: str | None = None
+) -> tuple[str | None, str]:
+    """What a change to the object starts from, and the name that document is stored under (B605, B606).
+
+    The saved change where the object has one, else the published document
+    under the name it had: `replaces`, or the name its saved work renames
+    (`renamed_from`), or `name`. What a person did not add in this change is not
+    new - so a new WAF exception is told from one the object already had by this
+    document, on every path that saves one. Never the draft, which is
+    unfinished work and may carry just the exception being saved.
+    """
+
+    saved = work.saved if work is not None else None
+    if saved is not None and not saved.deleted:
+        return saved.yaml, saved.object_id
+    published = {view.name: view.document for view in stored}
+    if not replaces and work is not None:
+        replaces = renamed_from(work, name, published)
+    held = replaces if replaces in published else name
+    return published.get(held), held
+
+
 def _settled_row(
     connection: Any, cluster: str, row: db.ProxyDraft, reading: ObjectsReading
 ) -> db.ProxyDraft | None:

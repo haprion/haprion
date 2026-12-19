@@ -53,7 +53,7 @@ from haprion_ui.reading import (
     listed_clusters,
     read_source,
 )
-from haprion_ui.saved_work import ObjectWork, renamed_from, settled_work
+from haprion_ui.saved_work import ObjectWork, earlier_document, settled_work
 
 router = APIRouter(tags=["changes"])
 
@@ -255,7 +255,7 @@ def checked_document(
     as the editor reads it (B606).
     """
 
-    was = renamed_from(work, name, (view.name for view in state.stored)) if work else None
+    before, before_name = earlier_document(state.stored, work, name)
 
     try:
         document = dnsdist_config.with_addresses(name, text, resolve_socket.lookup)
@@ -268,8 +268,8 @@ def checked_document(
         name,
         document,
         state.choices,
-        stored=next((view.document for view in state.stored if view.name == (was or name)), None),
-        stored_name=was or name,
+        stored=before,
+        stored_name=before_name,
     )
     if preview.about_the_object:
         raise _bad(preview.problem or "The document is not an object.")

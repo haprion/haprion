@@ -23,7 +23,7 @@ from haprion_ui import db
 from haprion_ui import editor as editor_module
 from haprion_ui.db import AuthenticatedSession
 from haprion_ui.editor_flow import EditorState, carried_base, hold_cluster_changes, state_reading
-from haprion_ui.saved_work import settled_work
+from haprion_ui.saved_work import earlier_document, settled_work
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,10 @@ def apply(
     # nothing through (B605): refused here as the editor and `haprion-objects
     # apply` refuse it. What the object already has is read as before.
     #
-    if refused := waf_scope.unread_new_in(name, document, base, crs.installed_reads()):
+    before, before_name = earlier_document(state.stored, work, name)
+    if refused := waf_scope.unread_new_in(
+        name, document, before, crs.installed_reads(), before_name=before_name
+    ):
         return Applied(refused[0], False)
     if editor_module.unchanged(document, base):
         return Applied(None, False)

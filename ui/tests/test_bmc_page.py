@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import tempfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -276,6 +277,27 @@ class AddingABmc(BmcPageTestCase):
         page = self.check(self.writing_client(), address="bmc 01").text
 
         self.assertIn("bmc 01 is not a name or address.", page)
+        self.assertEqual(self.asked, [])
+
+    def test_an_id_the_registry_would_not_take_is_said_without_the_text_of_the_address(
+        self,
+    ) -> None:
+        """O3-F4: the page's own sentence, on check and on save; `address_of` takes the same
+        names today, so the branch is reached by making the registry's rule say no."""
+
+        client = self.writing_client()
+        text = "zz-typed.example.net"
+        for name, ask in (("check", self.check), ("save", self.save)):
+            with (
+                self.subTest(post=name),
+                mock.patch("haprion_ui.pages.certificate_bmc.is_bmc_id", return_value=False),
+            ):
+                page = ask(client, address=text).text
+                spoken = re.sub(r'value="[^"]*"', "", page)
+                self.assertIn(
+                    "The address is not a name or IPv4 address a receiver can have.", spoken
+                )
+                self.assertNotIn(text, spoken)
         self.assertEqual(self.asked, [])
 
     def test_save_writes_what_was_confirmed_with_its_certificate_and_queues_nothing(

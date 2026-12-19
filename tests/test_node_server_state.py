@@ -23,6 +23,7 @@ import socket as socket_module
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -116,6 +117,9 @@ class RunningHaproxy(unittest.TestCase):
             ("CONFIG_DIR", self.root / "conf.d"),
             ("CONFIG_PENDING", self.root / "pending"),
             ("UNAPPLIED", self.root / "unapplied"),
+            ("WORKER_FILE", self.root / "worker"),
+            ("RELOADING", self.root / "reloading"),
+            ("PROC", self.root / "proc"),
             ("SYSTEMCTL", str(systemctl)),
         ):
             setattr(self.helper, name, value)
@@ -343,6 +347,455 @@ class AReloadCountsOnlyWhenANewWorkerAnswers(RunningHaproxy):
 
         self.assertEqual(code, 0, out)
         self.assertNotEqual(self.helper.worker_pid(self.helper.ask(["show info"])), before)
+
+
+@unittest.skipUnless(HAPROXY, "haproxy is not installed where the tests run")
+class KeptStates(RunningHaproxy):
+    """Three kept states on two backends, and ways to replace the worker under them."""
+
+    KEPT = {WEB_A: "drain", WEB_B: "maint", API: "drain"}
+    FLAGS = {"drain": 0x08, "maint": 0x01}
+
+    def keep_all(self) -> None:
+        for guid, state in self.KEPT.items():
+            code, out = self.run_helper("set", guid, state)
+            self.assertEqual(code, 0, out)
+
+    def worker(self) -> str:
+        pid: str | None = self.helper.worker_pid(self.helper.ask(["show info"]))
+        assert pid is not None
+        return pid
+
+    def signal_master(self) -> str:
+        """What the unit's `kill -USR2` does; returns once another worker answers."""
+
+        before = self.worker()
+        os.kill(int((self.root / "pid").read_text().split()[0]), signal.SIGUSR2)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                if self.worker() != before:
+                    return before
+            except self.helper.Unavailable:
+                pass
+            time.sleep(0.02)
+        self.fail("no new worker")
+
+    def holds_every_kept_state(self) -> bool:
+        located = {
+            WEB_A: ("mgd-shop-web", "s1"),
+            WEB_B: ("mgd-shop-web", "s2"),
+            API: ("mgd-api", "s1"),
+        }
+        return all(
+            self.state_of(*located[guid]) & self.FLAGS[state] for guid, state in self.KEPT.items()
+        )
+
+    def unapplied(self) -> dict[str, str]:
+        if not self.helper.UNAPPLIED.exists():
+            return {}
+        servers: dict[str, str] = json.loads(self.helper.UNAPPLIED.read_text())["servers"]
+        return servers
+
+
+@unittest.skipUnless(HAPROXY, "haproxy is not installed where the tests run")
+class ReloadsFromOutside(KeptStates):
+    """B610: the haproxy package reloads on an upgrade; the drop-in's `ExecReload` runs `after-reload`."""
+
+    def test_the_reload_drops_every_state_and_after_reload_puts_each_back(self) -> None:
+        self.keep_all()
+        saved = self.helper.read_worker()
+        self.assertEqual(saved, self.worker(), "set records the worker it set on")
+
+        replaced = self.signal_master()
+
+        self.assertEqual(replaced, saved)
+        self.assertFalse(self.holds_every_kept_state(), "control: the reload dropped them")
+        code, out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.holds_every_kept_state())
+        self.assertEqual(self.unapplied(), {})
+        self.assertEqual(self.helper.read_worker(), self.worker())
+
+    def test_after_reload_waits_for_the_worker_that_replaces_the_one_it_saved(self) -> None:
+        """The signal is sent and the new worker is not up yet: the saved pid is what is waited past."""
+
+        self.keep_all()
+        self.helper.NO_PID_WAIT_SECONDS = 0
+        before = self.worker()
+        os.kill(int((self.root / "pid").read_text().split()[0]), signal.SIGUSR2)
+
+        code, out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 0, out)
+        self.assertNotEqual(self.worker(), before)
+        self.assertTrue(self.holds_every_kept_state())
+
+    def test_without_a_saved_pid_it_waits_for_the_worker_to_start_and_puts_back(self) -> None:
+        self.keep_all()
+        self.helper.WORKER_FILE.unlink()
+        self.signal_master()
+
+        code, out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.holds_every_kept_state())
+        self.assertEqual(self.helper.read_worker(), self.worker())
+
+    def test_a_reload_with_nothing_kept_still_records_the_new_worker(self) -> None:
+        """Or a later `set` and reload would wait past a pid that is long gone."""
+
+        self.run_helper("set", WEB_A, "ready")
+        self.signal_master()
+
+        code, out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.helper.read_worker(), self.worker())
+
+    def replace_worker(self, way: str) -> None:
+        if way == "outside":
+            self.signal_master()
+        elif way == "start":
+            self.process.send_signal(signal.SIGTERM)
+            self.process.wait(timeout=10)
+            self.process = subprocess.Popen(  # fixed binary, scratch configuration
+                [HAPROXY, "-W", "-f", str(self.config), "-p", str(self.root / "pid")],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self.wait_for_socket()
+
+    COMMAND = {"start": "reapply", "reload": "reload", "outside": "after-reload"}
+
+    def test_every_way_that_replaces_the_worker_puts_each_state_back_or_writes_it(self) -> None:
+        """The invariant over the whole set: start, the helper's reload, a reload from outside."""
+
+        for way, command in self.COMMAND.items():
+            with self.subTest(way):
+                self.keep_all()
+                self.replace_worker(way)
+
+                code, out = self.run_helper(command)
+
+                self.assertEqual(code, 0, out)
+                self.assertTrue(self.holds_every_kept_state())
+                self.assertEqual(self.unapplied(), {})
+                self.assertEqual(self.helper.read_worker(), self.worker())
+        self.helper.WAIT_FOR_WORKER_SECONDS = 0.3
+        for way, command in self.COMMAND.items():
+            with self.subTest(f"{way}, socket unanswered"):
+                self.keep_all()
+                self.replace_worker(way)
+                real = self.helper.ADMIN_SOCKET
+                self.helper.ADMIN_SOCKET = str(self.root / "absent.sock")
+                try:
+                    code, _out = self.run_helper(command)
+                finally:
+                    self.helper.ADMIN_SOCKET = real
+
+                self.assertEqual(code, 0 if way == "reload" else 1)
+                self.assertEqual(self.unapplied(), self.KEPT)
+                self.assertIsNone(self.helper.read_worker(), "the next one waits past no stale pid")
+                self.helper.record_unapplied({})
+
+    def test_a_new_worker_that_never_starts_leaves_the_old_one_holding_and_no_alarm(self) -> None:
+        self.keep_all()
+        held = socket_module.socket(socket_module.AF_INET, socket_module.SOCK_STREAM)
+        self.addCleanup(held.close)
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        with self.config.open("a") as config:
+            config.write(
+                f"frontend held\n    bind 127.0.0.1:{held.getsockname()[1]}\n"
+                "    default_backend mgd-api\n"
+            )
+        self.helper.WAIT_FOR_WORKER_SECONDS = 0.5
+        before = self.worker()
+        os.kill(int((self.root / "pid").read_text().split()[0]), signal.SIGUSR2)
+
+        code, out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.worker(), before, "the master kept the old worker")
+        self.assertEqual(self.unapplied(), {})
+        self.assertTrue(self.holds_every_kept_state())
+
+    def test_a_worker_that_never_changes_and_does_not_hold_a_state_is_reported(self) -> None:
+        self.keep_all()
+        self.helper.WAIT_FOR_WORKER_SECONDS = 0.3
+        original = self.helper.ask
+        original(["set server mgd-shop-web/s1 state ready"])
+
+        def ask(commands: list[str]) -> str:
+            return str(original([c for c in commands if "mgd-shop-web/s1" not in c]))
+
+        self.helper.ask = ask
+
+        code, out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.unapplied(), {WEB_A: "drain"})
+
+    def test_a_reload_the_helper_makes_is_left_to_it(self) -> None:
+        """The marker: no second putting back, and no waiting for the lock the helper holds."""
+
+        self.keep_all()
+        self.signal_master()
+        command = self.root / "proc" / "4242" / "cmdline"
+        command.parent.mkdir(parents=True)
+        command.write_bytes(b"/usr/bin/python3\0/usr/sbin/haprion-server-state\0reload\0")
+        self.helper.RELOADING.write_text("4242\n")
+        held = self.helper.lock()
+        self.addCleanup(os.close, held)
+        self.helper.LOCK_SECONDS = 1
+
+        code, out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 0, out)
+        self.assertFalse(self.holds_every_kept_state(), "left to the helper that holds the lock")
+
+        self.helper.RELOADING.unlink()
+        code, _out = self.run_helper("after-reload")
+        self.assertEqual(code, 1, "without the marker it waits for the lock, and gives up")
+
+    def test_the_helper_s_own_reload_through_the_unit_does_not_lock_itself(self) -> None:
+        """`systemctl reload` runs the `ExecReload` lines while `reload` holds the lock."""
+
+        self.keep_all()
+        inner: list[int] = []
+        helper = self.helper
+        self.helper.LOCK_SECONDS = 2
+        test = self
+
+        class Shim:
+            @staticmethod
+            def run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                test.signal_master()
+                inner.append(helper.main(["after-reload"]))
+                return subprocess.CompletedProcess(argv, 0)
+
+            CompletedProcess = subprocess.CompletedProcess
+            TimeoutExpired = subprocess.TimeoutExpired
+
+        self.helper.subprocess = Shim
+        command = self.root / "proc" / str(os.getpid()) / "cmdline"
+        command.parent.mkdir(parents=True)
+        command.write_bytes(b"/usr/bin/python3\0/usr/sbin/haprion-server-state\0reload\0")
+
+        code, out = self.run_helper("reload")
+
+        self.assertEqual((code, inner), (0, [0]), out)
+        self.assertTrue(self.holds_every_kept_state())
+        self.assertFalse(self.helper.RELOADING.exists())
+
+    def test_a_marker_a_crash_left_is_ignored_and_removed(self) -> None:
+        for text, command in (
+            ("999999\n", None),
+            ("4243\n", b"/usr/sbin/sshd\0-D\0"),
+            ("not a pid\n", None),
+        ):
+            with self.subTest(text):
+                self.keep_all()
+                self.signal_master()
+                self.helper.RELOADING.write_text(text)
+                if command is not None:
+                    path = self.root / "proc" / "4243" / "cmdline"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(command)
+
+                code, out = self.run_helper("after-reload")
+
+                self.assertEqual(code, 0, out)
+                self.assertTrue(self.holds_every_kept_state())
+                self.assertFalse(self.helper.RELOADING.exists())
+
+    def test_a_set_that_holds_the_lock_finishes_first(self) -> None:
+        self.keep_all()
+        self.signal_master()
+        held = self.helper.lock()
+        threading.Timer(0.4, os.close, args=(held,)).start()
+        started = time.monotonic()
+
+        code, out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 0, out)
+        self.assertGreaterEqual(time.monotonic() - started, 0.3)
+        self.assertTrue(self.holds_every_kept_state())
+
+    def test_a_check_that_fails_stops_the_chain_before_any_worker_changes(self) -> None:
+        """systemd runs the `ExecReload` lines in order and stops at the first that fails."""
+
+        self.keep_all()
+        before = self.worker()
+        broken = self.root / "broken.cfg"
+        broken.write_text("this is not a haproxy configuration\n")
+        chain = (
+            [HAPROXY, "-c", "-f", str(broken)],
+            ["kill", "-USR2", (self.root / "pid").read_text().split()[0]],
+            [sys.executable, str(HELPER), "after-reload"],
+        )
+        ran = 0
+        for line in chain:
+            done = subprocess.run(line, capture_output=True, check=False)
+            ran += 1
+            if done.returncode != 0:
+                break
+
+        self.assertEqual(ran, 1)
+        self.assertEqual(self.worker(), before)
+        self.assertTrue(self.holds_every_kept_state())
+
+
+@unittest.skipUnless(HAPROXY, "haproxy is not installed where the tests run")
+class WhatHaproxyDoesNotHold(KeptStates):
+    """`unapplied --json`: the kept states HAProxy does not hold now, compared with HAProxy."""
+
+    def unapplied_json(self) -> tuple[int, dict[str, str]]:
+        code, out = self.run_helper("unapplied", "--json")
+        servers: dict[str, str] = json.loads(out)["servers"] if out else {}
+        return code, servers
+
+    def test_nothing_kept_is_nothing_unapplied_without_asking_haproxy(self) -> None:
+        self.helper.ADMIN_SOCKET = str(self.root / "absent.sock")
+
+        self.assertEqual(self.unapplied_json(), (0, {}))
+
+    def test_every_state_lost_to_a_reload_is_listed_and_a_held_one_is_not(self) -> None:
+        self.keep_all()
+        self.assertEqual(self.unapplied_json(), (0, {}))
+        self.signal_master()
+
+        self.assertEqual(self.unapplied_json(), (0, self.KEPT))
+        self.run_helper("after-reload")
+        self.assertEqual(self.unapplied_json(), (0, {}))
+
+    def test_a_state_lost_any_other_way_is_listed(self) -> None:
+        """Whatever took it - a hand on the socket, here - and the other kind: maint held as drain."""
+
+        self.keep_all()
+        self.helper.ask(["set server mgd-shop-web/s1 state ready"])
+        self.helper.ask(["set server mgd-shop-web/s2 state drain"])
+
+        self.assertEqual(self.unapplied_json(), (0, {WEB_A: "drain", WEB_B: "maint"}))
+
+    def test_it_only_reads(self) -> None:
+        self.keep_all()
+        self.signal_master()
+        before = {
+            path.name: path.read_bytes()
+            for path in sorted(self.root.iterdir())
+            if path.is_file() and path.name not in ("pid",)
+        } | {"state": self.helper.STATE_FILE.read_bytes()}
+
+        self.unapplied_json()
+
+        after = {
+            path.name: path.read_bytes()
+            for path in sorted(self.root.iterdir())
+            if path.is_file() and path.name not in ("pid",)
+        } | {"state": self.helper.STATE_FILE.read_bytes()}
+        self.assertEqual(before, after)
+
+    def test_a_lock_in_use_answers_with_the_file_and_does_not_wait(self) -> None:
+        self.keep_all()
+        self.signal_master()
+        self.helper.record_unapplied({WEB_B: "maint"})
+        held = self.helper.lock()
+        self.addCleanup(os.close, held)
+        started = time.monotonic()
+
+        self.assertEqual(self.unapplied_json(), (0, {WEB_B: "maint"}))
+
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_a_socket_that_does_not_answer_is_an_error_not_an_empty_answer(self) -> None:
+        self.keep_all()
+        self.helper.ADMIN_SOCKET = str(self.root / "absent.sock")
+
+        code, servers = self.unapplied_json()
+
+        self.assertEqual((code, servers), (self.helper.EXIT_UNAVAILABLE, {}))
+
+    def test_a_server_the_configuration_no_longer_has_is_not_reported(self) -> None:
+        self.keep_all()
+        self.write([(WEB_A, "127.0.0.1", 18581)])
+
+        self.assertEqual(self.unapplied_json(), (0, {}))
+
+    def test_only_the_json_form_is_a_command(self) -> None:
+        for argv in (
+            ("unapplied",),
+            ("unapplied", "--yaml"),
+            ("unapplied", "--json", "x"),
+            ("after-reload", "x"),
+        ):
+            with self.subTest(argv):
+                self.assertEqual(self.run_helper(*argv)[0], self.helper.EXIT_USAGE)
+
+
+class TheDropInKeepsThePackagesReloadLines(unittest.TestCase):
+    """B610: the drop-in `04-node-prepare` writes adds a line after the unit's; it does not reset them."""
+
+    PACKAGE = (
+        "[Service]\n"
+        "ExecStartPre=/usr/sbin/haproxy -Ws -f $CONFIG -f $CFGDIR -c -q $EXTRAOPTS\n"
+        "ExecStart=/usr/sbin/haproxy -Ws -f $CONFIG -f $CFGDIR -p $PIDFILE $EXTRAOPTS\n"
+        "ExecReload=/usr/sbin/haproxy -Ws -f $CONFIG -f $CFGDIR -c $EXTRAOPTS\n"
+        "ExecReload=/bin/kill -USR2 $MAINPID\n"
+    )
+
+    @staticmethod
+    def written() -> str:
+        found = re.search(
+            r'install_file "\$HAPROXY_DROPIN" root:root 644 "(.*?)"\n',
+            INSTALLER.read_text(),
+            re.DOTALL,
+        )
+        assert found, "04-node-prepare no longer writes the drop-in where the test looks"
+        return found.group(1).replace("${SBIN}", "/usr/sbin")
+
+    def merged(self, dropin: str) -> list[str]:
+        analyze = shutil.which("systemd-analyze")
+        if not analyze:
+            self.skipTest("systemd-analyze is not installed where the tests run")
+        root = Path(tempfile.mkdtemp(prefix="dropin-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        unit = root / "etc" / "systemd" / "system"
+        (unit / "haproxy.service.d").mkdir(parents=True)
+        (unit / "haproxy.service").write_text(self.PACKAGE)
+        (unit / "haproxy.service.d" / "haprion-server-state.conf").write_text(dropin)
+        done = subprocess.run(
+            [analyze, f"--root={root}", "cat-config", "systemd/system/haproxy.service"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return [line for line in done.stdout.splitlines() if line.startswith("ExecReload=")]
+
+    def test_after_reload_stands_after_the_packages_lines_and_nothing_is_reset(self) -> None:
+        lines = self.merged(self.written())
+
+        self.assertEqual(
+            lines,
+            [
+                "ExecReload=/usr/sbin/haproxy -Ws -f $CONFIG -f $CFGDIR -c $EXTRAOPTS",
+                "ExecReload=/bin/kill -USR2 $MAINPID",
+                "ExecReload=-/usr/sbin/haprion-server-state after-reload",
+            ],
+        )
+        self.assertNotIn("ExecReload=", lines, "an empty ExecReload= resets the list")
+
+    def test_a_drop_in_that_reset_the_list_is_what_this_test_would_catch(self) -> None:
+        lines = self.merged(
+            "[Service]\nExecReload=\nExecReload=-/usr/sbin/haprion-server-state after-reload\n"
+        )
+
+        self.assertIn("ExecReload=", lines)
+
+    def test_the_start_line_is_still_there(self) -> None:
+        self.assertIn("ExecStartPost=-/usr/sbin/haprion-server-state reapply", self.written())
 
 
 @unittest.skipUnless(HAPROXY, "haproxy is not installed where the tests run")
@@ -846,6 +1299,33 @@ class TheTriggerValidatesBeforeSudo(unittest.TestCase):
                 done = self.trigger(request)
                 self.assertEqual(done.returncode, 64)
                 self.assertEqual(done.stdout, "")
+
+    def test_the_commands_of_the_unit_and_the_status_are_not_reachable(self) -> None:
+        """B610: `after-reload` and `unapplied` are for root's own callers; the key gets no more."""
+
+        for request in (
+            "after-reload",
+            "unapplied",
+            "unapplied --json",
+            "reload",
+            "reapply",
+            "server-state after-reload",
+            "server-state unapplied --json",
+            "update-certs shop.example.com",
+        ):
+            with self.subTest(request):
+                done = self.trigger(request)
+                self.assertEqual(done.returncode, 64)
+                self.assertEqual(done.stdout, "")
+
+    def test_sudo_lets_the_key_run_only_the_three_commands(self) -> None:
+        rules = re.findall(
+            r"^\$\{TRIGGER_USER\} ALL=\(root\) NOPASSWD: \$\{SBIN\}/haprion-server-state (\S+)",
+            (BASE / "install" / "04-node-prepare").read_text(),
+            re.MULTILINE,
+        )
+
+        self.assertEqual(sorted(rules), ["block", "set", "unblock"])
 
     def test_anything_else_is_refused_and_never_reaches_sudo(self) -> None:
         for request in (

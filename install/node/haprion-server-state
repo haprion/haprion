@@ -4,6 +4,8 @@
     haprion-server-state set <guid> <ready|drain|maint>
     haprion-server-state reload
     haprion-server-state reapply
+    haprion-server-state after-reload
+    haprion-server-state unapplied --json
     haprion-server-state update-certs <certificate-id>...
     haprion-server-state update-lists <blocklist>...
     haprion-server-state unblock <object> <address>...
@@ -13,7 +15,10 @@ Runs as root. `set` is what the manager asks for, through the trigger account's
 forced command (`haprion-server-state-trigger`), which validated the words
 before sudo; they are validated again here. `reload` replaces every
 `systemctl reload haproxy` on the node, and `reapply` runs when HAProxy starts
-(a drop-in on haproxy.service).
+(a drop-in on haproxy.service). `after-reload` is that drop-in's `ExecReload`
+line, for a reload that did not go through `reload` - the haproxy package's
+own, on an upgrade. `unapplied` says which kept states HAProxy does not hold
+now; it only reads, and the trigger account cannot reach it.
 
 **A server is named by its GUID**, `srv:<object>.<digest>`, which the generator
 derives from the server's address and port. HAProxy's own name for it - `s1`,
@@ -44,7 +49,18 @@ object on port 22 beside sshd, on every node, for two days). A reload counts
 only once a new worker answers; otherwise it fails with HAProxy's own reason
 and the deploy rolls back.
 
-One lock covers `set` and `reload`/`reapply`, so a drain asked for during a
+**`after-reload` covers a reload nobody here asked for.** The haproxy package's
+postinst runs `invoke-rc.d haproxy reload` when it upgrades the package
+(measured 26-12-19: the worker's pid changes and every drain is gone), and
+`systemctl reload haproxy` by hand does the same. The drop-in adds this
+command after the unit's own `ExecReload` lines. It cannot know the pid of the
+worker the signal replaced, so `put_back` saves the pid of the worker it last
+checked (`WORKER_FILE`) and this waits for another one. `reload` writes
+`RELOADING` while it runs `systemctl reload`, whose `ExecReload` lines call
+`after-reload` too: that one sees the marker and leaves the putting back to
+`reload`, which holds the lock - waiting for it would wait for itself.
+
+One lock covers `set` and `reload`/`reapply`/`after-reload`, so a drain asked for during a
 deploy is either in the file the reload reads or set on the new worker, never
 lost between the two.
 
@@ -239,6 +255,18 @@ CONFIG_PENDING = Path("/run/haprion-pull-deploy.pending")
 # reboot is a start, and the start puts every kept state back or writes this.
 #
 UNAPPLIED = Path("/run/haprion-server-state.unapplied")
+#
+# The pid of the HAProxy worker the kept states were last checked on, written
+# by `put_back` (and `set`): `after-reload` waits for another pid. And the
+# marker `reload` keeps while it runs `systemctl reload` - its own pid, so that
+# a marker a crash left behind is told from one in use.
+#
+WORKER_FILE = Path("/run/haprion-server-state.worker")
+RELOADING = Path("/run/haprion-server-state.reloading")
+PROC = Path("/proc")
+# How long `after-reload` waits when it has no pid to wait for: the worker's
+# start-up, which is about 30 ms (measured).
+NO_PID_WAIT_SECONDS = 1.0
 SYSTEMCTL = "/usr/bin/systemctl"
 JOURNALCTL = "/usr/bin/journalctl"
 MAX_ALERTS = 10
@@ -455,6 +483,52 @@ def read_unapplied() -> dict[str, str]:
     return dict(servers) if isinstance(servers, dict) else {}
 
 
+def read_worker() -> str | None:
+    try:
+        text = WORKER_FILE.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return None
+    return text if _digits(text) else None
+
+
+def write_worker(pid: str | None) -> None:
+    """Record the worker the kept states were checked on; no pid forgets it."""
+
+    if pid is None:
+        WORKER_FILE.unlink(missing_ok=True)
+        return
+    handle, temporary = tempfile.mkstemp(dir=WORKER_FILE.parent, prefix=".server-state-worker.")
+    try:
+        with os.fdopen(handle, "w", encoding="ascii") as stream:
+            stream.write(f"{pid}\n")
+        os.replace(temporary, WORKER_FILE)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def reload_in_progress() -> bool:
+    """Whether `reload` runs now: the marker names a live process that is this helper.
+
+    A marker a crash left is removed. The process is looked at by its command
+    line, so that a pid another program was given since does not count.
+    """
+
+    try:
+        text = RELOADING.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return False
+    if _digits(text):
+        try:
+            command = (PROC / text / "cmdline").read_bytes()
+        except OSError:
+            command = b""
+        if b"haprion-server-state" in command:
+            return True
+    RELOADING.unlink(missing_ok=True)
+    return False
+
+
 def lock() -> int:
     descriptor = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
     deadline = time.monotonic() + LOCK_SECONDS
@@ -464,6 +538,7 @@ def lock() -> int:
             return descriptor
         except BlockingIOError:
             if time.monotonic() > deadline:
+                os.close(descriptor)
                 raise Unavailable(
                     "another server state change or reload is still running"
                 ) from None
@@ -495,7 +570,11 @@ def command_set(guid: str, state: str) -> int:
             )
         backend, server = servers[guid]
         reply = ask(
-            [f"set server {backend}/{server} state {state}", f"show servers state {backend}"]
+            [
+                f"set server {backend}/{server} state {state}",
+                f"show servers state {backend}",
+                "show info",
+            ]
         )
         admin = admin_states(reply).get((backend, server))
         if admin is None or not holds(admin, state):
@@ -517,6 +596,13 @@ def command_set(guid: str, state: str) -> int:
             wanted[guid] = state
         write_wanted(wanted)
         #
+        # On this worker: a reload that replaces it is waited for from here.
+        #
+        try:
+            write_worker(worker_pid(reply))
+        except OSError as error:
+            log(f"WARNING: the worker's pid could not be kept ({error}); a reload will wait less")
+        #
         # HAProxy holds it now, whatever an earlier reload failed to do.
         #
         unapplied = read_unapplied()
@@ -532,18 +618,19 @@ def command_set(guid: str, state: str) -> int:
         os.close(held)
 
 
-def put_back(replacing: str | None) -> bool:
+def put_back(replacing: str | None, *, accept_old: bool = False) -> bool:
     """Set every kept state on the worker that is not `replacing`. True when all of them took.
 
     Whatever did not take is written to UNAPPLIED, and the file is emptied when
-    everything did.
+    everything did. The worker they were checked on is written to WORKER_FILE.
+
+    With `accept_old` (`after-reload`) a worker that never changes is not an
+    error in itself: a configuration that cannot bind leaves the old worker
+    serving, and what counts is whether it holds the states.
     """
 
     wanted = read_wanted()
-    if not wanted:
-        record_unapplied({})
-        return True
-    servers = servers_by_guid(None)
+    servers = servers_by_guid(None) if wanted else {}
     gone = sorted(guid for guid in wanted if guid not in servers)
     for guid in gone:
         log(f"{guid} is no longer in the configuration; forgetting its {wanted.pop(guid)}")
@@ -552,8 +639,12 @@ def put_back(replacing: str | None) -> bool:
     commands = [
         f"set server {servers[g][0]}/{servers[g][1]} state {s}" for g, s in sorted(wanted.items())
     ]
-    if not commands:
+    if not commands and replacing is None:
         record_unapplied({})
+        try:
+            write_worker(worker_pid(ask(["show info"])))
+        except Unavailable:
+            write_worker(None)
         return True
     deadline = time.monotonic() + WAIT_FOR_WORKER_SECONDS
     while True:
@@ -565,8 +656,12 @@ def put_back(replacing: str | None) -> bool:
         if pid is not None and pid != replacing:
             break
         if time.monotonic() > deadline:
+            if accept_old and pid is not None:
+                log("the HAProxy worker did not change; checking that it holds the kept states")
+                break
             log("ERROR: the new HAProxy worker did not answer; kept states are NOT in force")
             record_unapplied(wanted)
+            write_worker(None)
             return False
         time.sleep(0.05)
     states = admin_states(reply)
@@ -579,6 +674,7 @@ def put_back(replacing: str | None) -> bool:
             log(f"ERROR: {backend}/{server} ({guid}) should be {state} and is not")
             unapplied[guid] = state
     record_unapplied(unapplied)
+    write_worker(pid)
     return not unapplied
 
 
@@ -627,6 +723,11 @@ def haproxy_alerts(since: float) -> list[str]:
 def command_reload() -> int:
     held = lock()
     try:
+        #
+        # `systemctl reload` runs the unit's `ExecReload` lines, the drop-in's
+        # `after-reload` among them; it finds this and leaves the work here.
+        #
+        RELOADING.write_text(f"{os.getpid()}\n", encoding="ascii")
         try:
             before = worker_pid(ask(["show info"]))
         except Unavailable:
@@ -656,8 +757,10 @@ def command_reload() -> int:
         except (OSError, Unavailable) as error:
             log(f"ERROR: kept states could not be put back: {error}")
             record_unapplied(read_wanted())
+            WORKER_FILE.unlink(missing_ok=True)
         return 0
     finally:
+        RELOADING.unlink(missing_ok=True)
         os.close(held)
 
 
@@ -671,6 +774,84 @@ def command_reapply() -> int:
         return 1
     finally:
         os.close(held)
+
+
+def command_after_reload() -> int:
+    """Put the kept states back after a reload the unit's own `ExecReload` lines made.
+
+    The drop-in runs this after the package's lines, with a `-` in front: its
+    failure never fails the reload, and the states it could not set are in
+    UNAPPLIED, which the status reports.
+    """
+
+    if reload_in_progress():
+        return 0
+    saved = read_worker()
+    try:
+        held = lock()
+    except Unavailable as error:
+        log(f"ERROR: kept states could not be put back: {error}")
+        record_unapplied(read_wanted())
+        return 1
+    try:
+        if saved is None:
+            #
+            # No pid to wait for: the first reload since this was installed, or
+            # /run was emptied. Whatever worker answers after the new one has
+            # had time to start.
+            #
+            time.sleep(NO_PID_WAIT_SECONDS)
+            replacing = None
+        elif read_worker() != saved:
+            #
+            # Another run put the states back while this waited for the lock.
+            #
+            replacing = None
+        else:
+            replacing = saved
+        return 0 if put_back(replacing, accept_old=True) else 1
+    except (OSError, Unavailable) as error:
+        log(f"ERROR: kept states could not be put back: {error}")
+        record_unapplied(read_wanted())
+        WORKER_FILE.unlink(missing_ok=True)
+        return 1
+    finally:
+        os.close(held)
+
+
+def command_unapplied() -> int:
+    """The kept states HAProxy does not hold now, as JSON; only reads.
+
+    The lock is taken without waiting. A reload or a `set` that holds it is
+    between two states, and a reading then would report a drain the reload is
+    about to put back: the answer is what the last one wrote.
+    """
+
+    descriptor = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            servers = read_unapplied()
+        else:
+            wanted = read_wanted()
+            servers = {}
+            if wanted:
+                try:
+                    present = servers_by_guid(running_root())
+                    states = admin_states(ask(["show servers state"]))
+                except (OSError, ValueError, Unavailable) as error:
+                    print(f"cannot read the servers HAProxy holds: {error}", file=sys.stderr)
+                    return EXIT_UNAVAILABLE
+                for guid, state in sorted(wanted.items()):
+                    if guid not in present:
+                        continue
+                    if not holds(states.get(present[guid], -1), state):
+                        servers[guid] = state
+    finally:
+        os.close(descriptor)
+    print(json.dumps({"schema_version": 1, "servers": dict(sorted(servers.items()))}))
+    return 0
 
 
 def held_certificates() -> tuple[set[str], set[str]]:
@@ -1053,6 +1234,10 @@ def main(argv: list[str]) -> int:
         return command_reload()
     if argv == ["reapply"]:
         return command_reapply()
+    if argv == ["after-reload"]:
+        return command_after_reload()
+    if argv == ["unapplied", "--json"]:
+        return command_unapplied()
     if argv[:1] == ["update-certs"]:
         return command_update_certs(argv[1:])
     if argv[:1] == ["update-lists"]:

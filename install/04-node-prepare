@@ -277,13 +277,22 @@ log "  applied  ${DNS_DROPIN}"
 # the helper logs it, and the status shows the server as it really is. Reloads
 # are covered by the deploy and certificate scripts calling the helper.
 #
+# A reload nobody on the node asked for - the haproxy package's own on an
+# upgrade (`invoke-rc.d haproxy reload`, measured), or `systemctl reload` by
+# hand - starts a worker with no kept state. `ExecReload` lines of a drop-in
+# come after the unit's own, which are kept: no empty `ExecReload=` here, or the
+# `haproxy -c` check and the signal would be gone. `-` again: the helper
+# writes what it could not set, and a reload the package asked for never fails
+# on it. A reload through `haprion-server-state reload` is left to that command.
+#
 SERVER_STATE_DIR="/var/lib/haprion"
 ensure_dir "$SERVER_STATE_DIR" root:root 700
 HAPROXY_DROPIN="/etc/systemd/system/haproxy.service.d/haprion-server-state.conf"
 ensure_dir "${HAPROXY_DROPIN%/*}" root:root 755
 install_file "$HAPROXY_DROPIN" root:root 644 "# Installed by install/04-node-prepare.
 [Service]
-ExecStartPost=-${SBIN}/haprion-server-state reapply"
+ExecStartPost=-${SBIN}/haprion-server-state reapply
+ExecReload=-${SBIN}/haprion-server-state after-reload"
 systemctl daemon-reload
 log "  applied  ${HAPROXY_DROPIN}"
 

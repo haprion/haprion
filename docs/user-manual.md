@@ -2489,8 +2489,8 @@ own tests run through the engine before a new version is taken.
   exception on a part its rule does not read, and say which parts it reads. No rule of the installed rule
   set reads `ARGS_POST`. Renaming a proxy in the interface keeps the exceptions it already had;
   `haprion-objects apply` treats a file with a new name as a new object, so its exceptions are checked as new.
-- A field name with characters other than letters, digits and `_ . - [ ]` cannot be named. Except the path
-  instead.
+- A field name with characters other than letters, digits and `_ . - [ ]` cannot be named; allow the rule on
+  the path instead.
 - Only the rules that detect can be excepted: CRS 911xxx to 944xxx for requests and 950xxx to 956xxx for
   responses. The rules around them (setup in 901xxx, the decisions in 949xxx and 959xxx, the report in
   980xxx) cannot be: that would turn the engine off.
@@ -2521,16 +2521,17 @@ the dialog says what it does:
 counter let through in the last seven days: one part of the request on the paths seen, or the whole request
 on those paths, each with *N of M let through* - the requests the choice keeps, of all that were counted -
 and the current choice selected. The eight busiest parts of the request are offered, each on at most 20
-paths, the busiest. It reads at most the 500 busiest combinations of a part of the request and a path. Where the counter saw
-more, the dialog says *At least N of M* instead: M is all the requests the counter saw, and N is what the
-choice keeps of the combinations read, so a lower bound. A path with a `%` or a space in it cannot be named and is not offered. It never offers
-anything wider than the exception is, and its place in the list stays. *Save* makes it new, so *Not working*
-is measured from the save, and what it let through counts from the save too. Without anything counted,
-*Edit* offers only the exception's own paths, to take some out, and says *Nothing let through in the last 7
-days.* An exception that has no counter (below) says *Nothing is counted for this exception.* One with no
-paths and nothing counted has nothing to narrow to, and *Edit* is greyed. A narrowing that another
-exception covers removes the exception instead, and the page says by which. A choice that covers other
-exceptions says it replaces them. Changing only the reason keeps who made it and when.
+paths, the busiest. It reads at most the 500 busiest combinations of a part of the request and a path.
+Where the counter saw more, the dialog says *At least N of M* instead: M is all the requests the counter
+saw, and N is what the choice keeps of the combinations read, so a lower bound. A path with a `%` or a
+space in it cannot be named and is not offered. It never offers anything wider than the exception is, and
+its place in the list stays. *Save* makes it new, so *Not working* is measured from the save, and what it
+let through counts from the save too. Without anything counted, *Edit* offers only the exception's own
+paths, to take some out, and says *Nothing let through in the last 7 days.* An exception that has no
+counter (below) says *Nothing is counted for this exception.* One with no paths and nothing counted has
+nothing to narrow to, and *Edit* is greyed. A narrowing that another exception covers removes the
+exception instead, and the page says by which. A choice that covers other exceptions says it replaces
+them. Changing only the reason keeps who made it and when.
 
 **Covered.** An exception that another on the object covers is marked *Covered* beside its kind; the hover
 text names the one that covers it. It can be removed. An object stored with such an exception, or written

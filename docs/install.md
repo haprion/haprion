@@ -188,6 +188,9 @@ reloads HAProxy when it is upgraded, which starts a worker with nothing set; the
 (`/etc/systemd/system/haproxy.service.d/haprion-server-state.conf`) runs `haprion-server-state after-reload` after the
 unit's own reload lines and puts each kept state back. A state HAProxy does not hold, however it was lost, shows on the
 server's card as `DRAIN LOST` or `MAINT LOST`.
+The drop-in is written by `haprion-node-prepare`, not by the package: where an upgrade of `haprion-node` changes it,
+prepare the node before HAProxy is upgraded. HAProxy upgraded in the same `apt` run reloads under the old drop-in,
+and its drained servers take traffic until they are set again.
 
 **What is released when.** A version with new functions (1.2, 1.3) is made by hand. A patch version (1.1.1,
 1.1.2) never carries a new function. One made by hand fixes bugs; one made automatically carries only updated

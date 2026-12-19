@@ -416,7 +416,7 @@ _TARGET = re.compile(
     r"(?::(?P<key>/(?:\\.|[^/\\])*/|[^|]*))?"
 )
 
-Reads = dict[str, frozenset[str] | None]
+Reads = Mapping[str, frozenset[str] | None]
 """A rule's reads: per collection, None for every key or else the keys as the rule set writes them."""
 
 
@@ -433,7 +433,7 @@ def first_link_reads(definition: Definition) -> Reads:
     both, or every key if either is whole.
     """
 
-    reads: Reads = {}
+    reads: dict[str, frozenset[str] | None] = {}
     for found in _TARGET.finditer(definition.links[0].variables):
         if found["denied"] or found["counted"]:
             continue

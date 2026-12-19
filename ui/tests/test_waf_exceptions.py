@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unittest
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -769,7 +770,10 @@ class TheTableOfExceptions(unittest.TestCase):
     def test_one_that_lets_nothing_through_shows_nothing_let_through(self) -> None:
         """B605: the counter counts what the rule would have matched, which a blocked request is."""
 
-        reads = {942100: {"ARGS": None}, 920350: {"REQUEST_HEADERS": frozenset({"Host"})}}
+        reads: dict[int, Mapping[str, frozenset[str] | None]] = {
+            942100: {"ARGS": None},
+            920350: {"REQUEST_HEADERS": frozenset({"Host"})},
+        }
         for field, paths, unread in (
             ("ARGS:q", (), False),
             ("ARGS:q", ("/a",), False),

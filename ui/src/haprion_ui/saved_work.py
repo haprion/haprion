@@ -210,7 +210,7 @@ def earlier_document(
     published = {view.name: view.document for view in stored}
     if not replaces and work is not None:
         replaces = renamed_from(work, name, published)
-    held = replaces if replaces in published else name
+    held = replaces if replaces is not None and replaces in published else name
     return published.get(held), held
 
 

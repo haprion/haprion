@@ -2485,11 +2485,17 @@ own tests run through the engine before a new version is taken.
   (`REQUEST_COOKIES`, `REQUEST_COOKIES_NAMES`), a header (`REQUEST_HEADERS`) or one of the request's own
   parts (the address, the path, the query string, the body). An uploaded file cannot be named ([What it does
   not do](#what-it-does-not-do)).
-- The part must be one the rule reads. Rule 942100 reads `ARGS`, so `ARGS:q` lets it through and `ARGS_GET:q`
-  does not; rule 921151 reads `ARGS_GET`. The proxy editor, *Allow* and `haprion-objects apply` refuse a new
-  exception on a part its rule does not read, and say which parts it reads. No rule of the installed rule
-  set reads `ARGS_POST`. Renaming a proxy in the interface keeps the exceptions it already had;
-  `haprion-objects apply` treats a file with a new name as a new object, so its exceptions are checked as new.
+- The part must be one the rule reads, and for a header, a cookie or a parameter its name too. Rule 942100
+  reads `ARGS`, so `ARGS:q` lets it through and `ARGS_GET:q` does not; rule 921151 reads `ARGS_GET`. Rule
+  942100 reads only the headers `User-Agent` and `Referer`, so `REQUEST_HEADERS:User-Agent` lets it through
+  and `REQUEST_HEADERS:X-Token` does not; the case of a name does not matter. A rule that only counts a part
+  does not read it: rule 920320 counts `User-Agent`, so an exception for that header lets nothing through.
+  The proxy editor, the API (create and replace), *Allow*, *Edit* and `haprion-objects apply` refuse a new
+  exception on a part its rule does not read, and say which parts it reads; every new one is said, not only
+  the first. An exception is new when the object's saved change, or its published document where it has no
+  saved change, does not have it. No rule of the installed rule set reads `ARGS_POST`. Renaming a proxy in
+  the interface keeps the exceptions it already had; `haprion-objects apply` treats a file with a new name as
+  a new object, so its exceptions are checked as new.
 - A field name with characters other than letters, digits and `_ . - [ ]` cannot be named; allow the rule on
   the path instead.
 - Only the rules that detect can be excepted: CRS 911xxx to 944xxx for requests and 950xxx to 956xxx for
@@ -2541,8 +2547,12 @@ by `haprion-objects apply`, is accepted: the proxy editor warns when you save it
 exception, with the same words or null.
 
 **Not read.** An exception on a part of the request its rule does not read lets nothing through. One already
-stored is marked *Not read* beside its kind; the hover text says which parts the rule reads. The API gives
-`not_read` on each exception, with the same words or null.
+stored is marked *Not read* beside its kind, in the exceptions list and in the table of a proxy's exceptions
+in the editor; the hover text says which parts the rule reads. Its row shows no count of what it let through,
+and *Edit* is greyed with the same words. An object stored with such an exception is accepted: the proxy
+editor warns when you save it, and `haprion-objects apply` prints a `WARNING:` line and lists it as
+`unread_exceptions` in its `--json` answer, but nothing is refused. The API gives `not_read` on each
+exception, with the same words or null, and `let_through` is not counted for it.
 
 **Observed and Not run.** An exception for a rule above the level the object blocks at is marked *Observed ·
 N* where the object observes that level: the rule is found and logged, not counted. Above the level the
@@ -6805,6 +6815,11 @@ in the section linked.
 - **An exception cannot name an uploaded file.** The engine logs an upload without saying which field it
   came in, and an exception for `FILES` or `FILES_NAMES` lets nothing through, so it is refused. Allow the
   rule on a path, or for the whole request, instead.
+- **An exception is not checked against what its rule reads where the rule set cannot be read.** Without an
+  installed rule set, or with one that cannot be read, or for a rule it does not define, every exception on
+  a part of the request is saved, and the page does not mark one *Not read*.
+- **A name a rule selects with a regular expression counts as read.** An exception for a header, a cookie or
+  a parameter name the pattern does not match is saved all the same, and lets nothing through.
 - **A parameter name can come back in lower case, and an exception takes every spelling.** The engine reads
   `ARGS:MyParam` and `ARGS:myparam` as one, so an exception for either covers both.
 - **A name with `=` in it gets no part of the request.** A parameter named `a=b` is logged as `a=b`, and

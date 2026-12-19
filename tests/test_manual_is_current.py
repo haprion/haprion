@@ -47,6 +47,8 @@ class TheManualIsCurrent(unittest.TestCase):
             "A name with `=` in it gets no part",
             "multipart_headers_content_types",
             "*Not run · N*",
+            "is not checked against what its rule reads where the rule set cannot be read",
+            "A name a rule selects with a regular expression counts as read",
         ):
             with self.subTest(said=said):
                 self.assertIn(said, limits)
@@ -68,6 +70,11 @@ class TheManualIsCurrent(unittest.TestCase):
             "`haprion-objects apply` treats a file with a new name as a new object",
             "**Not read.**",
             "The API gives `not_read` on each exception",
+            "`REQUEST_HEADERS:X-Token` does not",
+            "rule 920320 counts `User-Agent`",
+            "The proxy editor, the API (create and replace), *Allow*, *Edit* and "
+            "`haprion-objects apply` refuse a new exception",
+            "`haprion-objects apply` prints a `WARNING:` line and lists it as `unread_exceptions`",
         ):
             with self.subTest(said=said):
                 self.assertIn(said, waf)

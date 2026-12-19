@@ -591,7 +591,8 @@ class TheSettingsCard(BlocklistRouteTestCase):
         with mock.patch("haprion.blocklist_check_socket.check_address") as asked:
             page = self.admin().get("/settings?address=not-an-address").text
         asked.assert_not_called()
-        self.assertIn("Not-an-address is not an IPv4 or IPv6 address.", page)
+        self.assertIn("That is not an IPv4 or IPv6 address.", page)
+        self.assertNotIn("Not-an-address", page)
 
 
 class ApplyingABlocklistAgain(BlocklistRouteTestCase):

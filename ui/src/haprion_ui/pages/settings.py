@@ -97,8 +97,16 @@ def _unpublished(connection: Any, cluster: str) -> list[str]:
 def _address_answer(address: str) -> tuple[str, str]:
     """*Check address* (B500): which kept lists hold the address, as a tone and a sentence."""
 
+    #
+    # The address is the person's own text: what the page says of it is its own sentence, never
+    # the text back (O3-F1). The command line keeps its own wording.
+    #
     try:
-        found = blocklist_check_socket.check_address(blocklist_check.checked_address(address))
+        asked = blocklist_check.checked_address(address)
+    except CheckError:
+        return "critical", "That is not an IPv4 or IPv6 address."
+    try:
+        found = blocklist_check_socket.check_address(asked)
     except CheckError as problem:
         return "critical", blocklist_form.sentence(problem)
     return ("warning" if found.lists else "healthy"), found.sentence()

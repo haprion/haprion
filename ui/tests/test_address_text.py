@@ -26,7 +26,7 @@ from haprion_ui.db import AuditEvent
 from tests.test_bmc_page import BmcPageTestCase
 from tests.test_editor_page import EditorTestCase
 from tests.test_login import ForwardedClient, LoginTestCase, configuration
-from tests.test_route_roles import form, routes
+from tests.test_route_roles import concrete, form, routes
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "haprion_ui"
 
@@ -221,7 +221,7 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
     """O2-P3-1: every route, asked with a marker in each path parameter that takes text, answers
     without it: a page says what it has looked up, not what the address says."""
 
-    def test_no_answer_repeats_a_path_parameter(self) -> None:
+    def walking_client(self) -> ForwardedClient:
         # An unmocked corner of the fixture answers 500 and says nothing: the walk goes on.
         self.writing_client()
         config = replace(
@@ -252,6 +252,33 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
             patch = mock.patch(f"haprion_ui.db.{lookup}", return_value=None)
             patch.start()
             self.addCleanup(patch.stop)
+        return client
+
+    def test_no_answer_repeats_a_query_parameter(self) -> None:
+        """O3-F1: every GET route, asked with the marker in every query parameter the pages read,
+        answers without it outside the person's own input fields."""
+
+        client = self.walking_client()
+        names = sorted({name for _, name in read_by_the_pages()})
+        # Some name is read by the Allow and Edit dialogs' own form only; asking is harmless.
+        self.assertGreater(len(names), 40)
+        query = "&".join(f"{name}={MARK}" for name in names)
+        said: dict[str, int] = {}
+        tried = 0
+        for route in routes(cast(Any, client.app).routes, []):
+            if "GET" not in route.methods:
+                continue
+            path = concrete(route)
+            answer = client.get(f"{path}?{query}", follow_redirects=False)
+            tried += 1
+            spoken = INPUT_VALUE.sub("", answer.text)
+            if MARK in spoken or MARK in answer.headers.get("location", ""):
+                said[f"GET {route.path}"] = answer.status_code
+        self.assertGreater(tried, 40)
+        self.assertEqual(said, {})
+
+    def test_no_answer_repeats_a_path_parameter(self) -> None:
+        client = self.walking_client()
         token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
         tried: dict[str, set[str]] = {}
         said: dict[str, str] = {}

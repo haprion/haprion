@@ -2521,7 +2521,9 @@ the dialog says what it does:
 counter let through in the last seven days: one part of the request on the paths seen, or the whole request
 on those paths, each with *N of M let through* - the requests the choice keeps, of all that were counted -
 and the current choice selected. The eight busiest parts of the request are offered, each on at most 20
-paths, the busiest. A path with a `%` or a space in it cannot be named and is not offered. It never offers
+paths, the busiest. It reads at most the 500 busiest combinations of a part of the request and a path. Where the counter saw
+more, the dialog says *At least N of M* instead: M is all the requests the counter saw, and N is what the
+choice keeps of the combinations read, so a lower bound. A path with a `%` or a space in it cannot be named and is not offered. It never offers
 anything wider than the exception is, and its place in the list stays. *Save* makes it new, so *Not working*
 is measured from the save, and what it let through counts from the save too. Without anything counted,
 *Edit* offers only the exception's own paths, to take some out, and says *Nothing let through in the last 7
@@ -2572,8 +2574,8 @@ rules refuse.
 - What an exception shows starts when it was made or changed, so one that was edited, added to or put in
   another's place shows 0 and counts from there. The counts are kept per hour, so the hour it was made in
   counts whole. The counter's number is the exception's place among those on its rule, so when one is
-  removed the next takes its number, and what the removed one let through in the hours both cover shows on
-  the next one's row too.
+  removed every one after it takes the number before it, and what the removed one let through in the hours
+  both cover shows on the next one's row too, within the next one's own part of the request and paths.
 
 **A body longer than the engine reads.** HAProxy hands the engine as much of the body as its buffer holds:
 about 15 kB of 16 kB (`tune.bufsize`). The rest would reach the backend unread, so an attack hidden after

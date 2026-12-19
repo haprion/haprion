@@ -57,8 +57,12 @@ class TheManualIsCurrent(unittest.TestCase):
         text = " ".join(MANUAL.read_text(encoding="utf-8").split())
         waf = text[text.index("## The WAF engine") : text.index("## Certificates")]
         for said in (
-            "the next takes its number, and what the removed one let through in the hours both "
-            "cover shows on the next one's row too",
+            "every one after it takes the number before it, and what the removed one let through "
+            "in the hours both cover shows on the next one's row too, within the next one's own "
+            "part of the request and paths",
+            "It reads at most the 500 busiest combinations of a part of the request and a path.",
+            "the dialog says *At least N of M* instead: M is all the requests the counter saw, "
+            "and N is what the choice keeps of the combinations read, so a lower bound",
             "The part must be one the rule reads",
             "Renaming a proxy in the interface keeps the exceptions it already had; "
             "`haprion-objects apply` treats a file with a new name as a new object",

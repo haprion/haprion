@@ -112,6 +112,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -414,6 +415,12 @@ def admin_states(answer: str) -> dict[tuple[str, str], int]:
 
 
 def holds(admin: int, state: str) -> bool:
+    #
+    # Negative where `show servers state` did not name the server: nothing is
+    # known to be held, and -1 has every flag set.
+    #
+    if admin < 0:
+        return False
     if state == "maint":
         return bool(admin & FORCED_MAINT)
     if state == "drain":
@@ -530,6 +537,19 @@ def reload_in_progress() -> bool:
 
 
 def lock() -> int:
+    held = lock_unless(None)
+    if held is None:  # nothing to give way to: it holds the lock or raises
+        raise Unavailable("the lock was given away with nothing to give it to")
+    return held
+
+
+def lock_unless(give_way: Callable[[], bool] | None) -> int | None:
+    """The lock, or None once `give_way` says another holder will do the work.
+
+    `after-reload` gives way to a `reload` that took the lock after it last
+    looked: that one waits for `systemctl reload`, which waits for this.
+    """
+
     descriptor = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
     deadline = time.monotonic() + LOCK_SECONDS
     while True:
@@ -537,6 +557,9 @@ def lock() -> int:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return descriptor
         except BlockingIOError:
+            if give_way is not None and give_way():
+                os.close(descriptor)
+                return None
             if time.monotonic() > deadline:
                 os.close(descriptor)
                 raise Unavailable(
@@ -631,28 +654,24 @@ def put_back(replacing: str | None, *, accept_old: bool = False) -> bool:
 
     wanted = read_wanted()
     servers = servers_by_guid(None) if wanted else {}
-    gone = sorted(guid for guid in wanted if guid not in servers)
-    for guid in gone:
-        log(f"{guid} is no longer in the configuration; forgetting its {wanted.pop(guid)}")
-    if gone:
-        write_wanted(wanted)
-    commands = [
-        f"set server {servers[g][0]}/{servers[g][1]} state {s}" for g, s in sorted(wanted.items())
-    ]
-    if not commands and replacing is None:
+    if not wanted and replacing is None:
         record_unapplied({})
         try:
             write_worker(worker_pid(ask(["show info"])))
         except Unavailable:
             write_worker(None)
         return True
+    #
+    # Which worker answers is settled first, with nothing sent to it: the
+    # servers' names are read from the configuration on disk, which is the one
+    # a new worker runs and not always the one an old worker still runs.
+    #
     deadline = time.monotonic() + WAIT_FOR_WORKER_SECONDS
     while True:
         try:
-            reply = ask(["show info", *commands, "show servers state"])
+            pid = worker_pid(ask(["show info"]))
         except Unavailable:
-            reply = ""
-        pid = worker_pid(reply)
+            pid = None
         if pid is not None and pid != replacing:
             break
         if time.monotonic() > deadline:
@@ -664,9 +683,33 @@ def put_back(replacing: str | None, *, accept_old: bool = False) -> bool:
             write_worker(None)
             return False
         time.sleep(0.05)
+    #
+    # An old worker that kept serving after a reload that never started a new
+    # one never lost its states: nothing is set on it and nothing is forgotten,
+    # it is only checked. A new one gets every kept state its configuration has.
+    #
+    fresh = pid != replacing
+    if fresh:
+        gone = sorted(guid for guid in wanted if guid not in servers)
+        for guid in gone:
+            log(f"{guid} is no longer in the configuration; forgetting its {wanted.pop(guid)}")
+        if gone:
+            write_wanted(wanted)
+    known = {guid: state for guid, state in wanted.items() if guid in servers}
+    commands = (
+        [f"set server {servers[g][0]}/{servers[g][1]} state {s}" for g, s in sorted(known.items())]
+        if fresh
+        else []
+    )
+    reply = ask(["show info", *commands, "show servers state"])
+    if worker_pid(reply) != pid:
+        log("ERROR: another HAProxy worker answered than the one waited for; kept states unchecked")
+        record_unapplied(wanted)
+        write_worker(None)
+        return False
     states = admin_states(reply)
     unapplied: dict[str, str] = {}
-    for guid, state in sorted(wanted.items()):
+    for guid, state in sorted(known.items()):
         backend, server = servers[guid]
         if holds(states.get((backend, server), -1), state):
             log(f"{state} on {backend}/{server} ({guid})")
@@ -788,11 +831,13 @@ def command_after_reload() -> int:
         return 0
     saved = read_worker()
     try:
-        held = lock()
+        held = lock_unless(reload_in_progress)
     except Unavailable as error:
         log(f"ERROR: kept states could not be put back: {error}")
         record_unapplied(read_wanted())
         return 1
+    if held is None:
+        return 0
     try:
         if saved is None:
             #

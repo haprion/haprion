@@ -590,6 +590,58 @@ class ReloadsFromOutside(KeptStates):
         self.assertTrue(self.holds_every_kept_state())
         self.assertFalse(self.helper.RELOADING.exists())
 
+    def test_an_old_worker_left_serving_is_only_checked_and_its_servers_are_not_renamed(
+        self,
+    ) -> None:
+        """Codex C1: the configuration on disk names the servers in another order than the old
+        worker runs, and the new worker never starts. Nothing is set on the old one."""
+
+        self.keep_all()
+        held = socket_module.socket(socket_module.AF_INET, socket_module.SOCK_STREAM)
+        self.addCleanup(held.close)
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        self.write([(WEB_B, "127.0.0.1", 18582), (WEB_A, "127.0.0.1", 18581)])
+        with self.config.open("a") as config:
+            config.write(
+                f"frontend held\n    bind 127.0.0.1:{held.getsockname()[1]}\n"
+                "    default_backend mgd-api\n"
+            )
+        self.helper.WAIT_FOR_WORKER_SECONDS = 0.5
+        before = self.worker()
+        os.kill(int((self.root / "pid").read_text().split()[0]), signal.SIGUSR2)
+
+        self.run_helper("after-reload")
+
+        self.assertEqual(self.worker(), before, "the master kept the old worker")
+        self.assertEqual(self.state_of("mgd-shop-web", "s1") & 0x09, 0x08, "s1 is still drain only")
+        self.assertEqual(self.state_of("mgd-shop-web", "s2") & 0x01, 0x01, "s2 is still in maint")
+        self.assertEqual(self.kept(), self.KEPT, "nothing was forgotten")
+
+    def test_a_reload_the_helper_starts_while_this_waits_for_the_lock_is_given_way_to(
+        self,
+    ) -> None:
+        """Codex C3: the marker appears after the first look; waiting on would wait for itself."""
+
+        self.keep_all()
+        self.signal_master()
+        held = self.helper.lock()
+        self.addCleanup(os.close, held)
+        self.helper.LOCK_SECONDS = 5
+        answer: list[int] = []
+        waiting = threading.Thread(target=lambda: answer.append(self.helper.main(["after-reload"])))
+        began = time.monotonic()
+        waiting.start()
+        time.sleep(0.3)
+        command = self.root / "proc" / "4244" / "cmdline"
+        command.parent.mkdir(parents=True)
+        command.write_bytes(b"/usr/bin/python3\0/usr/sbin/haprion-server-state\0reload\0")
+        self.helper.RELOADING.write_text("4244\n")
+        waiting.join(timeout=10)
+
+        self.assertEqual(answer, [0])
+        self.assertLess(time.monotonic() - began, 3, "it gave way, not the lock's timeout")
+
     def test_a_marker_a_crash_left_is_ignored_and_removed(self) -> None:
         for text, command in (
             ("999999\n", None),
@@ -679,6 +731,23 @@ class WhatHaproxyDoesNotHold(KeptStates):
         self.helper.ask(["set server mgd-shop-web/s2 state drain"])
 
         self.assertEqual(self.unapplied_json(), (0, {WEB_A: "drain", WEB_B: "maint"}))
+
+    def test_a_server_haproxy_does_not_report_is_not_held(self) -> None:
+        """Codex C2: no row is not a state; -1 has every flag set, maint among them."""
+
+        self.keep_all()
+        original = self.helper.ask
+
+        def ask(commands: list[str]) -> str:
+            return "\n".join(
+                line for line in str(original(commands)).splitlines() if " s2 " not in line
+            )
+
+        self.helper.ask = ask
+
+        self.assertEqual(self.unapplied_json(), (0, {WEB_B: "maint"}))
+        for state in ("ready", "drain", "maint"):
+            self.assertFalse(self.helper.holds(-1, state), state)
 
     def test_it_only_reads(self) -> None:
         self.keep_all()

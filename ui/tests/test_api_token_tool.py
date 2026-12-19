@@ -250,8 +250,9 @@ class PageAndCommandRefuseAlike(AsRoot):
 
     def test_a_name_taken_reads_alike(self) -> None:
         with mock.patch("haprion_ui.db.create_api_token", side_effect=db.TokenNameTaken("x")):
-            _, _, err = run(["add", "monitoring", "--level", "read"])
+            code, _, err = run(["add", "monitoring", "--level", "read"])
             response = self.post(self.admin(), "/settings/api-tokens/new", **self.fill())
+        self.assertEqual(code, exit_codes.REFUSED)
         self.assertIn(err.strip().removeprefix("ERROR: "), response.text)
 
     @staticmethod
@@ -263,6 +264,12 @@ class PageAndCommandRefuseAlike(AsRoot):
             return "That API token is not there."
         return said
 
+    @staticmethod
+    def refused_with(name: str) -> int:
+        """A command that failed says so by its code: a name no token has is NOT_FOUND."""
+
+        return exit_codes.NOT_FOUND if name == "nobody" else exit_codes.REFUSED
+
     def test_extending_reads_alike(self) -> None:
         self.tokens = [
             a_token(name="old", revoked_at=NOW, revoked_by="admin"),
@@ -271,7 +278,8 @@ class PageAndCommandRefuseAlike(AsRoot):
         client = self.admin()
         for name, days in (("old", 365), ("nobody", 365), ("live", 0), ("live", 731)):
             with self.subTest(name=name, days=days):
-                _, _, err = run(["extend", name, "--days", str(days)])
+                code, _, err = run(["extend", name, "--days", str(days)])
+                self.assertEqual(code, self.refused_with(name))
                 response = self.post(client, f"/settings/api-tokens/{name}/extend", days=days)
                 self.assertIn(self.alike(err, name), html.unescape(response.text))
 
@@ -281,7 +289,8 @@ class PageAndCommandRefuseAlike(AsRoot):
         for action in ("revoke", "remove"):
             with self.subTest(action):
                 name = "old" if action == "revoke" else "nobody"
-                _, _, err = run([action, name])
+                code, _, err = run([action, name])
+                self.assertEqual(code, self.refused_with(name))
                 response = self.post(client, f"/settings/api-tokens/{name}/{action}")
                 self.assertIn(self.alike(err, name), response.text)
 

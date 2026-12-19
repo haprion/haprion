@@ -794,6 +794,16 @@ class TheDropInKeepsThePackagesReloadLines(unittest.TestCase):
 
         self.assertIn("ExecReload=", lines)
 
+    def test_preparing_a_running_node_writes_the_worker_the_first_reload_waits_from(self) -> None:
+        """B610: the first package reload after the drop-in has a pid to wait for, not a fixed time."""
+
+        text = INSTALLER.read_text()
+        dropin = text.index('install_file "$HAPROXY_DROPIN"')
+        asked = text.index('"${SBIN}/haprion-server-state" reapply', dropin)
+        guard = text.rindex("if systemctl is-active --quiet haproxy; then", dropin, asked)
+        self.assertLess(dropin, guard)
+        self.assertNotIn("\nfi\n", text[guard:asked])
+
     def test_the_start_line_is_still_there(self) -> None:
         self.assertIn("ExecStartPost=-/usr/sbin/haprion-server-state reapply", self.written())
 

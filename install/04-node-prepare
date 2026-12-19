@@ -295,6 +295,17 @@ ExecStartPost=-${SBIN}/haprion-server-state reapply
 ExecReload=-${SBIN}/haprion-server-state after-reload"
 systemctl daemon-reload
 log "  applied  ${HAPROXY_DROPIN}"
+#
+# The worker's pid for `after-reload` from here on: without it the first reload
+# the package makes after this waits a fixed time and takes whatever worker
+# answers, which on a large configuration can still be the old one. Only where
+# HAProxy runs; one that does not starts, and the start writes it.
+#
+if systemctl is-active --quiet haproxy; then
+    if ! "${SBIN}/haprion-server-state" reapply >/dev/null; then
+        warn "kept server states could not be put back; the node's status says which"
+    fi
+fi
 
 if [[ ! -e /etc/haproxy/current ]]; then
     empty="/etc/haproxy/releases/00000000-000000"

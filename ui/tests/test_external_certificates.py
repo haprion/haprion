@@ -9,10 +9,12 @@ the export helper - with an audit row for every key given out.
 
 from __future__ import annotations
 
+import ast
 import io
 import unittest
 import zipfile
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -20,7 +22,11 @@ from haprion.cert_export import Export, ExportError
 from haprion.certificates import CERTIFICATE_OPENING, DELIMITER
 
 from haprion_ui import attention, auth, certificate_activity, certificate_form, operations
-from haprion_ui.certificates import build_certificate_overview, with_deletion_states
+from haprion_ui.certificates import (
+    UnreadableRegistry,
+    build_certificate_overview,
+    with_deletion_states,
+)
 from haprion_ui.db import TakenOut
 from tests.registry_fixture import manager_of
 from tests.test_certificate_form import CHOICES, KEY, CertificateFormRouteTestCase, form
@@ -199,6 +205,81 @@ class TheDownload(ExternalRowTestCase):
 
         self.assertIn("not an external certificate", answer.text)
         self.assertNotEqual(answer.headers["content-type"], "application/zip")
+
+
+#
+# Every function of the certificate pages that looks a certificate up in the registry, with the
+# request that reaches it. A registry that cannot be read answers each in those words, not as
+# "not in the registry" (O3-F2); a new reader not listed here fails the scan.
+#
+READERS: dict[str, tuple[str, str]] = {
+    "certificate_signing_request": ("GET", f"/certificates/{DEVICE}/csr"),
+    "certificate_export_review": ("POST", "/certificates/export"),
+    "_external_certificate_gate": ("POST", f"/certificates/{DEVICE}/download"),
+    "upload_certificate": ("POST", f"/certificates/{DEVICE}/upload"),
+    "publish_certificate": ("POST", f"/certificates/{DEVICE}/publish"),
+    "_certificate_delete_page": ("POST", "/certificates/delete"),
+    "_certificate_renew_page": ("POST", "/certificates/renew"),
+    "certificate_renew_confirm": ("POST", "/certificates/renew/confirm"),
+    "_certificate_abandon_page": ("POST", "/certificates/abandon"),
+    "certificate_abandon_confirm": ("POST", "/certificates/abandon/confirm"),
+    "_certificate_retarget_page": ("POST", "/certificates/targets/add"),
+    "certificate_retarget_confirm": ("POST", "/certificates/targets/add/confirm"),
+    "certificate_delete_confirm": ("POST", "/certificates/delete/confirm"),
+}
+
+
+def functions_reading_the_registry(path: Path) -> set[str]:
+    found: set[str] = set()
+
+    def walk(node: ast.AST, inside: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            name = child.name if isinstance(child, ast.FunctionDef) else inside
+            if isinstance(child, ast.Call) and getattr(child.func, "id", "") == "registry_views":
+                found.add(inside)
+            walk(child, name)
+
+    walk(ast.parse(path.read_text()), "")
+    return found
+
+
+class AnUnreadableRegistry(ExternalRowTestCase):
+    """O3-F2: "could not be read" is not "not in the registry"."""
+
+    def test_every_reader_is_in_the_table(self) -> None:
+        source = Path(__file__).resolve().parents[1] / "src" / "haprion_ui" / "pages"
+        self.assertEqual(functions_reading_the_registry(source / "certificates.py"), set(READERS))
+
+    def test_each_reader_says_the_registry_could_not_be_read(self) -> None:
+        for lookup in ("live_drafts", "recent_jobs"):
+            patch = mock.patch(f"haprion_ui.db.{lookup}", return_value=[])
+            patch.start()
+            self.addCleanup(patch.stop)
+        client = self.writing_client()
+        token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
+        data = {
+            auth.CSRF_FIELD: token,
+            "certificate": DEVICE,
+            "idempotency_key": "00000000-0000-4000-8000-000000000001",
+        }
+        for name, (method, path) in READERS.items():
+            with (
+                self.subTest(reader=name),
+                mock.patch(
+                    "haprion_ui.pages.certificates.registry_views",
+                    return_value=UnreadableRegistry(),
+                ),
+            ):
+                answer = client.request(
+                    method,
+                    path,
+                    data=data if method == "POST" else None,
+                    files={"file": ("x.pem", b"x")} if path.endswith("/upload") else None,
+                    follow_redirects=False,
+                )
+                self.assertIn("The registry could not be read", answer.text)
+                self.assertNotIn("not in the registry", answer.text)
+                self.assertNotIn("No signing request", answer.text)
 
 
 class TheVersionTakenOut(unittest.TestCase):

@@ -26,7 +26,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from haprion_ui.certificates import RegistryCertificateView
+from haprion_ui.certificates import (
+    REGISTRY_UNREADABLE,
+    RegistryCertificateView,
+    registry_unreadable,
+)
 
 Way = Literal["certbot", "ndes", "upload", "signed"]
 
@@ -61,6 +65,8 @@ def selection(chosen: Sequence[str], registry: Mapping[str, RegistryCertificateV
         raise SelectionProblem(
             "Renew one certificate at a time: each is renewed the way its source is made."
         )
+    if registry_unreadable(registry):
+        raise SelectionProblem(REGISTRY_UNREADABLE)
     row = registry.get(names[0])
     if row is None or row.placeholder:
         raise SelectionProblem(f"{names[0]} is not in the registry.")
@@ -135,6 +141,8 @@ def waiting_selection(
     names = tuple(dict.fromkeys(name for name in chosen if name))
     if len(names) != 1:
         raise SelectionProblem("Select the one certificate whose request to abandon.")
+    if registry_unreadable(registry):
+        raise SelectionProblem(REGISTRY_UNREADABLE)
     row = registry.get(names[0])
     if row is None or row.placeholder or not row.request_pending:
         raise SelectionProblem(f"{names[0]} has no request waiting at the CA.")

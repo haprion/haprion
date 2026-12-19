@@ -25,7 +25,11 @@ from dataclasses import dataclass
 from haprion.config import CERTIFICATE_ID, ConfigError
 from haprion.proxy_model import ModelError, certificate_uses, load_proxy
 
-from haprion_ui.certificates import RegistryCertificateView
+from haprion_ui.certificates import (
+    REGISTRY_UNREADABLE,
+    RegistryCertificateView,
+    registry_unreadable,
+)
 from haprion_ui.db import ProxyDraft
 from haprion_ui.operations import MAX_DELETE_BATCH
 
@@ -120,6 +124,8 @@ def selection(
         raise SelectionProblem(
             f"At most {MAX_DELETE_BATCH} certificates go in one job. Select fewer and run it twice."
         )
+    if registry_unreadable(registry):
+        raise SelectionProblem(REGISTRY_UNREADABLE)
     referenced = draft_references(drafts, ids)
     rows: list[DeletionRow] = []
     ordered = [identifier for identifier in registry if identifier in ids]

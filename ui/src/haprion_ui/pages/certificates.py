@@ -46,6 +46,7 @@ from haprion_ui import (
 )
 from haprion_ui.access import admin_write_gate, current_session, forbidden_page, reading_gate
 from haprion_ui.certificate_reading import certificate_choices, registry_views
+from haprion_ui.certificates import REGISTRY_UNREADABLE, registry_unreadable
 from haprion_ui.config import Config
 from haprion_ui.db import AuthenticatedSession
 from haprion_ui.reading import (
@@ -429,9 +430,15 @@ def build_router(config: Config) -> APIRouter:
             return RedirectResponse("/login", status_code=303)
         if not CERTIFICATE_ID.fullmatch(certificate_id):
             return PlainTextResponse("Not found", status_code=404)
-        row = registry_views(request, config).get(certificate_id)
+        registry = registry_views(request, config)
+        row = registry.get(certificate_id)
         if row is None or row.csr_pem is None:
-            return PlainTextResponse("No signing request is waiting for this name", status_code=404)
+            return PlainTextResponse(
+                REGISTRY_UNREADABLE
+                if registry_unreadable(registry)
+                else "No signing request is waiting for this name",
+                status_code=503 if registry_unreadable(registry) else 404,
+            )
         return PlainTextResponse(
             row.csr_pem,
             media_type="application/pkcs10",
@@ -499,10 +506,14 @@ def build_router(config: Config) -> APIRouter:
         if not auth.csrf_token_is_valid(token, csrf_token):
             return forbidden_page(request, config)
         chosen = tuple(certificate)
-        row = registry_views(request, config).get(chosen[0]) if len(chosen) == 1 else None
+        registry = registry_views(request, config)
+        row = registry.get(chosen[0]) if len(chosen) == 1 else None
         problem = ""
         if len(chosen) != 1:
             problem = "Choose one certificate to export."
+        elif registry_unreadable(registry):
+            problem = REGISTRY_UNREADABLE
+            row = None
         elif row is None or not row.exportable:
             problem = f"{chosen[0]} is not an external certificate."
             row = None
@@ -615,7 +626,8 @@ def build_router(config: Config) -> APIRouter:
         token = request.cookies.get(auth.SESSION_COOKIE, "")
         if not auth.csrf_token_is_valid(token, csrf_token):
             return forbidden_page(request, config)
-        row = registry_views(request, config).get(certificate_id)
+        registry = registry_views(request, config)
+        row = registry.get(certificate_id)
         if row is None or not row.exportable or not row.fullchain_pem or not row.fingerprint:
             #
             # Said as the registry has it: a certificate it lists is named, one
@@ -624,7 +636,9 @@ def build_router(config: Config) -> APIRouter:
             return refusal_page(
                 request,
                 config,
-                "That certificate is not in the registry."
+                REGISTRY_UNREADABLE
+                if registry_unreadable(registry)
+                else "That certificate is not in the registry."
                 if row is None
                 else f"{certificate_id} is not an external certificate that can be read.",
                 back="/certificates?view=registry",
@@ -759,8 +773,11 @@ def build_router(config: Config) -> APIRouter:
         except ValueError:
             return PlainTextResponse("A request key is required", status_code=400)
 
-        row = registry_views(request, config).get(certificate_id)
+        registry = registry_views(request, config)
+        row = registry.get(certificate_id)
         if row is None or row.placeholder:
+            if registry_unreadable(registry):
+                return PlainTextResponse(REGISTRY_UNREADABLE, status_code=503)
             return PlainTextResponse("Certificate is not in the registry", status_code=404)
         if row.source_kind != "import":
             return refusal_page(
@@ -1002,8 +1019,11 @@ def build_router(config: Config) -> APIRouter:
         except ValueError:
             return PlainTextResponse("A request key is required", status_code=400)
 
-        row = registry_views(request, config).get(certificate_id)
+        registry = registry_views(request, config)
+        row = registry.get(certificate_id)
         if row is None:
+            if registry_unreadable(registry):
+                return PlainTextResponse(REGISTRY_UNREADABLE, status_code=503)
             return PlainTextResponse("Certificate is not in the registry", status_code=404)
         if not row.needs_publish:
             return PlainTextResponse("Certificate does not need publishing", status_code=409)

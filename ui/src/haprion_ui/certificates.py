@@ -372,6 +372,21 @@ class ClusterState:
     tone: Tone
 
 
+REGISTRY_UNREADABLE = "The registry could not be read, so no certificate can be looked up now."
+
+
+class UnreadableRegistry(dict[str, "RegistryCertificateView"]):
+    """What a reader gets when the registry cannot be read: empty, and says so.
+
+    An empty mapping answers "no such certificate" for every name, which is a
+    different statement from "could not look" (O3-F2).
+    """
+
+
+def registry_unreadable(registry: Mapping[str, RegistryCertificateView]) -> bool:
+    return isinstance(registry, UnreadableRegistry)
+
+
 @dataclass(frozen=True, slots=True)
 class RegistryCertificateView:
     identifier: str

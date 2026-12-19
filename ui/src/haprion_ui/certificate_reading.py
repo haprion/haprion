@@ -42,7 +42,7 @@ def registry_views(
         stale_after=config.poller.stale_after,
     )
     if overview.registry is None:
-        return {}
+        return certificates.UnreadableRegistry()
     registry = overview.registry
     #
     # The interface's own entry and its waiting request are rows too, for

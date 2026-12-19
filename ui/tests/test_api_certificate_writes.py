@@ -13,7 +13,7 @@ from unittest import mock
 from uuid import uuid4
 
 from haprion_ui import certificate_form, certificate_renew, certificate_retarget, db
-from haprion_ui.certificates import RegistryCertificateView
+from haprion_ui.certificates import RegistryCertificateView, UnreadableRegistry
 from tests.test_api import ApiTestCase
 from tests.test_certificate_delete import SHOP_DRAFT
 from tests.test_certificate_renew import ndes_row, rows
@@ -672,3 +672,23 @@ class RepeatingACall(CertificateWriteCase):
             with self.subTest(path=path):
                 response = self.send(method, path, secret, body, writes=False, key=None)
                 self.assertRefused(response, 403, "writes_off")
+
+
+class AnUnreadableRegistry(CertificateWriteCase):
+    """O3-F2: a registry that cannot be read is 503, not "No such certificate"."""
+
+    def test_each_route_that_looks_a_certificate_up_says_so(self) -> None:
+        secret = self.write()
+        body = {"action": "add", "clusters": ["alpha"]}
+        for method, path, sent in (
+            ("POST", "/certificates/example.com/renew", None),
+            ("PUT", "/certificates/example.com/targets", body),
+            ("DELETE", "/certificates/example.com", None),
+        ):
+            with (
+                self.subTest(path=path, method=method),
+                mock.patch(
+                    "haprion_ui.api.certificates.registry_views", return_value=UnreadableRegistry()
+                ),
+            ):
+                self.assertRefused(self.send(method, path, secret, sent), 503, "unavailable")

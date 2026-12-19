@@ -34,10 +34,12 @@ from haprion_ui.api.answers import Refusal, answer
 from haprion_ui.api.caller import Caller, in_scope, needs
 from haprion_ui.certificate_reading import certificate_choices, registry_views
 from haprion_ui.certificates import (
+    REGISTRY_UNREADABLE,
     CertificateOverview,
     CertificateView,
     RegistryCertificateView,
     TargetView,
+    registry_unreadable,
 )
 from haprion_ui.reading import listed_clusters
 from haprion_ui.sorting import tone_rank
@@ -296,6 +298,8 @@ def _own(
     """The registry's row, or the same 404 whether it is missing or the token's to leave alone."""
 
     entry = registry.get(certificate_id) if CERTIFICATE_ID.fullmatch(certificate_id) else None
+    if entry is None and registry_unreadable(registry):
+        raise Refusal(503, "unavailable", REGISTRY_UNREADABLE)
     if entry is None or not touchable(entry, caller):
         raise NOT_FOUND
     return entry

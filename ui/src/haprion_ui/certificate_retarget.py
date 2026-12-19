@@ -28,7 +28,11 @@ from haprion.config import CERTIFICATE_ID, CLUSTER_ID, RECEIVER_ID
 
 from haprion_ui import certificate_form
 from haprion_ui.certificate_delete import draft_references
-from haprion_ui.certificates import RegistryCertificateView
+from haprion_ui.certificates import (
+    REGISTRY_UNREADABLE,
+    RegistryCertificateView,
+    registry_unreadable,
+)
 from haprion_ui.db import ProxyDraft
 from haprion_ui.operations import MAX_DELETE_BATCH
 
@@ -122,6 +126,8 @@ def selection(
         raise SelectionProblem(
             f"At most {MAX_DELETE_BATCH} certificates go in one job. Select fewer and run it twice."
         )
+    if registry_unreadable(registry):
+        raise SelectionProblem(REGISTRY_UNREADABLE)
     missing = [identifier for identifier in ids if identifier not in registry]
     if missing:
         raise SelectionProblem("Not in the registry: " + ", ".join(missing) + ".")

@@ -183,6 +183,12 @@ socket is not sent to a node still on the old package. The deploy stops before i
 release, `haprion-node-prepare` asks for that update first, in a maintenance window: it never restarts HAProxy under
 traffic itself.
 
+A server in drain or maintenance stays there through that update, and through any other reload of HAProxy. The package
+reloads HAProxy when it is upgraded, which starts a worker with nothing set; the drop-in `04-node-prepare` writes
+(`/etc/systemd/system/haproxy.service.d/haprion-server-state.conf`) runs `haprion-server-state after-reload` after the
+unit's own reload lines and puts each kept state back. A state HAProxy does not hold, however it was lost, shows on the
+server's card as `DRAIN LOST` or `MAINT LOST`.
+
 **What is released when.** A version with new functions (1.2, 1.3) is made by hand. A patch version (1.1.1,
 1.1.2) never carries a new function. One made by hand fixes bugs; one made automatically carries only updated
 dependencies and WAF engine:

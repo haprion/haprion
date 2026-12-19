@@ -800,10 +800,12 @@ otherwise `UP` or `DOWN` from the health check.
   node has the address. The other node reads `STANDBY`, as the dashboard calls it.
 - While the nodes are not yet on the object's newest version, the states are not shown. A pool edited
   since the deploy may have its servers in another order.
-- A node may fail to put back a drain or maintenance after a reload or a start - its HAProxy did not
-  answer in time, or the admin socket is missing. It reports this, and the card reads `DRAIN LOST` or
-  `MAINT LOST` in red on that node: the server takes traffic there. Press the button again; the deploy
-  itself is not undone.
+- A node may not hold a drain or maintenance it keeps - its HAProxy did not answer in time after a reload
+  or a start, the admin socket is missing, or the state was lost some other way. The node compares what it
+  keeps with what HAProxy holds each time it reports, and the card reads `DRAIN LOST` or `MAINT LOST` in
+  red on that node: the server takes traffic there. Press the button again; the deploy itself is not
+  undone. Upgrading the haproxy package does not cause it: the reload the package makes puts the states
+  back.
 
 A drained server is not a fault. The *Proxies* list does not turn amber for it; point at the lamp to see
 how many servers are drained or in maintenance. Each cluster's dashboard card says how many servers are in
@@ -9160,11 +9162,20 @@ rollout starts a new worker. So:
   moves nothing, and a server given a new address starts as ready.
 - The file is carried in the node's state archive. A node restored to a new VM keeps its drains; a
   node restored over itself keeps its own, newer file.
-- Every reload on the node goes through `haprion-server-state reload`. It reads the worker's
+- Every reload the node makes goes through `haprion-server-state reload`. It reads the worker's
   process ID, reloads, waits for a worker with another ID, and sets the kept states on a
   connection whose `show info` proves which worker took them.
 - A drop-in on `haproxy.service` runs `haprion-server-state reapply` once HAProxy is ready. It is
   prefixed `-`, so a state that cannot be set never keeps HAProxy from starting.
+- The same drop-in adds `haprion-server-state after-reload` after the unit's own `ExecReload`
+  lines, for a reload nobody on the node asked for: the haproxy package's own when it is upgraded,
+  or `systemctl reload haproxy` by hand. It waits for a worker other than the one the kept states
+  were last checked on and sets them there. It is prefixed `-` as well, so a reload never fails on
+  it; what it could not set is reported. A reload made by `haprion-server-state reload` is left to
+  that command.
+- `haprion-server-state unapplied --json` lists the kept states HAProxy does not hold now. The
+  node's status asks for it, so a state lost in any way is reported. Where it gets no answer, the status
+  reads the file the helper writes when it could not put states back.
 
 HAProxy's own `server-state-file` is not used: it carries a server's old port over to a changed
 configuration (haproxy/haproxy#3296).

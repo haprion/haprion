@@ -617,10 +617,16 @@ def build_router(config: Config) -> APIRouter:
             return forbidden_page(request, config)
         row = registry_views(request, config).get(certificate_id)
         if row is None or not row.exportable or not row.fullchain_pem or not row.fingerprint:
+            #
+            # Said as the registry has it: a certificate it lists is named, one
+            # it does not is not (O2-P3-1).
+            #
             return refusal_page(
                 request,
                 config,
-                f"{certificate_id} is not an external certificate that can be read.",
+                "That certificate is not in the registry."
+                if row is None
+                else f"{certificate_id} is not an external certificate that can be read.",
                 back="/certificates?view=registry",
             )
         return session, row

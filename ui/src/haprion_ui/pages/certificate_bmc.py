@@ -89,6 +89,14 @@ def is_bmc_id(value: str) -> bool:
     return receiver_id_names_a_bmc(value)
 
 
+def not_here(registry: certificates.RegistryView | None) -> str:
+    """What the page says of a BMC it has no row for: its own words, never the address's (O2-P3-1)."""
+
+    if registry is None:
+        return "The registry could not be read, so no BMC can be looked up now."
+    return "That BMC is not registered here."
+
+
 def build_router(config: Config) -> APIRouter:
     router = APIRouter()
 
@@ -257,7 +265,7 @@ def build_router(config: Config) -> APIRouter:
             waiting = _just_saved(request, registry, bmc_id)
             if waiting is not None:
                 return _page(request, session, None, mode="saved", registry=registry, saved=waiting)
-            return refusal_page(request, config, f"{bmc_id} is not a BMC here.", back=BACK)
+            return refusal_page(request, config, not_here(registry), back=BACK)
         asked = request.query_params.get("do")
         if asked == "change":
             return _page(request, session, row, mode="form", registry=registry, **_form_from(row))
@@ -288,7 +296,7 @@ def build_router(config: Config) -> APIRouter:
             target_port = bmc_page.port_of(port)
             bmc_id = bmc_page.address_of(address).lower()
             if not is_bmc_id(bmc_id):
-                raise BmcProblem(f"{bmc_id} is not a name or IPv4 address a receiver can have.")
+                raise BmcProblem("The address is not a name or IPv4 address a receiver can have.")
             public_key = read_dns_public_key(config)
             if public_key is None:
                 raise BmcProblem("This installation has no key to seal the account with.")
@@ -365,7 +373,7 @@ def build_router(config: Config) -> APIRouter:
             target_port = bmc_page.port_of(port)
             bmc_id = bmc_page.address_of(address).lower()
             if not is_bmc_id(bmc_id):
-                raise BmcProblem(f"{bmc_id} is not a name or IPv4 address a receiver can have.")
+                raise BmcProblem("The address is not a name or IPv4 address a receiver can have.")
             chosen = _chosen_or_none(certificate, _choices(registry, bmc_id))
             if confirmed != "yes":
                 raise BmcProblem(
@@ -459,7 +467,7 @@ def build_router(config: Config) -> APIRouter:
         registry = _registry(request)
         row = _row(registry, bmc_id)
         if row is None:
-            return refusal_page(request, config, f"{bmc_id} is not a BMC here.", back=BACK)
+            return refusal_page(request, config, not_here(registry), back=BACK)
         try:
             chosen = _chosen(certificate, _choices(registry, bmc_id))
             if chosen == row.certificate:
@@ -517,10 +525,10 @@ def build_router(config: Config) -> APIRouter:
         registry = _registry(request)
         row = _row(registry, bmc_id)
         if row is None:
-            return refusal_page(request, config, f"{bmc_id} is not a BMC here.", back=BACK)
+            return refusal_page(request, config, not_here(registry), back=BACK)
         if row.certificate is None:
             return refusal_page(
-                request, config, f"{bmc_id} carries no certificate.", back=page_of(bmc_id)
+                request, config, f"{row.identifier} carries no certificate.", back=page_of(bmc_id)
             )
         refusal = _queue_install(request, session, bmc_id, row.certificate, "install_now", key)
         if refusal is not None:
@@ -551,7 +559,7 @@ def build_router(config: Config) -> APIRouter:
         registry = _registry(request)
         row = _row(registry, bmc_id)
         if row is None:
-            return refusal_page(request, config, f"{bmc_id} is not a BMC here.", back=BACK)
+            return refusal_page(request, config, not_here(registry), back=BACK)
         try:
             try:
                 answer = bmc_socket.ask("check", bmc_id)
@@ -592,7 +600,7 @@ def build_router(config: Config) -> APIRouter:
         registry = _registry(request)
         row = _row(registry, bmc_id)
         if row is None:
-            return refusal_page(request, config, f"{bmc_id} is not a BMC here.", back=BACK)
+            return refusal_page(request, config, not_here(registry), back=BACK)
         try:
             bmc_socket.ask("remove", bmc_id)
         except BmcAskError as refused:

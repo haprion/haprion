@@ -15,12 +15,18 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from fastapi.testclient import TestClient
 
+from haprion_ui import auth
+from haprion_ui.app import create_app
 from haprion_ui.db import AuditEvent
-from tests.test_login import LoginTestCase, configuration
+from tests.test_bmc_page import BmcPageTestCase
+from tests.test_editor_page import EditorTestCase
+from tests.test_login import ForwardedClient, LoginTestCase, configuration
+from tests.test_route_roles import form, routes
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "haprion_ui"
 
@@ -180,6 +186,94 @@ class WhatTheAddressSays(LoginTestCase):
         with mock.patch("haprion_ui.db.audit_events") as untouched:
             self.demo_client().get("/proxies")
         untouched.assert_not_called()
+
+
+MARK = "ZzMarkQ9Text"
+INPUT_VALUE = re.compile(r'\bvalue="[^"]*ZzMarkQ9Text[^"]*"')
+
+
+def marked(route: Any, which: str) -> str:
+    """The route's path with the marker in the parameter `which`, and a plausible value in the others."""
+
+    numbers = {
+        parameter.name
+        for parameter in route.dependant.path_params
+        if parameter.field_info.annotation is int
+    }
+    return re.sub(
+        r"\{([^}]+)\}",
+        lambda found: MARK if found[1] == which else "1" if found[1] in numbers else "alpha",
+        route.path,
+    )
+
+
+def text_parameters(route: Any) -> list[str]:
+    """The path parameters that take text, as the walk asks each in turn."""
+
+    return [
+        parameter.name
+        for parameter in route.dependant.path_params
+        if parameter.field_info.annotation is not int
+    ]
+
+
+class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTestCase):
+    """O2-P3-1: every route, asked with a marker in each path parameter that takes text, answers
+    without it: a page says what it has looked up, not what the address says."""
+
+    def test_no_answer_repeats_a_path_parameter(self) -> None:
+        # An unmocked corner of the fixture answers 500 and says nothing: the walk goes on.
+        self.writing_client()
+        config = replace(
+            configuration(),
+            management_writes=True,
+            clusters=("alpha", "beta"),
+            dns_profiles_public_key=self.public_path,
+        )
+        client = ForwardedClient(
+            create_app(config),
+            base_url="https://manager.example.com",
+            raise_server_exceptions=False,
+        )
+        client.__enter__()
+        self.addCleanup(client.__exit__, None, None, None)
+        self.sign_in(client)
+        #
+        # What each of these reads is a lookup by the name in the address; with none to find the
+        # walk reaches the page's own answer for a name it does not have.
+        #
+        for lookup in (
+            "blocklist",
+            "path_list",
+            "account_row",
+            "dns_profile",
+            "ndes_profile",
+        ):
+            patch = mock.patch(f"haprion_ui.db.{lookup}", return_value=None)
+            patch.start()
+            self.addCleanup(patch.stop)
+        token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
+        tried: dict[str, set[str]] = {}
+        said: dict[str, str] = {}
+        for route in routes(client.app.routes, []):
+            for which in text_parameters(route):
+                for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
+                    data, files = form(route, token)
+                    answer = client.request(
+                        method,
+                        marked(route, which),
+                        data=data if method != "GET" else None,
+                        files=files or None if method != "GET" else None,
+                        follow_redirects=False,
+                    )
+                    tried.setdefault(route.path, set()).add(method)
+                    # The form drawn again for a name that is gone keeps it as the value of its own
+                    # field; the page does not say it.
+                    spoken = INPUT_VALUE.sub("", answer.text)
+                    if MARK in spoken or MARK in answer.headers.get("location", ""):
+                        said[f"{method} {route.path} {which}"] = str(answer.status_code)
+        self.assertGreater(len(tried), 40)
+        self.assertEqual(said, {})
 
 
 if __name__ == "__main__":

@@ -186,6 +186,14 @@ class TheDownload(ExternalRowTestCase):
         answer = client.post(f"/certificates/{DEVICE}/download", follow_redirects=False)
         self.assertEqual(answer.status_code, 403)
 
+    def test_a_certificate_the_registry_does_not_have_is_not_named_back(self) -> None:
+        client = self.writing_client()
+        for action in ("download", "export"):
+            with self.subTest(action=action):
+                answer = post(client, f"/certificates/nothing-here.example.org/{action}")
+                self.assertIn("That certificate is not in the registry.", answer.text)
+                self.assertNotIn("nothing-here", answer.text)
+
     def test_a_certificate_without_the_mark_has_no_download(self) -> None:
         answer = post(self.writing_client(), "/certificates/example.com/download")
 

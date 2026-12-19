@@ -338,7 +338,8 @@ class AddingABmc(BmcPageTestCase):
     def test_a_bmc_that_is_not_here_has_no_page(self) -> None:
         page = self.writing_client().get("/certificates/receivers/bmc/bmc09.example.com").text
 
-        self.assertIn("bmc09.example.com is not a BMC here.", page)
+        self.assertIn("That BMC is not registered here.", page)
+        self.assertNotIn("bmc09.example.com", page)
 
     def saved_event(self, *, at: datetime, action: str = "bmc_target_saved") -> db.AuditEvent:
         return db.AuditEvent(
@@ -363,7 +364,7 @@ class AddingABmc(BmcPageTestCase):
 
         self.assertEqual(answer.status_code, 200)
         page = answer.text
-        self.assertNotIn("is not a BMC here", page)
+        self.assertNotIn("is not registered here", page)
         self.assertIn("Saved · reading it in", page)
         self.assertIn('<meta name="haproxy-live" content="3">', page)
         self.assertIn("4F:4F:4F", page)
@@ -394,7 +395,8 @@ class AddingABmc(BmcPageTestCase):
         ):
             self.change = change
             page = client.get(f"/certificates/receivers/bmc/{NEW}").text
-            self.assertIn(f"{NEW} is not a BMC here.", page)
+            self.assertIn("That BMC is not registered here.", page)
+            self.assertNotIn(NEW, page)
 
     def test_the_certificates_bar_has_no_bmc_button_and_receivers_offers_add_a_bmc(self) -> None:
         client = self.writing_client()

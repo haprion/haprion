@@ -810,6 +810,12 @@ def build_router(config: Config) -> APIRouter:
 
     @router.get("/proxies/{cluster}/{name}/edit", response_class=HTMLResponse)
     def edit_object_form(request: Request, cluster: str, name: str) -> Response:
+        #
+        # The form and its heading say the name the address gives, so only a
+        # name a proxy can have is answered (O2-P3-1).
+        #
+        if not proxy_model.NAME.fullmatch(name):
+            return PlainTextResponse("Not found", status_code=404)
         saved = request.query_params.get("saved") == "1"
         return editor_page(
             request,
@@ -836,6 +842,8 @@ def build_router(config: Config) -> APIRouter:
         name: str,
         form: Annotated[editor_module.ObjectForm, Form()],
     ) -> Response:
+        if not proxy_model.NAME.fullmatch(name):
+            return PlainTextResponse("Not found", status_code=404)
         return editor_submit(request, config, cluster, name, form)
 
     #

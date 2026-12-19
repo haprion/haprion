@@ -422,13 +422,15 @@ class Extending(TokensPage):
         ]
         client = self.admin()
         cases = (
-            ("nobody", "365", 404, "There is no token named nobody."),
+            ("nobody", "365", 404, "That API token is not there."),
             ("old", "365", 400, "old is revoked and cannot be extended."),
             ("live", "731", 400, "The validity must be between 1 and 730 days."),
             ("live", "0", 400, "The validity must be between 1 and 730 days."),
             # Review 26-10-31, P2-1: extending gives more time, never less.
             ("long", "365", 400, "365 days from today would end it sooner."),
             ("live", "soon", 400, "The validity must be a number of days."),
+            # A name nothing has is not said back, whatever else is wrong with the form.
+            ("nobody", "soon", 404, "That API token is not there."),
         )
         for name, days, status, message in cases:
             with self.subTest(name=name, days=days):

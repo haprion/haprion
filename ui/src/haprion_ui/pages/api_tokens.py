@@ -25,6 +25,7 @@ from haprion_ui.reading import OBJECTS_SOURCE, read_source
 from haprion_ui.templates import TEMPLATES
 
 LIST = "/settings/api-tokens"
+NOT_THERE = "That API token is not there."
 DAY_CHOICES = (30, 90, 180, 365, 730)
 LEVEL_HELP = {
     "read": "Sees what a reader sees.",
@@ -255,6 +256,11 @@ def build_router(config: Config) -> APIRouter:
             headers={"Cache-Control": "no-store"},
         )
 
+    def said(refusal: api_token_apply.Refused) -> str:
+        """What the page says of a refusal: a name nothing has is not said back (O2-P3-1)."""
+
+        return NOT_THERE if refusal.code == "not_found" else str(refusal)
+
     def found(request: Request, name: str) -> db.ApiToken | None:
         return next((row for row in stored(request) if row.name == name), None)
 
@@ -326,6 +332,8 @@ def build_router(config: Config) -> APIRouter:
         token = request.cookies.get(auth.SESSION_COOKIE, "")
         if not auth.csrf_token_is_valid(token, csrf_token):
             return forbidden_page(request, config)
+        if found(request, name) is None:
+            return list_page(request, gate, problem=NOT_THERE, status_code=404)
         try:
             length = int(days.strip())
         except ValueError:
@@ -351,7 +359,7 @@ def build_router(config: Config) -> APIRouter:
                 refusal = None
         if refusal is not None:
             if refusal.code == "not_found":
-                return list_page(request, gate, problem=str(refusal), status_code=404)
+                return list_page(request, gate, problem=said(refusal), status_code=404)
             return extend_form(
                 request, gate, name, days=days, problem=str(refusal), status_code=400
             )
@@ -378,7 +386,7 @@ def build_router(config: Config) -> APIRouter:
         if refusal is not None:
             missing = refusal.code == "not_found"
             return list_page(
-                request, gate, problem=str(refusal), status_code=404 if missing else 409
+                request, gate, problem=said(refusal), status_code=404 if missing else 409
             )
         return RedirectResponse(LIST, status_code=303)
 

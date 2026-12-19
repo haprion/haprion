@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 from haprion import crs
@@ -92,6 +95,69 @@ class TheCatalogDescribesEachRule(unittest.TestCase):
             rules = crs.installed_catalog(root)
             self.assertNotIn(942100, rules)
             self.assertIn(942450, rules)
+
+    def test_a_rule_set_that_cannot_be_read_gives_no_reads_and_the_engines_own_rules(self) -> None:
+        """O3-P3-1: whatever the reason - a missing or misplaced directory, a file nobody may
+        read - `installed_reads` is None and `installed_catalog` is the engine's, never a raise."""
+
+        def good(root: Path) -> None:
+            (root / "rules").mkdir()
+            (root / "plugins").mkdir()
+            (root / "crs-setup.conf.example").write_bytes(b"")
+            (root / "VERSION").write_text("4.25.3\n")
+            (root / "rules" / "REQUEST-942-APPLICATION-ATTACK-SQLI.conf").write_bytes(
+                b'SecRule ARGS "@rx x" "id:942100,phase:2,pass"\n'
+            )
+            (root / "plugins" / "app-rule-exclusions-config.conf").write_bytes(b"")
+
+        def no_rules(root: Path) -> None:
+            shutil.rmtree(root / "rules")
+
+        def rules_a_file(root: Path) -> None:
+            shutil.rmtree(root / "rules")
+            (root / "rules").write_bytes(b"")
+
+        def plugins_a_file(root: Path) -> None:
+            shutil.rmtree(root / "plugins")
+            (root / "plugins").write_bytes(b"")
+
+        def deny(*parts: str) -> Callable[[Path], None]:
+            def apply(root: Path) -> None:
+                (root.joinpath(*parts)).chmod(0)
+
+            return apply
+
+        cases: dict[str, Callable[[Path], None]] = {
+            "no rules directory": no_rules,
+            "rules is a file": rules_a_file,
+            "plugins is a file": plugins_a_file,
+            "rules directory closed": deny("rules"),
+            "plugins directory closed": deny("plugins"),
+            "a rule file closed": deny("rules", "REQUEST-942-APPLICATION-ATTACK-SQLI.conf"),
+            "a plugin file closed": deny("plugins", "app-rule-exclusions-config.conf"),
+            "the setup file closed": deny("crs-setup.conf.example"),
+            "the version file closed": deny("VERSION"),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            whole = Path(temporary) / "whole"
+            whole.mkdir()
+            good(whole)
+            self.assertIsNotNone(crs.installed_reads(whole))
+            self.assertIn(942100, crs.installed_catalog(whole))
+        if os.geteuid() == 0:
+            self.skipTest("root reads what the modes close")
+        for name, damage in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                good(root)
+                damage(root)
+                try:
+                    self.assertIsNone(crs.installed_reads(root))
+                    self.assertEqual(crs.installed_catalog(root), crs.engine_catalog())
+                finally:
+                    for path in (root / "rules", root / "plugins"):
+                        if path.exists():
+                            path.chmod(0o755)
 
     def test_a_rule_set_that_cannot_be_parsed_gives_no_reads(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

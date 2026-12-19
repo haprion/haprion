@@ -77,8 +77,20 @@ def plugin(rule_set: RuleSet, application: str) -> Plugin | None:
 
 
 def installed(root: Path = ROOT) -> RuleSet | None:
-    """The installed rule set, or None when the package is not installed."""
+    """The installed rule set, or None when the package is not installed.
 
+    A tree that cannot be read - a directory missing or in a file's place, a
+    file nobody may read - is `RuleSetError`, whatever the system said (O3-P3-1):
+    every caller holds to that one error.
+    """
+
+    try:
+        return _installed(root)
+    except OSError as exc:
+        raise RuleSetError(f"cannot read {root}: {exc}") from exc
+
+
+def _installed(root: Path) -> RuleSet | None:
     if not file_state.exists(root):
         return None
     version = _read(root / "VERSION").decode("ascii", "replace").strip()
@@ -150,7 +162,10 @@ def _read(path: Path) -> bytes:
         raise RuleSetError(f"cannot read {path}: {exc}") from exc
     if not stat.S_ISREG(metadata.st_mode):
         raise RuleSetError(f"{path} is not a regular file")
-    return path.read_bytes()
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise RuleSetError(f"cannot read {path}: {exc}") from exc
 
 
 #

@@ -6,7 +6,7 @@ import itertools
 import unittest
 
 from haprion import crs
-from haprion.proxy_model import WAF_KEYED_FIELDS, WafException
+from haprion.proxy_model import WAF_KEYED_FIELDS, WAF_KEYLESS_FIELDS, WafException, waf_field
 from haprion.waf_scope import (
     coverage_warnings,
     covering_exceptions,
@@ -201,10 +201,6 @@ class TheWordsAreThePagesAndTheEngine(unittest.TestCase):
         self.assertEqual(where("", [], "shop"), "Everywhere on shop")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
     """B605: the engine takes a field out of what the rule reads, so the rule's first link names the collection."""
 
@@ -244,6 +240,7 @@ class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
         reads = {
             942100: frozenset({"ARGS", "ARGS_NAMES", "XML"}),
             920100: frozenset({"REQUEST_LINE"}),
+            920200: frozenset({"XML"}),
         }
         self.assertEqual(unread_field(942100, "ARGS:q", reads), "")
         self.assertEqual(
@@ -251,11 +248,50 @@ class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
             "rule 942100 reads ARGS, ARGS_NAMES, not ARGS_GET, so an exception for ARGS_GET:q "
             "would change nothing",
         )
-        self.assertIn("reads no named part of the request", unread_field(920100, "ARGS:q", reads))
+        self.assertIn("reads no named part of the request", unread_field(920200, "ARGS:q", reads))
+        self.assertIn(
+            "reads no named part of the request", unread_field(920200, "REQUEST_URI", reads)
+        )
+        self.assertEqual(unread_field(920100, "REQUEST_LINE", reads), "")
+        self.assertEqual(
+            unread_field(920100, "REQUEST_URI", reads),
+            "rule 920100 reads REQUEST_LINE, not REQUEST_URI, so an exception for REQUEST_URI "
+            "would change nothing",
+        )
         # No check where nothing can be said: no rule set, a rule it does not define, a field
         # without a key or a collection no exception names.
         self.assertEqual(unread_field(942100, "ARGS_GET:q", None), "")
         self.assertEqual(unread_field(999999, "ARGS_GET:q", reads), "")
-        self.assertEqual(unread_field(942100, "REQUEST_URI", reads), "")
         self.assertEqual(unread_field(942100, "", reads), "")
         self.assertEqual(unread_field(942100, "FILES:x", reads), "")
+
+    def test_every_field_the_model_accepts_is_checked_against_what_the_rule_reads(self) -> None:
+        """B605: with a key or without, a field works where the rule's first link reads its collection."""
+
+        fields = [f"{collection}:q" for collection in WAF_KEYED_FIELDS] + list(WAF_KEYLESS_FIELDS)
+        self.assertEqual(len(fields), len(set(fields)))
+        for field in fields:
+            self.assertTrue(waf_field(field), field)
+        collections = [field.partition(":")[0] for field in fields]
+        for field, collection in zip(fields, collections, strict=True):
+            reads = {1: frozenset({collection}), 2: frozenset(set(collections) - {collection})}
+            with self.subTest(field=field):
+                self.assertEqual(unread_field(1, field, reads), "")
+                self.assertNotEqual(unread_field(2, field, reads), "")
+                self.assertNotEqual(unread_field(3, field, {3: frozenset({"XML"})}), "")
+
+    @unittest.skipIf(crs.installed_reads() is None, "the rule set is not installed here")
+    def test_a_keyless_field_is_read_by_the_rules_that_name_it(self) -> None:
+        reads = crs.installed_reads()
+        assert reads is not None
+        for field in WAF_KEYLESS_FIELDS:
+            readers = {rule for rule, read in reads.items() if field in read}
+            with self.subTest(field=field):
+                for rule in reads:
+                    self.assertEqual(unread_field(rule, field, reads) == "", rule in readers)
+        self.assertNotEqual(unread_field(942100, "QUERY_STRING", reads), "")
+        self.assertEqual(unread_field(931110, "QUERY_STRING", reads), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

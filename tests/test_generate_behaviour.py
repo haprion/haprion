@@ -3567,6 +3567,11 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             "    - rule: 942100\n      field: ARGS_GET:g\n    - rule: 942100\n      field: ARGS:q",
             "readsget": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n  exceptions:\n"
             "    - rule: 921151\n      field: ARGS_GET:h",
+            # B605: a field without a key works by the same rule. 942100 reads no QUERY_STRING and
+            # no REQUEST_URI; 931110 reads QUERY_STRING.
+            "keyless": "  mode: block\n  on_engine_error: allow\n  exceptions:\n"
+            "    - rule: 942100\n      field: QUERY_STRING\n    - rule: 942100\n"
+            "      field: REQUEST_URI\n    - rule: 931110\n      field: QUERY_STRING",
             # B569, B573: the same calendar upload, without and with an application.
             "dav": DAV,
             "app": f"{DAV}\n  application: nextcloud",
@@ -3900,11 +3905,22 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         ):
             with self.subTest(target):
                 self.assertEqual(self.ask(target, name="readsget")[0], status)
+        rfi = "/?GALLERY_BASEDIR=http://example.com/x"
+        for target, name, status in (
+            (f"/?q={ATTACK}", "keyless", 403),  # 942100 reads neither: nothing is let through
+            (rfi, "keyless", 200),  # 931110 reads QUERY_STRING: the exception works
+            (rfi, "reads", 403),  # and it is the exception that lets it through
+        ):
+            with self.subTest(target=target, name=name):
+                self.assertEqual(self.ask(target, name=name)[0], status)
         reads = crs.installed_reads(WAF_RULES)
         assert reads is not None
         self.assertEqual(waf_scope.unread_field(942100, "ARGS_GET:g", reads) != "", True)
         self.assertEqual(waf_scope.unread_field(942100, "ARGS:q", reads), "")
         self.assertEqual(waf_scope.unread_field(921151, "ARGS_GET:h", reads), "")
+        self.assertNotEqual(waf_scope.unread_field(942100, "QUERY_STRING", reads), "")
+        self.assertNotEqual(waf_scope.unread_field(942100, "REQUEST_URI", reads), "")
+        self.assertEqual(waf_scope.unread_field(931110, "QUERY_STRING", reads), "")
 
     def matches(self, marker: str, *, counters: bool = False) -> list[tuple[str, dict[str, Any]]]:
         """Every match the engine logged for the request carrying `marker`: the log line and its match.

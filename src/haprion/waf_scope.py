@@ -14,6 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from haprion.proxy_model import (
     WAF_KEYED_FIELDS,
+    WAF_KEYLESS_FIELDS,
     ModelError,
     Proxy,
     WafException,
@@ -42,23 +43,32 @@ def covers(exception: WafException, rule: int, field: str, paths: Iterable[str])
     )
 
 
+_NAMEABLE = frozenset(WAF_KEYED_FIELDS) | frozenset(WAF_KEYLESS_FIELDS)
+
+
 def unread_field(rule: int, field: str, reads: Mapping[int, frozenset[str]] | None) -> str:
     """Why an exception for `field` on `rule` would change nothing, or an empty string (B605).
 
     The engine takes a field out of what the rule reads, so it works only where
     the rule's first link reads the field's collection (`crs.installed_reads`,
     the installed rule set): `ARGS:q` for a rule that reads `ARGS`, not
-    `ARGS_GET:q`. Nothing is said where the rule set could not be read, the rule
-    is not one it defines, or the field is no collection with a key.
+    `ARGS_GET:q`, and `QUERY_STRING` only for a rule that reads `QUERY_STRING`.
+    Nothing is said where the rule set could not be read, the rule is not one it
+    defines, or the field is no part of a request an exception names.
     """
 
     collection, separator, _key = field.partition(":")
-    if reads is None or not separator or collection not in WAF_KEYED_FIELDS or rule not in reads:
+    if separator:
+        if collection not in WAF_KEYED_FIELDS:
+            return ""
+    elif collection not in WAF_KEYLESS_FIELDS:
+        return ""
+    if reads is None or rule not in reads:
         return ""
     read = reads[rule]
     if collection in read:
         return ""
-    named = sorted(name for name in read if name in WAF_KEYED_FIELDS)
+    named = sorted(name for name in read if name in _NAMEABLE)
     if not named:
         return (
             f"rule {rule} reads no named part of the request, so an exception for {field} would "

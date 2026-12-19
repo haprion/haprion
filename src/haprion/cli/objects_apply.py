@@ -195,6 +195,7 @@ def plan_apply(wanted: Mapping[str, str], current: Mapping[str, str], *, prune: 
         sorted(name for name in wanted if name in current and current[name] == wanted[name])
     )
     removed = tuple(sorted(name for name in current if name not in wanted)) if prune else ()
+    unread_in: list[str] = []
     for name in (*added, *changed):
         try:
             load_written(name, wanted[name].encode())
@@ -203,12 +204,14 @@ def plan_apply(wanted: Mapping[str, str], current: Mapping[str, str], *, prune: 
         #
         # A new WAF exception on a part of the request its rule does not read
         # would change nothing (B605); one the object already had is read as
-        # before.
+        # before. Every object's are said, not the first object's alone.
         #
         if unread := waf_scope.unread_new_in(
             name, wanted[name], current.get(name), crs.installed_reads()
         ):
-            raise Refused("object_invalid", f"{name}: {waf_scope.said_together(unread)}")
+            unread_in.append(f"{name}: {waf_scope.said_together(unread)}")
+    if unread_in:
+        raise Refused("object_invalid", waf_scope.said_together(unread_in))
     #
     # Removed first, then changed, then added: when the plan is published in
     # more than one batch, a name, port or pool a removed or changed object

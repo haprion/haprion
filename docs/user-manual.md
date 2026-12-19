@@ -43,6 +43,7 @@ names used below, that is a bug in the software, not in this guide.
   - [Protection review](#protection-review)
 - [Dynamic blocking](#dynamic-blocking)
 - [The WAF engine](#the-waf-engine)
+  - [Using the WAF with a downstream IPS](#using-the-waf-with-a-downstream-ips)
 - [Certificates](#certificates)
   - [Publishing certificates](#publishing-certificates)
   - [Issuing a certificate](#issuing-a-certificate)
@@ -2678,6 +2679,51 @@ figure, with every node's on hover - and marks a cluster when any node is at 85 
 - The engine listens on `127.0.0.1:9520`. Nothing else on a node may use that port.
 
 CRS is licensed under the Apache License 2.0 (https://coreruleset.org), as is Coraza.
+
+### Using the WAF with a downstream IPS
+
+An intrusion prevention system (IPS), such as the one in a network firewall, can inspect traffic on
+the path from Haprion's nodes to their servers. Both Haprion's WAF and the IPS can run independently.
+Together they provide defence in depth, including separate sources of rules and potentially different
+times at which protection against a newly disclosed vulnerability becomes available.
+
+```text
+Visitor -> Haprion (TLS termination and WAF) -> IPS -> application server
+```
+
+For a backend that uses TLS, an IPS performing TLS inspection needs to decrypt the connection to
+inspect its HTTP traffic. Configure the IPS to verify the application's server certificate. If the IPS
+re-signs backend certificates, configure the pool to verify them against a CA trusted for that
+inspection, as described in [A pool over TLS](#a-pool-over-tls). Use a server test to verify
+the certificate chain, the expected server name and the HTTP response through the IPS. An HTTP backend
+can be inspected without TLS re-signing.
+
+For an HTTP application behind an IPS that may close connections to stop requests, consider choosing
+*HTTP/1.1* under *Protocol to the servers*. HTTP/2 multiplexes requests on one connection, so closing
+that connection can also interrupt other requests using it. Applications such as gRPC that require
+HTTP/2 need to be evaluated with the IPS's connection handling. The visitor's connection protocol is
+configured independently. See [HTTP/2 and gRPC to the servers](#http2-and-grpc-to-the-servers).
+
+The following is an example of the relevant settings in an existing pool:
+
+```yaml
+backends:
+  app:
+    http_version: "1.1"
+    tls:
+      verify: ca
+      ca: inspection-ca
+```
+
+Here `inspection-ca` denotes a CA already configured for the cluster. Review the IPS's connection and
+rate limits for backend traffic as well. Many visitors may appear to it under the same network source
+address when Haprion connects to the servers.
+
+If the IPS closes an established connection before it sends HTTP response headers, Haprion can answer
+502. The traffic record may say *The server ended it while waiting for the server's headers*. Correlate
+the traffic record's time, server pool and addresses with the IPS event log to identify the rule and
+the IPS's verdict. The termination message describes a connection outcome that can have several
+causes. Haprion's own WAF decisions and findings continue to be recorded by the WAF as described above.
 
 ## Certificates
 

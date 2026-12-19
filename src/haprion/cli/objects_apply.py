@@ -195,23 +195,31 @@ def plan_apply(wanted: Mapping[str, str], current: Mapping[str, str], *, prune: 
         sorted(name for name in wanted if name in current and current[name] == wanted[name])
     )
     removed = tuple(sorted(name for name in current if name not in wanted)) if prune else ()
-    unread_in: list[str] = []
+    #
+    # Every object's refusal is said, whatever refused it, not the first
+    # object's alone; the message has a bound (`apply_common.MAX_MESSAGE`), so
+    # the whole list is in the details too.
+    #
+    refusals: list[str] = []
     for name in (*added, *changed):
         try:
             load_written(name, wanted[name].encode())
         except ModelError as exc:
-            raise Refused("object_invalid", f"{name}: {exc}") from exc
+            refusals.append(f"{name}: {exc}")
+            continue
         #
         # A new WAF exception on a part of the request its rule does not read
         # would change nothing (B605); one the object already had is read as
-        # before. Every object's are said, not the first object's alone.
+        # before.
         #
         if unread := waf_scope.unread_new_in(
             name, wanted[name], current.get(name), crs.installed_reads()
         ):
-            unread_in.append(f"{name}: {waf_scope.said_together(unread)}")
-    if unread_in:
-        raise Refused("object_invalid", waf_scope.said_together(unread_in))
+            refusals.append(f"{name}: {waf_scope.said_together(unread)}")
+    if refusals:
+        raise Refused(
+            "object_invalid", waf_scope.said_together(refusals), details={"refusals": refusals}
+        )
     #
     # Removed first, then changed, then added: when the plan is published in
     # more than one batch, a name, port or pool a removed or changed object

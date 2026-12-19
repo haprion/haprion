@@ -468,6 +468,43 @@ class ObjectsFromFiles(unittest.TestCase):
             self.assertIn(f"{name}.waf.exceptions[0].field rule 942100 reads ARGS", err)
         self.assertEqual(fakes.published, [])
 
+    def test_every_refused_object_is_said_whatever_refused_it(self) -> None:
+        """Om-vända 2, O2-S3: a model error in one file does not hide another file's exception."""
+
+        self.write(
+            "shop",
+            document("shop")
+            + "waf:\n  mode: block\n  exceptions:\n    - {rule: 942100, field: 'ARGS_GET:q'}\n",
+        )
+        # Read from the file, refused only as written: a range with host bits.
+        self.write(
+            "store", document("store").replace("routes:", "allow_from: [192.0.2.1/24]\nroutes:")
+        )
+        fakes = Fakes({})
+        with mock.patch("haprion.crs.installed_reads", return_value={942100: {"ARGS": None}}):
+            code, _, err = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root))
+        self.assertEqual(code, 65)
+        self.assertIn("shop.waf.exceptions[0].field rule 942100 reads ARGS", err)
+        self.assertIn("host bits must be zero", err)
+        self.assertEqual(fakes.published, [])
+
+    def test_the_json_answer_carries_every_refusal_past_the_message_s_bound(self) -> None:
+        """Om-vända 2, O2-S1: the message is cut at its bound; the details are not."""
+
+        names = [f"shop{number:02d}" for number in range(20)]
+        for name in names:
+            self.write(
+                name,
+                document(name)
+                + "waf:\n  mode: block\n  exceptions:\n    - {rule: 942100, field: 'ARGS_GET:q'}\n",
+            )
+        fakes = Fakes({})
+        with mock.patch("haprion.crs.installed_reads", return_value={942100: {"ARGS": None}}):
+            code, answer, _ = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root), "--json")
+        self.assertEqual(code, 65)
+        refusals = json.loads(answer)["error"]["details"]["refusals"]
+        self.assertEqual([said.partition(":")[0] for said in refusals], names)
+
     def test_check_refuses_what_the_publish_refuses(self) -> None:
         """K05: it said *Would add* for an object the publish then refused."""
 

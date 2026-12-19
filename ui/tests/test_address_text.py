@@ -248,6 +248,7 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
             "account_row",
             "dns_profile",
             "ndes_profile",
+            "job_for_key",
         ):
             patch = mock.patch(f"haprion_ui.db.{lookup}", return_value=None)
             patch.start()
@@ -282,6 +283,7 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
         token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
         tried: dict[str, set[str]] = {}
         said: dict[str, str] = {}
+        failed: dict[str, int] = {}
         for route in routes(cast(Any, client.app).routes, []):
             for which in text_parameters(route):
                 for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
@@ -294,12 +296,15 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
                         follow_redirects=False,
                     )
                     tried.setdefault(route.path, set()).add(method)
+                    # A route the fixture cannot answer says nothing and proves nothing (O3-F3).
+                    failed[f"{method} {route.path} {which}"] = answer.status_code
                     # The form drawn again for a name that is gone keeps it as the value of its own
                     # field; the page does not say it.
                     spoken = INPUT_VALUE.sub("", answer.text)
                     if MARK in spoken or MARK in answer.headers.get("location", ""):
                         said[f"{method} {route.path} {which}"] = str(answer.status_code)
         self.assertGreater(len(tried), 40)
+        self.assertEqual({key: code for key, code in failed.items() if code >= 500}, {})
         self.assertEqual(said, {})
 
 

@@ -40,11 +40,10 @@ class EveryPathThatSavesAnException(ChangesTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.holds(self.STORED)
-        for target, value in (("haprion.crs.installed_reads", READS),):
-            patch = mock.patch(target, return_value=value)
-            patch.start()
-            self.addCleanup(patch.stop)
-        for target, value in (
+        patch = mock.patch("haprion.crs.installed_reads", return_value=READS)
+        patch.start()
+        self.addCleanup(patch.stop)
+        others: tuple[tuple[str, Any], ...] = (
             ("haprion_ui.db.waf_findings", []),
             ("haprion_ui.db.waf_verdicts", {}),
             ("haprion_ui.db.waf_observed", {}),
@@ -52,7 +51,8 @@ class EveryPathThatSavesAnException(ChangesTestCase):
             ("haprion_ui.db.waf_counted", {}),
             ("haprion_ui.db.waf_finding_matched", ""),
             ("haprion_ui.db.waf_counted_parts", []),
-        ):
+        )
+        for target, value in others:
             patch = mock.patch(target, return_value=value)
             patch.start()
             self.addCleanup(patch.stop)

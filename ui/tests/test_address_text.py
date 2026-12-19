@@ -15,7 +15,7 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
 from fastapi.testclient import TestClient
@@ -255,7 +255,7 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
         token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
         tried: dict[str, set[str]] = {}
         said: dict[str, str] = {}
-        for route in routes(client.app.routes, []):
+        for route in routes(cast(Any, client.app).routes, []):
             for which in text_parameters(route):
                 for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
                     data, files = form(route, token)

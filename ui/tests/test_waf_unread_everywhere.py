@@ -173,6 +173,19 @@ class EveryPathThatSavesAnException(ChangesTestCase):
                 self.assertFalse(refused, text)
                 self.assertEqual(len(self.saved), 1, way)
 
+    def test_every_path_saves_where_the_rule_set_cannot_be_read(self) -> None:
+        """P3-5: no reads (`installed_reads` is None: no rule set, or one that cannot be parsed) is
+        no check, on every path; one that took it for "no rule reads anything" would refuse all."""
+
+        added = {"rule": 942100, "field": "ARGS:other"}
+        with mock.patch("haprion.crs.installed_reads", return_value=None):
+            for way in self.CARRYING:
+                with self.subTest(way=way):
+                    self.saved.clear()
+                    refused, text = getattr(self, way)([READ, UNREAD, added])
+                    self.assertFalse(refused, text)
+                    self.assertEqual(len(self.saved), 1, way)
+
     def test_an_exception_the_saved_change_carries_is_read_as_before_on_every_path(self) -> None:
         """P3-2: what the object already had is its saved change where it has one, on every path.
 

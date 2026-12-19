@@ -46,6 +46,10 @@ class TheDatabaseLayerIsOneNamespace(unittest.TestCase):
 
         self.assertEqual(list(db.__all__), sorted(db.__all__, key=key))
 
+    def test_no_name_is_exported_twice(self) -> None:
+        twice = sorted({name for name in db.__all__ if db.__all__.count(name) > 1})
+        self.assertEqual(twice, [])
+
     def test_every_definition_is_reached_through_the_package(self) -> None:
         modules = sorted(path for path in PACKAGE.glob("*.py") if path.name != "__init__.py")
         self.assertGreater(len(modules), 5)

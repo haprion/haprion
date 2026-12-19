@@ -936,6 +936,11 @@ class TheJobs(ReceiverRouteTestCase):
             "192.0.2.9 has no SSH key to replace",
             client.get("/certificates/receivers/key?receiver=192.0.2.9").text,
         )
+        # A registry that cannot be read says so, and not that the receiver is not registered.
+        with mock.patch("haprion_ui.pages.certificates.registry_overview", return_value=None):
+            unread = ask("192.0.2.9", KEY).text
+        self.assertIn("The registry could not be read", unread)
+        self.assertNotIn("not registered", unread)
         wrong = ask("lb-02.example.net", "not a key")
         self.assertIn("The pasted text does not hold a public key in OpenSSH", wrong.text)
         self.assertIn(">not a key</textarea>", wrong.text)

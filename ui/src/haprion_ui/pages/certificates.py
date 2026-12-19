@@ -1872,12 +1872,10 @@ def build_router(config: Config) -> APIRouter:
         """
 
         registry = registry_overview(config, request)
+        if registry is None:
+            return "The registry could not be read, so no SSH key can be looked up now."
         known = next(
-            (
-                row.identifier
-                for row in (registry.receiver_rows if registry else ())
-                if row.identifier == receiver
-            ),
+            (row.identifier for row in registry.receiver_rows if row.identifier == receiver),
             None,
         )
         if known is None:

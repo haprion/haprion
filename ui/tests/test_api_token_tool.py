@@ -254,6 +254,15 @@ class PageAndCommandRefuseAlike(AsRoot):
             response = self.post(self.admin(), "/settings/api-tokens/new", **self.fill())
         self.assertIn(err.strip().removeprefix("ERROR: "), response.text)
 
+    @staticmethod
+    def alike(err: str, name: str) -> str:
+        """What the page says where the command says `err`: a name no token has is not said back."""
+
+        said = err.strip().removeprefix("ERROR: ")
+        if said == f"There is no token named {name}.":
+            return "That API token is not there."
+        return said
+
     def test_extending_reads_alike(self) -> None:
         self.tokens = [
             a_token(name="old", revoked_at=NOW, revoked_by="admin"),
@@ -264,7 +273,7 @@ class PageAndCommandRefuseAlike(AsRoot):
             with self.subTest(name=name, days=days):
                 _, _, err = run(["extend", name, "--days", str(days)])
                 response = self.post(client, f"/settings/api-tokens/{name}/extend", days=days)
-                self.assertIn(err.strip().removeprefix("ERROR: "), html.unescape(response.text))
+                self.assertIn(self.alike(err, name), html.unescape(response.text))
 
     def test_revoking_and_removing_read_alike(self) -> None:
         self.tokens = [a_token(name="old", revoked_at=NOW, revoked_by="admin")]
@@ -274,7 +283,7 @@ class PageAndCommandRefuseAlike(AsRoot):
                 name = "old" if action == "revoke" else "nobody"
                 _, _, err = run([action, name])
                 response = self.post(client, f"/settings/api-tokens/{name}/{action}")
-                self.assertIn(err.strip().removeprefix("ERROR: "), response.text)
+                self.assertIn(self.alike(err, name), response.text)
 
 
 class TheContractHoldsTheTool(AsRoot):

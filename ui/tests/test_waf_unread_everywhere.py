@@ -249,6 +249,20 @@ class EveryPathThatSavesAnException(ChangesTestCase):
                 self.assertFalse(refused, text)
                 self.assertEqual(len(self.saved), 1, way)
 
+    def test_a_retried_creation_reads_the_saved_change_it_made(self) -> None:
+        """Om-vända 1, S-1: a creation whose answer was lost is retried with the same document.
+
+        Its saved change carries an exception the rule set no longer reads (or could not read
+        when it was saved); the retry answers as the first save did, not as a new exception.
+        """
+
+        document = with_waf(READ, UNREAD).replace("name: shop", "name: bazaar")
+        self.rows = [saved_row(object_id="bazaar", yaml=document)]
+        answer = self.send("POST", "/clusters/alpha/objects", body=document)
+        self.assertEqual(answer.status_code, 201, answer.text)
+        self.assertEqual(answer.json()["result"]["changed"], False)
+        self.assertEqual(self.saved, [])
+
     def test_an_exception_only_a_draft_carries_is_new_on_every_path(self) -> None:
         """P3-2: a draft is unfinished work and may carry just what is being saved now."""
 

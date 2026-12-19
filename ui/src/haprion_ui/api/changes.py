@@ -212,8 +212,9 @@ def held_to_switches(
     The page offers neither the advanced text nor the WAF engine while its
     switch is off: what the object already has stays, and cannot be changed or
     started. The object as it stands is the saved change, else the published
-    one; both are None for a new object, and either one inspecting means the
-    object is not starting the engine.
+    one; both are None for a new object (a retried creation has its saved
+    change), and either one inspecting means the object is not starting the
+    engine.
     """
 
     base = saved if saved is not None else stored
@@ -386,10 +387,21 @@ def object_create(
     #
     if any(view.name == name for view in state.stored):
         raise Refusal(409, "conflict", "A proxy of that name already exists in this cluster.")
-    document, preview = checked_document(state, name, text)
-    held_to_switches(request, cluster, name, document, None, None)
+    #
+    # Read before the check, as every path that saves reads what the object already
+    # had: a retry of a creation whose saved change carries an exception is not new.
+    #
     with request.app.state.pool.connection() as connection:
         work = settled_work(connection, cluster, name, state_reading(state))
+    document, preview = checked_document(state, name, text, work)
+    held_to_switches(
+        request,
+        cluster,
+        name,
+        document,
+        work.saved.yaml if work.saved is not None and not work.saved.deleted else None,
+        None,
+    )
     saved_here = work.saved
     # The same document again is a retry whose answer was lost: nothing more to save.
     if (

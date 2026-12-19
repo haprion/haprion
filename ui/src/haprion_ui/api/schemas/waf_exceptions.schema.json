@@ -35,7 +35,7 @@
             "description": "What the exception let through over the period.",
             "required": ["counted", "requests", "clients", "last_seen"],
             "properties": {
-              "counted": { "type": "boolean", "description": "Value. Whether the engine counts what this exception lets through; false means requests and clients are not measured." },
+              "counted": { "type": "boolean", "description": "Value. Whether the engine counts what this exception lets through; false means requests and clients are not measured, as where `not_read` is set: the exception lets nothing through." },
               "requests": { "type": "integer", "minimum": 0, "description": "Value. How many requests it let through." },
               "clients": { "type": "integer", "minimum": 0, "description": "Value. How many clients made them." },
               "last_seen": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When a request last passed through it; null where none did or it is not counted." }

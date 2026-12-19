@@ -431,14 +431,14 @@ def installed_reads(root: Path = ROOT) -> dict[int, frozenset[str]] | None:
         if known is not None:
             return known
         rule_set = installed(root)
+        if rule_set is None:
+            return None
+        reads = {
+            rule: first_link_collections(definition)
+            for rule, definition in definitions(rule_set).items()
+        }
     except RuleSetError:
         return None
-    if rule_set is None:
-        return None
-    reads = {
-        rule: first_link_collections(definition)
-        for rule, definition in definitions(rule_set).items()
-    }
     _reads[(root, version)] = reads
     return reads
 

@@ -93,6 +93,18 @@ class TheCatalogDescribesEachRule(unittest.TestCase):
             self.assertNotIn(942100, rules)
             self.assertIn(942450, rules)
 
+    def test_a_rule_set_that_cannot_be_parsed_gives_no_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "rules").mkdir()
+            (root / "crs-setup.conf.example").write_bytes(b"")
+            (root / "VERSION").write_text("4.25.3\n")
+            (root / "rules" / "REQUEST-942-APPLICATION-ATTACK-SQLI.conf").write_bytes(
+                b"SecRule ARGS\n"
+            )
+            self.assertIsNone(crs.installed_reads(root))
+            self.assertIsNone(crs.installed_reads(Path(temporary) / "absent"))
+
     @unittest.skipUnless(crs.ROOT.exists(), "the CRS package is not installed here")
     def test_the_installed_rule_set_reads_whole(self) -> None:
         """Every attack rule the engine can report has a message. The files'

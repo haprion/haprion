@@ -87,6 +87,7 @@ from haprion_ui.saved_work import (
     ObjectsReading,
     ObjectWork,
     reading_head,
+    renamed_from,
     saved_network_rows,
     settled_changes,
     settled_draft,
@@ -559,6 +560,12 @@ def editor_page(
     draft = work.top
 
     stored = next((view for view in state.stored if view.name == name), None)
+    #
+    # What the object already had, read under the name it had: a saved rename is the same
+    # object (B606), and Check on its page says what Save will say.
+    #
+    was = renamed_from(work, name, (view.name for view in state.stored))
+    before = next((view for view in state.stored if view.name == (was or name)), None)
     unexpressible = ""
     #
     # Whether this page is an answer to a question about the object. Read
@@ -673,8 +680,8 @@ def editor_page(
         fields,
         state.choices,
         others=tuple((view.name, view.document) for view in state.stored),
-        stored=stored.document if stored is not None else None,
-        stored_name=name,
+        stored=before.document if before is not None else None,
+        stored_name=was or name,
     )
     dns_form = fields.get("protocol") == "dns"
     #

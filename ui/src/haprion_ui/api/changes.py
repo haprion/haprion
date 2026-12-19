@@ -53,7 +53,7 @@ from haprion_ui.reading import (
     listed_clusters,
     read_source,
 )
-from haprion_ui.saved_work import ObjectWork, settled_work
+from haprion_ui.saved_work import ObjectWork, renamed_from, settled_work
 
 router = APIRouter(tags=["changes"])
 
@@ -243,13 +243,19 @@ def held_to_switches(
         raise _bad(refusal)
 
 
-def checked_document(state: EditorState, name: str, text: str) -> tuple[str, Preview]:
+def checked_document(
+    state: EditorState, name: str, text: str, work: ObjectWork | None = None
+) -> tuple[str, Preview]:
     """The document as the editor would store it, and what the editor's check says of it.
 
     A document the engine cannot read as an object is refused, as the editor
     refuses to save it. One that does not fit the cluster is saved all the
-    same, as a draft is, and the answer says why it does not fit.
+    same, as a draft is, and the answer says why it does not fit. What the object
+    already had is read under the name it had where its saved work renames it,
+    as the editor reads it (B606).
     """
+
+    was = renamed_from(work, name, (view.name for view in state.stored)) if work else None
 
     try:
         document = dnsdist_config.with_addresses(name, text, resolve_socket.lookup)
@@ -262,7 +268,8 @@ def checked_document(state: EditorState, name: str, text: str) -> tuple[str, Pre
         name,
         document,
         state.choices,
-        stored=next((view.document for view in state.stored if view.name == name), None),
+        stored=next((view.document for view in state.stored if view.name == (was or name)), None),
+        stored_name=was or name,
     )
     if preview.about_the_object:
         raise _bad(preview.problem or "The document is not an object.")
@@ -484,7 +491,7 @@ def object_replace(
         work = settled_work(connection, cluster, name, state_reading(state))
     if stored is None and work.saved is None:
         raise NOT_FOUND
-    document, preview = checked_document(state, name, text)
+    document, preview = checked_document(state, name, text, work)
     saved = work.saved
     held_to_switches(
         request,

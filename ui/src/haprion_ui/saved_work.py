@@ -174,6 +174,23 @@ class ObjectWork:
         return self.draft or self.saved
 
 
+def renamed_from(work: ObjectWork, name: str, published: Iterable[str]) -> str | None:
+    """The published name this object's saved work renames, or None where it renames nothing (B606).
+
+    A rename in the editor is the same object under a new name, so what the
+    object already had is read under the name it had; one that is no longer
+    published, or is named back, is an edit of `name`.
+    """
+
+    replaces = next(
+        (row.replaces for row in (work.draft, work.saved) if row is not None and row.replaces),
+        None,
+    )
+    if replaces is None or replaces == name or replaces not in set(published):
+        return None
+    return replaces
+
+
 def _settled_row(
     connection: Any, cluster: str, row: db.ProxyDraft, reading: ObjectsReading
 ) -> db.ProxyDraft | None:

@@ -6,6 +6,7 @@ rule reads; one an object already carries is read as before, on every path.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import unittest
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from tests.test_api_changes import ChangesTestCase
+from tests.test_api_changes import ChangesTestCase, saved_row
 from tests.test_editor_page import OBJECTS, SHOP
 
 READS = {942100: frozenset({"ARGS"}), 921151: frozenset({"ARGS_GET"})}
@@ -187,6 +188,58 @@ class EveryPathThatSavesAnException(ChangesTestCase):
         )
         self.assertNotEqual(answer.status_code, 303)
         self.assertEqual(self.saved, [])
+
+    def test_a_saved_rename_is_read_against_what_the_object_had_on_every_path(self) -> None:
+        """O3-P3-2 (B606): `bazaar` replaces `shop`, which carries an unread exception. Open it,
+        press Check, or put it through the API: the exception is the one it already had."""
+
+        self.holds(with_waf(READ, UNREAD))
+        document = with_waf(READ, UNREAD).replace("name: shop", "name: bazaar")
+        self.rows = [saved_row(object_id="bazaar", yaml=document, replaces="shop")]
+        client = self.editor()
+        page = self.submit(
+            client,
+            "/proxies/alpha/bazaar/edit",
+            action="check",
+            name="bazaar",
+            saved_revision="3",
+            waf_mode="block",
+            waf_exceptions=json.dumps([READ, UNREAD]),
+        )
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn("would change nothing", page.text)
+        self.assertNotIn("This proxy was refused", page.text)
+        api = self.send("PUT", "/clusters/alpha/objects/bazaar", body=document)
+        self.assertEqual(api.status_code, 200, api.text)
+        # A new one beside it is still new, under the new name too.
+        worse = with_waf(READ, UNREAD, {"rule": 942100, "field": "ARGS_GET:y"}).replace(
+            "name: shop", "name: bazaar"
+        )
+        refused = self.send("PUT", "/clusters/alpha/objects/bazaar", body=worse)
+        self.assertEqual(refused.status_code, 400, refused.text)
+
+    def test_every_check_of_a_document_says_under_which_name_it_was_stored(self) -> None:
+        """A way to check a document that does not pass `stored_name` reads a renamed object under
+        its new name, as nothing; so each call is counted here and must pass it."""
+
+        source = Path(__file__).resolve().parents[1] / "src" / "haprion_ui"
+        found: dict[str, list[bool]] = {}
+        for path in sorted(source.rglob("*.py")):
+            for call in ast.walk(ast.parse(path.read_text())):
+                if (
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and call.func.attr in ("check", "check_document")
+                    and isinstance(call.func.value, ast.Name)
+                    and call.func.value.id in ("editor_module", "editor")
+                ):
+                    found.setdefault(str(path.relative_to(source)), []).append(
+                        any(keyword.arg == "stored_name" for keyword in call.keywords)
+                    )
+        self.assertEqual(
+            found,
+            {"editor_flow.py": [True, True], "api/changes.py": [True]},
+        )
 
     def test_edit_cannot_make_one_either(self) -> None:
         client = self.editor()

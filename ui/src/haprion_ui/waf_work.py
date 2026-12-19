@@ -672,7 +672,13 @@ def edit_waf_exception(request: Request, config: Config, form: Any) -> Response:
     since = datetime.now(UTC) - timedelta(days=min(WAF_DAYS, config.traffic_logs.retention_days))
     rules = crs.installed_catalog()
     counter = waf.counter_scope_for(
-        (cluster, name), stored, rules, rule=rule, field=field, paths=paths
+        (cluster, name),
+        stored,
+        rules,
+        rule=rule,
+        field=field,
+        paths=paths,
+        reads=crs.installed_reads(),
     )
     with request.app.state.pool.connection() as connection:
         parts = (

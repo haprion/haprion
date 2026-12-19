@@ -393,3 +393,37 @@ class TheFindingsThatWereCut(WafCase):
             self.get("findings")
             self.get("exceptions")
         counted.assert_not_called()
+
+
+class AnExceptionThatLetsNothingThrough(WafCase):
+    """B605: the API's `let_through` follows the table: nothing counted for an exception that changes nothing."""
+
+    document = LOGGING + (
+        "  exceptions: [{rule: 942100, field: 'ARGS_GET:q'}, {rule: 942100, field: 'ARGS:q'}]\n"
+    )
+    findings = [finding()]
+
+    def counted(self) -> dict[Any, WafCounted]:
+        return {
+            scope: WafCounted(5, 2, SEEN)
+            for scope in waf.counter_scopes({("alpha", "shop"): self.document}, CATALOG)
+        }
+
+    def test_what_it_let_through_is_not_counted_and_the_other_is(self) -> None:
+        with mock.patch("haprion.crs.installed_reads", return_value={942100: {"ARGS": None}}):
+            listed = self.get("exceptions").json()["result"]["exceptions"]
+        self.assertEqual(
+            [(e["field"], bool(e["not_read"]), e["let_through"]) for e in listed],
+            [
+                (
+                    "ARGS_GET:q",
+                    True,
+                    {"counted": False, "requests": 0, "clients": 0, "last_seen": None},
+                ),
+                (
+                    "ARGS:q",
+                    False,
+                    {"counted": True, "requests": 5, "clients": 2, "last_seen": SEEN.isoformat()},
+                ),
+            ],
+        )

@@ -779,13 +779,18 @@ def counter_scope_for(
     rule: int,
     field: str,
     paths: Iterable[str],
+    reads: Mapping[int, crs.Reads] | None = None,
 ) -> CounterScope | None:
     """What the counter of one published exception covers; None where it has no counter.
 
     A draft's exception has none until it is published, and neither has the
-    seventh on one rule or one on a rule the installed rule set lacks.
+    seventh on one rule or one on a rule the installed rule set lacks. One that
+    lets nothing through (`reads`, B605) has a counter in the engine but none
+    that is shown: it counts what the rule would have matched, blocked or not.
     """
 
+    if waf_scope.unread_field(rule, field, reads):
+        return None
     wanted = scope_of(rule, field, paths)
     for exception, counter in _counters(object_exceptions(published) or ()).items():
         if scope_of(exception.rule, exception.field, exception.paths) == wanted:
@@ -810,7 +815,7 @@ def build_exceptions(
     rules: Mapping[int, Any],
     ineffective: Iterable[tuple[str, str, ObjectException]] = (),
     counted: Mapping[CounterScope, WafCounted] | None = None,
-    reads: Mapping[int, frozenset[str]] | None = None,
+    reads: Mapping[int, crs.Reads] | None = None,
 ) -> list[ExceptionRow]:
     """Every exception the objects carry: the draft's where there is one, marked when unpublished.
 
@@ -834,7 +839,10 @@ def build_exceptions(
         for exception in current:
             rule = rules.get(exception.rule)
             name, explanation = kind(exception.rule // 1000)
-            counter = counters.get(exception) if rule is not None else None
+            # One that lets nothing through has no counter worth showing: the engine's counts
+            # what the rule would have matched, which a blocked request is (B605).
+            unread = _said_unread(exception, reads)
+            counter = counters.get(exception) if rule is not None and not unread else None
             level = int(getattr(rule, "paranoia", 0) or 0)
             tally = (
                 tallies.get(_counter_scope(key, exception, counter))
@@ -859,18 +867,19 @@ def build_exceptions(
                     clients=tally.clients if tally is not None else 0,
                     last_seen=tally.last_seen if tally is not None else None,
                     covered_by=covered.get(exception, ""),
-                    unread=_said_unread(exception, reads),
+                    unread=unread,
                     observed=level if blocking < level <= (observe or 0) else 0,
                     not_run=level if level > max(blocking, observe or 0) else 0,
                     runs_to=max(blocking, observe or 0),
                     edit_href=_edit_href(key, exception),
-                    editable=bool(exception.paths) or (tally is not None and tally.requests > 0),
+                    editable=not unread
+                    and (bool(exception.paths) or (tally is not None and tally.requests > 0)),
                 )
             )
     return rows
 
 
-def _said_unread(exception: ObjectException, reads: Mapping[int, frozenset[str]] | None) -> str:
+def _said_unread(exception: ObjectException, reads: Mapping[int, crs.Reads] | None) -> str:
     """`waf_scope.unread_field` as a sentence for the page: why it lets nothing through, or empty."""
 
     why = waf_scope.unread_field(exception.rule, exception.field, reads)

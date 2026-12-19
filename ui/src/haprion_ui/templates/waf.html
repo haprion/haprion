@@ -81,7 +81,7 @@
         {#- Who in the title, beside the counts (B273): the time is what a row is compared by. -#}
         <td{% if row.exception.by %} title="Added by {{ row.exception.by }}"{% endif %}><span class="users-date">{% if row.exception.at %}{{ row.exception.at[2:10] }} {{ row.exception.at[11:19] }}{% elif row.exception.by %}{{ row.exception.by }}{% endif %}</span>{% if row.in_draft %} <span class="finding-draft">Not published</span>{% endif %}</td>
         <td>{% if can_write %}<div class="exception-actions">
-          {% if row.editable %}<a class="secondary-button" data-waf-allow href="{{ row.edit_href }}">Edit</a>{% else %}<button type="button" class="secondary-button" disabled title="{{ 'Nothing let through in the last %d days to narrow it to' % days if row.counted else 'Nothing is counted for this exception, so there is nothing to narrow it to' }}">Edit</button>{% endif %}
+          {% if row.editable %}<a class="secondary-button" data-waf-allow href="{{ row.edit_href }}">Edit</a>{% else %}<button type="button" class="secondary-button" disabled title="{{ row.unread if row.unread else 'Nothing let through in the last %d days to narrow it to' % days if row.counted else 'Nothing is counted for this exception, so there is nothing to narrow it to' }}">Edit</button>{% endif %}
           <form method="post" action="/waf/exceptions/remove" class="inline-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="cluster" value="{{ row.cluster }}"><input type="hidden" name="object" value="{{ row.name }}">

@@ -766,6 +766,27 @@ class TheTableOfExceptions(unittest.TestCase):
                         self.assertEqual((row.observed, row.not_run), expected)
                         self.assertEqual(row.runs_to if row.not_run else highest, highest)
 
+    def test_one_that_lets_nothing_through_shows_nothing_let_through(self) -> None:
+        """B605: the counter counts what the rule would have matched, which a blocked request is."""
+
+        reads = {942100: {"ARGS": None}, 920350: {"REQUEST_HEADERS": frozenset({"Host"})}}
+        for field, paths, unread in (
+            ("ARGS:q", (), False),
+            ("ARGS:q", ("/a",), False),
+            ("ARGS_GET:q", (), True),
+            ("ARGS_GET:q", ("/a",), True),
+        ):
+            text = document(exception(942100, field, paths))
+            [scope] = waf.counter_scopes({("alpha", "shop"): text}, CATALOG)
+            seen = {scope: WafCounted(4, 2, datetime(2026, 12, 18, tzinfo=UTC))}
+            [row] = waf.build_exceptions({("alpha", "shop"): text}, {}, CATALOG, (), seen, reads)
+            with self.subTest(field=field, paths=paths):
+                self.assertEqual(bool(row.unread), unread)
+                self.assertEqual(row.counted, not unread)
+                self.assertEqual((row.requests, row.clients), (0, 0) if unread else (4, 2))
+                self.assertEqual(row.last_seen is None, unread)
+                self.assertEqual(row.editable, not unread)
+
     def test_edit_is_there_where_it_has_something_to_narrow_to(self) -> None:
         text = document(exception(paths=("/a",)), exception(920350), exception(field="ARGS:q"))
         counter = CounterScope("alpha", "shop", 320350, "", ())
@@ -1103,6 +1124,43 @@ class TheDialogsAndTheTable(EditorTestCase):
             text,
         )
         self.assertNotIn("Nothing let through", text)
+
+    def test_one_that_lets_nothing_through_has_no_count_and_edit_greyed_with_the_reason(
+        self,
+    ) -> None:
+        """B605 over the table, *Edit* and the Edit page, an unread and a read exception both counted."""
+
+        reads = {942100: {"ARGS": None}}
+        stored = document(
+            exception(942100, "ARGS_GET:g", ("/a",), **OLD),
+            exception(942100, "ARGS:q", ("/a",), **OLD),
+        )
+        seen = {
+            scope: WafCounted(7, 3, datetime(2026, 12, 18, tzinfo=UTC))
+            for scope in waf.counter_scopes({("alpha", "shop"): stored}, CATALOG)
+        }
+        self.assertEqual(len(seen), 2)
+        with (
+            mock.patch("haprion.crs.installed_reads", return_value=reads),
+            mock.patch("haprion_ui.db.waf_counted", return_value=seen),
+        ):
+            text = self.table(stored)
+            self.assertEqual(text.count('<span class="finding-count">7</span>'), 1)
+            self.assertEqual(text.count('<span class="finding-count">3</span>'), 1)
+            self.assertEqual(text.count('data-waf-allow href="/waf/exceptions/edit?'), 1)
+            self.assertIn('disabled title="Rule 942100 reads ARGS, not ARGS_GET', text)
+            self.assertNotIn("Nothing let through in the last", text)
+            # A handwritten link to the unread one offers nothing to narrow it to.
+            link = self.edit_link(field="ARGS_GET:g")
+            with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(stored)):
+                client = self.editor()
+                self.parts = [part("ARGS_GET:g", "/a", 9)]
+                asked = mock.Mock(side_effect=lambda *_a, **_k: self.parts)
+                with mock.patch("haprion_ui.db.waf_counted_parts", asked):
+                    client.get(link.replace("&path=/b", "&path=/a"))
+                    asked.assert_not_called()
+                    client.get(self.edit_link().replace("&path=/b", "&path=/a"))
+                    asked.assert_called_once()
 
     def test_covered_is_marked_beside_the_kind_with_its_cover_in_the_hover(self) -> None:
         text = self.table(document(exception(field="ARGS:q", paths=("/a",)), exception()))

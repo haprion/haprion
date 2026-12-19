@@ -691,10 +691,17 @@ class TheEditorRefusesAnExceptionItsRuleDoesNotRead(unittest.TestCase):
         for rule, field in (
             (942100, "ARGS:q"),
             (921151, "ARGS_GET:q"),
-            (913100, "REQUEST_HEADERS:X"),
+            (913100, "REQUEST_HEADERS:user-agent"),
         ):
             with self.subTest(rule=rule, field=field):
                 self.assertEqual(self.check(document(exception(rule, field), mode="block")), "")
+        # B608: a header the rule does not read, and one it only counts.
+        for rule, field in ((913100, "REQUEST_HEADERS:X-Token"), (920320, "REQUEST_HEADERS:Host")):
+            with self.subTest(rule=rule, field=field):
+                self.assertIn(
+                    "would change nothing",
+                    self.check(document(exception(rule, field), mode="block")),
+                )
 
 
 class TheTableOfExceptions(unittest.TestCase):
@@ -712,7 +719,7 @@ class TheTableOfExceptions(unittest.TestCase):
     def test_an_exception_on_a_collection_its_rule_does_not_read_is_marked(self) -> None:
         """B605: marked as *Covered* is, with the reason as its hover; read from the rule set, never the model."""
 
-        reads = {942100: frozenset({"ARGS", "ARGS_NAMES"}), 921151: frozenset({"ARGS_GET"})}
+        reads = {942100: {"ARGS": None, "ARGS_NAMES": None}, 921151: {"ARGS_GET": None}}
         text = document(
             exception(942100, "ARGS_GET:q"),
             exception(942100, "ARGS:q"),

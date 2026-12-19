@@ -411,30 +411,52 @@ def definitions(rule_set: RuleSet) -> dict[int, Definition]:
     return found
 
 
-_TARGET = re.compile(r"(?P<denied>!)?&?(?P<collection>[A-Za-z_]+)(?::(?:/(?:\\.|[^/\\])*/|[^|]*))?")
+_TARGET = re.compile(
+    r"(?P<denied>!)?(?P<counted>&)?(?P<collection>[A-Za-z_]+)"
+    r"(?::(?P<key>/(?:\\.|[^/\\])*/|[^|]*))?"
+)
+
+Reads = dict[str, frozenset[str] | None]
+"""A rule's reads: per collection, None for every key or else the keys as the rule set writes them."""
 
 
-def first_link_collections(definition: Definition) -> frozenset[str]:
-    """The collections the rule's first link reads: `ARGS` for `ARGS|!ARGS:z|ARGS_NAMES:/^x/`.
+def first_link_reads(definition: Definition) -> Reads:
+    """What the rule's first link reads: `{"ARGS": None, "REQUEST_HEADERS": {"User-Agent"}}`.
 
     An exception removes a target from what the rule reads, so one on a field
-    works only where the rule's first link names the field's collection
-    (B605). A target the link excludes (`!ARGS:z`) is not one it reads; a key or
-    a regular expression after the colon is the collection's own.
+    works only where the rule's first link reads the field's collection - and,
+    for a keyed field, that key (B605, B608). A collection read whole, through
+    a regular expression or through a key the text cannot settle (a macro, a
+    quote) is read in every key, so the check refuses only where it knows. A
+    counted target (`&ARGS`) reads nothing, and one the link excludes
+    (`!ARGS:z`) adds nothing; the same collection named twice gives the keys of
+    both, or every key if either is whole.
     """
 
-    return frozenset(
-        found["collection"]
-        for found in _TARGET.finditer(definition.links[0].variables)
-        if not found["denied"]
-    )
+    reads: Reads = {}
+    for found in _TARGET.finditer(definition.links[0].variables):
+        if found["denied"] or found["counted"]:
+            continue
+        collection, key = found["collection"], found["key"]
+        if (
+            key is None
+            or (key.startswith("/") and key.endswith("/"))
+            or "%{" in key
+            or "'" in key[:1]
+        ):
+            reads[collection] = None
+        elif collection not in reads:
+            reads[collection] = frozenset({key})
+        elif (known := reads[collection]) is not None:
+            reads[collection] = known | {key}
+    return reads
 
 
-_reads: dict[tuple[Path, str], dict[int, frozenset[str]]] = {}
+_reads: dict[tuple[Path, str], dict[int, Reads]] = {}
 
 
-def installed_reads(root: Path = ROOT) -> dict[int, frozenset[str]] | None:
-    """For each rule of the installed rule set, the collections its first link reads (B605).
+def installed_reads(root: Path = ROOT) -> dict[int, Reads] | None:
+    """For each rule of the installed rule set, what its first link reads (B605, B608).
 
     Read once per version, as `installed_catalog` is. None where the rule set
     cannot be read: a check that depends on it is then not made.
@@ -449,8 +471,7 @@ def installed_reads(root: Path = ROOT) -> dict[int, frozenset[str]] | None:
         if rule_set is None:
             return None
         reads = {
-            rule: first_link_collections(definition)
-            for rule, definition in definitions(rule_set).items()
+            rule: first_link_reads(definition) for rule, definition in definitions(rule_set).items()
         }
     except RuleSetError:
         return None

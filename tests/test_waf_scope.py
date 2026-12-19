@@ -19,6 +19,41 @@ from haprion.waf_scope import (
 )
 
 
+def read_targets(variables: str) -> list[tuple[str, str | None]]:
+    """The targets a first link reads, as plainly as can be: split on `|` outside a `/.../`.
+
+    Left out are the ones it excludes (`!`) and the ones it counts (`&`); the rest as
+    collection and key, the key None where there is none.
+    """
+
+    parts: list[str] = []
+    current = ""
+    in_pattern = escaped = False
+    for character in variables:
+        if character == "|" and not in_pattern:
+            parts.append(current)
+            current = ""
+            continue
+        if in_pattern:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == "/":
+                in_pattern = False
+        elif character == "/" and current.endswith(":"):
+            in_pattern = True
+        current += character
+    parts.append(current)
+    found = []
+    for part in parts:
+        if part.startswith(("!", "&")):
+            continue
+        name, separator, key = part.partition(":")
+        found.append((name, key if separator else None))
+    return found
+
+
 def exception(rule: int = 920230, field: str = "", *paths: str) -> WafException:
     return WafException(rule=rule, field=field, paths=paths)
 
@@ -214,23 +249,36 @@ class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
         assert reads is not None
         definitions = crs.definitions(installed)
         self.assertEqual(set(reads), set(definitions))
-        refused = allowed = 0
+        refused = allowed = by_key = 0
         for rule, definition in sorted(definitions.items()):
-            # The first link's targets, read as plainly as can be: split on `|`, drop the ones it
-            # excludes, take the collection before the colon.
-            targets = {
-                token.lstrip("&").partition(":")[0]
-                for token in definition.links[0].variables.split("|")
-                if not token.startswith("!")
-            }
+            targets = read_targets(definition.links[0].variables)
             for collection in WAF_KEYED_FIELDS:
-                with self.subTest(rule=rule, collection=collection):
-                    said = unread_field(rule, f"{collection}:q", reads)
-                    self.assertEqual(said == "", collection in targets, said)
-                    refused += said != ""
-                    allowed += said == ""
+                named = sorted(
+                    key for name, key in targets if name == collection and key and key[0] != "/"
+                )
+                for key in dict.fromkeys([*named[:1], "q", "no-such-key"]):
+                    field = f"{collection}:{key}"
+                    with self.subTest(rule=rule, field=field):
+                        said = unread_field(rule, field, reads)
+                        wanted = any(
+                            name == collection
+                            and (
+                                known is None
+                                or known[0] == "/"
+                                or "%{" in known
+                                or known.lower() == key.lower()
+                            )
+                            for name, known in targets
+                        )
+                        self.assertEqual(said == "", wanted, said)
+                        refused += said != ""
+                        allowed += said == ""
+                        by_key += said != "" and any(name == collection for name, _ in targets)
         self.assertGreater(refused, 1000)
         self.assertGreater(allowed, 300)
+        # Rules read a header only by its name (942100, 920280) and some count one (920320): 61
+        # and 18 of the 392 rules of 4.25.2, so the keys do refuse something.
+        self.assertGreater(by_key, 50)
         # ARGS_POST is read by no rule of the installed set (4.25.2), and so is refused for all.
         self.assertTrue(all("ARGS_POST" not in names for names in reads.values()))
         for rule in (942100, 921151, 920230):
@@ -238,9 +286,9 @@ class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
 
     def test_what_the_sentence_says(self) -> None:
         reads = {
-            942100: frozenset({"ARGS", "ARGS_NAMES", "XML"}),
-            920100: frozenset({"REQUEST_LINE"}),
-            920200: frozenset({"XML"}),
+            942100: {"ARGS": None, "ARGS_NAMES": None, "XML": None},
+            920100: {"REQUEST_LINE": None},
+            920200: {"XML": None},
         }
         self.assertEqual(unread_field(942100, "ARGS:q", reads), "")
         self.assertEqual(
@@ -265,6 +313,57 @@ class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
         self.assertEqual(unread_field(942100, "", reads), "")
         self.assertEqual(unread_field(942100, "FILES:x", reads), "")
 
+    def test_a_keyed_field_is_read_where_the_rule_reads_all_its_keys_or_this_one(self) -> None:
+        """B608: the key counts, without regard to case; a count reads nothing."""
+
+        reads = {
+            942100: {"REQUEST_HEADERS": frozenset({"User-Agent", "Referer"}), "ARGS": None},
+            920320: {},
+        }
+        self.assertEqual(unread_field(942100, "REQUEST_HEADERS:User-Agent", reads), "")
+        self.assertEqual(unread_field(942100, "REQUEST_HEADERS:user-AGENT", reads), "")
+        self.assertEqual(unread_field(942100, "REQUEST_HEADERS:Referer", reads), "")
+        self.assertEqual(
+            unread_field(942100, "REQUEST_HEADERS:X-Token", reads),
+            "rule 942100 reads REQUEST_HEADERS only as Referer, User-Agent, not X-Token, so an "
+            "exception for REQUEST_HEADERS:X-Token would change nothing",
+        )
+        self.assertEqual(unread_field(942100, "ARGS:anything", reads), "")
+        self.assertIn(
+            "reads no named part", unread_field(920320, "REQUEST_HEADERS:User-Agent", reads)
+        )
+
+    def test_how_a_target_of_the_first_link_is_read(self) -> None:
+        """B608: one row for each form a target takes."""
+
+        link = crs.Link(variables="", operator="", actions=())
+        for variables, wanted in (
+            ("ARGS", {"ARGS": None}),
+            ("REQUEST_HEADERS:User-Agent", {"REQUEST_HEADERS": {"User-Agent"}}),
+            ("REQUEST_HEADERS:/^x-/", {"REQUEST_HEADERS": None}),
+            ("REQUEST_HEADERS:/^a|b$/|ARGS", {"REQUEST_HEADERS": None, "ARGS": None}),
+            ("REQUEST_HEADERS:%{tx.name}", {"REQUEST_HEADERS": None}),
+            ("REQUEST_HEADERS:'a b'", {"REQUEST_HEADERS": None}),
+            ("&REQUEST_HEADERS", {}),
+            ("&REQUEST_HEADERS:Host", {}),
+            ("!ARGS:z", {}),
+            ("ARGS|!ARGS:z", {"ARGS": None}),
+            ("REQUEST_HEADERS:Host|!REQUEST_HEADERS:Host", {"REQUEST_HEADERS": {"Host"}}),
+            ("&ARGS|ARGS:q", {"ARGS": {"q"}}),
+            ("REQUEST_HEADERS:A|REQUEST_HEADERS", {"REQUEST_HEADERS": None}),
+            ("REQUEST_HEADERS|REQUEST_HEADERS:A", {"REQUEST_HEADERS": None}),
+            ("REQUEST_HEADERS:A|REQUEST_HEADERS:B", {"REQUEST_HEADERS": {"A", "B"}}),
+            ("REQUEST_FILENAME|QUERY_STRING", {"REQUEST_FILENAME": None, "QUERY_STRING": None}),
+        ):
+            with self.subTest(variables=variables):
+                definition = crs.Definition(
+                    id=1, links=(crs.Link(variables=variables, operator="", actions=()), link)
+                )
+                got = crs.first_link_reads(definition)
+                self.assertEqual(
+                    got, {k: None if v is None else frozenset(v) for k, v in wanted.items()}
+                )
+
     def test_every_field_the_model_accepts_is_checked_against_what_the_rule_reads(self) -> None:
         """B605: with a key or without, a field works where the rule's first link reads its collection."""
 
@@ -274,11 +373,14 @@ class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
             self.assertTrue(waf_field(field), field)
         collections = [field.partition(":")[0] for field in fields]
         for field, collection in zip(fields, collections, strict=True):
-            reads = {1: frozenset({collection}), 2: frozenset(set(collections) - {collection})}
+            reads = {
+                1: dict.fromkeys([collection]),
+                2: dict.fromkeys(set(collections) - {collection}),
+            }
             with self.subTest(field=field):
                 self.assertEqual(unread_field(1, field, reads), "")
                 self.assertNotEqual(unread_field(2, field, reads), "")
-                self.assertNotEqual(unread_field(3, field, {3: frozenset({"XML"})}), "")
+                self.assertNotEqual(unread_field(3, field, {3: {"XML": None}}), "")
 
     @unittest.skipIf(crs.installed_reads() is None, "the rule set is not installed here")
     def test_a_keyless_field_is_read_by_the_rules_that_name_it(self) -> None:

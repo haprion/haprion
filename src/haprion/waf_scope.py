@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
+from haprion.crs import Reads
 from haprion.proxy_model import (
     WAF_KEYED_FIELDS,
     WAF_KEYLESS_FIELDS,
@@ -46,18 +47,22 @@ def covers(exception: WafException, rule: int, field: str, paths: Iterable[str])
 _NAMEABLE = frozenset(WAF_KEYED_FIELDS) | frozenset(WAF_KEYLESS_FIELDS)
 
 
-def unread_field(rule: int, field: str, reads: Mapping[int, frozenset[str]] | None) -> str:
-    """Why an exception for `field` on `rule` would change nothing, or an empty string (B605).
+def unread_field(rule: int, field: str, reads: Mapping[int, Reads] | None) -> str:
+    """Why an exception for `field` on `rule` would change nothing, or an empty string (B605, B608).
 
     The engine takes a field out of what the rule reads, so it works only where
-    the rule's first link reads the field's collection (`crs.installed_reads`,
-    the installed rule set): `ARGS:q` for a rule that reads `ARGS`, not
-    `ARGS_GET:q`, and `QUERY_STRING` only for a rule that reads `QUERY_STRING`.
-    Nothing is said where the rule set could not be read, the rule is not one it
-    defines, or the field is no part of a request an exception names.
+    the rule's first link reads the field's collection without counting it
+    (`crs.installed_reads`, the installed rule set) and, for a keyed field,
+    reads all of its keys or this one (without regard to case, as the engine
+    does): `ARGS:q` for a rule that reads `ARGS`, not `ARGS_GET:q`;
+    `REQUEST_HEADERS:User-Agent` for a rule that reads that header, not
+    `REQUEST_HEADERS:X-Token`; `QUERY_STRING` only for a rule that reads
+    `QUERY_STRING`. Nothing is said where the rule set could not be read, the
+    rule is not one it defines, or the field is no part of a request an
+    exception names.
     """
 
-    collection, separator, _key = field.partition(":")
+    collection, separator, key = field.partition(":")
     if separator:
         if collection not in WAF_KEYED_FIELDS:
             return ""
@@ -67,7 +72,17 @@ def unread_field(rule: int, field: str, reads: Mapping[int, frozenset[str]] | No
         return ""
     read = reads[rule]
     if collection in read:
-        return ""
+        keys = read[collection]
+        if keys is None or not separator:
+            return ""
+        wanted = waf_field_key(key)
+        if any(waf_field_key(known) == wanted for known in keys):
+            return ""
+        only = ", ".join(sorted(keys, key=waf_field_key))
+        return (
+            f"rule {rule} reads {collection} only as {only}, not {key}, so an exception for "
+            f"{field} would change nothing"
+        )
     named = sorted(name for name in read if name in _NAMEABLE)
     if not named:
         return (
@@ -81,7 +96,7 @@ def unread_field(rule: int, field: str, reads: Mapping[int, frozenset[str]] | No
 
 
 def unread_new_fields(
-    proxy: Proxy, before: Proxy | None, reads: Mapping[int, frozenset[str]] | None
+    proxy: Proxy, before: Proxy | None, reads: Mapping[int, Reads] | None
 ) -> list[str]:
     """One sentence for each exception of `proxy` that is new and would change nothing.
 
@@ -110,7 +125,7 @@ def unread_new_in(
     name: str,
     document: str,
     before: str | None,
-    reads: Mapping[int, frozenset[str]] | None,
+    reads: Mapping[int, Reads] | None,
     *,
     before_name: str | None = None,
 ) -> list[str]:

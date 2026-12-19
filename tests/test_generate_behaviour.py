@@ -3572,6 +3572,14 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             "keyless": "  mode: block\n  on_engine_error: allow\n  exceptions:\n"
             "    - rule: 942100\n      field: QUERY_STRING\n    - rule: 942100\n"
             "      field: REQUEST_URI\n    - rule: 931110\n      field: QUERY_STRING",
+            # B608: a header works where the rule reads that header (942100 reads User-Agent and
+            # Referer), not another; a counted target (920320 counts User-Agent) is no reading.
+            "headerua": "  mode: block\n  on_engine_error: allow\n  exceptions:\n"
+            "    - rule: 942100\n      field: REQUEST_HEADERS:User-Agent",
+            "headerx": "  mode: block\n  on_engine_error: allow\n  exceptions:\n"
+            "    - rule: 942100\n      field: REQUEST_HEADERS:X-Token",
+            "counted": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n  exceptions:\n"
+            "    - rule: 920320\n      field: REQUEST_HEADERS:User-Agent",
             # B569, B573: the same calendar upload, without and with an application.
             "dav": DAV,
             "app": f"{DAV}\n  application: nextcloud",
@@ -3913,8 +3921,24 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         ):
             with self.subTest(target=target, name=name):
                 self.assertEqual(self.ask(target, name=name)[0], status)
+        # B608: the key counts. 942100 reads User-Agent, so that exception works and X-Token does
+        # not; 920320 counts User-Agent, which the exception does not take out, so the rule still
+        # runs on a request without one.
+        agent = {"User-Agent": ATTACK.replace("%20", " ")}
+        for name, status in (("headerua", 200), ("headerx", 403)):
+            with self.subTest(name=name):
+                self.assertEqual(self.ask("/", name=name, headers=agent)[0], status)
+        for name in ("counted", "named"):
+            with self.subTest(name=name, rule="920320"):
+                self.assertIn("920320", self.ask("/", name=name)[2].split(","))
         reads = crs.installed_reads(WAF_RULES)
         assert reads is not None
+        self.assertEqual(
+            waf_scope.unread_field(920320, "REQUEST_HEADERS:User-Agent", reads) != "", True
+        )
+        self.assertEqual(waf_scope.unread_field(942100, "REQUEST_HEADERS:User-Agent", reads), "")
+        self.assertEqual(waf_scope.unread_field(942100, "REQUEST_HEADERS:user-agent", reads), "")
+        self.assertNotEqual(waf_scope.unread_field(942100, "REQUEST_HEADERS:X-Token", reads), "")
         self.assertEqual(waf_scope.unread_field(942100, "ARGS_GET:g", reads) != "", True)
         self.assertEqual(waf_scope.unread_field(942100, "ARGS:q", reads), "")
         self.assertEqual(waf_scope.unread_field(921151, "ARGS_GET:h", reads), "")

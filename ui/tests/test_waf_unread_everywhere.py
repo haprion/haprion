@@ -18,7 +18,7 @@ from unittest import mock
 from tests.test_api_changes import ChangesTestCase, saved_row
 from tests.test_editor_page import OBJECTS, SHOP
 
-READS = {942100: frozenset({"ARGS"}), 921151: frozenset({"ARGS_GET"})}
+READS = {942100: {"ARGS": None}, 921151: {"ARGS_GET": None}}
 UNREAD = {"rule": 942100, "field": "ARGS_GET:z"}
 READ = {"rule": 942100, "field": "ARGS:q"}
 SENTENCE = (

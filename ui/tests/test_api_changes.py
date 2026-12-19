@@ -929,6 +929,19 @@ class HonouringTheSwitches(ChangesTestCase):
     def off(self, *names: str) -> None:
         self.switches = {name: mock.Mock(enabled=False) for name in names}
 
+    def test_a_creation_under_a_name_with_saved_changes_is_a_conflict_whatever_the_switches(
+        self,
+    ) -> None:
+        """Om-vända 2, O2-S2: another document under a name with saved changes is a 409.
+
+        The saved change uses advanced text and its switch is off; a different document is
+        not a retry of that change, so the switches are not asked about it.
+        """
+
+        self.off("advanced_config")
+        self.rows = [saved_row(object_id="console", yaml=SECOND + "advanced: |\n  retries 5\n")]
+        self.refused(self.send("POST", "/clusters/alpha/objects", body=SECOND), 409, "conflict")
+
     def test_advanced_text_cannot_be_added_or_changed_while_its_switch_is_off(self) -> None:
         self.off("advanced_config")
         self.refused(

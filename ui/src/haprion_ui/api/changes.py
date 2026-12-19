@@ -380,12 +380,16 @@ def object_create(
     name = _usable_name(data.get("name"))
     in_scope(caller, cluster, name)
     state = _state(request, cluster)
+    #
+    # A name taken is the answer before what is wrong with the document: it is not
+    # a document the object could be created from, however it reads.
+    #
+    if any(view.name == name for view in state.stored):
+        raise Refusal(409, "conflict", "A proxy of that name already exists in this cluster.")
     document, preview = checked_document(state, name, text)
     held_to_switches(request, cluster, name, document, None, None)
     with request.app.state.pool.connection() as connection:
         work = settled_work(connection, cluster, name, state_reading(state))
-    if any(view.name == name for view in state.stored):
-        raise Refusal(409, "conflict", "A proxy of that name already exists in this cluster.")
     saved_here = work.saved
     # The same document again is a retry whose answer was lost: nothing more to save.
     if (

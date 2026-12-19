@@ -209,6 +209,14 @@ class EveryPathThatSavesAnException(ChangesTestCase):
         for field in said:
             self.assertIn(f"an exception for {field} would change nothing", applied.problem or "")
 
+    def test_a_name_that_is_taken_is_a_409_before_what_is_wrong_with_the_document(self) -> None:
+        """Kosmetik 2: creating `shop` again with an exception that changes nothing is a conflict, not a 400."""
+
+        taken = self.send("POST", "/clusters/alpha/objects", body=with_waf(READ, UNREAD))
+        self.assertEqual(taken.status_code, 409, taken.text)
+        free = with_waf(READ, UNREAD).replace("name: shop", "name: bazaar")
+        self.assertEqual(self.send("POST", "/clusters/alpha/objects", body=free).status_code, 400)
+
     def test_every_path_saves_where_the_rule_set_cannot_be_read(self) -> None:
         """P3-5: no reads (`installed_reads` is None: no rule set, or one that cannot be parsed) is
         no check, on every path; one that took it for "no rule reads anything" would refuse all."""

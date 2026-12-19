@@ -380,6 +380,24 @@ class ObjectsFromFiles(unittest.TestCase):
         )
         self.assertEqual(code, 0, err)
 
+    @unittest.skipIf(crs.installed_reads() is None, "the rule set is not installed here")
+    def test_a_new_name_is_a_new_object_and_its_exceptions_are_new(self) -> None:
+        """B606: apply knows no rename; the stored object under the old name is not the new file's earlier."""
+
+        def shop(name: str) -> str:
+            return (
+                document(name)
+                + "waf:\n  mode: block\n  exceptions:\n    - {rule: 942100, field: 'ARGS_GET:q'}\n"
+            )
+
+        (self.root / "bazaar.yaml").write_text(shop("bazaar"))
+        fakes = Fakes({"shop": shop("shop")})
+        code, _, err = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root))
+        self.assertEqual(code, 65)
+        self.assertIn("bazaar.waf.exceptions[0].field rule 942100 reads ARGS", err)
+        self.assertIn("not ARGS_GET", err)
+        self.assertEqual(fakes.published, [])
+
     def test_check_refuses_what_the_publish_refuses(self) -> None:
         """K05: it said *Would add* for an object the publish then refused."""
 

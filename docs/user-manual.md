@@ -2485,9 +2485,10 @@ own tests run through the engine before a new version is taken.
   parts (the address, the path, the query string, the body). An uploaded file cannot be named ([What it does
   not do](#what-it-does-not-do)).
 - The part must be one the rule reads. Rule 942100 reads `ARGS`, so `ARGS:q` lets it through and `ARGS_GET:q`
-  does not; rule 921151 reads `ARGS_GET`. The proxy editor and `haprion-objects apply` refuse a new
+  does not; rule 921151 reads `ARGS_GET`. The proxy editor, *Allow* and `haprion-objects apply` refuse a new
   exception on a part its rule does not read, and say which parts it reads. No rule of the installed rule
-  set reads `ARGS_POST`.
+  set reads `ARGS_POST`. Renaming a proxy in the interface keeps the exceptions it already had;
+  `haprion-objects apply` treats a file with a new name as a new object, so its exceptions are checked as new.
 - A field name with characters other than letters, digits and `_ . - [ ]` cannot be named. Except the path
   instead.
 - Only the rules that detect can be excepted: CRS 911xxx to 944xxx for requests and 950xxx to 956xxx for

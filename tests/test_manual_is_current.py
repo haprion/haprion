@@ -60,6 +60,8 @@ class TheManualIsCurrent(unittest.TestCase):
             "the next takes its number, and what the removed one let through in the hours both "
             "cover shows on the next one's row too",
             "The part must be one the rule reads",
+            "Renaming a proxy in the interface keeps the exceptions it already had; "
+            "`haprion-objects apply` treats a file with a new name as a new object",
             "**Not read.**",
             "The API gives `not_read` on each exception",
         ):

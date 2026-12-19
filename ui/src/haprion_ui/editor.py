@@ -260,11 +260,13 @@ def check(
     *,
     others: Iterable[tuple[str, str]] = (),
     stored: str | None = None,
+    stored_name: str | None = None,
 ) -> Preview:
     """The document this form produces, and the first thing wrong with it.
 
     `stored` is the object as it is stored, which a new WAF exception on a part
-    of the request its rule does not read is told from one it already had.
+    of the request its rule does not read is told from one it already had, under
+    `stored_name` where a rename means that is not the form's name (B606).
 
     `others` are the cluster's remaining objects as `(name, document)`, passed
     through the generator alongside this one. Without them the refusals that
@@ -287,7 +289,12 @@ def check(
         )
 
     return check_document(
-        str(form.get("name", "") or "").strip(), document, cluster, others=others, stored=stored
+        str(form.get("name", "") or "").strip(),
+        document,
+        cluster,
+        others=others,
+        stored=stored,
+        stored_name=stored_name,
     )
 
 
@@ -298,6 +305,7 @@ def check_document(
     *,
     others: Iterable[tuple[str, str]] = (),
     stored: str | None = None,
+    stored_name: str | None = None,
 ) -> Preview:
     """`check` for a document already written: the form's, or one handed over whole (the API's)."""
 
@@ -318,7 +326,9 @@ def check_document(
     # A new exception on a part of the request its rule does not read lets
     # nothing through (B605): said as `haprion-objects apply` says it.
     #
-    if refused := waf_scope.unread_new_in(name, document, stored, crs.installed_reads()):
+    if refused := waf_scope.unread_new_in(
+        name, document, stored, crs.installed_reads(), before_name=stored_name
+    ):
         return Preview(document=document, problem=refused[0], about_the_object=True)
 
     neighbours = []

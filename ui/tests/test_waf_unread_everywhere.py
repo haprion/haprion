@@ -160,6 +160,34 @@ class EveryPathThatSavesAnException(ChangesTestCase):
             self.assertNotIn("would change nothing", page.text)
             self.assertNotIn("This proxy was refused", page.text)
 
+    def test_a_rename_in_the_editor_keeps_what_the_object_already_had(self) -> None:
+        # B606: the editor renames the same object, so its stored unread exception is not new.
+        self.holds(with_waf(READ, UNREAD))
+        client = self.editor()
+        answer = self.submit(
+            client,
+            "/proxies/alpha/shop/edit",
+            action="save",
+            name="bazaar",
+            waf_mode="block",
+            waf_exceptions=json.dumps([READ, UNREAD]),
+        )
+        self.assertEqual(answer.status_code, 303, answer.text)
+        self.assertEqual(self.saved[-1]["object_id"], "bazaar")
+        self.assertEqual(self.saved[-1]["replaces"], "shop")
+        # A new unread exception beside it is still refused.
+        self.saved.clear()
+        answer = self.submit(
+            client,
+            "/proxies/alpha/shop/edit",
+            action="save",
+            name="bazaar",
+            waf_mode="block",
+            waf_exceptions=json.dumps([READ, UNREAD, {"rule": 942100, "field": "ARGS_GET:y"}]),
+        )
+        self.assertNotEqual(answer.status_code, 303)
+        self.assertEqual(self.saved, [])
+
     def test_edit_cannot_make_one_either(self) -> None:
         client = self.editor()
         answer = client.post(

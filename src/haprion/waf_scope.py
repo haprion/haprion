@@ -107,9 +107,21 @@ def unread_new_fields(
 
 
 def unread_new_in(
-    name: str, document: str, before: str | None, reads: Mapping[int, frozenset[str]] | None
+    name: str,
+    document: str,
+    before: str | None,
+    reads: Mapping[int, frozenset[str]] | None,
+    *,
+    before_name: str | None = None,
 ) -> list[str]:
-    """`unread_new_fields` for two documents: the one written and the one it replaces, if any."""
+    """`unread_new_fields` for two documents: the one written and the one it replaces, if any.
+
+    `before_name` is the name `before` is stored under where that is not the
+    name written: the editor renames an object, and its exceptions are read as
+    before (B606). Where it is not given, `before` is the same object under the
+    same name - `haprion-objects apply` knows no rename, so a new name is a new
+    object with no earlier document.
+    """
 
     if reads is None:
         return []
@@ -118,7 +130,7 @@ def unread_new_in(
     except ModelError:
         return []
     try:
-        earlier = load_proxy(name, before.encode()) if before else None
+        earlier = load_proxy(before_name or name, before.encode()) if before else None
     except ModelError:
         earlier = None
     return unread_new_fields(proxy, earlier, reads)

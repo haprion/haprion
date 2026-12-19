@@ -674,6 +674,7 @@ def editor_page(
         state.choices,
         others=tuple((view.name, view.document) for view in state.stored),
         stored=stored.document if stored is not None else None,
+        stored_name=name,
     )
     dns_form = fields.get("protocol") == "dns"
     #
@@ -1301,10 +1302,15 @@ def editor_submit(
     # publish question, and refusing to save until every clash is resolved
     # would stop somebody from working towards resolving them.
     #
+    # The document the object had before, read under its own name: a rename in the
+    # editor is the same object, so what it already had is read as before (B606).
+    #
     before = next(
         (view.document for view in state.stored if view.name == (replaces or object_id)), None
     )
-    result = editor_module.check(form.fields(), state.choices, stored=before)
+    result = editor_module.check(
+        form.fields(), state.choices, stored=before, stored_name=replaces or object_id
+    )
     if result.about_the_object:
         return editor_page(
             request, config, cluster, name, form, draft_revision=form.expected_revision

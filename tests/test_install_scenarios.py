@@ -38,13 +38,71 @@ class TheScenariosAreOptIn(unittest.TestCase):
     def install_test(self) -> Any:
         return load_install_test(self)
 
-    def test_there_are_three_and_a_release_run_starts_no_machine_limited(self) -> None:
+    def test_there_are_four_and_a_release_run_starts_no_machine_limited(self) -> None:
         tool = self.install_test()
 
-        self.assertEqual(sorted(tool.SCENARIOS), ["faults", "readdress", "scale"])
+        self.assertEqual(sorted(tool.SCENARIOS), ["drain", "faults", "readdress", "scale"])
         with tempfile.TemporaryDirectory() as raw:
             run = tool.Run(tool.DISTRIBUTIONS["debian13"], Path(raw))
         self.assertEqual(run.limits, {})
+
+    def test_the_drain_scenario_rests_on_the_products_names(self) -> None:
+        """B610: the backend it reads, the commands it runs and the files it removes are the product's."""
+
+        tool = self.install_test()
+        source = (BASE / "tools/install-test").read_text()
+        proxy = proxy_model.load_proxy("shop", tool.OBJECT.format(backend="198.51.100.10").encode())
+        helper = (BASE / "install/node/haprion-server-state").read_text()
+        cli = (BASE / "src/haprion/cli/server_state.py").read_text()
+
+        self.assertEqual(generate.backend_name(proxy, "web"), "web")
+        self.assertIn("show servers state web", source)
+        self.assertIn("haprion-server-state -c <cluster> -o <object> <ready|drain|maint>", cli)
+        self.assertIn('argv == ["after-reload"]', helper)
+        self.assertIn('"unapplied", "--json"', helper)
+        # No policy-rc.d on the nodes before the package is upgraded: with it invoke-rc.d
+        # does not reload (measured 26-12-19), and the scenario would pass without a reload.
+        self.assertLess(
+            source.index("rm -f /usr/sbin/policy-rc.d", source.index("def drain_steps")),
+            source.index("apt-get install -y -q --no-install-recommends curl"),
+        )
+        self.assertIn("the worker is replaced", source)
+        self.assertEqual(
+            (tool.HAPROXY_BEFORE, tool.HAPROXY_AFTER),
+            ("3.4.9-1ppa1~resolute", "3.4.10-1ppa1~resolute"),
+        )
+
+    def test_the_admin_socket_snippet_the_drain_scenario_runs_on_the_nodes_answers(self) -> None:
+        tool = self.install_test()
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "manager.sock"
+            import socket
+            import threading
+
+            server = socket.socket(socket.AF_UNIX)
+            self.addCleanup(server.close)
+            server.bind(str(path))
+            server.listen()
+
+            def answer() -> None:
+                connection, _ = server.accept()
+                with connection:
+                    asked = connection.makefile().read()
+                    connection.sendall(f"asked: {asked.strip()}\nPid: 7\n".encode())
+
+            thread = threading.Thread(target=answer)
+            thread.start()
+            snippet = tool.ADMIN_ASK.replace("/run/haproxy/manager.sock", str(path))
+            done = subprocess.run(  # the interpreter running this test, the tool's own snippet
+                [sys.executable, "-I", "-c", snippet, "show info"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=20,
+            )
+            thread.join(timeout=20)
+
+        self.assertEqual(done.stdout, "asked: show info\nPid: 7\n\n")
 
     def test_a_reload_that_moves_the_address_or_misses_the_check_fails_the_step(self) -> None:
         tool = self.install_test()

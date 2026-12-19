@@ -4189,10 +4189,187 @@ def failed_activation_then_failed_restore(
     step("the fault removed: a plain deploy converges both nodes", retried)
 
 
+#
+# The drain scenario (B610): a server in drain stays there when the haproxy
+# package is upgraded. The package's postinst reloads HAProxy
+# (`invoke-rc.d haproxy reload`), which starts a worker that holds no drain;
+# the node's drop-in runs `haprion-server-state after-reload` after the unit's
+# own `ExecReload` lines to put it back. The two packages are the PPA's files
+# for the same Ubuntu series (so this runs on ubuntu26.04): 3.4.9 is not what the
+# repository's index offers any more, hence the files from its pool.
+#
+HAPROXY_POOL = "https://ppa.launchpadcontent.net/vbernat/haproxy-3.4/ubuntu/pool/main/h/haproxy"
+HAPROXY_BEFORE = "3.4.9-1ppa1~resolute"
+HAPROXY_AFTER = "3.4.10-1ppa1~resolute"
+#
+# The admin socket asked from a node: the answer to one command.
+#
+ADMIN_ASK = (
+    "import socket, sys\n"
+    "s = socket.socket(socket.AF_UNIX); s.connect('/run/haproxy/manager.sock')\n"
+    "s.sendall(sys.argv[1].encode() + b'\\n'); s.shutdown(socket.SHUT_WR)\n"
+    "print(s.makefile().read())\n"
+)
+
+
+def drain_steps(scenario: Scenario) -> None:
+    """A drain kept through the haproxy package's upgrade, and a lost one that the status shows (B610)."""
+
+    run = scenario.run
+    step = scenario.step
+    if run.distribution.name != "ubuntu26.04":
+        step(
+            "skipped: the packages are the Ubuntu PPA's; run it with --distribution ubuntu26.04",
+            str,
+        )
+        return
+
+    def ask(role: str, command: str) -> str:
+        _, answer = run.on(
+            role, f"/usr/bin/python3 -I -c {shlex.quote(ADMIN_ASK)} {shlex.quote(command)}"
+        )
+        return answer
+
+    def worker(role: str) -> str:
+        found = re.search(r"^Pid: (\d+)$", ask(role, "show info"), re.MULTILINE)
+        if found is None:
+            raise Failed(f"{role}'s HAProxy gave no pid")
+        return found.group(1)
+
+    def shop_server(role: str) -> tuple[str, int]:
+        """The shop's server on a node: its name, and srv_admin_state (8 is drain, 1 maintenance)."""
+
+        columns: list[str] = []
+        found = []
+        for line in ask(role, "show servers state web").splitlines():
+            if line.startswith("#"):
+                columns = line.lstrip("# ").split()
+            elif columns and len(line.split()) == len(columns):
+                row = dict(zip(columns, line.split(), strict=True))
+                found.append((row["srv_name"], int(row["srv_admin_state"])))
+        if len(found) != 1:
+            raise Failed(f"{role} holds {len(found)} servers for the shop, expected one")
+        return found[0]
+
+    def admin_flags(role: str) -> int:
+        return shop_server(role)[1]
+
+    def unapplied() -> dict[str, dict[str, str]]:
+        nodes = run.status()["result"]["nodes"]
+        return {
+            node["name"]: node["status"]["server_state_unapplied"]
+            for node in nodes
+            if isinstance(node.get("status"), dict)
+        }
+
+    def installed() -> None:
+        for role in NODES:
+            run.on(role, "rm -f /usr/sbin/policy-rc.d")
+            run.on(
+                role,
+                "export DEBIAN_FRONTEND=noninteractive && apt-get update -q "
+                "&& apt-get install -y -q --no-install-recommends curl ca-certificates",
+            )
+            for version in (HAPROXY_BEFORE, HAPROXY_AFTER):
+                run.on(
+                    role,
+                    f"curl -fsSL -o /root/haproxy_{version}.deb "
+                    f"{HAPROXY_POOL}/haproxy_{version}_amd64.deb",
+                )
+            run.on(
+                role,
+                "export DEBIAN_FRONTEND=noninteractive && apt-get install -y -q "
+                f"--allow-downgrades /root/haproxy_{HAPROXY_BEFORE}.deb && systemctl restart haproxy",
+            )
+            _, version = run.on(role, "haproxy -v | head -1")
+            if "3.4.9" not in version:
+                raise Failed(f"{role} runs {version.strip()}, not 3.4.9")
+            code, _ = run.on(role, "test -e /usr/sbin/policy-rc.d", check=False)
+            if code == 0:
+                raise Failed(
+                    f"{role} still has /usr/sbin/policy-rc.d: invoke-rc.d would not reload"
+                )
+
+    step("HAProxy 3.4.9 on both nodes, and no policy-rc.d to stop the package's reload", installed)
+
+    def line_after_the_packages() -> None:
+        for role in NODES:
+            _, shown = run.on(role, "systemctl show haproxy -p ExecReload --value")
+            positions = [shown.find("kill"), shown.find("after-reload")]
+            if min(positions) < 0 or positions[0] > positions[1]:
+                raise Failed(f"{role}: the unit's ExecReload lines are\n{shown}")
+
+    step("the node's drop-in stands after the unit's own ExecReload lines", line_after_the_packages)
+
+    def drained() -> None:
+        run.on(
+            "mgr",
+            f"haprion-server-state -c {CLUSTER} -o shop drain {run.address('mgr')}:9080",
+        )
+        for role in NODES:
+            if admin_flags(role) != 8:
+                raise Failed(f"{role}'s server is not in drain: {admin_flags(role)}")
+        if unapplied() != {role: {} for role in NODES}:
+            raise Failed(f"the status reports lost states before the upgrade: {unapplied()}")
+
+    step("a server put in drain through the manager, on both nodes", drained)
+
+    def upgraded() -> None:
+        for role in NODES:
+            before = worker(role)
+            run.on(
+                role,
+                "export DEBIAN_FRONTEND=noninteractive && apt-get install -y -q "
+                f"/root/haproxy_{HAPROXY_AFTER}.deb",
+            )
+            _, version = run.on(role, "haproxy -v | head -1")
+            if "3.4.10" not in version:
+                raise Failed(f"{role} runs {version.strip()}, not 3.4.10")
+            after = worker(role)
+            if after == before:
+                raise Failed(
+                    f"{role}: the upgrade did not replace the worker ({before}); not a test"
+                )
+            if admin_flags(role) != 8:
+                raise Failed(f"{role}: the drain did not survive the upgrade ({admin_flags(role)})")
+            print(f"({role}: worker {before} -> {after})", end=" ")
+        if unapplied() != {role: {} for role in NODES}:
+            raise Failed(f"the status reports lost states after the upgrade: {unapplied()}")
+
+    step("haproxy 3.4.9 -> 3.4.10 with apt: the worker is replaced, the drain is kept", upgraded)
+
+    def lost() -> None:
+        ask(NODES[1], f"set server web/{shop_server(NODES[1])[0]} state ready")
+        if admin_flags(NODES[1]) != 0:
+            raise Failed(f"{NODES[1]} did not lose its drain")
+        found = unapplied()
+        if found[NODES[0]] != {} or len(found[NODES[1]]) != 1:
+            raise Failed(f"the status does not show the lost drain on {NODES[1]}: {found}")
+        if set(found[NODES[1]].values()) != {"drain"}:
+            raise Failed(f"the status shows another state than drain: {found}")
+
+    step(f"a drain lost any other way on {NODES[1]} shows in its status", lost)
+
+    def mended() -> None:
+        run.on(
+            "mgr",
+            f"haprion-server-state -c {CLUSTER} -o shop drain {run.address('mgr')}:9080",
+        )
+        if unapplied() != {role: {} for role in NODES}:
+            raise Failed(f"the status still reports a lost state: {unapplied()}")
+        run.on(
+            "mgr",
+            f"haprion-server-state -c {CLUSTER} -o shop ready {run.address('mgr')}:9080",
+        )
+
+    step("set again, the status is clear; the server is ready again", mended)
+
+
 SCENARIOS: dict[str, Callable[[Scenario], None]] = {
     "scale": scale_steps,
     "readdress": readdress_steps,
     "faults": faults_steps,
+    "drain": drain_steps,
 }
 
 

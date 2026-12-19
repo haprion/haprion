@@ -1154,9 +1154,23 @@ class TheWafEngineOnAnObject(unittest.TestCase):
         for rule in (959100, 960000, 980170, 999999):
             with self.subTest(rule), self.assertRaises(ModelError):
                 self.load(f"waf: {{exceptions: [{{rule: {rule}}}]}}")
-        for rule in (911100, 920350, 944999, 950100, 956999):
+        for rule in (911100, 920350, 944999):
             with self.subTest(rule):
                 self.load(f"waf: {{exceptions: [{{rule: {rule}}}]}}")
+
+    def test_a_rule_that_inspects_the_response_cannot_be_allowed(self) -> None:
+        """B609: the engine is not given the response, so 950xxx to 956xxx never run."""
+
+        for rule in (950100, 951120, 953110, 956999):
+            with self.subTest(rule), self.assertRaises(ModelError) as caught:
+                self.load(f"waf: {{exceptions: [{{rule: {rule}}}]}}")
+            self.assertIn(
+                "inspects the response, which the engine is not given", str(caught.exception)
+            )
+        for rule in (949110, 957000, 959100):
+            with self.subTest(rule), self.assertRaises(ModelError) as caught:
+                self.load(f"waf: {{exceptions: [{{rule: {rule}}}]}}")
+            self.assertNotIn("inspects the response", str(caught.exception))
 
     def test_the_same_rule_on_the_same_scope_twice_is_refused(self) -> None:
         self.assertIn(

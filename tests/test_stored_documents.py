@@ -152,6 +152,14 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
         self.assertRefused(done, "shop in cluster alpha:")
         self.assertIn("same rule through on the same scope twice", done.stdout)
 
+    def test_an_exception_for_a_response_rule_is_refused_and_named(self) -> None:
+        """B609: a stored object that excepts 951120 is stopped with the exception in the message."""
+
+        shop = SHOP.replace("routes:", "waf:\n  exceptions:\n    - {rule: 951120}\nroutes:")
+        done = self.check(self.committed({**TREE, PROXY + "shop.yaml": shop}), rows_json())
+        self.assertRefused(done, "shop in cluster alpha:")
+        self.assertIn("951120 inspects the response", done.stdout)
+
     def test_what_the_target_reads_is_counted_and_is_ok(self) -> None:
         rows = rows_json(
             drafts=[

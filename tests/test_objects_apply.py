@@ -505,6 +505,20 @@ class ObjectsFromFiles(unittest.TestCase):
         refusals = json.loads(answer)["error"]["details"]["refusals"]
         self.assertEqual([said.partition(":")[0] for said in refusals], names)
 
+    def test_an_exception_for_a_response_rule_is_refused_with_the_models_reason(self) -> None:
+        """B609: 950xxx to 956xxx never run, so an exception for one is refused as a model error."""
+
+        self.write(
+            "shop", document("shop") + "waf:\n  mode: block\n  exceptions:\n    - {rule: 951120}\n"
+        )
+        fakes = Fakes({})
+
+        code, _, err = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root))
+
+        self.assertEqual(code, 65)
+        self.assertIn("951120 inspects the response, which the engine is not given", err)
+        self.assertEqual(fakes.published, [])
+
     def test_check_refuses_what_the_publish_refuses(self) -> None:
         """K05: it said *Would add* for an object the publish then refused."""
 

@@ -356,6 +356,10 @@ class ChangingTheObject(unittest.TestCase):
             with self.subTest(rule), self.assertRaises(ValueError) as caught:
                 waf.exception_for("object", rule=rule, field="", paths=[], by="admin", at="")
             self.assertIn("turn the engine off", str(caught.exception))
+        # B609: a rule that inspects the response never runs.
+        with self.assertRaises(ValueError) as caught:
+            waf.exception_for("object", rule=951120, field="", paths=[], by="admin", at="")
+        self.assertIn("inspects the response", str(caught.exception))
 
     def test_a_choice_needs_what_it_names(self) -> None:
         for scope, field, paths in (("field", "", []), ("paths", "", []), ("nowhere", "", ["/a"])):

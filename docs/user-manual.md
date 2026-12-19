@@ -2500,9 +2500,10 @@ own tests run through the engine before a new version is taken.
   a new object, so its exceptions are checked as new.
 - A field name with characters other than letters, digits and `_ . - [ ]` cannot be named; allow the rule on
   the path instead.
-- Only the rules that detect can be excepted: CRS 911xxx to 944xxx for requests and 950xxx to 956xxx for
-  responses. The rules around them (setup in 901xxx, the decisions in 949xxx and 959xxx, the report in
-  980xxx) cannot be: that would turn the engine off.
+- Only the rules that detect in a request can be excepted: CRS 911xxx to 944xxx. The rules around them (setup
+  in 901xxx, the decisions in 949xxx and 959xxx, the report in 980xxx) cannot be: that would turn the engine
+  off. The rules that inspect the response (950xxx to 956xxx) cannot be either: the engine is not given the
+  response, so they never run ([What it does not do](#what-it-does-not-do)).
 - `exclude_rules` is not accepted; it is refused with a message that says to use `exceptions`.
 
 *Allow*, on *WAF logs*, makes an exception and takes an optional *Reason*. The exceptions list shows the
@@ -6814,6 +6815,8 @@ in the section linked.
   932240 the part is the member that made the rule hit; for a rule whose steps name none, 920450 among them,
   *Allow* offers the rule or a path. The rules over the names of the headers give no part either
   ([The WAF engine](#the-waf-engine)).
+- **The WAF does not inspect responses.** The engine is given the request only, so the rule set's response
+  rules (950xxx to 956xxx: data leaks, web shells) never run, and an exception for one is refused.
 - **An exception cannot name an uploaded file.** The engine logs an upload without saying which field it
   came in, and an exception for `FILES` or `FILES_NAMES` lets nothing through, so it is refused. Allow the
   rule on a path, or for the whole request, instead.

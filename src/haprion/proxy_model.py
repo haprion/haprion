@@ -3601,15 +3601,19 @@ WAF_ENGINE_ERRORS = ("allow", "deny")
 #
 WAF_APPLICATIONS = {"nextcloud": "Nextcloud", "phpmyadmin": "phpMyAdmin", "wordpress": "WordPress"}
 #
-# The CRS rule files an exception may name: the ones that detect, 911xxx to
-# 944xxx for requests and 950xxx to 956xxx for responses. A whitelist (B450,
-# X02): the files around them are the engine's own machinery - 901 sets the
-# variables the rest count on (an exception for 901130 or 901140 let SQL
-# injection, XSS and file inclusion through with 200 and no finding), 900000
-# and 900510 are the installation's, and 949, 959 and 980 decide and report.
-# Letting one of those through is not taking a false alarm away.
+# The CRS rule files an exception may name: the ones that detect in a request,
+# 911xxx to 944xxx. A whitelist (B450, X02): the files around them are the
+# engine's own machinery - 901 sets the variables the rest count on (an
+# exception for 901130 or 901140 let SQL injection, XSS and file inclusion
+# through with 200 and no finding), 900000 and 900510 are the installation's,
+# and 949, 959 and 980 decide and report. Letting one of those through is not
+# taking a false alarm away. The rules that detect in a response, 950xxx to
+# 956xxx, never run: the engine is not given the response (`response_check:
+# false`, `SecResponseBodyAccess Off`), so an exception for one would change
+# nothing and is refused (B609).
 #
-WAF_DETECTING_FILES = (*range(911, 945), *range(950, 957))
+WAF_DETECTING_FILES = tuple(range(911, 945))
+WAF_RESPONSE_FILES = tuple(range(950, 957))
 WAF_RULE_IDS = range(900000, 1000000)
 #
 # The rule files that decide and report rather than detect: 949 refuses a
@@ -3754,9 +3758,14 @@ def waf_rule_refusal(rule: int) -> str:
 
     if rule // 1000 in WAF_DETECTING_FILES:
         return ""
+    if rule // 1000 in WAF_RESPONSE_FILES:
+        return (
+            f"{rule} inspects the response, which the engine is not given, so an exception for it "
+            "would change nothing: only rules 911xxx to 944xxx can be allowed"
+        )
     return (
         f"{rule} does not detect an attack, so it cannot be allowed: only rules 911xxx to 944xxx "
-        "and 950xxx to 956xxx can; letting it through would turn the engine off"
+        "can; letting it through would turn the engine off"
     )
 
 

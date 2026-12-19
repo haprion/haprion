@@ -156,6 +156,26 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
             "large_bodies", yaml.safe_load(build_document(dict(form, waf_large_bodies="")))["waf"]
         )
 
+    def test_an_exception_for_a_response_rule_is_refused_with_the_models_reason(self) -> None:
+        """B609: the editor saves through the model; 950xxx to 956xxx never run."""
+
+        form = dict(
+            DEFAULTS,
+            name="shop",
+            hostnames="shop.example.com",
+            servers="198.51.100.10:8080",
+            waf_mode="log",
+            waf_exceptions=json.dumps([{"rule": 951120}]),
+        )
+        document = build_document(dict(form, redirect_http=False)).replace(
+            "protocol: https", "protocol: http"
+        )
+        with self.assertRaises(ModelError) as raised:
+            load_written("shop", document.encode())
+        self.assertIn(
+            "951120 inspects the response, which the engine is not given", str(raised.exception)
+        )
+
     def test_an_exception_for_an_uploaded_file_is_refused_with_the_models_reason(self) -> None:
         """B604: the editor saves through the model, as the command line does."""
 

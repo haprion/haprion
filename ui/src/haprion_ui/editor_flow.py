@@ -449,6 +449,23 @@ def covered_exceptions(name: str, document: str) -> list[str]:
     return waf_scope.coverage_warnings(proxy.name, proxy.waf.exceptions)
 
 
+def unread_exceptions(name: str, document: str) -> list[str]:
+    """The WAF exceptions of the object whose rule does not read their field, as warnings (B605).
+
+    One stored before the check, or after a rule set upgrade, is read as
+    before: the editor says that it lets nothing through where it says the
+    rest (`covered_exceptions`).
+    """
+
+    try:
+        proxy = load_proxy(name or "editor", document.encode())
+    except proxy_model.ModelError:
+        return []
+    if proxy.waf is None:
+        return []
+    return waf_scope.unread_warnings(proxy.name, proxy.waf.exceptions, crs.installed_reads())
+
+
 #
 # What the editor says after a save when there is no card to say it (B330).
 #
@@ -713,6 +730,11 @@ def editor_page(
         if result.document and not dns_form
         else []
     )
+    unread = (
+        unread_exceptions(str(fields.get("name", "") or name), result.document)
+        if result.document and not dns_form
+        else []
+    )
     return TEMPLATES.TemplateResponse(
         request,
         "editor.html",
@@ -770,6 +792,7 @@ def editor_page(
             "unresolved_servers": unresolved,
             "check_tls_mismatches": mismatched,
             "covered_exceptions": covered,
+            "unread_exceptions": unread,
             "result": result,
             "draft": draft,
             "moved_under": moved_under,
@@ -803,6 +826,7 @@ def editor_page(
                 str(fields.get("waf_exceptions", "") or ""),
                 stored.document if stored is not None else "",
                 crs.installed_catalog() if fields.get("waf_exceptions") else {},
+                crs.installed_reads() if fields.get("waf_exceptions") else None,
             ),
             "probe": report,
             #
@@ -1448,6 +1472,7 @@ def editor_submit(
             unresolved_servers(object_id, result.document)
             or check_tls_mismatches(object_id, result.document)
             or covered_exceptions(object_id, result.document)
+            or unread_exceptions(object_id, result.document)
         )
     ):
         return RedirectResponse(

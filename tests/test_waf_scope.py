@@ -15,6 +15,7 @@ from haprion.waf_scope import (
     field_words,
     shown_field,
     unread_field,
+    unread_warnings,
     where,
 )
 
@@ -312,6 +313,30 @@ class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
         self.assertEqual(unread_field(999999, "ARGS_GET:q", reads), "")
         self.assertEqual(unread_field(942100, "", reads), "")
         self.assertEqual(unread_field(942100, "FILES:x", reads), "")
+
+    def test_one_sentence_for_each_exception_that_lets_nothing_through(self) -> None:
+        """B605: the one sentence every reader of an object's exceptions says, in the order they stand."""
+
+        reads = {942100: {"ARGS": None, "REQUEST_HEADERS": frozenset({"User-Agent"})}}
+        listed = [
+            exception(942100, "ARGS_GET:q", "/a"),
+            exception(942100, "ARGS:q"),
+            exception(942100, "REQUEST_HEADERS:X-Token"),
+            exception(942100),
+            exception(999999, "ARGS_GET:q"),
+        ]
+        self.assertEqual(
+            unread_warnings("shop", listed, reads),
+            [
+                "shop: the exception for 942100 on parameter q on /a lets nothing through: rule "
+                "942100 reads ARGS, REQUEST_HEADERS, not ARGS_GET, so an exception for ARGS_GET:q "
+                "would change nothing.",
+                "shop: the exception for 942100 on header X-Token, every path lets nothing "
+                "through: rule 942100 reads REQUEST_HEADERS only as User-Agent, not X-Token, so "
+                "an exception for REQUEST_HEADERS:X-Token would change nothing.",
+            ],
+        )
+        self.assertEqual(unread_warnings("shop", listed, None), [])
 
     def test_a_keyed_field_is_read_where_the_rule_reads_all_its_keys_or_this_one(self) -> None:
         """B608: the key counts, without regard to case; a count reads nothing."""

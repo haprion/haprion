@@ -82,6 +82,11 @@
           "description": "The applied objects' WAF exceptions that another exception of the same object covers, one sentence each: they let nothing more through and can be removed. A warning.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
+        },
+        "unread_exceptions": {
+          "description": "The applied objects' WAF exceptions whose rule does not read the part of the request they name, one sentence each: they let nothing through and can be removed. A new one is refused; this is one the object already had. A warning.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
         }
       },
       "additionalProperties": true

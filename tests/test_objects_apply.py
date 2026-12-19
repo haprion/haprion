@@ -236,6 +236,42 @@ class ObjectsFromFiles(unittest.TestCase):
             assert_contract("haprion-objects-apply", clean)["result"]["covered_exceptions"], []
         )
 
+    def test_an_exception_that_lets_nothing_through_is_a_warning_and_the_object_is_applied(
+        self,
+    ) -> None:
+        """B605: one the object already had is not refused; the terminal and the document say it."""
+
+        exceptions = (
+            "    - {rule: 942100, field: 'ARGS_GET:q'}\n    - {rule: 942100, field: 'ARGS:q'}\n"
+        )
+        stored = document("shop") + "waf:\n  mode: block\n  exceptions:\n" + exceptions
+        self.write("shop", stored.replace("mode: block", "mode: log"))
+        sentence = (
+            "shop: the exception for 942100 on parameter q, every path lets nothing through: rule 942100 reads "
+            "ARGS, not ARGS_GET, so an exception for ARGS_GET:q would change nothing."
+        )
+        arguments = ("apply", "-c", "alpha", str(self.root), "--check")
+
+        with mock.patch("haprion.crs.installed_reads", return_value={942100: {"ARGS": None}}):
+            code, out, _ = self.run_cli(Fakes({"shop": stored}), *arguments)
+            _, answer, _ = self.run_cli(Fakes({"shop": stored}), *arguments, "--json")
+            self.write("shop", stored)
+            _, clean, _ = self.run_cli(Fakes({"shop": stored}), *arguments, "--json")
+        with mock.patch("haprion.crs.installed_reads", return_value=None):
+            self.write("shop", stored.replace("mode: block", "mode: log"))
+            _, unread, _ = self.run_cli(Fakes({"shop": stored}), *arguments, "--json")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count("WARNING: "), 1)
+        self.assertIn(f"WARNING: {sentence}\n", out)
+        result = assert_contract("haprion-objects-apply", answer)["result"]
+        self.assertEqual(result["unread_exceptions"], [sentence])
+        # Nothing to apply, nothing to say; nor where the rule set cannot be read.
+        for said in (clean, unread):
+            self.assertEqual(
+                assert_contract("haprion-objects-apply", said)["result"]["unread_exceptions"], []
+            )
+
     def test_a_node_that_was_not_asked_is_a_warning_in_the_text_and_in_the_document(self) -> None:
         """W05: the publish could not check the nodes for what the object now needs."""
 

@@ -522,6 +522,44 @@ class TheGroupOnTheEditor(EditorTestCase):
         self.assertEqual(clean.headers["location"], "/proxies")
         self.assertNotIn("data-covered-exception", self.page(stored("waf:\n  mode: log\n")))
 
+    UNREAD = [
+        {"rule": 942100, "field": "ARGS_GET:q", "by": "admin"},
+        {"rule": 942100, "field": "ARGS:q", "by": "admin"},
+    ]
+
+    def test_an_exception_that_lets_nothing_through_is_warned_of_in_the_editor_and_the_table(
+        self,
+    ) -> None:
+        """B605: one stored before the check is read as before; the editor says it changes nothing."""
+
+        document = stored(yaml.safe_dump({"waf": {"mode": "log", "exceptions": self.UNREAD}}))
+        with mock.patch("haprion.crs.installed_reads", return_value={942100: {"ARGS": None}}):
+            page = self.page(document)
+            self.assertIn('class="preview-notice notice-warning" data-unread-exception', page)
+            self.assertEqual(page.count("data-unread-exception"), 1)
+            self.assertIn(
+                "shop: the exception for 942100 on parameter q, every path lets nothing through: rule 942100 "
+                "reads ARGS, not ARGS_GET, so an exception for ARGS_GET:q would change nothing.",
+                page,
+            )
+            # The table of the form marks the same row, and only it.
+            self.assertEqual(page.count(">Not read</span>"), 1)
+            answer = self.post(
+                document, waf_mode="log", waf_exceptions=json.dumps(self.UNREAD), action="save"
+            )
+            self.assertEqual(answer.status_code, 303, answer.text)
+            self.assertEqual(answer.headers["location"], "/proxies/alpha/shop/edit?saved=1")
+            clean = self.post(
+                document,
+                waf_mode="log",
+                waf_exceptions=json.dumps(self.UNREAD[1:]),
+                action="save",
+            )
+            self.assertEqual(clean.headers["location"], "/proxies")
+        with mock.patch("haprion.crs.installed_reads", return_value=None):
+            self.assertNotIn("data-unread-exception", self.page(document))
+            self.assertNotIn(">Not read</span>", self.page(document))
+
     def test_an_observed_level_at_or_below_the_strictness_is_refused_and_nothing_saved(
         self,
     ) -> None:

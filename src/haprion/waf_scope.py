@@ -257,6 +257,25 @@ def coverage_warnings(name: str, exceptions: Sequence[WafException]) -> list[str
     return said
 
 
+def unread_warnings(
+    name: str, exceptions: Sequence[WafException], reads: Mapping[int, Reads] | None
+) -> list[str]:
+    """One sentence for each exception of the object that lets nothing through (B605, B608).
+
+    What the model accepts and the engine takes out of nothing: one stored
+    before the check, or in a rule set that has since changed. Never a refusal;
+    said where the editor and `haprion-objects apply` say the rest, in the
+    reason the page gives as its hover (`unread_field`).
+    """
+
+    return [
+        f"{name}: the exception for {exception.rule} on {_scope(exception, name)} lets nothing "
+        f"through: {why}."
+        for exception in exceptions
+        if (why := unread_field(exception.rule, exception.field, reads))
+    ]
+
+
 def _scope(exception: WafException, name: str) -> str:
     """The words of `where`, for a sentence: an exception on everything is not 'Everywhere on x'."""
 

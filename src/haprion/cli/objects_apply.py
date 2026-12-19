@@ -444,6 +444,11 @@ def _summary(
         #
         "covered_exceptions": _covered_exceptions(plan),
         #
+        # And one whose rule does not read its field lets nothing through
+        # (B605): refused when new, said when the object already has it.
+        #
+        "unread_exceptions": _unread_exceptions(plan),
+        #
         # Nodes that were not asked what an object now needs from them (W05).
         #
         "unchecked_nodes": _unchecked(versions, checked, "unchecked_nodes"),
@@ -497,6 +502,21 @@ def _covered_exceptions(plan: Plan) -> list[str]:
     return said
 
 
+def _unread_exceptions(plan: Plan) -> list[str]:
+    said: list[str] = []
+    reads = crs.installed_reads()
+    for name, document in plan.documents.items():
+        if document is None:
+            continue
+        try:
+            proxy = load_proxy(name, document.encode())
+        except ModelError:
+            continue
+        if proxy.waf is not None:
+            said.extend(waf_scope.unread_warnings(name, proxy.waf.exceptions, reads))
+    return said
+
+
 NAMES_SHOWN = server_names.SAID_ONE_BY_ONE
 
 
@@ -528,6 +548,8 @@ def _render(cluster: str, plan: Plan, summary: Mapping[str, Any], writer: TextIO
     for sentence in summary["check_tls_mismatches"]:
         writer.write(f"WARNING: {sentence}\n")
     for sentence in summary["covered_exceptions"]:
+        writer.write(f"WARNING: {sentence}\n")
+    for sentence in summary["unread_exceptions"]:
         writer.write(f"WARNING: {sentence}\n")
     if summary["unchecked_nodes"]:
         writer.write(

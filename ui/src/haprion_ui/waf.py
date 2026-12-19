@@ -930,13 +930,15 @@ def form_exceptions(
     carried: str,
     published_document: str,
     rules: Mapping[int, Any],
+    reads: Mapping[int, crs.Reads] | None = None,
 ) -> list[ExceptionRow]:
     """The exceptions the editor is about to publish, as the WAF page shows them.
 
     `carried` is the form's own field (JSON, as `preview` writes it), so the
     list is what Save and publish would send - not what is stored. An exception
     the published object lacks is marked, so the person sees what is new before
-    they publish it (26-10-03).
+    they publish it (26-10-03). One that lets nothing through is marked as the
+    page marks it (`reads`, B605).
     """
 
     try:
@@ -967,6 +969,7 @@ def form_exceptions(
                 severity=rule.severity if rule is not None else "",
                 in_draft=exception not in published,
                 index=index,
+                unread=_said_unread(exception, reads),
             )
         )
     return rows

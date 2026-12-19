@@ -158,8 +158,10 @@ class EveryPathThatSavesAnException(ChangesTestCase):
         ]
         for page in pages:
             self.assertEqual(page.status_code, 200)
-            self.assertNotIn("would change nothing", page.text)
+            # Said as a warning (B605), not as a refusal of something new.
+            self.assertNotIn(".waf.exceptions[", page.text)
             self.assertNotIn("This proxy was refused", page.text)
+            self.assertIn("data-unread-exception", page.text)
 
     def test_a_rename_in_the_editor_keeps_what_the_object_already_had(self) -> None:
         # B606: the editor renames the same object, so its stored unread exception is not new.
@@ -207,7 +209,7 @@ class EveryPathThatSavesAnException(ChangesTestCase):
             waf_exceptions=json.dumps([READ, UNREAD]),
         )
         self.assertEqual(page.status_code, 200)
-        self.assertNotIn("would change nothing", page.text)
+        self.assertNotIn(".waf.exceptions[", page.text)
         self.assertNotIn("This proxy was refused", page.text)
         api = self.send("PUT", "/clusters/alpha/objects/bazaar", body=document)
         self.assertEqual(api.status_code, 200, api.text)

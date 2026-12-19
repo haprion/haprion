@@ -295,8 +295,6 @@ def build_router(config: Config) -> APIRouter:
         try:
             target_port = bmc_page.port_of(port)
             bmc_id = bmc_page.address_of(address).lower()
-            if not is_bmc_id(bmc_id):
-                raise BmcProblem("The address is not a name or IPv4 address a receiver can have.")
             public_key = read_dns_public_key(config)
             if public_key is None:
                 raise BmcProblem("This installation has no key to seal the account with.")
@@ -372,8 +370,6 @@ def build_router(config: Config) -> APIRouter:
         try:
             target_port = bmc_page.port_of(port)
             bmc_id = bmc_page.address_of(address).lower()
-            if not is_bmc_id(bmc_id):
-                raise BmcProblem("The address is not a name or IPv4 address a receiver can have.")
             chosen = _chosen_or_none(certificate, _choices(registry, bmc_id))
             if confirmed != "yes":
                 raise BmcProblem(

@@ -121,6 +121,15 @@ def unread_new_fields(
     return said
 
 
+def said_together(sentences: Sequence[str]) -> str:
+    """The sentences of `unread_new_in` as one message: every exception that changes nothing, not the first.
+
+    A person told of the first learns of the second only after fixing it.
+    """
+
+    return "; ".join(sentences)
+
+
 def unread_new_in(
     name: str,
     document: str,

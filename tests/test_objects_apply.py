@@ -434,6 +434,23 @@ class ObjectsFromFiles(unittest.TestCase):
         self.assertIn("not ARGS_GET", err)
         self.assertEqual(fakes.published, [])
 
+    def test_every_new_exception_that_changes_nothing_is_said_not_only_the_first(self) -> None:
+        """Kosmetik 1: two are two sentences, so the first is not the only thing to fix."""
+
+        self.write(
+            "shop",
+            document("shop")
+            + "waf:\n  mode: block\n  exceptions:\n    - {rule: 942100, field: 'ARGS_GET:q'}\n"
+            "    - {rule: 942100, field: 'ARGS_GET:y'}\n",
+        )
+        fakes = Fakes({})
+        with mock.patch("haprion.crs.installed_reads", return_value={942100: {"ARGS": None}}):
+            code, _, err = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root))
+        self.assertEqual(code, 65)
+        for field in ("ARGS_GET:q", "ARGS_GET:y"):
+            self.assertIn(f"an exception for {field} would change nothing", err)
+        self.assertEqual(fakes.published, [])
+
     def test_check_refuses_what_the_publish_refuses(self) -> None:
         """K05: it said *Would add* for an object the publish then refused."""
 

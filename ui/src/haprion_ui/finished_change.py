@@ -85,7 +85,7 @@ def apply(
     if refused := waf_scope.unread_new_in(
         name, document, before, crs.installed_reads(), before_name=before_name
     ):
-        return Applied(refused[0], False)
+        return Applied(waf_scope.said_together(refused), False)
     if editor_module.unchanged(document, base):
         return Applied(None, False)
     with request.app.state.pool.connection() as connection:

@@ -208,7 +208,7 @@ def plan_apply(wanted: Mapping[str, str], current: Mapping[str, str], *, prune: 
         if unread := waf_scope.unread_new_in(
             name, wanted[name], current.get(name), crs.installed_reads()
         ):
-            raise Refused("object_invalid", f"{name}: {unread[0]}")
+            raise Refused("object_invalid", f"{name}: {waf_scope.said_together(unread)}")
     #
     # Removed first, then changed, then added: when the plan is published in
     # more than one batch, a name, port or pool a removed or changed object

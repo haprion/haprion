@@ -329,7 +329,9 @@ def check_document(
     if refused := waf_scope.unread_new_in(
         name, document, stored, crs.installed_reads(), before_name=stored_name
     ):
-        return Preview(document=document, problem=refused[0], about_the_object=True)
+        return Preview(
+            document=document, problem=waf_scope.said_together(refused), about_the_object=True
+        )
 
     neighbours = []
     for other_name, other_document in others:

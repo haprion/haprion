@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from haprion_ui import finished_change
 from haprion_ui.db import WafCountedPart
 from tests.test_api_changes import ChangesTestCase, saved_row
 from tests.test_editor_page import OBJECTS, SHOP
@@ -172,6 +173,41 @@ class EveryPathThatSavesAnException(ChangesTestCase):
                 refused, text = getattr(self, way)([READ, UNREAD, added])
                 self.assertFalse(refused, text)
                 self.assertEqual(len(self.saved), 1, way)
+
+    def test_every_new_exception_that_changes_nothing_is_said_not_only_the_first(self) -> None:
+        """Kosmetik 1: two new ones are two sentences, in the editor, the API and the dialogs' save."""
+
+        second = {"rule": 942100, "field": "ARGS_GET:y"}
+        said = ("ARGS_GET:z", "ARGS_GET:y")
+        for way in ("by_the_editor", "by_the_api"):
+            with self.subTest(way=way):
+                refused, text = getattr(self, way)([READ, UNREAD, second])
+                self.assertTrue(refused, text)
+                for field in said:
+                    self.assertIn(f"an exception for {field} would change nothing", text)
+                self.assertEqual(self.saved, [], way)
+        # `finished_change.apply`, which *Allow*, *Edit* and the lists' dialogs go through.
+        shop = mock.Mock(document=with_waf(READ))
+        shop.name = "shop"
+        state = mock.Mock(stored=[shop], commit="abc", cluster="alpha")
+        with (
+            mock.patch(
+                "haprion_ui.finished_change.settled_work",
+                return_value=mock.Mock(draft=None, saved=None),
+            ),
+            mock.patch("haprion_ui.finished_change.state_reading"),
+        ):
+            applied = finished_change.apply(
+                mock.MagicMock(),
+                mock.Mock(),
+                state,
+                name="shop",
+                change=lambda _base: with_waf(READ, UNREAD, second),
+                detail={},
+            )
+        self.assertEqual(applied.changed, False)
+        for field in said:
+            self.assertIn(f"an exception for {field} would change nothing", applied.problem or "")
 
     def test_every_path_saves_where_the_rule_set_cannot_be_read(self) -> None:
         """P3-5: no reads (`installed_reads` is None: no rule set, or one that cannot be parsed) is

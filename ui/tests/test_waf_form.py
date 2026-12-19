@@ -506,7 +506,7 @@ class TheGroupOnTheEditor(EditorTestCase):
         page = self.page(document)
         self.assertIn('class="preview-notice notice-warning" data-covered-exception', page)
         self.assertIn(
-            "shop: the exception for 942100 on parameter q on /search is covered by the one "
+            "shop: the exception for 942100 (parameter q on /search) is covered by the one "
             "on everything; it lets nothing more through and can be removed.",
             page,
         )
@@ -538,7 +538,7 @@ class TheGroupOnTheEditor(EditorTestCase):
             self.assertIn('class="preview-notice notice-warning" data-unread-exception', page)
             self.assertEqual(page.count("data-unread-exception"), 1)
             self.assertIn(
-                "shop: the exception for 942100 on parameter q, every path lets nothing through: rule 942100 "
+                "shop: the exception for 942100 (parameter q, every path) lets nothing through: rule 942100 "
                 "reads ARGS, not ARGS_GET, so an exception for ARGS_GET:q would change nothing.",
                 page,
             )

@@ -196,7 +196,7 @@ class TheWarningSaysWhichIsCoveredAndByWhich(unittest.TestCase):
                 [exception(920230, "ARGS:q", "/a", "/b"), exception(920230, "ARGS:q")],
             ),
             [
-                "shop: the exception for 920230 on parameter q on /a, /b is covered by the one "
+                "shop: the exception for 920230 (parameter q on /a, /b) is covered by the one "
                 "on parameter q, every path; it lets nothing more through and can be removed."
             ],
         )
@@ -205,7 +205,7 @@ class TheWarningSaysWhichIsCoveredAndByWhich(unittest.TestCase):
         [sentence] = coverage_warnings("shop", [exception(920230, "", "/a"), exception(920230)])
         self.assertEqual(
             sentence,
-            "shop: the exception for 920230 on /a is covered by the one on everything; "
+            "shop: the exception for 920230 (/a) is covered by the one on everything; "
             "it lets nothing more through and can be removed.",
         )
 
@@ -328,10 +328,10 @@ class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
         self.assertEqual(
             unread_warnings("shop", listed, reads),
             [
-                "shop: the exception for 942100 on parameter q on /a lets nothing through: rule "
+                "shop: the exception for 942100 (parameter q on /a) lets nothing through: rule "
                 "942100 reads ARGS, REQUEST_HEADERS, not ARGS_GET, so an exception for ARGS_GET:q "
                 "would change nothing.",
-                "shop: the exception for 942100 on header X-Token, every path lets nothing "
+                "shop: the exception for 942100 (header X-Token, every path) lets nothing "
                 "through: rule 942100 reads REQUEST_HEADERS only as User-Agent, not X-Token, so "
                 "an exception for REQUEST_HEADERS:X-Token would change nothing.",
             ],

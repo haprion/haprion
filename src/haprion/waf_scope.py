@@ -260,7 +260,7 @@ def coverage_warnings(name: str, exceptions: Sequence[WafException]) -> list[str
     for place, other in covering_exceptions(exceptions).items():
         covered, covering = exceptions[place], exceptions[other]
         said.append(
-            f"{name}: the exception for {covered.rule} on {_scope(covered, name)} is covered by "
+            f"{name}: the exception for {covered.rule} ({_scope(covered, name)}) is covered by "
             f"the one on {_scope(covering, name)}; it lets nothing more through and can be removed."
         )
     return said
@@ -278,7 +278,7 @@ def unread_warnings(
     """
 
     return [
-        f"{name}: the exception for {exception.rule} on {_scope(exception, name)} lets nothing "
+        f"{name}: the exception for {exception.rule} ({_scope(exception, name)}) lets nothing "
         f"through: {why}."
         for exception in exceptions
         if (why := unread_field(exception.rule, exception.field, reads))

@@ -213,7 +213,7 @@ class ObjectsFromFiles(unittest.TestCase):
         self.write("shop", covered)
         self.write("fine", document("fine"))
         sentence = (
-            "shop: the exception for 920230 on parameter q on /search is covered by the one on "
+            "shop: the exception for 920230 (parameter q on /search) is covered by the one on "
             "parameter q, every path; it lets nothing more through and can be removed."
         )
 
@@ -247,7 +247,7 @@ class ObjectsFromFiles(unittest.TestCase):
         stored = document("shop") + "waf:\n  mode: block\n  exceptions:\n" + exceptions
         self.write("shop", stored.replace("mode: block", "mode: log"))
         sentence = (
-            "shop: the exception for 942100 on parameter q, every path lets nothing through: rule 942100 reads "
+            "shop: the exception for 942100 (parameter q, every path) lets nothing through: rule 942100 reads "
             "ARGS, not ARGS_GET, so an exception for ARGS_GET:q would change nothing."
         )
         arguments = ("apply", "-c", "alpha", str(self.root), "--check")

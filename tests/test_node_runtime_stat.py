@@ -15,6 +15,7 @@ because `show stat` has grown columns between HAProxy versions.
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -251,11 +252,36 @@ UNAPPLIED_READER = re.compile(
 )
 
 
+class FakeSubprocess:
+    """The `subprocess` the status script's `server_state_unapplied` runs the helper with."""
+
+    class Done:
+        def __init__(self, returncode: int, stdout: str) -> None:
+            self.returncode = returncode
+            self.stdout = stdout
+
+    class SubprocessError(Exception):
+        pass
+
+    class TimeoutExpired(SubprocessError):
+        def __init__(self, cmd: list[str], timeout: float) -> None:
+            super().__init__(cmd, timeout)
+
+    calls: list[tuple[list[str], float]] = []
+    answer: Any = None
+
+    @classmethod
+    def run(cls, argv: list[str], **kwargs: Any) -> Any:
+        cls.calls.append((argv, kwargs["timeout"]))
+        if isinstance(cls.answer, Exception):
+            raise cls.answer
+        return cls.answer
+
+
 class ReadingUnappliedStates(unittest.TestCase):
     """Review 26-10-09, F1: a kept drain a reload could not put back is reported."""
 
     def setUp(self) -> None:
-        import json
         import tempfile
 
         found = UNAPPLIED_READER.search(SCRIPT.read_text())
@@ -268,9 +294,16 @@ class ReadingUnappliedStates(unittest.TestCase):
             "SERVER_STATE_UNAPPLIED": self.path,
             "SERVER_GUID": re.compile(r"^srv:[a-z][a-z0-9_-]{0,39}\.[0-9a-f]{16}$"),
             "MAX_STAT_ROWS": 500,
+            "Any": Any,
+            "subprocess": FakeSubprocess,
+            "SBIN": Path("/usr/sbin"),
+            "SERVER_STATE_SECONDS": 8,
         }
         exec(found.group(0), namespace)  # noqa: S102 - the file under test, read from disk
         self.read = namespace["read_server_state_unapplied"]
+        self.ask = namespace["server_state_unapplied"]
+        FakeSubprocess.calls = []
+        FakeSubprocess.answer = None
 
     def test_no_file_is_nothing_unapplied(self) -> None:
         self.assertEqual(self.read(), {})
@@ -294,6 +327,47 @@ class ReadingUnappliedStates(unittest.TestCase):
         self.path.write_text("not json")
 
         self.assertIsNone(self.read())
+
+    GUID = "srv:shop.1111111111111111"
+
+    def test_the_helper_is_asked_and_its_answer_is_the_one_reported(self) -> None:
+        """B610: what HAProxy does not hold now, the helper's rule; the file is only its last word."""
+
+        self.path.write_text('{"servers": {"srv:shop.2222222222222222": "maint"}}')
+        FakeSubprocess.answer = FakeSubprocess.Done(
+            0, json.dumps({"schema_version": 1, "servers": {self.GUID: "drain", "x": "ready"}})
+        )
+
+        self.assertEqual(self.ask(), {self.GUID: "drain"})
+        self.assertEqual(
+            FakeSubprocess.calls,
+            [(["/usr/sbin/haprion-server-state", "unapplied", "--json"], 8)],
+        )
+
+    def test_a_helper_that_finds_nothing_lost_overrules_an_old_file(self) -> None:
+        self.path.write_text(json.dumps({"servers": {self.GUID: "drain"}}))
+        FakeSubprocess.answer = FakeSubprocess.Done(0, '{"schema_version": 1, "servers": {}}')
+
+        self.assertEqual(self.ask(), {})
+
+    def test_every_way_the_helper_cannot_answer_reads_the_file(self) -> None:
+        self.path.write_text(json.dumps({"servers": {self.GUID: "maint"}}))
+        for name, answer in (
+            ("older node package", OSError("no such file")),
+            ("socket does not answer", FakeSubprocess.Done(69, "")),
+            ("too slow", FakeSubprocess.TimeoutExpired(["x"], 8)),
+            ("not JSON", FakeSubprocess.Done(0, "nonsense")),
+            ("not a record", FakeSubprocess.Done(0, "[]")),
+        ):
+            with self.subTest(name):
+                FakeSubprocess.answer = answer
+
+                self.assertEqual(self.ask(), {self.GUID: "maint"})
+
+    def test_no_helper_and_no_file_is_nothing_unapplied(self) -> None:
+        FakeSubprocess.answer = OSError("no such file")
+
+        self.assertEqual(self.ask(), {})
 
 
 PACKAGE_READER = re.compile(

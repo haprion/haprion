@@ -168,6 +168,12 @@ DEPLOY_INCOMPLETE = Path("/var/lib/haprion/pull-deploy.incomplete")
 # be put back after a reload or a start (review 26-10-09, F1).
 #
 SERVER_STATE_UNAPPLIED = Path("/run/haprion-server-state.unapplied")
+#
+# How long the status waits for `haprion-server-state unapplied --json`: it asks
+# the admin socket (5 s at most) and reads the configuration; past this the
+# file is read.
+#
+SERVER_STATE_SECONDS = 8
 SERVER_GUID = re.compile(r"^srv:[a-z][a-z0-9_-]{0,39}\.[0-9a-f]{16}$")
 VALIDATION_STATE = Path("/run/haproxy/last-validation.json")
 CERTS_DIR = Path("/etc/haproxy/certs")
@@ -1094,7 +1100,12 @@ def read_log_forwarding(
 
 
 def read_server_state_unapplied() -> dict[str, str] | None:
-    """Kept states HAProxy does not hold, by server GUID: {} for none, None when unreadable."""
+    """Kept states HAProxy does not hold, by server GUID, as the helper last wrote them.
+
+    {} for none, None when unreadable. The reading of the file only: the status
+    asks `server_state_unapplied()`, which asks HAProxy and comes here when it
+    cannot.
+    """
 
     try:
         data = json.loads(SERVER_STATE_UNAPPLIED.read_text(encoding="utf-8"))
@@ -1102,6 +1113,12 @@ def read_server_state_unapplied() -> dict[str, str] | None:
         return {}
     except (OSError, ValueError):
         return None
+    return unapplied_servers(data)
+
+
+def unapplied_servers(data: Any) -> dict[str, str] | None:
+    """The `servers` of a record, sorted, as GUIDs with a kept state; None when it has none."""
+
     servers = data.get("servers") if isinstance(data, dict) else None
     if not isinstance(servers, dict):
         return None
@@ -1110,6 +1127,34 @@ def read_server_state_unapplied() -> dict[str, str] | None:
         for guid, state in sorted(servers.items())[:MAX_STAT_ROWS]
         if isinstance(guid, str) and SERVER_GUID.fullmatch(guid) and state in ("drain", "maint")
     }
+
+
+def server_state_unapplied() -> dict[str, str] | None:
+    """Kept states HAProxy does not hold now: {} for none, None when unreadable.
+
+    The helper compares what it keeps with what HAProxy holds, whatever lost it
+    (its own reload, the package's, a start, a crash). The rule is its alone and
+    is not copied here. Where it cannot answer - an older node package without
+    the command, HAProxy not answering, a timeout - the file it writes when it
+    tries to put states back is read.
+    """
+
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed binary and arguments
+            [str(SBIN / "haprion-server-state"), "unapplied", "--json"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+            timeout=SERVER_STATE_SECONDS,
+        )
+        if done.returncode == 0:
+            found = unapplied_servers(json.loads(done.stdout))
+            if found is not None:
+                return found
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return read_server_state_unapplied()
 
 
 #
@@ -2443,7 +2488,7 @@ result: dict[str, Any] = {
     "dns_listener": read_dns_listener(),
     "ipvs": read_ipvs(),
     "resources": read_resources(),
-    "server_state_unapplied": read_server_state_unapplied(),
+    "server_state_unapplied": server_state_unapplied(),
     "peers": read_peers(),
     "blocked": read_blocked(),
     "packages": read_packages(),

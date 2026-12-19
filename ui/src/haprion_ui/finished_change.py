@@ -16,6 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import Request
+from haprion import crs, waf_scope
 from haprion.proxy_model import ModelError, load_written
 
 from haprion_ui import db
@@ -75,6 +76,13 @@ def apply(
         load_written(name, document.encode())
     except (ValueError, ModelError) as exc:
         return Applied(str(exc), False)
+    #
+    # A new exception on a part of the request its rule does not read lets
+    # nothing through (B605): refused here as the editor and `haprion-objects
+    # apply` refuse it. What the object already has is read as before.
+    #
+    if refused := waf_scope.unread_new_in(name, document, base, crs.installed_reads()):
+        return Applied(refused[0], False)
     if editor_module.unchanged(document, base):
         return Applied(None, False)
     with request.app.state.pool.connection() as connection:

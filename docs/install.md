@@ -193,8 +193,8 @@ prepare the node before HAProxy is upgraded. HAProxy upgraded in the same `apt` 
 and its drained servers take traffic until they are set again.
 
 **What is released when.** A version with new functions (1.2, 1.3) is made by hand. A patch version (1.1.1,
-1.1.2) never carries a new function. One made by hand fixes bugs; one made automatically carries only updated
-dependencies and WAF engine:
+1.1.2) adds no new area of its own. One made by hand fixes bugs or extends a function that is already there; one
+made automatically carries only updated dependencies and WAF engine:
 
 - a fix for a known vulnerability in a dependency or the WAF engine is released a day after it is merged at the
   earliest, once the release's own tests have passed, which takes some hours more

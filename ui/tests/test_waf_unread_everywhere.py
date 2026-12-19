@@ -129,6 +129,37 @@ class EveryPathThatSavesAnException(ChangesTestCase):
                 self.assertFalse(refused, text)
                 self.assertEqual(len(self.saved), 1, way)
 
+    def test_an_exception_the_object_already_has_is_read_as_before_on_every_path(self) -> None:
+        # The object carries an unread exception already (made before the check, or before a rule
+        # set upgrade): saving it again, or adding a good one beside it, is not refused.
+        self.holds(with_waf(READ, UNREAD))
+        added = {"rule": 942100, "field": "ARGS:other"}
+        for way in self.WAYS:
+            with self.subTest(way=way):
+                self.saved.clear()
+                refused, text = getattr(self, way)([READ, UNREAD, added])
+                self.assertFalse(refused, text)
+                self.assertEqual(len(self.saved), 1, way)
+
+    def test_the_editor_does_not_say_of_a_stored_exception_that_it_is_new(self) -> None:
+        # Opened, and answered to Check: the page's own check reads the stored object too.
+        self.holds(with_waf(READ, UNREAD))
+        client = self.editor()
+        pages = [
+            client.get("/proxies/alpha/shop/edit"),
+            self.submit(
+                client,
+                "/proxies/alpha/shop/edit",
+                action="check",
+                waf_mode="block",
+                waf_exceptions=json.dumps([READ, UNREAD]),
+            ),
+        ]
+        for page in pages:
+            self.assertEqual(page.status_code, 200)
+            self.assertNotIn("would change nothing", page.text)
+            self.assertNotIn("This proxy was refused", page.text)
+
     def test_edit_cannot_make_one_either(self) -> None:
         client = self.editor()
         answer = client.post(

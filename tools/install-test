@@ -390,7 +390,17 @@ class Run:
         """The machine started again, as after a power cut: /run emptied, every enabled unit asked."""
 
         self.podman("restart", "-t", "10", self.container(role))
-        _, state = self.on(role, "systemctl is-system-running --wait", check=False)
+        #
+        # `podman restart` returns before systemd in the container has its bus:
+        # the first question then gets "Failed to connect to system scope bus"
+        # (measured 26-12-20, both distributions). Asked again until it answers.
+        #
+        deadline = time.monotonic() + 120
+        while True:
+            _, state = self.on(role, "systemctl is-system-running --wait", check=False)
+            if "Failed to connect" not in state or time.monotonic() > deadline:
+                break
+            time.sleep(1)
         if state.strip() not in ("running", "degraded"):
             raise Failed(f"{role} came back {state.strip()}")
         _, failed = self.on(role, "systemctl --failed --no-legend", check=False)
@@ -2237,6 +2247,8 @@ def run_one(
             code, said = run.on("mgr", f"haprion-backup restore {damaged}", check=False)
             if code == 0 or "Correct what pg_restore names" not in said:
                 raise Failed(f"the restore of the damaged dump did not stop in pg_restore:\n{said}")
+            # The removal step after this one finds anything left in /root.
+            run.on("mgr", f"rm -f {damaged}")
             marker = "/var/lib/haprion/database-restore/restoring"
             run.on("mgr", f"test -e {marker}")
             run.reboot("mgr")

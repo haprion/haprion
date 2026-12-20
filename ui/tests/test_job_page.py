@@ -1278,6 +1278,15 @@ class AFailedCertificateIssue(LoginTestCase):
             result=document,
         )
 
+    def test_a_link_can_open_only_the_requested_jobs_diagnostics(self) -> None:
+        failed = self.failed_issue()
+        with mock.patch("haprion_ui.db.recent_jobs", return_value=[failed, replace(failed, id=20)]):
+            client = self.client()
+            self.sign_in(client)
+            page = client.get("/jobs?job=19&diagnostics=1").text
+        self.assertIn('data-keep="job-19" open', page)
+        self.assertIn('data-keep="job-20"><summary>Diagnostics', page)
+
     def test_an_admin_reads_certbot_s_reason_not_only_the_exit(self) -> None:
         with mock.patch("haprion_ui.db.recent_jobs", return_value=[self.failed_issue()]):
             client = self.client()

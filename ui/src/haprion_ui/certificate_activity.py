@@ -97,6 +97,7 @@ class DeletionState:
     # for a renewal, an outcome nobody knows and everything still running.
     #
     retry: int | None = None
+    failed_job: int | None = None
 
 
 #
@@ -478,7 +479,12 @@ def _verdict(
 
     if job.state == "failed":
         return DeletionState(
-            f"{noun} failed", _failure(job, fallback), "critical", False, placeholder
+            f"{noun} failed",
+            _failure(job, fallback),
+            "critical",
+            False,
+            placeholder,
+            failed_job=job.id if job.operation == "cert_issue" else None,
         )
     if job.state == "blocked":
         return DeletionState(

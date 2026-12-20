@@ -56,6 +56,7 @@ HOW: dict[tuple[str, str], str] = {
     ("pages/certificates.py", "receiver"): "looked up",
     ("pages/certificates.py", "view"): "choice",
     ("pages/dashboard.py", "cluster"): "looked up",
+    ("pages/dashboard.py", "diagnostics"): "flag",
     ("pages/dashboard.py", "from"): "filter",
     ("pages/dashboard.py", "job"): "number",
     ("pages/dashboard.py", "not_held"): "number",

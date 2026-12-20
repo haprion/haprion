@@ -455,6 +455,7 @@ class RegistryCertificateView:
     # alone (26-11-15). None on every other row.
     #
     retry_job: int | None = None
+    failed_job: int | None = None
     #
     # The registry's own word for where the material comes from (`acme`,
     # `import`), beside `lifecycle`, which is measured against certbot's
@@ -858,6 +859,7 @@ def with_deletion_states(
             state_detail=states[entry.identifier].detail,
             state_tone=states[entry.identifier].tone,
             state_active=states[entry.identifier].active,
+            failed_job=states[entry.identifier].failed_job,
         )
         if entry.identifier in states
         and (
@@ -911,6 +913,7 @@ def _placeholder_row(identifier: str, state: Any) -> RegistryCertificateView:
         state_active=state.active,
         placeholder=True,
         retry_job=getattr(state, "retry", None),
+        failed_job=getattr(state, "failed_job", None),
     )
 
 

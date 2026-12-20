@@ -3350,6 +3350,9 @@ fails until its node package is updated.
 - on an imported certificate, or a signing request waiting for its certificate, it is the page with
   the file field.
 
+When a certbot request or renewal job fails (*Request failed* or *Renewal failed*), open the row's details and use *Open the failed job*.
+The job opens with *Diagnostics* expanded.
+
 **A signing request made here.** Some CAs the manager cannot talk to: a purchased certificate, an
 internal PKI without SCEP, anyone else who signs. For those, the key can be made on the manager instead
 of imported:

@@ -24,6 +24,7 @@ from tests.test_certificates import (
 from tests.test_certificates import (
     status as status_reading,
 )
+from tests.test_job_page import job
 from tests.test_login import LoginTestCase, configuration
 
 
@@ -66,6 +67,30 @@ class TheCertificatePageHasTwoViews(LoginTestCase):
         response = client.get(f"/certificates{query}")
         self.assertEqual(response.status_code, 200)
         return str(response.text)
+
+    def test_failed_renewal_links_to_its_job(self) -> None:
+        failed = job(
+            state="failed",
+            operation="cert_issue",
+            cluster=None,
+            payload={"domain": "example.com", "renew": True},
+        )
+        link = "/jobs?job=19&amp;diagnostics=1#job-19"
+        for rows, present in (
+            ([failed], True),
+            ([replace(failed, state="done"), failed], False),
+            ([], False),
+        ):
+            with (
+                self.subTest(present=present),
+                mock.patch("haprion_ui.db.recent_jobs", return_value=rows),
+            ):
+                page = self.page("?view=registry&open=example.com")
+                if present:
+                    self.assertIn("Renewal failed", page)
+                    self.assertIn(f'href="{link}"', page)
+                else:
+                    self.assertNotIn(link, page)
 
     def test_the_registry_is_the_default_view(self) -> None:
         #

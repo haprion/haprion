@@ -876,6 +876,9 @@ def build_router(config: Config) -> APIRouter:
                 "role": session.role,
                 "csrf_token": auth.csrf_token(token),
                 "jobs": overview,
+                "open_diagnostics": asked
+                if request.query_params.get("diagnostics") == "1"
+                else None,
                 "claim_pause": claim_pause,
                 "management_writes": config.management_writes,
                 "not_held": int(not_held) if is_digits(not_held) and len(not_held) < 19 else None,

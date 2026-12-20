@@ -21,6 +21,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 from uuid import uuid4
@@ -59,6 +60,7 @@ from haprion_ui import (
     search_index,
     timing,
     traffic_logs,
+    waf,
 )
 from haprion_ui import jobs as jobs_module
 from haprion_ui.api.caller import Caller
@@ -8779,7 +8781,7 @@ class WhenAnExceptionReachedTheNodes(unittest.TestCase):
 
         self.assertEqual(found, {made: datetime(2026, 10, 2, 15, 3, 4, tzinfo=UTC)})
 
-    def test_the_first_deploy_after_the_publish_that_took_it(self) -> None:
+    def test_the_latest_deploy_when_a_deploy_has_carried_it(self) -> None:
         self.job("deploy", "ex-a", "2026-10-02 13:00Z")  # before
         #
         # Saved at 14:00 and deployed before it was published: that deploy
@@ -8790,7 +8792,12 @@ class WhenAnExceptionReachedTheNodes(unittest.TestCase):
         self.job("deploy", "ex-a", "2026-10-02 14:02Z", state="failed")
         self.job("deploy", "ex-b", "2026-10-02 14:03Z")  # another cluster
         self.job("deploy", "ex-a", "2026-10-02 14:04Z")
+        # The exception was removed, then restored by a revert and deployed.
         self.job("changes_publish", "ex-a", "2026-10-02 14:10Z", deploy=True)
+        self.job("revert", "ex-a", "2026-10-02 14:13Z")
+        self.job("deploy", "ex-a", "2026-10-02 14:14Z")
+        self.job("deploy", "ex-a", "2026-10-02 14:15Z", state="failed")
+        self.job("changes_publish", "ex-a", "2026-10-02 14:16Z")
         made = datetime(2026, 10, 2, 14, 0, tzinfo=UTC)
         published_and_deployed = datetime(2026, 10, 2, 14, 9, tzinfo=UTC)
         never_published = datetime(2026, 10, 2, 14, 30, tzinfo=UTC)
@@ -8801,11 +8808,23 @@ class WhenAnExceptionReachedTheNodes(unittest.TestCase):
             )
             self.assertEqual(db.deploys_carrying(connection, cluster="ex-a", moments=[]), {})
 
+        reached = {("ex-a", moment): done for moment, done in found.items()}
+        exception = waf.ObjectException(942100, "", (), "admin", made.isoformat())
+        missing = replace(exception, at=never_published.isoformat())
+        during_removal = SimpleNamespace(
+            cluster="ex-a", last_seen=datetime(2026, 10, 2, 14, 12, tzinfo=UTC)
+        )
+        after_revert = SimpleNamespace(
+            cluster="ex-a", last_seen=datetime(2026, 10, 2, 14, 17, tzinfo=UTC)
+        )
+        self.assertEqual(waf._ineffective(during_removal, [exception], reached), [])
+        self.assertEqual(waf._ineffective(after_revert, [exception, missing], reached), [exception])
+
         self.assertEqual(
             found,
             {
-                made: datetime(2026, 10, 2, 14, 4, 4, tzinfo=UTC),
-                published_and_deployed: datetime(2026, 10, 2, 14, 10, 4, tzinfo=UTC),
+                made: datetime(2026, 10, 2, 14, 14, 4, tzinfo=UTC),
+                published_and_deployed: datetime(2026, 10, 2, 14, 14, 4, tzinfo=UTC),
             },
         )
 

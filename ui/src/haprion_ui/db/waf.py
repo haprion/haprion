@@ -387,7 +387,7 @@ def waf_counted_parts(
 def deploys_carrying(
     connection: Connection[Any], *, cluster: str, moments: Sequence[datetime]
 ) -> dict[datetime, datetime]:
-    """For each moment something was saved, when a deploy carrying it finished.
+    """For each saved moment with a known carrying deploy, the latest finished deploy.
 
     The moment is when an exception was saved, which is not when it was
     published: a deploy in between rolls out the version before it (review
@@ -400,12 +400,21 @@ def deploys_carrying(
     which is a deploy whose every node took the release and reloaded the WAF
     engine. A moment no such deploy has followed yet is left out, as is one
     published outside the job queue: unknown is not *Not working*.
+    Once a carrying deploy is known, use the cluster's latest finished deploy
+    as the lower bound. A revert can restore an exception with its old save
+    time, and matches while it was absent must not count against it.
     """
 
     if not moments:
         return {}
     with connection.cursor() as cursor:
         cursor.execute(
+            "with latest as ("
+            "  select max(finished_at) as at from job "
+            "   where cluster = %(cluster)s and state = 'done' "
+            "     and (operation = 'deploy' or (operation = 'changes_publish' "
+            "          and payload->>'deploy' = 'true'))"
+            "), carrying as ("
             "select moment, ("
             "  select min(deployed.finished_at) from job deployed "
             "   where deployed.cluster = %(cluster)s and deployed.state = 'done' "
@@ -414,13 +423,15 @@ def deploys_carrying(
             "              and deployed.payload->>'deploy' = 'true' "
             "              and deployed.created_at >= moment "
             "              and deployed.finished_at >= published.at))"
-            ") from unnest(%(moments)s::timestamptz[]) as asked(moment) "
+            ") as done from unnest(%(moments)s::timestamptz[]) as asked(moment) "
             "cross join lateral ("
             "  select min(finished_at) as at from job "
             "   where cluster = %(cluster)s "
             "     and (state = 'done' or result->'publish'->>'outcome' = 'done') "
             "     and operation = 'changes_publish' and created_at >= moment"
-            ") published",
+            ") published) "
+            "select moment, greatest(done, latest.at) from carrying cross join latest "
+            "where done is not null",
             {"cluster": cluster, "moments": list(moments)},
         )
         return {moment: done for moment, done in cursor.fetchall() if done is not None}

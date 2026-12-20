@@ -569,8 +569,8 @@ def exception_moments(
 ) -> dict[str, set[datetime]]:
     """Per cluster, when each published exception covering a finding was made.
 
-    What the page asks the jobs about: the first deploy after each moment is
-    when that exception reached the nodes.
+    What the page asks the jobs about: whether a deploy carried each exception,
+    and when the latest finished deploy reached the nodes.
     """
 
     moments: dict[str, set[datetime]] = {}
@@ -588,7 +588,7 @@ def _ineffective(
     covering: Iterable[ObjectException],
     reached: Mapping[tuple[str, datetime], datetime],
 ) -> list[ObjectException]:
-    """The covering exceptions the nodes had, yet the rule matched after them (26-10-11).
+    """The covering exceptions the rule still matched after the latest known deploy.
 
     Found when an exception on `/` let nothing through: the page hid every
     match it covered, so the one that did not work was the one nobody could see.
@@ -632,7 +632,7 @@ def build_findings(
     A finding the published object already lets through is left out - what
     remains is what still needs a decision - unless it matched after that
     exception reached the nodes (`reached`: per cluster and moment the
-    exception was made, when the first deploy after it finished): then the
+    exception was made, the latest finished deploy once one carried it): then the
     exception is not working, and the finding stays, saying so. One the draft
     lets through but the nodes do not yet stays, saying so, until the draft is
     published. An object whose engine is off, or that has no WAF any more, is

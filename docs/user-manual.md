@@ -2567,10 +2567,11 @@ through until the level is raised.
 parameter are given a log text that does, and a rule of several steps gives the part that made the whole
 rule hit, so *Allow* can offer the field.
 
-A finding that an exception covers leaves *Findings* - unless the rule still matches it after the first
-deploy that followed the exception. Then the finding stays, and both it and the exception are marked *Not
-working*. An exception without its time (`at`), or one deployed only from the command line, cannot be
-judged this way.
+A finding that an exception covers leaves *Findings*. Once a deploy carrying the exception is known,
+a match more than a minute after the cluster's latest finished deploy keeps the finding visible and marks
+both it and the exception *Not working*. Matches while an exception was removed, before a revert put it
+back and a deploy took it to the nodes, do not count against it. An exception without its time (`at`), or
+one deployed only from the command line, cannot be judged this way.
 
 Findings include the rule set's NOTICE rules - an empty `Accept` or `User-Agent` header, for example. They
 add to the score like the others.

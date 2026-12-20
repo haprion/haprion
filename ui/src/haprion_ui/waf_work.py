@@ -191,9 +191,8 @@ def waf_overview(
         counted = db.waf_counted(connection, scopes=waf.counter_scopes(stored, rules), since=since)
         #
         # When each published exception that covers a finding reached the
-        # nodes: the first deploy after it was made (26-10-11). Matches after
-        # that mean the exception is not working, which the page says rather
-        # than hides.
+        # nodes, judged from the latest finished deploy once one carried it.
+        # Matches after that mean the exception is not working.
         #
         reached = {
             (cluster, moment): done

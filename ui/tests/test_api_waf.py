@@ -209,6 +209,23 @@ class TheExceptions(WafCase):
             },
         )
 
+    def test_the_api_still_lists_only_exceptions_in_the_saved_document(self) -> None:
+        draft = ProxyDraft(
+            cluster="alpha",
+            object_id="shop",
+            yaml=LOGGING,
+            base_version=1,
+            base_hash=OBJECTS.result["commit"],
+            revision=1,
+            updated_by="admin",
+            updated_at=SEEN,
+            deleted=False,
+            stage="saved",
+            replaces=None,
+        )
+        with mock.patch("haprion_ui.waf_work.settled_drafts", return_value=[draft]):
+            self.assertEqual(self.get("exceptions").json()["result"]["exceptions"], [])
+
     def test_an_exception_another_covers_says_by_which(self) -> None:
         """B597: the wider exception's words, null for the one that covers."""
 

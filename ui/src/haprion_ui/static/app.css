@@ -2784,7 +2784,8 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .exception-table th:nth-child(7), .exception-table td:nth-child(7) { width: 150px; }
 .exception-table .inline-form { display: inline; }
 .exception-table th:nth-child(8), .exception-table td:nth-child(8) { width: 150px; text-align: right; }
-.exception-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.exception-removed td:nth-child(-n+6), .exception-removed .users-date { opacity: 0.65; text-decoration: line-through; }
+.exception-actions { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
 .exception-actions .secondary-button[disabled] { opacity: 0.45; cursor: not-allowed; }
 .allow-dialog { max-width: 560px; margin: 0; padding: 18px 20px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel-raised); box-shadow: var(--shadow-menu); }
 /* Allow… over the WAF page (waf.js): the form's own card is the dialog. */

@@ -121,8 +121,9 @@ stays in the editor. *Save* stores the change and returns to the proxy list, whe
 *Changed*, *Renamed* or *Removal* · *not published* until the change is published. You may start a draft
 on top of a saved change; the saved change stays in.
 
-Three actions save directly, without a draft: the advanced config dialog, a WAF exception and *Remove*.
-They are refused while the object has a draft.
+The advanced config dialog and WAF exception actions save directly, without a draft. They are refused
+while the object has a draft. *Remove* leaves the published exception struck through until publication.
+*Undo* restores it to the saved change.
 
 A saved rename remembers the published name it replaces, so the publish that carries it also removes the
 old name.
@@ -2543,6 +2544,10 @@ counter (below) says *Nothing is counted for this exception.* One with no paths 
 nothing to narrow to, and *Edit* is greyed. A narrowing that another exception covers removes the
 exception instead, and the page says by which. A choice that covers other exceptions says it replaces
 them. Changing only the reason keeps who made it and when.
+
+**Remove** saves the removal. The published exception stays in its place in the list, struck through
+and marked *Removed*. *Undo* puts it back in the saved change at its original place. Publishing the
+removal clears the row.
 
 **Covered.** An exception that another on the object covers is marked *Covered* beside its kind; the hover
 text names the one that covers it. It can be removed. An object stored with such an exception, or written

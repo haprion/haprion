@@ -70,7 +70,7 @@
     <thead><tr><th>Finding</th><th>Where</th><th>Reason</th><th>Let through</th><th>Clients</th><th>Last seen</th><th>Added</th><th><span class="visually-hidden">Action</span></th></tr></thead>
     <tbody>
       {% for row in rows %}
-      <tr>
+      <tr{% if row.removed %} class="exception-removed"{% endif %}>
         <td title="{{ row.message }}">{{ finding_what(row.kind, row.explanation, row.severity, row.message, true, row.observed, false, row.covered_by, row.not_run, row.runs_to, row.unread) }}</td>
         <td title="{{ where(row.exception, row.name) }}">{{ where(row.exception, row.name) }}</td>
         <td{% if row.exception.reason %} title="{{ row.exception.reason }}">{{ row.exception.reason }}{% else %}><span class="table-empty">—</span>{% endif %}</td>
@@ -80,15 +80,18 @@
         <td>{% if row.last_seen %}<span class="users-date">{{ row.last_seen | shown_at }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
         {#- Who in the title, beside the counts (B273): the time is what a row is compared by. -#}
         <td{% if row.exception.by %} title="Added by {{ row.exception.by }}"{% endif %}><span class="users-date">{% if row.exception.at %}{{ row.exception.at[2:10] }} {{ row.exception.at[11:19] }}{% elif row.exception.by %}{{ row.exception.by }}{% endif %}</span>{% if row.in_draft %} <span class="finding-draft">Not published</span>{% endif %}</td>
-        <td>{% if can_write %}<div class="exception-actions">
-          {% if row.editable %}<a class="secondary-button" data-waf-allow href="{{ row.edit_href }}">Edit</a>{% else %}<button type="button" class="secondary-button" disabled title="{{ row.unread if row.unread else 'Nothing let through in the last %d days to narrow it to' % days if row.counted else 'Nothing is counted for this exception, so there is nothing to narrow it to' }}">Edit</button>{% endif %}
-          <form method="post" action="/waf/exceptions/remove" class="inline-form">
+        <td>{% if can_write or row.removed %}<div class="exception-actions">
+          {% if row.removed %}<span class="finding-draft">Removed</span>{% endif %}
+          {% if can_write %}
+          {% if not row.removed %}{% if row.editable %}<a class="secondary-button" data-waf-allow href="{{ row.edit_href }}">Edit</a>{% else %}<button type="button" class="secondary-button" disabled title="{{ row.unread if row.unread else 'Nothing let through in the last %d days to narrow it to' % days if row.counted else 'Nothing is counted for this exception, so there is nothing to narrow it to' }}">Edit</button>{% endif %}{% endif %}
+          <form method="post" action="/waf/exceptions/{{ 'undo' if row.removed else 'remove' }}{% if selected_cluster %}?cluster={{ selected_cluster | urlencode }}{% endif %}" class="inline-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="cluster" value="{{ row.cluster }}"><input type="hidden" name="object" value="{{ row.name }}">
             <input type="hidden" name="rule" value="{{ row.exception.rule }}"><input type="hidden" name="field" value="{{ row.exception.field }}">
             {% for path in row.exception.paths %}<input type="hidden" name="path" value="{{ path }}">{% endfor %}
-            <button type="submit" class="secondary-button">Remove</button>
+            <button type="submit" class="secondary-button">{{ 'Undo' if row.removed else 'Remove' }}</button>
           </form>
+          {% endif %}
         </div>{% endif %}</td>
       </tr>
       {% endfor %}

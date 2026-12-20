@@ -252,6 +252,7 @@ PARITY: dict[str, Command | Gap | NotASetting] = {
     "/waf/allow": Command("haprion-objects apply", "haprion-objects-apply"),
     "/waf/exceptions/edit": Command("haprion-objects apply", "haprion-objects-apply"),
     "/waf/exceptions/remove": Command("haprion-objects apply", "haprion-objects-apply"),
+    "/waf/exceptions/undo": Command("haprion-objects apply", "haprion-objects-apply"),
     "/proxies/{cluster}/{name}/lookup": NotASetting("looks a name up for the form"),
     "/proxies/{cluster}/{name}/servers": Command("haprion-server-state", "haprion-server-state"),
     "/proxies/{cluster}/{name}/unblock": Command(

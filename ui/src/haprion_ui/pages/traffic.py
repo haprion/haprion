@@ -639,6 +639,10 @@ def build_router(config: Config) -> APIRouter:
     def waf_remove_exception(request: Request) -> Response:
         return remove_waf_exception(request, config, posted_form(request))
 
+    @router.post("/waf/exceptions/undo", response_class=HTMLResponse)
+    def waf_undo_exception(request: Request) -> Response:
+        return remove_waf_exception(request, config, posted_form(request), undo=True)
+
     def _traffic_log_page(request: Request, *, waf_page: bool) -> Response:
         session = current_session(request)
         if session is None:

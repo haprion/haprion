@@ -742,6 +742,8 @@ class ExceptionRow:
     """Where *Edit* goes; empty where it has nothing to narrow it to."""
     editable: bool = True
     """Whether *Edit* has anything to narrow it to: its own paths, or what its counter saw."""
+    removed: bool = False
+    """Still published, but removed in the draft."""
 
 
 def _counters(published: Sequence[ObjectException]) -> dict[ObjectException, int]:
@@ -816,8 +818,10 @@ def build_exceptions(
     ineffective: Iterable[tuple[str, str, ObjectException]] = (),
     counted: Mapping[CounterScope, WafCounted] | None = None,
     reads: Mapping[int, crs.Reads] | None = None,
+    *,
+    include_removed: bool = True,
 ) -> list[ExceptionRow]:
-    """Every exception the objects carry: the draft's where there is one, marked when unpublished.
+    """The draft's exceptions and those removed from the published document, in place.
 
     Marked too where its rule still matched after it reached the nodes
     (`ineffective_exceptions`): the row the person removes or changes it from.
@@ -836,7 +840,16 @@ def build_exceptions(
         document = drafted.get(key) or stored.get(key, "")
         blocking, observe = object_paranoia(document), object_observe(document)
         covered = covered_by(key[1], current)
-        for exception in current:
+        displayed = [(item, False) for item in current]
+        if include_removed:
+            # Keep published places stable even when the draft has new exceptions.
+            by_scope = {scope_of(item.rule, item.field, item.paths): item for item in current}
+            displayed = []
+            for item in published:
+                present = by_scope.pop(scope_of(item.rule, item.field, item.paths), None)
+                displayed.append((present or item, present is None))
+            displayed.extend((item, False) for item in by_scope.values())
+        for exception, removed in displayed:
             rule = rules.get(exception.rule)
             name, explanation = kind(exception.rule // 1000)
             # One that lets nothing through has no counter worth showing: the engine's counts
@@ -871,8 +884,10 @@ def build_exceptions(
                     observed=level if blocking < level <= (observe or 0) else 0,
                     not_run=level if level > max(blocking, observe or 0) else 0,
                     runs_to=max(blocking, observe or 0),
-                    edit_href=_edit_href(key, exception),
-                    editable=not unread
+                    edit_href="" if removed else _edit_href(key, exception),
+                    removed=removed,
+                    editable=not removed
+                    and not unread
                     and (bool(exception.paths) or (tally is not None and tally.requests > 0)),
                 )
             )
@@ -1554,3 +1569,37 @@ def without_exception(
     else:
         data["waf"] = rewritten
     return dump_document(data)
+
+
+def restore_exception(
+    name: str, document: str, published: str, *, rule: int, field: str, paths: Iterable[str]
+) -> str:
+    """Put back the published exception, with its original metadata and position."""
+
+    wanted = scope_of(rule, field, paths)
+    listed = exceptions_in(document)
+    original = exceptions_in(published)
+    if any(item_scope(item) == wanted for item in listed):
+        raise ValueError("that exception is already on the proxy")
+    place = next((i for i, item in enumerate(original) if item_scope(item) == wanted), None)
+    if place is None:
+        raise ValueError("that exception is no longer published")
+    # Other removals may still be saved; count the surviving published predecessors.
+    preceding = {item_scope(item) for item in original[:place]}
+    position = max(
+        (i + 1 for i, item in enumerate(listed) if item_scope(item) in preceding), default=0
+    )
+    listed.insert(position, original[place])
+    data = read_document(name, document.encode())
+    block = canonical_waf(data.get("waf"))
+    if block is None:
+        block = {"mode": "off"}
+    if not isinstance(block, dict):
+        raise ValueError(f"{name} has invalid WAF settings")
+    block["exceptions"] = listed
+    data["waf"] = canonical_waf(block)
+    # Removing the last exception can have removed an otherwise empty off block.
+    # Compare in the same canonical form before deciding whether work remains.
+    stored = read_document(name, published.encode())
+    stored["waf"] = canonical_waf(stored.get("waf"))
+    return published if data == stored else dump_document(data)

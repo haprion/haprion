@@ -45,6 +45,41 @@ def finding(
     return WafFinding(**fields)
 
 
+REMOVABLE = LOGGING + (
+    "  exceptions:\n"
+    "  - {rule: 920350, paths: [/first]}\n"
+    "  - {rule: 920350, paths: [/middle], by: admin, reason: example}\n"
+    "  - {rule: 920350, paths: [/last]}\n"
+)
+
+
+class RemovedExceptions(unittest.TestCase):
+    def test_removed_exception_stays_at_its_published_place_until_publish(self) -> None:
+        key = ("alpha", "shop")
+        draft = waf.without_exception("shop", REMOVABLE, rule=920350, field="", paths=["/middle"])
+        rows = waf.build_exceptions({key: REMOVABLE}, {key: draft}, CATALOG)
+        self.assertEqual(
+            [row.exception.paths for row in rows], [("/first",), ("/middle",), ("/last",)]
+        )
+        self.assertEqual([row.removed for row in rows], [False, True, False])
+        self.assertFalse(rows[1].editable)
+        self.assertEqual(rows[1].edit_href, "")
+        published = waf.build_exceptions({key: draft}, {}, CATALOG)
+        self.assertEqual([row.exception.paths for row in published], [("/first",), ("/last",)])
+
+    def test_removal_keeps_positions_even_with_an_unpublished_exception(self) -> None:
+        key = ("alpha", "shop")
+        draft = REMOVABLE.replace(
+            "  exceptions:\n", "  exceptions:\n  - {rule: 920350, paths: [/new]}\n"
+        )
+        removed = waf.without_exception("shop", draft, rule=920350, field="", paths=["/middle"])
+        before = waf.build_exceptions({key: REMOVABLE}, {key: draft}, CATALOG)
+        after = waf.build_exceptions({key: REMOVABLE}, {key: removed}, CATALOG)
+        self.assertEqual(
+            [row.exception.paths for row in before], [row.exception.paths for row in after]
+        )
+
+
 class WhatIsShownAsAFinding(unittest.TestCase):
     def build(
         self, *rows: WafFinding, stored: str = LOGGING, draft: str | None = None
@@ -800,6 +835,86 @@ class ThePage(EditorTestCase):
             )
         self.assertEqual(answer.status_code, 303)
         self.assertNotIn("exceptions", yaml.safe_load(self.saved[0]["yaml"])["waf"])
+
+    def removed_draft(self, *paths: str) -> ProxyDraft:
+        document = REMOVABLE
+        for path in paths:
+            document = waf.without_exception("shop", document, rule=920350, field="", paths=[path])
+        return ProxyDraft(
+            cluster="alpha",
+            object_id="shop",
+            yaml=document,
+            base_version=1,
+            base_hash=OBJECTS.result["commit"],
+            revision=2,
+            updated_by="admin",
+            updated_at=SEEN,
+            deleted=False,
+            stage="saved",
+            replaces=None,
+        )
+
+    def test_removed_row_has_only_undo_and_undo_restores_its_position(self) -> None:
+        self.draft = self.removed_draft("/first", "/middle")
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(REMOVABLE)):
+            client = self.editor()
+            listing = client.get("/waf?view=exceptions").text
+            self.assertIn(">/first<", listing)
+            self.assertIn(">/middle<", listing)
+            self.assertLess(listing.index(">/first<"), listing.index(">/middle<"))
+            self.assertLess(listing.index(">/middle<"), listing.index(">/last<"))
+            removed = listing[listing.rindex("<tr", 0, listing.index(">/middle<")) :].split(
+                "</tr>", 1
+            )[0]
+            self.assertIn('class="exception-removed"', removed)
+            self.assertIn(">Removed<", removed)
+            self.assertIn('action="/waf/exceptions/undo"', removed)
+            self.assertIn(">Undo<", removed)
+            self.assertNotIn(">Edit<", removed)
+            self.assertNotIn(">Remove<", removed)
+            data = {
+                "cluster": "alpha",
+                "object": "shop",
+                "rule": "920350",
+                "field": "",
+                "path": "/middle",
+            }
+            refused = client.post("/waf/exceptions/undo", data=data)
+            self.assertEqual(refused.status_code, 403)
+            self.assertEqual(self.saved, [])
+            answer = client.post(
+                "/waf/exceptions/undo",
+                data={**data, "csrf_token": self.token(client)},
+                follow_redirects=False,
+            )
+        self.assertEqual(answer.status_code, 303)
+        self.assertEqual(
+            waf.object_exceptions(self.saved[0]["yaml"]),
+            waf.object_exceptions(
+                waf.without_exception("shop", REMOVABLE, rule=920350, field="", paths=["/first"])
+            ),
+        )
+
+    def test_undo_of_the_last_removal_clears_the_saved_change(self) -> None:
+        self.draft = self.removed_draft("/middle")
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(REMOVABLE)):
+            client = self.editor()
+            answer = client.post(
+                "/waf/exceptions/undo?cluster=alpha",
+                data={
+                    "csrf_token": self.token(client),
+                    "cluster": "alpha",
+                    "object": "shop",
+                    "rule": "920350",
+                    "field": "",
+                    "path": "/middle",
+                },
+                follow_redirects=False,
+            )
+        self.assertEqual(answer.status_code, 303)
+        self.assertEqual(answer.headers["location"], "/waf?view=exceptions&cluster=alpha")
+        self.assertEqual(self.discarded, [("alpha", "shop", 2)])
+        self.assertEqual(self.saved, [])
 
     def test_an_exception_already_gone_is_answered_on_the_exceptions_page(self) -> None:
         client = self.editor()

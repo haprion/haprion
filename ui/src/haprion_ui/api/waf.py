@@ -144,6 +144,7 @@ def waf_exceptions(
         request.app.state.config,
         (cluster,),
         count_requests=False,
+        include_removed=False,
     )
     return answer(
         request,

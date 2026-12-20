@@ -249,6 +249,27 @@ class EveryPathThatSavesAnException(ChangesTestCase):
                 self.assertFalse(refused, text)
                 self.assertEqual(len(self.saved), 1, way)
 
+    def test_undo_can_restore_a_published_unread_exception_but_cannot_add_one(self) -> None:
+        self.holds(with_waf(READ, UNREAD))
+        added = {"rule": 942100, "field": "ARGS:other"}
+        self.rows = [saved_row(yaml=with_waf(READ, added), revision=3)]
+        client = self.editor()
+        form = {
+            "csrf_token": self.token(client),
+            "cluster": "alpha",
+            "object": "shop",
+            "rule": "942100",
+        }
+        refused = client.post("/waf/exceptions/undo", data={**form, "field": "ARGS_GET:other"})
+        self.assertEqual(refused.status_code, 409)
+        self.assertEqual(self.saved, [])
+        restored = client.post(
+            "/waf/exceptions/undo", data={**form, "field": UNREAD["field"]}, follow_redirects=False
+        )
+        self.assertEqual(restored.status_code, 303)
+        self.assertIn("ARGS_GET:z", self.saved[0]["yaml"])
+        self.assertIn("ARGS:other", self.saved[0]["yaml"])
+
     def test_a_retried_creation_reads_the_saved_change_it_made(self) -> None:
         """Om-vända 1, S-1: a creation whose answer was lost is retried with the same document.
 
@@ -389,7 +410,9 @@ class EveryPathThatSavesAnException(ChangesTestCase):
             {
                 "editor_flow.py": [(True, True), (True, True)],
                 "api/changes.py": [(True, True)],
-                "finished_change.py": [(True, True)],
+                # Undo also checks against the published document, so it can
+                # put back an exception that was already there.
+                "finished_change.py": [(True, True), (True, True)],
             },
         )
 

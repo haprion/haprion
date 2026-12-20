@@ -38,6 +38,7 @@ from haprion_ui.config import Config, cluster_id_of
 from haprion_ui.db import AuthenticatedSession
 from haprion_ui.editor_flow import (
     editor_state,
+    published_document,
 )
 from haprion_ui.reading import (
     OBJECTS_SOURCE,
@@ -164,6 +165,7 @@ def waf_overview(
     *,
     count_requests: bool = True,
     show: str = "all",
+    include_removed: bool = True,
 ) -> WafOverview:
     """What the WAF page shows: the published exceptions and the saved drafts, to every role."""
 
@@ -211,6 +213,7 @@ def waf_overview(
             waf.ineffective_exceptions(rows, stored, reached),
             counted,
             crs.installed_reads(),
+            include_removed=include_removed,
         ),
         request_count=request_count,
         truncated_blocking=getattr(rows, "truncated_blocking", False),
@@ -731,7 +734,9 @@ def edit_waf_exception(request: Request, config: Config, form: Any) -> Response:
     )
 
 
-def remove_waf_exception(request: Request, config: Config, form: Any) -> Response:
+def remove_waf_exception(
+    request: Request, config: Config, form: Any, *, undo: bool = False
+) -> Response:
     gate = _waf_write_gate(request, config, str(form.get("csrf_token", "")))
     if not isinstance(gate, AuthenticatedSession):
         return gate
@@ -742,19 +747,34 @@ def remove_waf_exception(request: Request, config: Config, form: Any) -> Respons
         return PlainTextResponse("Not found", status_code=404)
     field = str(form.get("field", ""))[:256]
     paths = [str(path)[:1024] for path in form.getlist("path")][:20]
-    problem = _waf_save(
+    state = editor_state(request, config, cluster)
+
+    def change(base: str) -> str:
+        if undo:
+            return waf.restore_exception(
+                name,
+                base,
+                published_document(state, name),
+                rule=int(rule_text),
+                field=field,
+                paths=paths,
+            )
+        return waf.without_exception(name, base, rule=int(rule_text), field=field, paths=paths)
+
+    detail_key = "waf_exception_restored" if undo else "waf_exception_removed"
+    problem = finished_change.save(
         request,
-        config,
         gate,
-        cluster=cluster,
+        state,
         name=name,
-        change=lambda base: waf.without_exception(
-            name, base, rule=int(rule_text), field=field, paths=paths
-        ),
-        detail={"waf_exception_removed": {"rule": int(rule_text), "field": field, "paths": paths}},
+        change=change,
+        detail={detail_key: {"rule": int(rule_text), "field": field, "paths": paths}},
+        restore_published=undo,
     )
     if problem:
         return waf_work_page(request, config, "exceptions", problem=problem)
-    return RedirectResponse(
-        "/waf?" + urlencode({"view": "exceptions", "saved": name, "in": cluster}), status_code=303
-    )
+    # Keep the table in the same view without inserting a notice above the rows.
+    query = {"view": "exceptions"}
+    if request.query_params.get("cluster") == cluster:
+        query["cluster"] = cluster
+    return RedirectResponse("/waf?" + urlencode(query), status_code=303)

@@ -42,10 +42,19 @@ def save(
     name: str,
     change: Callable[[str], str],
     detail: dict[str, Any],
+    restore_published: bool = False,
 ) -> str | None:
     """Apply one change to the object's saved change or stored document; the problem, or None."""
 
-    return apply(request, session, state, name=name, change=change, detail=detail).problem
+    return apply(
+        request,
+        session,
+        state,
+        name=name,
+        change=change,
+        detail=detail,
+        restore_published=restore_published,
+    ).problem
 
 
 def apply(
@@ -56,6 +65,7 @@ def apply(
     name: str,
     change: Callable[[str], str],
     detail: dict[str, Any],
+    restore_published: bool = False,
 ) -> Applied:
     """`save`, and whether it changed anything: a change the object already has saves nothing."""
 
@@ -73,7 +83,15 @@ def apply(
         return Applied("The stored proxies have not been read yet.", False)
     try:
         document = change(base)
-        load_written(name, document.encode())
+        restored = (
+            restore_published
+            and stored is not None
+            and draft is not None
+            and draft.replaces is None
+            and editor_module.unchanged(document, stored.document)
+        )
+        if not restored:
+            load_written(name, document.encode())
     except (ValueError, ModelError) as exc:
         return Applied(str(exc), False)
     #
@@ -82,9 +100,15 @@ def apply(
     # apply` refuse it. What the object already has is read as before.
     #
     before, before_name = earlier_document(state.stored, work, name)
-    if refused := waf_scope.unread_new_in(
-        name, document, before, crs.installed_reads(), before_name=before_name
-    ):
+    reads = crs.installed_reads()
+    refused = waf_scope.unread_new_in(name, document, before, reads, before_name=before_name)
+    if restore_published and stored is not None:
+        # Undo can restore an unread exception that was already published.
+        new = waf_scope.unread_new_in(
+            name, document, stored.document, reads, before_name=stored.name
+        )
+        refused = [sentence for sentence in refused if sentence in new]
+    if refused:
         return Applied(waf_scope.said_together(refused), False)
     if editor_module.unchanged(document, base):
         return Applied(None, False)
@@ -98,29 +122,41 @@ def apply(
                 target=name,
                 replaces=draft.replaces if draft is not None else None,
             )
-            saved = db.save_change(
-                connection,
-                cluster=cluster,
-                object_id=name,
-                yaml=document,
-                base_version=state.base_version,
-                base_hash=state.commit,
-                updated_by=session.username,
-                base_document=carried_base(state, name, draft),
-                replaces=draft.replaces if draft is not None else None,
-                saved_revision=draft.revision if draft is not None else None,
-                draft_revision=None,
-            )
+            if restored and draft is not None:
+                # The last removal was undone, so there is no saved change left.
+                db.discard_draft(
+                    connection,
+                    cluster=cluster,
+                    object_id=name,
+                    expected_revision=draft.revision,
+                    stage=db.SAVED,
+                )
+                revision = draft.revision
+            else:
+                saved = db.save_change(
+                    connection,
+                    cluster=cluster,
+                    object_id=name,
+                    yaml=document,
+                    base_version=state.base_version,
+                    base_hash=state.commit,
+                    updated_by=session.username,
+                    base_document=carried_base(state, name, draft),
+                    replaces=draft.replaces if draft is not None else None,
+                    saved_revision=draft.revision if draft is not None else None,
+                    draft_revision=None,
+                )
+                revision = saved.revision
         except db.DraftConflict as conflict:
             connection.rollback()
             return Applied(f"{conflict}. Reload the page and try again.", False)
         db.record_audit_event(
             connection,
             actor=session.username,
-            action="save_change",
+            action="discard_draft" if restored else "save_change",
             cluster=cluster,
             request_id=uuid4(),
-            detail={"object": name, "revision": saved.revision, **detail},
+            detail={"object": name, "revision": revision, **detail},
         )
         connection.commit()
     return Applied(None, True)

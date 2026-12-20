@@ -2183,10 +2183,12 @@ def run_one(
         def nothing_starts_on_an_unfinished_restore() -> None:
             """Code review 26-12-12, E1: a reboot during a restore started the web on its database.
 
-            A dump cut short fails in pg_restore, after the database was
-            dropped; the machine is started again; nothing that uses the
-            database starts, and each service's journal says what to run. A
-            restore of the whole dump then starts what the boot would have.
+            Overwrite bytes in a copy of the dump so its table of contents and
+            schema revision still read, but pg_restore fails reading the data.
+            Truncation can be refused before the restore marker is written.
+            After the machine is started again, nothing that uses the database
+            starts, and each service's journal says what to run. A restore of
+            the whole dump then starts what the boot would have.
             """
 
             run.on("mgr", "haprion-backup dump")
@@ -2200,15 +2202,41 @@ def run_one(
                 "",
             )
             path = dump if dump.startswith("/") else f"/var/lib/haprion-ui/dumps/{dump}"
-            short = "/root/cut-short.dump"
+            damaged = "/root/damaged.dump"
             run.on(
                 "mgr",
-                f"head -c $(( $(stat -c %s {shlex.quote(path)}) * 9 / 10 )) {shlex.quote(path)}"
-                f" > {short}",
+                "set -e -o pipefail\n"
+                f"dump={shlex.quote(path)}\n"
+                f"damaged={damaged}\n"
+                'size=$(stat -c %s "$dump")\n'
+                "revision() {\n"
+                '    pg_restore --data-only --table=alembic_version --file=- "$1"'
+                r" | awk '/^COPY /{rows=1; next} /^\\\.$/{rows=0} rows'"
+                "\n"
+                "}\n"
+                'expected=$(revision "$dump")\n'
+                'pg_restore --file=/dev/null < "$dump"\n'
+                "for percent in $(seq 99 -1 1); do\n"
+                "    offset=$(( (size - 64) * percent / 100 ))\n"
+                '    cp "$dump" "$damaged"\n'
+                '    dd if=/dev/zero of="$damaged" bs=1 count=64 seek="$offset"'
+                " conv=notrunc status=none\n"
+                '    if pg_restore --list "$damaged" >/dev/null 2>&1 &&\n'
+                '       actual=$(revision "$damaged" 2>/dev/null) &&\n'
+                '       [[ "$actual" == "$expected" ]] &&\n'
+                '       ! pg_restore --file=/dev/null "$damaged" 2>/dev/null &&\n'
+                '       ! pg_restore --file=/dev/null < "$damaged"; then\n'
+                '        echo "Damaged 64 bytes at offset $offset of $size"\n'
+                "        exit 0\n"
+                "    fi\n"
+                "done\n"
+                "echo 'No damage found that preserves the dump contents list and schema revision"
+                " but fails a full pg_restore' >&2\n"
+                "exit 1",
             )
-            code, said = run.on("mgr", f"haprion-backup restore {short}", check=False)
-            if code == 0 or "pg_restore" not in said:
-                raise Failed(f"the restore of a dump cut short did not stop in pg_restore:\n{said}")
+            code, said = run.on("mgr", f"haprion-backup restore {damaged}", check=False)
+            if code == 0 or "Correct what pg_restore names" not in said:
+                raise Failed(f"the restore of the damaged dump did not stop in pg_restore:\n{said}")
             marker = "/var/lib/haprion/database-restore/restoring"
             run.on("mgr", f"test -e {marker}")
             run.reboot("mgr")

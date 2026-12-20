@@ -4941,8 +4941,9 @@ another order. Sorting on *Bytes* therefore shows the largest of the newest matc
 request of the week.
 
 **What a row shows.** The time, the cluster and node, the client, the request, the status, the destination
-and the size - nothing more. The destination is the address and port the node connected to. A row stored
-without one shows its server's destination in today's configuration, which may have changed since. A dash in *Status* means no answer was sent: the client left first, or the
+and the size - nothing more. The destination shows the server's configured name or address and port in today's
+configuration, which may have changed since. When that mapping is missing, it shows the address and port
+the node connected to, if recorded. A destination search uses the recorded address when available. A dash in *Status* means no answer was sent: the client left first, or the
 node closed the connection; the export leaves that cell empty. When the WAF matched a rule, the *Request* cell starts with a badge naming
 the rule: red when the rule refused the request, amber when it only logged it. Rows can be ticked and
 saved with *Export selected (.csv)*. The file has the row's columns plus *Rule* and *Mode* (`denied` or
@@ -6878,8 +6879,8 @@ in the section linked.
   every node, and the nodes run none. A product that stands in the traffic path itself does the same job
   ([A sign-in or bot check in front of an application](#a-sign-in-or-bot-check-in-front-of-an-application)).
 - **A server named in advanced configuration is not found by its name.** The *Traffic logs* page shows
-  the address the node connected to, and the search finds that address, but not the names of servers
-  written in advanced configuration.
+  the server name written in advanced configuration. A destination search finds the address the node
+  connected to.
 - **A UDP service whose server answers - RADIUS, NTP, SNMP - is not balanced.** A server answers the
   address it sees. To let it see the client's own address, the answer must either pass back through the
   node, or come from the VIP itself. Passing back through the node means the node has to be the servers'

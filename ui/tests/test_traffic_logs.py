@@ -499,6 +499,24 @@ class TrafficLogReadingTests(unittest.TestCase):
 
         self.assertEqual(resolved.entries[0].server, "app-three.example.net:8080")
 
+    def test_configured_destination_is_preferred_to_the_stored_address(self) -> None:
+        entry = replace(
+            parse(record(server="s2"), "alpha", "node-a"), server_address="192.0.2.31:8006"
+        )
+        reading = Reading(
+            entries=(entry, replace(entry, server="s3"), replace(entry, server="named")),
+            nodes=(),
+            malformed=0,
+            unavailable=False,
+        )
+        resolved = resolve_server_addresses(
+            reading, {("alpha", entry.backend, "s2"): "app.example.com:8006"}
+        )
+        self.assertEqual(
+            [row.server for row in resolved.entries],
+            ["app.example.com:8006", "192.0.2.31:8006", "named"],
+        )
+
     def test_an_unresolved_generated_alias_is_not_presented_as_a_destination(self) -> None:
         reading = Reading(
             entries=(parse(record(server="s2"), "alpha", "node-a"),),

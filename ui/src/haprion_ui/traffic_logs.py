@@ -1207,10 +1207,10 @@ def rule_group(rule: str) -> str:
 def resolve_server_addresses(
     reading: Reading, addresses: Mapping[tuple[str, str, str], str]
 ) -> Reading:
-    """Show each row's stored destination, else replace its generated ``sN`` alias.
+    """Replace a generated ``sN`` alias with today's configured destination.
 
-    A row stored without an address gets its server's destination in today's
-    configuration, which may have changed since.
+    Prefer the configured name and port, which may have changed since the request.
+    Fall back to the stored address when the alias has no mapping.
 
     A named server from unmanaged HAProxy configuration remains useful and is
     left alone.  An unresolved generated alias is omitted: ``s3`` without the
@@ -1223,16 +1223,11 @@ def resolve_server_addresses(
 
 
 def _resolved_server(entry: Entry, addresses: Mapping[tuple[str, str, str], str]) -> Entry:
-    #
-    # The address the node logged is where the request went (A1); today's
-    # configuration is read only for a row from before it was logged, whose
-    # `s2` may since have been given to another machine.
-    #
-    if entry.server_address:
-        return replace(entry, server=entry.server_address)
+    # Prefer configured DNS names for display. Searches still use the logged address.
     if not POSITIONAL_SERVER.fullmatch(entry.server):
         return entry
-    return replace(entry, server=addresses.get((entry.cluster, entry.backend, entry.server), ""))
+    destination = addresses.get((entry.cluster, entry.backend, entry.server))
+    return replace(entry, server=destination or entry.server_address or "")
 
 
 def _owned(entry: Entry, owners: Owners | None) -> Entry:

@@ -1132,6 +1132,36 @@ class EveryLineIsHeldToAListOfWhatItMayBe(unittest.TestCase):
                 with self.subTest(line, handwritten=handwritten):
                     self.assertEqual(fate(line, handwritten=handwritten), REFUSED_FATE)
 
+    def test_a_check_s_variables_from_a_map_file_are_refused(self) -> None:
+        for line in (
+            "http-check set-vars-from-map(check,/etc/shadow)",
+            "tcp-check set-vars-from-map(check,/etc/haproxy/maps/limits.map,int)",
+        ):
+            for handwritten in (False, True):
+                with self.subTest(line, handwritten=handwritten):
+                    placed = place(
+                        line + "\n",
+                        name="shop",
+                        protocol="http",
+                        rate_limit=False,
+                        handwritten=handwritten,
+                    ).lines[0]
+                    self.assertEqual(placed.fate, REFUSED_FATE)
+                    self.assertIn("sets variables from a map file", placed.reason)
+
+    def test_a_check_keyword_is_read_with_its_arguments(self) -> None:
+        for line in ("http-check set-var(check.x) int(1)", "tcp-check unset-var(check.x)"):
+            with self.subTest(line):
+                self.assertEqual(fate(line, handwritten=True), PLACED)
+                self.assertEqual(fates(f"backend shop-b\n    {line}\n")[1][1], PLACED)
+        self.assertEqual(
+            fate("http-check set-var(txn.route) int(1)", handwritten=True), REFUSED_FATE
+        )
+        for line in ("log(x) global", "timeout(x) server 5s"):
+            with self.subTest(line):
+                self.assertEqual(fate(line), REFUSED_FATE)
+                self.assertEqual(fates(f"backend shop-b\n    {line}\n")[1][1], REFUSED_FATE)
+
     def test_a_log_goes_to_the_network_or_a_ring_of_the_text_s(self) -> None:
         for line in (
             "log /dev/log local0",

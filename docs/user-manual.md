@@ -1762,6 +1762,7 @@ its configuration, during the check before a publish too. So the text may not na
 - `server-state-file-name` and `load-server-state-from-file`, since state across a reload is the
   cluster's;
 - `external-check command`, `external-check path` and `option external-check`, which run a program;
+- `set-vars-from-map` in `http-check` and `tcp-check`, which reads a file on the node;
 - the `spoe` and `opentracing` filters, which read a configuration file, and the `fcgi-app` filter.
   The text may add `compression`, `comp-req`, `comp-res`, `cache`, `bwlim-in`, `bwlim-out` and `trace`;
 - an environment variable in double quotes, such as `"${HOME}"`, or read by the `env` fetch, such as

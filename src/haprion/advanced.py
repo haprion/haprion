@@ -418,6 +418,7 @@ http-check expect                         X          -         X         X
 http-check send                           X          -         X         X
 http-check send-state                     X          -         X         X
 http-check set-var                        X          -         X         X
+http-check set-vars-from-map              X          -         X         X
 http-check unset-var                      X          -         X         X
 http-error                                X          X         X         X
 http-request                              X (!)      X         X         X
@@ -533,6 +534,7 @@ tcp-check send-lf                         X          -         X         X
 tcp-check send-binary                     X          -         X         X
 tcp-check send-binary-lf                  X          -         X         X
 tcp-check set-var                         X          -         X         X
+tcp-check set-vars-from-map               X          -         X         X
 tcp-check unset-var                       X          -         X         X
 tcp-request connection                    X (!)      X         X         -
 tcp-request content                       X (!)      X         X         X
@@ -609,6 +611,7 @@ STATE_FILE = (
     "a server state file is one the node reads as root; state across a reload is the cluster's"
 )
 EXTERNAL_CHECK = "an external check runs a program on the node"
+VARS_FROM_MAP = "a check that sets variables from a map file reads a file on the node as root"
 #
 # HAProxy's statistics page, in every form (B405). Measured on 3.4.7: with
 # `stats enable` and `stats admin` in one object's pool, an anonymous request
@@ -634,7 +637,8 @@ REFUSED = {
     # Keywords that name a file or a program on the node (E1). A server state
     # file is read as root at load from any path it is given, and state across
     # a reload is the cluster's (`shm-stats-file` in `core/`); an external
-    # check runs a program; `crt` names a certificate and its key, which the
+    # check runs a program; `set-vars-from-map` in a check (3.4.10) reads a
+    # map file at load; `crt` names a certificate and its key, which the
     # form chooses.
     #
     ("server-state-file-name",): STATE_FILE,
@@ -642,6 +646,8 @@ REFUSED = {
     ("external-check", "command"): EXTERNAL_CHECK,
     ("external-check", "path"): EXTERNAL_CHECK,
     ("option", "external-check"): EXTERNAL_CHECK,
+    ("http-check", "set-vars-from-map"): VARS_FROM_MAP,
+    ("tcp-check", "set-vars-from-map"): VARS_FROM_MAP,
     ("crt",): "a certificate and its key are files on the node; the form chooses them",
     **{words: STATS for words in KEYWORDS if words[0] == "stats"},
 }
@@ -1025,7 +1031,9 @@ def keyword_of(tokens: Sequence[str]) -> tuple[tuple[str, ...] | None, Keyword |
     """The matrix keyword a line starts with, longest match first.
 
     `no` and `default` in front of an option HAProxy marks as invertible are
-    part of the line and not of the keyword.
+    part of the line and not of the keyword. A health check's action carries
+    its arguments in parentheses, as `http-check set-var(check.x)` does: the
+    matrix names it `http-check set-var`. No other keyword is read that way.
     """
 
     rest = list(tokens)
@@ -1034,7 +1042,10 @@ def keyword_of(tokens: Sequence[str]) -> tuple[tuple[str, ...] | None, Keyword |
         rest = rest[1:]
         inverted = True
     for length in range(min(_LONGEST, len(rest)), 0, -1):
-        found = KEYWORDS.get(tuple(rest[:length]))
+        *before, last = rest[:length]
+        found = KEYWORDS.get((*before, last))
+        if found is None and before[:1] in (["http-check"], ["tcp-check"]):
+            found = KEYWORDS.get((*before, last.split("(", 1)[0]))
         if found is not None:
             if inverted and not found.invertible:
                 return None, None

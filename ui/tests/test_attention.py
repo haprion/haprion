@@ -1082,11 +1082,14 @@ class WhatPublishingAgainWouldChange(unittest.TestCase):
             "Publish & deploy to apply the update (the WAF rule set 4.25.1 → 4.25.2)",
         )
 
-    def test_a_difference_the_nodes_do_not_need_raises_no_row(self) -> None:
-        """B493: only a required difference asks for a deploy; the card still offers it."""
+    def test_a_difference_the_nodes_do_not_need_raises_the_same_row(self) -> None:
+        """B614: Apply update publishes and deploys either way, so every difference is listed."""
 
         quiet = regeneration(required=False)
-        self.assertEqual(attention.from_regeneration([quiet]), [])
+        (listed,) = attention.from_regeneration([quiet])
+        self.assertEqual(listed.message, "Publish & deploy to apply the update")
+        self.assertEqual(listed.severity, "warning")
+        self.assertEqual(listed.link, attention.regeneration_page("alpha"))
         self.assertEqual(attention.regeneration_changes([quiet]), frozenset({"alpha"}))
         (item,) = attention.from_regeneration(
             [

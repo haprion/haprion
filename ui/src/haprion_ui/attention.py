@@ -1136,7 +1136,7 @@ def regeneration_changes(rows: Iterable[Any]) -> frozenset[str]:
 
 
 def from_regeneration(rows: Iterable[Any]) -> list[Item]:
-    """Clusters where publishing again must change what runs, or would be refused (0.99.11, B493).
+    """Clusters where publishing again would change the files, or would be refused (0.99.11, B614).
 
     Only from a reading that was made: a failed one says nothing, and neither
     does an answer of unchanged or unpublished.
@@ -1148,14 +1148,12 @@ def from_regeneration(rows: Iterable[Any]) -> list[Item]:
         if row.outcome != "done" or not isinstance(result, Mapping):
             continue
         outcome = result.get("outcome")
-        if outcome == "changed" and result.get("required") is False:
-            #
-            # A difference in how the files read, not in what the nodes do
-            # (B493): no row asks for a deploy. The cluster's card still offers
-            # it, and the next publish takes it. A reading without the field is
-            # from an engine before it and asked for the update, as it said.
-            #
-            continue
+        #
+        # Every difference, also one in how the files read and not in what the
+        # nodes do (B614, revising B493): *Apply update* publishes and deploys
+        # a version either way, and a difference the card alone offered was
+        # missed. The cause, where one is known, says which kind it is.
+        #
         if outcome == "changed":
             causes = [
                 said

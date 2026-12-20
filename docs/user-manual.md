@@ -172,11 +172,11 @@ networks come back as it ran them, not as installed today.
 **After an upgrade of Haprion.** A newer release can generate other configuration from the same objects, and
 so can a newer WAF rule set. The nodes keep running what was published until the cluster is published
 again. The manager makes each cluster's published version again with the installed release, without
-publishing, and compares the result with what the nodes run. When they differ in what the nodes do, *Needs
-attention* says *Publish & deploy to apply the update*, with the cause where one is known, such as *the WAF
-rule set 4.25.1 → 4.25.2*. That is a release whose generator writes something the nodes would do
-differently, or another WAF rule set. When only how the files read differs, such as the order of lines, no
-row asks for it, and the next publish takes it. Either way the cluster's card on the dashboard has an
+publishing, and compares the result with what the nodes run. When they differ, *Needs attention* says
+*Publish & deploy to apply the update*, with the cause where one is known, such as *the WAF rule set 4.25.1 →
+4.25.2*. That is a release whose generator writes something the nodes would do differently, or another WAF
+rule set. A difference only in how the files read, such as the order of lines, gets the same row without a
+cause: applying it publishes and deploys a version like any other. The cluster's card on the dashboard has an
 **Apply update** button beside **Deploy configuration**. Open it or the row's **Review changes** button: the page lists the causes, the proxies
 that differ and the files, line by line. **Publish & deploy** there publishes only the regenerated
 configuration, with the country networks the published version carries, and deploys it. Nothing happens until you choose it, so the traffic is reloaded when you
@@ -5393,7 +5393,7 @@ box is not shown.
   any of them; a warning when some are down, or down on one node only. An object without a health check
   has no lamp and is not listed.
 - **A cluster whose status has not been read** for two poll intervals.
-- **A cluster where an update takes effect only with a publish and deploy**, as a warning, and one where the installed
+- **A cluster whose configuration the installed release would write differently**, as a warning, and one where the installed
   release would refuse the published configuration. The row's **Versions** button opens the difference.
   Acknowledging it holds until the difference is another one.
 - **A WAF exception** marked *Not working*.

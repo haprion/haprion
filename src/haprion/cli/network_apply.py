@@ -150,7 +150,9 @@ def main(
                 allow_certificate_mismatch=args.allow_certificate_mismatch,
                 check=args.check,
             )
-            answered = answer_of(run_publish(request), changes_publish.OPERATION, changes=True)
+            answered = answer_of(
+                run_publish(request), changes_publish.OPERATION, changes=True, check=args.check
+            )
             versions = [] if args.check else [answered]
     except Refused as refused:
         if args.json:

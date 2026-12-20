@@ -131,24 +131,32 @@ def _code(completed: subprocess.CompletedProcess[str], fallback: int) -> int:
 
 
 def answer_of(
-    completed: subprocess.CompletedProcess[str], operation: str, *, changes: bool = False
+    completed: subprocess.CompletedProcess[str],
+    operation: str,
+    *,
+    changes: bool = False,
+    check: bool = False,
 ) -> Mapping[str, Any]:
     """A helper's result, or its own refusal in its own words and exit code.
 
     `changes` for a helper that writes: one that gave no answer may have done
     its work before it went, so its outcome is unknown rather than failed, and
-    the cluster's versions say which (06-05).
+    the cluster's versions say which (06-05). A check publishes nothing.
     """
 
     try:
         answer = json.loads(completed.stdout)
     except json.JSONDecodeError as exc:
         if changes:
+            message = (
+                f"the {operation} helper gave no answer, nothing was published"
+                if check
+                else f"the {operation} helper gave no answer, so whether it published is unknown"
+                " - see haprion-list before running it again"
+            )
             raise Refused(
                 "helper_silent",
-                f"the {operation} helper gave no answer, so whether it published is unknown"
-                " - see haprion-list before running it again"
-                + (f": {completed.stderr.strip()}" if completed.stderr.strip() else ""),
+                message + (f": {completed.stderr.strip()}" if completed.stderr.strip() else ""),
                 exit_codes.FAILED,
             ) from exc
         raise Refused(

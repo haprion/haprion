@@ -369,7 +369,9 @@ def publish(
             check=check,
         )
         try:
-            result = answer_of(run_publish(request), changes_publish.OPERATION, changes=True)
+            result = answer_of(
+                run_publish(request), changes_publish.OPERATION, changes=True, check=check
+            )
         except Refused as refused:
             if check or not answers:
                 #

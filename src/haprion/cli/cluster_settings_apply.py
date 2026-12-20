@@ -112,7 +112,9 @@ def main(
                 settings=dump_document(wanted).decode("utf-8"),
                 check=args.check,
             )
-            answered = answer_of(run_publish(request), changes_publish.OPERATION, changes=True)
+            answered = answer_of(
+                run_publish(request), changes_publish.OPERATION, changes=True, check=args.check
+            )
             versions = [] if args.check else [answered]
     except Refused as refused:
         if args.json:

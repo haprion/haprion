@@ -334,6 +334,20 @@ class ObjectsFromFiles(unittest.TestCase):
         self.assertEqual((code, fakes.published), (0, []))
         self.assertEqual(json.loads(out)["result"]["changed"], False)
 
+    def test_check_without_a_helper_answer_says_nothing_was_published(self) -> None:
+        fakes = Fakes({})
+        self.write("shop", document("shop"))
+        with mock.patch.object(
+            fakes,
+            "publish",
+            return_value=subprocess.CompletedProcess([], 1, "", "sudo: a terminal is required"),
+        ):
+            _, _, err = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root), "--check")
+        self.assertIn("helper gave no answer", err)
+        self.assertIn("nothing was published", err)
+        self.assertIn("sudo: a terminal is required", err)
+        self.assertNotIn("whether it published is unknown", err)
+
     def test_check_shows_the_difference_and_asks_the_publish_to_write_nothing(self) -> None:
         fakes = Fakes({"shop": document("shop")})
         self.write("shop", document("shop", port=9090))

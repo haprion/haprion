@@ -44,6 +44,7 @@ from haprion.proxy_model import (
     DEFAULT_RULE_BLOCK_FOR,
     DNS_BALANCE,
     DNS_QUERY_TYPES,
+    HEADER_MATCHES,
     HEALTH_METHODS,
     MAX_DENY_RULES,
     OWN_PORT,
@@ -225,11 +226,14 @@ DEFAULTS = {
     "deny_paths_mode": "log",
     "deny_paths_block_for": DEFAULT_RULE_BLOCK_FOR,
     "max_request_body": "",
+    "max_path_length": "",
+    "max_query_length": "",
     "rule_index": [],
     "rule_name": [],
     "rule_mode": [],
     "rule_block_for": [],
     "rule_path": [],
+    "rule_query": [],
     "rule_match": [],
     "rule_header": [],
     "rule_header_match": [],
@@ -616,6 +620,8 @@ HIDDEN_FOR: Mapping[str, tuple[str, ...]] = {
         "redirect_http",
         "hsts",
         "max_request_body",
+        "max_path_length",
+        "max_query_length",
         #
         # A raw connection carries no path to refuse on (B527).
         #
@@ -1122,6 +1128,14 @@ def build_document(form: dict[str, object]) -> str:
             document["path_limits"] = limits
         if text("max_request_body"):
             document["max_request_body"] = text("max_request_body")
+        for key, label in (
+            ("max_path_length", "Max path length"),
+            ("max_query_length", "Max query length"),
+        ):
+            if value := text(key):
+                if not is_digits(value):
+                    raise ValueError(f"{label} must be a number")
+                document[key] = int(value)
 
     if text("rate_limit"):
         limit = text("rate_limit")
@@ -1881,6 +1895,7 @@ RULE_FIELDS = (
     "mode",
     "path",
     "match",
+    "query",
     "header",
     "header_match",
     "header_value",
@@ -1918,9 +1933,15 @@ def access_rules(form: Mapping[str, Any]) -> list[dict[str, Any]]:
     rules: list[dict[str, Any]] = []
     for position, index in enumerate(indexes):
         rule: dict[str, Any] = {
-            name: (values[position].strip() if position < len(values) else "")
+            name: (values[position] if position < len(values) else "")
             for name, values in columns.items()
         }
+        # Literal conditions go to the engine intact, including forbidden edge spaces.
+        for key in RULE_FIELDS:
+            if key not in ("query", "header_value") and not (
+                key == "path" and rule["match"] == "contains"
+            ):
+                rule[key] = rule[key].strip()
         rule["index"] = index
         rule["methods"] = [
             entry.partition(":")[2] for entry in methods if entry.partition(":")[0] == index
@@ -1935,11 +1956,17 @@ def _rule_summary(rule: Mapping[str, Any]) -> str:
     """The line a folded rule shows: its conditions, in the order they are written."""
 
     parts = []
-    if rule["path"]:
+    if rule["path"] and rule["match"] == "contains":
+        parts.append(f"path contains {rule['path']}")
+    elif rule["path"]:
         parts.append(f"{rule['path']}{' exactly' if rule['match'] == 'exact' else ''}")
     if rule["methods"]:
         parts.append(", ".join(rule["methods"]))
-    if rule["header"]:
+    if rule["query"]:
+        parts.append(f"query contains {rule['query']}")
+    if rule["header"] and rule["header_match"] == "present":
+        parts.append(f"{rule['header']} is present")
+    elif rule["header"]:
         parts.append(f"{rule['header']} {rule['header_match'] or 'equals'} {rule['header_value']}")
     if rule["source"]:
         parts.append(f"{'not ' if rule['negate'] else ''}from {rule['source']}")
@@ -1950,14 +1977,17 @@ def _rule_document(rule: Mapping[str, Any]) -> dict[str, Any]:
     document: dict[str, Any] = {"name": rule["name"], "mode": rule["mode"] or "log"}
     if rule["path"]:
         document["path"] = rule["path"]
-        if rule["match"] == "exact":
-            document["match"] = "exact"
+        if rule["match"] and rule["match"] != "prefix":
+            document["match"] = rule["match"]
     if rule["methods"]:
         document["methods"] = sorted(rule["methods"])
-    if rule["header"] or rule["header_value"]:
+    if rule["query"]:
+        document["query"] = {"contains": rule["query"]}
+    if rule["header"]:
+        match = rule["header_match"] or "equals"
         document["header"] = {
             "name": rule["header"],
-            rule["header_match"] or "equals": rule["header_value"],
+            match: True if match == "present" else rule["header_value"],
         }
     sources = _entries(rule["source"])
     if sources:
@@ -2180,7 +2210,7 @@ def _with_normalised_blocking(data: Any, networks: Collection[str]) -> Any:
 
 
 def _access_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[str, Any]:
-    """`deny_from`, `deny_rules` and `max_request_body` as the form holds them."""
+    """Access rules and limits as the form holds them."""
 
     known = set(networks)
     denied = _sub(data, "deny_from")
@@ -2191,6 +2221,8 @@ def _access_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[s
         "deny_ranges": "\n".join(entry for entry in sources if entry not in known),
         "deny_mode": str(denied.get("mode", "log") or "log"),
         "max_request_body": str(data.get("max_request_body", "") or ""),
+        "max_path_length": str(data.get("max_path_length", "")),
+        "max_query_length": str(data.get("max_query_length", "")),
     }
     inherited_block_for = (
         str(_sub(data, "dynamic_block").get("block_for", "") or "") or DEFAULT_RULE_BLOCK_FOR
@@ -2216,7 +2248,7 @@ def _access_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[s
         rule = raw if isinstance(raw, Mapping) else {}
         index = str(position)
         header = _sub(rule, "header")
-        match = next((key for key in ("equals", "prefix", "contains") if key in header), "equals")
+        match = next((key for key in HEADER_MATCHES if key in header), "equals")
         source = rule.get("source")
         values = {
             "index": index,
@@ -2225,9 +2257,10 @@ def _access_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[s
             "block_for": str(rule.get("block_for", "") or "") or inherited_block_for,
             "path": str(rule.get("path", "") or ""),
             "match": str(rule.get("match", "prefix") or "prefix"),
+            "query": str(_sub(rule, "query").get("contains", "")),
             "header": str(header.get("name", "") or ""),
             "header_match": match,
-            "header_value": str(header.get(match, "") or ""),
+            "header_value": "" if match == "present" else str(header.get(match, "")),
             "source": ", ".join(str(entry) for entry in source) if isinstance(source, list) else "",
         }
         for name, value in values.items():

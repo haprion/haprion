@@ -124,10 +124,17 @@ class WritingASyslogObject(unittest.TestCase):
 
     def test_hidden_http_rules_are_not_written_for_it(self) -> None:
         document = built(
-            rule_index=["0"], rule_name=["admin"], rule_mode=["deny"], rule_path=["/x"]
+            max_path_length="1",
+            max_query_length="2",
+            rule_index=["0"],
+            rule_name=["admin"],
+            rule_mode=["deny"],
+            rule_path=["/x"],
         )
 
         self.assertNotIn("deny_rules", document)
+        self.assertNotIn("max_path_length", document)
+        self.assertNotIn("max_query_length", document)
 
     def test_a_backup_receiver_is_refused_in_the_engine_s_words(self) -> None:
         with self.assertRaisesRegex(ModelError, "IPVS has no backup receiver"):

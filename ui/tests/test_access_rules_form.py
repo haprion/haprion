@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import os
 import unittest
+from itertools import product
 from typing import Any, ClassVar
 from urllib.parse import parse_qsl
 
 import yaml
+from haprion.proxy_model import HEADER_MATCHES, HTTP_METHODS, RULE_MATCH_MODES
 
+from haprion_ui.preview import access_rules, build_document, form_from_document
 from haprion_ui.templates import STATIC_DIRECTORY
 from tests.test_editor_page import EditorTestCase
 
@@ -35,6 +38,103 @@ def saved_document(test: EditorTestCase) -> dict[str, Any]:
 
 
 class TheFormWritesTheRules(EditorTestCase):
+    def test_rule_columns_survive_save_and_reopen(self) -> None:
+        client = self.editor()
+        fragment = "É" * 255 + '"'
+        cases = list(product(RULE_MATCH_MODES, HEADER_MATCHES, ("", "X-Test"), ("", fragment)))
+        for mode in ("log", "deny", "block"):
+            columns: dict[str, list[str]] = {}
+            expected: list[dict[str, Any]] = []
+            for i, (match, operator, header, query) in enumerate(cases):
+                path = fragment if match == "contains" else "/admin"
+                name = f"rule-{i}"
+                for key, value in dict(
+                    index=str(i),
+                    name=name,
+                    mode=mode,
+                    path=path,
+                    match=match,
+                    query=query,
+                    header=header,
+                    header_match=operator,
+                    header_value=" text ",
+                    source="office",
+                    block_for="2h",
+                ).items():
+                    columns.setdefault("rule_" + key, []).append(value)
+                rule: dict[str, Any] = dict(name=name, mode=mode, path=path, source=["office"])
+                if i % 2:
+                    columns.setdefault("rule_negate", []).append(str(i))
+                    rule["source_negate"] = True
+                if i == 0:
+                    columns["rule_methods"] = [f"0:{method}" for method in HTTP_METHODS]
+                    rule["methods"] = sorted(HTTP_METHODS)
+                if mode == "block":
+                    rule["block_for"] = "2h"
+                if match != "prefix":
+                    rule["match"] = match
+                if header:
+                    rule["header"] = {
+                        "name": header,
+                        operator: True if operator == "present" else " text ",
+                    }
+                if query:
+                    rule["query"] = {"contains": query}
+                expected.append(rule)
+            answer = self.submit(client, "/proxies/alpha/shop/edit", action="save", **columns)
+            self.assertEqual(answer.status_code, 303, answer.text[:300])
+            document = saved_document(self)
+            self.assertEqual(document["deny_rules"], expected)
+            opened = form_from_document(self.saved[-1]["yaml"], networks=("office",))
+            self.assertEqual(yaml.safe_load(build_document(opened)), document)
+            self.assertEqual(opened["rule_header_value"][-1], "")
+            self.assertEqual(
+                access_rules(opened)[-1]["summary"],
+                f"path contains {fragment} · query contains {fragment} · X-Test is present · not from office",
+            )
+
+    def test_fragments_are_checked_before_trimming(self) -> None:
+        client = self.editor()
+        for field in ("rule_path", "rule_query"):
+            for value in (" leading", "trailing ", "x\t", "x\u2028"):
+                with self.subTest(field=field, value=value):
+                    answer = self.submit(
+                        client,
+                        "/proxies/alpha/shop/edit",
+                        action="save",
+                        rule_index=["0"],
+                        rule_name=["probe"],
+                        rule_match=["contains"],
+                        rule_methods=["0:POST"],
+                        **{field: [value]},
+                    )
+                    self.assertEqual(answer.status_code, 200)
+        self.assertFalse(self.saved)
+
+    def test_each_length_limit_round_trips_alone_and_together(self) -> None:
+        client = self.editor()
+        for protocol, path, query in product(("http", "https"), ("", "15000"), ("", "15000")):
+            with self.subTest(protocol=protocol, path=path, query=query):
+                answer = self.submit(
+                    client,
+                    "/proxies/alpha/shop/edit",
+                    action="save",
+                    protocol=protocol,
+                    certificate="example.com" if protocol == "https" else "",
+                    max_path_length=path,
+                    max_query_length=query,
+                )
+                self.assertEqual(answer.status_code, 303, answer.text[:300])
+                document = saved_document(self)
+                opened = form_from_document(self.saved[-1]["yaml"])
+                for key, value in (("max_path_length", path), ("max_query_length", query)):
+                    self.assertEqual(opened[key], value)
+                    if value:
+                        self.assertEqual(document[key], int(value))
+                    else:
+                        self.assertNotIn(key, document)
+                self.assertEqual(yaml.safe_load(build_document(opened)), document)
+
     def test_posted_rules_become_the_document_s_rules(self) -> None:
         client = self.editor()
 
@@ -176,7 +276,7 @@ class TheFormWritesTheRules(EditorTestCase):
     def test_the_rule_card_greys_block_for_in_place_unless_the_rule_blocks(self) -> None:
         """26-11-21: a field that comes and goes moves the ones beside it; greyed, it stays."""
 
-        from haprion_ui.preview import DEFAULTS, build_document, form_from_document
+        from haprion_ui.preview import DEFAULTS
 
         opened = form_from_document(
             build_document(
@@ -274,6 +374,8 @@ class TheFormWritesTheRules(EditorTestCase):
             tcp_port="5432",
             hostnames="",
             max_request_body="1m",
+            max_path_length="1",
+            max_query_length="2",
             rule_index=["0"],
             rule_name=["a"],
             rule_mode=["log"],
@@ -283,6 +385,8 @@ class TheFormWritesTheRules(EditorTestCase):
         document = saved_document(self)
         self.assertNotIn("deny_rules", document)
         self.assertNotIn("max_request_body", document)
+        self.assertNotIn("max_path_length", document)
+        self.assertNotIn("max_query_length", document)
 
 
 @unittest.skipUnless(os.environ.get("PLAYWRIGHT_BROWSERS_PATH"), "no browser")
@@ -413,23 +517,35 @@ class AddingAndRemovingRulesInTheBrowser(EditorTestCase):
         page.set_viewport_size({"width": 1280, "height": 900})
         page.click("[data-add-rule]")
         rule = page.locator("[data-rule]").last
-        fields = (
-            "input[name=rule_block_for]",
-            "input[name=rule_path]",
-            "select[name=rule_match]",
-            ".rule-methods",
-            "input[name=rule_header]",
-        )
-        where: dict[str, list[tuple[float, float]]] = {}
-        for mode in ("log", "deny", "block", "log"):
-            rule.locator("select[name=rule_mode]").select_option(mode)
-            for field in fields:
-                box = rule.locator(field).bounding_box()
-                if box is None:
-                    self.fail(f"{field} is not drawn in {mode} mode")
-                where.setdefault(field, []).append((round(box["x"]), round(box["y"])))
-        for field, places in where.items():
-            self.assertEqual(len(set(places)), 1, f"{field} moved: {places}")
+        header = rule.locator("[name=rule_header]")
+        operator = rule.locator("[name=rule_header_match]")
+        value = rule.locator("[name=rule_header_value]")
+        fields = rule.locator("select, input:not([type=hidden])")
+
+        def positions() -> Any:
+            return fields.evaluate_all("""fields => fields.map(field => {
+                const box = field.getBoundingClientRect();
+                return [box.x + scrollX, box.y + scrollY];
+            })""")
+
+        start = positions()
+        self.assertTrue(value.evaluate("e => e.readOnly"))
+        for match in RULE_MATCH_MODES:
+            rule.locator("[name=rule_match]").select_option(match)
+            self.assertEqual(positions(), start)
+        for mode in ("log", "deny", "block"):
+            rule.locator("[name=rule_mode]").select_option(mode)
+            self.assertEqual(positions(), start)
+        for choice in HEADER_MATCHES:
+            header.fill("X-Test")
+            operator.select_option(choice)
+            for name in ("X-Test", ""):
+                header.fill(name)
+                self.assertEqual(
+                    operator.evaluate("e => e.classList.contains('field-idle')"), not name
+                )
+                self.assertEqual(value.evaluate("e => e.readOnly"), not name or choice == "present")
+                self.assertEqual(positions(), start)
 
     def test_what_the_browser_posts_is_the_rules_on_the_screen(self) -> None:
         client = self.editor()
@@ -466,6 +582,12 @@ class AddingAndRemovingRulesInTheBrowser(EditorTestCase):
         second.locator("input[name=rule_name]").fill("admin-post")
         second.locator("select[name=rule_mode]").select_option("deny")
         second.locator("input[name=rule_path]").fill("/admin")
+        second.locator("[name=rule_header]").fill("X-Test")
+        second.locator("[name=rule_header_value]").fill("ignored")
+        second.locator("[name=rule_header_match]").select_option("present")
+        second.locator("[name=rule_query]").fill("q=test")
+        third.locator("[name=rule_header]").fill("X-Other")
+        third.locator("[name=rule_header_value]").fill("kept")
         second.locator("input[value$=':POST']").check()
         third.locator("input[name=rule_name]").fill("private")
         third.locator("input[name=rule_path]").fill("/private")
@@ -491,11 +613,19 @@ class AddingAndRemovingRulesInTheBrowser(EditorTestCase):
         self.assertEqual(
             saved_document(self)["deny_rules"],
             [
-                {"name": "admin-post", "mode": "deny", "path": "/admin", "methods": ["POST"]},
+                {
+                    "name": "admin-post",
+                    "mode": "deny",
+                    "path": "/admin",
+                    "methods": ["POST"],
+                    "query": {"contains": "q=test"},
+                    "header": {"name": "X-Test", "present": True},
+                },
                 {
                     "name": "private",
                     "mode": "log",
                     "path": "/private",
+                    "header": {"name": "X-Other", "equals": "kept"},
                     "source": ["office"],
                     "source_negate": True,
                 },

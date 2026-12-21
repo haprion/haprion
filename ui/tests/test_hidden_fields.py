@@ -37,6 +37,7 @@ DEPENDENT = {
     "rule_name": "access rules",
     "rule_negate": "access rules",
     "rule_path": "access rules",
+    "rule_query": "access rules",
     "rule_source": "access rules",
     "limit_path": "path limits",
     "limit_match": "path limits",
@@ -108,6 +109,13 @@ class TheFormHidesWhatTheDocumentLeavesOut(EditorTestCase):
         parsed = _Fields(protocol)
         parsed.feed(text)
         return parsed
+
+    def test_only_sites_show_the_url_limits(self) -> None:
+        for protocol in ("http", "https", "tcp", "dns", "syslog"):
+            fields = self.fields(protocol)
+            for name in ("max_path_length", "max_query_length"):
+                with self.subTest(protocol=protocol, name=name):
+                    self.assertEqual(fields.by_protocol[name], protocol not in ("http", "https"))
 
     def test_every_field_hidden_for_a_protocol_is_left_out(self) -> None:
         for protocol in HIDDEN_FOR:

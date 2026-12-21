@@ -508,12 +508,15 @@ FIELD_LABELS: dict[str, str] = {
     "deny_paths_mode": "Denied paths — mode",
     "deny_paths_block_for": "Denied paths — block for",
     "max_request_body": "Max request body",
+    "max_path_length": "Max path length",
+    "max_query_length": "Max query length",
     "rule_index": "Rules",
     "rule_name": "Rules",
     "rule_mode": "Rules",
     "rule_block_for": "Rules",
     "rule_path": "Rules",
     "rule_match": "Rules",
+    "rule_query": "Rules",
     "rule_header": "Rules",
     "rule_header_match": "Rules",
     "rule_header_value": "Rules",
@@ -813,11 +816,16 @@ class ObjectForm(PoolFields):
     deny_paths_mode: Annotated[str, StringConstraints(max_length=8)] = "log"
     deny_paths_block_for: Annotated[str, StringConstraints(max_length=8)] = ""
     max_request_body: Annotated[str, StringConstraints(max_length=16)] = ""
+    max_path_length: Annotated[str, StringConstraints(max_length=16)] = ""
+    max_query_length: Annotated[str, StringConstraints(max_length=16)] = ""
     rule_index: RuleList = Field(default_factory=list)
     rule_name: RuleList = Field(default_factory=list)
     rule_mode: RuleList = Field(default_factory=list)
     rule_block_for: RuleList = Field(default_factory=list)
     rule_path: Annotated[
+        list[Annotated[str, StringConstraints(max_length=FORM_TEXT)]], Field(max_length=MAX_RULES)
+    ] = Field(default_factory=list)
+    rule_query: Annotated[
         list[Annotated[str, StringConstraints(max_length=FORM_TEXT)]], Field(max_length=MAX_RULES)
     ] = Field(default_factory=list)
     rule_match: RuleList = Field(default_factory=list)

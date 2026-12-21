@@ -101,6 +101,8 @@ def _limits(form: Mapping[str, Any]) -> str:
     limit = _text(form, "rate_limit")
     window = _text(form, "rate_window") or DEFAULT_ABUSE_WINDOW
     body = _text(form, "max_request_body")
+    path_length = _text(form, "max_path_length")
+    query_length = _text(form, "max_query_length")
     paths = sum(1 for path in form.get("limit_path", ()) or () if str(path).strip())
     site = _text(form, "protocol") in ("http", "https")
     return _joined(
@@ -108,6 +110,8 @@ def _limits(form: Mapping[str, Any]) -> str:
             f"at most {limit} per {window}" if limit else "no rate limit",
             f"{paths} path limit{'s' if paths != 1 else ''}" if paths and site else "",
             f"body ≤ {body}" if body else "",
+            f"path ≤ {path_length}" if site and path_length else "",
+            f"query ≤ {query_length}" if site and query_length else "",
         ],
         "",
     )
@@ -345,6 +349,7 @@ GROUPS: Mapping[str, FormGroup] = {
             "rule_path",
             "rule_match",
             "rule_methods",
+            "rule_query",
             "rule_header",
             "rule_header_match",
             "rule_header_value",
@@ -360,6 +365,8 @@ GROUPS: Mapping[str, FormGroup] = {
             "rate_limit",
             "rate_window",
             "max_request_body",
+            "max_path_length",
+            "max_query_length",
             "limit_path",
             "limit_match",
             "limit_requests",

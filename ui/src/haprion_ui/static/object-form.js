@@ -471,6 +471,15 @@
   };
 
   //
+  // Greyed and left as it was: a choice changed back finds what was written.
+  //
+  const idle = (field, quiet) => {
+    field.classList.toggle("field-idle", quiet);
+    if (field.tagName === "INPUT" || field.tagName === "TEXTAREA") field.readOnly = quiet;
+    field.tabIndex = quiet ? -1 : 0;
+  };
+
+  //
   // Deny rules (Fas 21). A new rule is the template with an index no row on the
   // page has, because the boxes a rule posts carry that index (`2:POST`) and
   // two rows sharing one would pool their ticks. Removing a rule removes its
@@ -556,11 +565,11 @@
       // disabled field is not posted and the rules' columns would fall apart;
       // the server writes the time for a blocking rule only.
       //
-      const blockFor = rule.querySelector("input[name='rule_block_for']");
-      const idle = mode !== "block";
-      blockFor.readOnly = idle;
-      blockFor.classList.toggle("field-idle", idle);
-      blockFor.tabIndex = idle ? -1 : 0;
+      idle(rule.querySelector("input[name='rule_block_for']"), mode !== "block");
+      const header = rule.querySelector("input[name='rule_header']").value.trim();
+      const match = rule.querySelector("select[name='rule_header_match']");
+      idle(match, !header);
+      idle(rule.querySelector("input[name='rule_header_value']"), !header || match.value === "present");
       countRules();
       if (!["rule_name", "rule_mode", "rule_block_for"].includes(event.target.name)) {
         const line = rule.querySelector("[data-rule-summary]");
@@ -1023,15 +1032,6 @@
         changed();
       });
       apply();
-    };
-
-    //
-    // Greyed and left as it was: a choice changed back finds what was written.
-    //
-    const idle = (field, quiet) => {
-      field.classList.toggle("field-idle", quiet);
-      if (field.tagName === "INPUT" || field.tagName === "TEXTAREA") field.readOnly = quiet;
-      field.tabIndex = quiet ? -1 : 0;
     };
 
     for (const route of list.querySelectorAll("details[data-route]")) wireCard(route);

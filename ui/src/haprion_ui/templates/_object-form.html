@@ -48,13 +48,16 @@
     <label><span class="field-title">Mode</span><select name="rule_mode">{% for mode, label in (('log', 'log only'), ('deny', 'deny'), ('block', 'deny and block the address')) %}<option value="{{ mode }}"{% if rule.mode == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     <label data-rule-block-for><span class="field-title">Block for</span><input name="rule_block_for" value="{{ rule.block_for }}" size="10" placeholder="30m"{% if rule.mode != 'block' %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
     <label><span class="field-title">Path <span class="optional">(optional)</span></span><input name="rule_path" value="{{ rule.path }}" placeholder="/admin"></label>
-    <label><span class="field-title">Path match</span><select name="rule_match">{% for match in ('prefix', 'exact') %}<option{% if rule.match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}</select></label>
+    <label><span class="field-title">Path match</span><select name="rule_match">{% for match in ('prefix', 'exact', 'contains') %}<option{% if rule.match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}</select></label>
     <div class="field rule-methods"><span class="field-title">Methods <span class="optional">(optional)</span></span><div class="form-checks">{% for method in choices.methods %}<label class="check"><input type="checkbox" name="rule_methods" value="{{ rule.index }}:{{ method }}"{% if method in rule.methods %} checked{% endif %}> {{ method }}</label>{% endfor %}</div></div>
   </div>
   <div class="form-grid">
+    <label><span class="field-title">Query contains <span class="optional">(optional)</span></span><input name="rule_query" value="{{ rule.query }}" placeholder="../"></label>
+  </div>
+  <div class="form-grid">
     <label><span class="field-title">Header <span class="optional">(optional)</span></span><input name="rule_header" value="{{ rule.header }}" placeholder="User-Agent"></label>
-    <label><span class="field-title">Header match</span><select name="rule_header_match">{% for match in ('equals', 'prefix', 'contains') %}<option{% if rule.header_match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}</select></label>
-    <label><span class="field-title">Header value</span><input name="rule_header_value" value="{{ rule.header_value }}"></label>
+    <label><span class="field-title">Header match</span><select name="rule_header_match"{% if not rule.header %} class="field-idle" tabindex="-1"{% endif %}>{% for match in ('equals', 'prefix', 'contains') %}<option{% if rule.header_match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}<option value="present"{% if rule.header_match == 'present' %} selected{% endif %}>is present</option></select></label>
+    <label><span class="field-title">Header value</span><input name="rule_header_value" value="{{ rule.header_value }}"{% if not rule.header or rule.header_match == 'present' %} class="field-idle" tabindex="-1" readonly{% endif %}></label>
     <label><span class="field-title">Source <span class="optional">(optional)</span></span><input name="rule_source" value="{{ rule.source }}" placeholder="office, country:SE"></label>
   </div>
   <div class="rule-row rule-not"><div class="form-checks"><label class="check"><input type="checkbox" name="rule_negate" value="{{ rule.index }}"{% if rule.negate %} checked{% endif %}> Not from these sources</label></div></div>
@@ -78,7 +81,7 @@
 </details>
 {% endmacro %}
 {% set new_limit = {'path': '', 'match': 'prefix', 'requests': '', 'window': rate_window, 'summary': 'prefix · at most ? per ' ~ rate_window} %}
-{% set new_rule = {'index': '__index__', 'name': '', 'mode': 'log', 'block_for': default_rule_block_for, 'path': '', 'match': 'prefix', 'methods': [], 'header': '', 'header_match': 'equals', 'header_value': '', 'source': '', 'negate': False, 'summary': 'No condition'} %}
+{% set new_rule = {'index': '__index__', 'name': '', 'mode': 'log', 'block_for': default_rule_block_for, 'path': '', 'match': 'prefix', 'methods': [], 'query': '', 'header': '', 'header_match': 'equals', 'header_value': '', 'source': '', 'negate': False, 'summary': 'No condition'} %}
 
 {% macro group(state, shown='', expanded=false) %}
 <details class="form-group"{{ shown }}{% if expanded or (open_group and open_group == state.key) %} open{% endif %}>
@@ -221,6 +224,8 @@
       <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Rate limit <span class="optional">(optional)</span></span><input name="rate_limit" value="{{ form.rate_limit }}" size="10" placeholder="100"><small>Per source address; new connections for TCP.</small></label>
       <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Rate window <span class="optional">(optional)</span></span><input name="rate_window" value="{{ form.rate_window }}" size="10" placeholder="{{ rate_window }}"><small>Such as <code>10s</code> or <code>1m</code>.</small></label>
       <label{{ when('protocol', 'http https') }}><span class="field-title">Max request body <span class="optional">(optional)</span></span><input name="max_request_body" value="{{ form.max_request_body }}" size="10" placeholder="10m"><small>Declared size; <code>k</code>, <code>m</code>, <code>g</code>.</small></label>
+      <label{{ when('protocol', 'http https') }}><span class="field-title">Max path length <span class="optional">(optional)</span></span><input name="max_path_length" value="{{ form.max_path_length }}" size="10" placeholder="1024"><small>Characters as sent.</small></label>
+      <label{{ when('protocol', 'http https') }}><span class="field-title">Max query length <span class="optional">(optional)</span></span><input name="max_query_length" value="{{ form.max_query_length }}" size="10" placeholder="4096"><small>Characters after ?, as sent.</small></label>
     </div>
     <div class="rule-list"{{ when('protocol', 'http https') }} data-limit-list>
       <div class="rule-list-head"><span class="field-title">Path limits <span class="optional">(optional)</span></span></div>

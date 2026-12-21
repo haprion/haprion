@@ -73,6 +73,7 @@ class TheAccessGroupSaysWhatItsRulesDo(unittest.TestCase):
         state = form_groups(
             {
                 "rule_mode": ["deny", "log"],
+                "rule_query": ["one", "two"],
                 "deny_ranges": "203.0.113.0/24",
                 "deny_mode": "log",
             }
@@ -110,6 +111,8 @@ class TheAccessGroupSaysWhatItsRulesDo(unittest.TestCase):
             "rate_limit",
             "rate_window",
             "max_request_body",
+            "max_path_length",
+            "max_query_length",
             "limit_path",
             "limit_match",
             "limit_requests",
@@ -117,12 +120,25 @@ class TheAccessGroupSaysWhatItsRulesDo(unittest.TestCase):
         ):
             self.assertIn(field, limits)
             self.assertNotIn(field, access)
-        for field in ("allow_from", "deny_from", "rule_block_for", "block_exempt_from"):
+        for field in (
+            "allow_from",
+            "deny_from",
+            "rule_block_for",
+            "rule_query",
+            "block_exempt_from",
+        ):
             self.assertIn(field, access)
         self.assertNotIn("block_exempt_from", GROUPS["blocking"].fields)
         self.assertEqual(
-            form_groups(form(max_request_body="1m", rate_limit="5"))["limits"].summary,
-            "at most 5 per 10s · body ≤ 1m",
+            form_groups(
+                form(
+                    max_request_body="1m",
+                    rate_limit="5",
+                    max_path_length="12",
+                    max_query_length="34",
+                )
+            )["limits"].summary,
+            "at most 5 per 10s · body ≤ 1m · path ≤ 12 · query ≤ 34",
         )
         titles = [state.title for state in form_groups(form()).values()]
         self.assertEqual(titles[1:4], ["Access", "Limits", "Dynamic blocking"])

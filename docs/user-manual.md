@@ -396,12 +396,12 @@ much.
 
 - *Reachable from* takes groups from the *Network* page, and addresses, ranges or countries. Anyone else
   is refused.
-- *Denied*, *Deny rules* and *Never blocked* are described in [Access rules](#access-rules).
+- *Denied*, *Denied paths*, *Deny rules* and *Never blocked* are described in [Access rules](#access-rules).
 - *Rate limit*, in *Limits*, is the number of requests one source address may make within *Rate window*
   (`10s` when empty). Requests over the limit are answered 429; the rest are served.
 - *Path limits* are lower limits for single paths, such as a sign-in page. They are described in
   [Path limits](#path-limits).
-- *Max request body* is described in [Access rules](#access-rules).
+- *Max request body*, *Max path length* and *Max query length* are described in [Access rules](#access-rules).
 - Blocking is described in [Dynamic blocking](#dynamic-blocking).
 - The WAF group is shown where the engine is offered or already in use. It is described in
   [The WAF engine](#the-waf-engine).
@@ -1886,8 +1886,10 @@ max_query_length: 4096           # http only; after the ?, as sent
 Every condition a rule names must hold. *Not from these sources* (`source_negate`) turns the source into
 "from anywhere but these". The rule above therefore refuses a POST or PUT under `/admin`, whose User-Agent
 contains `sqlmap`, from anyone outside `office`. A rule that names no condition is refused, since it would
-refuse everything the object serves. Header values are matched as plain text, never as patterns, and in the
-case they are written. *is present* refuses a request that carries the header at all, empty or not.
+refuse everything the object serves; a *Path* of `/` with *prefix* or *contains* is no condition either, as every
+path begins with it and holds it, and only *exact* `/`, the root alone, is one. Header values are matched as plain
+text, never as patterns, and in the case they are written. With *equals* or *prefix* the value may not begin or end
+with a space, since the header is compared without its own; *contains* may keep them. *is present* refuses a request that carries the header at all, empty or not.
 
 **A rule's path is read the way the least strict backend would read it.** Different web servers read the
 same path differently, and an attacker picks the spelling that slips past the rule. So before matching, the
@@ -1921,7 +1923,8 @@ of text, not a path: `winsxs`, `/(x(` or `"`. It is looked for twice, in the pat
 case, and in the path read as above, and either is a hit: `/.../` disappears when the path is read as above,
 and `/ab;x/c` only becomes `/ab/c` that way. The piece of text may hold `"` and letters outside ASCII, which
 keep their case (only A to Z are made lower case); it may not hold `'`, a control character or a line break,
-start with `#` or a space, or end with a space. The query is not part of the path.
+start with `#` or a space, or end with a space. It is 1 to 256 characters, and `/` alone is refused: every path
+holds it. The query is not part of the path.
 
 **Query contains reads the query string**, everything after the `?`, decoded once with `+` read as a space
 and made lower case as the path is. A query with a `%` that does not decode - `?p=%u0027`, a last `%`, `%00`
@@ -2194,7 +2197,8 @@ worth refusing depends on what the sites run.
   `/wp-admin` refuses `/wp-admin` and everything under it. Write a path decoded, as a rule's: without `%`,
   `//`, `;`, `.` or `..`. `/` alone is refused, since it would refuse everything. With *contains*, each is a
   piece of text found anywhere in the path, as a rule's *contains* is ([Access rules](#access-rules)):
-  `winsxs`, `/(x(`, `/.../`.
+  `winsxs`, `/(x(`, `/.../`; `/` alone is refused here too, since every path holds it. A line of only spaces is
+  left out in both.
 
 **A list goes out with a publish.** A path list is configuration you write, so it follows the published
 version, a revert and the change history like the objects do. *Save* stores the list on the manager, and
@@ -2299,8 +2303,9 @@ https://techcommunity.microsoft.com/blog/azurenetworksecurityblog/addressing-nem
 
 5. In Haprion: a path list under *Settings → Path lists*, *Match* *contains*, with one character per line.
    The `%u` spellings need no line: a path with a `%` that does not decode is already answered 400
-   (`path-chars:deny`) on an object with a refusing path rule. Line separators have no line either; a control
-   character such as `%0a` is refused the same way, and a field cannot hold the others.
+   (`path-chars:deny`) on an object with a refusing path rule. Line separators need no line: a control
+   character such as `%0a` is refused as above, and Unicode's line separators (U+2028, U+2029) cannot be written in a
+   field - the quotation mark alone is enough, since Microsoft's rule requires it too.
 
 Other write-ups of the same attack name more of what the requests look like: an ASP.NET cookieless-session
 segment `/(X(...))/`, the Windows component store `WinSxS` in the path, repeated `/.../` segments, and paths

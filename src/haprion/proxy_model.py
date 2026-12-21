@@ -3484,6 +3484,9 @@ def _deny_rules(value: Any, location: str) -> tuple[AccessRule, ...]:
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
+_PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
 def read_fragment(value: object, location: str) -> str:
     """A literal for a single-quoted ACL or a line in a pattern file."""
     if not isinstance(value, str) or not 1 <= len(value) <= 256:
@@ -3496,6 +3499,8 @@ def read_fragment(value: object, location: str) -> str:
         value.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise ModelError(f"{location} must be valid UTF-8") from exc
+    if _PERCENT_ESCAPE.search(value):
+        raise ModelError(f"{location} holds a %XX escape: write it decoded: Haprion decodes once")
     # HAProxy's lower converter leaves non-ASCII bytes alone.
     return value.translate(_ASCII_LOWER)
 

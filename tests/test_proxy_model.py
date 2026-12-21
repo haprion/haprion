@@ -940,6 +940,39 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
                         good.replace("A", "a").replace("B", "b"),
                     )
 
+    def test_an_escape_in_a_fragment_is_refused_where_every_reader_takes_one(self) -> None:
+        from haprion.path_lists import PathListError, checked_paths
+
+        def rule_path(value: str) -> None:
+            self.load(
+                "deny_rules: "
+                + json.dumps([{"name": "sample", "path": value, "match": "contains"}])
+            )
+
+        def rule_query(value: str) -> None:
+            self.load(
+                "deny_rules: " + json.dumps([{"name": "sample", "query": {"contains": value}}])
+            )
+
+        def path_list(value: str) -> None:
+            checked_paths([value], match="contains")
+
+        readers = (
+            (rule_path, ModelError),
+            (rule_query, ModelError),
+            (path_list, PathListError),
+        )
+        for reader, error in readers:
+            for bad in ("%2e%2e%2f", "%3C", "a%2Fb", "x%2e", "%2E"):
+                with (
+                    self.subTest(reader=reader.__name__, bad=bad),
+                    self.assertRaisesRegex(error, "write it decoded: Haprion decodes once"),
+                ):
+                    reader(bad)
+            for good in ("50%", "%zz", "100% sure", "%2", "a%", "%%2"):
+                with self.subTest(reader=reader.__name__, good=good):
+                    reader(good)
+
     def test_malformed_conditions_do_not_fall_back_to_methods(self) -> None:
         for condition in (
             "match: contains",

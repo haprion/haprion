@@ -1929,7 +1929,11 @@ holds it. The query is not part of the path.
 **Query contains reads the query string**, everything after the `?`, decoded once with `+` read as a space
 and made lower case as the path is. A query with a `%` that does not decode - `?p=%u0027`, a last `%`, `%00`
 - is answered 400 and recorded `query-chars:deny` on an object with a refusing rule that has *Query
-contains* (`query-chars:log` when all of them only look). The body is never read: see [From an advisory to
+contains* (`query-chars:log` when all of them only look). The text in *Query contains* and in *Path* with *Path match*
+*contains* is written decoded: a `%` followed by two hexadecimal digits (`%2e`, `%3C`) is refused when it
+is saved, because Haprion decodes the request once and the text is compared with the decoded form, so such
+a rule would only ever match a request encoded twice; a `%` that is not followed by two digits (`50%`) is
+fine. Matching a request encoded twice is left to the WAF. The body is never read: see [From an advisory to
 Haprion](#from-an-advisory-to-haprion).
 
 **A range is written as a network or as one address.** `192.0.2.0/24` or `192.0.2.1`, never
@@ -2258,6 +2262,7 @@ application. Every advisory says so, and so does this manual.
 | block when the URI or path contains `X` | a deny rule, *Path match* *contains*, or a path list with *Match* *contains* |
 | block when the query or a parameter contains `X` | a deny rule, *Query contains* |
 | `RequestUri` contains `X` (path and query together) | the path, or both: one rule with *Path match* *contains* and one with *Query contains* |
+| a pattern with encoded characters (`%2e%2e%2f`, `%3Cscript`) | write it decoded (`../`, `<script`): Haprion decodes the request once, and a rule that holds `%XX` is refused when it is saved |
 | a regular expression | Haprion takes no patterns: find the literal text the expression must contain (below) |
 | block requests that carry header `X` | a deny rule, *Header* `X`, *Header match* *is present* |
 | block a method such as PUT | a deny rule with that method under *Methods* |

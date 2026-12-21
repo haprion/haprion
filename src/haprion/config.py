@@ -836,8 +836,9 @@ def _secure_yaml(path: Path, *, require_secure: bool) -> dict[str, Any]:
     try:
         loaded = safe_yaml.load(path.read_text(encoding="utf-8"), source=str(path))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        why = str(exc) if isinstance(exc, OSError) else f"{path}: {safe_yaml.failure(exc)}"
         raise ConfigError(
-            f"cannot read configuration file: {exc}", exit_code=exit_codes.UNAVAILABLE
+            f"cannot read configuration file: {why}", exit_code=exit_codes.UNAVAILABLE
         ) from exc
     return _mapping(loaded, str(path))
 

@@ -183,7 +183,7 @@ def _load(document: bytes, location: str) -> Reservations:
     try:
         loaded = safe_yaml.load(document.decode("utf-8"))
     except (UnicodeError, yaml.YAMLError) as exc:
-        raise ReservationError(f"{location} is not valid YAML: {exc}") from exc
+        raise ReservationError(f"{location}: {safe_yaml.failure(exc)}") from exc
     if loaded is None:
         return Reservations()
 

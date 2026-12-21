@@ -27,6 +27,19 @@ SafeLoader: type[yaml.SafeLoader] = getattr(yaml, "CSafeLoader", yaml.SafeLoader
 MERGE = "tag:yaml.org,2002:merge"
 
 
+class OurRefusal(yaml.constructor.ConstructorError):
+    """A refusal this module words itself, so its problem text is safe to say.
+
+    PyYAML's own problem texts quote the document: the tag `!secret`, the alias
+    `*secret`, the character found. These say only what is wrong, never what the
+    document holds.
+    """
+
+
+class UnreadableValue(yaml.YAMLError):
+    """A scalar the safe constructors could not build (a number past Python's limit, a date out of range)."""
+
+
 class _UniqueKeys(SafeLoader):  # type: ignore[misc, valid-type]
     """The safe loader, refusing a mapping that names one key twice.
 
@@ -46,10 +59,10 @@ class _UniqueKeys(SafeLoader):  # type: ignore[misc, valid-type]
             except TypeError:
                 continue  # an unhashable key; the base refuses it below
             if repeated:
-                raise yaml.constructor.ConstructorError(
+                raise OurRefusal(
                     "while reading a mapping",
                     node.start_mark,
-                    f"found the key {key!r} a second time; each key may be given once",
+                    "found a key a second time; each key may be given once",
                     key_node.start_mark,
                 )
             seen.add(key)
@@ -60,9 +73,11 @@ def failure(exc: Exception) -> str:
     """Why a document could not be read, as every tool says it: what is wrong and where.
 
     `not UTF-8 text at line N` for bytes that are not UTF-8, `not valid YAML at
-    line N: <what the parser found>` for a YAML error with a position, `not
-    valid YAML` for one without. One wording for every tool that reads a file
-    somebody wrote, so the line is always there to go to.
+    line N` for a YAML error that has a position, `not valid YAML` for one that
+    has none (a number too large to read). Only the line, and a reason this
+    module words itself: PyYAML's own reason quotes the document - the tag or
+    alias somebody wrote where a password was meant - and a refusal travels to
+    logs and to the `--json` answer a playbook reads.
     """
 
     if isinstance(exc, UnicodeDecodeError):
@@ -70,10 +85,12 @@ def failure(exc: Exception) -> str:
         line = (data.count(b"\n", 0, exc.start) if isinstance(data, bytes) else 0) + 1
         return f"not UTF-8 text at line {line}"
     if isinstance(exc, yaml.MarkedYAMLError):
-        mark = exc.problem_mark
+        mark = exc.problem_mark or exc.context_mark
         where = f" at line {mark.line + 1}" if mark else ""
-        problem = f": {exc.problem}" if exc.problem else ""
-        return f"not valid YAML{where}{problem}"
+        reason = f": {exc.problem}" if isinstance(exc, OurRefusal) and exc.problem else ""
+        return f"not valid YAML{where}{reason}"
+    if isinstance(exc, UnreadableValue):
+        return "not valid YAML: a value that cannot be read"
     return "not valid YAML"
 
 
@@ -88,7 +105,18 @@ def load(text: str | bytes, *, source: str = "YAML document", each_key_once: boo
     loader = _UniqueKeys if each_key_once else SafeLoader
     try:
         return yaml.load(text, Loader=loader)  # noqa: S506 - a safe loader, never yaml.Loader
+    except yaml.reader.ReaderError as exc:
+        # A character YAML does not allow. PyYAML says which one, and where only
+        # as an offset; this says the line and nothing from the document.
+        end = max(exc.position, 0) if isinstance(exc.position, int) else 0
+        line = text.count(b"\n", 0, end) if isinstance(text, bytes) else text.count("\n", 0, end)
+        raise OurRefusal(
+            None,
+            None,
+            "found a character a YAML document may not hold",
+            yaml.error.Mark(source, end, line, 0, None, 0),
+        ) from exc
     except ValueError as exc:
         # Scalar constructors can fail before the document reader sees a value
         # (in particular Python limits decimal integer conversions).
-        raise yaml.YAMLError(f"{source}: invalid scalar value") from exc
+        raise UnreadableValue(f"{source}: invalid scalar value") from exc

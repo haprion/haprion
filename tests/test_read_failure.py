@@ -1,7 +1,7 @@
 """Every tool that reads a file somebody wrote says what is wrong with it and where.
 
 `not UTF-8 text at line N` for bytes that are not UTF-8, `not valid YAML at line
-N: <what the parser found>` for a YAML error: one wording, from `safe_yaml.failure`,
+N` for a YAML error, with no word the file holds: one wording, from `safe_yaml.failure`,
 in each engine reader the apply tools and the publish go through.
 """
 
@@ -55,11 +55,11 @@ class EveryReaderNamesTheLine(unittest.TestCase):
             ):
                 read(BAD_UTF8)
 
-    def test_a_yaml_error_names_its_line_and_what_was_found(self) -> None:
+    def test_a_yaml_error_names_its_line_and_nothing_else(self) -> None:
         for reader in ("managed network", "cluster settings", "path list snapshot"):
             with (
                 self.subTest(reader=reader),
-                self.assertRaisesRegex(Exception, r"not valid YAML at line \d+: "),
+                self.assertRaisesRegex(Exception, r"not valid YAML at line 3$"),
             ):
                 READERS[reader](BAD_YAML)
 

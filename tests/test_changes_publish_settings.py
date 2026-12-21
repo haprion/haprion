@@ -318,7 +318,7 @@ class TheTerminalCommand(SettingsPublishFixture):
             )
 
         self.assertEqual(code, 65)
-        self.assertIn("not UTF-8", err.getvalue())
+        self.assertIn("settings.yaml: not UTF-8 text at line 2", err.getvalue())
 
     def test_set_publishes_through_the_helper_against_the_head_it_read(self) -> None:
         sent: list[dict[str, object]] = []

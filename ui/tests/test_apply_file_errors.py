@@ -48,7 +48,20 @@ class TheFileIsReadTheSameWayByEveryTool(unittest.TestCase):
             ):
                 read(self.written(f"{key}:\n  - name: a\n  - [unclosed\n".encode()))
 
-    def test_a_yaml_error_says_what_the_parser_found(self) -> None:
+    def test_a_yaml_error_quotes_nothing_the_file_holds(self) -> None:
+        """A password written without quotes is a tag, and a `*` is an alias: PyYAML quotes both."""
+
+        for tool, read, error, key in READERS:
+            for written, hidden in (
+                ("!Xq7mPw4zLk", "Xq7mPw4zLk"),
+                ("*hidden_anchor", "hidden_anchor"),
+            ):
+                with self.subTest(tool=tool, written=written), self.assertRaises(error) as raised:
+                    read(self.written(f"{key}: []\npassword: {written}\n".encode()))
+                self.assertNotIn(hidden, str(raised.exception))
+                self.assertIn("not valid YAML at line 2", str(raised.exception))
+
+    def test_a_key_given_twice_says_so(self) -> None:
         for tool, read, error, key in READERS:
             with (
                 self.subTest(tool=tool),

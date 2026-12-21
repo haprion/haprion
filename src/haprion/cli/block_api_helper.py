@@ -130,9 +130,14 @@ def prepare(cluster_id: str, name: str, *, policy_path: Path, require_secure: bo
     except ServerStateError as exc:
         raise Refused(exc.code, str(exc), exc.exit_code) from exc
     except (ConfigError, GitError, PublishError, ModelError, OSError, yaml.YAMLError) as exc:
+        why = (
+            f"{NETWORK_FILE}: {safe_yaml.failure(exc)}"
+            if isinstance(exc, yaml.YAMLError)
+            else str(exc)
+        )
         raise Refused(
             "dependency_unavailable",
-            f"cannot read the cluster's newest version: {exc}",
+            f"cannot read the cluster's newest version: {why}",
             exit_codes.NOT_FOUND,
         ) from exc
     return Placement(proxy, cluster, identity, networks)

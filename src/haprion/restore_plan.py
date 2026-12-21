@@ -369,7 +369,7 @@ def _network(
             # Netplan's file, read as netplan reads it.
             document = safe_yaml.load(_text(source, entry), each_key_once=False)
         except yaml.YAMLError as exc:
-            raise PlanError(f"{entry.path} is not valid YAML: {exc}") from exc
+            raise PlanError(f"{entry.path}: {safe_yaml.failure(exc)}") from exc
         found = _ethernet(document, entry.path)
         if found is None:
             files.append(_planned(entry))

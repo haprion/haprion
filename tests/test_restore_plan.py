@@ -621,5 +621,5 @@ class ANodesOwnNetplanFile(Planning):
     def test_a_file_that_is_not_yaml_says_why(self) -> None:
         files = {**FILES, "/etc/netplan/50-cloud-init.yaml": ("network: [\n", 0o600)}
 
-        with self.assertRaisesRegex(PlanError, "is not valid YAML: .+"):
+        with self.assertRaisesRegex(PlanError, r"50-cloud-init.yaml: not valid YAML at line 2"):
             restore_plan.build(self.source(files), "new_vm", TARGET)

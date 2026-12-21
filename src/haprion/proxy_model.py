@@ -2308,7 +2308,7 @@ def read_document(name: str, document: bytes) -> dict[str, Any]:
     try:
         loaded = safe_yaml.load(document.decode("utf-8"))
     except (UnicodeError, yaml.YAMLError) as exc:
-        raise ModelError(f"{name}: the proxy object is not valid YAML: {exc}") from exc
+        raise ModelError(f"{name}: the proxy object is {safe_yaml.failure(exc)}") from exc
     try:
         return _mapping(loaded, name)
     except ConfigError as exc:

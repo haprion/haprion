@@ -93,9 +93,10 @@ def read_document(path: Path) -> dict[str, Any]:
     try:
         loaded = safe_yaml.load(path.read_text(encoding="utf-8"), source=str(path))
     except (OSError, yaml.YAMLError) as exc:
+        why = str(exc) if isinstance(exc, OSError) else f"{path}: {safe_yaml.failure(exc)}"
         raise RegistryError(
             "dependency_unavailable",
-            f"cannot read the registry: {exc}",
+            f"cannot read the registry: {why}",
             exit_code=exit_codes.CONFIG,
         ) from exc
     if not isinstance(loaded, dict):

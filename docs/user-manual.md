@@ -1821,7 +1821,8 @@ publish.
 
 An object can refuse visitors by their address, by what a request asks for, and by the size of what it
 sends. *Denied*, *Denied paths*, *Deny rules* and *Never blocked* are in the *Access* group of the object's form (*Edit* on
-the proxy's page, or *New proxy*), below *Reachable from*; *Max request body* is in the *Limits* group
+the proxy's page, or *New proxy*), below *Reachable from*; *Max request body*, *Max path length* and *Max
+query length* are in the *Limits* group
 ([An http or https object, field by field](#an-http-or-https-object-field-by-field)):
 
 - **Denied** (http, https and tcp). *Denied — groups* and *Denied — addresses* name who is refused: groups
@@ -1829,17 +1830,22 @@ the proxy's page, or *New proxy*), below *Reachable from*; *Max request body* is
   *deny*; it starts as *log only*, so nobody is refused until it is *deny*.
 - **Denied paths** (http and https) are paths the whole object refuses, such as `/.env` or
   `/wp-login.php`, which only scanners ask for. *Denied paths — lists* chooses [path lists](#path-lists)
-  from *Settings*, and *Denied paths — paths* takes the object's own, one per line. Each path refuses itself
-  and everything under it, read as a rule's path is read (below). *Denied paths — mode* is *log only*,
+  from *Settings*, and *Denied paths — paths* takes the object's own, one per line. Each of its own paths
+  refuses itself and everything under it, read as a rule's path is read (below); a list matches as its own
+  *Match* says (*prefix* or *contains*). *Denied paths — mode* is *log only*,
   *deny* or *deny and block the address*; *Block for* says how long, and is greyed outside that mode. Left out, it is the object's *Dynamic blocking*
   *Block for*, or `30m` without one, as for a rule.
 - **Max request body** (http and https) is the largest body a request may declare, such as `10m`.
+- **Max path length** and **Max query length** (http and https) are the most characters the path and the
+  query may have, as sent.
 - **Deny rules** (http and https) are tried in order, and any one of them is enough. *Add rule* adds one
   and *Remove rule* drops it. A rule has a *Name*, a *Mode* (*log only*, *deny* or *deny and block the
   address*), and the conditions it names:
-  - a *Path*, with its *Path match* (*prefix* or *exact*);
+  - a *Path*, with its *Path match* (*prefix*, *exact* or *contains*);
   - one or more *Methods*;
-  - a *Header*, with its *Header match* (*equals*, *prefix* or *contains*) and *Header value*;
+  - *Query contains*, a piece of text the query must contain;
+  - a *Header*, with its *Header match* (*equals*, *prefix*, *contains* or *is present*) and *Header value*,
+    which *is present* greys;
   - a *Source*. *Not from these sources* turns the source around.
 
 When the group is closed, its line counts the rules that only look and those that refuse - *1 logging*,
@@ -1862,16 +1868,26 @@ deny_rules:                      # http only; tried in order, any one is enough
     mode: deny
     path: /admin                 # prefix by default; match: exact for one path
     methods: [POST, PUT]
-    header: {name: User-Agent, contains: sqlmap}   # equals, prefix or contains
+    header: {name: User-Agent, contains: sqlmap}   # equals, prefix, contains or present: true
     source: [office]
     source_negate: true          # all but these sources; needs source
+  - name: winsxs
+    mode: log
+    path: winsxs
+    match: contains              # anywhere in the path
+  - name: traversal-query
+    mode: log
+    query: {contains: '..\'}    # anywhere in the query
 max_request_body: 10m            # http only; k, m and g are 1024-based
+max_path_length: 2048            # http only; characters as sent, 1 to 15000
+max_query_length: 4096           # http only; after the ?, as sent
 ```
 
 Every condition a rule names must hold. *Not from these sources* (`source_negate`) turns the source into
 "from anywhere but these". The rule above therefore refuses a POST or PUT under `/admin`, whose User-Agent
 contains `sqlmap`, from anyone outside `office`. A rule that names no condition is refused, since it would
-refuse everything the object serves. Header values are matched as plain text, never as patterns.
+refuse everything the object serves. Header values are matched as plain text, never as patterns, and in the
+case they are written. *is present* refuses a request that carries the header at all, empty or not.
 
 **A rule's path is read the way the least strict backend would read it.** Different web servers read the
 same path differently, and an attacker picks the spelling that slips past the rule. So before matching, the
@@ -1899,6 +1915,19 @@ Browsers send none of them. A request with no path at all, such as `OPTIONS *`, 
 
 Write a rule's own path decoded: without `%`, `//`, `;`, `.` or `..`, and with no segment ending in a dot.
 Its case does not matter.
+
+**Contains finds a piece of text anywhere in the path.** With *Path match* *contains*, the *Path* is a piece
+of text, not a path: `winsxs`, `/(x(` or `"`. It is looked for twice, in the path only decoded and made lower
+case, and in the path read as above, and either is a hit: `/.../` disappears when the path is read as above,
+and `/ab;x/c` only becomes `/ab/c` that way. The piece of text may hold `"` and letters outside ASCII, which
+keep their case (only A to Z are made lower case); it may not hold `'`, a control character or a line break,
+start with `#` or a space, or end with a space. The query is not part of the path.
+
+**Query contains reads the query string**, everything after the `?`, decoded once with `+` read as a space
+and made lower case as the path is. A query with a `%` that does not decode - `?p=%u0027`, a last `%`, `%00`
+- is answered 400 and recorded `query-chars:deny` on an object with a refusing rule that has *Query
+contains* (`query-chars:log` when all of them only look). The body is never read: see [From an advisory to
+Haprion](#from-an-advisory-to-haprion).
 
 **A range is written as a network or as one address.** `192.0.2.0/24` or `192.0.2.1`, never
 `192.0.2.1/24`: every list that takes ranges - *Reachable from*, *Denied*, a rule's *Source*, an
@@ -1994,6 +2023,12 @@ everything that comes through the proxy. A request from the proxy with no header
 
 **The body limit holds the declared size.** A request that states how long its body is gets a 413
 (`body-limit:deny`) when that is more than *Max request body*.
+
+**Length limits count what was sent.** *Max path length* is the path's length before any decoding, and
+*Max query length* the query's, without the `?`. A request over either gets a 414, recorded
+`path-length:deny` or `query-length:deny`; one exactly at the limit is served. HAProxy itself refuses a
+request whose line and headers do not fit its buffer (16 kB by default), so a limit over about 15 000 would
+never be reached; 15 000 is the highest Haprion takes.
 
 A chunked request states no length, and HAProxy sees only what fits in its buffer (16 kB by default,
 `tune.bufsize`). Such a body is refused if what has arrived is already over the limit. Otherwise it is let
@@ -2154,9 +2189,12 @@ worth refusing depends on what the sites run.
 
 - *Name* is the list's name under *Denied paths — lists*: lowercase letters, digits and `-`, at most 40.
 - *Description* is for whoever opens the list next.
-- *Paths* takes one path per line, at most 500, each matched as a prefix: `/wp-admin` refuses
-  `/wp-admin` and everything under it. Write a path decoded, as a rule's: without `%`, `//`, `;`, `.` or
-  `..`. `/` alone is refused, since it would refuse everything.
+- *Match* is *prefix* or *contains*, for the whole list; a new list is *prefix*.
+- *Paths* takes one entry per line, at most 500. With *prefix*, each is a path, matched as a prefix:
+  `/wp-admin` refuses `/wp-admin` and everything under it. Write a path decoded, as a rule's: without `%`,
+  `//`, `;`, `.` or `..`. `/` alone is refused, since it would refuse everything. With *contains*, each is a
+  piece of text found anywhere in the path, as a rule's *contains* is ([Access rules](#access-rules)):
+  `winsxs`, `/(x(`, `/.../`.
 
 **A list goes out with a publish.** A path list is configuration you write, so it follows the published
 version, a revert and the change history like the objects do. *Save* stores the list on the manager, and
@@ -2191,7 +2229,182 @@ path_lists:
   - name: scanners
     description: Paths only scanners ask for
     paths: [/.env, /.git, /wp-login.php]
+  - name: url-fragments
+    description: Text no real request has in its path
+    match: contains              # prefix when left out
+    paths: [winsxs, /(x(, /.../]
 ```
+
+### From an advisory to Haprion
+
+A vendor publishes a vulnerability before most sites can install the fix. The advisory, or a WAF vendor's
+write-up of it, usually says how to stop the attack in front of the application. Haprion can do much of that
+with an object's own fields, but the advisory is written for other products. This section translates.
+
+**First, install the fix.** A rule in front of the application buys time; it does not repair the
+application. Every advisory says so, and so does this manual.
+
+**What the advisory says, and where it goes in Haprion:**
+
+| The advisory says | In Haprion |
+|---|---|
+| install the update, restart | always first; the rule is for the days before |
+| a CRS rule ID, a rule set version, a paranoia level | the object's *WAF* group: the CRS version Haprion installed, *Paranoia*, the exceptions |
+| enable a vendor's managed rule (Azure 99001022, a Cloudflare or Akamai rule) | that rule is the vendor's own and is not part of CRS; there is nothing to enable |
+| block when the URI or path contains `X` | a deny rule, *Path match* *contains*, or a path list with *Match* *contains* |
+| block when the query or a parameter contains `X` | a deny rule, *Query contains* |
+| `RequestUri` contains `X` (path and query together) | the path, or both: one rule with *Path match* *contains* and one with *Query contains* |
+| a regular expression | Haprion takes no patterns: find the literal text the expression must contain (below) |
+| block requests that carry header `X` | a deny rule, *Header* `X`, *Header match* *is present* |
+| block a method such as PUT | a deny rule with that method under *Methods* |
+| limit the URL length | *Max path length* or *Max query length* under *Limits* |
+| block these addresses | *Denied* or a [blocklist](#blocklists) |
+| a ModSecurity `SecRule` | cannot be pasted; CRS in the WAF is the rule set Haprion runs |
+
+**Reading a regular expression.** Most expressions in an advisory are a list of alternatives:
+`("|“|”)` means "any of these three characters". Each alternative becomes one line in a path list with
+*Match* *contains*, and any line is enough. An expression that requires several things in a row (a quote,
+then a comma, then digits) cannot be written as one line. Pick the part that real visitors never send and
+match that alone, in *log only* first.
+
+**Look before refusing.** Every example below starts in *log only*. Each ends with requests that show what
+it refuses once it is set to *deny* and what it still serves; a header a request carries is in brackets. Watch the traffic page for a few days:
+what the rule would have refused shows with its name and `:log`. Switch to *deny* when nothing real shows.
+
+#### Walking through one advisory: NemesIIS
+
+Microsoft's Azure WAF guidance for NemesIIS (CVE-2026-142748, ASP.NET on .NET Framework) is a good example,
+because it has all three kinds of advice in one page:
+https://techcommunity.microsoft.com/blog/azurenetworksecurityblog/addressing-nemesiis-cve-2026-142748-upgrade-guidance-and-azure-waf-mitigations/4580359
+
+1. *"Apply the latest .NET Framework security update ... and restart."* Do this first.
+2. *"If you are using DRS 2.2, 2.1, or 2.0, managed rule 99001022 is available."* DRS is Azure's own rule
+   set, and rule 99001022 exists only there. Nothing in Haprion corresponds to it.
+3. *"If you are using CRS 3.2, DRS 2.1 or DRS 2.2, apply the following custom rule."* This sentence mentions
+   CRS, which is the rule set Haprion runs, so it is easy to read as "turn on a CRS rule". It means the
+   opposite: the version of the rule set an Azure gateway runs, and a custom rule *because* that rule set does
+   not stop the attack. The JSON blocks that follow are Azure's format. None of them can be pasted into
+   Haprion.
+4. The custom rule has several conditions, and Azure requires all of them. The first one is:
+
+   ```text
+   (["\x{201c}\x{201d}\x{ff02}]|\x{e2}\x{80}\x{9c}|(?i:%u(0022|201[cd]|ff02)))
+   ```
+
+   It means "a quotation mark": `"`, `“`, `”` or `＂`, the same `“` written as bytes, or IIS's `%u` spelling
+   of them. On its own, in the query, it would refuse every search with a quote in it. But Microsoft writes
+   that the attack is in the *path*: *"a request whose URL path contains specially crafted characters, such
+   as encoded quotation marks or line separators"*. Real visitors almost never send a quotation mark in a
+   path, so the four characters alone are enough.
+
+5. In Haprion: a path list under *Settings → Path lists*, *Match* *contains*, with one character per line.
+   The `%u` spellings need no line: a path with a `%` that does not decode is already answered 400
+   (`path-chars:deny`) on an object with a refusing path rule. Line separators have no line either; a control
+   character such as `%0a` is refused the same way, and a field cannot hold the others.
+
+Other write-ups of the same attack name more of what the requests look like: an ASP.NET cookieless-session
+segment `/(X(...))/`, the Windows component store `WinSxS` in the path, repeated `/.../` segments, and paths
+longer than 259 characters (Huntress, https://www.huntress.com/blog/nemesiis-exploitation-iis-aspnet;
+CrowdSec, https://www.crowdsec.net/vulntracking-report/cve-2026-142748-net-framework-nemesiis-rce-exploitation).
+Together, on the object in front of the ASP.NET site:
+
+```yaml
+path_lists:
+  - name: nemesiis
+    description: NemesIIS request markers
+    match: contains
+    paths: ['"', "“", "”", "＂", "/(x(", winsxs, /.../]
+```
+
+```yaml
+deny_paths:
+  mode: log
+  lists: [nemesiis]
+```
+
+```text
+GET /a%22b/default.aspx                 -> refused
+GET /(X(1))/default.aspx                -> refused
+GET /Windows/WinSxS/x/default.aspx      -> refused
+GET /a/.../b/default.aspx               -> refused
+GET /products/default.aspx?q=%22blue%22 -> served
+GET /products/default.aspx              -> served
+```
+
+The examples show what *deny* does; in *log only* each is served and recorded. An application that uses
+cookieless sessions sends `/(X(` itself: leave that line out there.
+
+For the long paths, *Max path length* `259` under *Limits* refuses anything longer with a 414
+(`path-length:deny`). A limit has no *log only*, so look on the traffic page for long paths from real
+visitors before setting it.
+
+#### More examples
+
+**n8n, unauthenticated file access through forms (CVE-2026-21858).** The vendor's temporary advice is to
+*"restrict or disable publicly accessible webhook and form endpoints until upgrading"*
+(https://github.com/n8n-io/n8n/security/advisories/GHSA-v4pr-fm98-w9pg). These are n8n's default paths for
+them. A prefix refuses a path and everything under it, but `/form` does not cover `/form-test`, so each is a
+line:
+
+```yaml
+path_lists:
+  - name: n8n-public
+    description: n8n form and webhook endpoints
+    paths: [/form, /form-test, /form-waiting, /webhook, /webhook-test, /webhook-waiting]
+```
+
+```yaml
+deny_paths:
+  mode: log
+  lists: [n8n-public]
+```
+
+```text
+GET /form/example                       -> refused
+GET /webhook-test/example               -> refused
+GET /home/workflows                     -> served
+```
+
+Webhooks that third parties call stop as well. To let some senders through, write deny rules on the same
+paths instead, with their addresses in *Source* and *Not from these sources* ticked.
+
+**Apache Tomcat, partial PUT (CVE-2025-24813).** The attack needs partial PUT, which Tomcat allows by default
+(https://tomcat.apache.org/security-10.html). A site that is not written to by PUT can refuse the method:
+
+```yaml
+deny_rules:
+  - name: no-put
+    mode: log
+    methods: [PUT]
+```
+
+```text
+PUT /example-upload                     -> refused
+GET /example-upload                     -> served
+```
+
+**Next.js, middleware bypass (CVE-2025-29927).** If the site cannot be updated, the vendor says to *"prevent
+external user requests which contain the `x-middleware-subrequest` header from reaching your Next.js
+application"* (https://github.com/vercel/next.js/security/advisories/GHSA-f82v-jwr5-mffw). Whatever the value:
+
+```yaml
+deny_rules:
+  - name: next-subrequest
+    mode: log
+    header: {name: x-middleware-subrequest, present: true}
+```
+
+```text
+GET / [x-middleware-subrequest: x]      -> refused
+GET / [x-middleware-subrequest: ]       -> refused
+GET /                                   -> served
+```
+
+**What these rules see.** A path is decoded once and made lower case before matching, and a query is decoded
+once with `+` read as a space. Only the letters A to Z change case: `É` and `é` are different, so write
+letters outside ASCII as the attack writes them. The body is never read. An application that reads a
+parameter from the query or from a form body alike, as ASP.NET's `Request["name"]` does, can be sent the same
+attack in the body; *Query contains* does not see it, and the WAF does.
 
 ### A sign-in or bot check in front of an application
 
@@ -6821,6 +7034,14 @@ directory. `RELEASES_KEPT` in the command's environment changes the number (at l
 These gaps are not on the way to being filled. Each one is either impossible without changing something
 the manager does not own, or left out because the alternative is better done elsewhere. The details are
 in the section linked.
+
+- **A rule takes no regular expression, and no ModSecurity rule can be pasted.** Paths, queries and header
+  values are plain text; an advisory's expression becomes the literal pieces of text it requires, and CRS in
+  the WAF is the rule set for the rest ([From an advisory to Haprion](#from-an-advisory-to-haprion)).
+- **Query contains does not read the body.** A parameter an application reads from a form body as well as
+  from the query passes a query rule when it is sent in the body; the WAF reads both.
+- **Letters outside A to Z are matched in the case they are written.** HAProxy makes only ASCII letters
+  lower case, so a rule on `é` misses `É` ([Access rules](#access-rules)).
 
 - **A rule of several steps names a part of the request only when its steps do.** For 931130, 932200 and
   932240 the part is the member that made the rule hit; for a rule whose steps name none, 920450 among them,

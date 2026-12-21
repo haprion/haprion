@@ -172,6 +172,29 @@ class TheFormWritesTheRules(EditorTestCase):
                 if not saved:
                     self.assertIn("write a space", answer.text)
 
+    def test_an_invisible_character_is_refused_in_a_fragment_and_a_header_value(self) -> None:
+        client = self.editor()
+        for field, extra in (
+            ("rule_path", {"rule_match": ["contains"]}),
+            ("rule_query", {}),
+            ("rule_header_value", {"rule_header": ["X-A"], "rule_header_match": ["contains"]}),
+        ):
+            for value in ("a\u00a0b", "a\u200bb", "\u3000"):
+                with self.subTest(field=field, value=value):
+                    self.saved.clear()
+                    answer = self.submit(
+                        client,
+                        "/proxies/alpha/shop/edit",
+                        action="save",
+                        rule_index=["0"],
+                        rule_name=["probe"],
+                        rule_methods=["0:POST"],
+                        **{"rule_match": ["prefix"], **extra, field: [value]},
+                    )
+                    self.assertEqual(answer.status_code, 200)
+                    self.assertFalse(self.saved)
+                    self.assertIn("invisible character", answer.text)
+
     def test_fragments_are_checked_before_trimming(self) -> None:
         client = self.editor()
         for field in ("rule_path", "rule_query"):

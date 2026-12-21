@@ -42,6 +42,7 @@ from haprion.proxy_model import (
     Proxy,
     denied_fragment,
     denied_paths,
+    invisible_character,
 )
 
 OPERATION = "path_list_apply"
@@ -218,10 +219,13 @@ def blank_row(row: str, match: object = "prefix") -> bool:
     A path is written without its ends' whitespace, so a row of any is empty.
     A fragment may not carry spaces at its ends, so a row of only spaces is
     empty, and a row with any other character is an entry to be read (and
-    refused if it is a control).
+    refused if it is a control). A row of only no-break spaces, zero-width
+    characters or other invisible ones is such an entry, and is refused, not
+    skipped as if nothing were there.
     """
 
-    return not (row.strip() if checked_match(match) == "prefix" else row.strip(" "))
+    text = row.strip() if checked_match(match) == "prefix" else row.strip(" ")
+    return not text and invisible_character(row) is None
 
 
 def lines(text: str, *, match: object = "prefix") -> list[str]:
@@ -233,7 +237,7 @@ def lines(text: str, *, match: object = "prefix") -> list[str]:
         raise PathListError(f"line {number}: a Unicode line break is not allowed")
     rows = text.replace("\r\n", "\n").split("\n")
     if kind == "prefix":
-        return [line.strip() for line in rows if not blank_row(line, kind)]
+        return [line.strip() or line for line in rows if not blank_row(line, kind)]
     return [line for line in rows if not blank_row(line, kind)]
 
 

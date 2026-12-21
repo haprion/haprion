@@ -670,6 +670,18 @@ class ListMatches(unittest.TestCase):
                 "sample", path_lists.lines("a\n x\n", match="contains"), match="contains"
             )
 
+    def test_a_row_of_only_invisible_characters_is_an_entry_to_refuse_not_a_blank_row(self) -> None:
+        for match in ("prefix", "contains"):
+            for character in ("\xa0", "\u3000", "\u200b", "\ufeff", "\u202e"):
+                with self.subTest(match=match, character=character):
+                    self.assertFalse(path_lists.blank_row(character, match))
+                    self.assertFalse(path_lists.blank_row(f" {character} ", match))
+                    rows = path_lists.lines(f"/a\n{character}\n/b", match=match)
+                    self.assertEqual(len(rows), 3)
+                    with self.assertRaisesRegex(path_lists.PathListError, r"paths\[1\]"):
+                        path_lists.path_list("sample", rows, match=match)
+            self.assertTrue(path_lists.blank_row("  ", match))
+
     def test_no_row_refuses_every_path_through_any_reader(self) -> None:
         """`/` begins and holds every path: refused as a prefix and as a fragment, wherever it is read."""
 

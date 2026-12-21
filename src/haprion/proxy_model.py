@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import encodings.idna
 import re
+import unicodedata
 import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -3486,6 +3487,32 @@ _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrst
 
 _PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 
+#
+# Text HAProxy compares byte for byte, which a person copies out of a web page:
+# a no-break space or a zero-width space looks like nothing or like a space and
+# is neither, so the rule that holds one meets only a request that holds the
+# same bytes. Format characters (zero-width, bidirectional controls, a byte
+# order mark), line and paragraph separators, and every space but U+0020.
+#
+_INVISIBLE_CATEGORIES = frozenset({"Cf", "Zl", "Zp", "Zs"})
+
+
+def invisible_character(text: str) -> str | None:
+    """The first character in `text` a person cannot see as what it is, as `U+200B`, or None."""
+
+    for character in text:
+        if character != " " and unicodedata.category(character) in _INVISIBLE_CATEGORIES:
+            return f"U+{ord(character):04X}"
+    return None
+
+
+def _refuse_invisible(text: str, location: str) -> None:
+    found = invisible_character(text)
+    if found is not None:
+        raise ModelError(
+            f"{location} holds an invisible character ({found}): retype the text without it"
+        )
+
 
 def read_fragment(value: object, location: str, *, query: bool = False) -> str:
     """A literal for a single-quoted ACL or a line in a pattern file.
@@ -3498,6 +3525,7 @@ def read_fragment(value: object, location: str, *, query: bool = False) -> str:
         raise ModelError(f"{location} must be text of 1 to 256 characters")
     if value.startswith((" ", "#")) or value.endswith(" "):
         raise ModelError(f"{location} may not start with # or have leading or trailing spaces")
+    _refuse_invisible(value, location)
     if CONTROL_IN_VALUE.search(value) or any(c in value for c in ("'", "\x85", "\u2028", "\u2029")):
         raise ModelError(f"{location} may not contain line breaks, controls or a single quote")
     try:
@@ -3650,6 +3678,7 @@ def _header_condition(value: Any, location: str) -> HeaderCondition | None:
         raise ModelError(
             f"{location}.{match} may not contain line breaks, control characters or a single quote"
         )
+    _refuse_invisible(text, f"{location}.{match}")
     #
     # HAProxy trims the ends of the whole header value before it compares, not
     # the text it is compared with. So a leading space can never be matched by

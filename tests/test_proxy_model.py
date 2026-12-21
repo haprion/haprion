@@ -11,7 +11,9 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import json
+import re
 import unittest
+from collections.abc import Callable
 from typing import Any
 
 from haprion.generate import _header_lines
@@ -1002,6 +1004,65 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
                 with self.subTest(reader=reader.__name__, value=value):
                     reader(value)
         rule_query("union select")
+
+    def test_a_character_nobody_can_see_is_refused_where_text_is_compared_byte_for_byte(
+        self,
+    ) -> None:
+        """Format characters, line and paragraph separators and every space but U+0020, in every reader."""
+
+        from haprion.path_lists import PathListError, checked_paths
+
+        def rule_path(value: str) -> None:
+            self.load(
+                "deny_rules: "
+                + json.dumps([{"name": "sample", "path": value, "match": "contains"}])
+            )
+
+        def rule_query(value: str) -> None:
+            self.load(
+                "deny_rules: " + json.dumps([{"name": "sample", "query": {"contains": value}}])
+            )
+
+        def path_list(value: str) -> None:
+            checked_paths([value], match="contains")
+
+        def header(match: str) -> Callable[[str], None]:
+            def read(value: str) -> None:
+                self.load(
+                    "deny_rules: "
+                    + json.dumps([{"name": "sample", "header": {"name": "X-A", match: value}}])
+                )
+
+            read.__name__ = f"header_{match}"
+            return read
+
+        readers: tuple[tuple[Callable[[str], None], type[Exception]], ...] = (
+            (rule_path, ModelError),
+            (rule_query, ModelError),
+            (path_list, PathListError),
+            (header("equals"), ModelError),
+            (header("prefix"), ModelError),
+            (header("contains"), ModelError),
+        )
+        invisible = {
+            "Cf": ("\u200b", "\ufeff", "\u202e", "\u00ad", "\u2066"),
+            "Zs": ("\u00a0", "\u3000", "\u2003", "\u202f", "\u2009"),
+            "Zl": ("\u2028",),
+            "Zp": ("\u2029",),
+        }
+        for reader, error in readers:
+            for category, characters in invisible.items():
+                for character in characters:
+                    named = f"U+{ord(character):04X}"
+                    for text in (f"a{character}b", f"a{character}", f"{character}a", character):
+                        with (
+                            self.subTest(reader=reader.__name__, category=category, text=text),
+                            self.assertRaisesRegex(error, re.escape(f"invisible character ({named})")),
+                        ):
+                            reader(text)
+            for fine in ("a b", "AbÉ", "日本"):
+                with self.subTest(reader=reader.__name__, fine=fine):
+                    reader(fine)
 
     def test_malformed_conditions_do_not_fall_back_to_methods(self) -> None:
         for condition in (

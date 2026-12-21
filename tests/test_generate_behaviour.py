@@ -3409,6 +3409,14 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                     self.assertEqual(self.ask(path + query, host="manyquery.example.com"), expected)
         self.assertEqual(self.ask("/p4?x=token4", host="manyquery.example.com"), (403, "q4:deny"))
 
+    def test_a_lone_percent_in_a_path_is_refused_on_an_object_with_a_path_rule(self) -> None:
+        """The manual says so: a browser sends `/sale/50%off` as written, and it is 400 for the object."""
+
+        host = "guardpath.example.com"
+        self.assertEqual(self.ask("/sale/50%off", host=host), (400, "path-chars:deny"))
+        self.assertEqual(self.ask("/sale/50%25off", host=host), (200, ""))
+        self.assertEqual(self.ask("/sale/50%off", host="guardbare.example.com"), (200, ""))
+
     def test_fragments_read_both_path_forms_once(self) -> None:
         host = "fragments.example.com"
         for i, (_, target) in enumerate(FRAGMENTS):

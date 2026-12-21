@@ -1913,7 +1913,10 @@ Three kinds of path are answered 400 on an object with a refusing path rule, den
   `path-chars:deny`.
 
 When the object's path rules only look, and it has no path limit, these are recorded with `:log` instead.
-Browsers send none of them. A request with no path at all, such as `OPTIONS *`, goes on to the backend.
+Browsers send none of the first two, but they do send a lone `%` as it was written: Chromium sends `/sale/50%off`
+untouched. On an object with a refusing path rule that is answered 400 for every path of the object, not only the rule's,
+because a path that does not decode cannot be compared with the rule's path, and that is how a rule would be walked around.
+Write such a link with `%25`: `/sale/50%25off`. A request with no path at all, such as `OPTIONS *`, goes on to the backend.
 
 Write a rule's own path decoded: without `%`, `//`, `;`, `.` or `..`, and with no segment ending in a dot.
 Its case does not matter.
@@ -1923,7 +1926,8 @@ of text, not a path: `winsxs`, `/(x(` or `"`. It is looked for twice, in the pat
 case, and in the path read as above, and either is a hit: `/.../` disappears when the path is read as above,
 and `/ab;x/c` only becomes `/ab/c` that way. The piece of text may hold `"` and letters outside ASCII, which
 keep their case (only A to Z are made lower case); it may not hold `'`, a control character or a line break,
-start with `#` or a space, or end with a space. It is 1 to 256 characters, and `/` alone is refused: every path
+start with `#` or a space, or end with a space, or hold an invisible character: a no-break space, a zero-width space
+or another space or format character, copied from a web page, which is refused by its code point (`U+00A0`). It is 1 to 256 characters, and `/` alone is refused: every path
 holds it. The query is not part of the path.
 
 **Query contains reads the query string**, everything after the `?`, decoded once with `+` read as a space

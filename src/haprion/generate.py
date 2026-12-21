@@ -316,7 +316,7 @@ RETRIES = 3
 # logged; an object in `mode: log` lets a request through when the engine does
 # not answer, whatever `on_engine_error` says.
 #
-GENERATOR_LEVEL = 6
+GENERATOR_LEVEL = 7
 
 # A second, opt-in stream. The ordinary `option httplog` output is deliberately
 # untouched: this profile applies only to the additional per-frontend log
@@ -3642,7 +3642,7 @@ def _rule_block(
     ]
 
 
-def _verdict(condition: str, name: str, mode: str) -> list[str]:
+def _verdict(condition: str, name: str, mode: str, *, status: int = 403) -> list[str]:
     """What a matched rule does, and the name it leaves on the traffic record.
 
     A logged match keeps the first rule that met the request, so the record
@@ -3662,7 +3662,7 @@ def _verdict(condition: str, name: str, mode: str) -> list[str]:
     #
     return [
         f"    http-request set-var(txn.rule) str({name}:deny) if {condition}",
-        f"    http-request deny deny_status 403 if {condition}",
+        f"    http-request deny deny_status {status} if {condition}",
     ]
 
 
@@ -3767,6 +3767,12 @@ def _access_path_rules(proxy: Proxy, host: str) -> list[str]:
     return lines
 
 
+def _fragment_pattern(fragment: str) -> str:
+    # Quoting alone does not stop ACL option parsing.
+    end_options = "-- " if fragment.startswith("-") else ""
+    return f"{end_options}'{fragment}'"
+
+
 def _access_rules(
     proxy: Proxy, networks: Mapping[str, Sequence[str]], host: str, trusted: bool
 ) -> list[str]:
@@ -3783,6 +3789,11 @@ def _access_rules(
         lines.extend(_address_acl(acl, fetch, proxy.deny_from.sources, networks))
         lines.extend(_verdict(f"{host} {acl}", "deny-from", proxy.deny_from.mode))
     lines.extend(_access_path_rules(proxy, host))
+    queries = [rule for rule in proxy.deny_rules if rule.query_contains is not None]
+    if queries:
+        mode = "log" if all(rule.mode == "log" for rule in queries) else "deny"
+        malformed = f"{host} {{ query -m found }} !{{ query,url_dec(1) -m found }}"
+        lines.extend(_verdict(malformed, "query-chars", mode, status=400))
     exempt_source = exempt_forwarded = ""
     if proxy.blocks_on_match:
         exempt, exempt_source, exempt_forwarded = _block_exempt(proxy, networks, forwarded=trusted)
@@ -3829,6 +3840,15 @@ def _access_rules(
                 # Every path, as for a route: the host alone says it.
                 #
                 pass
+            elif rule.path_match == "contains":
+                # A decoded /.../ disappears during normalization, but only
+                # normalization reveals /ab/c in /ab;x/c. Either is a hit.
+                pattern = _fragment_pattern(rule.path)
+                lines += [
+                    f"    acl {acl} path,url_dec,lower -m sub {pattern}",
+                    f"    acl {acl} {ACCESS_PATH} -m sub {pattern}",
+                ]
+                condition.append(acl)
             elif rule.path_match == "exact":
                 lines += [
                     f"    acl {acl} {ACCESS_PATH} -m str {rule.path.lower()}",
@@ -3845,16 +3865,21 @@ def _access_rules(
             acl = _acl_name(proxy.name, f"{prefix}-method")
             lines.append(f"    acl {acl} method {' '.join(rule.methods)}")
             condition.append(acl)
+        if rule.query_contains is not None:
+            acl = _acl_name(proxy.name, f"{prefix}-query")
+            pattern = _fragment_pattern(rule.query_contains)
+            lines.append(f"    acl {acl} query,url_dec(1),lower -m sub {pattern}")
+            condition.append(acl)
         if rule.header is not None:
             acl = _acl_name(proxy.name, f"{prefix}-header")
             #
             # `req.fhdr`, not `req.hdr`: the latter splits a value at its
             # commas, so `contains` would never see a value that has one.
             #
-            flag = HEADER_MATCH_FLAGS[rule.header.match]
-            lines.append(
-                f"    acl {acl} req.fhdr({rule.header.name}) -m {flag} '{rule.header.value}'"
-            )
+            test = "found"
+            if rule.header.match != "present":
+                test = f"{HEADER_MATCH_FLAGS[rule.header.match]} '{rule.header.value}'"
+            lines.append(f"    acl {acl} req.fhdr({rule.header.name}) -m {test}")
             condition.append(acl)
         if rule.sources:
             acl = _acl_name(proxy.name, f"{prefix}-source")

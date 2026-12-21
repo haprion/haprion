@@ -24,6 +24,7 @@ import base64
 import contextlib
 import fnmatch
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -2867,6 +2868,21 @@ class AdvancedConfigDoesWhatItsPlacementSays(unittest.TestCase):
         self.assertEqual(answer, b"")
 
 
+FRAGMENTS = (
+    ('"', "/%22"),
+    ("“", "/%E2%80%9C"),
+    ("”", "/%E2%80%9D"),
+    ("＂", "/%EF%BC%82"),
+    ("/(x(", "/a/%28X%28"),
+    ("/.../", "/a/%2e%2e%2e/b"),
+    ("winsxs", "/Win%53xS/a"),
+    ("/ab/c", "/ab;x/c"),
+    ("-i", "/a-i"),
+    ("$x", "/%24x"),
+    ("%x", "/%25x"),
+    ("a#b", "/a%23b"),
+)
+
 GUARDED = """
 schema: 1
 name: guarded
@@ -2997,8 +3013,58 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
         cls.port = free_port()
         cls.directory = tempfile.TemporaryDirectory()
         root = Path(cls.directory.name)
+        template = GUARDED.split("deny_from:")[0] + "{extra}\nroutes:" + GUARDED.split("routes:")[1]
+        conditions = (
+            (
+                "fragments",
+                "deny_rules:\n"
+                + "".join(
+                    f"  - name: part{i}\n    mode: deny\n    match: contains\n    path: '{fragment}'\n"
+                    for i, (fragment, _) in enumerate(FRAGMENTS)
+                ),
+            ),
+            (
+                "search",
+                """deny_rules:
+  - name: quote
+    mode: deny
+    query: {contains: 'é"'}
+  - name: words
+    mode: deny
+    query: {contains: a b}
+  - name: combined
+    mode: deny
+    path: piece
+    match: contains
+    methods: [GET]
+    query: {contains: token}
+    header: {name: X-Test, present: true}
+    source: [192.0.2.0/24]
+""",
+            ),
+            ("observe", "deny_rules:\n  - name: watch\n    query: {contains: token}"),
+            (
+                "blocking",
+                """deny_rules:
+  - name: watch
+    query: {contains: token}
+  - name: stop
+    mode: block
+    block_for: 2h
+    methods: [POST]
+    query: {contains: stop}
+""",
+            ),
+        )
+        objects = [
+            load_apart(
+                name, template.replace("guarded", name).format(web=web, extra=extra).encode()
+            )
+            for name, extra in conditions
+        ]
         layer = generate(
             [
+                *objects,
                 load_proxy("guarded", GUARDED.format(web=web).encode()),
                 load_apart("office", OFFICE_ONLY.format(web=web).encode()),
             ],
@@ -3032,6 +3098,10 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
             map_files=layer.map_files,
         )
         arguments = write_release(root, layer)
+        # The block-mode query rule uses the fifth stick counter.
+        (root / "haproxy.cfg").write_text(
+            CORE.replace("global\n", "global\n    tune.stick-counters 5\n", 1)
+        )
         binary = shutil.which("haproxy")
         assert binary is not None
         cls.haproxy = start_haproxy(binary, arguments, cls.port)
@@ -3080,6 +3150,69 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
             return response.status, response.getheader("X-Rule") or ""
         finally:
             connection.close()
+
+    def test_fragments_read_both_path_forms_once(self) -> None:
+        host = "fragments.example.com"
+        for i, (_, target) in enumerate(FRAGMENTS):
+            with self.subTest(target):
+                self.assertEqual(self.ask(target, host=host), (403, f"part{i}:deny"))
+        for target in ("/ordinary/page", "/?q=winsxs", "/%252e%252e%252e/"):
+            with self.subTest(target):
+                self.assertEqual(self.ask(target, host=host), (200, ""))
+
+    def test_query_decoding_and_guard_by_host(self) -> None:
+        for query in ("?q=%u0027", "?p=%", "?%00"):
+            for name, expected in (
+                ("search", (400, "query-chars:deny")),
+                ("blocking", (400, "query-chars:deny")),
+                ("observe", (200, "query-chars:log")),
+                ("guarded", (200, "")),
+            ):
+                with self.subTest(query=query, name=name):
+                    self.assertEqual(self.ask("/" + query, host=name + ".example.com"), expected)
+        for query, rule in (
+            ("", ""),
+            ("?", ""),
+            ("?%ff", ""),
+            ("?q=%C3%A9%22", "quote"),
+            ("?q=%C3%89%22", ""),
+            ("?A+B", "words"),
+            ("?a%2Bb", ""),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(
+                    self.ask("/" + query, host="search.example.com"),
+                    (403, rule + ":deny") if rule else (200, ""),
+                )
+
+    def test_empty_header_counts_and_every_condition_must_hold(self) -> None:
+        for path, query, header, visitor, method in itertools.product(
+            ("/Piece", "/other"),
+            ("?TOKEN", ""),
+            (None, "", "value"),
+            ("192.0.2.5", "198.51.100.1"),
+            ("GET", "POST"),
+        ):
+            with self.subTest(
+                path=path, query=query, header=header, visitor=visitor, method=method
+            ):
+                hit = (
+                    path == "/Piece"
+                    and query
+                    and header is not None
+                    and visitor == "192.0.2.5"
+                    and method == "GET"
+                )
+                self.assertEqual(
+                    self.ask(
+                        path + query,
+                        host="search.example.com",
+                        headers={} if header is None else {"X-Test": header},
+                        visitor=visitor,
+                        method=method,
+                    ),
+                    (403, "combined:deny") if hit else (200, ""),
+                )
 
     def test_a_visitor_no_rule_names_is_served_and_named_by_nothing(self) -> None:
         self.assertEqual(self.ask(), (200, ""))

@@ -9,6 +9,8 @@ practically useless.
 from __future__ import annotations
 
 import dataclasses
+import itertools
+import json
 import unittest
 from typing import Any
 
@@ -31,6 +33,7 @@ from haprion.proxy_model import (
     WafException,
     load_proxy,
     name_refusal,
+    read_fragment,
     waf_field,
 )
 
@@ -830,6 +833,113 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
             self.load(block)
         return str(raised.exception)
 
+    def test_all_access_condition_combinations(self) -> None:
+        for path, query, header, source in itertools.product(
+            (None, "prefix", "exact", "contains"),
+            (False, True),
+            (None, "equals", "prefix", "contains", "present"),
+            (None, False, True),
+        ):
+            data: dict[str, Any] = {"name": "sample"}
+            if path:
+                data.update(path="AbÉ" if path == "contains" else "/a", match=path)
+            if query:
+                data["query"] = {"contains": 'AbÉ"'}
+            if header:
+                data["header"] = {"name": "X-Test", header: True if header == "present" else "Ab"}
+            if source is not None:
+                data.update(source=["192.0.2.0/24"], source_negate=source)
+            block = "deny_rules: " + json.dumps([data])
+            with self.subTest(data=data):
+                if len(data) == 1:
+                    self.assertIn("no condition", self.refused(block))
+                    continue
+                rule = self.load(block).deny_rules[0]
+                self.assertEqual(rule.path, "abÉ" if path == "contains" else data.get("path"))
+                self.assertEqual(rule.path_match, path or "prefix")
+                self.assertEqual(rule.query_contains, 'abÉ"' if query else None)
+                self.assertEqual(rule.header.match if rule.header else None, header)
+                if header == "present":
+                    self.assertIsNone(rule.header.value)
+                self.assertEqual(bool(rule.sources), source is not None)
+                self.assertEqual(rule.source_negate, bool(source))
+
+    def test_fragment_fields_share_every_boundary(self) -> None:
+        for field in ("path", "query"):
+            # YAML itself rejects surrogate escapes before model validation.
+            with self.assertRaisesRegex(ModelError, field):
+                read_fragment("\ud800", field)
+
+            def block(value: object, field: str = field) -> str:
+                condition = (
+                    {"path": value, "match": "contains"}
+                    if field == "path"
+                    else {"query": {"contains": value}}
+                )
+                return "deny_rules: " + json.dumps(
+                    [{"name": "sample", "methods": ["GET"], **condition}]
+                )
+
+            for bad in (
+                None,
+                1,
+                True,
+                [],
+                "",
+                "a" * 257,
+                " a",
+                "a ",
+                "#a",
+                "a'b",
+                *(f"a{chr(n)}b" for n in (*range(32), 127, 133, 8232, 8233)),
+            ):
+                with self.subTest(field=field, bad=bad):
+                    self.assertIn(field, self.refused(block(bad)))
+            for good in ('"', "É" * 256, "A #B"):
+                with self.subTest(field=field, good=good):
+                    rule = self.load(block(good)).deny_rules[0]
+                    self.assertEqual(
+                        rule.path if field == "path" else rule.query_contains,
+                        good.replace("A", "a").replace("B", "b"),
+                    )
+
+    def test_malformed_conditions_do_not_fall_back_to_methods(self) -> None:
+        for condition in (
+            "match: contains",
+            "match: unknown, path: /x",
+            "query: null",
+            "query: {}",
+            "query: x",
+            "query: {contains: a, equals: b}",
+            "header: {present: true}",
+            "header: {name: 'bad name', present: true}",
+            "header: {name: X, present: true, value: x}",
+        ):
+            with self.subTest(condition):
+                self.assertIn(
+                    condition.split(":")[0],
+                    self.refused("deny_rules: [{name: sample, methods: [GET], " + condition + "}]"),
+                )
+        for value in ("false", "1", "null", "'true'", "''"):
+            with self.subTest(value):
+                self.assertIn(
+                    "present",
+                    self.refused(
+                        "deny_rules: [{name: sample, header: {name: X, present: " + value + "}}]"
+                    ),
+                )
+        ways = {"equals": "x", "prefix": "x", "contains": "x", "present": True}
+        for size in (0, 2, 3, 4):
+            for keys in itertools.combinations(ways, size):
+                with self.subTest(keys=keys):
+                    header = {"name": "X", **{k: ways[k] for k in keys}}
+                    self.assertIn(
+                        "exactly one",
+                        self.refused(
+                            "deny_rules: " + json.dumps([{"name": "sample", "header": header}])
+                        ),
+                    )
+
     def test_a_new_refusal_only_looks_until_told_to_deny(self) -> None:
         proxy = self.load("deny_from:\n  sources: [office]\ndeny_rules:\n  - name: a\n    path: /x")
         self.assertEqual(proxy.deny_from.mode, "log")
@@ -873,6 +983,10 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
             "body-unbounded",
             "path-dots",
             "path-chars",
+            "query-chars",
+            "deny-paths",
+            "crs",
+            "waf-engine",
             "waf-body",
             "dynamic-block",
         ):

@@ -9,6 +9,12 @@ deny_rules:
     path: /se
     source: [country:se]
     source_negate: true
+  - name: fragment
+    mode: deny
+    path: /.../
+    match: contains
+    query: {contains: sample}
+    header: {name: X-Test, present: true}
 deny_paths:
   mode: deny
   lists: [scanners]

@@ -581,6 +581,7 @@ STATUS_RANGE = re.compile(r"^[1-5][0-9]{2}(-[1-5][0-9]{2})?$")
 #
 PROBE = re.compile(r"^(?:[A-Za-z0-9._:/+=@-]|\\[rn]){1,64}$")
 MATCH_MODES = ("exact", "prefix")
+RULE_MATCH_MODES = (*MATCH_MODES, "contains")
 #
 # `ca` (B276): verified against one of the cluster's own authorities, named
 # beside it, rather than against the node's trust store.
@@ -1154,9 +1155,9 @@ class HeaderCondition:
 
     name: str
     match: str
-    """`equals`, `prefix` or `contains` - never a pattern (B227)."""
+    """`equals`, `prefix`, `contains` or `present` - never a pattern."""
 
-    value: str
+    value: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1198,6 +1199,7 @@ class AccessRule:
     path: str | None = None
     path_match: str = "prefix"
     methods: tuple[str, ...] = ()
+    query_contains: str | None = None
     header: HeaderCondition | None = None
     sources: tuple[str, ...] = ()
     source_negate: bool = False
@@ -3216,7 +3218,7 @@ def _sources(value: Any, location: str, verb: str) -> tuple[str, ...]:
 # dynamic limit - a scanner asking for `/.env` is never a visitor.
 #
 ACCESS_MODES = ("log", "deny", "block")
-HEADER_MATCHES = ("equals", "prefix", "contains")
+HEADER_MATCHES = ("equals", "prefix", "contains", "present")
 HTTP_METHODS = ("CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE")
 #
 # Names the generator writes on a traffic record itself. A rule called the same
@@ -3231,6 +3233,7 @@ RESERVED_RULE_NAMES = (
     "waf-engine",
     "path-dots",
     "path-chars",
+    "query-chars",
     "waf-body",
     "dynamic-block",
 )
@@ -3458,6 +3461,25 @@ def _deny_rules(value: Any, location: str) -> tuple[AccessRule, ...]:
     return rules
 
 
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def read_fragment(value: object, location: str) -> str:
+    """A literal for a single-quoted ACL or a line in a pattern file."""
+    if not isinstance(value, str) or not 1 <= len(value) <= 256:
+        raise ModelError(f"{location} must be text of 1 to 256 characters")
+    if value.startswith((" ", "#")) or value.endswith(" "):
+        raise ModelError(f"{location} may not start with # or have leading or trailing spaces")
+    if CONTROL_IN_VALUE.search(value) or any(c in value for c in ("'", "\x85", "\u2028", "\u2029")):
+        raise ModelError(f"{location} may not contain line breaks, controls or a single quote")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ModelError(f"{location} must be valid UTF-8") from exc
+    # HAProxy's lower converter leaves non-ASCII bytes alone.
+    return value.translate(_ASCII_LOWER)
+
+
 def _deny_rule(value: Any, location: str) -> AccessRule:
     data = _mapping(value, location)
     _only_keys(
@@ -3468,6 +3490,7 @@ def _deny_rule(value: Any, location: str) -> AccessRule:
             "path",
             "match",
             "methods",
+            "query",
             "header",
             "source",
             "source_negate",
@@ -3502,9 +3525,10 @@ def _deny_rule(value: Any, location: str) -> AccessRule:
     path = data.get("path")
     match = data.get("match", "prefix")
     if path is not None:
-        path = _access_path(path, f"{location}.path")
-        if match not in MATCH_MODES:
-            raise ModelError(f"{location}.match must be one of: {', '.join(MATCH_MODES)}")
+        if match not in RULE_MATCH_MODES:
+            raise ModelError(f"{location}.match must be one of: {', '.join(RULE_MATCH_MODES)}")
+        reader = read_fragment if match == "contains" else _access_path
+        path = reader(path, f"{location}.path")
     elif "match" in data:
         raise ModelError(f"{location}.match says how a path matches, and the rule names none")
 
@@ -3516,6 +3540,11 @@ def _deny_rule(value: Any, location: str) -> AccessRule:
     if len(set(methods_raw)) != len(methods_raw):
         raise ModelError(f"{location}.methods names the same method twice")
 
+    query_contains = None
+    if "query" in data:
+        query = _mapping(data["query"], f"{location}.query")
+        _only_keys(query, {"contains"}, f"{location}.query")
+        query_contains = read_fragment(query.get("contains"), f"{location}.query.contains")
     header = _header_condition(data.get("header"), f"{location}.header")
     sources = _sources(data["source"], f"{location}.source", "refuse") if "source" in data else ()
 
@@ -3525,7 +3554,13 @@ def _deny_rule(value: Any, location: str) -> AccessRule:
     if negate and not sources:
         raise ModelError(f"{location}.source_negate needs the sources it excepts")
 
-    if path is None and not methods_raw and header is None and not sources:
+    if (
+        path is None
+        and query_contains is None
+        and not methods_raw
+        and header is None
+        and not sources
+    ):
         raise ModelError(
             f"{location} names no condition: a rule without one would refuse everything "
             f"the object serves"
@@ -3536,6 +3571,7 @@ def _deny_rule(value: Any, location: str) -> AccessRule:
         path=path,
         path_match=str(match),
         methods=tuple(sorted(methods_raw)),
+        query_contains=query_contains,
         header=header,
         sources=sources,
         source_negate=negate,
@@ -3556,6 +3592,10 @@ def _header_condition(value: Any, location: str) -> HeaderCondition | None:
         raise ModelError(f"{location} must say exactly one of: {', '.join(HEADER_MATCHES)}")
     match = given[0]
     content = data[match]
+    if match == "present":
+        if content is not True:
+            raise ModelError(f"{location}.present must be true")
+        return HeaderCondition(name=name, match=match, value=None)
     if isinstance(content, bool):
         raise ModelError(
             f"{location}.{match} was read as a true/false value; quote it to make it text"

@@ -3532,8 +3532,11 @@ def read_fragment(value: object, location: str, *, query: bool = False) -> str:
         value.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise ModelError(f"{location} must be valid UTF-8") from exc
-    if _PERCENT_ESCAPE.search(value):
-        raise ModelError(f"{location} holds a %XX escape: write it decoded: Haprion decodes once")
+    escape = _PERCENT_ESCAPE.search(value)
+    if escape:
+        raise ModelError(
+            f"{location} holds {escape.group()}: write it decoded, Haprion decodes once"
+        )
     if query and "+" in value:
         raise ModelError(f"{location} holds a +: write a space: a + in a query is a space")
     # HAProxy's lower converter leaves non-ASCII bytes alone.

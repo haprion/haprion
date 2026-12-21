@@ -965,10 +965,18 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
             (path_list, PathListError),
         )
         for reader, error in readers:
-            for bad in ("%2e%2e%2f", "%3C", "a%2Fb", "x%2e", "%2E"):
+            for bad, named in (
+                ("%2e%2e%2f", "%2e"),
+                ("%3C", "%3C"),
+                ("a%2Fb", "%2F"),
+                ("x%2e", "%2e"),
+                ("%2E", "%2E"),
+            ):
                 with (
                     self.subTest(reader=reader.__name__, bad=bad),
-                    self.assertRaisesRegex(error, "write it decoded: Haprion decodes once"),
+                    self.assertRaisesRegex(
+                        error, f"holds {named}: write it decoded, Haprion decodes once"
+                    ),
                 ):
                     reader(bad)
             for good in ("50%", "%zz", "100% sure", "%2", "a%", "%%2"):

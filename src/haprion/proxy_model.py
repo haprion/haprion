@@ -2515,8 +2515,11 @@ def _note(value: Any, location: str) -> str:
         raise ModelError(f"{location} must be text")
     if len(value) > MAX_NOTE:
         raise ModelError(f"{location} must be at most {MAX_NOTE} characters")
-    if "\n" in value or "\r" in value or "\t" in value or _CONTROL.search(value):
-        raise ModelError(f"{location} must be one line without control characters")
+    found = re.search(r"[\n\r\t]", value) or _CONTROL.search(value)
+    if found:
+        raise ModelError(
+            f"{location} must be one line without control characters (U+{ord(found.group()):04X})"
+        )
     if value != value.strip():
         raise ModelError(f"{location} may not begin or end with spaces")
     return value

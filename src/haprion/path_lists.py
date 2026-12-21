@@ -165,8 +165,11 @@ def checked_description(value: object) -> str:
 
     if not isinstance(value, str):
         raise PathListError(f"a description is text of at most {DESCRIPTION_MAX} characters")
-    if any(ord(c) < 32 or ord(c) == 127 for c in value):
-        raise PathListError("a description is one line without control characters")
+    control = next((c for c in value if ord(c) < 32 or ord(c) == 127), None)
+    if control is not None:
+        raise PathListError(
+            f"a description is one line without control characters (U+{ord(control):04X})"
+        )
     text = value.strip()
     if len(text) > DESCRIPTION_MAX:
         raise PathListError(f"a description is text of at most {DESCRIPTION_MAX} characters")

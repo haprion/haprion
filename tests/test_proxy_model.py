@@ -132,8 +132,9 @@ class ANoteForWhoeverComesNext(unittest.TestCase):
         for value, word in (
             ("[a list]", "must be text"),
             ("'" + "x" * 201 + "'", "at most 200"),
-            ('"two\\nlines"', "one line"),
-            ('"bell\\a"', "one line"),
+            ('"two\\nlines"', "one line without control characters (U+000A)"),
+            ('"bell\\a"', "one line without control characters (U+0007)"),
+            ('"tab\\there"', "one line without control characters (U+0009)"),
             ("' padded'", "begin or end"),
         ):
             with self.subTest(value), self.assertRaises(ModelError) as raised:

@@ -838,3 +838,16 @@ class ListMatches(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ADescriptionNamesItsControlCharacter(unittest.TestCase):
+    """A refused description says which character (review 26-12-21, F4-P3-3)."""
+
+    def test_each_control_character_is_named(self) -> None:
+        for code in (*range(0x20), 0x7F):
+            with (
+                self.subTest(code=f"{code:04X}"),
+                self.assertRaises(path_lists.PathListError) as raised,
+            ):
+                path_lists.checked_description(f"a{chr(code)}b")
+            self.assertIn(f"(U+{code:04X})", str(raised.exception))

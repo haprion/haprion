@@ -99,6 +99,22 @@ class TheReading(unittest.TestCase):
         self.assertEqual(len(block["digest"]), 64)
         self.assertNotIn(SECRET, json.dumps(document))
 
+    def test_match_is_sent_for_known_and_unknown_fragment_lists_only(self) -> None:
+        for match in ("prefix", "contains"):
+            path_lists.write(
+                path_lists.path_list("sample", ["/x"], match=match),
+                directory=self.paths,
+                require_secure=False,
+            )
+            for known in ([], ["sample"]):
+                with self.subTest(match=match, known=known):
+                    _, document = self.run_helper(request(parameters={"known_path_lists": known}))
+                    assert_contract("haprion-list-files", json.dumps(document))
+                    (entry,) = document["result"]["path_lists"]
+                    self.assertEqual(entry.get("match", "prefix"), match)
+                    self.assertEqual("match" in entry, match == "contains")
+                    self.assertEqual("paths" in entry, not known)
+
     def test_no_directory_is_an_empty_answer_and_an_unreadable_one_a_failure(self) -> None:
         code, document = self.run_helper(request())
         self.assertEqual((code, document["result"]), (0, {"path_lists": [], "blocklists": []}))

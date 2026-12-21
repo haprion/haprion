@@ -44,6 +44,7 @@
               "name": true,
               "revision": true,
               "digest": true,
+              "match": { "enum": ["prefix", "contains"] },
               "description": { "type": "string", "maxLength": 200 },
               "paths": { "type": "array", "minItems": 1, "maxItems": 500, "items": { "type": "string", "maxLength": 256 } }
             },

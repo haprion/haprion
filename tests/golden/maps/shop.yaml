@@ -19,7 +19,7 @@ max_path_length: 15000
 max_query_length: 1024
 deny_paths:
   mode: deny
-  lists: [scanners]
+  lists: [scanners, fragments]
   paths: [/server-info]
 routes:
   - path: /

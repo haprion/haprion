@@ -63,17 +63,49 @@ class Applying(unittest.TestCase):
         from haprion.proxy_model import MAX_DENIED_PATH, MAX_DENIED_PATHS
 
         name = "a" * 40
-        paths = [f"/{n:03}".ljust(MAX_DENIED_PATH, "a") for n in range(MAX_DENIED_PATHS)]
-        item = path_lists.path_list(
-            name, paths, "😀" * path_lists.DESCRIPTION_MAX, path_lists.MAX_REVISION
-        )
-        request = path_lists.build_request(
-            "ffffffff-ffff-4fff-8fff-ffffffffffff", item=item, name=name, revision=item.revision
-        )
-        code, document, errors = self.send(request + "\n")
-        self.assertEqual(code, 0, errors)
-        self.assertEqual(document["result"]["paths"], MAX_DENIED_PATHS)
-        self.assertEqual(path_lists.read_all(directory=self.directory)[name], item)
+        for match in ("prefix", "contains"):
+            with self.subTest(match=match):
+                paths = (
+                    [f"/{n:03}".ljust(MAX_DENIED_PATH, "a") for n in range(MAX_DENIED_PATHS)]
+                    if match == "prefix"
+                    else [chr(0x10000 + n) * MAX_DENIED_PATH for n in range(MAX_DENIED_PATHS)]
+                )
+                item = path_lists.path_list(
+                    name,
+                    paths,
+                    "😀" * path_lists.DESCRIPTION_MAX,
+                    path_lists.MAX_REVISION,
+                    match=match,
+                )
+                request = path_lists.build_request(
+                    "ffffffff-ffff-4fff-8fff-ffffffffffff",
+                    item=item,
+                    name=name,
+                    revision=item.revision,
+                )
+                self.assertEqual("match" in json.loads(request)["parameters"], match == "contains")
+                code, document, errors = self.send(request + "\n")
+                self.assertEqual(code, 0, errors)
+                self.assertEqual(document["result"]["paths"], MAX_DENIED_PATHS)
+                self.assertEqual(path_lists.read_all(directory=self.directory)[name], item)
+
+    def test_only_apply_gets_the_larger_budget(self) -> None:
+        from haprion.cli import cert_job
+        from haprion.helper_protocol import HelperProtocolError
+
+        with self.assertRaisesRegex(HelperProtocolError, "size limit"):
+            cert_job.read_request(
+                "other",
+                parameters=frozenset(),
+                input_stream=io.BytesIO(b"x" * (64 * 1024 + 1)),
+                argv=[],
+                require_root=False,
+                helper_name="other",
+            )
+        code, document, errors = self.send("x" * (path_lists.MAX_APPLY_BYTES + 1))
+        self.assertNotEqual(code, 0)
+        self.assertFalse(document)
+        self.assertIn("size limit", errors)
 
     def test_the_list_is_written_at_its_revision(self) -> None:
         code, document, errors = self.invoke()
@@ -109,6 +141,10 @@ class Applying(unittest.TestCase):
 
     def test_what_the_engine_would_not_read_is_refused_and_nothing_written(self) -> None:
         for parameters, said in (
+            ({"match": "exact", "remove": True}, "match"),
+            ({"match": "exact"}, "match"),
+            ({"match": None}, "match"),
+            ({"match": "contains", "paths": ["#comment"]}, "paths"),
             ({"paths": ["/"]}, "every path"),
             ({"paths": []}, "at least one path"),
             ({"name": "Bad"}, "name"),

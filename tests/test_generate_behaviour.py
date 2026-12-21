@@ -64,6 +64,7 @@ from haprion.generate import (
     waf_counter_rule,
     waf_unnamed_rules,
 )
+from haprion.path_lists import Patterns, path_list
 from haprion.proxy_model import WAF_KEYED_FIELDS, Proxy, WafException, load_proxy
 from haprion.route_match import order_routes, redirect_target, rewrite, select
 from haprion.traffic_collector import _waf_row
@@ -3347,6 +3348,21 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
         self.assertEqual(self.ask(host="office.example.com", visitor="192.0.2.5")[0], 403)
 
 
+FILE_FRAGMENTS = [
+    '"',
+    "“",
+    "”",
+    "＂",
+    "/(X(",
+    "/.../",
+    "..\\",
+    "/ab/c",
+    "-tag",
+    "$",
+    "%tag",
+    "Ä",
+    "a#b",
+]
 DENIED_PATHS = """
 schema: 1
 name: {name}
@@ -3355,7 +3371,7 @@ listen:
   protocol: http
 deny_paths:
   mode: {mode}
-  lists: [scanners]
+  lists: [scanners, fragments]
   paths: [/admin]
 routes:
   - path: /
@@ -3423,13 +3439,23 @@ class DeniedPathsAnswerInTheRealHaproxy(unittest.TestCase):
             # `/.env` is on a list, a file the nodes load; `/admin` is the
             # object's own, written in the configuration.
             #
-            path_lists={"scanners": ("/.env", "/Wp-Login.php")},
+            path_lists={
+                "scanners": Patterns(("/.env", "/Wp-Login.php")),
+                "fragments": path_list("fragments", FILE_FRAGMENTS, match="contains").patterns,
+            },
         )
         #
         # The window onto `txn.rule`, as the class above hangs it.
         #
         anchor = "    timeout client "
-        window = "    http-after-response set-header X-Rule %[var(txn.rule)]\n" + anchor
+        # A backslash reaches the path-dots guard first. Observe the file
+        # independently before that refusal without moving any generated rule.
+        window = (
+            "    http-request set-var(txn.file_hit) str(yes) if { path,url_dec,lower "
+            "-m sub -f /etc/haproxy/maps/paths-fragments.lst }\n"
+            "    http-after-response set-header X-File %[var(txn.file_hit)]\n"
+            "    http-after-response set-header X-Rule %[var(txn.rule)]\n" + anchor
+        )
         assert any(anchor in text for text in layer.configuration.values())
         layer = GeneratedLayer(
             configuration={
@@ -3460,7 +3486,7 @@ class DeniedPathsAnswerInTheRealHaproxy(unittest.TestCase):
             server.server_close()
         cls.directory.cleanup()
 
-    def ask(self, target: str, mode: str) -> tuple[int, str]:
+    def ask(self, target: str, mode: str, *, file_hit: bool | None = None) -> tuple[int, str]:
         # A visitor of its own for each request: a block holds the address.
         type(self).visitors += 1
         visitor = f"192.0.2.{self.visitors % 250 + 1}"
@@ -3472,9 +3498,42 @@ class DeniedPathsAnswerInTheRealHaproxy(unittest.TestCase):
             connection.endheaders()
             response = connection.getresponse()
             response.read()
+            if file_hit is not None:
+                self.assertEqual(response.getheader("X-File") == "yes", file_hit)
             return response.status, response.getheader("X-Rule") or ""
         finally:
             connection.close()
+
+    def test_file_fragments_match_both_forms_in_every_mode(self) -> None:
+        for mode in ("deny", "log", "block"):
+            for target in (
+                "/%22",
+                "/%E2%80%9C",
+                "/%E2%80%9D",
+                "/%EF%BC%82",
+                "/a/%28X%28",
+                "/a/%2e%2e%2e/b",
+                "/ab;x/c",
+                "/%2Dtag",
+                "/%24",
+                "/%25tag",
+                "/%C3%84",
+                "/a%23b",
+            ):
+                with self.subTest(mode=mode, target=target):
+                    self.assertEqual(
+                        self.ask(target, mode),
+                        (200, "deny-paths:log") if mode == "log" else (403, "deny-paths:deny"),
+                    )
+            for target, hit in (("/a..%5C", True), ("/a%5C", False)):
+                with self.subTest(mode=mode, target=target):
+                    self.assertEqual(
+                        self.ask(target, mode, file_hit=hit),
+                        (200, "path-dots:log") if mode == "log" else (400, "path-dots:deny"),
+                    )
+            for ordinary in ("/ordinary/page", "/x?q=%22", "/%C3%A4", "/%252e%252e%252e/"):
+                with self.subTest(mode=mode, ordinary=ordinary):
+                    self.assertEqual(self.ask(ordinary, mode), (200, ""))
 
     def test_what_reads_as_a_denied_path_is_refused_in_the_modes_that_refuse(self) -> None:
         for mode in ("deny", "block"):

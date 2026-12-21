@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -40,6 +41,7 @@ from haprion.proxy_model import (
     ModelError,
     Proxy,
     denied_paths,
+    read_fragment,
 )
 
 OPERATION = "path_list_apply"
@@ -59,17 +61,28 @@ MAX_LISTS = 64
 # fixed envelope, UUID, 40-byte name, revision, match and final newline.
 MAX_APPLY_BYTES = 512 + 12 * DESCRIPTION_MAX + MAX_DENIED_PATHS * (12 * MAX_DENIED_PATH + 3)
 DOCUMENT_KEYS = frozenset({"schema_version", "revision", "name", "description", "paths"})
-#
-# The most a version's copy can be: every list full, each path at its longest
-# and written as YAML writes it (`  - ` before, a line break after; a path
-# starts with `/` and has no quote or space, so it is never quoted), and the
-# list's name. More is a damaged file. It was 1 MiB, which nine full lists
-# passed: the version was written, and every regeneration and revert after it
-# refused its copy (review 26-11-24, PWA03).
-#
-MAX_SNAPSHOT_BYTES = MAX_LISTS * (MAX_DENIED_PATHS * (MAX_DENIED_PATH + 8) + 64) + 64
+# YAML may write a supplementary character as a ten-byte escape. Allow
+# another two bytes per character for wrapping at column 80, plus indentation,
+# quotes and line endings. Each list has a name, match and field names.
+_YAML_PATHS = MAX_DENIED_PATHS * (12 * MAX_DENIED_PATH + 16)
+MAX_SNAPSHOT_BYTES = MAX_LISTS * (_YAML_PATHS + 128) + 64
+MAX_EXPORT_BYTES = MAX_LISTS * (_YAML_PATHS + 128 + 12 * DESCRIPTION_MAX) + 64 * 1024
 
-type Reader = Callable[[Collection[str]], Mapping[str, tuple[str, ...]]]
+
+@dataclass(frozen=True, slots=True)
+class Patterns:
+    """Only what a version needs to reproduce the list's behaviour."""
+
+    paths: tuple[str, ...]
+    match: str = "prefix"
+
+    def document(self) -> list[str] | dict[str, Any]:
+        if self.match == "contains":
+            return {"match": self.match, "paths": list(self.paths)}
+        return list(self.paths)
+
+
+type Reader = Callable[[Collection[str]], Mapping[str, Patterns]]
 """The paths of each list named, or a `ConfigError` naming the one that is missing."""
 
 
@@ -83,6 +96,14 @@ class PathList:
     paths: tuple[str, ...]
     description: str = ""
     revision: int = 1
+    match: str = "prefix"
+
+    @property
+    def patterns(self) -> Patterns:
+        return Patterns(self.paths, self.match)
+
+    def match_field(self) -> dict[str, str]:
+        return {"match": self.match} if self.match == "contains" else {}
 
 
 def checked_name(name: object) -> str:
@@ -100,11 +121,29 @@ def check_revision(value: object) -> int:
     return value
 
 
-def checked_paths(value: object, location: str = "paths") -> tuple[str, ...]:
-    """The list's paths as an object's own are checked (`proxy_model.denied_paths`)."""
+def checked_match(value: object) -> str:
+    if not isinstance(value, str) or value not in ("prefix", "contains"):
+        raise PathListError("match must be prefix or contains")
+    return value
 
+
+def checked_paths(
+    value: object, location: str = "paths", *, match: object = "prefix"
+) -> tuple[str, ...]:
+    """Apply the list size limit before deduplicating checked entries."""
     try:
-        paths = denied_paths(value, location)
+        if checked_match(match) == "contains":
+            if not isinstance(value, list):
+                raise PathListError(f"{location} must be a list of fragments")
+            if len(value) > MAX_DENIED_PATHS:
+                raise PathListError(f"{location} may hold at most {MAX_DENIED_PATHS} fragments")
+            paths = tuple(
+                dict.fromkeys(
+                    read_fragment(item, f"{location}[{index}]") for index, item in enumerate(value)
+                )
+            )
+        else:
+            paths = denied_paths(value, location)
     except ModelError as exc:
         raise PathListError(str(exc)) from None
     if not paths:
@@ -130,13 +169,18 @@ def checked_description(value: object) -> str:
 
 
 def path_list(
-    name: object, paths: object, description: object = "", revision: object = 1
+    name: object,
+    paths: object,
+    description: object = "",
+    revision: object = 1,
+    match: object = "prefix",
 ) -> PathList:
     """One list from untrusted values, or why it cannot be one."""
 
     return PathList(
         name=checked_name(name),
-        paths=checked_paths(paths),
+        paths=checked_paths(paths, match=match),
+        match=checked_match(match),
         description=checked_description(description),
         revision=check_revision(revision),
     )
@@ -149,7 +193,9 @@ def build_request(request_id: str, *, item: PathList | None, name: str, revision
     if item is None:
         parameters["remove"] = True
     else:
-        parameters.update({"description": item.description, "paths": list(item.paths)})
+        parameters.update(
+            {**item.match_field(), "description": item.description, "paths": list(item.paths)}
+        )
     return json.dumps(
         {
             "schema_version": 1,
@@ -162,10 +208,17 @@ def build_request(request_id: str, *, item: PathList | None, name: str, revision
     )
 
 
-def lines(text: str) -> list[str]:
-    """Paths as a form or a file writes them: one to a line, blank lines and spaces dropped."""
-
-    return [line.strip() for line in text.splitlines() if line.strip()]
+def lines(text: str, *, match: object = "prefix") -> list[str]:
+    """Split only at form line endings. Preserve fragment whitespace for validation."""
+    kind = checked_match(match)
+    forbidden = re.search(r"[\x85\u2028\u2029]", text)
+    if forbidden:
+        number = text.count("\n", 0, forbidden.start()) + 1
+        raise PathListError(f"line {number}: a Unicode line break is not allowed")
+    rows = text.replace("\r\n", "\n").split("\n")
+    if kind == "prefix":
+        return [line.strip() for line in rows if line.strip()]
+    return [line for line in rows if line]
 
 
 # - the file root keeps ------------------------------------------------------
@@ -190,6 +243,7 @@ def map_file_name(name: str) -> str:
 
 def _document(item: PathList) -> dict[str, Any]:
     return {
+        **item.match_field(),
         "schema_version": SCHEMA_VERSION,
         "revision": item.revision,
         "name": item.name,
@@ -203,13 +257,19 @@ def _read_one(path: Path) -> PathList:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise PathListError(f"{path} could not be read as a path list") from exc
-    if not isinstance(document, dict) or set(document) != DOCUMENT_KEYS:
+    if not isinstance(document, dict) or (
+        set(document) != DOCUMENT_KEYS and set(document) != DOCUMENT_KEYS | {"match"}
+    ):
         raise PathListError(f"{path} does not have the path list shape")
     if document["schema_version"] != SCHEMA_VERSION:
         raise PathListError(f"{path} has a schema version this release does not read")
     try:
         item = path_list(
-            document["name"], document["paths"], document["description"], document["revision"]
+            document["name"],
+            document["paths"],
+            document["description"],
+            document["revision"],
+            document.get("match", "prefix"),
         )
     except PathListError as exc:
         raise PathListError(f"{path}: {exc}") from None
@@ -260,15 +320,18 @@ def write(
     return path
 
 
-def content_digest(description: str, paths: Sequence[str]) -> str:
-    """What a list says, as one digest: the description and the paths, in order.
+def content_digest(description: str, paths: Sequence[str], match: str = "prefix") -> str:
+    """What a list says, as one digest: description, match and ordered paths.
 
     The manager compares the database's row with the file root keeps by this
     and the revision; neither side sends the other the paths to compare
     (review 26-11-24, PW02).
     """
 
-    text = json.dumps([description, list(paths)], separators=(",", ":"))
+    text = json.dumps(
+        [description, Patterns(tuple(paths), checked_match(match)).document()],
+        separators=(",", ":"),
+    )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -293,7 +356,8 @@ def listing(*, directory: Path = DIRECTORY, known: Collection[str] = ()) -> list
         entry: dict[str, Any] = {
             "name": item.name,
             "revision": item.revision,
-            "digest": content_digest(item.description, item.paths),
+            **item.match_field(),
+            "digest": content_digest(item.description, item.paths, item.match),
         }
         if item.name not in known:
             entry["description"] = item.description
@@ -364,7 +428,7 @@ def digest(*, directory: Path = DIRECTORY) -> str:
         items, broken = _read_each(directory, strict=False)
     except PathListError:
         return "unreadable"
-    document: dict[str, Any] = {item.name: list(item.paths) for item in items}
+    document: dict[str, Any] = {item.name: item.patterns.document() for item in items}
     if broken:
         document["unreadable"] = broken
     return hashlib.sha256(json.dumps(document, sort_keys=True).encode("utf-8")).hexdigest()
@@ -380,21 +444,21 @@ def _missing(name: str) -> ConfigError:
 def store_reader(directory: Path = DIRECTORY) -> Reader:
     """Today's lists, as a publish takes them."""
 
-    def read(names: Collection[str]) -> Mapping[str, tuple[str, ...]]:
+    def read(names: Collection[str]) -> Mapping[str, Patterns]:
         if not names:
             return {}
         #
         # Only the files of the lists named: another list's damaged file is
         # no reason to refuse this publish (review 26-11-24, PW04).
         #
-        found: dict[str, tuple[str, ...]] = {}
+        found: dict[str, Patterns] = {}
         for name in sorted(names):
             path = directory / f"{name}{SUFFIX}"
             try:
                 checked_name(name)
                 if not file_state.exists(path):
                     raise _missing(name)
-                found[name] = _read_one(path).paths
+                found[name] = _read_one(path).patterns
             except OSError as exc:
                 raise ConfigError(f"{path} could not be read: {exc.strerror}") from exc
             except PathListError as exc:
@@ -407,7 +471,7 @@ def store_reader(directory: Path = DIRECTORY) -> Reader:
 # - the copy a version carries ---------------------------------------------
 
 
-def load_snapshot(content: bytes | None) -> dict[str, tuple[str, ...]]:
+def load_snapshot(content: bytes | None) -> dict[str, Patterns]:
     """The lists a version carries; none when it has no copy."""
 
     if content is None:
@@ -425,21 +489,29 @@ def load_snapshot(content: bytes | None) -> dict[str, tuple[str, ...]]:
         or not isinstance(document["lists"], dict)
     ):
         raise ConfigError(f"{SNAPSHOT} must hold schema: {SCHEMA_VERSION} and lists")
-    lists: dict[str, tuple[str, ...]] = {}
+    lists: dict[str, Patterns] = {}
     for name, paths in document["lists"].items():
         try:
-            lists[checked_name(name)] = checked_paths(paths, f"{SNAPSHOT}: {name}")
+            match = "prefix"
+            if isinstance(paths, dict):
+                if set(paths) != {"paths"} and set(paths) != {"paths", "match"}:
+                    raise PathListError(f"{name} must hold paths and optionally match")
+                match = checked_match(paths.get("match", "prefix"))
+                paths = paths["paths"]
+            lists[checked_name(name)] = Patterns(
+                checked_paths(paths, str(name), match=match), match
+            )
         except PathListError as exc:
             raise ConfigError(f"{SNAPSHOT}: {exc}") from None
     return lists
 
 
-def dump_snapshot(lists: Mapping[str, Sequence[str]]) -> bytes:
+def dump_snapshot(lists: Mapping[str, Patterns]) -> bytes:
     """The copy as a version stores it: names and paths in a stable order, so a diff says what changed."""
 
     document = {
         "schema": SCHEMA_VERSION,
-        "lists": {name: list(lists[name]) for name in sorted(lists)},
+        "lists": {name: lists[name].document() for name in sorted(lists)},
     }
     content = yaml.safe_dump(document, sort_keys=False, default_flow_style=False).encode("utf-8")
     #
@@ -454,7 +526,7 @@ def dump_snapshot(lists: Mapping[str, Sequence[str]]) -> bytes:
 def tree_reader(files: Mapping[str, bytes]) -> Reader:
     """The lists a version carries, as a revert takes them back."""
 
-    def read(names: Collection[str]) -> Mapping[str, tuple[str, ...]]:
+    def read(names: Collection[str]) -> Mapping[str, Patterns]:
         carried = load_snapshot(files.get(SNAPSHOT))
         for name in sorted(names):
             if name not in carried:
@@ -489,6 +561,7 @@ __all__ = [
     "HELPER",
     "MAX_APPLY_BYTES",
     "MAX_DENIED_PATHS",
+    "MAX_EXPORT_BYTES",
     "MAX_LISTS",
     "MAX_REVISION",
     "MAX_SNAPSHOT_BYTES",
@@ -496,11 +569,13 @@ __all__ = [
     "SNAPSHOT",
     "PathList",
     "PathListError",
+    "Patterns",
     "Reader",
     "build_request",
     "changed",
     "check_revision",
     "checked_description",
+    "checked_match",
     "checked_name",
     "checked_paths",
     "content_digest",

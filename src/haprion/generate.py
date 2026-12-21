@@ -64,7 +64,7 @@ from haprion.guid import (
 # and the two had already drifted apart by one cipher before there was one
 # place to point at.
 #
-from haprion.path_lists import map_file_name
+from haprion.path_lists import Patterns, map_file_name
 from haprion.proxy_model import (
     DEFAULT_DOWN_INTERVAL,
     DEFAULT_FAST_INTERVAL,
@@ -597,7 +597,7 @@ def generate(
     rule_definitions: Mapping[int, crs.Definition] | None = None,
     waf_plugins: Mapping[str, crs.Plugin] | None = None,
     blocklists: Collection[str] = (),
-    path_lists: Mapping[str, Sequence[str]] | None = None,
+    path_lists: Mapping[str, Patterns] | None = None,
 ) -> GeneratedLayer:
     """Every file the generated layer consists of.
 
@@ -764,6 +764,7 @@ def generate(
             # object on the challenge's port passed the check).
             #
             [(vip, proxy) for vip, proxy in everything if proxy.listen.protocol == "dns"],
+            path_lists=path_lists or {},
             vip_tls=vip_tls,
         )
     }
@@ -2019,7 +2020,7 @@ BLOCKLISTS_DIRECTORY = "/etc/haproxy/blocklists"
 
 
 def _refuse_unknown_path_lists(
-    proxies: Sequence[Proxy], path_lists: Mapping[str, Sequence[str]]
+    proxies: Sequence[Proxy], path_lists: Mapping[str, Patterns]
 ) -> None:
     """A list an object names and the caller does not know is refused, as a group is (B527).
 
@@ -2662,6 +2663,7 @@ def _frontend_file(
     held_ports: Mapping[tuple[str, int], Sequence[tuple[str, str | None]]] | None = None,
     binding_elsewhere: Sequence[tuple[Vip, Proxy]] = (),
     *,
+    path_lists: Mapping[str, Patterns],
     vip_tls: Mapping[str, str],
 ) -> str:
     """Where every request is decided: one frontend per address and protocol.
@@ -2816,6 +2818,7 @@ def _frontend_file(
                 proxy,
                 role,
                 networks,
+                path_lists=path_lists,
                 tls_names=tls_names,
                 trusted=bool(trusted_proxies),
                 taken=_taken_names(proxy, listening),
@@ -3525,9 +3528,9 @@ def _country_files(proxies: Sequence[Proxy], countries: geo.Countries | None) ->
 
 
 def _path_list_files(
-    proxies: Sequence[Proxy], path_lists: Mapping[str, Sequence[str]]
+    proxies: Sequence[Proxy], path_lists: Mapping[str, Patterns]
 ) -> dict[str, str]:
-    """One file per path list an object names: each path, lower case, with the slash it is read with.
+    """One file per path list an object names: prefixes with a trailing slash, fragments as checked.
 
     Written whole on every publish, as the country files are, from the
     lists the version carries (B532).
@@ -3543,7 +3546,10 @@ def _path_list_files(
     )
     return {
         map_file_name(name): f"# Path list {name}\n"
-        + "".join(f"{path.lower()}/\n" for path in path_lists[name])
+        + "".join(
+            f"{path}\n" if path_lists[name].match == "contains" else f"{path.lower()}/\n"
+            for path in path_lists[name].paths
+        )
         for name in named
     }
 
@@ -3774,7 +3780,11 @@ def _fragment_pattern(fragment: str) -> str:
 
 
 def _access_rules(
-    proxy: Proxy, networks: Mapping[str, Sequence[str]], host: str, trusted: bool
+    proxy: Proxy,
+    networks: Mapping[str, Sequence[str]],
+    host: str,
+    trusted: bool,
+    path_lists: Mapping[str, Patterns],
 ) -> list[str]:
     """`deny_from`, `deny_rules` and `max_request_body`, in that order (Fas 21).
 
@@ -3807,15 +3817,17 @@ def _access_rules(
                 f"    acl {acl} {ACCESS_PATH} -m beg {path.lower()}/",
             ]
         #
-        # A list is a file the nodes load once, whatever number of objects
-        # name it (review 26-11-24, PW13): its lines are `<path>/`, read
-        # against the path with a slash added, so a path matches itself and
-        # what is under it and `/.envx` matches neither.
-        #
+        # Prefixes match a path or a descendant. Fragments see both forms,
+        # since normalisation can remove the very text being sought.
         for name in denied.lists:
-            lines.append(
-                f"    acl {acl} {ACCESS_PATH},concat(/) -m beg -f {MAPS_DIRECTORY}/{map_file_name(name)}"
-            )
+            file = f"{MAPS_DIRECTORY}/{map_file_name(name)}"
+            if path_lists[name].match == "contains":
+                lines.extend(
+                    f"    acl {acl} {fetch_path} -m sub -f {file}"
+                    for fetch_path in ("path,url_dec,lower", ACCESS_PATH)
+                )
+            else:
+                lines.append(f"    acl {acl} {ACCESS_PATH},concat(/) -m beg -f {file}")
         matched = f"{host} {acl}"
         if denied.mode == "block" and denied.block_for is not None:
             lines.extend(
@@ -4465,6 +4477,7 @@ def _frontend_rules(
     role: str = "serve",
     networks: Mapping[str, Sequence[str]] | None = None,
     *,
+    path_lists: Mapping[str, Patterns],
     tls_names: Mapping[str, str] | None = None,
     trusted: bool = False,
     taken: Sequence[str] = (),
@@ -4505,7 +4518,7 @@ def _frontend_rules(
 
     lines.extend(_tls_sni_guard(proxy, host, tls_names or {}))
 
-    lines.extend(_access_rules(proxy, networks or {}, host, trusted))
+    lines.extend(_access_rules(proxy, networks or {}, host, trusted, path_lists))
 
     lines.extend(_waf_rules(proxy, host))
 

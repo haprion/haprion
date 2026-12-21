@@ -35,7 +35,7 @@ from haprion.proxy_model import ModelError
 from haprion.repo_snapshot import PublishError, read_tree_files, resolve_head
 
 OPERATION = path_lists.OPERATION
-PARAMETERS = frozenset({"name", "revision", "description", "paths", "remove"})
+PARAMETERS = frozenset({"name", "revision", "description", "paths", "match", "remove"})
 
 type UsersReader = Callable[[str], list[str]]
 """The objects, as `cluster/object`, whose committed document names the list."""
@@ -113,11 +113,17 @@ def main(
         remove = parameters.get("remove", False)
         if not isinstance(remove, bool):
             raise PathListError("remove must be true or false")
+        if remove and "match" in parameters:
+            raise PathListError("remove does not take a match")
         item = (
             None
             if remove
             else path_lists.path_list(
-                name, parameters.get("paths"), parameters.get("description", ""), revision
+                name,
+                parameters.get("paths"),
+                parameters.get("description", ""),
+                revision,
+                parameters.get("match", "prefix"),
             )
         )
     except PathListError as exc:

@@ -19,6 +19,7 @@
       },
       {
         "name": "scanners",
+        "match": "contains",
         "revision": 3,
         "paths": 13,
         "used_by": 2,

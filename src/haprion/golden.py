@@ -20,6 +20,7 @@ from haprion import cluster_settings, file_state, ipvs_config, rsyslog_forward, 
 from haprion.config import AbuseProtection, UnknownHost, Vip
 from haprion.generate import generate
 from haprion.geo import Countries
+from haprion.path_lists import Patterns
 from haprion.proxy_model import Proxy, load_proxy
 
 GOLDEN = Path(__file__).resolve().parents[2] / "tests" / "golden"
@@ -142,7 +143,10 @@ UNKNOWN_HOST = UnknownHost(status=404)
 # way each time.
 #
 COUNTRIES = Countries(stamp="2026-01-01", networks={"SE": ("192.0.2.0/25", "198.51.100.0/25")})
-PATH_LISTS = {"scanners": ("/.env", "/Wp-Login.php")}
+PATH_LISTS = {
+    "scanners": Patterns(("/.env", "/Wp-Login.php")),
+    "fragments": Patterns(("“", "/(x(", "/.../"), "contains"),
+}
 
 #
 # The address the golden cases pretend a front-line proxy sits on, so the

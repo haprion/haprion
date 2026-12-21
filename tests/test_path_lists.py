@@ -27,15 +27,17 @@ from tests.test_golden import _haproxy_check, _https
 from tests.test_managed_publish import NETWORK, cluster
 from tests.test_regeneration import COMMIT, KEY
 
-SCANNERS = {"scanners": ("/.env", "/wp-login.php")}
+SCANNERS = {"scanners": path_lists.Patterns(("/.env", "/wp-login.php"))}
 
 
-def full_list(number: int) -> tuple[str, ...]:
+def full_list(number: int) -> path_lists.Patterns:
     """A list at its limits: every path there may be, each as long as a path may be."""
 
-    return tuple(
-        f"/{number:02d}-{index:03d}/".ljust(MAX_DENIED_PATH, "a")
-        for index in range(MAX_DENIED_PATHS)
+    return path_lists.Patterns(
+        tuple(
+            f"/{number:02d}-{index:03d}/".ljust(MAX_DENIED_PATH, "a")
+            for index in range(MAX_DENIED_PATHS)
+        )
     )
 
 
@@ -43,7 +45,7 @@ def denied(body: str) -> Proxy:
     return _https("shop", f"deny_paths:\n{body}")
 
 
-def layer(proxy: Proxy, lists: Mapping[str, tuple[str, ...]] = SCANNERS) -> GeneratedLayer:
+def layer(proxy: Proxy, lists: Mapping[str, path_lists.Patterns] = SCANNERS) -> GeneratedLayer:
     return generate(
         [proxy],
         vips=dict(DEFAULT_VIPS),
@@ -53,7 +55,7 @@ def layer(proxy: Proxy, lists: Mapping[str, tuple[str, ...]] = SCANNERS) -> Gene
     )
 
 
-def frontend(proxy: Proxy, lists: Mapping[str, tuple[str, ...]] = SCANNERS) -> list[str]:
+def frontend(proxy: Proxy, lists: Mapping[str, path_lists.Patterns] = SCANNERS) -> list[str]:
     return layer(proxy, lists).configuration["1000-frontends.cfg"].split("\n")
 
 
@@ -192,7 +194,7 @@ class TheGenerator(unittest.TestCase):
             vips=dict(DEFAULT_VIPS),
             default_vip="main",
             certificates=CERTIFICATES,
-            path_lists={"scanners": paths},
+            path_lists={"scanners": path_lists.Patterns(paths)},
         )
         frontend_bytes = len(made.configuration["1000-frontends.cfg"].encode())
         self.assertLess(frontend_bytes, DERIVED_LIMITS.file_bytes // 10)
@@ -377,7 +379,7 @@ class TheFileRootKeeps(unittest.TestCase):
     def test_the_store_reader_gives_the_lists_named_and_refuses_a_missing_one(self) -> None:
         self.write(path_lists.path_list("scanners", ["/.env"]))
         reader = path_lists.store_reader(self.directory)
-        self.assertEqual(reader({"scanners"}), {"scanners": ("/.env",)})
+        self.assertEqual(reader({"scanners"}), {"scanners": path_lists.Patterns(("/.env",))})
         with self.assertRaisesRegex(ConfigError, "path list other does not exist"):
             reader({"other"})
 
@@ -386,7 +388,7 @@ class TheFileRootKeeps(unittest.TestCase):
         self.write(path_lists.path_list("scanners", ["/.env"]))
         (self.directory / "other.json").write_text("{")
         reader = path_lists.store_reader(self.directory)
-        self.assertEqual(reader({"scanners"}), {"scanners": ("/.env",)})
+        self.assertEqual(reader({"scanners"}), {"scanners": path_lists.Patterns(("/.env",))})
         with self.assertRaisesRegex(ConfigError, "other.json could not be read"):
             reader({"other"})
         with self.assertRaisesRegex(ConfigError, "a path list's name"):
@@ -440,8 +442,8 @@ def object_document(extra: str) -> bytes:
     ).encode()
 
 
-def reader(lists: Mapping[str, tuple[str, ...]]) -> path_lists.Reader:
-    def read(names: Collection[str]) -> Mapping[str, tuple[str, ...]]:
+def reader(lists: Mapping[str, path_lists.Patterns]) -> path_lists.Reader:
+    def read(names: Collection[str]) -> Mapping[str, path_lists.Patterns]:
         missing = sorted(set(names) - set(lists))
         if missing:
             raise ConfigError(f"the path list {missing[0]} does not exist")
@@ -452,7 +454,7 @@ def reader(lists: Mapping[str, tuple[str, ...]]) -> path_lists.Reader:
 
 class TheVersionCarriesACopy(unittest.TestCase):
     def publish(
-        self, base: dict[str, bytes], lists: Mapping[str, tuple[str, ...]] | None
+        self, base: dict[str, bytes], lists: Mapping[str, path_lists.Patterns] | None
     ) -> dict[str, bytes]:
         return managed_files(
             {"managed/network.yaml": NETWORK, **base},
@@ -464,7 +466,8 @@ class TheVersionCarriesACopy(unittest.TestCase):
     def test_a_publish_copies_only_the_lists_named(self) -> None:
         document = object_document("deny_paths:\n  mode: deny\n  lists: [scanners]\n")
         files = self.publish(
-            {"managed/proxies/shop.yaml": document}, {**SCANNERS, "other": ("/x",)}
+            {"managed/proxies/shop.yaml": document},
+            {**SCANNERS, "other": path_lists.Patterns(("/x",))},
         )
         self.assertEqual(
             path_lists.load_snapshot(files[path_lists.SNAPSHOT]), {"scanners": SCANNERS["scanners"]}
@@ -477,7 +480,9 @@ class TheVersionCarriesACopy(unittest.TestCase):
 
     def test_without_a_reader_the_versions_own_copy_is_taken(self) -> None:
         document = object_document("deny_paths:\n  mode: deny\n  lists: [scanners]\n")
-        first = self.publish({"managed/proxies/shop.yaml": document}, {"scanners": ("/old",)})
+        first = self.publish(
+            {"managed/proxies/shop.yaml": document}, {"scanners": path_lists.Patterns(("/old",))}
+        )
         again = self.publish({**first, "managed/proxies/shop.yaml": document}, None)
         self.assertEqual(again[path_lists.SNAPSHOT], first[path_lists.SNAPSHOT])
         self.assertIn(b"/old/", again["managed/maps/paths-scanners.lst"])
@@ -529,7 +534,7 @@ class TheVersionCarriesACopy(unittest.TestCase):
 
 
 class ARegenerationSaysAListChanged(unittest.TestCase):
-    def tree(self, lists: Mapping[str, tuple[str, ...]]) -> dict[str, bytes]:
+    def tree(self, lists: Mapping[str, path_lists.Patterns]) -> dict[str, bytes]:
         base = {
             "managed/network.yaml": NETWORK,
             "managed/proxies/shop.yaml": object_document(
@@ -546,7 +551,7 @@ class ARegenerationSaysAListChanged(unittest.TestCase):
             "manual/reservations.yaml": b"{}\n",
         }
 
-    def regenerate(self, files: dict[str, bytes], lists: Mapping[str, tuple[str, ...]]) -> Any:
+    def regenerate(self, files: dict[str, bytes], lists: Mapping[str, path_lists.Patterns]) -> Any:
         from tests.test_regeneration import core_is_current
 
         with core_is_current():
@@ -563,21 +568,181 @@ class ARegenerationSaysAListChanged(unittest.TestCase):
             )
 
     def test_a_changed_list_is_a_required_cause_naming_it(self) -> None:
-        files = self.tree({"scanners": ("/.env",)})
-        result = self.regenerate(files, {"scanners": ("/.env", "/.git")})
+        files = self.tree({"scanners": path_lists.Patterns(("/.env",))})
+        result = self.regenerate(files, {"scanners": path_lists.Patterns(("/.env", "/.git"))})
         self.assertEqual(result["outcome"], "changed")
         self.assertTrue(result["required"])
         self.assertIn({"kind": "path_lists", "lists": ["scanners"]}, result["causes"])
 
+    def test_match_alone_requires_regeneration(self) -> None:
+        prefix = path_lists.Patterns(("/x",))
+        contains = path_lists.Patterns(prefix.paths, "contains")
+        for before, after in ((prefix, contains), (contains, prefix)):
+            with self.subTest(match=after.match):
+                result = self.regenerate(self.tree({"scanners": before}), {"scanners": after})
+                self.assertTrue(result["required"])
+                self.assertIn({"kind": "path_lists", "lists": ["scanners"]}, result["causes"])
+
     def test_the_same_list_changes_nothing(self) -> None:
-        files = self.tree({"scanners": ("/.env",)})
-        self.assertEqual(self.regenerate(files, {"scanners": ("/.env",)})["outcome"], "unchanged")
+        files = self.tree({"scanners": path_lists.Patterns(("/.env",))})
+        self.assertEqual(
+            self.regenerate(files, {"scanners": path_lists.Patterns(("/.env",))})["outcome"],
+            "unchanged",
+        )
 
     def test_the_fingerprint_moves_with_the_lists(self) -> None:
         def key(digest: str | None) -> str:
             return regeneration.fingerprint(COMMIT, cluster(), (), None, path_lists_digest=digest)
 
         self.assertNotEqual(key("a"), key("b"))
+
+
+class ListMatches(unittest.TestCase):
+    def test_form_lines_and_fragment_boundaries(self) -> None:
+        for match in ("prefix", "contains"):
+            for char in ("\x85", "\u2028", "\u2029"):
+                with (
+                    self.subTest(match=match, char=char),
+                    self.assertRaisesRegex(path_lists.PathListError, "line 3"),
+                ):
+                    path_lists.lines("/a\r\n\n/b" + char + "/c", match=match)
+            for paths in (None, [], ["/x"] * 501, ["/" + "x" * 256]):
+                with (
+                    self.subTest(match=match, paths=paths),
+                    self.assertRaises(path_lists.PathListError),
+                ):
+                    path_lists.path_list("sample", paths, match=match)
+        self.assertEqual(path_lists.lines("A\r\n\nB", match="contains"), ["A", "B"])
+        for bad in [
+            "",
+            "'",
+            " x",
+            "x ",
+            "#x",
+            "\ud800",
+            "\x7f",
+            "\x85",
+            "\u2028",
+            "\u2029",
+            *(chr(i) for i in range(32)),
+        ]:
+            with (
+                self.subTest(bad=bad),
+                self.assertRaisesRegex(path_lists.PathListError, r"paths\[1\]"),
+            ):
+                path_lists.path_list("sample", ["a", bad], match="contains")
+        self.assertEqual(
+            path_lists.path_list("sample", ["ÄZ", "Äz", "-"], match="contains").paths, ("Äz", "-")
+        )
+
+    def test_manager_snapshot_and_digests(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        versions = []
+        for match in ("prefix", "contains"):
+            item = path_lists.path_list("sample", ["/x"], match=match)
+            file = path_lists.write(item, directory=root, require_secure=False)
+            doc = json.loads(file.read_text())
+            self.assertEqual("match" in doc, match == "contains")
+            self.assertEqual(path_lists.read_all(directory=root)["sample"], item)
+            lists = path_lists.store_reader(root)(["sample"])
+            snapshot = path_lists.dump_snapshot(lists)
+            self.assertEqual(
+                path_lists.tree_reader({path_lists.SNAPSHOT: snapshot})(["sample"]), lists
+            )
+            versions.append(
+                (
+                    path_lists.digest(directory=root),
+                    path_lists.listing(directory=root)[0]["digest"],
+                    snapshot,
+                )
+            )
+        for before, after in zip(*versions, strict=True):
+            self.assertNotEqual(before, after)
+        self.assertEqual(
+            path_lists.changed(*[{path_lists.SNAPSHOT: v[2]} for v in versions]), ["sample"]
+        )
+        invalid: list[object] = ["exact", "", None, False, [], {}]
+        mutations: list[dict[str, object]] = [{"extra": 1}]
+        mutations.extend({"match": value} for value in invalid)
+        for bad in mutations:
+            file.write_text(json.dumps({**doc, **bad}))
+            with self.subTest(bad=bad), self.assertRaises(path_lists.PathListError):
+                path_lists.read_all(directory=root)
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                path_lists.load_snapshot(
+                    json.dumps(
+                        {"schema": 1, "lists": {"sample": {"paths": ["/x"], **bad}}}
+                    ).encode()
+                )
+
+    def test_only_prefix_is_byte_identical(self) -> None:
+        old = b"schema: 1\nlists:\n  alpha:\n  - /A\n  - /b\n  beta:\n  - /c\n"
+        for value in (b"[/A, /b]", b"{paths: [/A, /b]}", b"{match: prefix, paths: [/A, /b]}"):
+            with self.subTest(value=value):
+                lists = path_lists.load_snapshot(
+                    b"schema: 1\nlists:\n  beta: [/c]\n  alpha: " + value
+                )
+                self.assertEqual(path_lists.dump_snapshot(lists), old)
+
+    def test_every_list_at_full_width(self) -> None:
+        import yaml
+
+        paths = [chr(0x10000 + n) * MAX_DENIED_PATH for n in range(MAX_DENIED_PATHS)]
+        names = [f"list-{n}".ljust(40, "x") for n in range(path_lists.MAX_LISTS)]
+        lists = {name: path_lists.Patterns(tuple(paths), "contains") for name in names}
+        content = path_lists.dump_snapshot(lists)
+        self.assertEqual(path_lists.load_snapshot(content), lists)
+        export = {
+            "path_lists": [
+                {
+                    "name": name,
+                    "description": "😀" * path_lists.DESCRIPTION_MAX,
+                    "match": "contains",
+                    "paths": list(paths),
+                }
+                for name in names
+            ]
+        }
+        data = yaml.safe_dump(export, sort_keys=False, allow_unicode=True).encode()
+        self.assertLessEqual(len(data), path_lists.MAX_EXPORT_BYTES)
+        from haprion import safe_yaml
+
+        self.assertEqual(safe_yaml.load(data), export)
+
+    def test_contains_alone_enables_the_guard_and_requires_its_file(self) -> None:
+        item = path_lists.path_list("sample", ["ÄZ", "..\\", "/.../"], match="contains")
+        for mode in ("deny", "log", "block"):
+            with self.subTest(mode=mode):
+                made = layer(
+                    denied(f"  mode: {mode}\n  lists: [sample]\n"), {"sample": item.patterns}
+                )
+                self.assertEqual(
+                    made.map_files["paths-sample.lst"], "# Path list sample\nÄz\n..\\\n/.../\n"
+                )
+                verdict = "log" if mode == "log" else "deny"
+                self.assertIn(
+                    f"str(path-chars:{verdict})", made.configuration["1000-frontends.cfg"]
+                )
+                missing = _haproxy_check(made.configuration, made.certificate_lists, {})
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn("paths-sample.lst", missing.stderr + missing.stdout)
+
+    def test_one_acl_name_for_each_mix_at_capacity(self) -> None:
+        paths = [f"/p{i}" for i in range(MAX_DENIED_PATHS)]
+        for fragments in range(21):
+            lists = {
+                f"list-{i}": path_lists.Patterns(
+                    ("/abc",), "contains" if i < fragments else "prefix"
+                )
+                for i in range(20)
+            }
+            lines = frontend(
+                denied(f"  mode: deny\n  lists: {list(lists)}\n  paths: {paths}\n"), lists
+            )
+            rules = [line for line in lines if "acl mgd-shop-deny-paths " in line]
+            self.assertEqual(len(rules), 2 * len(paths) + 20 + fragments)
+            self.assertEqual(sum(" -m sub -f " in line for line in rules), 2 * fragments)
+            self.assertEqual(sum(" -m beg -f " in line for line in rules), 20 - fragments)
 
 
 if __name__ == "__main__":

@@ -16,11 +16,13 @@
       },
       {
         "name": "scanners",
+        "match": "contains",
         "revision": 3,
         "digest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
       },
       {
         "name": "taken",
+        "match": "contains",
         "revision": 1,
         "digest": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
         "description": "Paths only scanners ask for",

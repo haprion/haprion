@@ -836,10 +836,6 @@ class ListMatches(unittest.TestCase):
             self.assertEqual(sum(" -m beg -f " in line for line in rules), 20 - fragments)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ADescriptionNamesItsControlCharacter(unittest.TestCase):
     """A refused description says which character (review 26-12-21, F4-P3-3)."""
 
@@ -851,3 +847,7 @@ class ADescriptionNamesItsControlCharacter(unittest.TestCase):
             ):
                 path_lists.checked_description(f"a{chr(code)}b")
             self.assertIn(f"(U+{code:04X})", str(raised.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -34,6 +34,7 @@ import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from haprion import (
     address_ranges,
@@ -75,6 +76,7 @@ from haprion.proxy_model import (
     WAF_APPLICATIONS,
     WAF_KEYED_FIELDS,
     WAF_PATH_ANY,
+    AccessRule,
     Advanced,
     Backend,
     DynamicBlock,
@@ -3779,6 +3781,89 @@ def _fragment_pattern(fragment: str) -> str:
     return f"{end_options}'{fragment}'"
 
 
+class _RuleCondition(NamedTuple):
+    """What a rule needs to match: the ACLs it declares and the words of its condition."""
+
+    lines: list[str]
+    parts: list[str]
+    query: str | None
+
+
+def _rule_condition(
+    proxy: Proxy,
+    rule: AccessRule,
+    index: int,
+    host: str,
+    fetch: str,
+    networks: Mapping[str, Sequence[str]],
+) -> _RuleCondition:
+    """A rule's condition, built once: its ACLs and the words that join them.
+
+    The rule refuses with it, and its query guard (`_access_rules`) uses the
+    same words with the query test replaced, so the guard looks at exactly the
+    requests the rule looks at.
+    """
+
+    prefix = f"rule{index}"
+    lines: list[str] = []
+    condition = [host]
+    query_acl = None
+    if rule.path is not None:
+        acl = _acl_name(proxy.name, f"{prefix}-path")
+        if rule.path == "/" and rule.path_match == "prefix":
+            #
+            # Every path, as for a route: the host alone says it.
+            #
+            pass
+        elif rule.path_match == "contains":
+            # A decoded /.../ disappears during normalization, but only
+            # normalization reveals /ab/c in /ab;x/c. Either is a hit.
+            pattern = _fragment_pattern(rule.path)
+            lines += [
+                f"    acl {acl} path,url_dec,lower -m sub {pattern}",
+                f"    acl {acl} {ACCESS_PATH} -m sub {pattern}",
+            ]
+            condition.append(acl)
+        elif rule.path_match == "exact":
+            lines += [
+                f"    acl {acl} {ACCESS_PATH} -m str {rule.path.lower()}",
+                f"    acl {acl} {ACCESS_PATH} -m str {rule.path.lower()}/",
+            ]
+            condition.append(acl)
+        else:
+            lines += [
+                f"    acl {acl} {ACCESS_PATH} -m str {rule.path.lower()}",
+                f"    acl {acl} {ACCESS_PATH} -m beg {rule.path.lower()}/",
+            ]
+            condition.append(acl)
+    if rule.methods:
+        acl = _acl_name(proxy.name, f"{prefix}-method")
+        lines.append(f"    acl {acl} method {' '.join(rule.methods)}")
+        condition.append(acl)
+    if rule.query_contains is not None:
+        acl = _acl_name(proxy.name, f"{prefix}-query")
+        pattern = _fragment_pattern(rule.query_contains)
+        lines.append(f"    acl {acl} query,url_dec(1),lower -m sub {pattern}")
+        condition.append(acl)
+        query_acl = acl
+    if rule.header is not None:
+        acl = _acl_name(proxy.name, f"{prefix}-header")
+        #
+        # `req.fhdr`, not `req.hdr`: the latter splits a value at its
+        # commas, so `contains` would never see a value that has one.
+        #
+        test = "found"
+        if rule.header.match != "present":
+            test = f"{HEADER_MATCH_FLAGS[rule.header.match]} '{rule.header.value}'"
+        lines.append(f"    acl {acl} req.fhdr({rule.header.name}) -m {test}")
+        condition.append(acl)
+    if rule.sources:
+        acl = _acl_name(proxy.name, f"{prefix}-source")
+        lines.extend(_address_acl(acl, fetch, rule.sources, networks))
+        condition.append(f"!{acl}" if rule.source_negate else acl)
+    return _RuleCondition(lines, condition, query_acl)
+
+
 def _access_rules(
     proxy: Proxy,
     networks: Mapping[str, Sequence[str]],
@@ -3802,11 +3887,27 @@ def _access_rules(
         lines.extend(_address_acl(acl, fetch, proxy.deny_from.sources, networks))
         lines.extend(_verdict(f"{host} {acl}", "deny-from", proxy.deny_from.mode))
     lines.extend(_access_path_rules(proxy, host))
-    queries = [rule for rule in proxy.deny_rules if rule.query_contains is not None]
-    if queries:
-        mode = "log" if all(rule.mode == "log" for rule in queries) else "deny"
-        malformed = f"{host} {{ query -m found }} !{{ query,url_dec(1) -m found }}"
-        lines.extend(_verdict(malformed, "query-chars", mode, status=400))
+    rule_conditions = [
+        _rule_condition(proxy, rule, index, host, fetch, networks)
+        for index, rule in enumerate(proxy.deny_rules)
+    ]
+    #
+    # A query `url_dec` cannot decode leaves the query unread, and a rule on it
+    # would never match: each query rule refuses (or logs) such a query itself,
+    # on the requests it would otherwise look at - its own path, methods, header
+    # and source - and no others (review 26-12-21, P3-7). The rule's ACLs are
+    # declared here, ahead of their first use, and not again with the rule.
+    #
+    declared: set[int] = set()
+    for index, rule in enumerate(proxy.deny_rules):
+        found = rule_conditions[index]
+        if found.query is None:
+            continue
+        declared.add(index)
+        lines.extend(found.lines)
+        malformed = "{ query -m found } !{ query,url_dec(1) -m found }"
+        guard = " ".join(malformed if part == found.query else part for part in found.parts)
+        lines.extend(_verdict(guard, "query-chars", rule.mode, status=400))
     exempt_source = exempt_forwarded = ""
     if proxy.blocks_on_match:
         exempt, exempt_source, exempt_forwarded = _block_exempt(proxy, networks, forwarded=trusted)
@@ -3846,60 +3947,9 @@ def _access_rules(
             )
         lines.extend(_verdict(matched, "deny-paths", denied.mode))
     for index, rule in enumerate(proxy.deny_rules):
-        prefix = f"rule{index}"
-        condition = [host]
-        if rule.path is not None:
-            acl = _acl_name(proxy.name, f"{prefix}-path")
-            if rule.path == "/" and rule.path_match == "prefix":
-                #
-                # Every path, as for a route: the host alone says it.
-                #
-                pass
-            elif rule.path_match == "contains":
-                # A decoded /.../ disappears during normalization, but only
-                # normalization reveals /ab/c in /ab;x/c. Either is a hit.
-                pattern = _fragment_pattern(rule.path)
-                lines += [
-                    f"    acl {acl} path,url_dec,lower -m sub {pattern}",
-                    f"    acl {acl} {ACCESS_PATH} -m sub {pattern}",
-                ]
-                condition.append(acl)
-            elif rule.path_match == "exact":
-                lines += [
-                    f"    acl {acl} {ACCESS_PATH} -m str {rule.path.lower()}",
-                    f"    acl {acl} {ACCESS_PATH} -m str {rule.path.lower()}/",
-                ]
-                condition.append(acl)
-            else:
-                lines += [
-                    f"    acl {acl} {ACCESS_PATH} -m str {rule.path.lower()}",
-                    f"    acl {acl} {ACCESS_PATH} -m beg {rule.path.lower()}/",
-                ]
-                condition.append(acl)
-        if rule.methods:
-            acl = _acl_name(proxy.name, f"{prefix}-method")
-            lines.append(f"    acl {acl} method {' '.join(rule.methods)}")
-            condition.append(acl)
-        if rule.query_contains is not None:
-            acl = _acl_name(proxy.name, f"{prefix}-query")
-            pattern = _fragment_pattern(rule.query_contains)
-            lines.append(f"    acl {acl} query,url_dec(1),lower -m sub {pattern}")
-            condition.append(acl)
-        if rule.header is not None:
-            acl = _acl_name(proxy.name, f"{prefix}-header")
-            #
-            # `req.fhdr`, not `req.hdr`: the latter splits a value at its
-            # commas, so `contains` would never see a value that has one.
-            #
-            test = "found"
-            if rule.header.match != "present":
-                test = f"{HEADER_MATCH_FLAGS[rule.header.match]} '{rule.header.value}'"
-            lines.append(f"    acl {acl} req.fhdr({rule.header.name}) -m {test}")
-            condition.append(acl)
-        if rule.sources:
-            acl = _acl_name(proxy.name, f"{prefix}-source")
-            lines.extend(_address_acl(acl, fetch, rule.sources, networks))
-            condition.append(f"!{acl}" if rule.source_negate else acl)
+        condition = rule_conditions[index].parts
+        if index not in declared:
+            lines.extend(rule_conditions[index].lines)
         if rule.mode == "block" and rule.block_for is not None:
             lines.extend(
                 _rule_block(

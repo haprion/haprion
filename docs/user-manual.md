@@ -1928,8 +1928,10 @@ holds it. The query is not part of the path.
 
 **Query contains reads the query string**, everything after the `?`, decoded once with `+` read as a space
 and made lower case as the path is. A query with a `%` that does not decode - `?p=%u0027`, a last `%`, `%00`
-- is answered 400 and recorded `query-chars:deny` on an object with a refusing rule that has *Query
-contains* (`query-chars:log` when all of them only look). The text in *Query contains* and in *Path* with *Path match*
+- is answered 400 and recorded `query-chars:deny` by each rule that has *Query contains*, and only on the
+requests that rule would otherwise look at: its own path, methods, header and source (`query-chars:log` when
+the rule only looks; a rule that blocks refuses the request but blocks no address for it). A rule on
+`/api/x` leaves `/other?a=50%off` alone. The text in *Query contains* and in *Path* with *Path match*
 *contains* is written decoded: a `%` followed by two hexadecimal digits (`%2e`, `%3C`) is refused when it
 is saved, because Haprion decodes the request once and the text is compared with the decoded form, so such
 a rule would only ever match a request encoded twice; a `%` that is not followed by two digits (`50%`) is

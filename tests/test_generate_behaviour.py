@@ -3109,6 +3109,14 @@ class AdvisoryExamples(unittest.TestCase):
             self.assertEqual(response.status, 403 if verdict == "refused" else 200)
 
 
+# One rule that looks at a query, with the rest of its condition filled in by the case.
+GUARD_RULES = """deny_rules:
+  - name: guarded
+    mode: deny
+    query: {{contains: token}}
+{condition}"""
+
+
 @unittest.skipUnless(shutil.which("haproxy"), "haproxy is not installed here")
 class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
     """Fas 21 del A (B227), behind a trusted proxy - the case question 1 changed.
@@ -3163,6 +3171,40 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
     header: {name: X-Test, present: true}
     source: [192.0.2.0/24]
 """,
+            ),
+            ("guardpath", GUARD_RULES.format(condition="    path: /api/x\n")),
+            ("guardmethod", GUARD_RULES.format(condition="    methods: [POST]\n")),
+            *(
+                (
+                    f"guardhead{match}",
+                    GUARD_RULES.format(
+                        condition="    header: {name: X-Test, "
+                        + (f"{match}: " + ("true" if match == "present" else "abc"))
+                        + "}\n"
+                    ),
+                )
+                for match in ("equals", "prefix", "contains", "present")
+            ),
+            ("guardsource", GUARD_RULES.format(condition="    source: [192.0.2.0/24]\n")),
+            (
+                "guardnegate",
+                GUARD_RULES.format(
+                    condition="    source: [192.0.2.0/24]\n    source_negate: true\n"
+                ),
+            ),
+            ("guardbare", GUARD_RULES.format(condition="")),
+            ("guardlog", GUARD_RULES.format(condition="    mode: log\n    path: /api/x\n")),
+            (
+                "guardblock",
+                GUARD_RULES.format(
+                    condition="    mode: block\n    block_for: 2h\n    path: /api/x\n"
+                ),
+            ),
+            (
+                "guardtwo",
+                "deny_rules:\n"
+                "  - name: one\n    mode: deny\n    path: /one\n    query: {contains: token}\n"
+                "  - name: two\n    mode: deny\n    path: /two\n    query: {contains: token}\n",
             ),
             ("lengths", "max_request_body: 1k\nmax_path_length: 5\nmax_query_length: 5"),
             ("observe", "deny_rules:\n  - name: watch\n    query: {contains: token}"),
@@ -3287,7 +3329,7 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
         for query in ("?q=%u0027", "?p=%", "?%00"):
             for name, expected in (
                 ("search", (400, "query-chars:deny")),
-                ("blocking", (400, "query-chars:deny")),
+                ("blocking", (200, "query-chars:log")),
                 ("observe", (200, "query-chars:log")),
                 ("guarded", (200, "")),
             ):
@@ -3306,6 +3348,61 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                 self.assertEqual(
                     self.ask("/" + query, host="search.example.com"),
                     (403, rule + ":deny") if rule else (200, ""),
+                )
+
+    def test_the_query_guard_looks_at_the_requests_its_rule_looks_at(self) -> None:
+        bad = "a=50%off"
+        refused = (400, "query-chars:deny")
+        served = (200, "")
+        cases = (
+            ("guardpath", "GET", "/api/x?" + bad, {}, "192.0.2.5", refused),
+            ("guardpath", "GET", "/api/x/y?" + bad, {}, "192.0.2.5", refused),
+            ("guardpath", "GET", "/other?" + bad, {}, "192.0.2.5", served),
+            ("guardmethod", "POST", "/?" + bad, {}, "192.0.2.5", refused),
+            ("guardmethod", "GET", "/?" + bad, {}, "192.0.2.5", served),
+            ("guardsource", "GET", "/?" + bad, {}, "192.0.2.5", refused),
+            ("guardsource", "GET", "/?" + bad, {}, "198.51.100.1", served),
+            ("guardnegate", "GET", "/?" + bad, {}, "192.0.2.5", served),
+            ("guardnegate", "GET", "/?" + bad, {}, "198.51.100.1", refused),
+            ("guardbare", "GET", "/any/where?" + bad, {}, "192.0.2.5", refused),
+            ("guardbare", "GET", "/any/where?" + bad, {}, "198.51.100.1", refused),
+            ("guardlog", "GET", "/api/x?" + bad, {}, "192.0.2.5", (200, "query-chars:log")),
+            ("guardlog", "GET", "/other?" + bad, {}, "192.0.2.5", served),
+            ("guardblock", "GET", "/api/x?" + bad, {}, "192.0.2.6", refused),
+            # The refusal named no address to block: the same visitor is served.
+            ("guardblock", "GET", "/api/x", {}, "192.0.2.6", served),
+            ("guardtwo", "GET", "/one?" + bad, {}, "192.0.2.5", refused),
+            ("guardtwo", "GET", "/two?" + bad, {}, "192.0.2.5", refused),
+            ("guardtwo", "GET", "/three?" + bad, {}, "192.0.2.5", served),
+            # A query that decodes is no business of the guard.
+            ("guardbare", "GET", "/?a=caf%C3%A9", {}, "192.0.2.5", served),
+            ("guardbare", "GET", "/?a=%2e", {}, "192.0.2.5", served),
+        )
+        for match, held, other in (
+            ("equals", "abc", "abd"),
+            ("prefix", "abcdef", "xbcdef"),
+            ("contains", "xxabcxx", "xxzzzxx"),
+            ("present", "anything", None),
+        ):
+            name = f"guardhead{match}"
+            header = {"X-Test": held}
+            cases += (
+                (name, "GET", "/?" + bad, header, "192.0.2.5", refused),
+                (name, "GET", "/?" + bad, {}, "192.0.2.5", served),
+            )
+            if other is not None:
+                cases += ((name, "GET", "/?" + bad, {"X-Test": other}, "192.0.2.5", served),)
+        for name, method, target, headers, visitor, expected in cases:
+            with self.subTest(name=name, method=method, target=target, headers=headers):
+                self.assertEqual(
+                    self.ask(
+                        target,
+                        host=f"{name}.example.com",
+                        method=method,
+                        visitor=visitor,
+                        headers=headers,
+                    ),
+                    expected,
                 )
 
     def test_empty_header_counts_and_every_condition_must_hold(self) -> None:

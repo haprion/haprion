@@ -3133,6 +3133,7 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
     haproxy: subprocess.Popen[bytes]
     directory: tempfile.TemporaryDirectory[str]
     port: int
+    written: str
 
     @classmethod
     @spawned.retry_on_taken_port
@@ -3215,6 +3216,10 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                 "plus",
                 "deny_rules:\n  - name: union\n    mode: deny\n    query: {contains: union select}\n",
             ),
+            *(
+                (f"root{match}", GUARD_RULES.format(condition=f"    path: /\n    match: {match}\n"))
+                for match in ("prefix", "contains")
+            ),
             ("lengths", "max_request_body: 1k\nmax_path_length: 5\nmax_query_length: 5"),
             ("observe", "deny_rules:\n  - name: watch\n    query: {contains: token}"),
             (
@@ -3271,6 +3276,7 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
             certificate_lists=layer.certificate_lists,
             map_files=layer.map_files,
         )
+        cls.written = "\n".join(layer.configuration.values())
         arguments = write_release(root, layer)
         # The block-mode query rule uses the fifth stick counter.
         (root / "haproxy.cfg").write_text(
@@ -3353,6 +3359,28 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
         ):
             with self.subTest(target):
                 self.assertEqual(self.ask(target, host=host), expected)
+
+    def test_a_slash_that_every_path_holds_is_no_path_condition_as_a_prefix_or_inside_the_path(
+        self,
+    ) -> None:
+        for match in ("prefix", "contains"):
+            ours = [line for line in self.written.splitlines() if f"root{match}" in line]
+            self.assertTrue(ours)
+            with self.subTest(match=match, what="configuration"):
+                for line in ours:
+                    self.assertNotIn("path-chars", line)
+                    self.assertNotIn("path-dots", line)
+                    self.assertNotIn("-m sub '/'", line)
+        for target, expected in (
+            ("/x/./y", (200, "")),
+            ("/sale/50%off", (200, "")),
+            ("/x/%2e%2e/y", (200, "")),
+            ("/x?a=token", (403, "guarded:deny")),
+            ("/x?a=%", (400, "query-chars:deny")),
+        ):
+            for match in ("prefix", "contains"):
+                with self.subTest(target=target, match=match):
+                    self.assertEqual(self.ask(target, host=f"root{match}.example.com"), expected)
 
     def test_fragments_read_both_path_forms_once(self) -> None:
         host = "fragments.example.com"

@@ -3540,6 +3540,18 @@ def read_fragment(value: object, location: str, *, query: bool = False) -> str:
     return value.translate(_ASCII_LOWER)
 
 
+def path_is_every_path(path: str | None, match: str) -> bool:
+    """Whether a path condition holds for every path, and so is no condition.
+
+    `/` as a prefix, and `/` inside the path, which every path holds. As
+    `exact` it is the root alone. The one place that says so: the model refuses
+    a rule that has no other condition, and the generator writes no path test
+    and no path guard for it.
+    """
+
+    return path == "/" and match in ("prefix", "contains")
+
+
 def _deny_rule(value: Any, location: str) -> AccessRule:
     data = _mapping(value, location)
     _only_keys(
@@ -3622,7 +3634,7 @@ def _deny_rule(value: Any, location: str) -> AccessRule:
     # condition: with nothing else the rule refuses everything. `exact` `/`
     # is the root alone.
     #
-    narrows = path is not None and not (path == "/" and match in ("prefix", "contains"))
+    narrows = path is not None and not path_is_every_path(path, str(match))
     if (
         not narrows
         and query_contains is None

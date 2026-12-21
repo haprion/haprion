@@ -94,6 +94,7 @@ from haprion.proxy_model import (
     certificate_uses,
     is_range,
     is_wildcard,
+    path_is_every_path,
     server_name,
     wildcard_expression,
     wildcard_matches,
@@ -3726,10 +3727,10 @@ def _access_path_rules(proxy: Proxy, host: str) -> list[str]:
     rules = [
         rule
         for rule in proxy.deny_rules
-        if rule.path is not None and not (rule.path == "/" and rule.path_match == "prefix")
+        if rule.path is not None and not path_is_every_path(rule.path, rule.path_match)
     ]
     limited = any(
-        not (limit.path == "/" and limit.path_match == "prefix") for limit in proxy.path_limits
+        not path_is_every_path(limit.path, limit.path_match) for limit in proxy.path_limits
     )
     denied = proxy.deny_paths
     if not rules and not limited and denied is None:
@@ -3810,9 +3811,11 @@ def _rule_condition(
     query_acl = None
     if rule.path is not None:
         acl = _acl_name(proxy.name, f"{prefix}-path")
-        if rule.path == "/" and rule.path_match == "prefix":
+        if path_is_every_path(rule.path, rule.path_match):
             #
-            # Every path, as for a route: the host alone says it.
+            # Every path, as for a route: the host alone says it. `/` inside the
+            # path is the same, and a path test for it would only be one more
+            # thing for `_access_path_rules` to guard.
             #
             pass
         elif rule.path_match == "contains":
@@ -3989,7 +3992,7 @@ def _access_rules(
 def _limit_path_acl(acl: str, path: str, match: str) -> list[str]:
     """A path condition as the access rules write one; nothing for every path."""
 
-    if path == "/" and match == "prefix":
+    if path_is_every_path(path, match):
         return []
     rest = "-m str" if match == "exact" else "-m beg"
     return [

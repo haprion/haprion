@@ -26,12 +26,13 @@ class ListFile:
     description: str | None
     paths: list[str] | None
     seen_at: datetime
+    match: str | None = None
 
 
 def list_files(connection: Connection[Any], kind: str) -> list[ListFile]:
     with connection.cursor(row_factory=class_row(ListFile)) as cursor:
         cursor.execute(
-            "select kind, name, revision, digest, description, paths, seen_at "
+            "select kind, name, revision, digest, description, paths, match, seen_at "
             "  from list_file where kind = %(kind)s order by name",
             {"kind": kind},
         )
@@ -69,12 +70,12 @@ def record_list_files(
         )
         for row in rows:
             cursor.execute(
-                "insert into list_file (kind, name, revision, digest, description, paths, seen_at) "
+                "insert into list_file (kind, name, revision, digest, description, paths, match, seen_at) "
                 "values (%(kind)s, %(name)s, %(revision)s, %(digest)s, %(description)s, "
-                "        %(paths)s, %(seen_at)s) "
+                "        %(paths)s, %(match)s, %(seen_at)s) "
                 "on conflict (kind, name) do update set revision = excluded.revision, "
                 "       digest = excluded.digest, description = excluded.description, "
-                "       paths = excluded.paths, seen_at = excluded.seen_at",
+                "       paths = excluded.paths, match = excluded.match, seen_at = excluded.seen_at",
                 {
                     "kind": row.kind,
                     "name": row.name,
@@ -82,6 +83,7 @@ def record_list_files(
                     "digest": row.digest,
                     "description": row.description,
                     "paths": row.paths,
+                    "match": row.match,
                     "seen_at": row.seen_at,
                 },
             )

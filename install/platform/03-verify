@@ -123,9 +123,9 @@ app_poller	cluster_status	INSERT	cluster, error, outcome, poll_error, result, wa
 app_poller	cluster_status	SELECT	cluster, error, observed_at, outcome, poll_error, result, warnings
 app_poller	cluster_status	UPDATE	error, outcome, poll_error, result, warnings
 app_poller	feature_switch	SELECT	enabled, name
-app_poller	list_file	INSERT	description, digest, kind, name, paths, revision, seen_at
-app_poller	list_file	SELECT	description, digest, kind, name, paths, revision, seen_at
-app_poller	list_file	UPDATE	description, digest, paths, revision, seen_at
+app_poller	list_file	INSERT	description, digest, kind, match, name, paths, revision, seen_at
+app_poller	list_file	SELECT	description, digest, kind, match, name, paths, revision, seen_at
+app_poller	list_file	UPDATE	description, digest, match, paths, revision, seen_at
 app_poller	list_file_read	INSERT	only_row, read_at
 app_poller	list_file_read	SELECT	only_row, read_at
 app_poller	list_file_read	UPDATE	read_at
@@ -205,7 +205,7 @@ app_web	job	INSERT	cluster, idempotency_key, operation, payload, request_digest
 app_web	job	SELECT	attempts, cluster, created_at, exit_code, finished_at, held_decided_by, held_decision, held_since, id, idempotency_key, lease_until, operation, outcome, payload, payload_hash, request_digest, request_id, result, started_at, state, stderr_excerpt
 app_web	job	UPDATE	held_decided_by, held_decision
 app_web	job_claim_gate	SELECT	paused_by, paused_until
-app_web	list_file	SELECT	description, digest, kind, name, paths, revision, seen_at
+app_web	list_file	SELECT	description, digest, kind, match, name, paths, revision, seen_at
 app_web	list_file_read	SELECT	only_row, read_at
 app_web	login_attempt	INSERT	client_ip, succeeded, username_normalised
 app_web	login_attempt	SELECT	at, client_ip, id, succeeded, username_normalised
@@ -227,9 +227,9 @@ app_web	oidc_login	UPDATE	used_at
 app_web	oidc_provider	SELECT	admin_group, auth_method, button_text, ca_pem, client_id, client_secret_sealed, enabled, groups_claim, issuer, key_id, local_login, logout_mode, prompt_login, reader_group, revision, scopes, updated_at, updated_by, username_claim, verified_revision
 app_web	oidc_provider	UPDATE	admin_group, auth_method, button_text, ca_pem, client_id, client_secret_sealed, enabled, groups_claim, issuer, key_id, local_login, logout_mode, prompt_login, reader_group, scopes, updated_by, username_claim, verified_revision
 app_web	package_waiting	SELECT	available, installed, name, read_at
-app_web	path_list	INSERT	description, name, paths, revision, updated_by
-app_web	path_list	SELECT	created_at, description, name, paths, revision, updated_at, updated_by
-app_web	path_list	UPDATE	description, paths, revision, updated_at, updated_by
+app_web	path_list	INSERT	description, match, name, paths, revision, updated_by
+app_web	path_list	SELECT	created_at, description, match, name, paths, revision, updated_at, updated_by
+app_web	path_list	UPDATE	description, match, paths, revision, updated_at, updated_by
 app_web	protection_review_ack	INSERT	accepted_by, cluster, subject, weaknesses
 app_web	protection_review_ack	SELECT	accepted_at, accepted_by, cluster, subject, weaknesses
 app_web	protection_review_ack	UPDATE	accepted_at, accepted_by, weaknesses
@@ -261,7 +261,7 @@ app_worker	metric_backend_alias	INSERT	cluster, new_name, old_name
 app_worker	metric_backend_alias	SELECT	cluster, new_name, old_name, renamed_at, reused_at
 app_worker	metric_backend_alias	UPDATE	new_name, renamed_at, reused_at
 app_worker	ndes_provider_profile	SELECT	ciphertext, id, key_id, provider_id, revision, schema_version
-app_worker	path_list	SELECT	description, name, paths, revision
+app_worker	path_list	SELECT	description, match, name, paths, revision
 EOF
 )
 actual_grants="$(run -c "

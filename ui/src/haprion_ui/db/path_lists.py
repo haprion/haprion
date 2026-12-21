@@ -44,6 +44,7 @@ class PathList:
     created_at: datetime
     updated_at: datetime
     updated_by: str
+    match: str = "prefix"
 
 
 @dataclass(frozen=True)
@@ -54,12 +55,13 @@ class AppliedPathList:
     description: str
     paths: list[str]
     revision: int
+    match: str = "prefix"
 
 
 def path_lists(connection: Connection[Any]) -> list[PathList]:
     with connection.cursor(row_factory=class_row(PathList)) as cursor:
         cursor.execute(
-            "select name, description, paths, revision, created_at, updated_at, updated_by "
+            "select name, description, paths, match, revision, created_at, updated_at, updated_by "
             "  from path_list order by name"
         )
         return cursor.fetchall()
@@ -76,7 +78,7 @@ def path_list_names(connection: Connection[Any]) -> list[str]:
 def path_list(connection: Connection[Any], name: str) -> PathList | None:
     with connection.cursor(row_factory=class_row(PathList)) as cursor:
         cursor.execute(
-            "select name, description, paths, revision, created_at, updated_at, updated_by "
+            "select name, description, paths, match, revision, created_at, updated_at, updated_by "
             "  from path_list where name = %(name)s",
             {"name": name},
         )
@@ -91,6 +93,7 @@ def save_path_list(
     description: str,
     paths: Sequence[str],
     actor: str,
+    match: str = "prefix",
 ) -> PathList:
     """Insert a new list (`previous` None) or the next revision of one, fenced on `previous`."""
 
@@ -98,6 +101,7 @@ def save_path_list(
         "name": name,
         "description": description,
         "paths": list(paths),
+        "match": match,
         "actor": actor,
         "previous": previous,
     }
@@ -106,19 +110,19 @@ def save_path_list(
     with connection.cursor(row_factory=class_row(PathList)) as cursor:
         if previous is None:
             cursor.execute(
-                "insert into path_list (name, description, paths, revision, updated_by) "
-                "values (%(name)s, %(description)s, %(paths)s, 1, %(actor)s) "
+                "insert into path_list (name, description, paths, match, revision, updated_by) "
+                "values (%(name)s, %(description)s, %(paths)s, %(match)s, 1, %(actor)s) "
                 "on conflict (name) do nothing "
-                "returning name, description, paths, revision, created_at, updated_at, updated_by",
+                "returning name, description, paths, match, revision, created_at, updated_at, updated_by",
                 values,
             )
         else:
             cursor.execute(
-                "update path_list set description = %(description)s, paths = %(paths)s, "
+                "update path_list set description = %(description)s, paths = %(paths)s, match = %(match)s, "
                 "       revision = revision + 1, updated_at = statement_timestamp(), "
                 "       updated_by = %(actor)s "
                 " where name = %(name)s and revision = %(previous)s "
-                "returning name, description, paths, revision, created_at, updated_at, updated_by",
+                "returning name, description, paths, match, revision, created_at, updated_at, updated_by",
                 values,
             )
         row = cursor.fetchone()
@@ -135,20 +139,22 @@ def take_in_path_list(
     paths: Sequence[str],
     revision: int,
     actor: str,
+    match: str = "prefix",
 ) -> PathList:
     """Insert the row a file on the manager has no row for, at the file's own revision."""
 
     _room_for_one_more_path_list(connection)
     with connection.cursor(row_factory=class_row(PathList)) as cursor:
         cursor.execute(
-            "insert into path_list (name, description, paths, revision, updated_by) "
-            "values (%(name)s, %(description)s, %(paths)s, %(revision)s, %(actor)s) "
+            "insert into path_list (name, description, paths, match, revision, updated_by) "
+            "values (%(name)s, %(description)s, %(paths)s, %(match)s, %(revision)s, %(actor)s) "
             "on conflict (name) do nothing "
-            "returning name, description, paths, revision, created_at, updated_at, updated_by",
+            "returning name, description, paths, match, revision, created_at, updated_at, updated_by",
             {
                 "name": name,
                 "description": description,
                 "paths": list(paths),
+                "match": match,
                 "revision": revision,
                 "actor": actor,
             },
@@ -164,7 +170,7 @@ def applied_path_list(connection: Connection[Any], name: str) -> AppliedPathList
 
     with connection.cursor(row_factory=class_row(AppliedPathList)) as cursor:
         cursor.execute(
-            "select name, description, paths, revision from path_list where name = %(name)s",
+            "select name, description, paths, match, revision from path_list where name = %(name)s",
             {"name": name},
         )
         return cursor.fetchone()

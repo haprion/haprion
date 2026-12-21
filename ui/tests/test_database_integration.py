@@ -13613,11 +13613,11 @@ class TheWafMatchesStoredBeforeTheMaskingAreMasked(unittest.TestCase):
         rows = self.stored()
         self.alembic("upgrade", "0135")
         self.insert(rows)
-        self.alembic("upgrade", "head")
+        self.alembic("upgrade", "0136")
         first = self.read()
 
         self.alembic("stamp", "0135")
-        self.alembic("upgrade", "head")
+        self.alembic("upgrade", "0136")
 
         self.assertEqual(self.read(), first)
 
@@ -13625,7 +13625,7 @@ class TheWafMatchesStoredBeforeTheMaskingAreMasked(unittest.TestCase):
         rows = self.stored()
         self.alembic("upgrade", "0135")
         self.insert(rows)
-        self.alembic("upgrade", "head")
+        self.alembic("upgrade", "0136")
         with self.scratch() as connection:
             row = connection.execute(
                 "update waf_match set matched = %s where path = (select path from waf_match"
@@ -13636,7 +13636,7 @@ class TheWafMatchesStoredBeforeTheMaskingAreMasked(unittest.TestCase):
         path = row[0] if row else ""
 
         self.alembic("stamp", "0135")
-        self.alembic("upgrade", "head")
+        self.alembic("upgrade", "0136")
 
         matches, _ = self.read()
         self.assertEqual({row[0]: row[1] for row in matches}[path], "token" + "=(masked)")
@@ -14164,6 +14164,9 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             ).fetchall()
         self.assertTrue(rows)
         self.assertTrue(all(valid for _, valid in rows), rows)
+
+    def test_a_dump_at_0136_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        self.restored_from("0136", grants_differ="0136 has no match columns")
 
     def test_a_dump_at_0135_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0136 masks stored WAF matches and grants nothing (GC-02).

@@ -232,6 +232,28 @@ class CreatingAnObject(ChangesTestCase):
             self.assertEqual(response.status_code, 201, response.text)
             self.assertEqual(yaml.safe_load(self.changes[0]["yaml"]), document)
 
+    def test_a_header_value_with_an_edge_space_is_refused_only_where_it_cannot_match(self) -> None:
+        refused = {"equals": (" a", "a ", " a "), "prefix": (" a", " a ")}
+        accepted = {"equals": ("a",), "prefix": ("Bearer ", "a"), "contains": (" a", "a ", " a ")}
+        for match in ("equals", "prefix", "contains"):
+            for value in (*refused.get(match, ()), *accepted.get(match, ())):
+                document = yaml.safe_load(SECOND)
+                document["deny_rules"] = [{"name": "r", "header": {"name": "X-A", match: value}}]
+                with self.subTest(match=match, value=value):
+                    self.changes.clear()
+                    response = self.send(
+                        "POST", "/clusters/alpha/objects", body=json.dumps(document)
+                    )
+                    if value in refused.get(match, ()):
+                        self.assertEqual(response.status_code, 400, response.text)
+                        self.assertFalse(self.changes)
+                    else:
+                        self.assertEqual(response.status_code, 201, response.text)
+                        stored = yaml.safe_load(self.changes[0]["yaml"])
+                        self.assertEqual(
+                            stored["deny_rules"][0]["header"], {"name": "X-A", match: value}
+                        )
+
     def test_the_answer_is_the_change_and_says_how_the_object_fits(self) -> None:
         response = self.send("POST", "/clusters/alpha/objects", body=SECOND)
         self.assertEqual(response.status_code, 201)

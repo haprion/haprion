@@ -3206,6 +3206,11 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                 "  - name: one\n    mode: deny\n    path: /one\n    query: {contains: token}\n"
                 "  - name: two\n    mode: deny\n    path: /two\n    query: {contains: token}\n",
             ),
+            (
+                "bearer",
+                "deny_rules:\n  - name: token\n    mode: deny\n"
+                "    header: {name: Authorization, prefix: 'Bearer '}\n",
+            ),
             ("lengths", "max_request_body: 1k\nmax_path_length: 5\nmax_query_length: 5"),
             ("observe", "deny_rules:\n  - name: watch\n    query: {contains: token}"),
             (
@@ -3315,6 +3320,21 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
             return response.status, response.getheader("X-Rule") or ""
         finally:
             connection.close()
+
+    def test_a_header_prefix_with_a_trailing_space_meets_the_value_and_not_a_longer_word(
+        self,
+    ) -> None:
+        host = "bearer.example.com"
+        for value, expected in (
+            ("Bearer token", (403, "token:deny")),
+            ("  Bearer token  ", (403, "token:deny")),
+            ("BearerX", (200, "")),
+            ("Bearer", (200, "")),
+        ):
+            with self.subTest(value):
+                self.assertEqual(
+                    self.ask("/", host=host, headers={"Authorization": value}), expected
+                )
 
     def test_fragments_read_both_path_forms_once(self) -> None:
         host = "fragments.example.com"

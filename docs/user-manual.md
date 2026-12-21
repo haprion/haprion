@@ -1888,8 +1888,8 @@ Every condition a rule names must hold. *Not from these sources* (`source_negate
 contains `sqlmap`, from anyone outside `office`. A rule that names no condition is refused, since it would
 refuse everything the object serves; a *Path* of `/` with *prefix* or *contains* is no condition either, as every
 path begins with it and holds it, and only *exact* `/`, the root alone, is one. Header values are matched as plain
-text, never as patterns, and in the case they are written. With *equals* or *prefix* the value may not begin or end
-with a space, since the header is compared without its own; *contains* may keep them. *is present* refuses a request that carries the header at all, empty or not.
+text, never as patterns, and in the case they are written. HAProxy compares the header without the spaces at its ends, so *equals* may not begin or end with a space and *prefix* may not begin
+with one; a *prefix* of `Bearer ` is fine, and meets `Bearer token` but not `BearerX`. *contains* may keep spaces anywhere. *is present* refuses a request that carries the header at all, empty or not.
 
 **A rule's path is read the way the least strict backend would read it.** Different web servers read the
 same path differently, and an attacker picks the spelling that slips past the rule. So before matching, the

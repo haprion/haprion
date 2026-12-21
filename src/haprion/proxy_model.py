@@ -3642,14 +3642,21 @@ def _header_condition(value: Any, location: str) -> HeaderCondition | None:
             f"{location}.{match} may not contain line breaks, control characters or a single quote"
         )
     #
-    # HAProxy trims the header's ends before it compares, so a value that
-    # begins or ends in a space can never equal or begin the header; inside
-    # the value, *contains* can still find it.
+    # HAProxy trims the ends of the whole header value before it compares, not
+    # the text it is compared with. So a leading space can never be matched by
+    # `equals` or `prefix`, and a trailing one never by `equals`; but
+    # `prefix: "Bearer "` is a real condition: it meets `Bearer token` and not
+    # `BearerX`. `contains` finds a space wherever it is.
     #
-    if match != "contains" and text != text.strip(" "):
+    if match == "equals" and text != text.strip(" "):
         raise ModelError(
             f"{location}.{match} may not begin or end with a space: the header is compared "
             f"without them"
+        )
+    if match == "prefix" and text.startswith(" "):
+        raise ModelError(
+            f"{location}.{match} may not begin with a space: the header is compared "
+            f"without its leading spaces"
         )
     return HeaderCondition(name=name, match=match, value=text)
 

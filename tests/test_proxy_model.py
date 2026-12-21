@@ -1068,20 +1068,32 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
         # `match` left out is a prefix.
         self.assertIn("names no condition", self.refused("deny_rules:\n  - name: a\n    path: /"))
 
-    def test_a_header_value_the_header_is_compared_without_is_refused(self) -> None:
-        """HAProxy trims the header's ends: a value written with spaces at its ends can never equal it."""
+    def test_a_header_value_is_refused_where_the_header_is_compared_without_its_ends(self) -> None:
+        """HAProxy trims the whole header value's ends, not the text it is compared with.
 
+        So a leading space can never be met by `equals` or `prefix`, a trailing
+        one never by `equals`; `prefix: "Bearer "` meets `Bearer token` and
+        not `BearerX`, and `contains` finds a space wherever it is.
+        """
+
+        refused_at = {
+            ("equals", "lead"): "begin or end with a space",
+            ("equals", "trail"): "begin or end with a space",
+            ("equals", "both"): "begin or end with a space",
+            ("prefix", "lead"): "begin with a space",
+            ("prefix", "both"): "begin with a space",
+        }
+        edges = {"none": "a b", "lead": " a b", "trail": "a b ", "both": "  a b  "}
         for match in ("equals", "prefix", "contains"):
-            for value in ("abc", " abc", "abc ", "  abc  ", "a b"):
-                block = (
-                    "deny_rules:\n  - name: a\n    header:\n      name: X-A\n"
-                    f"      {match}: '{value}'"
-                )
-                with self.subTest(match=match, value=value):
-                    if match != "contains" and value != value.strip():
-                        self.assertIn("may not begin or end with a space", self.refused(block))
-                    else:
+            for edge, value in edges.items():
+                with self.subTest(match=match, edge=edge):
+                    document = {"name": "a", "header": {"name": "X-A", match: value}}
+                    block = "deny_rules: " + json.dumps([document])
+                    word = refused_at.get((match, edge))
+                    if word is None:
                         self.assertEqual(self.load(block).deny_rules[0].header.value, value)
+                    else:
+                        self.assertIn(word, self.refused(block))
 
     def test_the_names_the_generator_writes_are_not_a_rule_s(self) -> None:
         for name in (

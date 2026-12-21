@@ -57,7 +57,7 @@ class TheFormWritesTheRules(EditorTestCase):
                     query=query,
                     header=header,
                     header_match=operator,
-                    header_value=" text ",
+                    header_value="text",
                     source="office",
                     block_for="2h",
                 ).items():
@@ -92,6 +92,61 @@ class TheFormWritesTheRules(EditorTestCase):
                 access_rules(opened)[-1]["summary"],
                 f"path contains {fragment} · query contains {fragment} · X-Test is present · not from office",
             )
+
+    def test_a_header_value_reaches_the_engine_as_typed_and_the_engine_decides_per_match(
+        self,
+    ) -> None:
+        """`prefix: "Bearer "` is a real condition; `equals` refuses both edges, `prefix` the leading one."""
+
+        client = self.editor()
+        edges = {"none": "a b", "lead": " a b", "trail": "a b ", "both": "  a b  "}
+        refused = {
+            ("equals", "lead"),
+            ("equals", "trail"),
+            ("equals", "both"),
+            ("prefix", "lead"),
+            ("prefix", "both"),
+        }
+        for match, (edge, value) in product(HEADER_MATCHES[:3], edges.items()):
+            with self.subTest(entry="form", match=match, edge=edge):
+                self.saved.clear()
+                answer = self.submit(
+                    client,
+                    "/proxies/alpha/shop/edit",
+                    action="save",
+                    rule_index=["0"],
+                    rule_name=["probe"],
+                    rule_header=["X-A"],
+                    rule_header_match=[match],
+                    rule_header_value=[value],
+                )
+                if (match, edge) in refused:
+                    self.assertEqual(answer.status_code, 200)
+                    self.assertFalse(self.saved)
+                    self.assertIn("space", answer.text)
+                else:
+                    self.assertEqual(answer.status_code, 303, answer.text[:300])
+                    header = saved_document(self)["deny_rules"][0]["header"]
+                    self.assertEqual(header, {"name": "X-A", match: value})
+                    opened = form_from_document(self.saved[-1]["yaml"])
+                    self.assertEqual(opened["rule_header_value"], [value])
+                    self.assertEqual(yaml.safe_load(build_document(opened)), saved_document(self))
+
+    def test_a_document_with_an_edge_space_in_a_header_value_opens_in_the_form(self) -> None:
+        client = self.editor()
+        self.assertEqual(
+            self.submit(client, "/proxies/alpha/shop/edit", action="save").status_code, 303
+        )
+        base = saved_document(self)
+        for match, value in (("prefix", "Bearer "), ("contains", " abc"), ("contains", "abc ")):
+            with self.subTest(match=match, value=value):
+                header = {"name": "X-A", match: value}
+                rule = {"name": "r", "mode": "log", "header": header}
+                document = yaml.safe_dump({**base, "deny_rules": [rule]})
+                opened = form_from_document(document)
+                self.assertEqual(opened["rule_header_value"], [value])
+                rebuilt = yaml.safe_load(build_document(opened))
+                self.assertEqual(rebuilt["deny_rules"][0]["header"], header)
 
     def test_fragments_are_checked_before_trimming(self) -> None:
         client = self.editor()

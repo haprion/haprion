@@ -1076,6 +1076,71 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
                 with self.subTest(reader=reader.__name__, fine=fine):
                     reader(fine)
 
+    def test_a_c1_control_is_refused_wherever_a_control_is(self) -> None:
+        """U+0080 to U+009F: nothing draws them, and each message that says controls means them."""
+
+        from haprion.path_lists import PathListError, checked_paths
+
+        def condition(body: dict[str, Callable[[str], object]]) -> Callable[[str], None]:
+            def read(value: str) -> None:
+                rule = {"name": "sample", **{k: v(value) for k, v in body.items()}}
+                self.load("deny_rules: " + json.dumps([rule]))
+
+            return read
+
+        def path_list(value: str) -> None:
+            checked_paths([value], match="contains")
+
+        def header_edit(value: str) -> None:
+            load_proxy(
+                "shop",
+                with_lines(
+                    (
+                        "routes:",
+                        f"headers:\n  request:\n    set:\n      X-A: {json.dumps(value)}\nroutes:",
+                    )
+                ),
+            )
+
+        def redirect(value: str) -> None:
+            route = (
+                "routes:\n  - path: /\n    redirect:\n      location: "
+                f"{json.dumps('https://example.net/' + value)}\n      status: 301\n"
+            )
+            text = with_lines((AWholeSiteMayRedirect.REDIRECT[0], route)).decode()
+            load_proxy("shop", text[: text.index("backends:")].encode())
+
+        readers: dict[str, tuple[Callable[[str], None], type[Exception]]] = {
+            "path contains": (condition({"path": str, "match": lambda _: "contains"}), ModelError),
+            "query contains": (condition({"query": lambda v: {"contains": v}}), ModelError),
+            "path list": (path_list, PathListError),
+            "header equals": (
+                condition({"header": lambda v: {"name": "X-A", "equals": v}}),
+                ModelError,
+            ),
+            "header prefix": (
+                condition({"header": lambda v: {"name": "X-A", "prefix": v}}),
+                ModelError,
+            ),
+            "header contains": (
+                condition({"header": lambda v: {"name": "X-A", "contains": v}}),
+                ModelError,
+            ),
+            "header edit value": (header_edit, ModelError),
+            "redirect location": (redirect, ModelError),
+        }
+        for reader, (read, error) in readers.items():
+            for code in range(0x80, 0xA0):
+                for text in (f"a{chr(code)}b", chr(code)):
+                    with (
+                        self.subTest(reader=reader, character=f"U+{code:04X}", text=text),
+                        self.assertRaisesRegex(error, "control"),
+                    ):
+                        read(text)
+            if reader != "redirect location":
+                with self.subTest(reader=reader, fine="U+00A1 is not a control"):
+                    read("a\u00a1b")
+
     def test_malformed_conditions_do_not_fall_back_to_methods(self) -> None:
         for condition in (
             "match: contains",

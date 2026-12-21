@@ -414,9 +414,11 @@ FORBIDDEN_IN_VALUE = ("\r", "\n", "\0", "'")
 #
 # Every control character, a tab included (B450, X05): RFC 9110 does not allow
 # most of them in a field value, and the generator refuses all of them in what
-# it writes, so a value with one is refused where it is saved.
+# it writes, so a value with one is refused where it is saved. The C1 ones too
+# (U+0080 to U+009F): nothing draws them, so a person who copies one cannot see
+# what the rule holds, and the messages that say "control characters" mean them.
 #
-CONTROL_IN_VALUE = re.compile(r"[\x00-\x1f\x7f]")
+CONTROL_IN_VALUE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 #
 # The headers the cluster decides and an object may not touch. They are written

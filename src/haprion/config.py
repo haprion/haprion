@@ -834,7 +834,7 @@ def _secure_yaml(path: Path, *, require_secure: bool) -> dict[str, Any]:
             exit_code=exit_codes.UNAVAILABLE,
         )
     try:
-        loaded = safe_yaml.load(path.read_text(encoding="utf-8"))
+        loaded = safe_yaml.load(path.read_text(encoding="utf-8"), source=str(path))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ConfigError(
             f"cannot read configuration file: {exc}", exit_code=exit_codes.UNAVAILABLE

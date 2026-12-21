@@ -545,13 +545,13 @@ def keys_with(text: bytes, line: str, node: str, purpose: str) -> bytes:
 
 
 def clusters_with(text: bytes, cluster: str, node: Node) -> bytes:
-    document = safe_yaml.load(text)
+    document = safe_yaml.load(text, source="clusters")
     document["clusters"][cluster]["nodes"].append({"name": node.name, "mgmt_host": node.mgmt_host})
     return yaml.safe_dump(document, sort_keys=False).encode()
 
 
 def clusters_with_host(text: bytes, cluster: str, name: str, host: str) -> bytes:
-    document = safe_yaml.load(text)
+    document = safe_yaml.load(text, source="clusters")
     for entry in document["clusters"][cluster]["nodes"]:
         if entry["name"] == name:
             entry["mgmt_host"] = host
@@ -559,7 +559,7 @@ def clusters_with_host(text: bytes, cluster: str, name: str, host: str) -> bytes
 
 
 def clusters_without(text: bytes, cluster: str, name: str) -> bytes:
-    document = safe_yaml.load(text)
+    document = safe_yaml.load(text, source="clusters")
     nodes = document["clusters"][cluster]["nodes"]
     document["clusters"][cluster]["nodes"] = [entry for entry in nodes if entry["name"] != name]
     return yaml.safe_dump(document, sort_keys=False).encode()

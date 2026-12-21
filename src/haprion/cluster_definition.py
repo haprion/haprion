@@ -930,7 +930,7 @@ def plan_add(
     )
 
     clusters_before = _read(policy.cluster_file)
-    document = safe_yaml.load(clusters_before)
+    document = safe_yaml.load(clusters_before, source=str(policy.cluster_file))
     document["clusters"][spec.cluster] = _cluster_entry(
         policy,
         spec,
@@ -1141,7 +1141,7 @@ def remove(
     target = runtime.clusters[cluster]
 
     clusters_before = _read(policy.cluster_file)
-    document = safe_yaml.load(clusters_before)
+    document = safe_yaml.load(clusters_before, source=str(policy.cluster_file))
     del document["clusters"][cluster]
     clusters_after = yaml.safe_dump(document, sort_keys=False).encode()
     registry_before = _read(policy.certificate_registry)

@@ -56,7 +56,7 @@ class _UniqueKeys(SafeLoader):  # type: ignore[misc, valid-type]
         return super().construct_mapping(node, deep=deep)  # type: ignore[no-any-return]
 
 
-def load(text: str | bytes, *, each_key_once: bool = True) -> Any:
+def load(text: str | bytes, *, source: str = "YAML document", each_key_once: bool = True) -> Any:
     """`yaml.safe_load`, with LibYAML's safe loader when it is installed, and each key once.
 
     `each_key_once=False` reads a file another program owns as that program
@@ -65,4 +65,9 @@ def load(text: str | bytes, *, each_key_once: bool = True) -> Any:
     """
 
     loader = _UniqueKeys if each_key_once else SafeLoader
-    return yaml.load(text, Loader=loader)  # noqa: S506 - a safe loader, never yaml.Loader
+    try:
+        return yaml.load(text, Loader=loader)  # noqa: S506 - a safe loader, never yaml.Loader
+    except ValueError as exc:
+        # Scalar constructors can fail before the document reader sees a value
+        # (in particular Python limits decimal integer conversions).
+        raise yaml.YAMLError(f"{source}: invalid scalar value") from exc

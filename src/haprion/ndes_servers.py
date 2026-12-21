@@ -1039,7 +1039,7 @@ def _write_policy(policy_path: Path, text: str) -> None:
 def _require_profile_key(policy_path: Path) -> None:
     """A server is for profiles, and a profile is sealed with a key the policy lists."""
 
-    data = safe_yaml.load(policy_path.read_text()) or {}
+    data = safe_yaml.load(policy_path.read_text(), source=str(policy_path)) or {}
     ndes = data.get("ndes") if isinstance(data, dict) else None
     profiles = ndes.get("profiles") if isinstance(ndes, dict) else None
     if isinstance(profiles, dict) and profiles.get("private_keys"):
@@ -1087,7 +1087,7 @@ def add(
         atomic_file.write(path, content, mode=0o644)
         try:
             text = policy_path.read_text()
-            data = safe_yaml.load(text) or {}
+            data = safe_yaml.load(text, source=str(policy_path)) or {}
             block = _ndes_block(data, policy_path)
             #
             # What the confirmation decides, and nothing more: a `tls_ca` a
@@ -1150,7 +1150,7 @@ def _remove(
             "in_use", f"{endpoint} is used by the NDES profile {', '.join(sorted(used_by))}"
         )
     text = policy_path.read_text()
-    data = safe_yaml.load(text) or {}
+    data = safe_yaml.load(text, source=str(policy_path)) or {}
     if data.get("ndes") is None:
         raise NdesServerError(
             "not_found", f"{endpoint} is not an NDES server here", exit_codes.NOT_FOUND

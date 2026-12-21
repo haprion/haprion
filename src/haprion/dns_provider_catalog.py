@@ -336,7 +336,9 @@ def _provider(value: object, location: str) -> DNSProvider:
 
 
 def load_full_catalog() -> Catalog:
-    document = safe_yaml.load(files("haprion").joinpath("dns-providers.yaml").read_text())
+    document = safe_yaml.load(
+        files("haprion").joinpath("dns-providers.yaml").read_text(), source="dns-providers.yaml"
+    )
     root = _mapping(document, "catalogue")
     _exact(root, {"schema_version", "providers", "not_offered"}, "catalogue")
     if root["schema_version"] != 1 or type(root["schema_version"]) is not int:

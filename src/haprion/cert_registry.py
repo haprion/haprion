@@ -91,7 +91,7 @@ def read_document(path: Path) -> dict[str, Any]:
     """
 
     try:
-        loaded = safe_yaml.load(path.read_text(encoding="utf-8"))
+        loaded = safe_yaml.load(path.read_text(encoding="utf-8"), source=str(path))
     except (OSError, yaml.YAMLError) as exc:
         raise RegistryError(
             "dependency_unavailable",

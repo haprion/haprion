@@ -59,7 +59,7 @@ def network(case: Path) -> tuple[dict[str, Vip], str]:
     path = case / NETWORK
     if not file_state.exists(path):
         return dict(DEFAULT_VIPS), "main"
-    document = safe_yaml.load(path.read_text())
+    document = safe_yaml.load(path.read_text(), source=str(path))
     vips = {
         name: Vip(
             name=name,

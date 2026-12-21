@@ -120,7 +120,9 @@ def prepare(cluster_id: str, name: str, *, policy_path: Path, require_secure: bo
         written = files.get(str(NETWORK_FILE))
         networks = (
             load_mapping(
-                safe_yaml.load(written), ownership_vip=cluster.vip, location=str(NETWORK_FILE)
+                safe_yaml.load(written, source=str(NETWORK_FILE)),
+                ownership_vip=cluster.vip,
+                location=str(NETWORK_FILE),
             ).networks
             if written is not None
             else cluster.networks

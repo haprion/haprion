@@ -122,5 +122,119 @@ class BothLoadersReadTheSame(unittest.TestCase):
         read.assert_called_once()
 
 
+class OversizedIntegers(unittest.TestCase):
+    bad = b"key: " + b"9" * 5000
+
+    def test_managed_documents(self) -> None:
+        from haprion import cluster_settings, managed_network, path_lists, reservations
+        from haprion.config import ConfigError
+        from haprion.proxy_model import ModelError
+
+        for field in ("max_request_body", "max_path_length", "max_query_length"):
+            with self.subTest(field), self.assertRaisesRegex(ModelError, "shop.*valid YAML"):
+                load_proxy("shop", self.bad.replace(b"key", field.encode()))
+        with self.assertRaisesRegex(ConfigError, cluster_settings.LOCATION):
+            cluster_settings.load_document(self.bad)
+        with self.assertRaisesRegex(ConfigError, path_lists.SNAPSHOT):
+            path_lists.load_snapshot(self.bad)
+        with self.assertRaisesRegex(ConfigError, "network.yaml"):
+            managed_network.load_document(self.bad, ownership_vip="main", location="network.yaml")
+        with self.assertRaisesRegex(ConfigError, "reservations.yaml"):
+            reservations._load(self.bad, "reservations.yaml")
+
+    def test_files_and_cluster_edits(self) -> None:
+        from tempfile import TemporaryDirectory
+
+        from haprion import cert_registry, config, golden
+        from haprion import cluster_definition as cd
+        from haprion import dns_provider_catalog as dns
+        from haprion import ndes_servers as ndes
+        from haprion import node_enrollment as nodes
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / golden.NETWORK
+            path.write_bytes(self.bad)
+            with self.assertRaisesRegex(config.ConfigError, path.name):
+                config._secure_yaml(path, require_secure=False)
+            with self.assertRaisesRegex(cert_registry.RegistryError, path.name):
+                cert_registry.read_document(path)
+            with self.assertRaisesRegex(yaml.YAMLError, path.name):
+                golden.network(root)
+            with (
+                mock.patch.object(dns, "files") as files,
+                self.assertRaisesRegex(yaml.YAMLError, "dns-providers.yaml"),
+            ):
+                files.return_value.joinpath.return_value.read_text.return_value = self.bad.decode()
+                dns.load_full_catalog()
+            with self.assertRaisesRegex(yaml.YAMLError, path.name):
+                ndes._require_profile_key(path)
+            with self.assertRaisesRegex(yaml.YAMLError, path.name):
+                ndes._remove("example.com", used_by=[], policy_path=path, ca_directory=root)
+            with (
+                mock.patch.object(ndes, "_require_profile_key"),
+                mock.patch.object(
+                    ndes, "authorities", return_value=[mock.Mock(sha256="a" * 64, pem="test")]
+                ),
+                mock.patch.object(ndes, "check_endpoint", return_value="example.com"),
+                mock.patch.object(ndes, "locked"),
+                self.assertRaisesRegex(yaml.YAMLError, path.name),
+            ):
+                ndes.add("example.com", ["a" * 64], policy_path=path, ca_directory=root)
+            policy = mock.Mock(
+                cluster_file=path, config_root=root, publish_root=root, validation_certs_root=root
+            )
+            runtime = mock.Mock(clusters={})
+            with self.assertRaisesRegex(yaml.YAMLError, path.name):
+                cd.plan_add(
+                    policy,
+                    runtime,
+                    mock.Mock(cluster="alpha", nodes=[]),
+                    locations=mock.Mock(),
+                    places=mock.Mock(),
+                    tools=mock.Mock(),
+                )
+            runtime.clusters["alpha"] = mock.Mock()
+            with self.assertRaisesRegex(yaml.YAMLError, path.name):
+                cd.remove(policy, runtime, cluster="alpha")
+        from collections.abc import Callable
+
+        edits: tuple[Callable[[], object], ...] = (
+            lambda: nodes.clusters_with(self.bad, "alpha", mock.Mock()),
+            lambda: nodes.clusters_with_host(self.bad, "alpha", "node-a", "example.com"),
+            lambda: nodes.clusters_without(self.bad, "alpha", "node-a"),
+        )
+        for edit in edits:
+            with self.subTest(edit), self.assertRaisesRegex(yaml.YAMLError, "clusters"):
+                edit()
+
+    def test_netplan_and_block_reader(self) -> None:
+        from haprion import restore_plan as rp
+        from haprion.cli import block_api_helper as block
+        from haprion.config import NETWORK_FILE
+
+        with (
+            mock.patch.object(rp, "_netplan_files", return_value=[mock.Mock(path="netplan.yaml")]),
+            mock.patch.object(rp, "_text", return_value=self.bad.decode()),
+            self.assertRaisesRegex(rp.PlanError, "netplan.yaml"),
+        ):
+            rp._network(mock.Mock(), mock.Mock(), None)
+        network = str(NETWORK_FILE)
+        with (
+            mock.patch.multiple(
+                block,
+                load_policy=mock.Mock(),
+                load_runtime_config=mock.Mock(),
+                resolve_head=mock.Mock(return_value=("main", "head")),
+                read_tree_files=mock.Mock(return_value={network: self.bad}),
+                find_object=mock.Mock(),
+                managed_proxies=mock.Mock(),
+                blocking=mock.Mock(),
+            ),
+            self.assertRaisesRegex(block.Refused, network),
+        ):
+            block.prepare("alpha", "shop", policy_path=Path("policy.yaml"), require_secure=False)
+
+
 if __name__ == "__main__":
     unittest.main()

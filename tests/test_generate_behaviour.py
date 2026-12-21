@@ -3354,7 +3354,7 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
         bad = "a=50%off"
         refused = (400, "query-chars:deny")
         served = (200, "")
-        cases = (
+        cases: list[tuple[str, str, str, dict[str, str], str, tuple[int, str]]] = [
             ("guardpath", "GET", "/api/x?" + bad, {}, "192.0.2.5", refused),
             ("guardpath", "GET", "/api/x/y?" + bad, {}, "192.0.2.5", refused),
             ("guardpath", "GET", "/other?" + bad, {}, "192.0.2.5", served),
@@ -3377,7 +3377,7 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
             # A query that decodes is no business of the guard.
             ("guardbare", "GET", "/?a=caf%C3%A9", {}, "192.0.2.5", served),
             ("guardbare", "GET", "/?a=%2e", {}, "192.0.2.5", served),
-        )
+        ]
         for match, held, other in (
             ("equals", "abc", "abd"),
             ("prefix", "abcdef", "xbcdef"),
@@ -3386,12 +3386,12 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
         ):
             name = f"guardhead{match}"
             header = {"X-Test": held}
-            cases += (
+            cases += [
                 (name, "GET", "/?" + bad, header, "192.0.2.5", refused),
                 (name, "GET", "/?" + bad, {}, "192.0.2.5", served),
-            )
+            ]
             if other is not None:
-                cases += ((name, "GET", "/?" + bad, {"X-Test": other}, "192.0.2.5", served),)
+                cases.append((name, "GET", "/?" + bad, {"X-Test": other}, "192.0.2.5", served))
         for name, method, target, headers, visitor, expected in cases:
             with self.subTest(name=name, method=method, target=target, headers=headers):
                 self.assertEqual(

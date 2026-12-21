@@ -1924,6 +1924,22 @@ class EveryRuleTheGeneratorNamesHasItsSetting(unittest.TestCase):
 
     def test_each_name_finds_its_group(self) -> None:
         group = traffic_logs.rule_group
+        for expected, names in {
+            "access": ("deny-from", "deny-paths", "query-chars"),
+            "limits": ("body-limit", "body-unbounded", "path-length", "query-length"),
+            "waf": ("crs", "waf-body", "waf-engine"),
+            "blocked": ("dynamic-block",),
+            "": ("path-dots", "path-chars"),
+        }.items():
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertEqual(group(f"{name}:deny"), expected)
+                    if expected in ("access", "limits"):
+                        self.assertEqual(
+                            rule_setting(f"{name}:deny", True),
+                            (f"Edit {expected.title()}", f"/edit?open={expected}"),
+                        )
+                        self.assertIsNone(rule_setting(f"{name}:deny", False))
         self.assertEqual(group(""), "")
         self.assertEqual(group("admin-only:deny"), "access")
         self.assertEqual(group("deny-from:log"), "access")

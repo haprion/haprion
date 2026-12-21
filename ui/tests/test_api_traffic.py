@@ -230,6 +230,18 @@ class TheTrafficRoute(ApiTestCase):
         [row] = self.get().json()["result"]["requests"]
         self.assertEqual((row["rule_name"], row["rule_action"]), ("scanner", "logged"))
 
+    def test_url_rules_keep_their_names_and_actions(self) -> None:
+        rules = ("path-length:deny", "query-length:deny", "query-chars:deny", "query-chars:log")
+        self.read.return_value = Reading(tuple(entry(rule=rule) for rule in rules), (), 0, False)
+        rows = self.get("?waf=hits").json()["result"]["requests"]
+        self.assertEqual(
+            [(row["rule"], row["rule_name"], row["rule_action"]) for row in rows],
+            [
+                (rule, rule.split(":")[0], "logged" if rule.endswith(":log") else "denied")
+                for rule in rules
+            ],
+        )
+
     def test_an_observed_request_is_observed_and_not_logged(self) -> None:
         # Review 2026-12-06 R06: `crs:observe` is no `log` mode.
         self.read.return_value = Reading(

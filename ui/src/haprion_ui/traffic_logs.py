@@ -1179,6 +1179,9 @@ def claim[K: tuple[str, ...]](table: dict[K, str], key: K, owner: str) -> None:
 RULE_GROUPS: Mapping[str, str] = {
     "deny-from": "access",
     "deny-paths": "access",
+    "query-chars": "access",
+    "path-length": "limits",
+    "query-length": "limits",
     "body-limit": "limits",
     "body-unbounded": "limits",
     "crs": "waf",

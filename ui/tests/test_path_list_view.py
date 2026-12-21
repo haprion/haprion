@@ -780,6 +780,41 @@ class TheCommand(unittest.TestCase):
             with self.subTest(body=body), self.assertRaisesRegex(path_list_apply.ApplyError, said):
                 path_list_apply.read_file(self.file(body))
 
+    def test_only_match_changes(self) -> None:
+        for match, other in (("prefix", "contains"), ("contains", "prefix")):
+            with self.subTest(match=match):
+                row = list_row(match=match)
+                file = file_row(match=other, digest=path_lists.content_digest("", row.paths, other))
+                card = path_list_form.rows(
+                    [row], {}, {}, {row.name: file}, read_at=READ, writes=True
+                )
+                self.assertEqual(card[0].status, "Not applied")
+                for wanted, action in ((match, "apply"), (other, "replace")):
+                    item = path_lists.path_list(row.name, row.paths, match=wanted)
+                    plan = path_list_apply.plan(
+                        [item], {row.name: row}, {}, {row.name: file}, READ, prune=False
+                    )
+                    self.assertEqual(plan.changes[0].action, action)
+
+    def test_invalid_utf8_reports_the_file_line(self) -> None:
+        path = self.file("")
+        path.write_bytes(
+            b"path_lists:\n  - name: test\n    match: contains\n    paths: [ok, \xff]\n"
+        )
+        with self.assertRaisesRegex(path_list_apply.ApplyError, "line 4"):
+            path_list_apply.read_file(path)
+
+    def test_invalid_entries_in_yaml(self) -> None:
+        for bad in ("", "\n", *BAD_FRAGMENTS):
+            doc = {"path_lists": [dict(name="test", match="contains", paths=["ok", bad])]}
+            with (
+                self.subTest(bad=bad),
+                self.assertRaisesRegex(
+                    path_list_apply.ApplyError, "line 6" if bad == "\ud800" else "line 2"
+                ),
+            ):
+                path_list_apply.read_file(self.file(yaml.safe_dump(doc)))
+
     def test_the_plan_creates_replaces_applies_again_and_prunes(self) -> None:
         found = path_list_apply.read_file(
             self.file(

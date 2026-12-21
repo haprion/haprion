@@ -243,7 +243,7 @@ class TheListsList(AsRoot):
         stored = db.PathList("scanners", "", ["/.env", "/.git"], 3, NOW, NOW, "admin")
         files = [
             db.ListFile("path_list", "scanners", 5, "0" * 64, None, None, NOW),
-            db.ListFile("path_list", "kept", 2, "1" * 64, "", ["/x"], NOW),
+            db.ListFile("path_list", "kept", 2, "1" * 64, "", ["/x"], NOW, match="contains"),
         ]
         with (
             mock.patch.object(db, "path_lists", return_value=[stored]),
@@ -260,6 +260,8 @@ class TheListsList(AsRoot):
             [(e["name"], e["status"], e["stored"], e["paths"]) for e in listed],
             [("kept", "Only on the manager", False, 1), ("scanners", "Not applied", True, 2)],
         )
+        self.assertEqual([e["match"] for e in listed], ["contains", "prefix"])
+        self.assertIn("contains", text)
         self.assertIn("Not applied", text)
 
     def test_the_blocklists_say_the_same(self) -> None:

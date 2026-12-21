@@ -33,7 +33,6 @@ import psycopg
 import yaml
 from haprion import exit_codes, path_lists, safe_yaml
 from haprion.cli import apply_common, arguments
-from haprion.proxy_model import MAX_DENIED_PATH, MAX_DENIED_PATHS
 
 from haprion_ui import (
     config,
@@ -49,24 +48,10 @@ from haprion_ui.admin import AdminError, actor_name, connect, load_environment
 
 OPERATION = "path_lists_apply"
 LIST_OPERATION = "path_lists_list"
-#
-# The most a file can be when every list is as large as a list may be, which
-# is what `haprion-export` writes for a full installation: each path at its
-# longest with YAML's `  - ` before it and a line break after (a path starts
-# with `/` and holds no space or quote, so it is never quoted), each
-# description at its longest in four-byte UTF-8 with room for YAML's quoting
-# and folding, and the name and keys. It was 1 MiB, and nine full lists made
-# an export this command refused (review 26-12-01, E1). 64 KiB on top is room
-# for the comments a file written by hand carries.
-#
-MAX_FILE_BYTES = (
-    path_lists.MAX_LISTS
-    * (MAX_DENIED_PATHS * (MAX_DENIED_PATH + 8) + 2 * 4 * path_lists.DESCRIPTION_MAX + 128)
-    + 64 * 1024
-)
+MAX_FILE_BYTES = path_lists.MAX_EXPORT_BYTES
 MAX_LISTS = path_lists.MAX_LISTS
 WAIT_SECONDS = job_wait.WAIT_SECONDS
-FIELDS = frozenset({"name", "description", "paths"})
+FIELDS = frozenset({"name", "description", "paths", "match"})
 
 
 class ApplyError(tool_answer.ToolError):
@@ -102,7 +87,14 @@ def read_file(path: Path) -> list[path_lists.PathList]:
             code=apply_common.unreadable_code(exc),
             exit_code=exit_codes.NOT_FOUND,
         ) from exc
-    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+    except yaml.MarkedYAMLError as exc:
+        mark = exc.problem_mark
+        where = f" at line {mark.line + 1}" if mark else ""
+        raise ApplyError(f"{path}: not UTF-8 YAML{where}") from exc
+    except UnicodeDecodeError as exc:
+        line = exc.object.count(b"\n", 0, exc.start) + 1
+        raise ApplyError(f"{path}: not UTF-8 YAML at line {line}") from exc
+    except yaml.YAMLError as exc:
         raise ApplyError(f"{path}: not UTF-8 YAML") from exc
     if not isinstance(document, Mapping) or set(document) != {"path_lists"}:
         raise ApplyError(f"{path}: the file holds one section, path_lists")
@@ -128,9 +120,14 @@ def read_file(path: Path) -> list[path_lists.PathList]:
         description = entry.get("description")
         description = "" if description is None else description
         try:
-            item = path_lists.path_list(entry.get("name"), entry.get("paths"), description)
+            item = path_lists.path_list(
+                entry.get("name"),
+                entry.get("paths"),
+                description,
+                match=entry.get("match", "prefix"),
+            )
         except path_lists.PathListError as exc:
-            raise ApplyError(f"{where}: {exc}") from exc
+            raise ApplyError(f"{where}: {path_list_form.line_error(exc)}") from exc
         if item.name in seen:
             raise ApplyError(f"{where}: {item.name} is listed twice")
         seen.add(item.name)
@@ -152,7 +149,7 @@ def _applied(
 
     return list_sync.in_step(
         revision=stored.revision,
-        digest=path_lists.content_digest(stored.description, stored.paths),
+        digest=path_lists.content_digest(stored.description, stored.paths, stored.match),
         file=(files or {}).get(stored.name),
         job=latest,
         read_at=read_at,
@@ -174,7 +171,11 @@ def plan(
         current = stored.get(item.name)
         if current is None:
             changes.append(Change(item.name, "create", item))
-        elif tuple(current.paths) != item.paths or current.description != item.description:
+        elif (
+            current.match != item.match
+            or tuple(current.paths) != item.paths
+            or current.description != item.description
+        ):
             changes.append(Change(item.name, "replace", item, current.revision))
         elif _applied(current, latest.get(item.name), files, read_at):
             unchanged.append(item.name)
@@ -371,7 +372,12 @@ def document(connection: Any) -> dict[str, Any]:
 
     return {
         "path_lists": [
-            {"name": row.name, "description": row.description, "paths": list(row.paths)}
+            {
+                "name": row.name,
+                "description": row.description,
+                "match": row.match,
+                "paths": list(row.paths),
+            }
             for row in db.path_lists(connection)
         ]
     }
@@ -402,6 +408,7 @@ def command_list(args: argparse.Namespace) -> int:
             "name": row.name,
             "revision": row.revision,
             "paths": row.count,
+            **({"match": row.match} if row.match else {}),
             "used_by": row.proxies,
             "status": row.status,
             "stored": row.stored,
@@ -414,7 +421,7 @@ def command_list(args: argparse.Namespace) -> int:
         paths = "?" if entry["paths"] is None else entry["paths"]
         print(
             f"{entry['name']:<42} {paths:>4} paths  "
-            f"{labels.counted(int(entry['used_by']), 'proxy'):<12} {entry['status']}".rstrip()
+            f"{labels.counted(int(entry['used_by']), 'proxy'):<12} {entry.get('match', ''):<9} {entry['status']}".rstrip()
         )
     return 0
 

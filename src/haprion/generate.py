@@ -3698,6 +3698,11 @@ ACCESS_PATH_EXPRESSION = (
 )
 ACCESS_PATH = "var(txn.access_path)"
 #
+# Set when a request has a query that `url_dec(1)` cannot decode, for the query
+# guards of the object's rules to read (`_access_rules`).
+#
+QUERY_UNREADABLE = "txn.query_unreadable"
+#
 # A control character once decoded - `%00`, a line break - which no browser
 # sends and some servers cut a path at. Refused as dot segments are.
 #
@@ -3901,14 +3906,22 @@ def _access_rules(
     # and source - and no others (review 26-12-21, P3-7). The rule's ACLs are
     # declared here, ahead of their first use, and not again with the rule.
     #
+    # The query is decoded for that once a request, however many rules look at
+    # it: a variable says it cannot be, and each guard reads the variable.
+    #
     declared: set[int] = set()
+    if any(found.query is not None for found in rule_conditions):
+        lines.append(
+            f"    http-request set-var({QUERY_UNREADABLE}) int(1) if {host} "
+            f"{{ query -m found }} !{{ query,url_dec(1) -m found }}"
+        )
     for index, rule in enumerate(proxy.deny_rules):
         found = rule_conditions[index]
         if found.query is None:
             continue
         declared.add(index)
         lines.extend(found.lines)
-        malformed = "{ query -m found } !{ query,url_dec(1) -m found }"
+        malformed = f"{{ var({QUERY_UNREADABLE}) -m found }}"
         guard = " ".join(malformed if part == found.query else part for part in found.parts)
         lines.extend(_verdict(guard, "query-chars", rule.mode, status=400))
     exempt_source = exempt_forwarded = ""

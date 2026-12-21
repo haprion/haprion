@@ -3220,6 +3220,14 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                 (f"root{match}", GUARD_RULES.format(condition=f"    path: /\n    match: {match}\n"))
                 for match in ("prefix", "contains")
             ),
+            (
+                "manyquery",
+                "deny_rules:\n"
+                + "".join(
+                    f"  - name: q{i}\n    mode: deny\n    path: /p{i}\n    query: {{contains: token{i}}}\n"
+                    for i in range(12)
+                ),
+            ),
             ("lengths", "max_request_body: 1k\nmax_path_length: 5\nmax_query_length: 5"),
             ("observe", "deny_rules:\n  - name: watch\n    query: {contains: token}"),
             (
@@ -3381,6 +3389,25 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
             for match in ("prefix", "contains"):
                 with self.subTest(target=target, match=match):
                     self.assertEqual(self.ask(target, host=f"root{match}.example.com"), expected)
+
+    def test_the_query_is_decoded_for_its_guards_once_however_many_rules_look_at_it(self) -> None:
+        mine = [line for line in self.written.splitlines() if "manyquery" in line]
+        setters = [line for line in mine if "set-var(txn.query_unreadable)" in line]
+        guards = [line for line in mine if "var(txn.query_unreadable) -m found" in line]
+        self.assertEqual(len(setters), 1)
+        # Two lines for each of the twelve rules: the name it leaves, and the refusal.
+        self.assertEqual(len(guards), 2 * 12)
+        self.assertEqual(len([line for line in mine if "url_dec(1) -m found" in line]), 1)
+        self.assertLess(self.written.index(setters[0]), self.written.index(guards[0]))
+        for query in ("?a=%zz", "?a=50%off"):
+            for path, expected in (
+                ("/p3", (400, "query-chars:deny")),
+                ("/p11", (400, "query-chars:deny")),
+                ("/other", (200, "")),
+            ):
+                with self.subTest(path=path, query=query):
+                    self.assertEqual(self.ask(path + query, host="manyquery.example.com"), expected)
+        self.assertEqual(self.ask("/p4?x=token4", host="manyquery.example.com"), (403, "q4:deny"))
 
     def test_fragments_read_both_path_forms_once(self) -> None:
         host = "fragments.example.com"

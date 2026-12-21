@@ -210,6 +210,28 @@ class CreatingAnObject(ChangesTestCase):
                     (ACTOR, None, None),
                 )
 
+    def test_create_preserves_url_conditions_and_lengths(self) -> None:
+        document = yaml.safe_load(SECOND)
+        document.update(
+            max_path_length=15000,
+            max_query_length=1,
+            deny_rules=[
+                {
+                    "name": "probe",
+                    "mode": "log",
+                    "path": "É",
+                    "match": "contains",
+                    "query": {"contains": "q="},
+                    "header": {"name": "X-Test", "present": True},
+                }
+            ],
+        )
+        for sent in (yaml.safe_dump(document), json.dumps(document)):
+            self.changes.clear()
+            response = self.send("POST", "/clusters/alpha/objects", body=sent)
+            self.assertEqual(response.status_code, 201, response.text)
+            self.assertEqual(yaml.safe_load(self.changes[0]["yaml"]), document)
+
     def test_the_answer_is_the_change_and_says_how_the_object_fits(self) -> None:
         response = self.send("POST", "/clusters/alpha/objects", body=SECOND)
         self.assertEqual(response.status_code, 201)

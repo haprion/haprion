@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from typing import Any
 from unittest import mock
 
+import yaml
+
 from haprion_ui import attention, demo, server_card
 from haprion_ui.api import objects as api_objects
 from haprion_ui.db import ProxyDraft
@@ -404,6 +406,25 @@ class TheObjectList(ReadingTestCase):
 
 
 class TheObject(ReadingTestCase):
+    def test_show_preserves_url_conditions_and_lengths(self) -> None:
+        rows = renamed(demo.object_rows())
+        obj = rows[0].result["objects"][0]
+        obj["document"] += """
+max_path_length: 1
+max_query_length: 15000
+deny_rules:
+  - name: probe
+    mode: log
+    match: contains
+    path: É
+    query: {contains: q=}
+    header: {name: X-Test, present: true}
+"""
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=rows):
+            result = self.result("/clusters/alpha/objects/public-web", level="write")
+        self.assertEqual(result["document"], obj["document"])
+        self.assertEqual(result["definition"], yaml.safe_load(obj["document"]))
+
     def test_an_object_has_its_listing_fields_its_document_and_its_servers_states(self) -> None:
         result = self.result("/clusters/alpha/objects/public-web", level="write")
 

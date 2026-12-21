@@ -27,7 +27,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from haprion import file_state, geo
+from haprion import file_state, geo, safe_yaml
 from haprion.config import ConfigError, Network
 from haprion.generate import (
     GeneratorError,
@@ -121,7 +121,7 @@ def _document(raw: bytes, path: str) -> str:
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ObjectsError(f"{path} is not UTF-8: {exc}") from exc
+        raise ObjectsError(f"{path}: {safe_yaml.failure(exc)}") from exc
 
 
 def _addresses(

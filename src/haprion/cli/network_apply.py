@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
-from haprion import address_ranges, exit_codes
+from haprion import address_ranges, exit_codes, safe_yaml
 from haprion.cli import arguments, changes_publish
 from haprion.cli.apply_common import (
     Refused,
@@ -65,7 +65,7 @@ def read_file(path: Path) -> str:
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise Refused("network_invalid", f"{path}: not UTF-8") from exc
+        raise Refused("network_invalid", f"{path}: {safe_yaml.failure(exc)}") from exc
 
 
 def main(

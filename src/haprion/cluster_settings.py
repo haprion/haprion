@@ -448,7 +448,7 @@ def load_document(document: bytes | None) -> ClusterSettings:
     try:
         parsed: Any = safe_yaml.load(document.decode("utf-8"))
     except (UnicodeError, yaml.YAMLError) as exc:
-        raise ConfigError(f"{LOCATION} is not valid YAML") from exc
+        raise ConfigError(f"{LOCATION}: {safe_yaml.failure(exc)}") from exc
     return load_mapping(parsed)
 
 

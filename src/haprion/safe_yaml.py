@@ -56,6 +56,27 @@ class _UniqueKeys(SafeLoader):  # type: ignore[misc, valid-type]
         return super().construct_mapping(node, deep=deep)  # type: ignore[no-any-return]
 
 
+def failure(exc: Exception) -> str:
+    """Why a document could not be read, as every tool says it: what is wrong and where.
+
+    `not UTF-8 text at line N` for bytes that are not UTF-8, `not valid YAML at
+    line N: <what the parser found>` for a YAML error with a position, `not
+    valid YAML` for one without. One wording for every tool that reads a file
+    somebody wrote, so the line is always there to go to.
+    """
+
+    if isinstance(exc, UnicodeDecodeError):
+        data = exc.object
+        line = (data.count(b"\n", 0, exc.start) if isinstance(data, bytes) else 0) + 1
+        return f"not UTF-8 text at line {line}"
+    if isinstance(exc, yaml.MarkedYAMLError):
+        mark = exc.problem_mark
+        where = f" at line {mark.line + 1}" if mark else ""
+        problem = f": {exc.problem}" if exc.problem else ""
+        return f"not valid YAML{where}{problem}"
+    return "not valid YAML"
+
+
 def load(text: str | bytes, *, source: str = "YAML document", each_key_once: bool = True) -> Any:
     """`yaml.safe_load`, with LibYAML's safe loader when it is installed, and each key once.
 

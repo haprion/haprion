@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
-from haprion import exit_codes
+from haprion import exit_codes, safe_yaml
 from haprion.cli import changes_publish
 from haprion.cli.caller import usage, without_answer
 from haprion.cluster_settings import MAX_BYTES
@@ -205,8 +205,8 @@ def _set(
         return exit_codes.REFUSED
     try:
         settings_text = text.decode("utf-8")
-    except UnicodeDecodeError:
-        errors.write(f"ERROR: {path} is not UTF-8\n")
+    except UnicodeDecodeError as exc:
+        errors.write(f"ERROR: {path}: {safe_yaml.failure(exc)}\n")
         return exit_codes.REFUSED
     #
     # Built against the head the settings were just read at, so a change that

@@ -60,15 +60,8 @@ def read_yaml_file(
             code=apply_common.unreadable_code(exc),
             exit_code=exit_codes.NOT_FOUND,
         ) from exc
-    except yaml.MarkedYAMLError as exc:
-        mark = exc.problem_mark
-        where = f" at line {mark.line + 1}" if mark else ""
-        raise error(f"{path}: not valid YAML{where}") from exc
-    except UnicodeDecodeError as exc:
-        line = exc.object.count(b"\n", 0, exc.start) + 1
-        raise error(f"{path}: not UTF-8 text at line {line}") from exc
-    except yaml.YAMLError as exc:
-        raise error(f"{path}: not valid YAML") from exc
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise error(f"{path}: {safe_yaml.failure(exc)}") from exc
 
 
 def done(operation: str, result: Mapping[str, Any]) -> int:

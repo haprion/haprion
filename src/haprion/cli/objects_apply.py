@@ -34,6 +34,7 @@ from haprion import (
     file_state,
     held_ports,
     labels,
+    safe_yaml,
     server_names,
     waf_scope,
 )
@@ -156,7 +157,9 @@ def read_files(targets: Sequence[str]) -> dict[str, str]:
         try:
             text = data.decode("utf-8")
             load_proxy(name, data)
-        except (UnicodeDecodeError, ModelError) as exc:
+        except UnicodeDecodeError as exc:
+            raise Refused("object_invalid", f"{path}: {safe_yaml.failure(exc)}") from exc
+        except ModelError as exc:
             raise Refused("object_invalid", f"{path}: {exc}") from exc
         documents[name] = text
         origin[name] = path

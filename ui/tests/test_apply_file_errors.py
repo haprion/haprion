@@ -48,6 +48,14 @@ class TheFileIsReadTheSameWayByEveryTool(unittest.TestCase):
             ):
                 read(self.written(f"{key}:\n  - name: a\n  - [unclosed\n".encode()))
 
+    def test_a_yaml_error_says_what_the_parser_found(self) -> None:
+        for tool, read, error, key in READERS:
+            with (
+                self.subTest(tool=tool),
+                self.assertRaisesRegex(error, r"not valid YAML at line 3: .*second time"),
+            ):
+                read(self.written(f"{key}: []\nother: 1\n{key}: []\n".encode()))
+
     def test_bytes_that_are_not_utf8_name_their_line(self) -> None:
         for tool, read, error, key in READERS:
             with (

@@ -1057,7 +1057,9 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
                     for text in (f"a{character}b", f"a{character}", f"{character}a", character):
                         with (
                             self.subTest(reader=reader.__name__, category=category, text=text),
-                            self.assertRaisesRegex(error, re.escape(f"invisible character ({named})")),
+                            self.assertRaisesRegex(
+                                error, re.escape(f"invisible character ({named})")
+                            ),
                         ):
                             reader(text)
             for fine in ("a b", "AbÉ", "日本"):

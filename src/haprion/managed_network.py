@@ -48,7 +48,7 @@ def load_document(document: bytes, *, ownership_vip: str, location: str) -> Netw
     try:
         parsed: Any = safe_yaml.load(document.decode("utf-8"))
     except (UnicodeError, yaml.YAMLError) as exc:
-        raise ConfigError(f"{location} is not valid YAML") from exc
+        raise ConfigError(f"{location}: {safe_yaml.failure(exc)}") from exc
     return load_mapping(parsed, ownership_vip=ownership_vip, location=location)
 
 

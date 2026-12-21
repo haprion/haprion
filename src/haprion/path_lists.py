@@ -501,7 +501,7 @@ def load_snapshot(content: bytes | None) -> dict[str, Patterns]:
     try:
         document: Any = safe_yaml.load(content.decode("utf-8"))
     except (UnicodeError, yaml.YAMLError) as exc:
-        raise ConfigError(f"{SNAPSHOT} is not valid YAML") from exc
+        raise ConfigError(f"{SNAPSHOT}: {safe_yaml.failure(exc)}") from exc
     if (
         not isinstance(document, dict)
         or set(document) != {"schema", "lists"}

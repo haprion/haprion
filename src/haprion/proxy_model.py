@@ -413,12 +413,32 @@ HEADER_NAME = re.compile(r"^[!&*+.^_|~0-9A-Za-z-]{1,64}$")
 FORBIDDEN_IN_VALUE = ("\r", "\n", "\0", "'")
 #
 # Every control character, a tab included (B450, X05): RFC 9110 does not allow
-# most of them in a field value, and the generator refuses all of them in what
-# it writes, so a value with one is refused where it is saved. The C1 ones too
-# (U+0080 to U+009F): nothing draws them, so a person who copies one cannot see
-# what the rule holds, and the messages that say "control characters" mean them.
+# most of them in a field value, and the model refuses all of them where a value
+# is saved. The generator's own check (`generate._CONTROL_CHARACTER`) is only
+# C0 and DEL, so it must never see a C1 one: the model refuses U+0080 to U+009F
+# too, because nothing draws them, a person who copies one cannot see what the
+# rule holds, and the messages that say "control characters" mean them. A
+# refusal names the character (`control_character`), as one of an invisible
+# character does.
 #
 CONTROL_IN_VALUE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def control_character(text: str) -> str | None:
+    """The first control character in `text` that does not show as one, as `U+0092`, or None.
+
+    A line break is left to the messages that say "line breaks": it is drawn as one.
+    """
+
+    for found in CONTROL_IN_VALUE.finditer(text):
+        if found.group() not in "\r\n":
+            return f"U+{ord(found.group()):04X}"
+    return None
+
+
+def _holds_control(found: str) -> str:
+    return f"holds a control character ({found}): retype the text without it"
+
 
 #
 # The headers the cluster decides and an object may not touch. They are written
@@ -2140,6 +2160,8 @@ def redirect_address_problem(target: Any) -> str | None:
 
     if not isinstance(target, str) or not target.startswith(("http://", "https://")):
         return "must be an absolute http or https URL"
+    if (found := control_character(target)) is not None:
+        return _holds_control(found)
     #
     # An address Python and a browser read to different hosts (review 26-12-13,
     # GA-04): a browser takes `\` for `/` in an http(s) address, so
@@ -2931,6 +2953,8 @@ def _header_pairs(value: Any, location: str, reserved: bool) -> tuple[tuple[str,
             raise ModelError(
                 f"{location}.{name} must be between 1 and {MAX_HEADER_EDIT_VALUE} characters"
             )
+        if (found := control_character(text)) is not None:
+            raise ModelError(f"{location}.{name} {_holds_control(found)}")
         if any(character in text for character in FORBIDDEN_IN_EDIT) or CONTROL_IN_VALUE.search(
             text
         ):
@@ -3528,6 +3552,8 @@ def read_fragment(value: object, location: str, *, query: bool = False) -> str:
     if value.startswith((" ", "#")) or value.endswith(" "):
         raise ModelError(f"{location} may not start with # or have leading or trailing spaces")
     _refuse_invisible(value, location)
+    if (found := control_character(value)) is not None:
+        raise ModelError(f"{location} {_holds_control(found)}")
     if CONTROL_IN_VALUE.search(value) or any(c in value for c in ("'", "\x85", "\u2028", "\u2029")):
         raise ModelError(f"{location} may not contain line breaks, controls or a single quote")
     try:
@@ -3691,6 +3717,8 @@ def _header_condition(value: Any, location: str) -> HeaderCondition | None:
     text = str(content)
     if not text or len(text) > MAX_HEADER_VALUE:
         raise ModelError(f"{location}.{match} must be between 1 and {MAX_HEADER_VALUE} characters")
+    if (found := control_character(text)) is not None:
+        raise ModelError(f"{location}.{match} {_holds_control(found)}")
     if any(character in text for character in FORBIDDEN_IN_VALUE) or CONTROL_IN_VALUE.search(text):
         raise ModelError(
             f"{location}.{match} may not contain line breaks, control characters or a single quote"

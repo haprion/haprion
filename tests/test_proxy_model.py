@@ -1090,7 +1090,7 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
                 self.assertIn(sentence, manual)
 
     def test_a_c1_control_is_refused_wherever_a_control_is(self) -> None:
-        """U+0080 to U+009F: nothing draws them, and each message that says controls means them."""
+        """U+0080 to U+009F: nothing draws them, and each refusal of one, or of a C0, names it."""
 
         from haprion.path_lists import PathListError, checked_paths
 
@@ -1143,11 +1143,12 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
             "redirect location": (redirect, ModelError),
         }
         for reader, (read, error) in readers.items():
-            for code in range(0x80, 0xA0):
+            for code in (0x01, 0x09, 0x1F, 0x7F, *range(0x80, 0xA0)):
+                named = f"control character \\(U\\+{code:04X}\\)"
                 for text in (f"a{chr(code)}b", chr(code)):
                     with (
                         self.subTest(reader=reader, character=f"U+{code:04X}", text=text),
-                        self.assertRaisesRegex(error, "control"),
+                        self.assertRaisesRegex(error, named),
                     ):
                         read(text)
             if reader != "redirect location":

@@ -1936,11 +1936,10 @@ def access_rules(form: Mapping[str, Any]) -> list[dict[str, Any]]:
             name: (values[position] if position < len(values) else "")
             for name, values in columns.items()
         }
-        # Literal conditions go to the engine intact, including forbidden edge spaces.
+        # Fragments go to the engine intact, so it refuses their edge spaces. A
+        # header value is trimmed as before: HAProxy trims the header it compares.
         for key in RULE_FIELDS:
-            if key not in ("query", "header_value") and not (
-                key == "path" and rule["match"] == "contains"
-            ):
+            if key != "query" and not (key == "path" and rule["match"] == "contains"):
                 rule[key] = rule[key].strip()
         rule["index"] = index
         rule["methods"] = [

@@ -76,7 +76,7 @@ class TheFormWritesTheRules(EditorTestCase):
                 if header:
                     rule["header"] = {
                         "name": header,
-                        operator: True if operator == "present" else " text ",
+                        operator: True if operator == "present" else "text",
                     }
                 if query:
                     rule["query"] = {"contains": query}

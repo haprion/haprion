@@ -3881,8 +3881,9 @@ def _access_rules(
 ) -> list[str]:
     """What an object refuses, in the order written (Fas 21).
 
-    `deny_from`, the path and query guards, `deny_paths`, `deny_rules`, the
-    length limits and `max_request_body`.
+    `deny_from`, the path guards, the query guards (and the variable they read),
+    `deny_paths`, `deny_rules`, `max_request_body`, the length limits of the
+    path and the query, and last the path limits (`_path_limit_rules`).
 
     After `allow_from` and before routing, as `_allow_rules` is: a refusal
     has to come before any `use_backend` could send the request on.

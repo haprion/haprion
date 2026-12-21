@@ -37,7 +37,10 @@ class OurRefusal(yaml.constructor.ConstructorError):
 
 
 class UnreadableValue(yaml.YAMLError):
-    """A scalar the safe constructors could not build (a number past Python's limit, a date out of range)."""
+    """A scalar the safe constructors could not build.
+
+    A number past Python's limit, a date out of range.
+    """
 
 
 class _UniqueKeys(SafeLoader):  # type: ignore[misc, valid-type]
@@ -73,8 +76,9 @@ def failure(exc: Exception) -> str:
     """Why a document could not be read, as every tool says it: what is wrong and where.
 
     `not UTF-8 text at line N` for bytes that are not UTF-8, `not valid YAML at
-    line N` for a YAML error that has a position, `not valid YAML` for one that
-    has none (a number too large to read). Only the line, and a reason this
+    line N` for a YAML error that has a position, `not valid YAML: a value that
+    cannot be read` for a scalar with none (a number too large to read), and a
+    bare `not valid YAML` for any other error. Only the line, and a reason this
     module words itself: PyYAML's own reason quotes the document - the tag or
     alias somebody wrote where a password was meant - and a refusal travels to
     logs and to the `--json` answer a playbook reads.
@@ -85,13 +89,36 @@ def failure(exc: Exception) -> str:
         line = (data.count(b"\n", 0, exc.start) if isinstance(data, bytes) else 0) + 1
         return f"not UTF-8 text at line {line}"
     if isinstance(exc, yaml.MarkedYAMLError):
-        mark = exc.problem_mark or exc.context_mark
+        mark = exc.problem_mark
         where = f" at line {mark.line + 1}" if mark else ""
         reason = f": {exc.problem}" if isinstance(exc, OurRefusal) and exc.problem else ""
         return f"not valid YAML{where}{reason}"
     if isinstance(exc, UnreadableValue):
         return "not valid YAML: a value that cannot be read"
     return "not valid YAML"
+
+
+def _line_of_character(text: str | bytes, position: int) -> int:
+    """The line (counted from 0) of the first character a YAML document may not hold.
+
+    `ReaderError.position` is in the reader's own unit: LibYAML counts UTF-8
+    bytes even for a `str`, PyYAML's reader counts characters, and bytes that
+    are not UTF-8 are counted in bytes by both. So the line is found in the text
+    itself, not through the offset; the offset is only used where the text
+    cannot be decoded.
+    """
+
+    if isinstance(text, bytes):
+        try:
+            decoded = text.decode("utf-8")
+        except UnicodeDecodeError:
+            return text.count(b"\n", 0, position)
+    else:
+        decoded = text
+    found = yaml.reader.Reader.NON_PRINTABLE.search(decoded)
+    if found is None:
+        return decoded.count("\n", 0, position)
+    return decoded.count("\n", 0, found.start())
 
 
 def load(text: str | bytes, *, source: str = "YAML document", each_key_once: bool = True) -> Any:
@@ -109,7 +136,7 @@ def load(text: str | bytes, *, source: str = "YAML document", each_key_once: boo
         # A character YAML does not allow. PyYAML says which one, and where only
         # as an offset; this says the line and nothing from the document.
         end = max(exc.position, 0) if isinstance(exc.position, int) else 0
-        line = text.count(b"\n", 0, end) if isinstance(text, bytes) else text.count("\n", 0, end)
+        line = _line_of_character(text, end)
         raise OurRefusal(
             None,
             None,

@@ -3416,7 +3416,8 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
         self.assertEqual(self.ask("/p4?x=token4", host="manyquery.example.com"), (403, "q4:deny"))
 
     def test_a_lone_percent_in_a_path_is_refused_on_an_object_that_guards_its_paths(self) -> None:
-        """The manual says so: a browser sends `/sale/50%off` as written, and it is 400 for the object.
+        """The manual says so: a browser sends `/sale/50%off` as written,
+        and it is 400 for the object.
 
         Each of the three things that guard a path says it: a path rule that refuses, denied
         paths that refuse, and a path limit.

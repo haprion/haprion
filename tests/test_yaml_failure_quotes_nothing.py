@@ -1,11 +1,11 @@
 """A file that is not YAML is refused with its line, and the refusal never quotes the file.
 
 PyYAML's reason for a refusal quotes the document: the tag somebody got by writing a
-password with a `!` first, the alias a `*` makes, the character it met. A refusal goes to stderr, to the `--json` answer a playbook
-reads and to the logs of whatever ran it, so every reader that says why a file
-is not YAML says it through `safe_yaml.failure`: the line, and a reason of this
-module's own wording, never the text. Each reader is held to it here, with
-LibYAML's parser and with PyYAML's own.
+password with a `!` first, the alias a `*` makes, the character it met. A refusal goes
+to stderr, to the `--json` answer a playbook reads and to the logs of whatever ran it,
+so every reader that says why a file is not YAML says it through `safe_yaml.failure`:
+the line, and a reason of this module's own wording, never the text. Each reader is
+held to it here, with LibYAML's parser and with PyYAML's own.
 """
 
 from __future__ import annotations
@@ -134,6 +134,43 @@ class ARefusalSaysTheLineAndNothingTheFileHolds(unittest.TestCase):
                     self.assertNotIn(HIDDEN, message)
                     self.assertNotIn(ALIAS, message)
                     self.assertIn(f"not valid YAML at line {LINES[what]}", message)
+
+    def test_the_line_is_the_characters_whatever_is_written_before_it(self) -> None:
+        """LibYAML counts bytes and PyYAML characters; the line is neither's offset."""
+
+        text = "# Åtkomst för drift — ändra inte\nname: é\nemoji: \U0001f600\nb: \x01x\n"
+        for libyaml in (True, False):
+            for kind, given in (("str", text), ("bytes", text.encode())):
+                with (
+                    self.subTest(libyaml=libyaml, kind=kind),
+                    parser(libyaml),
+                    self.assertRaises(ValueError) as raised,
+                ):
+                    try:
+                        safe_yaml.load(given)
+                    except yaml.YAMLError as exc:
+                        raise ValueError(safe_yaml.failure(exc)) from exc
+                self.assertEqual(
+                    str(raised.exception),
+                    "not valid YAML at line 4: found a character a YAML document may not hold",
+                )
+
+    def test_every_reader_says_the_line_after_multibyte_text(self) -> None:
+        text = "# Åtkomst för drift — ändra inte\nname: é\nemoji: \U0001f600\nb: \x01x\n"
+        for libyaml in (True, False):
+            for reader, read in READERS.items():
+                with (
+                    self.subTest(libyaml=libyaml, reader=reader),
+                    parser(libyaml),
+                    self.assertRaises(Exception) as raised,
+                ):
+                    read(text)
+                self.assertIn("not valid YAML at line 4", str(raised.exception))
+
+    def test_a_number_too_large_to_read_says_so_without_a_line(self) -> None:
+        with self.assertRaises(ValueError) as raised:
+            _failure("n: " + "9" * 5000 + "\n")
+        self.assertEqual(str(raised.exception), "not valid YAML: a value that cannot be read")
 
     def test_a_key_given_twice_still_says_so(self) -> None:
         with parser(True), self.assertRaises(Exception) as raised:

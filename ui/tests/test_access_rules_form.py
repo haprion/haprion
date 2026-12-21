@@ -223,6 +223,32 @@ class TheFormWritesTheRules(EditorTestCase):
         self.assertIn("names no condition", answer.text)
         self.assertEqual(self.saved, [])
 
+    def test_a_path_every_path_has_is_no_condition_in_the_form_either(self) -> None:
+        """`/` as a prefix or a fragment refuses everything alone; with a method it narrows; exact is the root."""
+
+        client = self.editor()
+        for match, methods in product(RULE_MATCH_MODES, (False, True)):
+            with self.subTest(match=match, methods=methods):
+                saved_before = len(self.saved)
+                fields: dict[str, Any] = dict(
+                    action="save",
+                    rule_index=["0"],
+                    rule_name=["everything"],
+                    rule_mode=["deny"],
+                    rule_path=["/"],
+                    rule_match=[match],
+                )
+                if methods:
+                    fields["rule_methods"] = ["0:POST"]
+                answer = self.submit(client, "/proxies/alpha/shop/edit", **fields)
+                if match == "exact" or methods:
+                    self.assertEqual(answer.status_code, 303, answer.text)
+                    self.assertEqual(len(self.saved), saved_before + 1)
+                else:
+                    self.assertEqual(answer.status_code, 200)
+                    self.assertIn("names no condition", answer.text)
+                    self.assertEqual(len(self.saved), saved_before)
+
     def test_a_blocking_rule_saves_without_dynamic_blocking_and_writes_its_time(self) -> None:
         client = self.editor()
 

@@ -1013,6 +1013,43 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
             "names no condition", self.refused("deny_rules:\n  - name: all\n    mode: deny")
         )
 
+    def test_a_path_every_path_has_is_no_condition(self) -> None:
+        """`/` as a prefix or inside the path holds for every request; as `exact` it is the root alone."""
+
+        others = {
+            "nothing": "",
+            "methods": "    methods: [POST]\n",
+            "query": "    query: {contains: x}\n",
+            "header": "    header: {name: X-A, present: true}\n",
+            "source": "    source: [198.51.100.7]\n",
+        }
+        for match in ("prefix", "contains", "exact"):
+            for other, lines in others.items():
+                block = f"deny_rules:\n  - name: a\n    path: /\n    match: {match}\n{lines}"
+                with self.subTest(match=match, other=other):
+                    if match == "exact" or other != "nothing":
+                        rule = self.load(block).deny_rules[0]
+                        self.assertEqual((rule.path, rule.path_match), ("/", match))
+                    else:
+                        self.assertIn("names no condition", self.refused(block))
+        # `match` left out is a prefix.
+        self.assertIn("names no condition", self.refused("deny_rules:\n  - name: a\n    path: /"))
+
+    def test_a_header_value_the_header_is_compared_without_is_refused(self) -> None:
+        """HAProxy trims the header's ends: a value written with spaces at its ends can never equal it."""
+
+        for match in ("equals", "prefix", "contains"):
+            for value in ("abc", " abc", "abc ", "  abc  ", "a b"):
+                block = (
+                    "deny_rules:\n  - name: a\n    header:\n      name: X-A\n"
+                    f"      {match}: '{value}'"
+                )
+                with self.subTest(match=match, value=value):
+                    if match != "contains" and value != value.strip():
+                        self.assertIn("may not begin or end with a space", self.refused(block))
+                    else:
+                        self.assertEqual(self.load(block).deny_rules[0].header.value, value)
+
     def test_the_names_the_generator_writes_are_not_a_rule_s(self) -> None:
         for name in (
             "deny-from",

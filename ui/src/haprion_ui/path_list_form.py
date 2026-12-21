@@ -128,16 +128,18 @@ def checked(form: Form) -> path_lists.PathList:
 
 
 def line_error(error: path_lists.PathListError, form: Form | None = None) -> str:
-    """Map the engine's entry index to the line shown, counting blank lines in the form."""
+    """Map the engine's entry index to where the person finds it.
+
+    In the form that is its line, counting the rows `lines` leaves out. Without
+    one the entry is an element of a file's list, whose line is not known.
+    """
 
     def number(found: re.Match[str]) -> str:
         index = int(found.group(1))
         if form is None:
-            return f"line {index + 1}"
+            return f"entry {index + 1} of paths"
         rows = form.paths.replace("\r\n", "\n").split("\n")
-        numbers = [
-            n for n, row in enumerate(rows, 1) if (row.strip() if form.match == "prefix" else row)
-        ]
+        numbers = [n for n, row in enumerate(rows, 1) if not path_lists.blank_row(row, form.match)]
         return f"line {numbers[index]}"
 
     return re.sub(r"paths\[(\d+)\]", number, str(error))

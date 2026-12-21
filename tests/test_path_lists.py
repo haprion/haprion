@@ -653,6 +653,67 @@ class ListMatches(unittest.TestCase):
             path_lists.path_list("sample", ["ÄZ", "Äz", "-"], match="contains").paths, ("Äz", "-")
         )
 
+    def test_a_row_of_only_blanks_is_no_row_in_either_mode(self) -> None:
+        """What a textarea ends in is not a fragment; a row with text keeps its ends to be refused."""
+
+        for match in ("prefix", "contains"):
+            with self.subTest(match=match):
+                self.assertEqual(path_lists.lines("   ", match=match), [])
+                self.assertEqual(path_lists.lines("\n  \n \n", match=match), [])
+                self.assertEqual(path_lists.lines("/a\n   \n/b\n  ", match=match), ["/a", "/b"])
+        self.assertEqual(path_lists.lines("a\n x\n", match="contains"), ["a", " x"])
+        # A tab alone is a control: nothing a path's ends lose in a prefix list, an entry to refuse in a fragment list.
+        self.assertEqual(path_lists.lines("a\n\t\n", match="contains"), ["a", "\t"])
+        self.assertEqual(path_lists.lines("/a\n\t\n", match="prefix"), ["/a"])
+        with self.assertRaisesRegex(path_lists.PathListError, r"paths\[1\]"):
+            path_lists.path_list(
+                "sample", path_lists.lines("a\n x\n", match="contains"), match="contains"
+            )
+
+    def test_no_row_refuses_every_path_through_any_reader(self) -> None:
+        """`/` begins and holds every path: refused as a prefix and as a fragment, wherever it is read."""
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for match in ("prefix", "contains"):
+            as_yaml = (
+                f"schema: 1\nlists:\n  sample:\n    match: {match}\n    paths: [/ok, /]\n"
+            ).encode()
+            as_file = {
+                "schema_version": 1,
+                "revision": 1,
+                "name": "sample",
+                "description": "",
+                "paths": ["/ok", "/"],
+                "match": match,
+            }
+            (root / "sample.json").write_text(json.dumps(as_file))
+            readers: dict[str, Any] = {
+                "checked_paths": lambda m=match: path_lists.checked_paths(["/ok", "/"], match=m),
+                "path_list": lambda m=match: path_lists.path_list("sample", ["/ok", "/"], match=m),
+                "lines": lambda m=match: path_lists.path_list(
+                    "sample", path_lists.lines("/ok\n/\n", match=m), match=m
+                ),
+                "snapshot": lambda y=as_yaml: path_lists.load_snapshot(y),
+                "file": lambda: path_lists.read_all(directory=root),
+                "store_reader": lambda: path_lists.store_reader(root)(["sample"]),
+            }
+            for reader, read in readers.items():
+                with (
+                    self.subTest(match=match, reader=reader),
+                    self.assertRaisesRegex(
+                        (path_lists.PathListError, ConfigError),
+                        r"is /, which would refuse every path the object serves",
+                    ),
+                ):
+                    read()
+            # Only the root is no fragment; anything longer is one.
+            self.assertEqual(
+                path_lists.checked_paths(
+                    ["/a", "//"] if match == "contains" else ["/a"], match=match
+                ),
+                ("/a", "//") if match == "contains" else ("/a",),
+            )
+
     def test_manager_snapshot_and_digests(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         versions = []

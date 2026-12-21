@@ -40,8 +40,8 @@ from haprion.proxy_model import (
     PATH_LIST_NAME,
     ModelError,
     Proxy,
+    denied_fragment,
     denied_paths,
-    read_fragment,
 )
 
 OPERATION = "path_list_apply"
@@ -130,7 +130,10 @@ def checked_match(value: object) -> str:
 def checked_paths(
     value: object, location: str = "paths", *, match: object = "prefix"
 ) -> tuple[str, ...]:
-    """Apply the list size limit before deduplicating checked entries."""
+    """The list's entries as kept: checked by `match`, the size limit applied before the duplicates go.
+
+    `/` is no entry in either mode: every path begins with it and contains it.
+    """
     try:
         if checked_match(match) == "contains":
             if not isinstance(value, list):
@@ -139,7 +142,8 @@ def checked_paths(
                 raise PathListError(f"{location} may hold at most {MAX_DENIED_PATHS} fragments")
             paths = tuple(
                 dict.fromkeys(
-                    read_fragment(item, f"{location}[{index}]") for index, item in enumerate(value)
+                    denied_fragment(item, f"{location}[{index}]")
+                    for index, item in enumerate(value)
                 )
             )
         else:
@@ -208,6 +212,18 @@ def build_request(request_id: str, *, item: PathList | None, name: str, revision
     )
 
 
+def blank_row(row: str, match: object = "prefix") -> bool:
+    """Whether a row of the form's text is empty and so no entry, in either mode.
+
+    A path is written without its ends' whitespace, so a row of any is empty.
+    A fragment may not carry spaces at its ends, so a row of only spaces is
+    empty, and a row with any other character is an entry to be read (and
+    refused if it is a control).
+    """
+
+    return not (row.strip() if checked_match(match) == "prefix" else row.strip(" "))
+
+
 def lines(text: str, *, match: object = "prefix") -> list[str]:
     """Split only at form line endings. Preserve fragment whitespace for validation."""
     kind = checked_match(match)
@@ -217,8 +233,8 @@ def lines(text: str, *, match: object = "prefix") -> list[str]:
         raise PathListError(f"line {number}: a Unicode line break is not allowed")
     rows = text.replace("\r\n", "\n").split("\n")
     if kind == "prefix":
-        return [line.strip() for line in rows if line.strip()]
-    return [line for line in rows if line]
+        return [line.strip() for line in rows if not blank_row(line, kind)]
+    return [line for line in rows if not blank_row(line, kind)]
 
 
 # - the file root keeps ------------------------------------------------------
@@ -571,6 +587,7 @@ __all__ = [
     "PathListError",
     "Patterns",
     "Reader",
+    "blank_row",
     "build_request",
     "changed",
     "check_revision",

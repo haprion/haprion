@@ -3399,8 +3399,20 @@ def denied_path(path: Any, location: str) -> str:
         raise ModelError(f"{location} is longer than {MAX_DENIED_PATH} characters")
     checked = _access_path(path, location)
     if checked == "/":
-        raise ModelError(f"{location} is /, which would refuse every path the object serves")
+        raise ModelError(_EVERY_PATH.format(location=location))
     return checked
+
+
+_EVERY_PATH = "{location} is /, which would refuse every path the object serves"
+
+
+def denied_fragment(value: object, location: str) -> str:
+    """One fragment a *contains* list refuses: any fragment but the one every path holds."""
+
+    fragment = read_fragment(value, location)
+    if fragment == "/":
+        raise ModelError(_EVERY_PATH.format(location=location))
+    return fragment
 
 
 def denied_paths(value: Any, location: str) -> tuple[str, ...]:
@@ -3563,8 +3575,14 @@ def _deny_rule(value: Any, location: str) -> AccessRule:
     if negate and not sources:
         raise ModelError(f"{location}.source_negate needs the sources it excepts")
 
+    #
+    # A path every path has (`/` as a prefix, or inside the path) is no
+    # condition: with nothing else the rule refuses everything. `exact` `/`
+    # is the root alone.
+    #
+    narrows = path is not None and not (path == "/" and match in ("prefix", "contains"))
     if (
-        path is None
+        not narrows
         and query_contains is None
         and not methods_raw
         and header is None
@@ -3617,6 +3635,16 @@ def _header_condition(value: Any, location: str) -> HeaderCondition | None:
     if any(character in text for character in FORBIDDEN_IN_VALUE) or CONTROL_IN_VALUE.search(text):
         raise ModelError(
             f"{location}.{match} may not contain line breaks, control characters or a single quote"
+        )
+    #
+    # HAProxy trims the header's ends before it compares, so a value that
+    # begins or ends in a space can never equal or begin the header; inside
+    # the value, *contains* can still find it.
+    #
+    if match != "contains" and text != text.strip(" "):
+        raise ModelError(
+            f"{location}.{match} may not begin or end with a space: the header is compared "
+            f"without them"
         )
     return HeaderCondition(name=name, match=match, value=text)
 

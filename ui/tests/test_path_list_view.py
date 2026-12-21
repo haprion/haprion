@@ -117,6 +117,46 @@ class TheForm(unittest.TestCase):
             with self.subTest(form=form), self.assertRaisesRegex(path_list_form.FormProblem, said):
                 path_list_form.checked(form)
 
+    def test_a_row_of_blanks_is_no_row_in_either_mode(self) -> None:
+        for match in ("prefix", "contains"):
+            with self.subTest(match=match):
+                item = path_list_form.checked(
+                    path_list_form.Form(name="a", paths="/a\n   \n/b\n  ", match=match)
+                )
+                self.assertEqual(item.paths, ("/a", "/b"))
+                with self.assertRaisesRegex(path_list_form.FormProblem, "write at least one path"):
+                    path_list_form.checked(path_list_form.Form(name="a", paths="   ", match=match))
+        # A row with text keeps its ends, to be refused, and is counted among the rows.
+        with self.assertRaisesRegex(path_list_form.FormProblem, "line 3 may not start with #"):
+            path_list_form.checked(
+                path_list_form.Form(name="a", paths="a\n   \n x", match="contains")
+            )
+
+    def test_the_line_is_the_form_s_and_a_file_has_entries(self) -> None:
+        error = path_lists.PathListError("paths[1] is /")
+        self.assertEqual(path_list_form.line_error(error), "entry 2 of paths is /")
+        form = path_list_form.Form(name="a", paths="/a\n\n/", match="prefix")
+        self.assertEqual(path_list_form.line_error(error, form), "line 3 is /")
+
+    def test_no_entry_refuses_every_path_in_any_mode_or_reader(self) -> None:
+        for match in ("prefix", "contains"):
+            with (
+                self.subTest(match=match, reader="form"),
+                self.assertRaisesRegex(
+                    path_list_form.FormProblem, "line 2 is /, which would refuse every path"
+                ),
+            ):
+                path_list_form.checked(path_list_form.Form(name="a", paths="/x\n/", match=match))
+            with (
+                self.subTest(match=match, reader="take in"),
+                self.assertRaisesRegex(
+                    path_list_form.FormProblem, "entry 2 of paths is /, which would refuse"
+                ),
+            ):
+                path_list_form.take_in(
+                    None, file_row(match=match, paths=["/ok", "/"]), actor="admin"
+                )
+
     def test_an_existing_list_keeps_its_name(self) -> None:
         form = path_list_form.from_posted({"name": "other", "paths": "/x"}, list_row())
         self.assertEqual(form.name, "scanners")
@@ -365,7 +405,7 @@ class TheFilesOnTheManager(PathListRouteTestCase):
             match = "prefix" if bad == "/" else "contains"
             with (
                 self.subTest(match=match),
-                self.assertRaisesRegex(path_list_form.FormProblem, "line 2"),
+                self.assertRaisesRegex(path_list_form.FormProblem, "entry 2 of paths"),
             ):
                 path_list_form.take_in(
                     None, file_row(match=match, paths=["/ok", bad]), actor="admin"
@@ -774,6 +814,9 @@ class TheCommand(unittest.TestCase):
         for body, said in (
             ("lists: []\n", "one section, path_lists"),
             ("path_lists:\n  - name: a\n    paths: [/]\n", "every path"),
+            ("path_lists:\n  - name: a\n    match: contains\n    paths: [/]\n", "every path"),
+            ("path_lists:\n  - name: a\n    paths: [/]\n", "entry 1 of paths is /"),
+            ("path_lists:\n  - name: a\n    paths: [x\n", "not valid YAML at line"),
             ("path_lists:\n  - name: a\n    paths: [/x]\n    url: x\n", "unknown field: url"),
             ("path_lists:\n  - {name: a, paths: [/x]}\n  - {name: a, paths: [/y]}\n", "twice"),
         ):
@@ -810,7 +853,8 @@ class TheCommand(unittest.TestCase):
             with (
                 self.subTest(bad=bad),
                 self.assertRaisesRegex(
-                    path_list_apply.ApplyError, "line 6" if bad == "\ud800" else "line 2"
+                    path_list_apply.ApplyError,
+                    "line 6" if bad == "\ud800" else r"entry 2 of paths\b",
                 ),
             ):
                 path_list_apply.read_file(self.file(yaml.safe_dump(doc)))
@@ -848,6 +892,7 @@ class TheCommand(unittest.TestCase):
         stored = [
             list_row(description="What scanners ask for"),
             list_row(name="wordpress", paths=["/wp-admin"]),
+            list_row(name="finds", paths=["wp-admin"], match="contains"),
         ]
         done = {
             row.name: replace(
@@ -862,10 +907,15 @@ class TheCommand(unittest.TestCase):
         }
         with mock.patch("haprion_ui.db.path_lists", return_value=stored):
             written = path_list_apply.document(object())
+        # `prefix` is left unsaid, as the engine's own files leave it.
+        self.assertEqual(
+            {entry["name"]: entry.get("match") for entry in written["path_lists"]},
+            {"scanners": None, "wordpress": None, "finds": "contains"},
+        )
         text = yaml.safe_dump(written, sort_keys=False)
         found = path_list_apply.read_file(self.file(text))
         plan = path_list_apply.plan(found, {row.name: row for row in stored}, done, prune=True)
-        self.assertEqual((plan.changes, plan.unchanged), ((), ("scanners", "wordpress")))
+        self.assertEqual((plan.changes, plan.unchanged), ((), ("scanners", "wordpress", "finds")))
 
     def test_the_plan_compares_with_the_file_not_with_the_job_history(self) -> None:
         """Review 26-11-24, PW02: a restored database says *done* for a file that is another."""

@@ -90,12 +90,12 @@ def read_file(path: Path) -> list[path_lists.PathList]:
     except yaml.MarkedYAMLError as exc:
         mark = exc.problem_mark
         where = f" at line {mark.line + 1}" if mark else ""
-        raise ApplyError(f"{path}: not UTF-8 YAML{where}") from exc
+        raise ApplyError(f"{path}: not valid YAML{where}") from exc
     except UnicodeDecodeError as exc:
         line = exc.object.count(b"\n", 0, exc.start) + 1
-        raise ApplyError(f"{path}: not UTF-8 YAML at line {line}") from exc
+        raise ApplyError(f"{path}: not UTF-8 text at line {line}") from exc
     except yaml.YAMLError as exc:
-        raise ApplyError(f"{path}: not UTF-8 YAML") from exc
+        raise ApplyError(f"{path}: not valid YAML") from exc
     if not isinstance(document, Mapping) or set(document) != {"path_lists"}:
         raise ApplyError(f"{path}: the file holds one section, path_lists")
     #
@@ -375,7 +375,7 @@ def document(connection: Any) -> dict[str, Any]:
             {
                 "name": row.name,
                 "description": row.description,
-                "match": row.match,
+                **({"match": row.match} if row.match != "prefix" else {}),
                 "paths": list(row.paths),
             }
             for row in db.path_lists(connection)

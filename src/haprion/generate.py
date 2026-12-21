@@ -3786,7 +3786,10 @@ def _access_rules(
     trusted: bool,
     path_lists: Mapping[str, Patterns],
 ) -> list[str]:
-    """`deny_from`, `deny_rules` and `max_request_body`, in that order (Fas 21).
+    """What an object refuses, in the order written (Fas 21).
+
+    `deny_from`, the path and query guards, `deny_paths`, `deny_rules`, the
+    length limits and `max_request_body`.
 
     After `allow_from` and before routing, as `_allow_rules` is: a refusal
     has to come before any `use_backend` could send the request on.

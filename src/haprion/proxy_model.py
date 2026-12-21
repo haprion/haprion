@@ -3532,11 +3532,12 @@ def _deny_rule(value: Any, location: str) -> AccessRule:
 
     path = data.get("path")
     match = data.get("match", "prefix")
-    if path is not None:
-        if match not in RULE_MATCH_MODES:
+    if match == "contains" and "path" in data:
+        path = read_fragment(path, f"{location}.path")
+    elif path is not None:
+        if match not in MATCH_MODES:
             raise ModelError(f"{location}.match must be one of: {', '.join(RULE_MATCH_MODES)}")
-        reader = read_fragment if match == "contains" else _access_path
-        path = reader(path, f"{location}.path")
+        path = _access_path(path, f"{location}.path")
     elif "match" in data:
         raise ModelError(f"{location}.match says how a path matches, and the rule names none")
 

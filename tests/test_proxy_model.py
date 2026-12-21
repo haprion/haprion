@@ -931,7 +931,7 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
                 *(f"a{chr(n)}b" for n in (*range(32), 127, 133, 8232, 8233)),
             ):
                 with self.subTest(field=field, bad=bad):
-                    self.assertIn(field, self.refused(block(bad)))
+                    self.assertIn(f".{field}", self.refused(block(bad)))
             for good in ('"', "É" * 256, "A #B"):
                 with self.subTest(field=field, good=good):
                     rule = self.load(block(good)).deny_rules[0]

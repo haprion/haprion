@@ -3042,6 +3042,7 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
     source: [192.0.2.0/24]
 """,
             ),
+            ("lengths", "max_request_body: 1k\nmax_path_length: 5\nmax_query_length: 5"),
             ("observe", "deny_rules:\n  - name: watch\n    query: {contains: token}"),
             (
                 "blocking",
@@ -3213,6 +3214,25 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                     ),
                     (403, "combined:deny") if hit else (200, ""),
                 )
+
+    def test_raw_lengths_and_precedence(self) -> None:
+        host = "lengths.example.com"
+        for path, query in itertools.product(
+            ("/%61", "/%61b", "/%61bc"), ("", "?", "?a%62", "?ab%63", "?abc%64")
+        ):
+            with self.subTest(path=path, query=query):
+                expected = (
+                    (414, "path-length:deny")
+                    if len(path) > 5
+                    else (414, "query-length:deny")
+                    if len(query) > 6
+                    else (200, "")
+                )
+                self.assertEqual(self.ask(path + query, host=host), expected)
+        self.assertEqual(
+            self.ask("/abcdef?abcdef", host=host, method="POST", body=b"x" * 1025),
+            (413, "body-limit:deny"),
+        )
 
     def test_a_visitor_no_rule_names_is_served_and_named_by_nothing(self) -> None:
         self.assertEqual(self.ask(), (200, ""))

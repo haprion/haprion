@@ -3913,6 +3913,10 @@ def _access_rules(
             f"{{ req.hdr(transfer-encoding) -m found }} !{{ req.hdr(content-length) -m found }} "
             f"!{{ var(txn.rule) -m found }}",
         ]
+    for fetch, maximum in (("path", proxy.max_path_length), ("query", proxy.max_query_length)):
+        if maximum is not None:
+            too_long = f"{host} {{ {fetch},length gt {maximum} }}"
+            lines.extend(_verdict(too_long, f"{fetch}-length", "deny", status=414))
     lines.extend(_path_limit_rules(proxy, host, trusted))
     return lines
 

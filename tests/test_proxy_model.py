@@ -833,6 +833,42 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
             self.load(block)
         return str(raised.exception)
 
+    def test_raw_length_limits_by_protocol_and_value(self) -> None:
+        for key in ("max_path_length", "max_query_length"):
+            self.assertIsNone(getattr(self.load(""), key))
+            for name, doc in (("db", TCP), ("resolver", DNS), ("logs", SYSLOG)):
+                with self.subTest(key=key, name=name), self.assertRaisesRegex(ModelError, key):
+                    load_proxy(name, doc + f"\n{key}: 1\n".encode())
+            for protocol in ("http", "https"):
+                doc = (
+                    MINIMAL
+                    if protocol == "http"
+                    else MINIMAL.replace(
+                        b"protocol: http", b"protocol: https\n  certificate: example"
+                    )
+                )
+                for value in (
+                    "null",
+                    "false",
+                    "true",
+                    "-1",
+                    "0",
+                    "1",
+                    "15000",
+                    "15001",
+                    "1k",
+                    "'1'",
+                    "1.5",
+                    "9" * 1000,
+                ):
+                    with self.subTest(key=key, protocol=protocol, value=value):
+                        raw = doc + f"\n{key}: {value}\n".encode()
+                        if value in ("1", "15000"):
+                            self.assertEqual(getattr(load_proxy("shop", raw), key), int(value))
+                        else:
+                            with self.assertRaisesRegex(ModelError, key):
+                                load_proxy("shop", raw)
+
     def test_all_access_condition_combinations(self) -> None:
         for path, query, header, source in itertools.product(
             (None, "prefix", "exact", "contains"),
@@ -880,6 +916,7 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
                     [{"name": "sample", "methods": ["GET"], **condition}]
                 )
 
+            bad: object
             for bad in (
                 None,
                 1,
@@ -984,6 +1021,8 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
             "path-dots",
             "path-chars",
             "query-chars",
+            "path-length",
+            "query-length",
             "deny-paths",
             "crs",
             "waf-engine",

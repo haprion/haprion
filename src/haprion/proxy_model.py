@@ -656,6 +656,8 @@ HTTP_ONLY_KEYS: Mapping[str, str] = MappingProxyType(
         "deny_rules": "a raw connection carries no path, method or headers to refuse on",
         "deny_paths": "a raw connection carries no path to refuse on",
         "path_limits": "a raw connection carries no path to count",
+        "max_path_length": "a raw connection has no request path",
+        "max_query_length": "a raw connection has no query string",
         "max_request_body": "a raw connection has no request body",
         "waf": "the WAF engine inspects HTTP requests, and a raw connection is not one",
     }
@@ -1434,6 +1436,8 @@ class Proxy:
         """The settings the engine applies, or None where it does not see the object."""
         return self.waf if self.waf is not None and self.waf.inspecting else None
 
+    max_path_length: int | None = None
+    max_query_length: int | None = None
     max_request_body: int | None = None
     """The largest declared request body in bytes. None means no limit (Fas 21).
 
@@ -2464,6 +2468,8 @@ def _load_proxy(name: str, document: bytes) -> Proxy:
         deny_rules=deny_rules,
         deny_paths=deny_paths,
         max_request_body=max_request_body,
+        max_path_length=_length_limit(data, "max_path_length", name),
+        max_query_length=_length_limit(data, "max_query_length", name),
         waf=waf,
         description=description,
     )
@@ -3234,6 +3240,8 @@ RESERVED_RULE_NAMES = (
     "path-dots",
     "path-chars",
     "query-chars",
+    "path-length",
+    "query-length",
     "waf-body",
     "dynamic-block",
 )
@@ -3610,6 +3618,15 @@ def _header_condition(value: Any, location: str) -> HeaderCondition | None:
             f"{location}.{match} may not contain line breaks, control characters or a single quote"
         )
     return HeaderCondition(name=name, match=match, value=text)
+
+
+def _length_limit(data: Mapping[str, Any], key: str, location: str) -> int | None:
+    if key not in data:
+        return None
+    value = data[key]
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 15000:
+        raise ModelError(f"{location}.{key} must be an integer between 1 and 15000")
+    return value
 
 
 def _body_size(value: Any, location: str) -> int | None:

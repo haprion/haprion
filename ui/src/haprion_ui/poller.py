@@ -1234,6 +1234,9 @@ def record_list_files(pool: Any, completed: Any, *, asked: str, at: datetime) ->
                 digest=entry["digest"],
                 description=entry.get("description"),
                 paths=entry.get("paths"),
+                match=entry.get("match", "prefix")
+                if kind == "path_list" and entry["revision"]
+                else None,
                 seen_at=at,
             )
             for kind, key in (("path_list", "path_lists"), ("blocklist", "blocklists"))

@@ -2913,8 +2913,9 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 @media (min-width: 1050px) {
   .path-list-table th:nth-child(1), .path-list-table td:nth-child(1) { width: auto; }
   .path-list-table th:nth-child(2), .path-list-table td:nth-child(2) { width: 80px; }
-  .path-list-table th:nth-child(3), .path-list-table td:nth-child(3) { width: 190px; }
-  .path-list-table th:nth-child(4), .path-list-table td:nth-child(4) { width: 350px; text-align: right; }
+  .path-list-table th:nth-child(3), .path-list-table td:nth-child(3) { width: 150px; }
+  .path-list-table th:nth-child(4), .path-list-table td:nth-child(4) { width: 110px; }
+  .path-list-table th:nth-child(5), .path-list-table td:nth-child(5) { width: 350px; text-align: right; }
 }
 /*
  * Settings -> TLS profiles (B572, B579): one line a row at 1280 px; the curves

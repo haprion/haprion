@@ -122,6 +122,31 @@ class TheLogsAndMetricsForm(QueueRouteTestCase):
         finally:
             page.close()
 
+    def test_path_list_columns_fit(self) -> None:
+        from tests.test_path_list_view import list_row
+
+        with (
+            mock.patch(
+                "haprion_ui.db.path_lists", return_value=[list_row(name="w" * 40, match="contains")]
+            ),
+            mock.patch("haprion_ui.db.list_files_read_at", return_value=NOW),
+            mock.patch("haprion_ui.db.live_drafts", return_value=[]),
+            self.signed_in(1280) as page,
+        ):
+            page.goto(f"http://127.0.0.1:{self.port}/settings")
+            table = page.locator("#path-lists")
+            self.assertEqual(
+                table.locator("th").all_text_contents(),
+                ["Name", "Paths", "Used by", "Match", "Action"],
+            )
+            self.assertEqual(table.locator("td").nth(3).inner_text(), "contains")
+            self.assertTrue(
+                table.locator(".table-scroll").evaluate("el => el.scrollWidth <= el.clientWidth")
+            )
+            self.assertTrue(
+                page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            )
+
     def test_every_choice_shows_whole_in_its_select(self) -> None:
         for width in (1280, 760):
             with self.subTest(width=width), self.signed_in(width) as page:

@@ -5523,6 +5523,108 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             web.rollback()
         self.assertEqual((job.operation, job.cluster), ("bmc_install", None))
 
+    def test_path_list_match_through_the_helper_and_poller(self) -> None:
+        from haprion.cli import path_list_apply_helper
+
+        from haprion_ui import operations, path_list_form, worker
+
+        def clear() -> None:
+            for statement in (
+                "delete from job",
+                "delete from path_list",
+                "delete from list_file",
+                "delete from list_file_read",
+            ):
+                self.connection.execute(statement)
+            self.connection.commit()
+
+        self.addCleanup(clear)
+        with (
+            self.connect("HAPRION_UI_TEST_WEB_ROLE") as web,
+            self.connect("HAPRION_UI_TEST_WORKER_ROLE") as runner,
+            self.connect("HAPRION_UI_TEST_POLLER_ROLE") as reader,
+            tempfile.TemporaryDirectory() as directory,
+        ):
+            for revision, match in enumerate(("prefix", "contains"), 1):
+                old = db.path_list(web, "scanners")
+                form = path_list_form.from_posted(
+                    dict(name="scanners", paths="/x", match=match), old
+                )
+                job = path_list_form.save(
+                    web, path_list_form.checked(form), existing=old, actor="admin", key=uuid4()
+                )
+                stored = db.path_lists(web)
+                self.assertEqual(
+                    (stored[0].revision, path_list_form.from_row(stored[0]).match),
+                    (revision, match),
+                )
+
+                def card() -> path_list_form.Row:
+                    files = {f.name: f for f in db.list_files(web, "path_list")}
+                    return path_list_form.rows(
+                        db.path_lists(web),
+                        {},
+                        {},
+                        files,
+                        writes=True,
+                        read_at=db.list_files_read_at(web),
+                    )[0]
+
+                if old:
+                    self.assertEqual(card().status, "Not applied")
+                prepared = operations.prepare(
+                    operation=job.operation,
+                    cluster=None,
+                    request_id=job.request_id,
+                    payload=job.payload,
+                    path_list_lookup=partial(worker._path_list_row, runner),
+                )
+                errors = io.StringIO()
+                self.assertEqual(
+                    path_list_apply_helper.main(
+                        [],
+                        input_stream=io.BytesIO(prepared.request.encode()),
+                        output_stream=io.StringIO(),
+                        error_stream=errors,
+                        require_secure=False,
+                        require_root=False,
+                        directory=Path(directory),
+                        users_reader=lambda _: [],
+                    ),
+                    0,
+                    errors.getvalue(),
+                )
+                listing = path_lists.listing(directory=Path(directory), known=["scanners"])
+                pool = mock.Mock()
+                pool.connection.return_value = contextlib.nullcontext(reader)
+                with mock.patch.object(
+                    poller,
+                    "_judge",
+                    return_value={
+                        "outcome": "done",
+                        "result": {"path_lists": listing, "blocklists": []},
+                    },
+                ):
+                    poller.record_list_files(pool, None, asked=str(uuid4()), at=datetime.now(UTC))
+                self.assertEqual(db.list_files(web, "path_list")[0].match, match)
+                self.assertEqual((card().match, card().status), (match, ""))
+                self.connection.execute("delete from job")
+                self.connection.commit()
+            for conn, sql, error in (
+                (
+                    runner,
+                    "update path_list set match='prefix'",
+                    psycopg.errors.InsufficientPrivilege,
+                ),
+                (reader, "select match from path_list", psycopg.errors.InsufficientPrivilege),
+                (web, "update list_file set match='prefix'", psycopg.errors.InsufficientPrivilege),
+                (web, "update path_list set match='exact'", psycopg.errors.CheckViolation),
+                (reader, "update list_file set match='exact'", psycopg.errors.CheckViolation),
+            ):
+                with self.assertRaises(error):
+                    conn.execute(sql)
+                conn.rollback()
+
     def test_a_path_list_is_saved_by_the_web_and_removed_by_the_worker(self) -> None:
         """B532, 0125: insert, the next revision fenced on the one seen, the job, the worker's read and delete."""
 

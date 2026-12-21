@@ -380,6 +380,7 @@ class PathListRow:
     revision: int
     description: str
     paths: tuple[str, ...]
+    match: str = "prefix"
 
 
 PathListLookup = Callable[[str], PathListRow | None]
@@ -833,7 +834,11 @@ def _certificate_operation(
         else:
             try:
                 item = path_lists.path_list(
-                    saved.name, list(saved.paths), saved.description, saved.revision
+                    saved.name,
+                    list(saved.paths),
+                    saved.description,
+                    saved.revision,
+                    match=saved.match,
                 )
             except path_lists.PathListError as exc:
                 raise BadPayload(f"path list {name}: {exc}") from exc

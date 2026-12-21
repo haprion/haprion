@@ -69,10 +69,39 @@ def objects_reading(cluster: str, documents: dict[str, str]) -> db.ClusterObject
     )
 
 
+# LF and CRLF separate textarea entries. Empty lines are skipped there.
+BAD_FRAGMENTS = (
+    "'",
+    "#comment",
+    " leading",
+    "trailing ",
+    "x" * 257,
+    "\ud800",
+    "\x7f",
+    "\x85",
+    "\u2028",
+    "\u2029",
+    *(chr(i) for i in range(32) if i != 10),
+)
+
 NAMED = "deny_paths:\n  mode: deny\n  lists: [scanners]\n"
 
 
 class TheForm(unittest.TestCase):
+    def test_refused_fragments_keep_their_physical_line(self) -> None:
+        for fragment in BAD_FRAGMENTS:
+            with (
+                self.subTest(fragment=fragment),
+                self.assertRaisesRegex(path_list_form.FormProblem, "line 3"),
+            ):
+                path_list_form.checked(
+                    path_list_form.Form(
+                        name="test",
+                        match="contains",
+                        paths="ok\r\n\r\n" + fragment,
+                    )
+                )
+
     def test_a_list_is_held_to_the_engine_s_rule(self) -> None:
         item = path_list_form.checked(
             path_list_form.Form(name="scanners", paths="/.env\n\n /.git \n/.env\n")
@@ -307,7 +336,12 @@ class TheFilesOnTheManager(PathListRouteTestCase):
 
     def test_a_file_without_a_row_is_only_on_the_manager_and_can_be_taken_in(self) -> None:
         taken = file_row(
-            "taken", revision=4, description="Kept by hand", paths=["/.git", "/x"], digest="a" * 64
+            "taken",
+            revision=4,
+            match="contains",
+            description="Kept by hand",
+            paths=["winsxs", "/x"],
+            digest="a" * 64,
         )
         page = self.card([], [taken])
         self.assertIn("Only on the manager", page)
@@ -326,9 +360,25 @@ class TheFilesOnTheManager(PathListRouteTestCase):
         (job,) = self.queued
         self.assertEqual(job["payload"], {"name": "scanners", "revision": 3})
 
+    def test_take_in_refuses_a_bad_file_with_its_line(self) -> None:
+        for bad in ("/", "", "\n", *BAD_FRAGMENTS):
+            match = "prefix" if bad == "/" else "contains"
+            with (
+                self.subTest(match=match),
+                self.assertRaisesRegex(path_list_form.FormProblem, "line 2"),
+            ):
+                path_list_form.take_in(
+                    None, file_row(match=match, paths=["/ok", bad]), actor="admin"
+                )
+
     def test_take_in_makes_the_row_the_file_says_and_queues_nothing(self) -> None:
         taken = file_row(
-            "taken", revision=4, description="Kept by hand", paths=["/.git", "/x"], digest="a" * 64
+            "taken",
+            revision=4,
+            match="contains",
+            description="Kept by hand",
+            paths=["winsxs", "/x"],
+            digest="a" * 64,
         )
         made: list[dict[str, Any]] = []
 
@@ -349,9 +399,10 @@ class TheFilesOnTheManager(PathListRouteTestCase):
             )
         self.assertEqual(response.status_code, 303)
         (fields,) = made
+        self.assertEqual(fields["match"], "contains")
         self.assertEqual(
             (fields["name"], fields["revision"], fields["paths"], fields["description"]),
-            ("taken", 4, ("/.git", "/x"), "Kept by hand"),
+            ("taken", 4, ("winsxs", "/x"), "Kept by hand"),
         )
         self.assertEqual(self.queued, [])
 
@@ -368,6 +419,46 @@ class TheFilesOnTheManager(PathListRouteTestCase):
 
 
 class SavingAPathList(PathListRouteTestCase):
+    def test_match_survives_a_refusal(self) -> None:
+        client = self.admin()
+        for match, bad in (("contains", "#x"), ("prefix", "/")):
+            with self.subTest(match=match):
+                response = self.post(client, match=match, paths="/ok\n" + bad)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("line 2", response.text)
+                self.assertIn(f"<option selected>{match}</option>", response.text)
+        self.assertEqual(self.post(client, match="exact").status_code, 400)
+        self.assertFalse(self.saved)
+
+    def test_full_lists_reach_save(self) -> None:
+        client = self.admin()
+        self.assertIn('enctype="multipart/form-data"', client.get("/settings/path-lists/new").text)
+        for match in ("prefix", "contains"):
+            with self.subTest(match=match):
+                paths = [
+                    f"/{i:03d}" + "a" * 252 if match == "prefix" else chr(0x10000 + i) * 256
+                    for i in range(500)
+                ]
+                fields = dict(
+                    name="s" * 40,
+                    description="🔒" * 200,
+                    match=match,
+                    paths="\r\n".join(paths),
+                    action="save",
+                    idempotency_key=str(uuid4()),
+                    csrf_token=self.token(client),
+                )
+                response = client.post(
+                    "/settings/path-lists/new",
+                    files={k: (None, v) for k, v in fields.items()},
+                    follow_redirects=False,
+                )
+                self.assertLess(len(response.request.content), 1024 * 1024)
+                self.assertEqual(response.status_code, 303)
+                self.assertEqual(
+                    (self.saved[-1]["match"], self.saved[-1]["paths"]), (match, tuple(paths))
+                )
+
     def test_a_save_stores_the_list_and_queues_its_apply_job(self) -> None:
         response = self.post(self.admin())
         self.assertEqual(response.status_code, 303)

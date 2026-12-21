@@ -656,7 +656,11 @@ def _path_list_row(connection: Any, name: str) -> operations.PathListRow | None:
     if row is None:
         return None
     return operations.PathListRow(
-        name=row.name, revision=row.revision, description=row.description, paths=tuple(row.paths)
+        name=row.name,
+        revision=row.revision,
+        description=row.description,
+        paths=tuple(row.paths),
+        match=row.match,
     )
 
 

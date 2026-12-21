@@ -19,7 +19,7 @@
 {% endif %}
 {% if certificate_job %}{% call certificate_job_notice(certificate_job) %}Saving waits for it to finish.{% endcall %}{% endif %}
 
-<form method="post" action="{{ action }}" class="preview-form" autocomplete="off">
+<form method="post" enctype="multipart/form-data" action="{{ action }}" class="preview-form" autocomplete="off">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
   {% if existing %}<input type="hidden" name="expected_revision" value="{{ existing.revision }}">{% endif %}
@@ -27,8 +27,9 @@
     <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Path list</h3><p>The name is the list's name under <em>Denied paths — lists</em>.</p></div></div></header>
     <div class="form-grid blocklist-grid">
       <label><span class="field-title">Name</span><input name="name" value="{{ form.name }}" maxlength="40" spellcheck="false" required{% if existing %} readonly{% endif %}></label>
-      <label class="field-span3"><span class="field-title">Description <span class="optional">(optional)</span></span><input name="description" value="{{ form.description }}" maxlength="200"></label>
-      <label class="field-span4"><span class="field-title">Paths</span><textarea name="paths" rows="9" spellcheck="false" placeholder="/.env&#10;/wp-login.php">{{ form.paths }}</textarea><small>One path per line, matched as a prefix.</small></label>
+      <label class="field-span2"><span class="field-title">Description <span class="optional">(optional)</span></span><input name="description" value="{{ form.description }}" maxlength="200"></label>
+      <label><span class="field-title">Match</span><select name="match">{% for choice in ('prefix', 'contains') %}<option{% if form.match == choice %} selected{% endif %}>{{ choice }}</option>{% endfor %}</select></label>
+      <label class="field-span4"><span class="field-title">Paths</span><textarea name="paths" rows="9" spellcheck="false" placeholder="/.env&#10;/wp-login.php">{{ form.paths }}</textarea><small>One entry per line. With <em>prefix</em>, a decoded path. With <em>contains</em>, a piece of text found anywhere in the path.</small></label>
     </div>
     <div class="editor-actions editor-submit">
       <div class="form-buttons">{% if existing %}<a class="danger-button" href="/settings/path-lists/{{ existing.name }}/remove">Remove…</a>{% endif %}<a class="secondary-button" href="/settings#path-lists">Cancel</a><button type="submit" class="secondary-button deploy-button" name="action" value="save"{% if certificate_job %} disabled{% endif %}>Save</button></div>

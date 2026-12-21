@@ -32,6 +32,7 @@ from haprion import (
 from haprion.cluster_settings import NOTHING as NO_SETTINGS
 from haprion.config import CLUSTER_ID, DEFAULT_ABUSE_WINDOW, ConfigError
 from haprion.digits import is_digits
+from haprion.path_lists import Patterns
 from haprion.proxy_model import (
     DEFAULT_DNS_FALL,
     DEFAULT_DNS_INTERVAL,
@@ -228,7 +229,9 @@ def editor_state(request: Request, config: Config, cluster: str) -> EditorState:
     with request.app.state.pool.connection() as connection:
         network_rows, _saved = saved_network_rows(connection, list(network_rows))
         blocklist_names = blocklist_form.fetched_names(connection)
-        saved_path_lists = {row.name: tuple(row.paths) for row in db.path_lists(connection)}
+        saved_path_lists = {
+            row.name: Patterns(tuple(row.paths), row.match) for row in db.path_lists(connection)
+        }
         saved_settings = settled_changes(
             connection, cluster, {"settings": reading_head(settings_row)}
         ).get("settings")

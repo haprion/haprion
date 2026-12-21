@@ -64,6 +64,7 @@ class Form:
     name: str = ""
     description: str = ""
     paths: str = ""
+    match: str = "prefix"
 
 
 EMPTY = Form()
@@ -74,6 +75,7 @@ def from_row(row: db.PathList) -> Form:
     return Form(
         name=row.name,
         description=row.description,
+        match=row.match,
         paths="".join(f"{path}\n" for path in row.paths),
     )
 
@@ -85,6 +87,7 @@ def from_posted(text: Mapping[str, str], existing: db.PathList | None) -> Form:
         name=existing.name if existing else text.get("name", "").strip()[:64],
         description=text.get("description", "").strip()[:400],
         paths=text.get("paths", ""),
+        match=text.get("match", existing.match if existing else "prefix"),
     )
 
 
@@ -111,23 +114,33 @@ def checked(form: Form) -> path_lists.PathList:
         raise FormProblem(
             f"Paths — at most {MAX_DENIED_PATHS} paths of {MAX_DENIED_PATH} characters."
         )
-    written = path_lists.lines(form.paths)
-    if not written:
-        raise FormProblem("Paths — write at least one path, one to a line.")
     try:
-        paths = path_lists.checked_paths(written, "a path")
+        match = path_lists.checked_match(form.match)
     except path_lists.PathListError as exc:
-        raise FormProblem(f"Paths — {_readable(str(exc))}.") from None
+        raise FormProblem(f"Match — {exc}.") from None
     try:
-        return path_lists.path_list(form.name, list(paths), form.description)
-    except path_lists.PathListError as exc:  # pragma: no cover - each part was checked above
-        raise FormProblem(str(exc)) from None
+        written = path_lists.lines(form.paths, match=match)
+        if not written:
+            raise FormProblem("Paths — write at least one path, one to a line.")
+        return path_lists.path_list(form.name, written, form.description, match=match)
+    except path_lists.PathListError as exc:
+        raise FormProblem(f"Paths — {line_error(exc, form)}.") from None
 
 
-def _readable(said: str) -> str:
-    """The engine's words for one path, the line counted from 1 as the field shows it."""
+def line_error(error: path_lists.PathListError, form: Form | None = None) -> str:
+    """Map the engine's entry index to the line shown, counting blank lines in the form."""
 
-    return re.sub(r"a path\[(\d+)\]", lambda found: f"line {int(found.group(1)) + 1}", said)
+    def number(found: re.Match[str]) -> str:
+        index = int(found.group(1))
+        if form is None:
+            return f"line {index + 1}"
+        rows = form.paths.replace("\r\n", "\n").split("\n")
+        numbers = [
+            n for n, row in enumerate(rows, 1) if (row.strip() if form.match == "prefix" else row)
+        ]
+        return f"line {numbers[index]}"
+
+    return re.sub(r"paths\[(\d+)\]", number, str(error))
 
 
 def usage(connection: Any) -> dict[str, dict[str, tuple[str, ...]]]:
@@ -219,6 +232,7 @@ def save(
             previous=existing.revision if existing else None,
             description=item.description,
             paths=item.paths,
+            match=item.match,
             actor=actor,
         )
     except db.PathListsFull:
@@ -281,16 +295,21 @@ def take_in(connection: Any, entry: db.ListFile, *, actor: str, via: str = "web"
         raise FormProblem("The list is gone from the manager.", code="expected_target_changed")
     try:
         item = path_lists.path_list(
-            entry.name, list(entry.paths), entry.description or "", entry.revision
+            entry.name,
+            list(entry.paths),
+            entry.description or "",
+            entry.revision,
+            match=entry.match or "prefix",
         )
     except path_lists.PathListError as exc:
-        raise FormProblem(str(exc)) from None
+        raise FormProblem(line_error(exc)) from None
     try:
         row = db.take_in_path_list(
             connection,
             name=item.name,
             description=item.description,
             paths=item.paths,
+            match=item.match,
             revision=item.revision,
             actor=actor,
         )
@@ -395,6 +414,7 @@ class Row:
     href: str
     """Where the row's own page is; `""` for a list only the manager's file has."""
     paths: str
+    match: str | None
     used_by: str
     status: str
     status_tone: str
@@ -454,7 +474,7 @@ def rows(
             and not status
             and not list_sync.in_step(
                 revision=item.revision,
-                digest=path_lists.content_digest(item.description, item.paths),
+                digest=path_lists.content_digest(item.description, item.paths, item.match),
                 file=files.get(item.name),
                 job=job,
                 read_at=read_at,
@@ -470,6 +490,7 @@ def rows(
                     name=item.name,
                     href=f"/settings/path-lists/{item.name}/edit",
                     paths=str(len(item.paths)),
+                    match=item.match,
                     used_by=(
                         "" if proxies == 0 else f"{proxies} prox{'y' if proxies == 1 else 'ies'}"
                     ),
@@ -494,6 +515,7 @@ def rows(
                     name=name,
                     href="",
                     paths=str(len(entry.paths)) if entry.paths else "",
+                    match=entry.match,
                     used_by=(
                         "" if proxies == 0 else f"{proxies} prox{'y' if proxies == 1 else 'ies'}"
                     ),

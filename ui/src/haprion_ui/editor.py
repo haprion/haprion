@@ -32,6 +32,7 @@ from haprion.cluster_settings import ClusterSettings
 from haprion.config import AbuseProtection, ConfigError, UnknownHost, Vip
 from haprion.digits import is_digits
 from haprion.generate import GeneratorError, generate
+from haprion.path_lists import Patterns
 from haprion.proxy_model import (
     HTTP_METHODS,
     MAX_PATH_LIMITS,
@@ -128,7 +129,7 @@ class EditorCluster:
     # the web saved them: what *Denied paths — lists* offers, and what the
     # check below generates with. A publish copies the lists the manager holds.
     #
-    path_lists: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    path_lists: Mapping[str, Patterns] = field(default_factory=dict)
     #
     # The cluster's settings as they stand (the saved draft, else the published
     # reading): the HTTP-01 challenge takes port 80 on its addresses, which an
@@ -179,7 +180,7 @@ def editor_cluster(
     reservations: Reservations = NOTHING_RESERVED,
     blocklists: Iterable[str] = (),
     settings: ClusterSettings = NO_SETTINGS,
-    path_lists: Mapping[str, Sequence[str]] | None = None,
+    path_lists: Mapping[str, Patterns] | None = None,
     authorities_read: bool = True,
 ) -> EditorCluster:
     """Assemble one cluster's real choices out of the cached readings."""
@@ -213,7 +214,7 @@ def editor_cluster(
         reservations=reservations,
         blocklists=tuple(sorted(blocklists)),
         settings=settings,
-        path_lists={name: tuple(paths) for name, paths in sorted((path_lists or {}).items())},
+        path_lists=dict(sorted((path_lists or {}).items())),
     )
 
 

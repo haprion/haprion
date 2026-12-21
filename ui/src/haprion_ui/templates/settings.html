@@ -224,18 +224,19 @@
 </section>
 
 <section class="cluster-card settings-card" id="path-lists">
-  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Path lists</h3></div></div>
+  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Path lists — files, folders and URL fragments</h3></div></div>
     <div class="cluster-state"><a class="secondary-button" href="/settings/path-lists/new">Add path list</a></div>
   </header>
   {% if path_lists %}
   <div class="table-scroll"><table class="node-table settings-cluster-table path-list-table">
-    <thead><tr><th>Name</th><th>Paths</th><th>Used by</th><th class="settings-actions"><span class="visually-hidden">Action</span></th></tr></thead>
+    <thead><tr><th>Name</th><th>Paths</th><th>Used by</th><th>Match</th><th class="settings-actions"><span class="visually-hidden">Action</span></th></tr></thead>
     <tbody>
       {% for row in path_lists %}
       <tr{% if row.href %} data-href="{{ row.href }}"{% endif %}>
         <td data-label="Name">{% if row.href %}<a class="proxy-link" href="{{ row.href }}"><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}</td>
         <td data-label="Paths">{{ row.paths }}</td>
         <td data-label="Used by"{% if not row.used_by and not row.status %} class="table-empty"{% endif %}>{% if row.status and row.job_href %}<a class="status-badge status-badge-{{ 'critical' if row.status_tone == 'critical' else 'info' }}" href="{{ row.job_href }}">{{ row.status }}</a>{% elif row.status %}<span class="status-badge status-badge-{{ row.status_tone }}">{{ row.status }}</span>{% else %}{{ row.used_by or 'No proxy' }}{% endif %}</td>
+        <td data-label="Match">{{ row.match or '' }}</td>
         <td data-label="" class="settings-actions">{% if row.button == 'apply_again' %}<form class="inline-form" method="post" action="/settings/path-lists/{{ row.name }}/apply-again"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Apply again</button></form> {% elif row.button == 'take_in' %}<form class="inline-form" method="post" action="/settings/path-lists/{{ row.name }}/take-in"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Take in</button></form>{% endif %}{% if row.href %}<a class="secondary-button settings-edit" href="/settings/path-lists/{{ row.name }}/add-to-proxies">Add to proxies…</a> <a class="secondary-button settings-edit" href="{{ row.href }}">Edit</a>{% endif %}</td>
       </tr>
       {% endfor %}

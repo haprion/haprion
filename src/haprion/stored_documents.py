@@ -118,6 +118,7 @@ OK, REFUSED, UNASKED, SKIPPED, ABSENT = "ok", "refused", "unasked", "skipped", "
 ASSESSMENT = """\
 import base64
 import importlib
+import inspect
 import json
 import sys
 from contextlib import nullcontext
@@ -232,6 +233,24 @@ def _path_list():
     from haprion import path_lists
 
     return lambda item, document: _stored(path_lists, item)
+
+
+def _saved_path_list():
+    from haprion.path_lists import path_list
+
+    # An older reader has no match argument. A valid prefix can also be a
+    # fragment, so validating just the entries would silently change its meaning.
+    takes_match = "match" in inspect.signature(path_list).parameters
+
+    def read(item, document):
+        fields = json.loads(document)
+        if not takes_match:
+            match = fields.pop("match", "prefix")
+            if match != "prefix":
+                raise ValueError(f"cannot represent match: {match}")
+        path_list(item["name"], **fields)
+
+    return read
 
 
 def _path_lists_copy():
@@ -354,6 +373,7 @@ BUILDERS = {
     "settings": _settings,
     "reservations": _reservations,
     "path_list": _path_list,
+    "saved_path_list": _saved_path_list,
     "path_lists_copy": _path_lists_copy,
     "blocklist": _blocklist,
     "blocklist_state": _blocklist_state,
@@ -428,7 +448,7 @@ print(json.dumps({"policy": None, "results": results}))
 WRAPPER = "import sys;sys.path[:0]=[p for p in sys.argv[1:2] if p];exec(sys.argv[2])"
 
 #
-# What is asked of what the database holds, and by whom. The columns are those
+# What is asked of what the database holds, and by whom. The draft and change columns are those
 # of the schema's first revision (0115): the question is run before a candidate's
 # migration, against the schema the installed release runs on, and a column added
 # later would stop every update to the release that asks for it.
@@ -443,14 +463,35 @@ CHANGES_QUERY = (
 )
 
 
+# The update runs even on 0115. PostgreSQL resolves a table in a CASE
+# branch before testing its condition, so defer parsing the fixed SELECT
+# until the table exists (0125). Extract one JSON document per row, keeping
+# XML metacharacters out of the data and the optional match column (0137)
+# out of the column references. Missing match means prefix to both readers.
+PATH_LISTS_QUERY = """
+case when to_regclass('public.path_list') is null then '{}'::jsonb
+else (select case when count(*) = 0 then '{}'::jsonb else jsonb_build_object('path_lists', jsonb_agg(
+    jsonb_build_object('name', entry_name, 'document', payload) order by entry_name
+)) end
+from xmltable('/table/row' passing query_to_xml(
+    $$select name, jsonb_build_object(
+        'paths', p.paths, 'description', p.description, 'revision', p.revision,
+        'match', coalesce(to_jsonb(p)->>'match', 'prefix'))::text as payload
+      from public.path_list p$$, false, false, '')
+    columns entry_name text path 'name', payload text path 'payload'))
+end
+""".strip()
+
+
 def rows_query(*, saved_only: bool) -> str:
-    """The one query for the rows; `saved_only` leaves out the drafts, which only the interface reads."""
+    """The one query for the rows; `saved_only` omits drafts and path lists, read only by the interface."""
 
     saved = " and stage = 'saved'" if saved_only else ""
+    lists = "" if saved_only else " || " + PATH_LISTS_QUERY
     return (
         "select jsonb_build_object("
         f"'drafts', coalesce((select {DRAFTS_QUERY.format(saved=saved)}), '[]'), "
-        f"'changes', coalesce((select {CHANGES_QUERY}), '[]'))"
+        f"'changes', coalesce((select {CHANGES_QUERY}), '[]')){lists}"
     )
 
 
@@ -507,6 +548,7 @@ ENTRY: dict[str, tuple[str, str]] = {
     "settings": ("haprion.cluster_settings", "load_document"),
     "reservations": ("haprion.reservations", "load_reservations"),
     "path_list": ("haprion.path_lists", "read_all"),
+    "saved_path_list": ("haprion.path_lists", "path_list"),
     "path_lists_copy": ("haprion.path_lists", "load_snapshot"),
     "blocklist": ("haprion.blocklist_store", "read_all"),
     "blocklist_state": ("haprion.blocklist_store", "read_state"),
@@ -521,13 +563,14 @@ _CLI = frozenset({CLI})
 #
 # What a released interface has read, from `v1.0.0` to `v1.3.7` (`git grep` of `ui/src` in each
 # tag): objects (`load_proxy`, and `load_written` from `v1.1.0`), the network description
-# (`load_document`) and the cluster settings (`load_mapping`, `load_document` from `v1.2.1`). No
-# release has read the reservations, the copy of the lists or any of the command line's files.
+# (`load_document`) and the cluster settings (`load_mapping`, `load_document` from `v1.2.1`). Saved
+# path lists have been read since migration 0125. No release has read the reservations, the copy
+# of the lists or any of the command line's files.
 # A sort named here stays the interface's in `READ_BY` after the code stops reading it: the
 # interface that is the target of a rollback may be older than the release that counts, and it
 # still reads what it read.
 #
-EVER_UI = frozenset({"proxy", "written", "network", "network_saved", "settings"})
+EVER_UI = frozenset({"saved_path_list", "proxy", "written", "network", "network_saved", "settings"})
 READ_BY: dict[str, frozenset[str]] = {
     "proxy": _BOTH,
     "written": _BOTH,
@@ -536,6 +579,7 @@ READ_BY: dict[str, frozenset[str]] = {
     "settings": _BOTH,
     "reservations": _CLI,
     "path_list": _CLI,
+    "saved_path_list": frozenset({UI}),
     "path_lists_copy": _CLI,
     "blocklist": _CLI,
     "blocklist_state": _CLI,
@@ -914,7 +958,7 @@ def row_items(
     *,
     cli: bool,
 ) -> tuple[list[Item], int, int]:
-    """The documents the database holds: drafts, saved objects, saved network and settings.
+    """The database holds drafts, saved changes and the interface's path lists.
 
     Answers them, and how many are drafts and how many saved changes. A saved
     document is asked twice where a write is held to more than an open: as the
@@ -974,10 +1018,16 @@ def row_items(
             sorts = ["network_saved"] if cli else ["network", "network_saved"]
         for sort in sorts:
             items.extend(item(sort, label, "", vips[cluster_id], document))
+    for row in rows.get("path_lists", []):
+        name = row["name"]
+        items.extend(
+            item("saved_path_list", f"saved path list {name}", name, "", row["document"].encode())
+        )
     return items, drafts, saved
 
 
 ROW_KEYS = {
+    "path_lists": ("name", "document"),
     "drafts": ("cluster", "name", "stage", "yaml"),
     "changes": ("cluster", "kind", "document"),
 }
@@ -1220,6 +1270,9 @@ def counts_line(
         drafts, saved = rows
         line += "; " if drafts is None else f"; {plural(drafts, 'draft')} and "
         line += plural(saved, "saved change")
+        lists = sum(item.kind == "saved_path_list" for item in items)
+        if lists:
+            line += "; " + plural(lists, "saved path list")
     return line
 
 
@@ -1491,7 +1544,7 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument(
         "--rows-from-database",
         action="store_true",
-        help="also ask the drafts and saved changes the interface's database holds",
+        help="also ask the drafts, saved changes and path lists the interface's database holds",
     )
     one.add_argument("--admin-file", default=ADMIN_FILE)
     one.add_argument(

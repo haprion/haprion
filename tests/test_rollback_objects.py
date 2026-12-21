@@ -45,6 +45,7 @@ from tests.stored_documents_fixture import (
     change,
     drafts,
     rows_json,
+    saved_list,
 )
 
 INSTALLER = ROOT / "tools" / "install-release.py"
@@ -222,7 +223,8 @@ class TheInstallerAsksTheRelease(Fixture):
         policy = self.committed(TREE)
         env = self.database(
             rows_json(
-                drafts=[{"cluster": "alpha", "name": "blog", "stage": "saved", "yaml": NEWER}]
+                path_lists=[saved_list("contains")],
+                drafts=[{"cluster": "alpha", "name": "blog", "stage": "saved", "yaml": NEWER}],
             )
         )
         with mock.patch.dict(os.environ, {"PATH": env["PATH"]}):
@@ -232,6 +234,7 @@ class TheInstallerAsksTheRelease(Fixture):
             "blog in cluster alpha (saved)",
             printed,
         )
+        self.assertNotIn("saved path list", printed)
         self.assertNotIn("refused blog", printed.replace("will be refused", ""))
 
     def test_a_database_that_does_not_answer_does_not_stop_the_install(self) -> None:
@@ -498,6 +501,18 @@ class TheInterfaceRollbackAsksTheRelease(WhatTheCallersDoWithTheAnswer):
                 self.assertNotIn("back past", done.stderr)
                 for assumed in ASSUMPTIONS:
                     self.assertNotIn(assumed, done.stderr)
+
+    def test_a_saved_fragment_stops_a_prefix_only_target_before_switching(self) -> None:
+        target = self.fake_target("older", path_lists="def path_list(name, paths): pass\n")
+        done = self.run_step(
+            self.committed(TREE),
+            rows_json(path_lists=[saved_list("contains")]),
+            target=target,
+            running=self.interpreter("running-python"),
+        )
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("refused saved path list scanners", done.stdout)
+        self.assertIn("nothing was switched", done.stderr)
 
     def test_the_reservations_are_not_the_interfaces_and_do_not_stop_its_rollback(self) -> None:
         """H04: the interface's processes never read them; only the command line does."""

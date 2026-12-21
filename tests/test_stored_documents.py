@@ -52,6 +52,7 @@ from tests.stored_documents_fixture import (
     last_release,
     row,
     rows_json,
+    saved_list,
     tag_sources,
 )
 
@@ -738,6 +739,31 @@ class OnlyARefusalByTheTargetsModelIsARefusal(Fixture):
         self.assertIn("refused shop in cluster alpha:", done.stdout)
         self.assertIn("could not be asked: settings of cluster alpha", done.stdout)
 
+    def test_saved_path_lists_are_read_with_the_targets_match(self) -> None:
+        policy = self.committed(TREE)
+        source = last_release()
+        older = (
+            self.interpreter("older", source=source)
+            if source is not None
+            else self.fake_target(
+                "older", path_lists="def path_list(name, paths, description, revision): pass\n"
+            )
+        )
+        for target in (older, self.interpreter("newer")):
+            for match in ("contains", "prefix", None):
+                with self.subTest(target=target, match=match):
+                    rows = rows_json(path_lists=[saved_list(match)] if match else [])
+                    done = self.check(policy, rows, target=target)
+                    refused = target == older and match == "contains"
+                    self.assertEqual(done.returncode, int(refused), done.stdout + done.stderr)
+                    if refused:
+                        self.assertIn("refused saved path list scanners", done.stdout)
+                        self.assertIn("contains", done.stdout)
+                    else:
+                        self.assertIn("outcome: ok", done.stdout)
+                        if match:
+                            self.assertIn("1 saved path list", done.stdout)
+
     def test_the_command_reads_what_the_last_release_made(self) -> None:
         """The program is this tree's and runs in the target's interpreter: ask the last release."""
 
@@ -747,6 +773,7 @@ class OnlyARefusalByTheTargetsModelIsARefusal(Fixture):
         last = self.interpreter("last-python", source=source)
         tree = {**TREE, RESERVATIONS_PATH: RESERVATIONS}
         rows = rows_json(
+            path_lists=[saved_list("prefix")],
             drafts=[row("alpha", "a", "draft", SHOP), row("alpha", "b", "saved", SHOP)],
             changes=[change("alpha", "network", NETWORK), change("alpha", "settings", SETTINGS)],
         )
@@ -1054,6 +1081,8 @@ class TheDatabaseIsAskedByTheCommand(Fixture):
         self.assertEqual(len(queries), 2)
         self.assertNotIn("stage = 'saved'", queries[0])
         self.assertIn("stage = 'saved'", queries[1])
+        self.assertIn("from public.path_list", queries[0])
+        self.assertNotIn("public.path_list", queries[1])
         for query in queries:
             self.assertIn("from proxy_draft where not deleted", query)
             self.assertIn("from cluster_change", query)
@@ -1062,6 +1091,9 @@ class TheDatabaseIsAskedByTheCommand(Fixture):
         """G10: it runs before the candidate's migration, against the schema the release runs on."""
 
         query = stored_documents.rows_query(saved_only=False)
+        self.assertIn("to_regclass('public.path_list') is null", query)
+        self.assertIn("coalesce(to_jsonb(p)->>'match', 'prefix')", query)
+        query = query.removesuffix(stored_documents.PATH_LISTS_QUERY)
         columns = set(re.findall(r"'\w+', (\w+)", query)) - {"coalesce"}
         self.assertEqual(columns, {"cluster", "object_id", "stage", "yaml", "kind", "document"})
 
@@ -1396,6 +1428,13 @@ def call_graph(extra: Mapping[str, str] | None = None) -> Graph:
 def readers_of(graph: Graph, kind: str) -> set[tuple[str, str]]:
     """What reads a sort: the entry the target is asked through, and every reader `ASKED` names for it."""
 
+    # The helper and the UI both validate lists with path_list, but only
+    # callers of the database readers consume saved rows.
+    if kind == "saved_path_list":
+        return {
+            ("haprion_ui.db.path_lists", name)
+            for name in ("path_lists", "path_list", "applied_path_list")
+        } & graph.defined
     entry = stored_documents.ENTRY[kind]
     return {entry} | {key for key, sort in stored_documents.ASKED.items() if sort == kind}
 
@@ -1493,6 +1532,8 @@ class TheReaderColumnIsWhatTheCallsSay(unittest.TestCase):
         """A module of a process that calls the entry of a sort, as the code could spell it."""
 
         module, function = stored_documents.ENTRY[kind]
+        if kind == "saved_path_list":
+            module, function = "haprion_ui.db.path_lists", "applied_path_list"
         spelled = (
             f"def planted(argument):\n    from {module} import {function}\n    return {function}(argument)\n"
             if lazily
@@ -1879,6 +1920,7 @@ class AWayAsksOnlyTheSortsItsTargetReads(Fixture):
         self.dns_profile(policy)
         self.ndes_profile(policy)
         rows = rows_json(
+            path_lists=[saved_list("prefix")],
             drafts=[row("alpha", "a", "draft", SHOP), row("alpha", "b", "saved", SHOP)],
             changes=[change("alpha", "network", NETWORK), change("alpha", "settings", SETTINGS)],
         )
@@ -1931,7 +1973,7 @@ class AWayAsksOnlyTheSortsItsTargetReads(Fixture):
     def test_the_installer_asks_the_sorts_the_command_line_reads_and_no_other(self) -> None:
         wanted = {kind for kind, by in stored_documents.READ_BY.items() if "cli" in by}
         self.assertEqual(self.sorts_asked(cli=True), wanted)
-        self.assertEqual(wanted, set(stored_documents.ENTRY))
+        self.assertEqual(set(stored_documents.ENTRY) - wanted, {"saved_path_list"})
 
     def test_the_reservations_stop_only_the_installer(self) -> None:
         policy = self.committed({**TREE, RESERVATIONS_PATH: NEWER_RESERVATIONS})
@@ -2034,6 +2076,7 @@ class ASortTheTargetHasNoModuleFor(Fixture):
             "path_lists_copy": {"managed/path-lists.yaml": "schema: 1\nlists: {}\n"},
         }
         rows = {
+            "saved_path_list": rows_json(path_lists=[saved_list("contains")]),
             "written": drafts(("alpha", "blog", "saved", SHOP)),
             "network_saved": rows_json(changes=[change("alpha", "network", NETWORK)]),
         }

@@ -80,10 +80,25 @@ def drafts(*rows: tuple[str, str, str, str]) -> str:
     return rows_json(drafts=[row(*one) for one in rows])
 
 
+def saved_list(match: str) -> dict[str, str]:
+    # The same entry is valid as a prefix and a fragment. Only Match tells them apart.
+    return {
+        "name": "scanners",
+        "document": json.dumps(
+            {"paths": ["/admin"], "match": match, "description": "", "revision": 1}
+        ),
+    }
+
+
 def rows_json(
-    *, drafts: Sequence[Mapping[str, str]] = (), changes: Sequence[Mapping[str, str]] = ()
+    *,
+    drafts: Sequence[Mapping[str, str]] = (),
+    changes: Sequence[Mapping[str, str]] = (),
+    path_lists: Sequence[Mapping[str, str]] = (),
 ) -> str:
-    return json.dumps({"drafts": list(drafts), "changes": list(changes)})
+    return json.dumps(
+        {"drafts": list(drafts), "changes": list(changes), "path_lists": list(path_lists)}
+    )
 
 
 def change(cluster: str, kind: str, document: str) -> dict[str, str]:

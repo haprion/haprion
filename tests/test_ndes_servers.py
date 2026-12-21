@@ -1248,10 +1248,10 @@ class ThePolicy(unittest.TestCase):
         real_load, real_write = safe_yaml.load, ndes_servers._write_policy
 
         def first() -> None:
-            def load(text: str) -> Any:
+            def load(text: str, *, source: str) -> Any:
                 first_read.set()
                 second_read.wait(2)
-                return real_load(text)
+                return real_load(text, source=source)
 
             def write(policy_path: Path, text: str) -> None:
                 real_write(policy_path, text)
@@ -1264,10 +1264,10 @@ class ThePolicy(unittest.TestCase):
                 self.add(ENDPOINT)
 
         def second() -> None:
-            def load(text: str) -> Any:
+            def load(text: str, *, source: str) -> Any:
                 second_read.set()
                 first_written.wait(10)
-                return real_load(text)
+                return real_load(text, source=source)
 
             with mock.patch.object(safe_yaml, "load", load):
                 self.add(OTHER)

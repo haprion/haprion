@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -425,6 +426,23 @@ class TheFileRootKeeps(unittest.TestCase):
         self.assertNotIn(after, (before, "unreadable"))
         (self.directory / "other.json").write_text("{ ")
         self.assertEqual(after, path_lists.digest(directory=self.directory))
+
+    def test_a_list_named_unreadable_always_counts_towards_the_digest(self) -> None:
+        other = path_lists.path_list("other", ["fragment"], match="contains")
+        self.write(other)
+        for broken in (False, True):
+            with self.subTest(broken=broken):
+                if broken:
+                    (self.directory / "broken.json").write_text("{")
+                item = path_lists.path_list("unreadable", ["/a"])
+                self.write(item)
+                before = path_lists.digest(directory=self.directory)
+                if not broken:
+                    document = {i.name: i.patterns.document() for i in (item, other)}
+                    encoded = json.dumps(document, sort_keys=True).encode("utf-8")
+                    self.assertEqual(before, hashlib.sha256(encoded).hexdigest())
+                self.write(path_lists.path_list("unreadable", ["/b"], revision=2))
+                self.assertNotEqual(before, path_lists.digest(directory=self.directory))
 
     def test_the_digest_moves_with_the_paths(self) -> None:
         self.write(path_lists.path_list("scanners", ["/.env"]))

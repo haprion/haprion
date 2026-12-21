@@ -430,7 +430,7 @@ def digest(*, directory: Path = DIRECTORY) -> str:
         return "unreadable"
     document: dict[str, Any] = {item.name: item.patterns.document() for item in items}
     if broken:
-        document["unreadable"] = broken
+        document["/unreadable"] = broken  # A list name cannot contain a slash.
     return hashlib.sha256(json.dumps(document, sort_keys=True).encode("utf-8")).hexdigest()
 
 

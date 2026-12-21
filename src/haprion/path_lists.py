@@ -237,7 +237,7 @@ def lines(text: str, *, match: object = "prefix") -> list[str]:
         raise PathListError(f"line {number}: a Unicode line break is not allowed")
     rows = text.replace("\r\n", "\n").split("\n")
     if kind == "prefix":
-        return [line.strip() or line for line in rows if not blank_row(line, kind)]
+        return [line.strip() for line in rows if not blank_row(line, kind)]
     return [line for line in rows if not blank_row(line, kind)]
 
 

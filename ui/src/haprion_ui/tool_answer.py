@@ -14,10 +14,13 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import psycopg
-from haprion import exit_codes
+import yaml
+from haprion import exit_codes, safe_yaml
+from haprion.cli import apply_common
 from haprion.envelope import Message, envelope, new_request_id
 from haprion.helper_protocol import write_document
 
@@ -31,6 +34,41 @@ class ToolError(Exception):
         super().__init__(message)
         self.code = code
         self.exit_code = exit_code
+
+
+def read_yaml_file(
+    path: Path, max_bytes: int, error: type[ToolError] = ToolError
+) -> tuple[Any, int]:
+    """A file the apply tools read: size-limited, UTF-8 text, safe YAML.
+
+    One reader for every tool, so a file that is wrong is told the same way
+    whichever tool reads it: `not valid YAML at line N` for a YAML error with a
+    position, `not UTF-8 text at line N` for bytes that are not UTF-8. A file
+    that is not there or cannot be read leaves with the not-found exit.
+    Answers the document and the file's mode, for the tools that refuse a file
+    others can read.
+    """
+
+    try:
+        status = path.stat()
+        if status.st_size > max_bytes:
+            raise error(f"{path}: larger than {max_bytes} bytes")
+        return safe_yaml.load(path.read_text(encoding="utf-8")), status.st_mode
+    except OSError as exc:
+        raise error(
+            f"{path}: {exc.strerror}",
+            code=apply_common.unreadable_code(exc),
+            exit_code=exit_codes.NOT_FOUND,
+        ) from exc
+    except yaml.MarkedYAMLError as exc:
+        mark = exc.problem_mark
+        where = f" at line {mark.line + 1}" if mark else ""
+        raise error(f"{path}: not valid YAML{where}") from exc
+    except UnicodeDecodeError as exc:
+        line = exc.object.count(b"\n", 0, exc.start) + 1
+        raise error(f"{path}: not UTF-8 text at line {line}") from exc
+    except yaml.YAMLError as exc:
+        raise error(f"{path}: not valid YAML") from exc
 
 
 def done(operation: str, result: Mapping[str, Any]) -> int:

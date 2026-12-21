@@ -40,9 +40,8 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-import yaml
-from haprion import blocklists, exit_codes, safe_yaml
-from haprion.cli import apply_common, arguments
+from haprion import blocklists, exit_codes
+from haprion.cli import arguments
 from haprion.dns_profile_keys import DnsProfilePublicKey, KeyFileError, read_public_key
 
 from haprion_ui import (
@@ -107,19 +106,7 @@ def _text(value: object, where: str) -> str:
 def read_file(path: Path) -> list[Wanted]:
     """The listed blocklists, each checked by the engine's rule."""
 
-    try:
-        status = path.stat()
-        if status.st_size > MAX_FILE_BYTES:
-            raise ApplyError(f"{path}: larger than {MAX_FILE_BYTES} bytes")
-        document = safe_yaml.load(path.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise ApplyError(
-            f"{path}: {exc.strerror}",
-            code=apply_common.unreadable_code(exc),
-            exit_code=exit_codes.NOT_FOUND,
-        ) from exc
-    except (UnicodeDecodeError, yaml.YAMLError) as exc:
-        raise ApplyError(f"{path}: not UTF-8 YAML") from exc
+    document, mode = tool_answer.read_yaml_file(path, MAX_FILE_BYTES, ApplyError)
     if not isinstance(document, Mapping) or set(document) != {"blocklists"}:
         raise ApplyError(f"{path}: the file holds one section, blocklists")
     #
@@ -167,7 +154,7 @@ def read_file(path: Path) -> list[Wanted]:
         if definition.authorization == "none" and secret:
             raise ApplyError(f"{where}: a secret goes with Basic or Bearer authorization")
         found.append(Wanted(definition, secret))
-    if any(item.secret for item in found) and status.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+    if any(item.secret for item in found) and mode & (stat.S_IRWXG | stat.S_IRWXO):
         raise ApplyError(
             f"{path} carries a secret and may be read by others than its owner; make it mode 0600"
         )

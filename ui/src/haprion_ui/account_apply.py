@@ -34,10 +34,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
-from haprion import exit_codes, safe_yaml
-from haprion.cli import apply_common
-
 from haprion_ui import auth, db, labels, tool_answer, users
 
 OPERATION = "user_apply"
@@ -93,23 +89,7 @@ def _flag(entry: Mapping[str, Any], key: str, where: str) -> bool | None:
 
 
 def read_file(path: Path) -> list[Wanted]:
-    try:
-        status = path.stat()
-        if status.st_size > MAX_FILE_BYTES:
-            raise ApplyError(f"{path}: larger than {MAX_FILE_BYTES} bytes")
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ApplyError(
-            f"{path}: {exc.strerror}",
-            code=apply_common.unreadable_code(exc),
-            exit_code=exit_codes.NOT_FOUND,
-        ) from exc
-    except UnicodeDecodeError as exc:
-        raise ApplyError(f"{path}: not UTF-8") from exc
-    try:
-        document = safe_yaml.load(text)
-    except yaml.YAMLError as exc:
-        raise ApplyError(f"{path}: not valid YAML") from exc
+    document, mode = tool_answer.read_yaml_file(path, MAX_FILE_BYTES, ApplyError)
     if not isinstance(document, Mapping) or set(document) != {"accounts"}:
         raise ApplyError(f"{path}: the file is one key, accounts, holding a list")
     entries = document["accounts"]
@@ -155,7 +135,7 @@ def read_file(path: Path) -> list[Wanted]:
             )
         )
     if any(account.password is not None for account in wanted) and (
-        status.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
+        mode & (stat.S_IRWXG | stat.S_IRWXO)
     ):
         raise ApplyError(
             f"{path} carries passwords and may be read by others than its owner; make it mode 0600"

@@ -52,9 +52,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-import yaml
-from haprion import exit_codes, oidc, safe_yaml
-from haprion.cli import apply_common
+from haprion import oidc
 
 from haprion_ui import attention, db, feature_switch, features, labels, oidc_web, tool_answer
 
@@ -124,23 +122,7 @@ class Outcome:
 
 
 def read_file(path: Path) -> Wanted:
-    try:
-        status = path.stat()
-        if status.st_size > MAX_FILE_BYTES:
-            raise ApplyError(f"{path}: larger than {MAX_FILE_BYTES} bytes")
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ApplyError(
-            f"{path}: {exc.strerror}",
-            code=apply_common.unreadable_code(exc),
-            exit_code=exit_codes.NOT_FOUND,
-        ) from exc
-    except UnicodeDecodeError as exc:
-        raise ApplyError(f"{path}: not UTF-8") from exc
-    try:
-        document = safe_yaml.load(text)
-    except yaml.YAMLError as exc:
-        raise ApplyError(f"{path}: not valid YAML") from exc
+    document, mode = tool_answer.read_yaml_file(path, MAX_FILE_BYTES, ApplyError)
     if not isinstance(document, Mapping) or not document:
         raise ApplyError(f"{path}: the file holds status_access, features, oidc or several")
     unknown = sorted(str(key) for key in document if key not in SECTIONS)
@@ -197,7 +179,7 @@ def read_file(path: Path) -> Wanted:
             if given.get(key) is not None and not isinstance(given[key], str):
                 raise ApplyError(f"{path}: oidc.{key} must be text")
         provider = dict(given)
-        if provider.get("client_secret") and status.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        if provider.get("client_secret") and mode & (stat.S_IRWXG | stat.S_IRWXO):
             raise ApplyError(
                 f"{path} carries the client secret and may be read by others than its owner; "
                 "make it mode 0600"

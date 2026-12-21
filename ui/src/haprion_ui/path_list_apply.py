@@ -30,9 +30,8 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-import yaml
-from haprion import exit_codes, path_lists, safe_yaml
-from haprion.cli import apply_common, arguments
+from haprion import exit_codes, path_lists
+from haprion.cli import arguments
 
 from haprion_ui import (
     config,
@@ -77,25 +76,7 @@ class Plan:
 def read_file(path: Path) -> list[path_lists.PathList]:
     """The listed path lists, each checked by the engine's rule."""
 
-    try:
-        if path.stat().st_size > MAX_FILE_BYTES:
-            raise ApplyError(f"{path}: larger than {MAX_FILE_BYTES} bytes")
-        document = safe_yaml.load(path.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise ApplyError(
-            f"{path}: {exc.strerror}",
-            code=apply_common.unreadable_code(exc),
-            exit_code=exit_codes.NOT_FOUND,
-        ) from exc
-    except yaml.MarkedYAMLError as exc:
-        mark = exc.problem_mark
-        where = f" at line {mark.line + 1}" if mark else ""
-        raise ApplyError(f"{path}: not valid YAML{where}") from exc
-    except UnicodeDecodeError as exc:
-        line = exc.object.count(b"\n", 0, exc.start) + 1
-        raise ApplyError(f"{path}: not UTF-8 text at line {line}") from exc
-    except yaml.YAMLError as exc:
-        raise ApplyError(f"{path}: not valid YAML") from exc
+    document, _ = tool_answer.read_yaml_file(path, MAX_FILE_BYTES, ApplyError)
     if not isinstance(document, Mapping) or set(document) != {"path_lists"}:
         raise ApplyError(f"{path}: the file holds one section, path_lists")
     #

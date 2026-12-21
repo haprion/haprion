@@ -3538,7 +3538,7 @@ def read_fragment(value: object, location: str, *, query: bool = False) -> str:
             f"{location} holds {escape.group()}: write it decoded, Haprion decodes once"
         )
     if query and "+" in value:
-        raise ModelError(f"{location} holds a +: write a space: a + in a query is a space")
+        raise ModelError(f"{location} holds +: write a space, a + in a query is a space")
     # HAProxy's lower converter leaves non-ASCII bytes alone.
     return value.translate(_ASCII_LOWER)
 

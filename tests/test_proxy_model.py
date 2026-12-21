@@ -1005,7 +1005,9 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
         for value in ("union+select", "+", "a+", "c++"):
             with (
                 self.subTest(reader="rule_query", value=value),
-                self.assertRaisesRegex(ModelError, "write a space: a [+] in a query is a space"),
+                self.assertRaisesRegex(
+                    ModelError, "holds [+]: write a space, a [+] in a query is a space"
+                ),
             ):
                 rule_query(value)
             for reader in (rule_path, path_list):

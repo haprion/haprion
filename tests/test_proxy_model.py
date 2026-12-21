@@ -14,6 +14,7 @@ import json
 import re
 import unittest
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from haprion.generate import _header_lines
@@ -1075,6 +1076,18 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
             for fine in ("a b", "AbÉ", "日本"):
                 with self.subTest(reader=reader.__name__, fine=fine):
                     reader(fine)
+
+    def test_the_manual_says_where_a_character_nobody_can_see_is_refused(self) -> None:
+        manual = " ".join(
+            (Path(__file__).resolve().parents[1] / "docs/user-manual.md").read_text().split()
+        )
+        for sentence in (
+            "*Query contains* takes no control character and no invisible character",
+            "A header value may hold no control character",
+            "it may not hold `'`, a control character (`U+0080` to `U+009F` too)",
+        ):
+            with self.subTest(sentence=sentence):
+                self.assertIn(sentence, manual)
 
     def test_a_c1_control_is_refused_wherever_a_control_is(self) -> None:
         """U+0080 to U+009F: nothing draws them, and each message that says controls means them."""

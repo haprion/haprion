@@ -1296,12 +1296,13 @@ def _stick_table_problem(tokens: Sequence[str], keyword: tuple[str, ...], own: O
 # The transaction variables the generated lines set and read: the rule that
 # decided, the host and client the traffic log records, the access path, whether
 # a query cannot be decoded, the HSTS header the frontend writes back, the body
-# the WAF engine saw, the route the frontend chose, which a pool's path rewrite asks (B585), and whether a
-# request is the HTTP-01 challenge, which passes the access rules. The
-# object's pool runs after the frontend, so a value the text set there would
-# win - the traffic log would name another rule or host, and the HSTS header
-# would be the text's (code review 2026-10-30 again, R6). The text may read
-# them. A test holds the list against every `txn.` name in generate.py.
+# the WAF engine saw, the route the frontend chose, which a pool's path rewrite
+# asks (B585), and whether a request is the HTTP-01 challenge, which passes the
+# access rules. The object's pool runs after the frontend, so a value the text
+# set there would win - the traffic log would name another rule or host, and
+# the HSTS header would be the text's (code review 2026-10-30 again, R6). The
+# text may read them. A test holds the list against every `txn.` name in
+# generate.py.
 #
 GENERATED_VARIABLES = frozenset(
     {

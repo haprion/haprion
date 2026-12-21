@@ -1889,7 +1889,7 @@ contains `sqlmap`, from anyone outside `office`. A rule that names no condition 
 refuse everything the object serves; a *Path* of `/` with *prefix* or *contains* is no condition either, as every
 path begins with it and holds it, and only *exact* `/`, the root alone, is one. Header values are matched as plain
 text, never as patterns, and in the case they are written. HAProxy compares the header without the spaces at its ends, so *equals* may not begin or end with a space and *prefix* may not begin
-with one; a *prefix* of `Bearer ` is fine, and meets `Bearer token` but not `BearerX`. *contains* may keep spaces anywhere. *is present* refuses a request that carries the header at all, empty or not.
+with one; a *prefix* of `Bearer ` is fine, and meets `Bearer token` but not `BearerX`. *contains* may keep spaces anywhere. A header value may hold no control character (the C1 ones, `U+0080` to `U+009F`, included) and no invisible character: a no-break space, a zero-width space or another space or format character copied from a web page is refused by its code point (`U+00A0`), as in *Path* with *contains* below. *is present* refuses a request that carries the header at all, empty or not.
 
 **A rule's path is read the way the least strict backend would read it.** Different web servers read the
 same path differently, and an attacker picks the spelling that slips past the rule. So before matching, the
@@ -1912,10 +1912,11 @@ Three kinds of path are answered 400 on an object with a refusing path rule, den
 - a path with a `%` that does not decode - `/x/%zz`, a last `%`, IIS's `/%u002e` - also recorded
   `path-chars:deny`.
 
-When the object's path rules only look, and it has no path limit, these are recorded with `:log` instead.
+When the object's path rules and denied paths only look, and it has no path limit, these are recorded with `:log` instead.
 Browsers send none of the first two, but they do send a lone `%` as it was written: Chromium sends `/sale/50%off`
-untouched. On an object with a refusing path rule that is answered 400 for every path of the object, not only the rule's,
-because a path that does not decode cannot be compared with the rule's path, and that is how a rule would be walked around.
+untouched. On an object whose path rules or denied paths refuse, or that has a path limit, that is answered 400 for every path of
+the object, not only the one the rule or the limit names, because a path that does not decode cannot be compared with
+that path, and that is how a rule would be walked around.
 Write such a link with `%25`: `/sale/50%25off`. A request with no path at all, such as `OPTIONS *`, goes on to the backend.
 
 Write a rule's own path decoded: without `%`, `//`, `;`, `.` or `..`, and with no segment ending in a dot.
@@ -1925,7 +1926,7 @@ Its case does not matter.
 of text, not a path: `winsxs`, `/(x(` or `"`. It is looked for twice, in the path only decoded and made lower
 case, and in the path read as above, and either is a hit: `/.../` disappears when the path is read as above,
 and `/ab;x/c` only becomes `/ab/c` that way. The piece of text may hold `"` and letters outside ASCII, which
-keep their case (only A to Z are made lower case); it may not hold `'`, a control character or a line break,
+keep their case (only A to Z are made lower case); it may not hold `'`, a control character (`U+0080` to `U+009F` too) or a line break,
 start with `#` or a space, or end with a space, or hold an invisible character: a no-break space, a zero-width space
 or another space or format character, copied from a web page, which is refused by its code point (`U+00A0`). It is 1 to 256 characters, and `/` alone is refused: every path
 holds it. The query is not part of the path.
@@ -1939,7 +1940,8 @@ the rule only looks; a rule that blocks refuses the request but blocks no addres
 *contains* is written decoded: a `%` followed by two hexadecimal digits (`%2e`, `%3C`) is refused when it
 is saved, because Haprion decodes the request once and the text is compared with the decoded form, so such
 a rule would only ever match a request encoded twice; a `%` that is not followed by two digits (`50%`) is
-fine. *Query contains* also refuses a `+`: a `+` in a query is a space, so `union+select` is written `union select`, and that text meets
+fine. Like *Path* with *contains*, *Query contains* takes no control character and no invisible character
+(a no-break space or a zero-width space is refused by its code point). *Query contains* also refuses a `+`: a `+` in a query is a space, so `union+select` is written `union select`, and that text meets
 `?q=1+union+select+2` and `?q=1%20union%20select` alike. A literal plus sign is sent as `%2B` and no query rule can look for it. A *Path* with *Path match* *contains*
 and a path list keep a `+`, because a path does not read it as a space. Matching a request encoded twice is left to the WAF. The body is never read: see [From an advisory to
 Haprion](#from-an-advisory-to-haprion).

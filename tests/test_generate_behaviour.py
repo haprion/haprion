@@ -3194,6 +3194,12 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                 ),
             ),
             ("guardbare", GUARD_RULES.format(condition="")),
+            ("guarddenied", "deny_paths:\n  mode: deny\n  paths: [/admin]\n"),
+            ("guarddeniedlog", "deny_paths:\n  mode: log\n  paths: [/admin]\n"),
+            (
+                "guardlimit",
+                "path_limits:\n  - path: /login\n    max_requests: 5\n    window: 10s\n",
+            ),
             ("guardlog", GUARD_RULES.format(condition="    mode: log\n    path: /api/x\n")),
             (
                 "guardblock",
@@ -3286,9 +3292,9 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
         )
         cls.written = "\n".join(layer.configuration.values())
         arguments = write_release(root, layer)
-        # The block-mode query rule uses the fifth stick counter.
+        # The block-mode query rule uses the fifth stick counter, a path limit the sixth.
         (root / "haproxy.cfg").write_text(
-            CORE.replace("global\n", "global\n    tune.stick-counters 5\n", 1)
+            CORE.replace("global\n", "global\n    tune.stick-counters 6\n", 1)
         )
         binary = shutil.which("haproxy")
         assert binary is not None
@@ -3409,13 +3415,30 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                     self.assertEqual(self.ask(path + query, host="manyquery.example.com"), expected)
         self.assertEqual(self.ask("/p4?x=token4", host="manyquery.example.com"), (403, "q4:deny"))
 
-    def test_a_lone_percent_in_a_path_is_refused_on_an_object_with_a_path_rule(self) -> None:
-        """The manual says so: a browser sends `/sale/50%off` as written, and it is 400 for the object."""
+    def test_a_lone_percent_in_a_path_is_refused_on_an_object_that_guards_its_paths(self) -> None:
+        """The manual says so: a browser sends `/sale/50%off` as written, and it is 400 for the object.
 
-        host = "guardpath.example.com"
-        self.assertEqual(self.ask("/sale/50%off", host=host), (400, "path-chars:deny"))
-        self.assertEqual(self.ask("/sale/50%25off", host=host), (200, ""))
+        Each of the three things that guard a path says it: a path rule that refuses, denied
+        paths that refuse, and a path limit.
+        """
+
+        manual = " ".join(
+            (Path(__file__).resolve().parents[1] / "docs/user-manual.md").read_text().split()
+        )
+        self.assertIn(
+            "On an object whose path rules or denied paths refuse, or that has a path limit,"
+            " that is answered 400 for every path of the object",
+            manual,
+        )
+        for name in ("guardpath", "guarddenied", "guardlimit"):
+            host = f"{name}.example.com"
+            with self.subTest(name=name):
+                self.assertEqual(self.ask("/sale/50%off", host=host), (400, "path-chars:deny"))
+                self.assertEqual(self.ask("/sale/50%25off", host=host), (200, ""))
         self.assertEqual(self.ask("/sale/50%off", host="guardbare.example.com"), (200, ""))
+        self.assertEqual(
+            self.ask("/sale/50%off", host="guarddeniedlog.example.com"), (200, "path-chars:log")
+        )
 
     def test_fragments_read_both_path_forms_once(self) -> None:
         host = "fragments.example.com"

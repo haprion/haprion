@@ -29,7 +29,7 @@
       <label><span class="field-title">Name</span><input name="name" value="{{ form.name }}" maxlength="40" spellcheck="false" required{% if existing %} readonly{% endif %}></label>
       <label class="field-span2"><span class="field-title">Description <span class="optional">(optional)</span></span><input name="description" value="{{ form.description }}" maxlength="200"></label>
       <label><span class="field-title">Match</span><select name="match">{% for choice in ('prefix', 'contains') %}<option{% if form.match == choice %} selected{% endif %}>{{ choice }}</option>{% endfor %}</select></label>
-      <label class="field-span4"><span class="field-title">Paths</span><textarea name="paths" rows="9" spellcheck="false" placeholder="/.env&#10;/wp-login.php">{{ form.paths }}</textarea><small>One entry per line. With <em>prefix</em>, a decoded path. With <em>contains</em>, a piece of text found anywhere in the path.</small></label>
+      <label class="field-span4"><span class="field-title">Paths</span><textarea name="paths" rows="9" spellcheck="false" placeholder="/.env&#10;/wp-login.php">{{ form.paths }}</textarea><small>One per line.</small></label>
     </div>
     <div class="editor-actions editor-submit">
       <div class="form-buttons">{% if existing %}<a class="danger-button" href="/settings/path-lists/{{ existing.name }}/remove">Remove…</a>{% endif %}<a class="secondary-button" href="/settings#path-lists">Cancel</a><button type="submit" class="secondary-button deploy-button" name="action" value="save"{% if certificate_job %} disabled{% endif %}>Save</button></div>

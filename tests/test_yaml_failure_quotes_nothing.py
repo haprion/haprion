@@ -124,16 +124,13 @@ class ARefusalSaysTheLineAndNothingTheFileHolds(unittest.TestCase):
                 for what, text in DOCUMENTS.items():
                     if what == "a key twice" and reader == "a node's Netplan file":
                         continue  # read as netplan reads it: a key given twice is accepted
-                    with (
-                        self.subTest(libyaml=libyaml, reader=reader, document=what),
-                        parser(libyaml),
-                        self.assertRaises(Exception) as raised,
-                    ):
-                        read(text)
-                    message = str(raised.exception)
-                    self.assertNotIn(HIDDEN, message)
-                    self.assertNotIn(ALIAS, message)
-                    self.assertIn(f"not valid YAML at line {LINES[what]}", message)
+                    with self.subTest(libyaml=libyaml, reader=reader, document=what):
+                        with parser(libyaml), self.assertRaises(Exception) as raised:
+                            read(text)
+                        message = str(raised.exception)
+                        self.assertNotIn(HIDDEN, message)
+                        self.assertNotIn(ALIAS, message)
+                        self.assertIn(f"not valid YAML at line {LINES[what]}", message)
 
     def test_the_line_is_the_characters_whatever_is_written_before_it(self) -> None:
         """LibYAML counts bytes and PyYAML characters; the line is neither's offset."""
@@ -141,31 +138,30 @@ class ARefusalSaysTheLineAndNothingTheFileHolds(unittest.TestCase):
         text = "# Åtkomst för drift — ändra inte\nname: é\nemoji: \U0001f600\nb: \x01x\n"
         for libyaml in (True, False):
             for kind, given in (("str", text), ("bytes", text.encode())):
-                with (
-                    self.subTest(libyaml=libyaml, kind=kind),
-                    parser(libyaml),
-                    self.assertRaises(ValueError) as raised,
-                ):
-                    try:
-                        safe_yaml.load(given)
-                    except yaml.YAMLError as exc:
-                        raise ValueError(safe_yaml.failure(exc)) from exc
-                self.assertEqual(
-                    str(raised.exception),
-                    "not valid YAML at line 4: found a character a YAML document may not hold",
-                )
+                with self.subTest(libyaml=libyaml, kind=kind):
+                    with parser(libyaml), self.assertRaises(ValueError) as raised:
+                        try:
+                            safe_yaml.load(given)
+                        except yaml.YAMLError as exc:
+                            raise ValueError(safe_yaml.failure(exc)) from exc
+                    self.assertEqual(
+                        str(raised.exception),
+                        "not valid YAML at line 4: found a character a YAML document may not hold",
+                    )
 
     def test_every_reader_says_the_line_after_multibyte_text(self) -> None:
         text = "# Åtkomst för drift — ändra inte\nname: é\nemoji: \U0001f600\nb: \x01x\n"
         for libyaml in (True, False):
             for reader, read in READERS.items():
-                with (
-                    self.subTest(libyaml=libyaml, reader=reader),
-                    parser(libyaml),
-                    self.assertRaises(Exception) as raised,
-                ):
-                    read(text)
-                self.assertIn("not valid YAML at line 4", str(raised.exception))
+                with self.subTest(libyaml=libyaml, reader=reader):
+                    with parser(libyaml), self.assertRaises(Exception) as raised:
+                        read(text)
+                    self.assertIn("not valid YAML at line 4", str(raised.exception))
+
+    def test_an_error_with_only_a_context_mark_keeps_its_line(self) -> None:
+        mark = yaml.Mark("document", 0, 6, 0, None, 0)
+        error = yaml.MarkedYAMLError(context="while reading", context_mark=mark, problem="x")
+        self.assertEqual(safe_yaml.failure(error), "not valid YAML at line 7")
 
     def test_a_number_too_large_to_read_says_so_without_a_line(self) -> None:
         with self.assertRaises(ValueError) as raised:

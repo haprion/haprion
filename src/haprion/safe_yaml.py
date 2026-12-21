@@ -89,7 +89,8 @@ def failure(exc: Exception) -> str:
         line = (data.count(b"\n", 0, exc.start) if isinstance(data, bytes) else 0) + 1
         return f"not UTF-8 text at line {line}"
     if isinstance(exc, yaml.MarkedYAMLError):
-        mark = exc.problem_mark
+        # A problem mark where PyYAML gives one, else the context's: either is a line.
+        mark = exc.problem_mark or exc.context_mark
         where = f" at line {mark.line + 1}" if mark else ""
         reason = f": {exc.problem}" if isinstance(exc, OurRefusal) and exc.problem else ""
         return f"not valid YAML{where}{reason}"

@@ -57,6 +57,19 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _in_file(path: Path, exc: ConfigError) -> str:
+    """The refusal with the operator's file named once.
+
+    The reader names the document it reads by where it is stored; here the
+    document is the operator's file, so that name stands in for it.
+    """
+
+    message = str(exc)
+    if message.startswith(LOCATION):
+        return f"{path}{message[len(LOCATION) :]}"
+    return f"{path}: {message}"
+
+
 def stored_fields(reading: Mapping[str, Any], keys: Mapping[str, Any]) -> dict[str, Any]:
     """The settings part of a reading, as the keys `document_result` reports."""
 
@@ -87,7 +100,7 @@ def main(
         try:
             wanted = load_document(text)
         except ConfigError as exc:
-            raise Refused("settings_invalid", f"{path}: {exc}") from exc
+            raise Refused("settings_invalid", _in_file(path, exc)) from exc
         reading = answer_of(run_helper(cluster, new_request_id()), READ_OPERATION)
         found = cluster
         head = reading.get("head")

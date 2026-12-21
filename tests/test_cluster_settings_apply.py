@@ -159,6 +159,10 @@ class TheSettingsFromAFile(unittest.TestCase):
         answer = assert_contract("haprion-cluster-settings-apply", out)
         self.assertEqual(answer["error"]["code"], "settings_invalid")
         self.assertIsNone(answer["cluster"], "no cluster has been looked up yet (W10)")
+        # The operator's file is named once; where the document is stored is not its name.
+        message = answer["error"]["message"]
+        self.assertEqual(message.count("settings.yaml"), 1, message)
+        self.assertNotIn("managed/cluster.yaml", message)
 
 
 class TheSettingsAsText(unittest.TestCase):

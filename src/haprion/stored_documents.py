@@ -465,18 +465,22 @@ CHANGES_QUERY = (
 
 # The update runs even on 0115. PostgreSQL resolves a table in a CASE
 # branch before testing its condition, so defer parsing the fixed SELECT
-# until the table exists (0125). Extract one JSON document per row, keeping
-# XML metacharacters out of the data and the optional match column (0137)
-# out of the column references. Missing match means prefix to both readers.
+# until the table exists (0125). Extract one JSON document per row, with the
+# optional match column (0137) out of the column references. Missing match
+# means prefix to both readers. The document goes through XML as base64:
+# query_to_xml escapes `<`, `&` and `"`, but XML 1.0 has no place for
+# U+FFFE and U+FFFF, which a fragment or a description may hold, and xmltable
+# fails on them. Base64 is plain ASCII, so what comes out is what went in.
 PATH_LISTS_QUERY = """
 case when to_regclass('public.path_list') is null then '{}'::jsonb
 else (select case when count(*) = 0 then '{}'::jsonb else jsonb_build_object('path_lists', jsonb_agg(
-    jsonb_build_object('name', entry_name, 'document', payload) order by entry_name
+    jsonb_build_object('name', entry_name,
+        'document', convert_from(decode(payload, 'base64'), 'UTF8')) order by entry_name
 )) end
 from xmltable('/table/row' passing query_to_xml(
-    $$select name, jsonb_build_object(
+    $$select name, encode(convert_to(jsonb_build_object(
         'paths', p.paths, 'description', p.description, 'revision', p.revision,
-        'match', coalesce(to_jsonb(p)->>'match', 'prefix'))::text as payload
+        'match', coalesce(to_jsonb(p)->>'match', 'prefix'))::text, 'UTF8'), 'base64') as payload
       from public.path_list p$$, false, false, '')
     columns entry_name text path 'name', payload text path 'payload'))
 end

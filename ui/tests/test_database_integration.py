@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -1639,9 +1639,18 @@ class ARealDatabase(unittest.TestCase):
         baseline = json.loads(
             (Path(__file__).resolve().parents[1] / "src/haprion_ui/compatibility.json").read_text()
         )["requires"]["database_baseline"]
+        with self.scratch_database(baseline, "haprion_ui_baseline") as cursor:
+            cursor.execute("select version_num from alembic_version")
+            self.assertEqual(cursor.fetchone(), (baseline,))
+            self.fill_for_the_stored_documents(cursor)
+            self.check_the_stored_rows(cursor)
+
+    @contextlib.contextmanager
+    def scratch_database(self, revision: str, scratch: str) -> Iterator[psycopg.Cursor[Any]]:
+        """A cursor on a database migrated to `revision`, as the cluster's owner; rolled back, dropped."""
+
         bindir = Path(os.environ["HAPRION_UI_TEST_PG_BINDIR"])
         socket = os.environ["HAPRION_UI_TEST_DATABASE_SOCKET"]
-        scratch = "haprion_ui_baseline"
         owner = os.environ["HAPRION_UI_TEST_MIGRATION_ROLE"]
         # The cluster's own user is its superuser (`initdb --auth=trust`), as the harness made it.
         self.addCleanup(
@@ -1665,7 +1674,7 @@ class ARealDatabase(unittest.TestCase):
         ):
             subprocess.run(command, check=True, capture_output=True)  # noqa: S603 - the server's own programs
         subprocess.run(  # noqa: S603 - the locked environment's alembic
-            [str(Path(sys.executable).parent / "alembic"), "upgrade", baseline],
+            [str(Path(sys.executable).parent / "alembic"), "upgrade", revision],
             cwd=Path(__file__).resolve().parents[1],
             env={
                 **os.environ,
@@ -1678,11 +1687,59 @@ class ARealDatabase(unittest.TestCase):
             psycopg.connect(f"dbname={scratch} host={socket} user={owner}") as connection,
             connection.cursor() as cursor,
         ):
-            cursor.execute("select version_num from alembic_version")
-            self.assertEqual(cursor.fetchone(), (baseline,))
-            self.fill_for_the_stored_documents(cursor)
-            self.check_the_stored_rows(cursor)
+            yield cursor
             connection.rollback()
+
+    #
+    # Text a path list may hold that XML 1.0 does not: markup characters, quotes,
+    # a character outside the basic plane, and the two code points no XML
+    # document may carry.
+    #
+    AWKWARD = 'x<&>"\u201c\U0001f600\uffff\ufffe\u0080y'
+
+    def check_the_awkward_path_lists(
+        self, cursor: psycopg.Cursor[Any], *, with_match: bool
+    ) -> None:
+        """Every list goes through the question as it was saved, in the row and in the description."""
+
+        listed = {"alpha": ["/a", self.AWKWARD], "beta": [self.AWKWARD, "/b<&>"]}
+        for name, paths in listed.items():
+            columns = "name, description, paths, revision, updated_by"
+            values = "%s, %s, %s, 1, 'admin'"
+            if with_match:
+                columns += ", match"
+                values += ", %s"
+            cursor.execute(
+                f"insert into path_list ({columns}) values ({values})",  # noqa: S608 - fixed columns
+                (name, self.AWKWARD, paths, *(("contains",) if with_match else ())),
+            )
+        rows = self.stored_rows(cursor, saved_only=False)
+        found = {entry["name"]: json.loads(entry["document"]) for entry in rows["path_lists"]}
+        self.assertEqual(sorted(found), ["alpha", "beta"])
+        for name, paths in listed.items():
+            self.assertEqual(
+                found[name],
+                {
+                    "paths": paths,
+                    "description": self.AWKWARD,
+                    "revision": 1,
+                    "match": "contains" if with_match else "prefix",
+                },
+            )
+
+    def test_a_path_list_with_any_text_reaches_the_check_of_the_stored_documents(self) -> None:
+        """The question carries what a fragment or a description holds, whatever XML thinks of it (head)."""
+
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.execute("delete from path_list")
+            self.check_the_awkward_path_lists(cursor, with_match=True)
+            connection.rollback()
+
+    def test_a_path_list_with_any_text_reaches_the_check_on_the_schema_before_match(self) -> None:
+        """0136 has no `match` column: the question reads it as prefix."""
+
+        with self.scratch_database("0136", "haprion_ui_before_match") as cursor:
+            self.check_the_awkward_path_lists(cursor, with_match=False)
 
     def test_a_package_s_publish_is_the_evidence_for_each_row_it_carried(self) -> None:
         """B257: `drafts` and `changes` lists, read and kept as one object's `draft` is."""

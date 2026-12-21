@@ -46,7 +46,7 @@ from typing import Any
 
 import yaml
 
-from haprion import cluster_definition, crs, geo, tls_policy, waf_scope
+from haprion import cluster_definition, crs, geo, safe_yaml, tls_policy, waf_scope
 from haprion.cluster_settings import ClusterSettings, Metrics
 from haprion.config import AbuseProtection, Vip
 from haprion.generate import (
@@ -64,7 +64,7 @@ from haprion.generate import (
     waf_counter_rule,
     waf_unnamed_rules,
 )
-from haprion.path_lists import Patterns, path_list
+from haprion.path_lists import MAX_LISTS, Patterns, path_list
 from haprion.proxy_model import WAF_KEYED_FIELDS, Proxy, WafException, load_proxy
 from haprion.route_match import order_routes, redirect_target, rewrite, select
 from haprion.traffic_collector import _waf_row
@@ -2952,8 +2952,8 @@ backends:
 """
 
 
-def body_server(port: int) -> ThreadingHTTPServer:
-    """Answers any method with how many body bytes reached it."""
+def body_server(port: int, *, all_methods: bool = False) -> ThreadingHTTPServer:
+    """Answer GET and POST (optionally all methods) with the body size received."""
 
     seen: list[str] = []  # the paths that reached it
 
@@ -2978,6 +2978,9 @@ def body_server(port: int) -> ThreadingHTTPServer:
             self.wfile.write(body)
 
         do_GET = do_POST = answer  # the names are the library's
+        if all_methods:
+            do_PUT = do_PATCH = do_DELETE = answer
+            do_HEAD = do_OPTIONS = do_TRACE = do_CONNECT = answer
 
         def log_message(self, *_: object) -> None:
             """Silence."""
@@ -2986,6 +2989,124 @@ def body_server(port: int) -> ThreadingHTTPServer:
     server.seen = seen  # type: ignore[attr-defined]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
+
+
+@unittest.skipUnless(shutil.which("haproxy"), "haproxy is not installed here")
+class AdvisoryExamples(unittest.TestCase):
+    def test_every_example_in_the_manual_in_deny_mode(self) -> None:
+        manual = (Path(__file__).resolve().parents[1] / "docs/user-manual.md").read_text()
+        section = manual.split("### From an advisory to Haprion\n", 1)[1]
+        section = re.split(r"^#{1,3} ", section, maxsplit=1, flags=re.MULTILINE)[0]
+        # Only top-level fences. The indented quotation inside the numbered
+        # walkthrough illustrates a regular expression, not a request.
+        parts = re.split(r"^```", section, flags=re.MULTILINE)
+        server = body_server(0, all_methods=True)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        blocks: list[str] = []
+        example = ""
+        examples = 0
+        for index in range(1, len(parts), 2):
+            for heading in re.findall(r"^(?:#### |\*\*)(.+)", parts[index - 1], re.MULTILINE):
+                example = heading.split("**")[0]
+            language, _, body = parts[index].partition("\n")
+            with self.subTest(example=example, block=index // 2 + 1):
+                self.assertLess(index + 1, len(parts), "unclosed fence")
+                self.assertTrue(parts[index + 1].startswith("\n"), "invalid closing fence")
+                self.assertTrue(body.strip(), "empty block")
+                if language == "yaml":
+                    blocks.append(body)
+                    self.assertLessEqual(len(blocks), 2)
+                else:
+                    self.assertEqual(language, "text")
+                    self.assertTrue(blocks, "missing YAML")
+                    examples += 1
+                    current, blocks = blocks, []
+                    self.check_example(current, body, server.server_port)
+        self.assertFalse(blocks, f"{example} has no request block")
+        self.assertGreater(examples, 0)
+
+    def example(self, blocks: list[str], web: int) -> tuple[Proxy, dict[str, Patterns]]:
+        lists: dict[str, Patterns] = {}
+        fields: dict[str, Any] = {}
+        for block in blocks:
+            document = safe_yaml.load(block)
+            self.assertIsInstance(document, dict)
+            self.assertTrue(document)
+            if set(document) == {"path_lists"}:
+                entries = document["path_lists"]
+                self.assertIsInstance(entries, list)
+                self.assertLessEqual(len(entries), MAX_LISTS)
+                for entry in entries:
+                    self.assertLessEqual(set(entry), {"name", "paths", "description", "match"})
+                    item = path_list(
+                        entry["name"],
+                        entry["paths"],
+                        "" if entry.get("description") is None else entry["description"],
+                        match=entry.get("match", "prefix"),
+                    )
+                    self.assertNotIn(item.name, lists)
+                    lists[item.name] = item.patterns
+            else:
+                self.assertLessEqual(set(document), {"deny_paths", "deny_rules"})
+                self.assertFalse(fields.keys() & document.keys())
+                fields.update(document)
+        self.assertTrue(fields, "missing object rules")
+        if "deny_paths" in fields:
+            fields["deny_paths"]["mode"] = "deny"
+        for rule in fields.get("deny_rules", []):
+            rule["mode"] = "deny"
+        document = {
+            "schema": 1,
+            "name": "example",
+            "hostnames": ["example.com"],
+            "listen": {"protocol": "http"},
+            "routes": [{"path": "/", "backend": "web"}],
+            "backends": {
+                "web": {
+                    "balance": "roundrobin",
+                    "health": {"type": "disabled"},
+                    "servers": [{"host": "127.0.0.1", "port": web}],
+                }
+            },
+            **fields,
+        }
+        return load_proxy("example", yaml.safe_dump(document).encode()), lists
+
+    @spawned.retry_on_taken_port
+    def check_example(self, blocks: list[str], requests: str, web: int) -> None:
+        obj, lists = self.example(blocks, web)
+        port = free_port()
+        layer = generate(
+            [obj],
+            vips={"main": Vip(name="main", address="127.0.0.1")},
+            default_vip="main",
+            ports={"http": port},
+            path_lists=lists,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            proxy = start_haproxy("haproxy", write_release(Path(directory), layer), port)
+            try:
+                for line in requests.splitlines():
+                    with self.subTest(request=line):
+                        self.check_request(line, port)
+            finally:
+                proxy.terminate()
+                proxy.wait(timeout=5)
+
+    def check_request(self, line: str, port: int) -> None:
+        parsed = re.fullmatch(r"([A-Z]+) (/\S*)(?: \[([^: ]+): (.*)\])? +-> (refused|served)", line)
+        if not parsed:
+            self.fail("invalid example request")
+        method, path, header, value, verdict = parsed.groups()
+        headers = {"Host": "example.com"}
+        if header:
+            headers[header] = value
+        with contextlib.closing(HTTPConnection("127.0.0.1", port, timeout=5)) as client:
+            client.request(method, path, headers=headers)
+            response = client.getresponse()
+            response.read()
+            self.assertEqual(response.status, 403 if verdict == "refused" else 200)
 
 
 @unittest.skipUnless(shutil.which("haproxy"), "haproxy is not installed here")

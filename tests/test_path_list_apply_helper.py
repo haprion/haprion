@@ -41,6 +41,9 @@ class Applying(unittest.TestCase):
                 },
             }
         )
+        return self.send(request)
+
+    def send(self, request: str) -> tuple[int, dict[str, Any], str]:
         output, errors = io.StringIO(), io.StringIO()
         code = path_list_apply_helper.main(
             [],
@@ -55,6 +58,22 @@ class Applying(unittest.TestCase):
         said = output.getvalue()
         document = assert_contract("haprion-path-list-apply", said) if said else {}
         return code, document, errors.getvalue()
+
+    def test_full_list_through_the_worker_request_and_root_reader(self) -> None:
+        from haprion.proxy_model import MAX_DENIED_PATH, MAX_DENIED_PATHS
+
+        name = "a" * 40
+        paths = [f"/{n:03}".ljust(MAX_DENIED_PATH, "a") for n in range(MAX_DENIED_PATHS)]
+        item = path_lists.path_list(
+            name, paths, "😀" * path_lists.DESCRIPTION_MAX, path_lists.MAX_REVISION
+        )
+        request = path_lists.build_request(
+            "ffffffff-ffff-4fff-8fff-ffffffffffff", item=item, name=name, revision=item.revision
+        )
+        code, document, errors = self.send(request + "\n")
+        self.assertEqual(code, 0, errors)
+        self.assertEqual(document["result"]["paths"], MAX_DENIED_PATHS)
+        self.assertEqual(path_lists.read_all(directory=self.directory)[name], item)
 
     def test_the_list_is_written_at_its_revision(self) -> None:
         code, document, errors = self.invoke()

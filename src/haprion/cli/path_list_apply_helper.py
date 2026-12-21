@@ -96,6 +96,7 @@ def main(
         request = cert_job.read_request(
             OPERATION,
             parameters=PARAMETERS,
+            max_bytes=path_lists.MAX_APPLY_BYTES,
             input_stream=input_stream,
             argv=argv,
             require_root=require_root,

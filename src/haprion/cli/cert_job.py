@@ -34,6 +34,7 @@ from haprion.config import (
 )
 from haprion.envelope import failure
 from haprion.helper_protocol import (
+    MAX_REQUEST_BYTES,
     ClusterlessRequest,
     HelperProtocolError,
     JsonValue,
@@ -92,6 +93,7 @@ def read_request(
     argv: Sequence[str],
     require_root: bool,
     helper_name: str,
+    max_bytes: int = MAX_REQUEST_BYTES,
 ) -> ClusterlessRequest:
     """Everything every certificate helper does before it knows what it was asked.
 
@@ -107,6 +109,7 @@ def read_request(
         input_stream or sys.stdin.buffer,
         expected_operation=operation,
         allowed_parameter_keys=parameters,
+        max_bytes=max_bytes,
     )
 
 

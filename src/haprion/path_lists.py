@@ -54,6 +54,10 @@ MAX_REVISION = 1_000_000
 # The lists Settings keeps, and `haprion-path-lists apply` takes in one file.
 #
 MAX_LISTS = 64
+# Compact json.dumps escapes a supplementary character as two six-byte
+# surrogates. Allow quotes and a comma per entry, plus 512 bytes for the
+# fixed envelope, UUID, 40-byte name, revision, match and final newline.
+MAX_APPLY_BYTES = 512 + 12 * DESCRIPTION_MAX + MAX_DENIED_PATHS * (12 * MAX_DENIED_PATH + 3)
 DOCUMENT_KEYS = frozenset({"schema_version", "revision", "name", "description", "paths"})
 #
 # The most a version's copy can be: every list full, each path at its longest
@@ -483,6 +487,7 @@ __all__ = [
     "DESCRIPTION_MAX",
     "DIRECTORY",
     "HELPER",
+    "MAX_APPLY_BYTES",
     "MAX_DENIED_PATHS",
     "MAX_LISTS",
     "MAX_REVISION",

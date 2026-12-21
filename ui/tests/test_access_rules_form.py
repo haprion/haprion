@@ -148,6 +148,30 @@ class TheFormWritesTheRules(EditorTestCase):
                 rebuilt = yaml.safe_load(build_document(opened))
                 self.assertEqual(rebuilt["deny_rules"][0]["header"], header)
 
+    def test_a_plus_in_query_contains_is_refused_and_a_path_keeps_it(self) -> None:
+        client = self.editor()
+        for field, value, saved in (
+            ("rule_query", "union+select", False),
+            ("rule_query", "union select", True),
+            ("rule_path", "a+b", True),
+        ):
+            with self.subTest(field=field, value=value):
+                self.saved.clear()
+                answer = self.submit(
+                    client,
+                    "/proxies/alpha/shop/edit",
+                    action="save",
+                    rule_index=["0"],
+                    rule_name=["probe"],
+                    rule_match=["contains"],
+                    rule_methods=["0:POST"],
+                    **{field: [value]},
+                )
+                self.assertEqual(answer.status_code, 303 if saved else 200, answer.text[:300])
+                self.assertEqual(bool(self.saved), saved)
+                if not saved:
+                    self.assertIn("write a space", answer.text)
+
     def test_fragments_are_checked_before_trimming(self) -> None:
         client = self.editor()
         for field in ("rule_path", "rule_query"):

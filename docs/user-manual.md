@@ -1935,7 +1935,9 @@ the rule only looks; a rule that blocks refuses the request but blocks no addres
 *contains* is written decoded: a `%` followed by two hexadecimal digits (`%2e`, `%3C`) is refused when it
 is saved, because Haprion decodes the request once and the text is compared with the decoded form, so such
 a rule would only ever match a request encoded twice; a `%` that is not followed by two digits (`50%`) is
-fine. Matching a request encoded twice is left to the WAF. The body is never read: see [From an advisory to
+fine. *Query contains* also refuses a `+`: a `+` in a query is a space, so `union+select` is written `union select`, and that text meets
+`?q=1+union+select+2` and `?q=1%20union%20select` alike. A literal plus sign is sent as `%2B` and no query rule can look for it. A *Path* with *Path match* *contains*
+and a path list keep a `+`, because a path does not read it as a space. Matching a request encoded twice is left to the WAF. The body is never read: see [From an advisory to
 Haprion](#from-an-advisory-to-haprion).
 
 **A range is written as a network or as one address.** `192.0.2.0/24` or `192.0.2.1`, never
@@ -2265,6 +2267,7 @@ application. Every advisory says so, and so does this manual.
 | block when the query or a parameter contains `X` | a deny rule, *Query contains* |
 | `RequestUri` contains `X` (path and query together) | the path, or both: one rule with *Path match* *contains* and one with *Query contains* |
 | a pattern with encoded characters (`%2e%2e%2f`, `%3Cscript`) | write it decoded (`../`, `<script`): Haprion decodes the request once, and a rule that holds `%XX` is refused when it is saved |
+| a query pattern with a plus sign for the space (`union+select`) | write the space (`union select`): a `+` in a query is a space, and *Query contains* refuses a `+` when it is saved |
 | a regular expression | Haprion takes no patterns: find the literal text the expression must contain (below) |
 | block requests that carry header `X` | a deny rule, *Header* `X`, *Header match* *is present* |
 | block a method such as PUT | a deny rule with that method under *Methods* |

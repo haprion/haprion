@@ -973,6 +973,36 @@ class WhoAndWhatAnObjectRefuses(unittest.TestCase):
                 with self.subTest(reader=reader.__name__, good=good):
                     reader(good)
 
+    def test_a_plus_is_refused_in_a_query_fragment_and_kept_in_a_path_one(self) -> None:
+        """The query is decoded with `+` read as a space; a path is not."""
+
+        from haprion.path_lists import checked_paths
+
+        def rule_path(value: str) -> None:
+            self.load(
+                "deny_rules: "
+                + json.dumps([{"name": "sample", "path": value, "match": "contains"}])
+            )
+
+        def rule_query(value: str) -> None:
+            self.load(
+                "deny_rules: " + json.dumps([{"name": "sample", "query": {"contains": value}}])
+            )
+
+        def path_list(value: str) -> None:
+            checked_paths([value], match="contains")
+
+        for value in ("union+select", "+", "a+", "c++"):
+            with (
+                self.subTest(reader="rule_query", value=value),
+                self.assertRaisesRegex(ModelError, "write a space: a [+] in a query is a space"),
+            ):
+                rule_query(value)
+            for reader in (rule_path, path_list):
+                with self.subTest(reader=reader.__name__, value=value):
+                    reader(value)
+        rule_query("union select")
+
     def test_malformed_conditions_do_not_fall_back_to_methods(self) -> None:
         for condition in (
             "match: contains",

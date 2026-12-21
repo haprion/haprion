@@ -3487,8 +3487,13 @@ _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrst
 _PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 
 
-def read_fragment(value: object, location: str) -> str:
-    """A literal for a single-quoted ACL or a line in a pattern file."""
+def read_fragment(value: object, location: str, *, query: bool = False) -> str:
+    """A literal for a single-quoted ACL or a line in a pattern file.
+
+    `query` is for the text a query is searched for: the query is decoded with
+    `+` read as a space, so a `+` in the text could only meet a `%2B`. A path
+    does not read `+` so, and keeps it.
+    """
     if not isinstance(value, str) or not 1 <= len(value) <= 256:
         raise ModelError(f"{location} must be text of 1 to 256 characters")
     if value.startswith((" ", "#")) or value.endswith(" "):
@@ -3501,6 +3506,8 @@ def read_fragment(value: object, location: str) -> str:
         raise ModelError(f"{location} must be valid UTF-8") from exc
     if _PERCENT_ESCAPE.search(value):
         raise ModelError(f"{location} holds a %XX escape: write it decoded: Haprion decodes once")
+    if query and "+" in value:
+        raise ModelError(f"{location} holds a +: write a space: a + in a query is a space")
     # HAProxy's lower converter leaves non-ASCII bytes alone.
     return value.translate(_ASCII_LOWER)
 
@@ -3570,7 +3577,9 @@ def _deny_rule(value: Any, location: str) -> AccessRule:
     if "query" in data:
         query = _mapping(data["query"], f"{location}.query")
         _only_keys(query, {"contains"}, f"{location}.query")
-        query_contains = read_fragment(query.get("contains"), f"{location}.query.contains")
+        query_contains = read_fragment(
+            query.get("contains"), f"{location}.query.contains", query=True
+        )
     header = _header_condition(data.get("header"), f"{location}.header")
     sources = _sources(data["source"], f"{location}.source", "refuse") if "source" in data else ()
 

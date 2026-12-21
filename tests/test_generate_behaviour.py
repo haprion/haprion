@@ -3211,6 +3211,10 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                 "deny_rules:\n  - name: token\n    mode: deny\n"
                 "    header: {name: Authorization, prefix: 'Bearer '}\n",
             ),
+            (
+                "plus",
+                "deny_rules:\n  - name: union\n    mode: deny\n    query: {contains: union select}\n",
+            ),
             ("lengths", "max_request_body: 1k\nmax_path_length: 5\nmax_query_length: 5"),
             ("observe", "deny_rules:\n  - name: watch\n    query: {contains: token}"),
             (
@@ -3335,6 +3339,20 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                 self.assertEqual(
                     self.ask("/", host=host, headers={"Authorization": value}), expected
                 )
+
+    def test_a_query_fragment_with_a_space_meets_the_plus_and_the_percent_twenty_forms(
+        self,
+    ) -> None:
+        host = "plus.example.com"
+        for target, expected in (
+            ("/?q=1+union+select+2", (403, "union:deny")),
+            ("/?q=1%20union%20select", (403, "union:deny")),
+            ("/?q=1+UNION+SELECT", (403, "union:deny")),
+            ("/?q=1union%2Bselect", (200, "")),
+            ("/?q=union", (200, "")),
+        ):
+            with self.subTest(target):
+                self.assertEqual(self.ask(target, host=host), expected)
 
     def test_fragments_read_both_path_forms_once(self) -> None:
         host = "fragments.example.com"

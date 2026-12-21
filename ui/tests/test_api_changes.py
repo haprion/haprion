@@ -254,6 +254,20 @@ class CreatingAnObject(ChangesTestCase):
                             stored["deny_rules"][0]["header"], {"name": "X-A", match: value}
                         )
 
+    def test_a_plus_in_query_contains_is_a_400_and_a_path_keeps_it(self) -> None:
+        for rule, status in (
+            ({"query": {"contains": "union+select"}}, 400),
+            ({"query": {"contains": "union select"}}, 201),
+            ({"path": "a+b", "match": "contains"}, 201),
+        ):
+            document = yaml.safe_load(SECOND)
+            document["deny_rules"] = [{"name": "r", **rule}]
+            with self.subTest(rule=rule):
+                self.changes.clear()
+                response = self.send("POST", "/clusters/alpha/objects", body=json.dumps(document))
+                self.assertEqual(response.status_code, status, response.text)
+                self.assertEqual(len(self.changes), status == 201)
+
     def test_the_answer_is_the_change_and_says_how_the_object_fits(self) -> None:
         response = self.send("POST", "/clusters/alpha/objects", body=SECOND)
         self.assertEqual(response.status_code, 201)

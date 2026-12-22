@@ -908,3 +908,17 @@ class TheFindingDot(unittest.TestCase):
 
     def test_an_exception_is_grey_and_keeps_the_severity_as_hover_text(self) -> None:
         self.assertIn('class="status-dot status-unknown" title="Critical"', self.dot(decided=True))
+
+    def test_an_exception_for_a_patch_is_named_by_its_cve_alone(self) -> None:
+        """Beside *Covered*, the kind and the CVE did not fit the column at 1280 px (26-12-22)."""
+
+        cve = ("CVE-2026-0001",)
+        finding = self.dot(cves=cve)
+        self.assertIn(">SQL injection</span>", finding)
+        self.assertIn(">CVE-2026-0001</span>", finding)
+        exception = self.dot(decided=True, cves=cve, covered_by="every path")
+        self.assertNotIn(">SQL injection</span>", exception)
+        self.assertIn(">CVE-2026-0001</span>", exception)
+        self.assertIn(">Covered</span>", exception)
+        # A patch without a CVE keeps the kind: nothing else says what it is.
+        self.assertIn(">SQL injection</span>", self.dot(decided=True))

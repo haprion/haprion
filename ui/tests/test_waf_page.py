@@ -609,8 +609,10 @@ class ThePage(EditorTestCase):
                 if virtual != "off":
                     self.assertIn("Example: SQL injection in the Content API", page)
                     self.assertIn(f"patch={PATCH}&amp;path=", page)
-                    for cve in entry.cves:
-                        self.assertIn(f'finding-observed">{cve}</span>', page)
+                    # The first names it, the others are counted: two badges left the words no room.
+                    self.assertIn(
+                        'title="CVE-2026-0001, CVE-2026-0002">CVE-2026-0001 +1</span>', page
+                    )
                     self.assertNotIn("Known exploit", client.get("/waf?show=observed").text)
 
     def test_patch_allow(self) -> None:

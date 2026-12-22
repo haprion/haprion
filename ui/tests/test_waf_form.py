@@ -407,8 +407,10 @@ class TheGroupOnTheEditor(EditorTestCase):
         text = self.page(statuses=[status_of(*self.PATCHED)])
         choice = text.split('<select name="waf_patching"', 1)[1].split("</select>", 1)[0]
         self.assertIn("<option selected>off</option><option>log</option>", choice)
-        order = ("waf_patching", "waf_mode", "waf_paranoia", "waf_observe", "waf_application")
-        order += ("waf_engine_error", "waf_large_bodies")
+        order = (
+            *("waf_patching", "waf_mode", "waf_paranoia", "waf_observe", "waf_application"),
+            *("waf_engine_error", "waf_large_bodies"),
+        )
         places = [text.index(f' name="{name}"') for name in order]
         self.assertEqual(places, sorted(places))
         for name in order:
@@ -445,8 +447,10 @@ class TheGroupOnTheEditor(EditorTestCase):
     def test_what_depends_on_a_choice_is_greyed_by_it_alone(self) -> None:
         def idle(document: str) -> set[str]:
             text = self.page(stored(document), statuses=[status_of(*self.PATCHED)])
-            names = ("waf_paranoia", "waf_observe", "waf_application")
-            names += ("waf_engine_error", "waf_large_bodies")
+            names = (
+                *("waf_paranoia", "waf_observe", "waf_application"),
+                *("waf_engine_error", "waf_large_bodies"),
+            )
             return {name for name in names if "field-idle" in self.opening(text, name)}
 
         crs = {"waf_paranoia", "waf_observe", "waf_application"}
@@ -833,7 +837,7 @@ class TheGroupOnTheEditor(EditorTestCase):
                 changed_at=OBSERVED,
             )
         ]
-        fields = {
+        fields: dict[str, Any] = {
             "waf_mode": "log",
             "waf_patching": "block",
             "waf_exceptions": json.dumps([EXCEPTION]),

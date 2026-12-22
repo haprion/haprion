@@ -448,17 +448,18 @@ class ApplyingVirtualPatching(unittest.TestCase):
         )
 
     def test_the_settings_and_accept_are_the_helper_s_requests(self) -> None:
-        for payload in (
+        payloads: tuple[dict[str, object], ...] = (
             {"enabled": True, "every_hours": 8},
             {"accept": "2026-12-22T06:00:02+00:00"},
-        ):
+        )
+        for payload in payloads:
             with self.subTest(payload=payload):
                 prepared = self.prepare(payload)
                 self.assertEqual(prepared.argv[-1], vpatch_apply_helper.HELPER)
                 self.assertEqual(json.loads(prepared.request)["parameters"], payload)
 
     def test_anything_else_is_refused(self) -> None:
-        for payload in (
+        payloads: tuple[dict[str, object], ...] = (
             {},
             {"enabled": True},
             {"enabled": True, "every_hours": 6},
@@ -467,7 +468,8 @@ class ApplyingVirtualPatching(unittest.TestCase):
             {"accept": None},
             {"accept": "2026-12-22T06:00:02+00:00", "enabled": True, "every_hours": 4},
             {"enabled": True, "every_hours": 4, "source": "https://example.com"},
-        ):
+        )
+        for payload in payloads:
             with self.subTest(payload=payload), self.assertRaises(operations.BadPayload):
                 self.prepare(payload)
 

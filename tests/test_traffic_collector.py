@@ -1902,9 +1902,9 @@ class WafJournalCollectorTests(unittest.TestCase):
                 assert row is not None
                 self.assertEqual((row[6], row[11]), wanted)
                 self.assertFalse(row[12])
-        for tags in ([], None, ["crowdsec-crowdsecurity/base-config"], [tag + "' x"]):
-            with self.subTest(tags=tags), self.assertRaises(CollectorError):
-                self.row(engine_line(3000000001, unique_id=patched, tags=tags))
+        for refused in ([], None, ["crowdsec-crowdsecurity/base-config"], [tag + "' x"]):
+            with self.subTest(tags=refused), self.assertRaises(CollectorError):
+                self.row(engine_line(3000000001, unique_id=patched, tags=refused))
 
     def test_the_field_and_the_value_are_told_apart_as_the_rule_set_writes_them(self) -> None:
         for data, wanted in (

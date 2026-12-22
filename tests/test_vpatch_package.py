@@ -110,8 +110,8 @@ class Vpatch(unittest.TestCase):
                 ),
             )
         build = (dest / doc / "BUILD").read_text()
-        for path in sorted((TOOLS / "vpatch-engine/convert").glob("*.go")):
-            self.assertIn(f"convert/{path.name}_sha256: ", build)
+        for source in sorted((TOOLS / "vpatch-engine/convert").glob("*.go")):
+            self.assertIn(f"convert/{source.name}_sha256: ", build)
         for name in ("engine", "crowdsec"):
             self.assertIn(name + " licence", (dest / doc / "copyright").read_text())
             self.assertIn("https://example.org/" + name, (dest / doc / "BUILD").read_text())

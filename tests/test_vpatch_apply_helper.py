@@ -160,9 +160,10 @@ class Applying(Fixture):
         self.assertEqual(document["error"]["code"], "dependency_unavailable")
 
     def test_a_request_is_the_settings_or_a_version_never_both(self) -> None:
-        for given in ({}, {"settings": Settings(), "accept": TAKEN}):
-            with self.assertRaises(ValueError):
-                vpatch_apply_helper.build_request(REQUEST_ID, **given)
+        with self.assertRaises(ValueError):
+            vpatch_apply_helper.build_request(REQUEST_ID)
+        with self.assertRaises(ValueError):
+            vpatch_apply_helper.build_request(REQUEST_ID, settings=Settings(), accept=TAKEN)
 
 
 class Reading(Fixture):

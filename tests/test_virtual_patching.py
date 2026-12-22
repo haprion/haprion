@@ -293,7 +293,7 @@ class BothEnginesAnswer(Rig):
     def found(self, name: str, path: str) -> list[tuple[object, ...]]:
         """What the collector makes of both engines' own logs: rule, field, value and patch per match."""
 
-        rows = []
+        rows: list[tuple[object, ...]] = []
         for log in ("coraza.yaml.log", "vpatch.yaml.log"):
             for line in (Path(self.directory.name) / log).read_text().splitlines():
                 row = _waf_row("alpha", "node-a", 1_790_000_000_000_000, "s=1", line)

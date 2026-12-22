@@ -291,13 +291,14 @@ class ThePages(LoginTestCase):
             self.flips.append(fields)
             return True
 
+        def keep(_c: object, **fields: Any) -> bool:
+            self.kept.append(fields)
+            return True
+
         for patch in (
             mock.patch("haprion_ui.db.queue_job", side_effect=queue),
             mock.patch("haprion_ui.db.set_feature_switch", side_effect=flip),
-            mock.patch(
-                "haprion_ui.db.set_feature_remembered",
-                side_effect=lambda _c, **fields: self.kept.append(fields) or True,
-            ),
+            mock.patch("haprion_ui.db.set_feature_remembered", side_effect=keep),
             mock.patch("haprion_ui.db.job_for_key", return_value=None),
             mock.patch("haprion_ui.db.job_state", return_value="done"),
             mock.patch("haprion_ui.pages.virtual_patching.sleep"),

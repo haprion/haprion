@@ -19,6 +19,7 @@ from typing import Any
 from uuid import UUID
 
 from haprion import vpatch_store
+from haprion.digits import is_digits
 from haprion.proxy_model import ModelError, dump_document, load_proxy, read_document
 
 from haprion_ui import db, features, moments, objects, refusals
@@ -364,7 +365,7 @@ def _cve_order(cves: Iterable[str]) -> tuple[int, int]:
     numbers = [(0, 0)]
     for cve in cves:
         parts = cve.split("-")
-        if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+        if len(parts) == 3 and is_digits(parts[1]) and is_digits(parts[2]):
             numbers.append((-int(parts[1]), -int(parts[2])))
     return min(numbers)
 

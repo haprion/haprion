@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from haprion import vpatch_store
+from haprion.digits import is_digits
 
 from haprion_ui import auth, db, features, finished_change, jobs, vpatch_form
 from haprion_ui.access import admin_write_gate, forbidden_page
@@ -109,7 +110,7 @@ def build_router(config: Config) -> APIRouter:
             key = UUID(idempotency_key)
         except ValueError:
             return PlainTextResponse("A request key is required", status_code=400)
-        hours = int(every_hours) if every_hours.isascii() and every_hours.isdigit() else every_hours
+        hours = int(every_hours) if is_digits(every_hours) else every_hours
         refused = ""
         job: db.Job | None = None
         with request.app.state.pool.connection() as connection:

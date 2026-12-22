@@ -14433,14 +14433,15 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
 
     def test_a_dump_at_0128_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0129 grants the collector `observed` on `waf_match` and the web the
-        # same column on the two counts (B557), and the counts' trigger keys on it.
+        # same column on the two counts (B557), and the counts' trigger keys on it -
+        # and since 0139 on the patch beside it (B628).
         self.restored_from("0128", grants_differ="0128 does not grant `observed` (0129)")
         with self.scratch() as connection:
             row = connection.execute(
                 "select pg_get_functiondef('public.waf_finding_add()'::regprocedure)"
             ).fetchone()
             definition = row[0] if row else ""
-        self.assertIn("rule_id, field, hour, path, observed)", definition)
+        self.assertIn("rule_id, field, hour, path, observed, patch) do update", definition)
 
     def test_a_dump_at_0129_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0130 adds the connection errors, their count a minute and the web's view of

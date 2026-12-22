@@ -38,6 +38,10 @@
 <input type="hidden" name="advanced" value="{{ form.advanced }}">
 {% if form.handwritten_pool %}<input type="hidden" name="handwritten_pool" value="on">{% endif %}
 <input type="hidden" name="waf_exceptions" value="{{ form.waf_exceptions }}">
+<input type="hidden" name="waf_patch_exceptions" value="{{ form.waf_patch_exceptions }}">
+
+{#- A field this page does not draw, handed back as it is. -#}
+{% macro carried() %}{% for name in varargs %}<input type="hidden" name="{{ name }}" value="{{ form[name] }}">{% endfor %}{% endmacro %}
 
 {% macro rule_card(rule, open=False) %}
 <details class="rule-card"{% if open %} open{% endif %} data-rule>
@@ -251,37 +255,47 @@
     {% endcall %}
 
     {#
-      The WAF engine (Fas 21, B231, B234): offered while its switch is on, and
-      shown whenever the object already uses it, so a save never drops what the
-      page did not show. Choosing it waits until the engine is installed on the
-      manager and every node of the cluster; exceptions are made on the WAF page.
+      The WAF (Fas 21, B231, B234): virtual patching and the rule set, two
+      protections chosen each by itself (B628). Each is offered while its switch
+      is on, and shown whenever the object already uses it, so a save never
+      drops what the page did not show. Choosing one waits until its engine is
+      installed on the manager and every node of the cluster; an object that
+      already uses it keeps its fields, so it can still be turned off. What
+      depends on another choice is greyed and keeps its value; no field moves.
+      Exceptions are made on the WAF page.
     #}
-    {% set waf_used = form.waf_mode != 'off' or form.waf_exceptions %}
-    {% if waf_offered or waf_used %}
+    {% set crs_used = form.waf_mode != 'off' or form.waf_exceptions %}
+    {% set patching_used = form.waf_patching != 'off' or form.waf_patch_exceptions %}
+    {% set crs_asked = waf_offered or crs_used %}
+    {% set patching_asked = patching_offered or patching_used %}
+    {% set crs_fields = form.waf_mode != 'off' or (crs_asked and not waf_unavailable) %}
+    {% set patching_fields = form.waf_patching != 'off' or (patching_asked and not patching_unavailable) %}
+    {% if crs_asked or patching_asked %}
     {#- Open when the WAF page sent the person here to publish an exception. -#}
     {% call group(groups.waf, when('protocol', 'http https'), expanded=open_group == 'waf') %}
-    {% if waf_unavailable %}<p class="form-group-note">{{ waf_unavailable }}</p>{% endif %}
-    {#
-      B231: locked with the sentence alone until the engine is everywhere. An
-      object already using it keeps its fields, so it can still be turned off.
-    #}
-    {% if waf_unavailable and form.waf_mode == 'off' %}
-    <input type="hidden" name="waf_mode" value="off">
-    <input type="hidden" name="waf_engine_error" value="{{ form.waf_engine_error }}">
-    <input type="hidden" name="waf_paranoia" value="{{ form.waf_paranoia }}">
-    <input type="hidden" name="waf_observe" value="{{ form.waf_observe }}">
-    <input type="hidden" name="waf_application" value="{{ form.waf_application }}">
-    <input type="hidden" name="waf_large_bodies" value="{{ form.waf_large_bodies }}">
+    {% if patching_asked and patching_unavailable %}<p class="form-group-note">{{ patching_unavailable }}</p>{% endif %}
+    {% if crs_asked and waf_unavailable %}<p class="form-group-note">{{ waf_unavailable }}</p>{% endif %}
+    {% if not patching_fields %}{{ carried('waf_patching') }}{% endif %}
+    {% if not crs_fields %}{{ carried('waf_mode', 'waf_paranoia', 'waf_observe', 'waf_application') }}{% endif %}
+    {% if not patching_fields and not crs_fields %}
+    {{ carried('waf_engine_error', 'waf_large_bodies') }}
     {% else %}
+    {% set crs_idle = ' field-idle' if form.waf_mode == 'off' else '' %}
     <div class="form-grid">
-      <label><span class="field-title">Mode</span><select name="waf_mode" class="single-select">{% for mode in ('off', 'log', 'block') %}<option{% if form.waf_mode == mode %} selected{% endif %}>{{ mode }}</option>{% endfor %}</select></label>
-      <label><span class="field-title">Engine not answering</span><select name="waf_engine_error" class="single-select{% if form.waf_mode != 'block' %} field-idle{% endif %}">{% for value, label in (('allow', 'let through'), ('deny', 'refuse (503)')) %}<option value="{{ value }}"{% if form.waf_engine_error == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-      <label><span class="field-title">Strictness level</span><select name="waf_paranoia" class="single-select">{% for value, label in (('1', '1 · fewest false alarms'), ('2', '2'), ('3', '3'), ('4', '4 · strictest')) %}<option value="{{ value }}"{% if form.waf_paranoia == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      {% if patching_fields %}
+      <label><span class="field-title">Virtual patching</span><select name="waf_patching" class="single-select">{% for mode in ('off', 'log', 'block') %}<option{% if form.waf_patching == mode %} selected{% endif %}>{{ mode }}</option>{% endfor %}</select></label>
+      {% endif %}
+      {% if crs_fields %}
+      <label><span class="field-title">CRS</span><select name="waf_mode" class="single-select">{% for mode in ('off', 'log', 'block') %}<option{% if form.waf_mode == mode %} selected{% endif %}>{{ mode }}</option>{% endfor %}</select></label>
+      <label><span class="field-title">CRS strictness level</span><select name="waf_paranoia" class="single-select{{ crs_idle }}">{% for value, label in (('1', '1 · fewest false alarms'), ('2', '2'), ('3', '3'), ('4', '4 · strictest')) %}<option value="{{ value }}"{% if form.waf_paranoia == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
       {#- B557: a level above the strictness, whose rules run beside the blocking ones and do not block. -#}
-      <label><span class="field-title">Observe level <span class="optional">(optional)</span></span><select name="waf_observe" class="single-select{% if form.waf_observe and form.waf_observe <= (form.waf_paranoia or '1') %} field-idle{% endif %}"><option value="">no</option>{% for value, label in (('2', '2'), ('3', '3'), ('4', '4')) %}<option value="{{ value }}"{% if form.waf_observe == value %} selected{% endif %}{% if value <= (form.waf_paranoia or '1') and form.waf_observe != value %} disabled{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label><span class="field-title">CRS observe level <span class="optional">(optional)</span></span><select name="waf_observe" class="single-select{% if crs_idle or (form.waf_observe and form.waf_observe <= (form.waf_paranoia or '1')) %} field-idle{% endif %}"><option value="">no</option>{% for value, label in (('2', '2'), ('3', '3'), ('4', '4')) %}<option value="{{ value }}"{% if form.waf_observe == value %} selected{% endif %}{% if value <= (form.waf_paranoia or '1') and form.waf_observe != value %} disabled{% endif %}>{{ label }}</option>{% endfor %}</select></label>
       {#- B569: the rule set's own exclusions for a known application, first on the second row (mock v3). -#}
-      <label><span class="field-title">Application exceptions <span class="optional">(optional)</span></span><select name="waf_application" class="single-select"><option value="">none</option>{% for value, label in waf_applications %}<option value="{{ value }}"{% if form.waf_application == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-      <label><span class="field-title">Large bodies on <span class="optional">(optional)</span></span><textarea name="waf_large_bodies" rows="2" placeholder="/upload">{{ form.waf_large_bodies }}</textarea><small>One path per line. Inspects the first 15 kB only.</small></label>
+      <label><span class="field-title">CRS application exceptions <span class="optional">(optional)</span></span><select name="waf_application" class="single-select{{ crs_idle }}"><option value="">none</option>{% for value, label in waf_applications %}<option value="{{ value }}"{% if form.waf_application == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      {% endif %}
+      {#- Both protections' (B628): what a request meets when the engine that would refuse it is silent, and the bodies too long to be read whole. -#}
+      <label><span class="field-title">Engine not answering</span><select name="waf_engine_error" class="single-select{% if 'block' not in (form.waf_mode, form.waf_patching) %} field-idle{% endif %}">{% for value, label in (('allow', 'let through'), ('deny', 'refuse (503)')) %}<option value="{{ value }}"{% if form.waf_engine_error == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label><span class="field-title">Large bodies on <span class="optional">(optional)</span></span><textarea name="waf_large_bodies" rows="2" placeholder="/upload"{% if form.waf_mode == 'off' and form.waf_patching == 'off' %} class="field-idle"{% endif %}>{{ form.waf_large_bodies }}</textarea><small>One path per line, for bodies over 15 kB: the first 15 kB is inspected. On other paths they are refused.</small></label>
       {#
         What Save and publish would send, listed rather than counted, so a
         person sees which false alarms they are letting through before they
@@ -307,13 +321,8 @@
     {% endif %}
     {% endcall %}
     {% else %}
-    <input type="hidden" name="waf_mode" value="{{ form.waf_mode }}">
-    <input type="hidden" name="waf_engine_error" value="{{ form.waf_engine_error }}">
-    <input type="hidden" name="waf_paranoia" value="{{ form.waf_paranoia }}">
-    <input type="hidden" name="waf_observe" value="{{ form.waf_observe }}">
-    <input type="hidden" name="waf_application" value="{{ form.waf_application }}">
-    {#- 26-12-10: carried too, or a save without the engine offered dropped them. -#}
-    <input type="hidden" name="waf_large_bodies" value="{{ form.waf_large_bodies }}">
+    {#- 26-12-10: every field carried, or a save without the engine offered dropped them. -#}
+    {{ carried('waf_patching', 'waf_mode', 'waf_engine_error', 'waf_paranoia', 'waf_observe', 'waf_application', 'waf_large_bodies') }}
     {% endif %}
 
     {% call group(groups.maintenance, when('protocol', 'http https')) %}

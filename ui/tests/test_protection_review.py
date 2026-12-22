@@ -118,6 +118,24 @@ class WhatCountsAsWeaker(unittest.TestCase):
         logging = load_proxy("shop", SITE.replace("routes:", "waf:\n  mode: log\nroutes:").encode())
         self.assertIn("waf-log", weaknesses(logging, waf_offered=False))
 
+    def test_virtual_patching_counts_the_same_way_beside_the_rule_set(self) -> None:
+        """B628: a point per proxy; off counts where it is offered, logging always."""
+
+        def marks(waf: str, *, offered: bool) -> tuple[str, ...]:
+            text = SITE.replace("routes:", f"waf:\n{waf}routes:") if waf else SITE
+            proxy = load_proxy("shop", text.encode())
+            found = weaknesses(proxy, waf_offered=True, patching_offered=offered)
+            return tuple(key for key in found if key.startswith(("patching", "waf")))
+
+        self.assertEqual(marks("", offered=True), ("patching-off", "waf-off"))
+        self.assertEqual(marks("", offered=False), ("waf-off",))
+        self.assertEqual(marks("  mode: block\n", offered=True), ("patching-off",))
+        self.assertEqual(
+            marks("  mode: off\n  virtual_patching: log\n", offered=False),
+            ("patching-log", "waf-off"),
+        )
+        self.assertEqual(marks("  mode: block\n  virtual_patching: block\n", offered=True), ())
+
     def test_a_guarded_site_has_none_and_everywhere_is_not_one(self) -> None:
         """B521: where an object is reachable from is shown, not counted."""
 
@@ -183,6 +201,7 @@ class AnAcceptanceHoldsTheMarksItSaw(unittest.TestCase):
             acks,
             ReviewView(),
             waf_offered=True,
+            patching_offered=False,
             editable=editable,
         )
 
@@ -217,7 +236,7 @@ class AnAcceptanceHoldsTheMarksItSaw(unittest.TestCase):
         self.assertEqual(shop.state, "open")  # type: ignore[attr-defined]
         self.assertEqual(
             [(mark.label, mark.state) for mark in shop.marks],  # type: ignore[attr-defined]
-            [("WAF off", "accepted"), ("No rate limit", "accepted"), ("No HSTS", "new")],
+            [("CRS off", "accepted"), ("No rate limit", "accepted"), ("No HSTS", "new")],
         )
 
     def test_a_mark_links_to_its_field_and_a_reader_to_the_page(self) -> None:
@@ -248,6 +267,7 @@ class AnAcceptanceHoldsTheMarksItSaw(unittest.TestCase):
             {},
             ReviewView(hidden_clusters=frozenset({"alpha"})),
             waf_offered=True,
+            patching_offered=False,
             editable=True,
         )
 

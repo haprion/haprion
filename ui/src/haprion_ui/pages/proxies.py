@@ -491,6 +491,7 @@ def _review(
         acks,
         view,
         waf_offered=features.is_on(features.WAF_ENGINE),
+        patching_offered=features.is_on(features.VIRTUAL_PATCHING),
         editable=config.management_writes and session.role == "admin",
     )
 

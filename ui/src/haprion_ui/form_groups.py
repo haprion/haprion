@@ -185,29 +185,37 @@ def _blocking(form: Mapping[str, Any]) -> str:
 
 
 def waf_exception_count(form: Mapping[str, Any]) -> int:
-    """How many exceptions the object carries, from the field that carries them."""
+    """How many exceptions the object carries, from the two fields that carry them."""
 
-    try:
-        listed = json.loads(_text(form, "waf_exceptions") or "[]")
-    except ValueError:
-        return 0
-    return len(listed) if isinstance(listed, list) else 0
+    count = 0
+    for field in ("waf_exceptions", "waf_patch_exceptions"):
+        try:
+            listed = json.loads(_text(form, field) or "[]")
+        except ValueError:
+            continue
+        count += len(listed) if isinstance(listed, list) else 0
+    return count
 
 
 WAF_MODES = {"log": "Logging", "block": "Blocking"}
+WAF_DOES = {"log": "logs", "block": "blocks"}
 
 
 def _waf(form: Mapping[str, Any]) -> str:
     count = waf_exception_count(form)
     exceptions = f"{count} exception{'s' if count != 1 else ''}" if count else ""
-    mode = WAF_MODES.get(_text(form, "waf_mode"))
-    if mode is None:
+    crs = WAF_DOES.get(_text(form, "waf_mode"))
+    patching = WAF_DOES.get(_text(form, "waf_patching"))
+    if crs is None and patching is None:
         return _joined(["Off", exceptions], "Off")
+    said = [f"Virtual patching {patching}"] if patching else []
+    if crs is None:
+        return _joined([*said, "CRS off", exceptions], "")
     observe = _text(form, "waf_observe")
     return _joined(
         [
-            mode,
-            f"strictness {_text(form, 'waf_paranoia') or '1'}",
+            *said,
+            f"CRS {crs}, strictness {_text(form, 'waf_paranoia') or '1'}",
             f"observing {observe}" if observe else "",
             WAF_APPLICATIONS.get(_text(form, "waf_application"), ""),
             exceptions,
@@ -223,9 +231,11 @@ def _waf_badges(form: Mapping[str, Any]) -> tuple[Badge, ...]:
     engine is refusing visitors is seen at a glance rather than read.
     """
 
-    mode = _text(form, "waf_mode")
-    kind = {"log": "warning", "block": "critical"}.get(mode)
-    return (Badge(WAF_MODES[mode], kind, icon="shield"),) if kind else ()
+    modes = {_text(form, "waf_mode"), _text(form, "waf_patching")}
+    for mode, kind in (("block", "critical"), ("log", "warning")):
+        if mode in modes:
+            return (Badge(WAF_MODES[mode], kind, icon="shield"),)
+    return ()
 
 
 def _maintenance(form: Mapping[str, Any]) -> str:
@@ -389,11 +399,12 @@ GROUPS: Mapping[str, FormGroup] = {
     "waf": FormGroup(
         "WAF",
         (
+            "waf_patching",
             "waf_mode",
-            "waf_engine_error",
             "waf_paranoia",
             "waf_observe",
             "waf_application",
+            "waf_engine_error",
             "waf_large_bodies",
         ),
         _waf,
@@ -500,7 +511,7 @@ POOL_GROUPS = ("connections", "check", "timing")
 # advanced config is edited in the object's own dialog, and a pool it writes
 # has no fields on this form.
 #
-CARRIED = ("advanced", "handwritten_pool", "waf_exceptions")
+CARRIED = ("advanced", "handwritten_pool", "waf_exceptions", "waf_patch_exceptions")
 
 
 def pool_groups(form: Mapping[str, Any], pool: Mapping[str, Any]) -> dict[str, GroupState]:

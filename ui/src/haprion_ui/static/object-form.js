@@ -783,10 +783,12 @@
     const strictness = document.querySelector("select[name='waf_paranoia']");
     const observe = document.querySelector("select[name='waf_observe']");
     if (!strictness || !observe) return;
+    const mode = document.querySelector("select[name='waf_mode']");
 
     const apply = () => {
       const level = parseInt(strictness.value, 10);
-      let idle = false;
+      // Nothing of the rule set's applies while it is off (B628).
+      let idle = Boolean(mode) && mode.value === "off";
       for (const option of observe.options) {
         if (option.value === "") continue;
         const below = parseInt(option.value, 10) <= level;
@@ -797,20 +799,35 @@
     };
     strictness.addEventListener("change", apply);
     observe.addEventListener("change", apply);
+    if (mode) mode.addEventListener("change", apply);
     apply();
   };
 
   //
+  // What the two protections share, and what is the rule set's alone (B628).
   // What the engine not answering does is a blocking object's choice (A4,
-  // B587): in `log` nothing is refused either way, so the field is greyed and
-  // keeps its value for when the object blocks.
+  // B587): in `log` nothing is refused either way. The strictness and the
+  // application belong to the rule set, and bodies too long to read to
+  // whichever protection is on. A greyed field keeps its value for later.
   //
-  const wireEngineError = () => {
-    const mode = document.querySelector("select[name='waf_mode']");
-    const engineError = document.querySelector("select[name='waf_engine_error']");
-    if (!mode || !engineError) return;
-    const apply = () => engineError.classList.toggle("field-idle", mode.value !== "block");
-    mode.addEventListener("change", apply);
+  const wireProtections = () => {
+    const crs = document.querySelector("select[name='waf_mode']");
+    const patching = document.querySelector("select[name='waf_patching']");
+    const modes = [crs, patching].filter(Boolean);
+    if (!modes.length) return;
+    const idle = (name, on) => {
+      const field = document.querySelector(`[name='${name}']:not([type=hidden])`);
+      if (field) field.classList.toggle("field-idle", on);
+    };
+    const apply = () => {
+      const values = modes.map((mode) => mode.value);
+      idle("waf_engine_error", !values.includes("block"));
+      idle("waf_large_bodies", values.every((value) => value === "off"));
+      if (!crs) return;
+      idle("waf_paranoia", crs.value === "off");
+      idle("waf_application", crs.value === "off");
+    };
+    for (const mode of modes) mode.addEventListener("change", apply);
     apply();
   };
 
@@ -1123,6 +1140,6 @@
     keepPosition();
     wireOwnSource();
     wireObserveLevel();
-    wireEngineError();
+    wireProtections();
   });
 })();

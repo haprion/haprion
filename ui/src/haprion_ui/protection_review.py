@@ -5,8 +5,8 @@ A list to read, not an alarm: each state is one somebody chose, and may be right
 for that reason, and this page is where they are seen together, one row per
 object with a mark per state, each mark a link into the form at its field.
 
-What counts is decided in B517 and B521: the WAF off (where the engine is
-offered) or only logging, no rate limit, no HSTS on https, a pool whose TLS
+What counts is decided in B517, B521 and B628: virtual patching or the rule set
+(CRS) off, where each is offered, or only logging, no rate limit, no HSTS on https, a pool whose TLS
 certificate is not verified, advanced config, and a proxy written by hand,
 which is not assessed. Where an object is reachable from is shown beside them
 and is not one of them: a VLAN and a firewall usually stand in front.
@@ -49,8 +49,14 @@ class Weakness:
 #
 WEAKNESSES: tuple[Weakness, ...] = (
     Weakness("manual", "Not assessed · written by hand", "", ""),
-    Weakness("waf-off", "WAF off", "waf", "waf_mode"),
-    Weakness("waf-log", "WAF log only", "waf", "waf_mode"),
+    Weakness("patching-off", "Virtual patching off", "waf", "waf_patching"),
+    Weakness("patching-log", "Virtual patching log only", "waf", "waf_patching"),
+    #
+    # The words changed when virtual patching came beside the rule set (B628);
+    # the keys did not.
+    #
+    Weakness("waf-off", "CRS off", "waf", "waf_mode"),
+    Weakness("waf-log", "CRS log only", "waf", "waf_mode"),
     Weakness("no-rate-limit", "No rate limit", "limits", "rate_limit"),
     Weakness("no-hsts", "No HSTS", "tls", "hsts"),
     Weakness("backend-tls-unverified", "Backend TLS not verified", "connections", "backend_tls"),
@@ -60,7 +66,9 @@ BY_KEY = {weakness.key: weakness for weakness in WEAKNESSES}
 SITES = ("http", "https")
 
 
-def weaknesses(proxy: Proxy, *, waf_offered: bool) -> tuple[str, ...]:
+def weaknesses(
+    proxy: Proxy, *, waf_offered: bool, patching_offered: bool = False
+) -> tuple[str, ...]:
     """The keys of the states that protect this object less, in `WEAKNESSES` order.
 
     Only the states its kind has: a dns or syslog object has none of them.
@@ -69,11 +77,15 @@ def weaknesses(proxy: Proxy, *, waf_offered: bool) -> tuple[str, ...]:
     protocol = proxy.listen.protocol
     found: set[str] = set()
     if protocol in SITES:
-        mode = proxy.waf.mode if proxy.waf is not None else "off"
-        if mode == "log":
-            found.add("waf-log")
-        elif mode == "off" and waf_offered:
-            found.add("waf-off")
+        waf = proxy.waf
+        for key, mode, offered in (
+            ("waf", waf.mode if waf is not None else "off", waf_offered),
+            ("patching", waf.virtual_patching if waf is not None else "off", patching_offered),
+        ):
+            if mode == "log":
+                found.add(f"{key}-log")
+            elif mode == "off" and offered:
+                found.add(f"{key}-off")
     if protocol in (*SITES, "tcp"):
         #
         # Path limits protect their paths only (B521): the rest of the object
@@ -118,7 +130,9 @@ def unverified_pool(proxy: Proxy) -> str:
 
 
 @lru_cache(maxsize=32768)
-def _read(name: str, document: str, waf_offered: bool) -> tuple[tuple[str, ...], str, str] | None:
+def _read(
+    name: str, document: str, waf_offered: bool, patching_offered: bool
+) -> tuple[tuple[str, ...], str, str] | None:
     """The marks, the reach and the unverified pool's prefix of one stored document, or None.
 
     Kept by the document itself: the page reads every object of every cluster,
@@ -130,7 +144,11 @@ def _read(name: str, document: str, waf_offered: bool) -> tuple[tuple[str, ...],
     except ModelError:
         return None
     reach = ", ".join(proxy.allow_from) if proxy.allow_from else "Everywhere"
-    return weaknesses(proxy, waf_offered=waf_offered), reach, unverified_pool(proxy)
+    return (
+        weaknesses(proxy, waf_offered=waf_offered, patching_offered=patching_offered),
+        reach,
+        unverified_pool(proxy),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +267,7 @@ def review(
     view: ReviewView,
     *,
     waf_offered: bool,
+    patching_offered: bool,
     editable: bool,
 ) -> Review:
     """Every cluster's rows, alphabetical, each against its acceptance."""
@@ -257,7 +276,11 @@ def review(
     for cluster, accent, tone in clusters:
         rows: list[ReviewRow] = []
         for obj in stored.get(cluster, ()):
-            read = _read(obj.name, obj.document, waf_offered) if obj.readable else None
+            read = (
+                _read(obj.name, obj.document, waf_offered, patching_offered)
+                if obj.readable
+                else None
+            )
             if read is None:
                 continue
             keys, reach, pool = read

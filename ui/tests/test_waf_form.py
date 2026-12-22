@@ -215,24 +215,40 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
 
         self.assertEqual(line(), ("Off", ()))
         self.assertEqual(
-            line(waf_mode="log"), ("Logging · strictness 1", (("Logging", "warning", "shield"),))
+            line(waf_mode="log"), ("CRS logs, strictness 1", (("Logging", "warning", "shield"),))
         )
         exceptions = json.dumps([EXCEPTION, {"rule": 920350}])
         self.assertEqual(
             line(waf_mode="block", waf_paranoia="3", waf_exceptions=exceptions),
             (
-                "Blocking · strictness 3 · 2 exceptions",
+                "CRS blocks, strictness 3 · 2 exceptions",
                 (("Blocking", "critical", "shield"),),
             ),
         )
         self.assertEqual(line(waf_exceptions=json.dumps([EXCEPTION])), ("Off · 1 exception", ()))
         self.assertEqual(
-            line(waf_mode="block", waf_observe="2")[0], "Blocking · strictness 1 · observing 2"
+            line(waf_mode="block", waf_observe="2")[0], "CRS blocks, strictness 1 · observing 2"
+        )
+        # B628: both protections, and red as soon as either refuses visitors.
+        self.assertEqual(
+            line(waf_mode="log", waf_patching="block"),
+            (
+                "Virtual patching blocks · CRS logs, strictness 1",
+                (("Blocking", "critical", "shield"),),
+            ),
+        )
+        patch = json.dumps([{"patch": "vpatch-CVE-2099-0001", "by": "admin"}])
+        self.assertEqual(
+            line(waf_patching="log", waf_patch_exceptions=patch),
+            (
+                "Virtual patching logs · CRS off · 1 exception",
+                (("Logging", "warning", "shield"),),
+            ),
         )
         # B569, mock v3: the application by the name a person reads.
         self.assertEqual(
             line(waf_mode="log", waf_application="wordpress")[0],
-            "Logging · strictness 1 · WordPress",
+            "CRS logs, strictness 1 · WordPress",
         )
         self.assertEqual(
             line(
@@ -241,7 +257,7 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
                 waf_application="phpmyadmin",
                 waf_exceptions=json.dumps([EXCEPTION]),
             )[0],
-            "Blocking · strictness 1 · observing 2 · phpMyAdmin · 1 exception",
+            "CRS blocks, strictness 1 · observing 2 · phpMyAdmin · 1 exception",
         )
 
 
@@ -292,6 +308,12 @@ class WhereTheEngineIs(unittest.TestCase):
             "The installed WAF engine has not been read yet; try again in a minute.",
         )
         self.assertEqual(waf.engine([], []).summary(), "Not read yet")
+
+
+def patching_node(name: str, engine: str | None) -> dict[str, Any]:
+    status = node(name, "0.9.0-2")
+    status["status"]["vpatch_engine"] = {"version": engine, "active": False}
+    return status
 
 
 def objects_with(document: str, versions: dict[str, Any] | None) -> ClusterObjects:
@@ -353,8 +375,98 @@ class TheGroupOnTheEditor(EditorTestCase):
         text = self.page()
         self.assertIn('<select name="waf_mode"', text)
         self.assertIn('<textarea name="waf_large_bodies"', text)
-        self.assertIn('<span class="field-title">Strictness level</span>', text)
-        self.assertNotIn("is not installed", text)
+        self.assertIn('<span class="field-title">CRS strictness level</span>', text)
+        self.assertNotIn("The WAF engine is not installed", text)
+
+    PATCHED = (patching_node("node-a", "0.9.0-2"), patching_node("node-b", "0.9.0-2"))
+
+    @staticmethod
+    def opening(text: str, name: str) -> str:
+        """The tag of the field the group draws, or empty where it draws none."""
+
+        for tag in ("<select", "<textarea"):
+            if f'{tag} name="{name}"' in text:
+                return text.split(f'{tag} name="{name}"', 1)[1].split(">", 1)[0]
+        return ""
+
+    def only(self, *on: str) -> None:
+        self.switches = {
+            name: FeatureSwitch(
+                name=name,
+                enabled=name in on,
+                remembered={},
+                updated_at=OBSERVED,
+                updated_by="admin",
+            )
+            for name in ("waf_engine", "virtual_patching")
+        }
+
+    def test_virtual_patching_is_the_first_choice_and_off_until_chosen(self) -> None:
+        """B628: beside the rule set, each by itself; a new object starts with neither."""
+
+        text = self.page(statuses=[status_of(*self.PATCHED)])
+        choice = text.split('<select name="waf_patching"', 1)[1].split("</select>", 1)[0]
+        self.assertIn("<option selected>off</option><option>log</option>", choice)
+        order = ("waf_patching", "waf_mode", "waf_paranoia", "waf_observe", "waf_application")
+        order += ("waf_engine_error", "waf_large_bodies")
+        places = [text.index(f' name="{name}"') for name in order]
+        self.assertEqual(places, sorted(places))
+        for name in order:
+            self.assertEqual(text.count(f'name="{name}"'), 1, name)
+
+    def test_virtual_patching_waits_for_its_engine_on_every_node(self) -> None:
+        text = self.page(statuses=[status_of(self.PATCHED[0], patching_node("node-b", None))])
+        self.assertIn("The virtual patching engine is not installed on node-b.", text)
+        self.assertIn('<input type="hidden" name="waf_patching" value="off">', text)
+        self.assertTrue(self.opening(text, "waf_mode"), "the rule set does not wait for it")
+        used = self.page(
+            stored("waf:\n  mode: off\n  virtual_patching: block\n"),
+            statuses=[status_of(self.PATCHED[0], patching_node("node-b", None))],
+        )
+        self.assertIn('<select name="waf_patching"', used)
+
+    def test_each_switch_offers_its_own_protection_alone(self) -> None:
+        statuses = [status_of(*self.PATCHED)]
+        self.only("virtual_patching")
+        text = self.page(statuses=statuses)
+        self.assertIn('<select name="waf_patching"', text)
+        self.assertIn('<input type="hidden" name="waf_mode" value="off">', text)
+        self.assertFalse(self.opening(text, "waf_paranoia"))
+        self.only("waf_engine")
+        text = self.page(statuses=statuses)
+        self.assertIn('<select name="waf_mode"', text)
+        self.assertIn('<input type="hidden" name="waf_patching" value="off">', text)
+        self.only()
+        text = self.page(statuses=statuses)
+        self.assertNotIn('<span class="form-group-title">WAF</span>', text)
+        for name in ("waf_patching", "waf_mode", "waf_engine_error", "waf_large_bodies"):
+            self.assertEqual(text.count(f'name="{name}"'), 1, name)
+
+    def test_what_depends_on_a_choice_is_greyed_by_it_alone(self) -> None:
+        def idle(document: str) -> set[str]:
+            text = self.page(stored(document), statuses=[status_of(*self.PATCHED)])
+            names = ("waf_paranoia", "waf_observe", "waf_application")
+            names += ("waf_engine_error", "waf_large_bodies")
+            return {name for name in names if "field-idle" in self.opening(text, name)}
+
+        crs = {"waf_paranoia", "waf_observe", "waf_application"}
+        self.assertEqual(idle("waf:\n  mode: off\n  virtual_patching: block\n"), crs)
+        self.assertEqual(
+            idle("waf:\n  mode: off\n  virtual_patching: log\n"), crs | {"waf_engine_error"}
+        )
+        self.assertEqual(idle("waf:\n  mode: block\n"), set())
+        self.assertEqual(
+            idle("waf:\n  mode: off\n"), crs | {"waf_engine_error", "waf_large_bodies"}
+        )
+
+    def test_a_patching_choice_is_saved_and_off_writes_nothing(self) -> None:
+        statuses = [status_of(*self.PATCHED)]
+        answer = self.post(statuses=statuses, waf_mode="off", waf_patching="block")
+        self.assertEqual(answer.status_code, 303, answer.text)
+        self.assertEqual(yaml.safe_load(self.saved[-1]["yaml"])["waf"]["virtual_patching"], "block")
+        answer = self.post(statuses=statuses, waf_mode="log", waf_patching="off")
+        self.assertEqual(answer.status_code, 303, answer.text)
+        self.assertNotIn("virtual_patching", self.saved[-1]["yaml"])
 
     def test_both_levels_are_named_levels_and_observe_offers_plain_levels(self) -> None:
         """26-12-07: *Strictness level* and *Observe level*; the observe options are the levels alone.
@@ -364,9 +476,9 @@ class TheGroupOnTheEditor(EditorTestCase):
         """
 
         text = self.page()
-        self.assertIn('<span class="field-title">Strictness level</span>', text)
+        self.assertIn('<span class="field-title">CRS strictness level</span>', text)
         self.assertIn(
-            '<span class="field-title">Observe level <span class="optional">(optional)</span></span>',
+            '<span class="field-title">CRS observe level <span class="optional">(optional)</span></span>',
             text,
         )
         observe = text.split('<select name="waf_observe"', 1)[1].split("</select>", 1)[0]
@@ -388,7 +500,7 @@ class TheGroupOnTheEditor(EditorTestCase):
 
         text = self.page(stored("waf:\n  mode: block\n  application: phpmyadmin\n"))
         self.assertIn(
-            '<span class="field-title">Application exceptions <span class="optional">(optional)</span></span>',
+            '<span class="field-title">CRS application exceptions <span class="optional">(optional)</span></span>',
             text,
         )
         self.assertLess(text.index('name="waf_observe"'), text.index('name="waf_application"'))
@@ -426,7 +538,8 @@ class TheGroupOnTheEditor(EditorTestCase):
 
         text = self.page(stored("waf:\n  mode: block\n"))
         field = text.split('<textarea name="waf_large_bodies"', 1)[1].split("</label>", 1)[0]
-        self.assertIn("Inspects the first 15 kB only.", field)
+        self.assertIn("for bodies over 15 kB: the first 15 kB is inspected", field)
+        self.assertIn("On other paths they are refused.", field)
 
     def test_engine_not_answering_is_greyed_unless_the_object_blocks(self) -> None:
         """A4 (B587): in `log` nothing is refused either way; the value is kept for `block`."""
@@ -444,7 +557,7 @@ class TheGroupOnTheEditor(EditorTestCase):
         head = text.split('<span class="form-group-title">WAF</span>', 1)[1].split("</summary>", 1)[
             0
         ]
-        self.assertIn("Blocking · strictness 1", head)
+        self.assertIn("CRS blocks, strictness 1", head)
         self.assertIn(
             'class="status-badge status-badge-critical form-group-badge form-group-icon"'
             ' role="img" aria-label="Blocking"',

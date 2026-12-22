@@ -290,6 +290,12 @@ DEFAULTS = {
     "waf_application": "",
     "waf_exceptions": "",
     "waf_large_bodies": "",
+    #
+    # Virtual patching (B628), beside CRS and chosen by itself. Its exceptions
+    # are carried as CRS's are.
+    #
+    "waf_patching": "off",
+    "waf_patch_exceptions": "",
 }
 
 
@@ -664,6 +670,8 @@ HIDDEN_FOR: Mapping[str, tuple[str, ...]] = {
         "waf_application",
         "waf_exceptions",
         "waf_large_bodies",
+        "waf_patching",
+        "waf_patch_exceptions",
     ),
 }
 HIDDEN_FOR = {
@@ -1188,6 +1196,8 @@ def build_document(form: dict[str, object]) -> str:
         str(form.get("waf_large_bodies", "") or ""),
         text("waf_observe"),
         text("waf_application"),
+        patching=text("waf_patching") or "off",
+        patch_exceptions=str(form.get("waf_patch_exceptions", "") or ""),
     )
     if waf is not None:
         document["waf"] = waf
@@ -1200,9 +1210,16 @@ def build_document(form: dict[str, object]) -> str:
 
 
 WAF_EXCEPTION_KEYS = ("rule", "field", "paths", "reason", "by", "at")
+PATCH_EXCEPTION_KEYS = ("patch", "paths", "reason", "by", "at")
 
 
-def canonical_waf_exception(value: Any) -> Any:
+def canonical_patch_exception(value: Any) -> Any:
+    """One virtual patch let through, as `canonical_waf_exception` writes a CRS rule (B628)."""
+
+    return canonical_waf_exception(value, PATCH_EXCEPTION_KEYS)
+
+
+def canonical_waf_exception(value: Any, keys: tuple[str, ...] = WAF_EXCEPTION_KEYS) -> Any:
     """One exception in the form the form writes: its keys in order, empty ones left out.
 
     Anything that is not the shape of one is handed on as it is, for the engine
@@ -1211,8 +1228,8 @@ def canonical_waf_exception(value: Any) -> Any:
 
     if not isinstance(value, Mapping):
         return value
-    out: dict[str, Any] = {"rule": value.get("rule")}
-    for key in WAF_EXCEPTION_KEYS[1:]:
+    out: dict[str, Any] = {keys[0]: value.get(keys[0])}
+    for key in keys[1:]:
         item = value.get(key)
         #
         # As the engine reads it: YAML's unquoted time is the same value as the
@@ -1225,7 +1242,7 @@ def canonical_waf_exception(value: Any) -> Any:
             item = sorted(item)
         if item not in (None, "", []):
             out[key] = item
-    out.update({key: item for key, item in value.items() if key not in WAF_EXCEPTION_KEYS})
+    out.update({key: item for key, item in value.items() if key not in keys})
     return out
 
 
@@ -1255,16 +1272,41 @@ def canonical_waf(value: Any) -> Any:
     large = value.get("large_bodies", [])
     if large != []:
         out["large_bodies"] = large
-    out.update(
-        {
-            key: item
-            for key, item in value.items()
-            if key not in (*out, "exceptions", "large_bodies", "mode")
-        }
+    #
+    # Off is what an object without the key has, and YAML's unquoted `off` is
+    # false (B628).
+    #
+    patching = value.get("virtual_patching", "off")
+    if patching not in ("off", False):
+        out["virtual_patching"] = patching
+    patches = value.get("patch_exceptions", [])
+    if isinstance(patches, list):
+        if patches:
+            out["patch_exceptions"] = [canonical_patch_exception(item) for item in patches]
+    else:
+        out["patch_exceptions"] = patches
+    written = (
+        *out,
+        "exceptions",
+        "large_bodies",
+        "mode",
+        "virtual_patching",
+        "patch_exceptions",
     )
+    out.update({key: item for key, item in value.items() if key not in written})
     if out == {"mode": "off", "on_engine_error": WAF_ENGINE_ERROR_DEFAULT, "paranoia": 1}:
         return None
     return out
+
+
+def _carried_exceptions(carried: str) -> list[Any]:
+    try:
+        listed = json.loads(carried) if carried.strip() else []
+    except ValueError:
+        raise ValueError("the WAF exceptions could not be read") from None
+    if not isinstance(listed, list):
+        raise ValueError("the WAF exceptions could not be read")
+    return listed
 
 
 def waf_block(
@@ -1275,6 +1317,9 @@ def waf_block(
     large_bodies: str = "",
     observe: str = "",
     application: str = "",
+    *,
+    patching: str = "off",
+    patch_exceptions: str = "",
 ) -> dict[str, Any] | None:
     """The `waf` block the form's fields describe; `large_bodies` one path per line.
 
@@ -1283,12 +1328,8 @@ def waf_block(
     `application` empty is none (B569); the model names the ones there are.
     """
 
-    try:
-        listed = json.loads(exceptions) if exceptions.strip() else []
-    except ValueError:
-        raise ValueError("the WAF exceptions could not be read") from None
-    if not isinstance(listed, list):
-        raise ValueError("the WAF exceptions could not be read")
+    listed = _carried_exceptions(exceptions)
+    patches = _carried_exceptions(patch_exceptions)
     if not is_digits(paranoia):
         raise ValueError("the WAF strictness level must be 1, 2, 3 or 4")
     if observe and not is_digits(observe):
@@ -1302,6 +1343,8 @@ def waf_block(
             **({"application": application} if application else {}),
             "exceptions": listed,
             "large_bodies": [line.strip() for line in large_bodies.splitlines() if line.strip()],
+            "virtual_patching": patching,
+            "patch_exceptions": patches,
         }
     )
     return block if isinstance(block, dict) else None
@@ -1320,8 +1363,11 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
             "waf_application": "",
             "waf_exceptions": "",
             "waf_large_bodies": "",
+            "waf_patching": "off",
+            "waf_patch_exceptions": "",
         }
     listed = block.get("exceptions", [])
+    patches = block.get("patch_exceptions", [])
     large = block.get("large_bodies", [])
     return {
         "waf_mode": str(block.get("mode", "log")),
@@ -1333,6 +1379,8 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
         "waf_large_bodies": "\n".join(str(path) for path in large)
         if isinstance(large, list)
         else "",
+        "waf_patching": str(block.get("virtual_patching", "off")),
+        "waf_patch_exceptions": json.dumps(patches, separators=(",", ":")) if patches else "",
     }
 
 

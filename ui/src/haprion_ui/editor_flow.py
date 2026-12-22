@@ -502,6 +502,7 @@ DUPLICATE_EMPTIED = (
     "servers",
     "advanced",
     "waf_exceptions",
+    "waf_patch_exceptions",
     "waf_large_bodies",
 )
 
@@ -814,6 +815,8 @@ def editor_page(
             "unexpressible": unexpressible,
             "submitted": submitted,
             "waf_offered": features.is_on(features.WAF_ENGINE),
+            "patching_offered": features.is_on(features.VIRTUAL_PATCHING),
+            "patching_unavailable": waf.patching_unavailable(cluster, status_rows),
             "waf_unavailable": waf.engine(
                 read_source(request, config, OBJECTS_SOURCE)[1], status_rows
             ).unavailable(cluster),
@@ -1048,12 +1051,12 @@ def editor_submit(
     if session.role != "admin":
         return forbidden_page(request, config)
 
-    if is_digits(form.drop_exception):
+    dropped = form.drop_exception.removeprefix("p")
+    if is_digits(dropped):
+        carried = "waf_exceptions" if dropped == form.drop_exception else "waf_patch_exceptions"
         form = form.model_copy(
             update={
-                "waf_exceptions": waf.without_form_exception(
-                    form.waf_exceptions, int(form.drop_exception)
-                ),
+                carried: waf.without_form_exception(getattr(form, carried), int(dropped)),
                 "drop_exception": "",
             }
         )

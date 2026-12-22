@@ -547,12 +547,14 @@ FIELD_LABELS: dict[str, str] = {
     "pools": "Backends",
     "advanced": "Advanced config",
     "handwritten_pool": "Handwritten pool",
-    "waf_mode": "WAF mode",
+    "waf_patching": "Virtual patching",
+    "waf_patch_exceptions": "Virtual patching exceptions",
+    "waf_mode": "CRS",
     "waf_engine_error": "WAF engine not answering",
-    "waf_paranoia": "WAF strictness",
-    "waf_observe": "WAF observe",
-    "waf_application": "WAF application exceptions",
-    "waf_exceptions": "WAF exceptions",
+    "waf_paranoia": "CRS strictness level",
+    "waf_observe": "CRS observe level",
+    "waf_application": "CRS application exceptions",
+    "waf_exceptions": "CRS exceptions",
     "waf_large_bodies": "WAF large bodies",
 }
 RULES = "Rules"
@@ -896,6 +898,8 @@ class ObjectForm(PoolFields):
     waf_application: Annotated[str, StringConstraints(max_length=32)] = ""
     waf_exceptions: Annotated[str, StringConstraints(max_length=MAX_TEXT)] = ""
     waf_large_bodies: Annotated[str, StringConstraints(max_length=MAX_TEXT)] = ""
+    waf_patching: Annotated[str, StringConstraints(max_length=8)] = "off"
+    waf_patch_exceptions: Annotated[str, StringConstraints(max_length=MAX_TEXT)] = ""
 
     #
     # The three fields that are about the submission rather than about the
@@ -905,10 +909,11 @@ class ObjectForm(PoolFields):
     #
     action: Annotated[str, StringConstraints(max_length=16)] = "check"
     #
-    # The editor's Remove on one WAF exception: its place in `waf_exceptions`.
+    # The editor's Remove on one WAF exception: its place in `waf_exceptions`,
+    # or in `waf_patch_exceptions` after a `p` (B628).
     # The page is drawn again without it, unsaved, as any other change here.
     #
-    drop_exception: Annotated[str, StringConstraints(max_length=4)] = ""
+    drop_exception: Annotated[str, StringConstraints(max_length=5)] = ""
     #
     # The revisions the page was opened with: the object's draft, and its saved
     # change (B257) - each empty where the object has none.

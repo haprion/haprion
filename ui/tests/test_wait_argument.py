@@ -61,7 +61,7 @@ class TheWaitIsFiniteSeconds(unittest.TestCase):
                     ):
                         parser.parse_known_args(["--wait", "nan"])
                     self.assertEqual(refused.exception.code, exit_codes.USAGE)
-        self.assertEqual(found, 8)
+        self.assertEqual(found, 9)
 
     def test_no_source_gives_wait_another_type(self) -> None:
         for path in sorted(SOURCES.rglob("*.py")):

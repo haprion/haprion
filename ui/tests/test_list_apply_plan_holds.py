@@ -60,8 +60,13 @@ class ThePlanHolds(unittest.TestCase):
         changes: list[Any],
         rows: dict[str, Any],
         during_first_job: Callable[[dict[str, Any]], None] | None = None,
+        *,
+        remove: str = "",
     ) -> tuple[int, str, list[tuple[str, str]]]:
-        """Run `changes` against `rows`; `during_first_job` edits the rows while job 1 waits."""
+        """Run `changes` against `rows`; `during_first_job` edits the rows while job 1 waits.
+
+        `remove` runs the command itself for that name, which makes its own plan.
+        """
 
         called: list[tuple[str, str]] = []
         jobs = iter(range(1, 100))
@@ -87,7 +92,7 @@ class ThePlanHolds(unittest.TestCase):
             yield mock.MagicMock()
 
         the_plan = kind.module.Plan(tuple(changes), ())
-        args = argparse.Namespace(json=False, check=False, wait=1.0)
+        args = argparse.Namespace(json=False, check=False, wait=1.0, name=remove)
         out = io.StringIO()
         with contextlib.ExitStack() as stack:
             for target, value in (
@@ -112,7 +117,10 @@ class ThePlanHolds(unittest.TestCase):
                 )
             stack.enter_context(contextlib.redirect_stdout(out))
             stack.enter_context(contextlib.redirect_stderr(out))
-            code = kind.module._run(args, lambda _c: the_plan, sleep=lambda _s: None)
+            if remove:
+                code = kind.module.command_remove(args, sleep=lambda _s: None)
+            else:
+                code = kind.module._run(args, lambda _c: the_plan, sleep=lambda _s: None)
         return code, out.getvalue(), called
 
     def test_an_undisturbed_run_does_every_step(self) -> None:
@@ -187,6 +195,29 @@ class ThePlanHolds(unittest.TestCase):
                 self.assertEqual(code, exit_codes.BLOCKED)
                 self.assertEqual(called, [])
                 self.assertIn("revision 2, now 3", out)
+
+    def test_remove_takes_the_list_it_read_and_one_already_gone_is_no_change(self) -> None:
+        """Both commands planned the step without its revision, and refused every list there was."""
+
+        for kind in KINDS:
+            with self.subTest(kind=kind.module.__name__):
+                rows = {"b": kind.row(name="b", revision=3)}
+                code, out, called = self.run_plan(kind, [], rows, remove="b")
+                self.assertEqual(code, exit_codes.OK, out)
+                self.assertEqual(called, [("remove", "b")])
+                code, out, called = self.run_plan(kind, [], rows, remove="gone")
+                self.assertEqual((code, called), (exit_codes.OK, []), out)
+
+    def test_a_step_on_a_stored_list_cannot_be_planned_without_its_revision(self) -> None:
+        for kind in KINDS:
+            for action in ("replace", "apply", "remove"):
+                with (
+                    self.subTest(kind=kind.module.__name__, action=action),
+                    self.assertRaises(ValueError),
+                ):
+                    kind.change("b", action, None)
+            with self.assertRaises(ValueError):
+                kind.change("b", "create", 1)
 
     def test_the_plan_records_the_revision_it_read(self) -> None:
         stored = {"b": list_row(name="b", revision=7), "gone": list_row(name="gone", revision=2)}

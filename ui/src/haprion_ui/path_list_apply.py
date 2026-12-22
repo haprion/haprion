@@ -64,7 +64,16 @@ class Change:
     """`create`, `replace`, `apply` (the stored revision again) or `remove`."""
     wanted: path_lists.PathList | None = None
     revision: int | None = None
-    """The stored revision the step was planned from; None for a list it creates."""
+    """The stored revision the step was planned from; None only for a list it creates."""
+
+    def __post_init__(self) -> None:
+        #
+        # `list_revision.moved` reads a missing revision as a list that was not
+        # there. A step on a stored list without one is refused for every row
+        # (1.4.0's `remove`), so it is refused here, where it was made.
+        #
+        if (self.revision is None) != (self.action == "create"):
+            raise ValueError(f"{self.action} of {self.name}: planned from revision {self.revision}")
 
 
 @dataclass(frozen=True)
@@ -341,9 +350,10 @@ def command_remove(args: argparse.Namespace, *, sleep: Callable[[float], None] =
         )
 
     def make_plan(connection: Any) -> Plan:
-        if db.path_list(connection, args.name) is None:
+        existing = db.path_list(connection, args.name)
+        if existing is None:
             return Plan((), ())
-        return Plan((Change(args.name, "remove"),), ())
+        return Plan((Change(args.name, "remove", revision=existing.revision),), ())
 
     return _run(args, make_plan, sleep=sleep)
 

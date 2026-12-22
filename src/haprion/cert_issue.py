@@ -55,6 +55,7 @@ from typing import Any, Literal
 from haprion import (
     cert_delete,
     cert_registry,
+    certbot_output,
     dns_profiles,
     dns_provider_catalog,
     exit_codes,
@@ -681,8 +682,9 @@ def run_certbot(
         return CertbotResult(
             exit_codes.TIMED_OUT, f"certbot did not finish within {timeout} seconds"
         )
-    output = (completed.stdout or "") + (completed.stderr or "")
-    return CertbotResult(completed.returncode, output.strip())
+    return CertbotResult(
+        completed.returncode, certbot_output.said(completed.stdout, completed.stderr)
+    )
 
 
 #

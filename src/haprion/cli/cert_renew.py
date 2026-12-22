@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from haprion import cert_issue, exit_codes, file_state, ndes_renew, ui_interface
+from haprion import cert_issue, certbot_output, exit_codes, file_state, ndes_renew, ui_interface
 from haprion.cert_inventory import IMPORT_STORE, LETSENCRYPT_LIVE
 from haprion.cert_issue import (
     CERTBOT_TIMEOUT,
@@ -508,9 +508,9 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=invocation.timeout,
                 check=False,
             )
-            output = (completed.stdout or "") + (completed.stderr or "")
+            output = certbot_output.said(completed.stdout, completed.stderr)
             if output:
-                print(_scrub(output.rstrip(), invocation.redactions), file=sys.stderr)
+                print(_scrub(output, invocation.redactions), file=sys.stderr)
             failed = failed or completed.returncode != 0
             if completed.returncode != 0:
                 where.append(f"certbot {invocation.lineage}")

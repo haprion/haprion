@@ -77,7 +77,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from haprion import cert_registry, exit_codes, file_state, labels, node_ssh
+from haprion import cert_registry, certbot_output, exit_codes, file_state, labels, node_ssh
 from haprion.cert_inventory import IMPORT_STORE, receiver_files_in_any_format
 from haprion.cert_publish import DEFAULT_LOCK_PATH, prune_receiver_directory, publish_lock
 from haprion.cert_publish import PublishError as LockError
@@ -454,7 +454,7 @@ def run_certbot(command: Sequence[str]) -> tuple[int, str]:
         return 127, f"certbot could not be started: {exc}"
     except subprocess.TimeoutExpired:
         return exit_codes.TIMED_OUT, f"certbot did not finish within {CERTBOT_TIMEOUT} seconds"
-    return completed.returncode, ((completed.stdout or "") + (completed.stderr or "")).strip()
+    return completed.returncode, certbot_output.said(completed.stdout, completed.stderr)
 
 
 def remove_source(

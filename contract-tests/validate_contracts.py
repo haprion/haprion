@@ -1928,7 +1928,7 @@ def make_semantically_invalid(document: dict[str, object]) -> dict[str, object]:
         elif result["failed_at"] is not None:
             result["error"] = ""
         else:
-            result["patches"] = 1
+            result["patches"] = 1 if result["taken_at"] is None else 0
     elif operation == "blocklist_check":
         if result is None:
             invalid["outcome"] = "done"

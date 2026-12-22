@@ -681,6 +681,10 @@ NOT_ASKED: dict[tuple[str, str], tuple[str, str]] = {
         "the traffic collector's configuration file",
     ),
     ("haprion.traffic_collector", "ssh_fetch"): ("a node's answer, read once", ""),
+    ("haprion.vpatch_store", "read_state"): (
+        "a field the reader does not know is passed over, and the next pass writes the file again",
+        "",
+    ),
 }
 
 #

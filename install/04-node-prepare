@@ -64,10 +64,8 @@ getent passwd "$RSYSLOG_WRITER" >/dev/null \
 SBIN="/usr/sbin"
 NODE_CONF="/etc/haprion/node.conf"
 TRAFFIC_LOG_ROOT="/var/log/haprion"
-# The engine package's LogNamespace=, read by haprion-traffic-log-read.
+# Both engine packages' LogNamespace=, read by haprion-traffic-log-read.
 WAF_JOURNAL_NAMESPACE="haprion-waf"
-# And the virtual patching engine's (B628).
-VPATCH_JOURNAL_NAMESPACE="haprion-vpatch"
 
 # shellcheck source=node-installation.sh
 source ./node-installation.sh
@@ -188,14 +186,12 @@ write_manager_keys
 # (tmpfiles.d/systemd.conf), which needs no acl package. Measured on a node
 # (26-10-03): read whole, read after rotation, system journal still refused.
 #
-for namespace in "$WAF_JOURNAL_NAMESPACE" "$VPATCH_JOURNAL_NAMESPACE"; do
-    WAF_JOURNAL_TMPFILES="/etc/tmpfiles.d/${namespace}.conf"
-    install_file "$WAF_JOURNAL_TMPFILES" root:root 644 "# Installed by install/04-node-prepare.
-d /var/log/journal/%m.${namespace} 2755 root systemd-journal -
-a+ /var/log/journal/%m.${namespace} - - - - d:group:${LOGS_GROUP}:r-x,group:${LOGS_GROUP}:r-x"
-    systemd-tmpfiles --create "$WAF_JOURNAL_TMPFILES"
-    log "  applied  ${WAF_JOURNAL_TMPFILES}"
-done
+WAF_JOURNAL_TMPFILES="/etc/tmpfiles.d/haprion-waf.conf"
+install_file "$WAF_JOURNAL_TMPFILES" root:root 644 "# Installed by install/04-node-prepare.
+d /var/log/journal/%m.${WAF_JOURNAL_NAMESPACE} 2755 root systemd-journal -
+a+ /var/log/journal/%m.${WAF_JOURNAL_NAMESPACE} - - - - d:group:${LOGS_GROUP}:r-x,group:${LOGS_GROUP}:r-x"
+systemd-tmpfiles --create "$WAF_JOURNAL_TMPFILES"
+log "  applied  ${WAF_JOURNAL_TMPFILES}"
 
 step "HAProxy"
 ensure_haproxy node

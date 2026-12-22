@@ -565,7 +565,8 @@ class VirtualPatchPull(PullHarness):
         )
         return finished.returncode, finished.stdout + finished.stderr
 
-    RULES = b'SecRule ARGS "@rx a" "id:1,deny"\nSecRule ARGS "@rx b" "id:2,deny"\n'
+    # One of the source's own rules looks for a NUL, and grep takes the file for a binary one.
+    RULES = b'SecRule ARGS "@contains \x00" "id:1,deny"\nSecRule ARGS "@rx b" "id:2,deny"\n'
 
     def test_the_file_reaches_the_deploy_helper_and_haproxy_is_left_alone(self) -> None:
         code, output = self.pull(self.RULES)

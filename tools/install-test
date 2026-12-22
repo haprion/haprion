@@ -941,7 +941,16 @@ class Run:
             if time.monotonic() > deadline:
                 raise Failed(f"{holder} wrote no traffic record for the request:\n{lines[-2000:]}")
             time.sleep(1)
-        self.on("mgr", "systemctl start haprion-traffic-collector.service")
+        code, said = self.on(
+            "mgr", "systemctl start haprion-traffic-collector.service", check=False
+        )
+        if code != 0:
+            _, log = self.on(
+                "mgr",
+                "journalctl -u haprion-traffic-collector --no-pager -o cat | tail -40",
+                check=False,
+            )
+            raise Failed(f"the traffic collector's run failed:\n{said}{log}")
         _, count = self.on(
             "mgr",
             "sudo -u postgres psql -d haprion -tAc "
@@ -1485,7 +1494,7 @@ class Run:
                 _, log = self.on(
                     role,
                     f"journalctl -u {name} --no-pager -o cat | tail -60; "
-                    f"journalctl --namespace=haprion-vpatch --no-pager -o cat | tail -20",
+                    f"journalctl --namespace=haprion-waf --no-pager -o cat | tail -20",
                     check=False,
                 )
                 print(f"--- {role}: {name} ---\n{log.rstrip()}", file=sys.stderr)

@@ -78,6 +78,13 @@ var (
 		`ctl:requestBodyProcessor=(JSON|XML|URLENCODED|MULTIPART))(,|$)`)
 )
 
+// matched puts what a patch met in the request into the engine's log, which the
+// upstream converter leaves out: the variable, its name written twice as the rule
+// set's own texts have it, so the reader of the log can tell where the name ends.
+// On a chain's first rule it is expanded when the whole chain has matched, and is
+// then the last rule's variable.
+const matched = `logdata:'%{MATCHED_VAR_NAME}=%{MATCHED_VAR_NAME}=%{MATCHED_VAR}'`
+
 type chain struct{ denies, missingTag, continues bool }
 
 func (c *chain) check(line, name string, seen map[uint32]bool) (uint32, error) {
@@ -155,9 +162,13 @@ func (it item) convert(name string, conf *strings.Builder, seen map[uint32]bool)
 		if conf.Len()+len(line)+1 > maxOutput {
 			return errors.New("output exceeds 4 MiB")
 		}
+		first := !c.continues
 		id, err := c.check(line, name, seen)
 		if err != nil {
 			return err
+		}
+		if first {
+			line = strings.TrimSuffix(line, `"`) + `,` + matched + `"`
 		}
 		e.IDs = append(e.IDs, id)
 		conf.WriteString(line)

@@ -25,7 +25,14 @@ import psycopg
 from haprion import atomic_file, exit_codes, file_state, labels, node_ssh
 from haprion.config import file_separator_free, valid_cluster_id
 from haprion.proxy_model import NAME as OBJECT_NAME
-from haprion.proxy_model import WAF_DECIDING_RULES, WAF_KEYED_FIELDS, WAF_KEYLESS_FIELDS, waf_field
+from haprion.proxy_model import (
+    PATCH_NAME,
+    VPATCH_TAG,
+    WAF_DECIDING_RULES,
+    WAF_KEYED_FIELDS,
+    WAF_KEYLESS_FIELDS,
+    waf_field,
+)
 
 MAX_CONFIG_BYTES = 1024 * 1024
 MAX_HEADER_BYTES = 4096
@@ -1162,7 +1169,12 @@ def _database_row(
         text("rule", MAX_RULE_LENGTH),
         _waf_rules(value.get("waf_rules")),
         _waf_score(value.get("waf_score")),
-        _waf_id(value.get("waf_id")),
+        #
+        # Virtual patching's own ID (B628) where the rule set's engine was not
+        # asked: off on the object, or the request was refused before it. The
+        # ID names the object either way, which is what it is kept for.
+        #
+        _waf_id(value.get("waf_id")) or _waf_id(value.get("vpatch_id")),
         _termination(value.get("termination")),
         _matching(REQUEST_ID, value.get("request_id")),
         _matching(TLS_VERSION, value.get("tls")),
@@ -1387,6 +1399,8 @@ WAF_ID = re.compile(r"[A-Za-z0-9_.-]{1,96}")
 # The blocking level HAProxy writes after the object in the ID (B557), and the
 # level CRS tags a rule with.
 WAF_LEVEL = re.compile(r"p([1-4])")
+# What stands there in virtual patching's ID instead (B628).
+VPATCH_LEVEL = "v"
 WAF_RULE_LEVEL = re.compile(r"paranoia-level/([1-4])")
 
 
@@ -2212,6 +2226,11 @@ def _waf_row(cluster: str, node: str, at: int, cursor: str, message: str) -> tup
     (`<object>.p<level>.<uuid>`, B557). A match of a rule tagged with a higher
     level was observed, not counted towards a refusal, and is kept as such;
     an ID without the level is from before, when nothing was observed.
+
+    A match of a virtual patch (`<object>.v.<uuid>`, B628) is kept by the
+    patch's name, with 0 for the rule: the number is a digest of the rule's
+    text, another one after every change of it. The installation's own rules
+    (1900xx) run in that engine too and are kept as in the other.
     """
 
     try:
@@ -2221,22 +2240,31 @@ def _waf_row(cluster: str, node: str, at: int, cursor: str, message: str) -> tup
     match = value.get("match") if isinstance(value, dict) else None
     if not isinstance(match, dict):
         return None
-    rule = match.get("rule_id")
-    if not isinstance(rule, int) or isinstance(rule, bool) or not 1 <= rule <= 999999:
-        raise CollectorError("WAF match rule_id is invalid")
-    #
-    # The score crossing its threshold, and the report of every score: the
-    # traffic record already carries both, and neither is a finding to allow.
-    #
-    if rule // 1000 in WAF_DECIDING_RULES:
-        return None
     request_id = match.get("unique_id")
     if not isinstance(request_id, str) or WAF_ID.fullmatch(request_id) is None:
         raise CollectorError("WAF match unique_id is invalid")
     name, dot, rest = request_id.partition(".")
     if not dot or OBJECT_NAME.fullmatch(name) is None:
         raise CollectorError("WAF match names no object")
-    level = WAF_LEVEL.fullmatch(rest.partition(".")[0])
+    marker = rest.partition(".")[0]
+    patch = _patch_name(match.get("tags")) if marker == VPATCH_LEVEL else ""
+    rule = 0
+    if not patch:
+        numbered = match.get("rule_id")
+        if (
+            not isinstance(numbered, int)
+            or isinstance(numbered, bool)
+            or not 1 <= numbered <= 999999
+        ):
+            raise CollectorError("WAF match rule_id is invalid")
+        rule = numbered
+    #
+    # The score crossing its threshold, and the report of every score: the
+    # traffic record already carries both, and neither is a finding to allow.
+    #
+    if rule // 1000 in WAF_DECIDING_RULES:
+        return None
+    level = WAF_LEVEL.fullmatch(marker)
     observed = level is not None and _rule_level(match.get("tags")) > int(level.group(1))
     if not 0 <= at <= MAX_WAF_MICROSECONDS:
         raise CollectorError("WAF match time is invalid")
@@ -2263,8 +2291,22 @@ def _waf_row(cluster: str, node: str, at: int, cursor: str, message: str) -> tup
         matched,
         path,
         client,
+        patch,
         observed,
     )
+
+
+def _patch_name(tags: object) -> str:
+    """The virtual patch a rule belongs to, by the tag the converter holds every rule to; empty for none."""
+
+    if not isinstance(tags, list):
+        return ""
+    for tag in tags:
+        if isinstance(tag, str) and tag.startswith(VPATCH_TAG):
+            name = tag.removeprefix(VPATCH_TAG)
+            if PATCH_NAME.fullmatch(name) is not None:
+                return name
+    return ""
 
 
 def _rule_level(tags: object) -> int:
@@ -2351,7 +2393,7 @@ def fetch_waf(config: CollectorConfig, target: NodeTarget, fetch: WafFetch) -> W
 _WAF_COPY = """
 copy waf_match
     (event_id, cluster, node, occurred_at, request_id, object, rule_id, field,
-     matched, path, client, observed)
+     matched, path, client, patch, observed)
 from stdin
 """
 

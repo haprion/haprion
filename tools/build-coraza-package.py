@@ -70,6 +70,10 @@ DEPENDS = "mawk | awk"
 # handed and the traffic log's retention. Measured on a node (26-10-03): a
 # 150 000 character line arrives whole, and nothing reaches rsyslog.
 #
+# The virtual patching engine logs into the same one (B628): one reader, one
+# position and one permission serve both, and its transaction IDs say whose a
+# line is (`<object>.v.<uuid>`).
+#
 JOURNAL_NAMESPACE = "haprion-waf"
 JOURNAL_CONF = f"""\
 # Installed by haprion-coraza-spoa. Override in
@@ -553,7 +557,6 @@ def build_engine(
 ) -> Path:
     engine = "vpatch" if crowdsec else "coraza"
     revision = VPATCH_REVISION if crowdsec else CORAZA_REVISION
-    namespace = "haprion-vpatch" if crowdsec else JOURNAL_NAMESPACE
     name = f"haprion-{engine}-spoa"
     unit = f"{engine}-spoa.service"
     libexec = f"usr/lib/{name}"
@@ -593,7 +596,7 @@ def build_engine(
         doc = f"usr/share/doc/{name}"
         service = UNIT_FILE
         if crowdsec:
-            service = unit_file(engine, namespace, 15, 20)
+            service = unit_file(engine, JOURNAL_NAMESPACE, 15, 20)
             converter = converter or go_build(
                 tree, go_root, work, source.version, target="./convert"
             )
@@ -601,15 +604,13 @@ def build_engine(
         write(root, f"usr/sbin/{engine}-spoa", binary.read_bytes(), 0o755)
         write(root, f"usr/lib/systemd/system/{unit}", service.encode(), 0o644)
         write(root, f"{libexec}/wait-listening", WAIT_LISTENING.encode(), 0o755)
-        journal = JOURNAL_CONF.replace(JOURNAL_NAMESPACE, namespace).replace(
-            "haprion-coraza-spoa", name
-        )
-        write(
-            root,
-            f"usr/lib/systemd/journald@{namespace}.conf.d/haprion.conf",
-            journal.encode(),
-            0o644,
-        )
+        if not crowdsec:
+            write(
+                root,
+                f"usr/lib/systemd/journald@{JOURNAL_NAMESPACE}.conf.d/haprion.conf",
+                JOURNAL_CONF.encode(),
+                0o644,
+            )
         write(root, f"{doc}/copyright", licence, 0o644)
         write(
             root,

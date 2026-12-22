@@ -340,6 +340,7 @@ class WafJournalReaderTests(unittest.TestCase):
         for wanted in (
             "--namespace=haprion-waf",
             "--unit=coraza-spoa.service",
+            "--unit=vpatch-spoa.service",
             "--output=json",
             "--all",
             "--after-cursor=s=0000;i=0;b=1111;m=1;t=1;x=1",

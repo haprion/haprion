@@ -441,8 +441,7 @@ else in the journal.
 ### The virtual patching engine
 
 Virtual patching runs in a process of its own beside the WAF engine, `vpatch-spoa.service`, set up the same way:
-the same group and drop-in, a journal `haprion-vpatch` with the same limits, and started only when a published
-configuration uses it. The two do not depend on each other: a node can run either alone.
+the same group, drop-in and journal, and started only when a published configuration uses it. The two do not depend on each other: a node can run either alone.
 
 Its rules are not in the release. The manager fetches CrowdSec's virtual patching collection from the Hub, tries
 the rules on ordinary requests and on known attacks, and sends them to the nodes as one file,

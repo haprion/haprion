@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -145,10 +145,12 @@ def read_state(directory: Path = STATE) -> State:
         raise StoreError("the virtual patching state could not be read") from exc
     if not isinstance(document, dict) or not isinstance(document.get("state"), dict):
         raise StoreError("the virtual patching state does not have its shape")
-    try:
-        return State(**document["state"])
-    except TypeError as exc:
-        raise StoreError("the virtual patching state does not have its shape") from exc
+    #
+    # A field this release does not know is another release's, before a rollback
+    # to this one: passed over, and gone with the next pass's writing.
+    #
+    known = {field.name for field in fields(State)}
+    return State(**{name: value for name, value in document["state"].items() if name in known})
 
 
 def write_state(state: State, directory: Path = STATE) -> None:

@@ -3812,6 +3812,12 @@ WAF_DECIDING_RULES = (949, 959, 980)
 # tag, where a quote, a comma or a space would change what the directive says.
 #
 PATCH_NAME = re.compile(r"^vpatch-[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+#
+# What the published rules are tagged with, before their own name: the tag is
+# the only thing that stays when a rule is changed, since its numbers are made
+# from its content.
+#
+VPATCH_TAG = "crowdsec-crowdsecurity/"
 MAX_WAF_EXCEPTIONS = 200
 MAX_WAF_EXCEPTION_PATHS = 20
 #

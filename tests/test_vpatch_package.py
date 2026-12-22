@@ -79,11 +79,10 @@ class Vpatch(unittest.TestCase):
         lib = "usr/lib/haprion-vpatch-spoa"
         doc = "usr/share/doc/haprion-vpatch-spoa"
         unit = "usr/lib/systemd/system/vpatch-spoa.service"
-        journal = "usr/lib/systemd/journald@haprion-vpatch.conf.d/haprion.conf"
         executables = ("usr/sbin/vpatch-spoa", f"{lib}/convert", f"{lib}/wait-listening")
         for path in executables:
             self.assertEqual(rows["/" + path], "-rwxr-xr-x root/root")
-        for path in (unit, journal, f"{doc}/BUILD", f"{doc}/copyright"):
+        for path in (unit, f"{doc}/BUILD", f"{doc}/copyright"):
             self.assertEqual(rows["/" + path], "-rw-r--r-- root/root")
         for path, binary in zip(executables[:2], self.built, strict=True):
             self.assertEqual((dest / path).read_bytes(), binary.read_bytes())
@@ -93,16 +92,14 @@ class Vpatch(unittest.TestCase):
             "ConditionPathExists=/etc/haproxy/waf/vpatch.yaml",
             "ExecStart=/usr/sbin/vpatch-spoa -config /etc/haproxy/waf/vpatch.yaml",
             f"ExecStartPost=/{lib}/wait-listening /etc/haproxy/waf/vpatch.yaml",
-            "LogNamespace=haprion-vpatch",
+            "LogNamespace=haprion-waf",
             "MemoryHigh=15%",
             "MemoryMax=20%",
             "DynamicUser=yes",
         ):
             self.assertIn(line + "\n", service)
-        self.assertEqual(
-            (dest / journal).read_text().split("[Journal]")[1],
-            self.tool.JOURNAL_CONF.split("[Journal]")[1],
-        )
+        # The journal's limits are the WAF engine's package's, which logs there too.
+        self.assertFalse(any("journald@" in row for row in rows))
         for name in ("postinst", "prerm", "postrm"):
             script = dest / "DEBIAN" / name
             self.assertEqual(script.stat().st_mode & 0o777, 0o755)

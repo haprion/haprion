@@ -171,7 +171,6 @@ KEEPALIVED_MARK = "# Written by Haprion - a deploy replaces this file."
 FIXED_PATHS = (
     "/etc/tmpfiles.d/haprion-waf.conf",
     "/etc/tmpfiles.d/haprion-waf-engine.conf",
-    "/etc/tmpfiles.d/haprion-vpatch.conf",
     "/etc/tmpfiles.d/haprion-dns.conf",
     f"{SYSTEMD}/coraza-spoa.service.d/haprion.conf",
     f"{SYSTEMD}/vpatch-spoa.service.d/haprion.conf",
@@ -209,12 +208,11 @@ FIXED_PATHS = (
     "/etc/keepalived/ipvs.conf",
 )
 #
-# Found by pattern: the WAF engines' journal namespaces, rsyslog's disk queues
+# Found by pattern: the WAF engines' journal namespace, rsyslog's disk queues
 # for external receivers (named haprion-<receiver>, under its work directory).
 #
 PATTERNS = (
     "/var/log/journal/*.haprion-waf",
-    "/var/log/journal/*.haprion-vpatch",
     "/var/spool/rsyslog/haprion-*",
     "/var/lib/rsyslog/haprion-*",
 )

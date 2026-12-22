@@ -472,7 +472,8 @@ pull_vpatch_rules() {
     [[ -s "${work}/rules.conf" ]] || fail "the virtual patches are an empty file; refused"
     (( $(stat -c %s "${work}/rules.conf") <= VPATCH_MAX_BYTES )) \
         || fail "the virtual patches are larger than they can be; refused"
-    if LC_ALL=C grep -qv '^SecRule ' "${work}/rules.conf"; then
+    # -a: a rule may look for a NUL, and grep reads a file that holds one another way.
+    if LC_ALL=C grep -aqv '^SecRule ' "${work}/rules.conf"; then
         fail "the virtual patches hold a line that is not a rule; refused"
     fi
     "$PULL_DEPLOY" --vpatch-rules "${work}/rules.conf" || exit 1

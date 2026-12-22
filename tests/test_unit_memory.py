@@ -32,8 +32,9 @@ LIMITED = {
     "haprion-blocklist-check-helper@.service.example": ("256M", 90),
     # Two such lists in four clusters, before the deploy it starts (26-11-11).
     "haprion-blocklist-refresh.service.example": ("512M", 145),
-    # 224 patches fetched and worked through (26-12-22); the converter has a unit of its own.
-    "haprion-vpatch-refresh.service.example": ("256M", 42),
+    # 224 patches and the deploy it starts, in the install test (26-12-22); the
+    # converter has a unit of its own.
+    "haprion-vpatch-refresh.service.example": ("512M", 244),
     # A BMC's Check against the test BMC (26-11-27, 31 MB), and an install with
     # the fake BMC and the test around it (57 MB, an upper bound): the helpers
     # and the timer's pass run the same code.

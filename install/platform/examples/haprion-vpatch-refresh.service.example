@@ -15,9 +15,10 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/opt/haprion/current/bin/haprion-vpatch-refresh
-# The pass peaked at 42 MB with 224 patches (26-12-22), before the deploy it
-# starts, haprion-cert-deploy, which runs in this unit too.
-MemoryMax=256M
+# The pass peaked at 42 MB with 224 patches (26-12-22), and the unit at 244 MB with
+# the deploy it starts, haprion-cert-deploy, which runs in it too: the blocklists'
+# limit, for the same deploy.
+MemoryMax=512M
 MemorySwapMax=0
 # Each file has 30 s, the converter a minute and a node's deploy a minute of
 # silence at most, so a pass is minutes. One that stalls past this is ended, and

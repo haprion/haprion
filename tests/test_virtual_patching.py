@@ -33,10 +33,11 @@ from haprion.generate import (
     generate,
 )
 from haprion.proxy_model import ModelError, PatchException, Proxy, load_proxy
+from haprion.traffic_collector import _waf_row
 from tests import spawned
 from tests import test_generate_behaviour as behaviour
 
-PATCH = "SecRule REQUEST_FILENAME \"@contains {path}\" \"id:{id},phase:2,deny,log,msg:'{name}',tag:'crowdsec-crowdsecurity/{name}',severity:'emergency',t:lowercase"
+PATCH = "SecRule REQUEST_FILENAME \"@contains {path}\" \"id:{id},phase:2,deny,log,msg:'{name}',tag:'crowdsec-crowdsecurity/{name}',severity:'emergency',t:lowercase,logdata:'%{{MATCHED_VAR_NAME}}=%{{MATCHED_VAR_NAME}}=%{{MATCHED_VAR}}'"
 #
 # One and ten, so that an exception for the first shows it is not a prefix; a
 # chain, and numbers above a signed 32-bit integer, as the converter makes both.
@@ -288,6 +289,30 @@ class BothEnginesAnswer(Rig):
     def test_a_cut_body_on_its_path_is_not_taken_for_an_unreadable_one(self) -> None:
         body = b'{"a": "' + b"x" * 20000 + b'"}'
         self.assertEqual(self.verdict("/upload/j", "alone", body, "application/json"), (200, ""))
+
+    def found(self, name: str, path: str) -> list[tuple[object, ...]]:
+        """What the collector makes of both engines' own logs: rule, field, value and patch per match."""
+
+        rows = []
+        for log in ("coraza.yaml.log", "vpatch.yaml.log"):
+            for line in (Path(self.directory.name) / log).read_text().splitlines():
+                row = _waf_row("alpha", "node-a", 1_790_000_000_000_000, "s=1", line)
+                if row is not None and (row[5], row[9]) == (name, path):
+                    rows.append((row[6], row[7], row[8], row[11]))
+        return rows
+
+    def test_a_match_is_kept_by_its_patch_s_name_with_what_it_met(self) -> None:
+        self.ask("/exploit/kept?cmd=run", "looks")
+        self.assertEqual(
+            self.found("looks", "/exploit/kept"), [(0, "ARGS_GET:cmd", "run", "vpatch-example-1")]
+        )
+
+    def test_a_request_that_cannot_be_read_is_one_finding(self) -> None:
+        for name in ("alone", "crslogs", "vplogs", "both", "looks"):
+            with self.subTest(name):
+                self.ask(f"/json/{name}", name, b'{"a": ', "application/json")
+                rules = [rule for rule, *_ in self.found(name, f"/json/{name}")]
+                self.assertEqual(rules.count(190002), 1, rules)
 
 
 class VirtualPatchingIsDown(Rig):

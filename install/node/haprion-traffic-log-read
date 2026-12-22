@@ -103,13 +103,13 @@ MAX_SEND = 8 * 1024 * 1024
 MAX_RECORD = 16 * 1024
 RETENTION_DAYS = 14
 #
-# The engine logs into a journal namespace of its own (its package, revision 2)
-# that this account may read and nothing else (04-node-prepare). A cursor is
+# Both engines, the rule set's and virtual patching's (B628), log into a journal
+# namespace of their own (the packages' units) that this account may read and nothing else (04-node-prepare). A cursor is
 # journald's own position; journalctl validates it, this only bounds its form.
 #
 WAF_REQUEST = re.compile(r"^waf (-|[A-Za-z0-9=;_-]{1,512})$")
 WAF_NAMESPACE = "haprion-waf"
-WAF_UNIT = "coraza-spoa.service"
+WAF_UNITS = ("coraza-spoa.service", "vpatch-spoa.service")
 WAF_MAX_ENTRIES = 20_000
 WAF_TIMEOUT_SECONDS = 30
 JOURNALCTL = "/usr/bin/journalctl"
@@ -310,7 +310,7 @@ def serve_waf(
     journalctl: str = JOURNALCTL,
     journal: Path | None = None,
 ) -> int:
-    """Write the engine's lines after a cursor: a header, then one JSON record each.
+    """Write the engines' lines after a cursor: a header, then one JSON record each.
 
     `--all` is not optional: without it journalctl writes any field longer than
     4096 bytes as null (measured 26-10-03), and the long lines are the reason
@@ -335,7 +335,7 @@ def serve_waf(
     command = [
         journalctl,
         f"--namespace={WAF_NAMESPACE}",
-        f"--unit={WAF_UNIT}",
+        *(f"--unit={unit}" for unit in WAF_UNITS),
         "--output=json",
         "--output-fields=MESSAGE",
         "--all",

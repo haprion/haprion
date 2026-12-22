@@ -74,6 +74,7 @@ from haprion.proxy_model import (
     OWN_PORT,
     REDIRECT_FOLLOW_LIMIT,
     URL_PLACEHOLDER,
+    VPATCH_TAG,
     WAF_APPLICATIONS,
     WAF_KEYED_FIELDS,
     WAF_PATH_ANY,
@@ -256,12 +257,6 @@ VPATCH_SPOE_GROUP = "vpatch-req"
 # is the prefix every reader matches an unanswered inspection on.
 #
 VPATCH_UNANSWERED = "waf-engine/virtual-patching"
-#
-# What the published rules are tagged with, before their own name: the tag is
-# the only thing that stays when a rule is changed, since its numbers are made
-# from its content.
-#
-VPATCH_TAG = "crowdsec-crowdsecurity/"
 
 #
 # Where a node keeps the certificates it may serve. Part of the node-side
@@ -958,17 +953,29 @@ WAF_BASE = (
 #
 WAF_BODY_CUT = "x-haprion-body-cut"
 WAF_BODY_CUT_RULE = 190001
-WAF_PARSE = (
-    f"SecArgumentsLimit {crs.ENGINE_ARGUMENTS_LIMIT}",
-    f'SecRule REQUEST_HEADERS:{WAF_BODY_CUT} "@streq 1" '
-    f'"id:{WAF_BODY_CUT_RULE},phase:1,t:none,pass,nolog,'
-    f'ctl:ruleRemoveById=190002,ctl:ruleRemoveById=190003"',
-    *(
-        f'SecRule {rule.condition} "id:{rule.id},phase:{rule.phase},t:none,log,deny,'
-        f"status:400,msg:'{rule.message}'\""
-        for rule in crs.ENGINE_RULES
-    ),
-)
+
+
+def _waf_parse(log: str) -> tuple[str, ...]:
+    return (
+        f"SecArgumentsLimit {crs.ENGINE_ARGUMENTS_LIMIT}",
+        f'SecRule REQUEST_HEADERS:{WAF_BODY_CUT} "@streq 1" '
+        f'"id:{WAF_BODY_CUT_RULE},phase:1,t:none,pass,nolog,'
+        f'ctl:ruleRemoveById=190002,ctl:ruleRemoveById=190003"',
+        *(
+            f'SecRule {rule.condition} "id:{rule.id},phase:{rule.phase},t:none,{log},deny,'
+            f"status:400,msg:'{rule.message}'\""
+            for rule in crs.ENGINE_RULES
+        ),
+    )
+
+
+WAF_PARSE = _waf_parse("log")
+#
+# The same refusals, not written to the engine's log. For virtual patching in
+# `log` beside the rule set: both engines then see the request, and one that
+# could not be read would be two findings for one request.
+#
+WAF_PARSE_QUIET = _waf_parse("nolog")
 
 
 #
@@ -1569,7 +1576,11 @@ def _vpatch_files(patched: Sequence[Proxy]) -> dict[str, str]:
                 proxy.name,
                 [
                     *WAF_BASE,
-                    *WAF_PARSE,
+                    *(
+                        WAF_PARSE_QUIET
+                        if proxy.waf.inspecting and proxy.waf.virtual_patching == "log"
+                        else WAF_PARSE
+                    ),
                     *_patch_exception_directives(proxy.waf.patch_exceptions),
                     f"Include {VPATCH_RULES}/*.conf",
                 ],

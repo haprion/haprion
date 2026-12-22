@@ -190,6 +190,15 @@ class ANewVersion(Pass):
         self.assertEqual(self.seen().fetched_at, (NOW + 4 * HOUR).isoformat())
         self.assertEqual(self.seen().taken_at, NOW.isoformat())
 
+    def test_a_field_of_a_later_release_does_not_stop_a_pass_after_a_rollback(self) -> None:
+        self.refresh()
+        path = self.state / vpatch_store.STATE_FILE
+        document = json.loads(path.read_text())
+        document["state"]["from_a_later_release"] = "x"
+        path.write_text(json.dumps(document))
+        self.assertEqual(self.seen().patches, 10)
+        self.assertEqual(self.refresh()[0], exit_codes.OK)
+
     def test_only_what_changed_is_fetched(self) -> None:
         self.refresh()
         self.hub.asked.clear()

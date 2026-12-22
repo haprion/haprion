@@ -1885,6 +1885,27 @@ class WafJournalCollectorTests(unittest.TestCase):
     def row(self, message: str, cursor: str = journal_cursor(1)) -> tuple[Any, ...] | None:
         return _waf_row("alpha", "node-a", WAF_AT, cursor, message)
 
+    def test_a_virtual_patch_is_kept_by_its_name_and_nothing_else_by_that_way(self) -> None:
+        """B628: the number is another after every change of the rule; the name stays."""
+
+        patched = "shop.v.0b5e3c1a-7d42-4f0e-9c1b-2a6d8e4f7a90"
+        tag = "crowdsec-crowdsecurity/vpatch-CVE-2026-0001"
+        for rule, unique_id, tags, wanted in (
+            (3000000001, patched, [tag, "cs-custom-rule"], (0, "vpatch-CVE-2026-0001")),
+            # The installation's own rules run in that engine too, without a patch.
+            (190002, patched, [], (190002, "")),
+            # A rule set's match is never a patch, whatever its tags say.
+            (942100, REQUEST_ID, [tag], (942100, "")),
+        ):
+            with self.subTest(rule=rule, tags=tags):
+                row = self.row(engine_line(rule, unique_id=unique_id, tags=tags))
+                assert row is not None
+                self.assertEqual((row[6], row[11]), wanted)
+                self.assertFalse(row[12])
+        for tags in ([], None, ["crowdsec-crowdsecurity/base-config"], [tag + "' x"]):
+            with self.subTest(tags=tags), self.assertRaises(CollectorError):
+                self.row(engine_line(3000000001, unique_id=patched, tags=tags))
+
     def test_the_field_and_the_value_are_told_apart_as_the_rule_set_writes_them(self) -> None:
         for data, wanted in (
             ("Matched Data: s&1c found within ARGS:id: 1' OR 1=1--", ("ARGS:id", "1' OR 1=1--")),
@@ -2313,6 +2334,7 @@ class WafJournalCollectorTests(unittest.TestCase):
                 "1' OR 1=1--",
                 "/search",
                 "192.0.2.20",
+                "",
                 False,
             ),
         )
@@ -2354,7 +2376,7 @@ class WafJournalCollectorTests(unittest.TestCase):
             )
         )
         assert row is not None
-        _, _, _, _, _, _, _, field, matched, path, client, _ = row
+        _, _, _, _, _, _, _, field, matched, path, client, _, _ = row
         self.assertEqual((field, len(matched), set(matched)), ("ARGS:q", 1024, {"a"}))
         self.assertEqual((len(path), "?" in path), (2048, False))
         self.assertEqual(client, "")

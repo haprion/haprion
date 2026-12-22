@@ -109,6 +109,17 @@ def forbid_network() -> None:
     socket.getaddrinfo = refuse  # type: ignore[assignment]
 
 
+def written_credentials(directory: Path, provider: object, values: dict[str, object]) -> Path:
+    """The sample values as the file the product writes for this provider, for its plugin to read."""
+
+    from haprion.dns_provider_catalog import render_credentials
+
+    path = directory / "credentials.ini"
+    path.write_text(render_credentials(provider, values), encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
 class _Config:
     """Just enough of certbot's namespace for a plugin to read its own options."""
 
@@ -128,7 +139,7 @@ class _Config:
 def verify_loaded(source_root: Path, provider_id: str) -> None:
     """The rendered file passes the installed plugin's own credential setup."""
     sys.path.insert(0, str(source_root))
-    from haprion.dns_provider_catalog import provider_by_id, render_credentials
+    from haprion.dns_provider_catalog import provider_by_id
 
     provider = provider_by_id(provider_id)
     authenticator_class = entrypoint_for(provider).load()
@@ -139,9 +150,7 @@ def verify_loaded(source_root: Path, provider_id: str) -> None:
         for identifier in chosen_set:
             del values[identifier]
     with tempfile.TemporaryDirectory(prefix="haproxy-provider-loaded-") as raw:
-        path = Path(raw) / "credentials"
-        path.write_text(render_credentials(provider, values), encoding="utf-8")
-        path.chmod(0o600)
+        path = written_credentials(Path(raw), provider, values)
         if provider.adapter == "aws-shared-credentials":
             _verify_aws(path)
             return
@@ -196,9 +205,7 @@ def verify_netcup_paths(source_root: Path) -> None:
             raise RuntimeError("netcup accepted an empty or half-filled legacy trio")
     for name, (values, expect_v0, expect_v1) in cases.items():
         with tempfile.TemporaryDirectory(prefix="haproxy-provider-netcup-") as raw:
-            path = Path(raw) / "credentials"
-            path.write_text(render_credentials(provider, values), encoding="utf-8")
-            path.chmod(0o600)
+            path = written_credentials(Path(raw), provider, values)
             namespace = {
                 "dns_netcup_credentials": str(path),
                 "dns_netcup_propagation_seconds": provider.propagation_seconds,
@@ -247,7 +254,7 @@ def verify_azure(source_root: Path) -> None:
     sys.path.insert(0, str(source_root))
     from azure.mgmt.dns.models import RecordSet, TxtRecord
 
-    from haprion.dns_provider_catalog import provider_by_id, render_credentials
+    from haprion.dns_provider_catalog import provider_by_id
 
     provider = provider_by_id("azure")
     entrypoints = [
@@ -260,24 +267,20 @@ def verify_azure(source_root: Path) -> None:
     authenticator_class = entrypoints[0].load()
 
     with tempfile.TemporaryDirectory(prefix="haproxy-azure-integration-") as raw:
-        credentials_path = Path(raw) / "credentials.ini"
-        credentials_path.write_text(
-            render_credentials(
-                provider,
-                {
-                    "client_id": "11111111-1111-1111-1111-111111111111",
-                    "client_secret": "integration-test-value-not-a-secret",
-                    "tenant_id": "22222222-2222-2222-2222-222222222222",
-                    "zone_mappings": [
-                        "example.com:/subscriptions/"
-                        "33333333-3333-3333-3333-333333333333/"
-                        "resourceGroups/dns-example"
-                    ],
-                },
-            ),
-            encoding="utf-8",
+        credentials_path = written_credentials(
+            Path(raw),
+            provider,
+            {
+                "client_id": "11111111-1111-1111-1111-111111111111",
+                "client_secret": "integration-test-value-not-a-secret",
+                "tenant_id": "22222222-2222-2222-2222-222222222222",
+                "zone_mappings": [
+                    "example.com:/subscriptions/"
+                    "33333333-3333-3333-3333-333333333333/"
+                    "resourceGroups/dns-example"
+                ],
+            },
         )
-        credentials_path.chmod(0o600)
         config = SimpleNamespace(
             dns_azure_config=str(credentials_path),
             dns_azure_credentials=None,
@@ -351,7 +354,7 @@ def verify_ovh_zone_token(source_root: Path) -> None:
     import requests
 
     sys.path.insert(0, str(source_root))
-    from haprion.dns_provider_catalog import provider_by_id, render_credentials
+    from haprion.dns_provider_catalog import provider_by_id
 
     zone = "/1.0/domain/zone/example.com/"
     records: dict[int, dict[str, object]] = {}
@@ -391,9 +394,7 @@ def verify_ovh_zone_token(source_root: Path) -> None:
     provider = provider_by_id("ovh")
     values = {field.id: sample_value(field) for field in provider.fields}
     with tempfile.TemporaryDirectory(prefix="haproxy-provider-ovh-") as raw:
-        path = Path(raw) / "credentials"
-        path.write_text(render_credentials(provider, values), encoding="utf-8")
-        path.chmod(0o600)
+        path = written_credentials(Path(raw), provider, values)
         authenticator = entrypoint_for(provider).load()(
             _Config(provider.plugin, {"dns_ovh_credentials": str(path)}), provider.plugin
         )

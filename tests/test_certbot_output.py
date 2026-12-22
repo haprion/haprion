@@ -31,6 +31,7 @@ class WhatCertbotSaid(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(certbot_output.said(CHATTER + line, CHATTER), line.strip())
                 self.assertEqual(certbot_output.said(CHATTER, line), line.strip())
+                self.assertEqual(certbot_output.said(CHATTER.strip(), line), line.strip())
         self.assertEqual(certbot_output.said(CHATTER, None), "")
         self.assertEqual(certbot_output.said(CHATTER.strip(), ""), "")
 

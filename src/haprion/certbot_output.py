@@ -20,4 +20,8 @@ CHATTER = re.compile(
 def said(stdout: str | None, stderr: str | None) -> str:
     """Both streams as one text, without the lines a plugin prints on every run."""
 
-    return CHATTER.sub("", (stdout or "") + (stderr or "")).strip()
+    #
+    # Each stream by itself: a last line without a line break would otherwise
+    # take the other stream's first line with it.
+    #
+    return "".join(CHATTER.sub("", stream or "") for stream in (stdout, stderr)).strip()

@@ -43,10 +43,10 @@ VIPS = """() => ({
 })"""
 
 
-def measured(html: str, script: str) -> Any:
+def measured(html: str, script: str, width: int = 1280) -> Any:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page = browser.new_page(viewport={"width": width, "height": 900})
         page.set_content(html)
         page.add_style_tag(path=str(STATIC_DIRECTORY / "app.css"))
         found = page.evaluate(script)
@@ -90,6 +90,30 @@ ROWS = """() => Array.from(document.querySelectorAll(".proxy-cluster-card tbody 
 })"""
 
 
+# Per card: how far its cells reach past it, and how far a label runs into its value.
+CARDS = """() => Array.from(document.querySelectorAll(".review-table tbody tr"), (row) => {
+    const box = row.getBoundingClientRect();
+    const cells = Array.from(row.querySelectorAll("td"));
+    const canvas = document.createElement("canvas").getContext("2d");
+    return {
+        below: Math.max(...cells.map((cell) => cell.getBoundingClientRect().bottom)) - box.bottom,
+        beside: Math.max(...cells.map((cell) => cell.scrollWidth - cell.clientWidth)),
+        label: Math.max(...cells.filter((cell) => cell.dataset.label).map((cell) => {
+            const drawn = getComputedStyle(cell, "::before");
+            canvas.font = `${drawn.fontWeight} ${drawn.fontSize} ${drawn.fontFamily}`;
+            const words = cell.dataset.label.toUpperCase();
+            const wide = canvas.measureText(words).width
+                + words.length * parseFloat(drawn.letterSpacing);
+            const room = getComputedStyle(cell);
+            // Beside its value, or above it: it runs into the value only where it does both.
+            return Math.min(
+                parseFloat(drawn.left) + wide - parseFloat(room.paddingLeft),
+                parseFloat(drawn.top) + parseFloat(drawn.height) - parseFloat(room.paddingTop));
+        })),
+    };
+})"""
+
+
 class ProtectionReviewIsDrawnAsTheProxyList(EditorTestCase):
     """26-12-22: the review's rows were taller than the list's, its marks larger and bolder."""
 
@@ -113,3 +137,22 @@ class ProtectionReviewIsDrawnAsTheProxyList(EditorTestCase):
                 self.assertEqual(row["name"], served["name"])
                 self.assertEqual(row["badge"], served["badge"])
                 self.assertAlmostEqual(row["height"], served["height"], delta=0.6)
+
+    def test_as_cards_no_row_lies_over_the_next(self) -> None:
+        """26-12-22: the row's fixed height held below 1050 px too, and the cards were drawn on each other."""
+
+        with (
+            mock.patch("haprion_ui.db.review_state", return_value=({}, ReviewView())),
+            mock.patch("haprion_ui.db.forget_review_acks"),
+            mock.patch("haprion_ui.db.cluster_inventories", return_value=[inventory("by-hand")]),
+        ):
+            html = self.editor().get("/proxies/review").text
+
+        for width in (1049, 700, 390):
+            cards = measured(html, CARDS, width)
+            self.assertEqual(len(cards), 2)
+            for card in cards:
+                with self.subTest(width=width, card=card):
+                    self.assertLessEqual(card["below"], 0.6)
+                    self.assertLessEqual(card["beside"], 0)
+                    self.assertLessEqual(card["label"], 0)

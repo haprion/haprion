@@ -2984,13 +2984,28 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .review-table col.col-action { width: 176px; }
 .review-table tr[data-href] { cursor: pointer; }
 .node-table.review-table th, .node-table.review-table td { width: auto; }
-.node-table.review-table td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }
-.node-table.review-table th { padding-top: 7px; padding-bottom: 7px; }
 .review-table td:first-child strong { font-weight: var(--font-weight-regular); color: var(--text-strong); }
-.review-table td:last-child, .review-table th:last-child { text-align: right; padding-right: 20px; }
 .review-table form { display: inline-flex; margin: 0; }
-/* The proxy list's row, in height (34.5px with its badge) and in type: the marks are that list's protocol badge. */
-.review-table tbody tr { height: 34.5px; }
+/*
+ * The proxy list's row, in height (34.5px with its badge) and in type: the
+ * marks are that list's protocol badge. Only while it is a row: as a card it
+ * is as tall as its cells, and a fixed height drew each card over the next.
+ */
+@media (min-width: 1050px) {
+  .node-table.review-table td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }
+  .node-table.review-table th { padding-top: 7px; padding-bottom: 7px; }
+  .review-table td:last-child, .review-table th:last-child { text-align: right; padding-right: 20px; }
+  .review-table tbody tr { height: 34.5px; }
+  .review-cell-action { justify-content: flex-end; }
+}
+@media (max-width: 1049px) {
+  .node-table.review-table td[data-label] { grid-column: 1 / -1; padding-left: 132px; }
+  .node-table.review-table td.review-cell { grid-column: 1 / -1; }
+}
+/* On a phone the longest mark is wider than the room beside the label, so the label stands above. */
+@media (max-width: 430px) {
+  .node-table.review-table td[data-label] { padding: 25px 8px 4px; }
+}
 .review-table .secondary-button { min-height: 20px; padding: 0 10px; line-height: 18px; }
 .review-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .review-chips .status-badge { min-height: 20px; padding: 2px 8px; font-size: 11px; font-weight: 650; letter-spacing: 0.025em; }
@@ -3002,7 +3017,7 @@ a.status-badge:hover { outline: 1px solid var(--line-strong); }
 .review-table tr.is-accepted .review-chips .status-badge, .review-table .status-badge.was-accepted { opacity: .55; }
 .accepted-mark { display: inline-flex; align-items: center; gap: 6px; color: var(--healthy-text); font-size: 12px; font-weight: 600; }
 .accepted-mark svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.review-cell-action { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
+.review-cell-action { display: flex; align-items: center; gap: 10px; }
 
 /* A page that keeps itself current and could not reach the manager (review
    26-12-01, U1): it stays as it was last drawn and says since when. Beside the

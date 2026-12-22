@@ -1192,6 +1192,9 @@ class ThePage(EditorTestCase):
             page = self.editor().get("/waf?show=patches").text
             self.assertIn(f'{link}" class="is-current" aria-current="true"', page)
             self.assertIn("Findings <b>1</b>", page)
+            choices = [f"<span>{name}</span>" for name in ("All", "Virtual patches", "Blocking")]
+            places = [page.index(choice) for choice in (*choices, "<span>Observed</span>")]
+            self.assertEqual(places, sorted(places))
             self.assertIn(f"patch={PATCH}&amp;", page)
             self.assertNotIn("rule=942100&amp;", page)
             self.assertNotIn("rule=942430&amp;", page)

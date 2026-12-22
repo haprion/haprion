@@ -161,20 +161,6 @@ class ProtectionReviewIsDrawnAsTheProxyList(EditorTestCase):
                     self.assertLessEqual(card["label"], 0)
 
 
-NOTICE = """() => {
-    const notice = document.querySelector("#features .settings-notice");
-    const card = document.querySelector("#features");
-    const [a, b] = [notice.getBoundingClientRect(), card.getBoundingClientRect()];
-    const next = notice.nextElementSibling.getBoundingClientRect();
-    return {
-        left: a.left - b.left, right: b.right - a.right, below: next.top - a.bottom,
-        bold: notice.querySelector("strong").textContent,
-        ground: getComputedStyle(notice).backgroundColor !== getComputedStyle(card).backgroundColor,
-        weight: Number(getComputedStyle(notice).fontWeight),
-    };
-}"""
-
-
 CELLS = """() => Array.from(
     document.querySelectorAll("#virtual-patching td"), (cell) => {
         const words = document.createRange();
@@ -198,17 +184,6 @@ class TheVirtualPatchingCards(LoginTestCase):
         client = self.client(replace(configuration(), management_writes=True, clusters=("alpha",)))
         self.assertEqual(self.sign_in(client).status_code, 303)
         return client
-
-    def test_the_line_is_inset_and_only_its_first_sentence_is_bold(self) -> None:
-        """`.preview-notice`, later in the stylesheet, took the margin away, so the line lay
-        against the card's edges, all of it bold."""
-
-        found = measured(self.admin().get("/settings?switched=virtual_patching-on").text, NOTICE)
-        self.assertGreaterEqual(min(found["left"], found["right"]), 20)
-        self.assertGreaterEqual(found["below"], 14)
-        self.assertEqual(found["bold"], "Virtual patching turned on.")
-        self.assertTrue(found["ground"])
-        self.assertLess(found["weight"], 600)
 
     def test_no_cell_is_cut_off_and_no_column_moves_with_what_the_row_says(self) -> None:
         """*None yet* was cut to "None …", and *Apply again* had more buttons than room."""

@@ -201,27 +201,6 @@ BLOCKED_NOTICES = {"none": "Tick the addresses first.", **refusals.BUSY_NOTICES}
 
 
 #
-# What Settings says after a switch has been flipped, by `?switched=`.
-#
-SWITCHED = {
-    "cert_receivers-off": "Certificates for other hosts turned off. Registered receivers still get new certificates.",
-    "cert_receivers-on": "Certificates for other hosts turned on.",
-    "node_backups-off": "Node backups turned off. The clusters' schedules are being stopped; see Jobs.",
-    "node_backups-on": "Node backups turned on. The schedules that were stopped are being started again.",
-    "cluster_colours-off": "Cluster colours turned off.",
-    "cluster_colours-on": "Cluster colours turned on.",
-    "advanced_config-off": "Advanced config turned off. Proxies keep their text and it is still published.",
-    "advanced_config-on": "Advanced config turned on.",
-    "virtual_patching-off": "Virtual patching turned off. The patches are not fetched any more.",
-    "virtual_patching-on": "Virtual patching turned on. Choose it on each proxy, or for many at once on its card above.",
-    "waf_engine-off": "WAF engine turned off.",
-    "waf_engine-on": "WAF engine turned on.",
-    "update_check-off": "Update check turned off. GitHub is not asked again.",
-    "update_check-on": "Update check turned on. The poller asks GitHub within a minute.",
-}
-
-
-#
 # Every handler is a plain `def`, which FastAPI runs in its thread pool. They
 # all read the database - the session check alone does - with the synchronous
 # pool, and an `async def` doing that waited on the event loop: while it waited

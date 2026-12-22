@@ -76,7 +76,6 @@ from haprion_ui.reading import (
 from haprion_ui.saved_work import COMMIT_ID, reading_head, saved_network_rows, settled_changes
 from haprion_ui.templates import TEMPLATES
 from haprion_ui.views import (
-    SWITCHED,
     certificate_page_context,
     posted_form,
     queue_node_job,
@@ -197,15 +196,13 @@ def build_router(config: Config) -> APIRouter:
         gate = admin_write_gate(config, request)
         if not isinstance(gate, AuthenticatedSession):
             return gate
-        switched = request.query_params.get("switched", "")[:32]
-        return _settings_page(request, gate, done=SWITCHED.get(switched, ""))
+        return _settings_page(request, gate)
 
     def _settings_page(
         request: Request,
         gate: AuthenticatedSession,
         *,
         problem: str = "",
-        done: str = "",
         status_code: int = 200,
     ) -> Response:
         _token, registry, context = certificate_page_context(config, request, gate)
@@ -369,7 +366,6 @@ def build_router(config: Config) -> APIRouter:
                     if feature.name in switches
                 ],
                 "problem": problem,
-                "done": done,
             },
             status_code=status_code,
         )
@@ -469,9 +465,8 @@ def build_router(config: Config) -> APIRouter:
                 connection.commit()
         if refusal is not None:
             return _settings_page(request, gate, problem=str(refusal), status_code=409)
-        return RedirectResponse(
-            "/settings?switched=" + name + "-" + enabled + "#features", status_code=303
-        )
+        # The switch says what it did: its colour, and On or Off (26-12-22).
+        return RedirectResponse("/settings#features", status_code=303)
 
     # - Settings -> Users (§16.4 U4, B189) ----------------------------------
     #

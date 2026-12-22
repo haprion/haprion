@@ -13,6 +13,9 @@ from haprion_ui.templates import STATIC_DIRECTORY
 from tests.test_editor_page import OBJECTS, EditorTestCase
 
 AT = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
+# The tab: the number in the warning colour while a row is open, and no number after.
+ONE_TO_REVIEW = '<span>Protection review <b class="status-badge status-badge-warning">1</b></span>'
+NONE_TO_REVIEW = "<span>Protection review</span>"
 
 
 def inventory(*by_hand: str, poll_error: str | None = None) -> ClusterInventory:
@@ -95,7 +98,7 @@ class TheReviewPage(EditorTestCase):
         self.assertIn('href="/proxies/alpha/shop/edit?open=limits&amp;focus=rate_limit"', shop)
         self.assertIn(">Everywhere<", shop)
         self.assertIn(">Accept</button>", shop)
-        self.assertRegex(page, r"Protection review <b>1</b>")
+        self.assertIn(ONE_TO_REVIEW, page)
         self.assertIn("1 to review", page)
 
     def test_accept_takes_the_marks_the_row_has_now(self) -> None:
@@ -125,7 +128,22 @@ class TheReviewPage(EditorTestCase):
         self.assertIn('class="is-accepted"', shop)
         self.assertIn("Accepted by operator", shop)
         self.assertIn(">Undo</button>", shop)
-        self.assertRegex(page, r"Protection review <b>0</b>")
+        self.assertIn(NONE_TO_REVIEW, page)
+
+    def test_without_the_proxies_with_nothing_to_review_an_accepted_row_is_gone_too(self) -> None:
+        """26-12-22: only a row that never had a mark went, so the switch looked dead."""
+
+        self.view = ReviewView(show_clean=False)
+        client = self.editor()
+        self.row(client.get("/proxies/review").text, "shop")
+
+        self.review_acks[("alpha", "shop")] = ReviewAck(
+            frozenset({"waf-off", "no-rate-limit"}), "operator", AT
+        )
+        page = client.get("/proxies/review").text
+        self.assertNotIn('data-href="/proxies/alpha/shop"', page)
+        self.assertIn("Nothing to review", page)
+        self.assertIn("1 accepted", page)
 
     def test_a_mark_that_came_since_says_new(self) -> None:
         self.review_acks[("alpha", "shop")] = ReviewAck(frozenset({"waf-off"}), "operator", AT)
@@ -156,7 +174,7 @@ class TheReviewPage(EditorTestCase):
         self.view = self.views[0]
         page = client.get("/proxies/review").text
         self.assertNotIn('id="review-alpha"', page)
-        self.assertRegex(page, r"Protection review <b>0</b>")
+        self.assertIn(NONE_TO_REVIEW, page)
 
     def test_a_switch_asked_for_nothing_is_refused(self) -> None:
         answer = self.submit(self.editor(), "/proxies/review/view", switch="other", on="1")
@@ -229,7 +247,7 @@ class TheReviewPage(EditorTestCase):
         page = self.editor().get("/proxies").text
 
         self.assertIn('href="/proxies/review"', page)
-        self.assertRegex(page, r"Protection review <b>1</b>")
+        self.assertIn(ONE_TO_REVIEW, page)
 
 
 class TheFormOpensAtAField(EditorTestCase):

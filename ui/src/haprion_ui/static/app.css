@@ -2735,6 +2735,8 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .strip-label { color: var(--muted); font-size: 12px; font-weight: 620; }
 .waf-views a { padding: 7px 15px; font-size: 13.5px; }
 .waf-views b { margin-left: 7px; font-variant-numeric: tabular-nums; }
+/* A count that is something to do (Protection review), within the line's own height. */
+.waf-views b.status-badge { min-height: 0; padding: 0 7px; line-height: 15px; vertical-align: middle; }
 .log-filters.waf-filters { display: flex; margin: 0; }
 /* The WAF page's Requests: Cluster is in the row with the views, so Status leads (26-12-08). */
 .log-filters.waf-request-filters { grid-template-columns: minmax(120px, .6fr) minmax(200px, 1.3fr) minmax(175px, .8fr) minmax(175px, .8fr) auto auto; }
@@ -2961,28 +2963,30 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .review-bar .toggle-switch { min-height: 0; }
 .review-switch { display: inline-flex; margin: 0; }
 .review-table { table-layout: fixed; width: 100%; }
-.review-table col.col-proxy { width: 190px; }
-.review-table col.col-reach { width: 160px; }
-.review-table col.col-action { width: 200px; }
+.review-table col.col-proxy { width: 16%; }
+.review-table col.col-reach { width: 156px; }
+.review-table col.col-action { width: 176px; }
 .review-table tr[data-href] { cursor: pointer; }
-.review-table tbody tr { height: 37px; }
 .node-table.review-table th, .node-table.review-table td { width: auto; }
 .node-table.review-table td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }
+.node-table.review-table th { padding-top: 7px; padding-bottom: 7px; }
 .review-table td:first-child strong { font-weight: var(--font-weight-regular); color: var(--text-strong); }
 .review-table td:last-child, .review-table th:last-child { text-align: right; padding-right: 20px; }
 .review-table form { display: inline-flex; margin: 0; }
-.review-table .secondary-button { min-height: 22px; padding: 1px 10px; line-height: 18px; }
+/* The proxy list's row, in height (34.5px with its badge) and in type: the marks are that list's protocol badge. */
+.review-table tbody tr { height: 34.5px; }
+.review-table .secondary-button { min-height: 20px; padding: 0 10px; line-height: 18px; }
 .review-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.review-chips .status-badge { white-space: nowrap; }
+.review-chips .status-badge { min-height: 20px; padding: 2px 8px; font-size: 11px; font-weight: 650; letter-spacing: 0.025em; }
 a.status-badge { text-decoration: none; cursor: pointer; }
 a.status-badge:hover { outline: 1px solid var(--line-strong); }
 .review-new { font-weight: 700; }
 .review-table tr.is-accepted td { color: var(--muted); }
-.review-table tr.is-accepted strong { color: var(--muted); font-weight: 560; }
+.review-table tr.is-accepted strong { color: var(--muted); }
 .review-table tr.is-accepted .review-chips .status-badge, .review-table .status-badge.was-accepted { opacity: .55; }
 .accepted-mark { display: inline-flex; align-items: center; gap: 6px; color: var(--healthy-text); font-size: 12px; font-weight: 600; }
 .accepted-mark svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.review-cell-action { display: inline-flex; align-items: center; gap: 10px; justify-content: flex-end; }
+.review-cell-action { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
 
 /* A page that keeps itself current and could not reach the manager (review
    26-12-01, U1): it stays as it was last drawn and says since when. Beside the

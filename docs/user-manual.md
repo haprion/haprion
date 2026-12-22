@@ -2516,9 +2516,10 @@ focus; the row opens the proxy.
 **Accept.** An admin accepts a row once the marks are what is meant. The row is dimmed and says who
 accepted it and when, and *Undo* takes it back. The acceptance holds the marks the row had. A new mark makes
 the row one to review again: the new mark says *New*, and the accepted ones stay dimmed. The number on the
-*Protection review* tab counts the rows still to review.
+*Protection review* tab counts the rows still to review, and goes when none is left.
 
-**What is shown.** *Proxies with nothing to review* and one switch per cluster choose what the view shows.
+**What is shown.** *Proxies with nothing to review* and one switch per cluster choose what the view shows. With
+the first off, only the rows still to review are listed: accepted ones are left out too.
 The choice is the same for everybody who opens it, and only an admin changes it.
 
 ## Dynamic blocking

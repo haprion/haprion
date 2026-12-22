@@ -14,8 +14,11 @@ from dataclasses import replace
 from typing import Any
 from unittest import mock
 
+from haprion_ui.db import ReviewAck, ReviewView
 from haprion_ui.templates import STATIC_DIRECTORY
+from tests.test_editor_page import EditorTestCase
 from tests.test_login import LoginTestCase, configuration
+from tests.test_protection_review_page import AT, inventory
 
 if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
     raise RuntimeError(
@@ -73,3 +76,40 @@ class TheNetworkHeadingsFit(LoginTestCase):
         self.assertEqual([over for over in found["headings"] if over > 0], [])
         self.assertTrue(found["empties"])
         self.assertLessEqual(max(found["empties"]), 20)
+
+
+ROWS = """() => Array.from(document.querySelectorAll(".proxy-cluster-card tbody tr"), (row) => {
+    const name = getComputedStyle(row.querySelector("td strong"));
+    const badge = row.querySelector("td .protocol-badge, .review-chips .status-badge");
+    const type = badge && getComputedStyle(badge);
+    return {
+        height: row.getBoundingClientRect().height,
+        name: [name.fontFamily, name.fontSize, name.fontWeight],
+        badge: type && [type.fontFamily, type.fontSize, type.fontWeight],
+    };
+})"""
+
+
+class ProtectionReviewIsDrawnAsTheProxyList(EditorTestCase):
+    """26-12-22: the review's rows were taller than the list's, its marks larger and bolder."""
+
+    def test_the_rows_and_the_type_are_the_same(self) -> None:
+        accepted = {
+            ("alpha", "shop"): ReviewAck(frozenset({"waf-off", "no-rate-limit"}), "operator", AT)
+        }
+        with (
+            mock.patch("haprion_ui.db.review_state", return_value=(accepted, ReviewView())),
+            mock.patch("haprion_ui.db.forget_review_acks"),
+            mock.patch("haprion_ui.db.cluster_inventories", return_value=[inventory("by-hand")]),
+        ):
+            client = self.editor()
+            listed = measured(client.get("/proxies").text, ROWS)
+            review = measured(client.get("/proxies/review").text, ROWS)
+
+        served = next(row for row in listed if row["badge"])
+        self.assertEqual(len(review), 2)
+        for row in review:
+            with self.subTest(row):
+                self.assertEqual(row["name"], served["name"])
+                self.assertEqual(row["badge"], served["badge"])
+                self.assertAlmostEqual(row["height"], served["height"], delta=0.6)

@@ -112,6 +112,15 @@ ROWS = """() => Array.from(document.querySelectorAll(".proxy-cluster-card tbody 
 })"""
 
 
+# What stands over the cluster cards, on either view: the room below it, and where the cards start.
+ABOVE = """() => {
+    const list = document.querySelector(".proxy-cluster-list");
+    const top = list.getBoundingClientRect().top;
+    const over = document.querySelector(".proxy-summary, .review-bar").getBoundingClientRect();
+    return { gap: Math.round(top - over.bottom), top };
+}"""
+
+
 # Per card: how far its cells reach past it, and how far a label runs into its value.
 CARDS = """() => Array.from(document.querySelectorAll(".review-table tbody tr"), (row) => {
     const box = row.getBoundingClientRect();
@@ -149,9 +158,12 @@ class ProtectionReviewIsDrawnAsTheProxyList(EditorTestCase):
             mock.patch("haprion_ui.db.cluster_inventories", return_value=[inventory("by-hand")]),
         ):
             client = self.editor()
-            listed = measured(client.get("/proxies").text, ROWS)
-            review = measured(client.get("/proxies/review").text, ROWS)
+            pages = [client.get(path).text for path in ("/proxies", "/proxies/review")]
+        listed, review = (measured(page, ROWS) for page in pages)
+        above = [measured(page, ABOVE) for page in pages]
 
+        self.assertEqual(above[0]["gap"], above[1]["gap"])
+        self.assertAlmostEqual(above[0]["top"], above[1]["top"], delta=0.5)
         served = next(row for row in listed if row["badge"])
         self.assertEqual(len(review), 2)
         for row in review:

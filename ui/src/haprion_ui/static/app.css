@@ -2986,9 +2986,10 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 }
 
 /* Protection review (B517, 12): a row per proxy, its marks, and the view's shared switches. */
-.review-bar { display: flex; flex-direction: column; gap: 10px; margin: 0 0 16px; padding: 10px 20px; border: 1px solid var(--line); border-radius: var(--radius-md, 10px); background: var(--panel); }
+/* As tall as the summary cards on All proxies and as far above the list, so the cards below stay put between the two views (26-12-22). */
+.review-bar { display: flex; flex-direction: column; gap: 7px; margin: 0 0 29px; padding: 8px 20px 7px; border: 1px solid var(--line); border-radius: var(--radius-md, 10px); background: var(--panel); }
 .review-bar-group { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 8px 18px; }
-.review-bar-group + .review-bar-group { padding-top: 10px; border-top: 1px solid var(--line); }
+.review-bar-group + .review-bar-group { padding-top: 7px; border-top: 1px solid var(--line); }
 .review-bar-title { min-width: 90px; padding-top: 3px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .055em; text-transform: uppercase; white-space: nowrap; }
 .review-bar-items { display: flex; flex-wrap: wrap; gap: 8px 18px; min-width: 0; }
 .review-bar-item { display: inline-flex; align-items: center; gap: 10px; color: var(--text-strong); font-size: 13px; }

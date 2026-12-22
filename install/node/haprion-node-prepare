@@ -40,7 +40,8 @@ haprion-node-prepare.service and lets apt go on: the step installs packages
 itself, and changes files other packages of the same run may still be putting
 in place. So this waits until apt has let go of its lock, and then does what
 the command does. One run at a time: a second, started by hand meanwhile, waits
-for the first and reads node.conf after it.
+for the first and reads node.conf after it. `--remove --yes` waits for it too,
+and a run that was waiting finds the node removed and does nothing.
 
 `--remove` lists what Haprion made on this node, and with `--yes` removes it
 (B372; node-remove beside the step says what and in which order).
@@ -147,6 +148,8 @@ STATE_DIR = Path(os.environ.get("JOIN_DIR", "/var/lib/haprion-node"))
 #
 APT_LOCK = Path(os.environ.get("APT_LOCK", "/var/lib/dpkg/lock-frontend"))
 APT_LOCK_WAIT = 3600
+# Not in STATE_DIR, which the removal takes away while it holds this.
+RUN_LOCK = Path(os.environ.get("PREPARE_LOCK", "/run/haprion-node-prepare.lock"))
 KEEPALIVED_ADDRESSES = Path(
     os.environ.get("KEEPALIVED_ADDRESSES", "/etc/keepalived/addresses.conf")
 )
@@ -369,9 +372,24 @@ def wait_for_apt(limit: float = APT_LOCK_WAIT, pause: float = 2) -> bool:
                 return True
 
 
+def one_at_a_time() -> int:
+    """The lock a run or a removal holds, waited for: its descriptor, kept open for as long as it lasts."""
+
+    lock = os.open(RUN_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("haprion-node-prepare: waiting for another run to end", file=sys.stderr, flush=True)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["--remove"]:
+        if argv == ["--remove", "--yes"] and os.geteuid() == 0:
+            # Held by the removal itself, which takes this process's place.
+            os.set_inheritable(one_at_a_time(), True)
         os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", str(REMOVE), *argv[1:]])  # noqa: S606 - this package's own removal, by its full path
     manager: str | None = None
     new_key: str | None = None
@@ -404,10 +422,14 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 75
-    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (STATE_DIR / "prepare.lock").open("a") as running:
-        fcntl.flock(running, fcntl.LOCK_EX)
+    running = one_at_a_time()
+    try:
+        if not file_state.is_file(NODE_CONF):
+            print("haprion-node-prepare: Haprion was removed from this node meanwhile")
+            return 0
         return prepare(manager, new_key)
+    finally:
+        os.close(running)
 
 
 def prepare(manager: str | None, new_key: str | None) -> int:
@@ -433,6 +455,7 @@ def prepare(manager: str | None, new_key: str | None) -> int:
     except (Refused, UnicodeDecodeError) as refused:
         print(f"haprion-node-prepare: {refused}", file=sys.stderr)
         return 64
+    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     answers_file = STATE_DIR / "prepare.env"
     answers_file.touch(mode=0o600)
     answers_file.chmod(0o600)

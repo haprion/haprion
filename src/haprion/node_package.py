@@ -174,9 +174,11 @@ DEPENDS = (
 # does not leave the package half installed: the message says what to run.
 # Step 4 is not run from here - it installs packages, and dpkg holds the lock -
 # but when the package brings another step than the one that last ran, a unit
-# is started that waits for apt to end and then runs it (B617). A machine
-# without systemd running, or a start that is refused, gets the command to run
-# (B361). Asked inside `if`: as the last command of the `&&` list, a step
+# is started that waits for apt to end and then runs it (B617). Only on an
+# upgrade, which dpkg says by naming the version before (`$2`): a node restore
+# puts node.conf in place, installs the package on a new machine and runs the
+# step itself. A machine without systemd running, or a start that is refused,
+# gets the command to run (B361). Asked inside `if`: as the last command of the `&&` list, a step
 # that differs - the answer, not a failure - set off node-lib.sh's trap for a
 # failed command, and the upgrade printed an ERROR line above the advice (lab
 # 26-10-27, 0.99.1 -> 0.99.2).
@@ -191,7 +193,7 @@ if [ "$1" = configure ]; then
             || echo "{PACKAGE}: the record of its scripts was not written; run  sudo dpkg-reconfigure {PACKAGE}" >&2
         bash -c '. {INSTALL_DIR}/node-lib.sh && . {INSTALL_DIR}/node-installation.sh \\
             && if node_prepared_by {INSTALL_DIR}; then exit 0; else exit 1; fi' \\
-            || if [ -d /run/systemd/system ] && systemctl daemon-reload \\
+            || if [ -n "$2" ] && [ -d /run/systemd/system ] && systemctl daemon-reload \\
                 && systemctl start --no-block {PREPARE_UNIT}; then
                 echo "{PACKAGE}: preparing this node again when apt has ended; follow it with  sudo journalctl -fu haprion-node-prepare"
             else

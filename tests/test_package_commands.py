@@ -233,6 +233,7 @@ def node_scripts() -> list[Path]:
         if source.startswith("install/")
         and "/apt-keys/" not in source
         and "/sysusers/" not in source
+        and not source.endswith(".service")
     ]
 
 

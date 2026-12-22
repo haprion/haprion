@@ -184,6 +184,7 @@ class CommandFixture(unittest.TestCase):
             mock.patch.object(PREPARE, "INSTALL", self.install),
             mock.patch.object(PREPARE, "NODE_CONF", self.node_conf),
             mock.patch.object(PREPARE, "STATE_DIR", self.state),
+            mock.patch.object(PREPARE, "RUN_LOCK", self.root / "run.lock"),
             mock.patch.object(PREPARE.os, "geteuid", return_value=0),
         ]
         for patch in patches:
@@ -332,8 +333,7 @@ class AfterAnUpgrade(CommandFixture):
         """A `--manager` run by hand meanwhile would otherwise get this run's answers."""
 
         self.step(0)
-        self.state.mkdir(mode=0o700)
-        holder = self.hold(self.state / "prepare.lock", "flock")
+        holder = self.hold(PREPARE.RUN_LOCK, "flock")
         done: list[int] = []
         runner = threading.Thread(target=lambda: done.append(PREPARE.main([])))
         runner.start()
@@ -351,6 +351,61 @@ class AfterAnUpgrade(CommandFixture):
         self.assertIn(
             'MANAGER_HOST="mgr-new.example.com"', (self.state / "prepare.env").read_text()
         )
+
+    def test_a_node_removed_while_the_run_waited_is_left_alone(self) -> None:
+        seen = self.step(0)
+        holder = self.hold(PREPARE.RUN_LOCK, "flock")
+        done: list[int] = []
+        runner = threading.Thread(target=lambda: done.append(PREPARE.main(["--after-upgrade"])))
+        runner.start()
+        self.addCleanup(runner.join)
+        runner.join(0.5)
+        self.assertEqual(done, [])
+        self.node_conf.unlink()
+        assert holder.stdin is not None
+        holder.stdin.close()
+        runner.join(15)
+        self.assertEqual((done, seen.exists(), self.state.exists()), ([0], False, False))
+
+    def test_a_removal_holds_the_lock_and_a_listing_does_not_ask_for_it(self) -> None:
+        """Codex review 26-12-22: a removal right after `apt upgrade` raced the run."""
+
+        removal = self.root / "node-remove"
+        removal.write_text(
+            "import fcntl, os, sys\n"
+            "lock = os.open(os.environ['PREPARE_LOCK'], os.O_RDWR | os.O_CREAT)\n"
+            "try:\n"
+            "    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "except BlockingIOError:\n"
+            "    print('held', sys.argv[1:])\n"
+            "else:\n"
+            "    print('free', sys.argv[1:])\n"
+        )
+        for arguments, said in ((["--yes"], "held ['--yes']"), ([], "free []")):
+            with self.subTest(arguments):
+                done = subprocess.run(  # fixed interpreter, the command itself as root sees it
+                    [
+                        sys.executable,
+                        "-c",
+                        "import os, sys, runpy\n"
+                        "os.geteuid = lambda: 0\n"
+                        "sys.argv = sys.argv[1:]\n"
+                        "runpy.run_path(sys.argv[0], run_name='__main__')\n",
+                        str(SCRIPT),
+                        "--remove",
+                        *arguments,
+                    ],
+                    env={
+                        **os.environ,
+                        "HAPRION_NODE_INSTALL": str(self.install),
+                        "PREPARE_LOCK": str(self.root / "removal.lock"),
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=30,
+                )
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, said), done.stderr)
 
     def test_the_unit_runs_it_and_is_the_package_s(self) -> None:
         unit = (INSTALL / "node" / node_package.PREPARE_UNIT).read_text()

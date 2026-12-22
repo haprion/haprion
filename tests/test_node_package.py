@@ -336,7 +336,9 @@ class ThePostinstAsksWhetherTheStepRan(unittest.TestCase):
     """0.99.1 -> 0.99.2 in the lab: a step that differs printed an ERROR line from
     node-lib.sh's trap above the advice, for what is the answer and not a failure."""
 
-    def postinst(self, *, current: bool, started: bool) -> tuple[str, str, list[str]]:
+    def postinst(
+        self, *, current: bool, started: bool, before: str = "1.4.0"
+    ) -> tuple[str, str, list[str]]:
         """The part after the question, run with a stand-in for it and for systemctl."""
 
         script = node_package.POSTINST
@@ -351,7 +353,15 @@ class ThePostinstAsksWhetherTheStepRan(unittest.TestCase):
                 (root / name).write_text(f"#!/bin/sh\n{body}\n")
                 (root / name).chmod(0o755)
             done = subprocess.run(
-                ["/bin/sh", "-e", "-c", part.replace("/run/systemd/system", raw)],
+                [
+                    "/bin/sh",
+                    "-e",
+                    "-c",
+                    part.replace("/run/systemd/system", raw),
+                    "postinst",
+                    "configure",
+                    before,
+                ],
                 capture_output=True,
                 text=True,
                 check=True,
@@ -375,6 +385,13 @@ class ThePostinstAsksWhetherTheStepRan(unittest.TestCase):
     def test_a_unit_that_cannot_be_started_leaves_the_command(self) -> None:
         said, refused, _ = self.postinst(current=False, started=False)
         self.assertEqual(said, "")
+        self.assertIn("run  sudo haprion-node-prepare", refused)
+
+    def test_an_installation_on_a_restored_node_starts_nothing(self) -> None:
+        """Codex review 26-12-22: a restore puts node.conf there first, and runs the step itself."""
+
+        said, refused, asked = self.postinst(current=False, started=True, before="")
+        self.assertEqual((said, asked), ("", []))
         self.assertIn("run  sudo haprion-node-prepare", refused)
 
     def test_the_same_step_starts_nothing(self) -> None:

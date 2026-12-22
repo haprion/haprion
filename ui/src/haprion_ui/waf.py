@@ -777,7 +777,18 @@ def build_findings(
     for (cluster, name), findings in sorted(grouped.items()):
         document = drafted.get((cluster, name)) or stored.get((cluster, name), "")
         mode, patching = object_modes(document)
-        findings = [f for f in findings if (patching if f.patch else mode) != "off"]
+        #
+        # The installation's own rules, a body that cannot be read, are in both
+        # engines, so such a match is shown while either is on (review
+        # 2026-12-22, V06).
+        #
+        running = {True: patching != "off", False: mode != "off"}
+        findings = [
+            f
+            for f in findings
+            if running[bool(f.patch)]
+            or (f.rule // 1000 == crs.ENGINE_RULE_FILE and any(running.values()))
+        ]
         if not findings:
             continue
         judged, clients = verdicts.get((cluster, name), (0, 0))

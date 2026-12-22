@@ -155,6 +155,15 @@ class WhatIsShownAsAFinding(unittest.TestCase):
         self.assertEqual(shown.message, crs.engine_catalog()[190002].message)
         self.assertEqual(shown.allow_href, "")
 
+    def test_it_is_shown_while_either_engine_is_on(self) -> None:
+        """Review 2026-12-22, V06: virtual patching refused the request, with the rule set off."""
+
+        off = LOGGING.replace("mode: log", "mode: 'off'")
+        unreadable = finding(190002, "", ("/api",), matched="")
+        [card] = self.build(unreadable, finding(), stored=off + "  virtual_patching: block\n")
+        self.assertEqual([shown.rule for shown in card.findings], [190002])
+        self.assertEqual(self.build(unreadable, stored=off), [])
+
     def test_a_rule_the_catalog_does_not_know_is_still_shown(self) -> None:
         [card] = self.build(finding(999999, "", ("/x",)))
         self.assertEqual(

@@ -2153,7 +2153,7 @@ previous source, until a fetch from the new one succeeds.
 can keep its format and change what it says, and the refresh sends a list to every cluster at once. A
 version that covers more than twice the addresses of the last one from the same source, and more than
 65 536 more, is held: the row says how far it grew, such as *Held: IPv4 addresses grew from 15 000 000 to
-120 000 000; the last one is kept*, and **Accept** sends it. IPv6 is counted in /64 networks. A large list
+120 000 000; the last one is kept*, *Needs attention* lists it, and **Accept** sends it. IPv6 is counted in /64 networks. A large list
 varies by a few per cent between versions, so a real list does not get near this. A later fetch that comes
 back within reach replaces the held version as any fetch does. A list's first fetch, and the first from a
 new URL, are not compared.

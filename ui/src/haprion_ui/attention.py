@@ -1311,14 +1311,36 @@ def from_blocklists(
     failure refuses nobody new and lets nobody through who was refused; it is a
     warning. The list kept is the variant, so an acknowledged row comes back
     after the next good fetch fails in its turn. A list that has never been
-    fetched refuses nobody, and is said at the first failure. A list Settings
-    no longer defines says nothing.
+    fetched refuses nobody, and is said at the first failure. A version held
+    for growing too far waits for *Accept*, so it is said at once (B632); the
+    list kept is its variant, since the source's next version is held anew. A
+    list Settings no longer defines says nothing.
     """
 
     every = {row.name: timedelta(hours=row.every_hours) for row in listed}
     items: list[Item] = []
     for state in sorted(states, key=lambda row: row.name):
-        if state.name not in every or state.failed_at is None:
+        if state.name not in every:
+            continue
+        if state.held_at is not None:
+            kept = state.fetched_at.astimezone(UTC).isoformat() if state.fetched_at else "never"
+            items.append(
+                Item(
+                    kind="blocklist",
+                    severity="warning",
+                    cluster=None,
+                    subject=state.name,
+                    message=(
+                        f"a new version is held until somebody accepts it: {state.held_reach}; "
+                        "the last one is kept"
+                    ),
+                    since=state.held_at,
+                    link="/settings#blocklists",
+                    variant=f"held {kept}",
+                )
+            )
+            continue
+        if state.failed_at is None:
             continue
         if state.failed_at != state.attempted_at:
             continue
@@ -1505,7 +1527,8 @@ def from_virtual_patching(state: VpatchState | None, *, now: datetime) -> list[I
 
     Judged as a blocklist is: the patches in force stay, so a failure is said
     once they are older than two intervals and at least a day, and patches
-    never fetched at the first failure. The reading is the poller's last one,
+    never fetched at the first failure. A version held for being much smaller
+    waits for *Accept*, and is said at once (B632). The reading is the poller's last one,
     so an old one says nothing here. With the feature off nothing is fetched,
     and nothing is wrong.
     """
@@ -1522,6 +1545,13 @@ def from_virtual_patching(state: VpatchState | None, *, now: datetime) -> list[I
             "its refresh timer may have stopped"
         )
         variant = "late"
+    elif state.held_at is not None:
+        since = state.held_at
+        message = (
+            "a new version is held until somebody accepts it: "
+            f"{state.held_patches} patches, against {state.patches} in force"
+        )
+        variant = f"held {state.held_version}"
     elif failed and (
         state.fetched_at is None
         or now - state.fetched_at > max(BLOCKLIST_INTERVALS * every, BLOCKLIST_STALE)

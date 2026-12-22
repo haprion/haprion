@@ -1657,6 +1657,24 @@ class NeedsAttention(unittest.TestCase):
                     )
                     self.assertEqual(len(items), said)
 
+    def test_a_held_version_is_said_at_once_and_stays_acknowledged_while_the_list_is_kept(
+        self,
+    ) -> None:
+        """B632: it waits for *Accept*; the next version held over the same list is the same row."""
+
+        reach = "IPv4 addresses grew from 15 000 000 to 120 000 000"
+        rows = []
+        for hours in (1, 25):
+            at = NOW + timedelta(hours=hours)
+            state = state_row(attempted_at=at, held_at=at, held_reach=reach)
+            (item,) = attention.from_blocklists([blocklist_row()], [state], now=at)
+            rows.append(item)
+        self.assertEqual(
+            rows[0].message,
+            f"a new version is held until somebody accepts it: {reach}; the last one is kept",
+        )
+        self.assertEqual(rows[0].key, rows[1].key)
+
     def test_a_list_never_fetched_is_said_at_once(self) -> None:
         state = state_row(fetched_at=None, attempted_at=NOW, failed_at=NOW, error="no address")
         self.assertEqual(

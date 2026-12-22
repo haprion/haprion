@@ -77,6 +77,16 @@ class NeedsAttention(unittest.TestCase):
         )
         self.assertEqual(item.message, "the patches have never been fetched: no answer")
 
+    def test_a_held_version_is_said_at_once(self) -> None:
+        """B632: until somebody accepts it, no new patch is taken."""
+
+        (item,) = self.items(NOW, held_at=NOW, held_version="18.0", held_patches=90)
+        self.assertEqual(
+            item.message,
+            "a new version is held until somebody accepts it: 90 patches, against 224 in force",
+        )
+        self.assertEqual((item.link, item.variant), ("/settings#virtual-patching", "held 18.0"))
+
     def test_a_refresh_that_stands_still_is_said_after_its_interval_and_an_hour(self) -> None:
         self.assertEqual(self.items(NOW + timedelta(hours=5)), [])
         (item,) = self.items(NOW + timedelta(hours=5, minutes=1))

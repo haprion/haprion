@@ -37,7 +37,11 @@ from haprion.proxy_model import (
 
 from haprion_ui import objects
 from haprion_ui.db import CounterScope, VpatchRule, WafCounted, WafCountedPart
-from haprion_ui.preview import canonical_waf, canonical_waf_exception
+from haprion_ui.preview import (
+    canonical_patch_exception,
+    canonical_waf,
+    canonical_waf_exception,
+)
 
 #
 # The rule set's files by number, as a person would name what each detects
@@ -764,7 +768,9 @@ def build_findings(
                 requests=row.requests,
                 clients=row.clients,
                 last_seen=row.last_seen,
-                in_draft=bool(_covering(row, pending)),
+                in_draft=any(
+                    e.covers(row.rule_id, row.field, row.paths, row.patch) for e in pending
+                ),
                 allow_href=_allow_href(row.cluster, row.object, row),
                 ineffective=ineffective,
                 observed=not row.patch and bool(getattr(row, "observed", False)),
@@ -1043,6 +1049,14 @@ def by_object(
     return list(grouped.items())
 
 
+def _carried(text: str) -> list[Any]:
+    try:
+        listed = json.loads(text or "[]")
+    except ValueError:
+        return []
+    return listed if isinstance(listed, list) else []
+
+
 def form_exceptions(
     cluster: str,
     name: str,
@@ -1050,6 +1064,9 @@ def form_exceptions(
     published_document: str,
     rules: Mapping[int, Any],
     reads: Mapping[int, crs.Reads] | None = None,
+    *,
+    carried_patches: str = "",
+    patches: Mapping[str, VpatchRule] | None = None,
 ) -> list[ExceptionRow]:
     """The exceptions the editor is about to publish, as the WAF page shows them.
 
@@ -1057,40 +1074,36 @@ def form_exceptions(
     list is what Save and publish would send - not what is stored. An exception
     the published object lacks is marked, so the person sees what is new before
     they publish it (26-10-03). One that lets nothing through is marked as the
-    page marks it (`reads`, B605).
+    page marks it (`reads`, B605). `carried_patches` is virtual patching's own
+    field, listed after CRS's (B628); a row's `index` is its place in its list.
     """
 
-    try:
-        listed = json.loads(carried or "[]")
-    except ValueError:
-        return []
-    if not isinstance(listed, list):
-        return []
     published = object_exceptions(published_document) or ()
     rows = []
-    for index, item in enumerate(listed):
-        parsed = _exceptions_from({"exceptions": [item]})
-        if not parsed:
-            continue
-        exception = parsed[0]
-        rule = rules.get(exception.rule)
-        kind_name, explanation = kind(exception.rule // 1000)
-        rows.append(
-            ExceptionRow(
-                cluster=cluster,
-                name=name,
-                exception=exception,
-                kind=kind_name,
-                explanation=explanation,
-                message=rule.message
-                if rule is not None and rule.message
-                else f"Rule {exception.rule}",
-                severity=rule.severity if rule is not None else "",
-                in_draft=exception not in published,
-                index=index,
-                unread=_said_unread(exception, reads),
+    for key, text in (("exceptions", carried), ("patch_exceptions", carried_patches)):
+        for index, item in enumerate(_carried(text)):
+            parsed = _exceptions_from({key: [item]})
+            if not parsed:
+                continue
+            exception = parsed[0]
+            kind_name, explanation, message, severity, cves = describe(
+                exception.rule, rules.get(exception.rule), exception.patch, patches
             )
-        )
+            rows.append(
+                ExceptionRow(
+                    cluster=cluster,
+                    name=name,
+                    exception=exception,
+                    kind=kind_name,
+                    explanation=explanation,
+                    message=message,
+                    severity=severity,
+                    cves=cves,
+                    in_draft=exception not in published,
+                    index=index,
+                    unread=_said_unread(exception, reads),
+                )
+            )
     return rows
 
 
@@ -1471,9 +1484,8 @@ def _said(name: str, item: Any, beside: WafException | None = None) -> str:
 
 
 def _canonical_item(item: dict[str, Any]) -> dict[str, Any]:
-    if "patch" in item:
-        return {key: value for key, value in item.items() if value not in (None, "", [])}
-    return dict(canonical_waf_exception(item))
+    written = canonical_patch_exception if "patch" in item else canonical_waf_exception
+    return dict(written(item))
 
 
 def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any]) -> ExceptionPlan:

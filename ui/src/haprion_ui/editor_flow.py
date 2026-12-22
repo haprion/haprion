@@ -738,6 +738,10 @@ def editor_page(
         if result.document and not dns_form
         else []
     )
+    patches: dict[str, db.VpatchRule] = {}
+    if fields.get("waf_patch_exceptions"):
+        with request.app.state.pool.connection() as connection:
+            patches = {entry.name: entry for entry in db.vpatch_rules(connection)}
     return TEMPLATES.TemplateResponse(
         request,
         "editor.html",
@@ -832,6 +836,8 @@ def editor_page(
                 stored.document if stored is not None else "",
                 crs.installed_catalog() if fields.get("waf_exceptions") else {},
                 crs.installed_reads() if fields.get("waf_exceptions") else None,
+                carried_patches=str(fields.get("waf_patch_exceptions", "") or ""),
+                patches=patches,
             ),
             "probe": report,
             #

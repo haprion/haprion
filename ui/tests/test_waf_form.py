@@ -13,7 +13,7 @@ import yaml
 from haprion.proxy_model import ModelError, load_written
 
 from haprion_ui import waf
-from haprion_ui.db import ClusterObjects, FeatureSwitch, ProxyDraft
+from haprion_ui.db import ClusterObjects, FeatureSwitch, ProxyDraft, VpatchRule
 from haprion_ui.form_groups import form_groups
 from haprion_ui.preview import DEFAULTS, build_document, form_from_document
 from haprion_ui.templates import TEMPLATES
@@ -820,6 +820,37 @@ class TheGroupOnTheEditor(EditorTestCase):
         self.assertEqual(json.loads(carried.replace("&#34;", '"').replace("&quot;", '"')), [other])
         self.assertEqual(self.saved, [], "removed from the form, not saved")
         self.assertNotIn("lines of YAML", text, "a change, not a question: no verdict")
+
+    def test_a_patch_let_through_is_listed_in_words_and_removed_from_its_own_list(self) -> None:
+        """B628: beside the rule set's, by the patch's name; `p0` is the first of the patches."""
+
+        self.vpatch_rules = [
+            VpatchRule(
+                name="vpatch-CVE-2099-0001",
+                label="Example Shop - SQL injection in the search",
+                description="",
+                cves=["CVE-2099-0001"],
+                changed_at=OBSERVED,
+            )
+        ]
+        fields = {
+            "waf_mode": "log",
+            "waf_patching": "block",
+            "waf_exceptions": json.dumps([EXCEPTION]),
+            "waf_patch_exceptions": json.dumps(
+                [{"patch": "vpatch-CVE-2099-0001", "paths": ["/search"], "by": "admin"}]
+            ),
+        }
+        rows = self.post(action="check", **fields).text
+        rows = rows.split('class="node-table form-exception-table"', 1)[1].split("</table>", 1)[0]
+        self.assertIn("Example Shop: SQL injection in the search", rows)
+        self.assertIn("CVE-2099-0001", rows)
+        self.assertIn('name="drop_exception" value="0"', rows)
+        self.assertIn('name="drop_exception" value="p0"', rows)
+        without = self.post(action="check", drop_exception="p0", **fields).text
+        self.assertIn('name="waf_patch_exceptions" value=""', without)
+        self.assertIn("942100", without.split('name="waf_exceptions" value="', 1)[1][:80])
+        self.assertEqual(self.saved, [])
 
     def test_the_group_opens_when_the_waf_page_sent_the_person(self) -> None:
         document = stored("waf:\n  mode: log\n")

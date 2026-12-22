@@ -52,6 +52,7 @@ SAYS = {
         "node_event_state": "the nodes' events",
         "package_waiting": "packages waiting",
         "search_entry": "search index",
+        "vpatch_rule": "caches it fills",
     },
 }
 

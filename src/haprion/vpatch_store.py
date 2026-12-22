@@ -272,6 +272,13 @@ def release_held(directory: Path = STATE) -> None:
         (directory / f"{name}{HELD_SUFFIX}").unlink(missing_ok=True)
 
 
+def check_time(held_at: str) -> None:
+    try:
+        datetime.fromisoformat(held_at)
+    except ValueError as exc:
+        raise StoreError("held_at is not a time this state wrote") from exc
+
+
 def request_accept(held_at: str, directory: Path = STATE) -> None:
     """Ask the next pass to send the version held at `held_at` (*Accept*).
 
@@ -279,10 +286,7 @@ def request_accept(held_at: str, directory: Path = STATE) -> None:
     the time names the version that was shown.
     """
 
-    try:
-        datetime.fromisoformat(held_at)
-    except ValueError as exc:
-        raise StoreError("held_at is not a time this state wrote") from exc
+    check_time(held_at)
     atomic_file.write(directory / ACCEPT_FILE, held_at.encode("ascii"), mode=0o600)
 
 
@@ -295,14 +299,14 @@ def accept_requested(state: State, now: str, directory: Path = STATE) -> State:
     except FileNotFoundError:
         return state
     held = _read(directory, HELD_SUFFIX)
-    if held is not None and _same_moment(state.held_at, asked):
+    if held is not None and same_moment(state.held_at, asked):
         state = keep(held, state, now, directory)
         write_state(state, directory)
     path.unlink(missing_ok=True)
     return state
 
 
-def _same_moment(held_at: str | None, asked: str) -> bool:
+def same_moment(held_at: str | None, asked: str) -> bool:
     if held_at is None:
         return False
     try:

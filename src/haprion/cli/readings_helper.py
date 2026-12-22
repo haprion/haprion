@@ -23,9 +23,9 @@ object listing may be unchanged since. Which readings exist is fixed here. A
 null cluster asks for the manager's own readings: `cert_list` (B304), which
 every pass makes whether or not a cluster exists yet, `receiver_fetches`
 (B498), when each certificate receiver last fetched, and `blocklist_states`
-(B500), what the blocklist timer last did with each list, and `list_files`
+(B500), what the blocklist timer last did with each list, `list_files`
 (B534), the path lists and blocklist definitions root keeps, by revision and
-digest.
+digest, and `vpatch_state` (B628), the virtual patches' settings, state and names.
 """
 
 from __future__ import annotations
@@ -52,6 +52,7 @@ from haprion.cli import (
     objects_helper,
     receiver_fetches_helper,
     regeneration_helper,
+    vpatch_state_helper,
 )
 from haprion.config import DEFAULT_POLICY_PATH
 from haprion.envelope import envelope
@@ -95,6 +96,7 @@ READINGS: Mapping[str, Helper] = {
     receiver_fetches_helper.OPERATION: receiver_fetches_helper.main,
     blocklist_states_helper.OPERATION: blocklist_states_helper.main,
     list_files_helper.OPERATION: list_files_helper.main,
+    vpatch_state_helper.OPERATION: vpatch_state_helper.main,
 }
 #
 # The readings that answer for the manager when the cluster is null. Each of
@@ -107,6 +109,7 @@ MANAGER_READINGS: frozenset[str] = frozenset(
         receiver_fetches_helper.OPERATION,
         blocklist_states_helper.OPERATION,
         list_files_helper.OPERATION,
+        vpatch_state_helper.OPERATION,
     }
 )
 

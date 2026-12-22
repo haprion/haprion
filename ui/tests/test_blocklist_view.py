@@ -171,7 +171,10 @@ class ThePollerReading(unittest.TestCase):
         run = manager_readings(STATES)
         recorded = self.poll(run)
 
-        self.assertEqual(sorted(run.asked[0]), ["blocklist_states", "cert_list", "list_files"])
+        self.assertEqual(
+            sorted(run.asked[0]),
+            ["blocklist_states", "cert_list", "list_files", "vpatch_state"],
+        )
         self.assertEqual(run.asked[0]["blocklist_states"], {})
         (states,) = recorded.call_args.args[1:]
         self.assertEqual([state.name for state in states], ["community", "drop"])

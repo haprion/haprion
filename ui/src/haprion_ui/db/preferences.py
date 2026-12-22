@@ -62,6 +62,21 @@ def set_feature_switch(
         return cursor.rowcount == 1
 
 
+def set_feature_remembered(
+    connection: Connection[Any], *, name: str, remembered: Mapping[str, Any], actor: str
+) -> bool:
+    """Keep something else with a switch, as it stands on or off; whether it was another value."""
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "update feature_switch "
+            "   set remembered = %(remembered)s, updated_by = %(actor)s "
+            " where name = %(name)s and remembered is distinct from %(remembered)s",
+            {"name": name, "remembered": Jsonb(dict(remembered)), "actor": actor},
+        )
+        return cursor.rowcount == 1
+
+
 @dataclass(frozen=True, slots=True)
 class StatusAccess:
     """One network allowed to ask `/status/` what needs doing (B274)."""

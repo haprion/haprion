@@ -1249,6 +1249,85 @@ def record_list_files(pool: Any, completed: Any, *, asked: str, at: datetime) ->
         logger.warning("list files were not recorded: %s", exc)
 
 
+def record_vpatch_state(pool: Any, completed: Any, *, asked: str, at: datetime) -> None:
+    """The virtual patches as the manager has them (B628), into `vpatch_state` and `vpatch_rule`.
+
+    Asked with the certificates, as the blocklist states are. The patches come
+    only when they are others than the ones written before (`_known_patches`).
+    A reading that did not answer leaves the rows as they were. Never raises.
+    """
+
+    reading = _judge(
+        completed, cluster=None, operation="vpatch_state", accept_partial=False, asked=asked
+    )
+    if reading["outcome"] != "done":
+        logger.warning(
+            "virtual patching: %s%s",
+            reading["outcome"],
+            f" ({reading['poll_error']})" if reading.get("poll_error") else "",
+        )
+        return
+
+    def when(value: Any) -> datetime | None:
+        return (
+            datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+        )
+
+    try:
+        found = reading["result"]
+        held = found["held"] or {"at": None, "version": "", "patches": 0}
+        state = db.VpatchState(
+            enabled=found["enabled"],
+            every_hours=found["every_hours"],
+            attempted_at=when(found["attempted_at"]),
+            fetched_at=when(found["fetched_at"]),
+            failed_at=when(found["failed_at"]),
+            failure=found["failure"],
+            error=found["error"],
+            version=found["version"],
+            taken_at=when(found["taken_at"]),
+            patches=found["patches"],
+            rules=found["rules"],
+            held_at=when(held["at"]),
+            held_version=held["version"],
+            held_patches=held["patches"],
+            seen_at=at,
+        )
+        listed = found["listed"]
+        rules = (
+            None
+            if listed is None
+            else [
+                db.VpatchRule(
+                    name=entry["name"],
+                    label=entry["label"],
+                    description=entry["description"],
+                    cves=list(entry["cves"]),
+                )
+                for entry in listed
+            ]
+        )
+        with pool.connection() as connection:
+            db.record_vpatch(connection, state, rules)
+            connection.commit()
+    except Exception as exc:  # noqa: BLE001 - read again on the next cycle
+        logger.warning("virtual patching was not recorded: %s", exc)
+
+
+def _known_patches(pool: Any) -> dict[str, str]:
+    """When the patches in the database were taken, for the reading to leave them out; empty to have them."""
+
+    try:
+        with pool.connection() as connection:
+            state = db.vpatch_state(connection)
+    except Exception as exc:  # noqa: BLE001 - the reading is made without it, and says more
+        logger.warning("virtual patching: the known patches were not read: %s", exc)
+        return {}
+    if state is None or state.taken_at is None:
+        return {}
+    return {"known_taken_at": state.taken_at.isoformat()}
+
+
 def _known_path_lists(pool: Any) -> list[str]:
     """The names of the path lists the database has: the reading gives content for the others."""
 
@@ -1271,8 +1350,9 @@ def poll_manager(
 
     With `fetches`, the receivers' fetches are asked in the same call and
     recorded on their own (`ReceiverFetchWatch`); with `blocklists`, so is
-    what the blocklist timer last did (`record_blocklist_states`) and the files
-    root keeps for the lists (`record_list_files`).
+    what the blocklist timer last did (`record_blocklist_states`), the files
+    root keeps for the lists (`record_list_files`) and the virtual patches
+    (`record_vpatch_state`).
     """
 
     sources: tuple[Source, ...] = (MANAGER_CERTIFICATES,)
@@ -1283,6 +1363,7 @@ def poll_manager(
         )
     if blocklists:
         known = _known_path_lists(pool)
+        patches = _known_patches(pool)
         sources += (
             Source("blocklist_states", None, _record_nothing, reading=lambda _extra: {}),
             Source(
@@ -1291,6 +1372,7 @@ def poll_manager(
                 _record_nothing,
                 reading=lambda _extra: {"known_path_lists": known},
             ),
+            Source("vpatch_state", None, _record_nothing, reading=lambda _extra: dict(patches)),
         )
     at = datetime.now(UTC)
     asked, answered = _local_readings(pool, None, sources, readings)
@@ -1305,6 +1387,10 @@ def poll_manager(
             record_list_files(pool, answered["list_files"](None, asked), asked=asked, at=at)
         except Exception as exc:  # noqa: BLE001 - one failure is one log line
             logger.warning("list files: the readings helper gave no answer: %s", exc)
+        try:
+            record_vpatch_state(pool, answered["vpatch_state"](None, asked), asked=asked, at=at)
+        except Exception as exc:  # noqa: BLE001 - one failure is one log line
+            logger.warning("virtual patching: the readings helper gave no answer: %s", exc)
     if fetches is not None:
         try:
             fetches.record(pool, answered["receiver_fetches"](None, asked), asked=asked, at=at)

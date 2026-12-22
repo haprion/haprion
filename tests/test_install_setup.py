@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 from typing import ClassVar
 
-from haprion import blocklist_store, config, path_lists, traffic_collector
+from haprion import blocklist_store, config, path_lists, traffic_collector, vpatch_store
 from haprion.cli.cluster_config import main as cluster_config_main
 from haprion.cluster_definition import sudoers_with
 from haprion.config import ConfigError, load_policy, load_registry, load_runtime_config
@@ -1222,6 +1222,7 @@ class TheWorkersSandboxOpensWhatItsHelpersWrite(unittest.TestCase):
     WRITES = {
         "haprion-blocklist-apply-helper": (blocklist_store.DEFINITIONS, blocklist_store.STATE),
         "haprion-path-list-apply-helper": (path_lists.DIRECTORY,),
+        "haprion-vpatch-apply-helper": (vpatch_store.SETTINGS.parent, vpatch_store.STATE),
     }
 
     def test_every_directory_a_helper_writes_is_open(self) -> None:

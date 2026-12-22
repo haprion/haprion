@@ -47,6 +47,7 @@ from haprion.cli import (
     node_restore_ask,
     server_state_helper,
     socket_ask,
+    vpatch_apply_helper,
 )
 from haprion.status_collect import STATUS_TIMEOUT_SECONDS
 
@@ -436,6 +437,39 @@ class ApplyingABlocklist(unittest.TestCase):
                 request_id=REQUEST,
                 payload={"name": "crowdsec", "revision": 3},
             )
+
+
+class ApplyingVirtualPatching(unittest.TestCase):
+    """B628: `vpatch_apply` carries the settings whole, or a held version's time alone."""
+
+    def prepare(self, payload: dict[str, object]) -> operations.Prepared:
+        return operations.prepare(
+            operation="vpatch_apply", cluster=None, request_id=REQUEST, payload=payload
+        )
+
+    def test_the_settings_and_accept_are_the_helper_s_requests(self) -> None:
+        for payload in (
+            {"enabled": True, "every_hours": 8},
+            {"accept": "2026-12-22T06:00:02+00:00"},
+        ):
+            with self.subTest(payload=payload):
+                prepared = self.prepare(payload)
+                self.assertEqual(prepared.argv[-1], vpatch_apply_helper.HELPER)
+                self.assertEqual(json.loads(prepared.request)["parameters"], payload)
+
+    def test_anything_else_is_refused(self) -> None:
+        for payload in (
+            {},
+            {"enabled": True},
+            {"enabled": True, "every_hours": 6},
+            {"enabled": "on", "every_hours": 4},
+            {"accept": "yesterday"},
+            {"accept": None},
+            {"accept": "2026-12-22T06:00:02+00:00", "enabled": True, "every_hours": 4},
+            {"enabled": True, "every_hours": 4, "source": "https://example.com"},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(operations.BadPayload):
+                self.prepare(payload)
 
 
 class ImportingACaCertificate(unittest.TestCase):

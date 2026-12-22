@@ -72,7 +72,8 @@
               "handwritten",
               "receiver_fetches",
               "blocklist_states",
-              "list_files"
+              "list_files",
+              "vpatch_state"
             ]
           },
           "additionalProperties": {

@@ -175,6 +175,10 @@ _OPERATION_OUTCOMES = {
     #
     "blocklist_apply": frozenset({"done", "failed", "blocked"}),
     #
+    # `vpatch_apply` (B628) writes one file or refuses to, as a blocklist's does.
+    #
+    "vpatch_apply": frozenset({"done", "failed"}),
+    #
     # `path_list_apply` (B532) writes one list or refuses to; no node is touched.
     #
     "path_list_apply": frozenset({"done", "failed"}),

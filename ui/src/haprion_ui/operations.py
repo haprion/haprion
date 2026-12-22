@@ -35,6 +35,7 @@ from haprion import (
     ndes_profiles,
     node_enrollment,
     path_lists,
+    vpatch_store,
 )
 from haprion.cert_receiver import SECRET_HASH
 from haprion.cli import (
@@ -59,6 +60,7 @@ from haprion.cli import (
     node_restore_helper,
     revert,
     server_state_helper,
+    vpatch_apply_helper,
 )
 from haprion.config import (
     CERTIFICATE_ID,
@@ -304,6 +306,7 @@ OPERATIONS = frozenset(
         "path_list_apply",
         "revert",
         "server_state",
+        "vpatch_apply",
     }
 )
 
@@ -322,6 +325,7 @@ CERTIFICATE_OPERATIONS = frozenset(
         "cert_receiver",
         "cert_import",
         "cert_request",
+        "vpatch_apply",
     }
 )
 
@@ -775,6 +779,35 @@ def _certificate_operation(
         return Prepared(
             argv=(dns_profiles.SUDO, *SUDO_FLAGS, blocklist_store.HELPER),
             request=request,
+        )
+
+    if operation == "vpatch_apply":
+        #
+        # The settings whole, or the time of a version the refresh held
+        # (*Accept*), alone. Nothing else decides what is fetched: the source is
+        # fixed in the engine.
+        #
+        _only(payload, "enabled", "every_hours", "accept")
+        accept = payload.get("accept")
+        try:
+            if "accept" in payload:
+                if not isinstance(accept, str) or len(payload) != 1:
+                    raise BadPayload("vpatch_apply's accept is the time a version was held, alone")
+                vpatch_store.check_time(accept)
+                settings = None
+            else:
+                settings = vpatch_store.checked_settings(
+                    payload.get("enabled"), payload.get("every_hours")
+                )
+        except vpatch_store.StoreError as exc:
+            raise BadPayload(f"vpatch_apply: {exc}") from exc
+        return Prepared(
+            argv=(vpatch_apply_helper.SUDO, *SUDO_FLAGS, vpatch_apply_helper.HELPER),
+            request=vpatch_apply_helper.build_request(
+                str(request_id),
+                settings=settings,
+                accept=accept if isinstance(accept, str) else None,
+            ),
         )
 
     if operation == "bmc_install":

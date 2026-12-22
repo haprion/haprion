@@ -145,7 +145,7 @@ class OneCallForTheLocalReadings(unittest.TestCase):
         self.assertEqual(answer["error"]["code"], "bad_input")
         self.assertIn("need a cluster: network", errors)
 
-    def test_the_eleven_are_the_poller_s_manager_local_readings(self) -> None:
+    def test_the_twelve_are_the_poller_s_manager_local_readings(self) -> None:
         self.assertEqual(
             sorted(readings_helper.READINGS),
             [
@@ -160,11 +160,12 @@ class OneCallForTheLocalReadings(unittest.TestCase):
                 "objects",
                 "receiver_fetches",
                 "regeneration",
+                "vpatch_state",
             ],
         )
         self.assertEqual(
             sorted(readings_helper.MANAGER_READINGS),
-            ["blocklist_states", "cert_list", "list_files", "receiver_fetches"],
+            ["blocklist_states", "cert_list", "list_files", "receiver_fetches", "vpatch_state"],
         )
 
 

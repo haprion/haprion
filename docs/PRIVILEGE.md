@@ -118,7 +118,7 @@ to it.
 |---|---|
 | web | `api_token`, `app_user`, `attention_ack`, `cluster_change`, `getting_started`, `protection_review_ack`, `proxy_draft`, `status_access` |
 | worker | `blocklist`, `dns_provider_profile`, `ndes_provider_profile`, `path_list` |
-| poller | `blocklist_state`, `list_file`, `node_event_state`, `package_waiting`, `search_entry` |
+| poller | `blocklist_state`, `list_file`, `node_event_state`, `package_waiting`, `search_entry`, `vpatch_rule` |
 | collector | nothing |
 
 No role may delete from the audit trail, the job queue, the sign-in attempts, metrics or traffic: those
@@ -163,7 +163,7 @@ never hold a transaction open across a CLI command.
   web cannot open and the helper opens only for the URL, authorization and username it was sealed for. The lists the timer keeps in `/var/lib/haprion/blocklists` are root's; the timer and
   the blocklist check helper read them.
 - The virtual patches are fetched by root's own timer, `haprion-vpatch-refresh`, as long as the feature is
-  on in `/etc/haprion/virtual-patching/settings.json`. The rules are somebody else's text, so the timer
+  on in `/etc/haprion/virtual-patching/settings.json`, which the worker's helper writes. The rules are somebody else's text, so the timer
   does not read them itself: the converter and the engine that tries them run in a unit of their own, as a
   dynamic user with no network and nothing it can write. What comes out is kept in
   `/var/lib/haprion/virtual-patching` and copied to each cluster's certificate tree, where the nodes
@@ -242,7 +242,7 @@ the caller dies. Once a helper has read its request, it moves that stream aside 
 | Reached by | Helpers |
 |---|---|
 | the poller, through sudo, read only | `haprion-status-helper`, `haprion-inventory-helper`, `haprion-readings-helper`, `haprion-cluster-list-helper` |
-| the worker, through sudo | deploy `haprion-deploy-helper`, certificate deploy `haprion-cert-deploy-helper`, revert `haprion-revert-helper`, changes publish `haprion-changes-publish-helper`, certificate issue `haprion-cert-issue-helper`, publish `haprion-cert-publish-helper`, target `haprion-cert-target-helper`, import `haprion-cert-import-helper`, request `haprion-cert-request-helper`, delete `haprion-cert-delete-helper`, NDES enrollment `haprion-cert-scep-helper`, DNS profile apply `haprion-dns-profile-apply-helper`, NDES profile apply `haprion-ndes-profile-apply-helper`, path list apply `haprion-path-list-apply-helper`, blocklist apply `haprion-blocklist-apply-helper`, server state `haprion-server-state-helper` |
+| the worker, through sudo | deploy `haprion-deploy-helper`, certificate deploy `haprion-cert-deploy-helper`, revert `haprion-revert-helper`, changes publish `haprion-changes-publish-helper`, certificate issue `haprion-cert-issue-helper`, publish `haprion-cert-publish-helper`, target `haprion-cert-target-helper`, import `haprion-cert-import-helper`, request `haprion-cert-request-helper`, delete `haprion-cert-delete-helper`, NDES enrollment `haprion-cert-scep-helper`, DNS profile apply `haprion-dns-profile-apply-helper`, NDES profile apply `haprion-ndes-profile-apply-helper`, path list apply `haprion-path-list-apply-helper`, blocklist apply `haprion-blocklist-apply-helper`, virtual patching `haprion-vpatch-apply-helper`, server state `haprion-server-state-helper` |
 | the worker, through a socket | `haprion-cert-receiver-helper.socket` (certificate receivers), `haprion-backup-job-helper.socket` (backup jobs), `haprion-node-restore-helper.socket` (node restore), `haprion-tls-helper.socket` (the interface certificate), `haprion-node-helper.socket` (nodes and clusters), `haprion-bmc-install-helper.socket` (installing a certificate on its BMC) |
 | the web, through a socket | `haprion-probe-helper.socket` (health probe), `haprion-resolve-helper.socket` (name lookup), `haprion-cert-export-helper.socket` (certificate export), `haprion-oidc-helper.socket` (sign-in), `haprion-ndes-server-helper.socket` (confirming an NDES server from its CA), `haprion-http01-check-helper.socket` (checking HTTP-01 for a name), `haprion-blocklist-check-helper.socket` (testing a blocklist and looking an address up in the kept lists), `haprion-block-api-helper.socket` (placing a block for an API token), `haprion-bmc-helper.socket` (checking and saving a certificate's BMC) |
 

@@ -5238,6 +5238,147 @@ class TheMetricTablesKeepWhatTheReaderReads(unittest.TestCase):
             self.assertEqual(_first(cursor), 0, "a monthly partition of the rollup is left behind")
 
 
+@unittest.skipUnless(DSN, "integration database is not configured")
+class VirtualPatchesInTheDatabase(unittest.TestCase):
+    """B628, 0139: the poller's rows, and a match kept under its patch's name."""
+
+    def connect(self, role_variable: str) -> psycopg.Connection:
+        return psycopg.connect(f"{DSN} user={os.environ[role_variable]}")
+
+    def setUp(self) -> None:
+        self.now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(
+            minutes=30
+        )
+        self.addCleanup(self.forget)
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            connection.execute("select waf_match_partition((%s::timestamptz)::date)", (self.now,))
+            connection.execute("select traffic_log_partition((%s::timestamptz)::date)", (self.now,))
+            connection.commit()
+
+    def forget(self) -> None:
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            for table in ("waf_match", "waf_finding_path", "waf_finding_client", "traffic_log"):
+                connection.execute(f"delete from {table} where cluster = 'vp-a'")  # noqa: S608 - fixed names
+            connection.execute("delete from vpatch_state")
+            connection.execute("delete from vpatch_rule")
+            connection.commit()
+
+    def match(
+        self, connection: psycopg.Connection, *, rule: int, patch: str, client: str = "192.0.2.1"
+    ) -> None:
+        connection.execute(
+            "insert into waf_match (event_id, cluster, node, occurred_at, request_id, object, "
+            "rule_id, field, matched, path, client, patch) values "
+            "(%s, 'vp-a', 'node-a', %s, %s, 'shop', %s, 'REQUEST_URI', '/x', '/x', %s, %s)",
+            (os.urandom(32), self.now, f"shop.v.{uuid4()}", rule, client, patch),
+        )
+
+    def state(self, **changed: Any) -> db.VpatchState:
+        fields: dict[str, Any] = {
+            "enabled": True,
+            "every_hours": 4,
+            "attempted_at": self.now,
+            "fetched_at": self.now,
+            "failed_at": None,
+            "failure": "",
+            "error": "",
+            "version": "17.8",
+            "taken_at": self.now,
+            "patches": 2,
+            "rules": 3,
+            "held_at": None,
+            "held_version": "",
+            "held_patches": 0,
+            "seen_at": self.now,
+        }
+        return db.VpatchState(**fields | changed)
+
+    def test_the_poller_s_reading_is_the_web_s_and_patches_left_out_stay(self) -> None:
+        rules = [
+            db.VpatchRule("vpatch-env-access", "Environment File - Exposure", "Access to .env", []),
+            db.VpatchRule("vpatch-CVE-2026-0001", "Shop - RCE", "One thing", ["CVE-2026-0001"]),
+        ]
+        later = self.state(attempted_at=self.now + timedelta(hours=4), failure="source", error="x")
+        with (
+            self.connect("HAPRION_UI_TEST_POLLER_ROLE") as poller_connection,
+            self.connect("HAPRION_UI_TEST_WEB_ROLE") as web,
+        ):
+            self.assertIsNone(db.vpatch_state(web))
+            web.rollback()
+            db.record_vpatch(poller_connection, self.state(), rules)
+            db.record_vpatch(poller_connection, later, None)
+            poller_connection.commit()
+            self.assertEqual(db.vpatch_state(poller_connection), later)
+            self.assertEqual(db.vpatch_state(web), later)
+            self.assertEqual(db.vpatch_rules(web), rules[::-1])
+            db.record_vpatch(poller_connection, self.state(version="17.9"), rules[:1])
+            poller_connection.commit()
+            self.assertEqual([rule.name for rule in db.vpatch_rules(web)], ["vpatch-env-access"])
+
+    def test_a_patch_s_matches_are_one_finding_by_its_name_beside_the_rule_set_s(self) -> None:
+        with self.connect("HAPRION_UI_TEST_COLLECTOR_ROLE") as connection:
+            self.match(connection, rule=0, patch="vpatch-CVE-2026-0001")
+            self.match(connection, rule=0, patch="vpatch-CVE-2026-0001", client="192.0.2.2")
+            self.match(connection, rule=0, patch="vpatch-env-access")
+            self.match(connection, rule=942100, patch="")
+            for index, (rule, waf_id) in enumerate(
+                (("vpatch:deny", f"shop.v.{uuid4()}"), ("crs:deny", f"shop.p1.{uuid4()}"))
+            ):
+                connection.execute(
+                    "insert into traffic_log (event_id, cluster, node, occurred_at, request_number, "
+                    "client, method, host, path, frontend, backend, server, status, request_time, "
+                    "queue_time, connect_time, response_time, total_time, bytes, rule, waf_id) values "
+                    "(%s, 'vp-a', 'node-a', %s, %s, '192.0.2.1', 'GET', 'shop.example.com', '/x', "
+                    "'f', 'b', 's', 403, 0, 0, 0, 0, 0, 0, %s, %s)",
+                    (os.urandom(32), self.now, index, rule, waf_id),
+                )
+            connection.commit()
+        since = self.now - timedelta(hours=1)
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as web:
+            found = db.waf_findings(web, clusters=["vp-a"], since=since)
+            verdicts = db.waf_verdicts(web, clusters=["vp-a"], since=since)
+            asked: dict[str, Any] = {
+                "cluster": "vp-a", "object_": "shop", "rule_id": 0, "field": "request_uri",
+                "since": since,
+            }  # fmt: skip
+            self.assertEqual(db.waf_finding_matched(web, **asked, patch="vpatch-env-access"), "/x")
+            self.assertEqual(db.waf_finding_matched(web, **asked, patch="vpatch-other"), "")
+        self.assertEqual(
+            sorted((row.rule_id, row.patch, row.requests, row.clients) for row in found),
+            [
+                (0, "vpatch-CVE-2026-0001", 2, 2),
+                (0, "vpatch-env-access", 1, 1),
+                (942100, "", 1, 1),
+            ],
+        )
+        self.assertEqual(verdicts, {("vp-a", "shop"): (2, 1)})
+
+    def test_many_patches_do_not_push_a_rule_out_of_the_list(self) -> None:
+        with self.connect("HAPRION_UI_TEST_COLLECTOR_ROLE") as connection:
+            self.match(connection, rule=942100, patch="")
+            for number in range(3):
+                self.match(connection, rule=0, patch=f"vpatch-CVE-2026-000{number}")
+            connection.commit()
+        with (
+            self.connect("HAPRION_UI_TEST_WEB_ROLE") as web,
+            mock.patch("haprion_ui.db.waf.WAF_FINDING_LIMIT", 2),
+        ):
+            found = db.waf_findings(web, clusters=["vp-a"], since=self.now - timedelta(hours=1))
+        self.assertEqual([row.rule_id for row in found if not row.patch], [942100])
+        self.assertEqual(sum(bool(row.patch) for row in found), 2)
+        self.assertTrue(found.truncated)
+
+    def test_a_match_is_a_rule_s_or_a_patch_s_never_neither_or_both(self) -> None:
+        for rule, patch in ((0, ""), (942100, "vpatch-env-access"), (0, "env-access")):
+            with (
+                self.subTest(rule=rule, patch=patch),
+                self.connect("HAPRION_UI_TEST_COLLECTOR_ROLE") as connection,
+                self.assertRaises(psycopg.errors.CheckViolation) as refused,
+            ):
+                self.match(connection, rule=rule, patch=patch)
+            self.assertIn("waf_match_rule_id_range", str(refused.exception))
+
+
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")
 class TheQueueCarriesCertificateJobs(unittest.TestCase):
     """Migration 0024: a job whose scope is a certificate rather than a cluster.
@@ -7722,6 +7863,7 @@ class FeatureSwitchesFromTheWeb(unittest.TestCase):
                 "node_backups": False,
                 "cluster_colours": True,
                 "advanced_config": False,
+                "virtual_patching": False,
                 "waf_engine": False,
                 "update_check": False,
             },
@@ -14356,6 +14498,32 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
                 "select name, every_hours, revision from blocklist order by name"
             ).fetchall()
         self.assertEqual(rows, [("six", 4, 1), ("twelve", 12, 1)])
+
+    def test_a_dump_at_0138_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0139: virtual patching's switch, its two tables and `patch` on the matches (B628).
+        self.restored_from("0138", grants_differ="0138 has no virtual patching (0139)")
+        with self.scratch() as connection:
+            switch = connection.execute(
+                "select enabled, remembered from feature_switch where name = 'virtual_patching'"
+            ).fetchone()
+            connection.execute(
+                "insert into job (operation, cluster, payload, idempotency_key)"
+                " values ('vpatch_apply', null, '{}', %s)",
+                (uuid4(),),
+            )
+            connection.rollback()
+        self.assertEqual(switch, (False, {"every_hours": 4}))
+
+    def test_a_dump_at_0139_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0140 validates the check 0139 adds `not valid`; it grants nothing.
+        self.restored_from("0139", grants_differ=None)
+        with self.scratch() as connection:
+            rows = connection.execute(
+                "select conrelid::regclass::text, convalidated from pg_constraint"
+                " where conname = 'waf_match_rule_id_range'"
+            ).fetchall()
+        self.assertTrue(rows)
+        self.assertTrue(all(valid for _, valid in rows), rows)
 
     def test_a_dump_at_0135_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0136 masks stored WAF matches and grants nothing (GC-02).

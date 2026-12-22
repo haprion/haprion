@@ -110,7 +110,7 @@ ensure_worker_directories() {
     # writes outside the policy's roots; the apply helper removes a list's
     # there, and asks there for a held version to be sent.
     ensure_dir /var/lib/haprion/blocklists root:root 755
-    # And the virtual patches' (B628).
+    # And the virtual patches' (B628), where *Accept* leaves its request.
     ensure_dir /var/lib/haprion/virtual-patching root:root 755
     #
     # Where the helpers behind sockets keep their answers for recovery (B367):

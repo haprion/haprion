@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/haprion/schemas/v1/haprion-vpatch-apply.schema.json",
+  "title": "haprion-vpatch-apply-helper JSON result",
+  "allOf": [
+    {
+      "$ref": "common.schema.json#/$defs/envelope"
+    },
+    {
+      "properties": {
+        "operation": {
+          "const": "vpatch_apply"
+        },
+        "cluster": {
+          "type": "null"
+        },
+        "outcome": {
+          "enum": [
+            "done",
+            "failed"
+          ]
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/apply_result"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "done"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/apply_result"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "apply_result": {
+      "type": "object",
+      "required": [
+        "refresh_started"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the patches are fetched now, as written."
+        },
+        "every_hours": {
+          "enum": [
+            1,
+            2,
+            4,
+            8,
+            12,
+            24
+          ]
+        },
+        "accepted": {
+          "const": true,
+          "description": "With accept: the pass that starts sends the held version, if it is still the one held."
+        },
+        "refresh_started": {
+          "type": "boolean",
+          "description": "Whether systemd took the request to run a refresh pass now; the timer's next pass does it otherwise."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

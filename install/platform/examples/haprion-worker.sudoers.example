@@ -24,10 +24,10 @@
 # registry already lists, and target changes which registered targets a
 # registered certificate goes to, and DNS profile apply materialises or removes
 # one database-bound profile in its fixed policy directory, and blocklist apply
-# writes or removes one blocklist's definition in /etc/haprion/blocklists, and
-# path list apply one path list in /etc/haprion/path-lists. None
-# can name an arbitrary path, account
-# or a directory. Registering a receiver - an account, a directory, a lock - is
+# writes or removes one blocklist's definition in /etc/haprion/blocklists,
+# path list apply one path list in /etc/haprion/path-lists, and vpatch apply
+# whether CrowdSec's virtual patches are fetched and how often. None can name an
+# arbitrary path, account or directory. Registering a receiver - an account, a directory, a lock - is
 # not here either: that helper writes /etc, which this unit's sandbox keeps
 # read-only, so it answers on a socket from a unit of its own (B163) rather
 # than through a rule that could not work.
@@ -77,6 +77,9 @@ _haprion-worker ALL=(root) NOPASSWD: /opt/haprion/current/bin/haprion-cert-delet
 
 # Blocklists (B500): the list's sealed secret arrives only on stdin.
 _haprion-worker ALL=(root) NOPASSWD: /opt/haprion/current/bin/haprion-blocklist-apply-helper ""
+
+# Virtual patching (B628): whether the patches are fetched, how often, and a held version to send.
+_haprion-worker ALL=(root) NOPASSWD: /opt/haprion/current/bin/haprion-vpatch-apply-helper ""
 
 # Path lists (B532): the list arrives only on stdin.
 _haprion-worker ALL=(root) NOPASSWD: /opt/haprion/current/bin/haprion-path-list-apply-helper ""

@@ -572,6 +572,7 @@ HELPER_ENDS = frozenset(
         "haprion-status-helper",
         "haprion-tls-helper",
         "haprion-validate-candidate-helper",
+        "haprion-vpatch-apply-helper",
     }
 )
 NOT_COMMANDS: dict[str, str] = {

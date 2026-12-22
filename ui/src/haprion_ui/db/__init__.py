@@ -316,6 +316,7 @@ from haprion_ui.db.preferences import (
     record_update_failure,
     replace_package_waiting,
     review_state,
+    set_feature_remembered,
     set_feature_switch,
     set_review_view,
     set_status_access,
@@ -387,6 +388,13 @@ from haprion_ui.db.traffic import (
     record_backend_renames,
     record_metric_samples,
 )
+from haprion_ui.db.vpatch import (
+    VpatchRule,
+    VpatchState,
+    record_vpatch,
+    vpatch_rules,
+    vpatch_state,
+)
 from haprion_ui.db.waf import (
     WAF_COUNTED_PARTS,
     WAF_FINDING_LIMIT,
@@ -413,6 +421,11 @@ from haprion_ui.db.waf import (
 )
 
 __all__ = [
+    "VpatchRule",
+    "VpatchState",
+    "record_vpatch",
+    "vpatch_rules",
+    "vpatch_state",
     "ACCOUNT_FAILURE_FACTOR",
     "AUDIT_ORDER_COLUMNS",
     "AUDIT_SEARCH_WINDOW_DAYS",
@@ -739,6 +752,7 @@ __all__ = [
     "session_id_token",
     "set_break_glass",
     "set_disabled",
+    "set_feature_remembered",
     "set_feature_switch",
     "set_oidc_enabled",
     "set_review_view",

@@ -31,6 +31,8 @@ class WafFinding:
     path_count: int
     # Above the object's blocking level when it matched: found, not counted (B557).
     observed: bool = False
+    # The virtual patch it is of (B628), and then no rule's number; empty for the rule set's.
+    patch: str = ""
 
 
 #
@@ -47,9 +49,9 @@ WAF_FINDING_LIMIT = 500
 class WafFindings(list[WafFinding]):
     """The findings read, and whether the week held more than were handed out.
 
-    The limit is per class (R02): the blocking findings and the observed ones
-    are cut apart, so the noise of an observed level cannot push what blocks
-    out of the list.
+    The limit is per class (R02): the blocking findings, the observed ones and
+    the virtual patches' (B628) are cut apart, so the noise of an observed level
+    cannot push what blocks out of the list.
     """
 
     truncated_blocking: bool = False
@@ -78,7 +80,7 @@ def waf_findings(
     with connection.cursor(row_factory=class_row(WafFinding)) as cursor:
         cursor.execute(
             "with paths as ("
-            "  select cluster, object, rule_id, lower(field) as fkey, observed, "
+            "  select cluster, object, rule_id, lower(field) as fkey, observed, patch, "
             "         sum(requests)::int as requests, "
             "         max(last_seen) as last_seen, "
             "         (array_agg(matched order by last_seen desc))[1] as matched, "
@@ -86,40 +88,40 @@ def waf_findings(
             "         count(distinct path)::int as path_count "
             "    from waf_finding_path "
             "   where cluster = any(%(clusters)s) and hour >= date_trunc('hour', %(since)s, 'UTC') "
-            "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s) "
-            "   group by cluster, object, rule_id, lower(field), observed"
+            "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s or patch <> '') "
+            "   group by cluster, object, rule_id, lower(field), observed, patch"
             "), spelling as ("
-            "  select distinct on (cluster, object, rule_id, lower(field), observed) "
-            "         cluster, object, rule_id, lower(field) as fkey, observed, field "
+            "  select distinct on (cluster, object, rule_id, lower(field), observed, patch) "
+            "         cluster, object, rule_id, lower(field) as fkey, observed, patch, field "
             "    from ("
-            "      select cluster, object, rule_id, field, observed, sum(requests) as requests "
+            "      select cluster, object, rule_id, field, observed, patch, sum(requests) as requests "
             "        from waf_finding_path "
             "       where cluster = any(%(clusters)s) "
             "         and hour >= date_trunc('hour', %(since)s, 'UTC') "
-            "         and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s) "
-            "       group by cluster, object, rule_id, field, observed"
+            "         and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s or patch <> '') "
+            "       group by cluster, object, rule_id, field, observed, patch"
             "    ) spelt "
-            "   order by cluster, object, rule_id, lower(field), observed, requests desc, field"
+            "   order by cluster, object, rule_id, lower(field), observed, patch, requests desc, field"
             "), clients as ("
-            "  select cluster, object, rule_id, lower(field) as fkey, observed, "
+            "  select cluster, object, rule_id, lower(field) as fkey, observed, patch, "
             "         count(distinct nullif(client, ''))::int as clients "
             "    from waf_finding_client "
             "   where cluster = any(%(clusters)s) and hour >= date_trunc('hour', %(since)s, 'UTC') "
-            "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s) "
-            "   group by cluster, object, rule_id, lower(field), observed"
+            "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s or patch <> '') "
+            "   group by cluster, object, rule_id, lower(field), observed, patch"
             ") "
             "select cluster, object, rule_id, field, requests, clients, last_seen, matched, "
-            "       paths, path_count, observed "
+            "       paths, path_count, observed, patch "
             "  from ("
             "    select paths.cluster, paths.object, paths.rule_id, spelling.field, "
             "           paths.requests, "
             "           coalesce(clients.clients, 0) as clients, paths.last_seen, paths.matched, "
-            "           paths.paths, paths.path_count, paths.observed, "
-            "           row_number() over (partition by paths.observed "
+            "           paths.paths, paths.path_count, paths.observed, paths.patch, "
+            "           row_number() over (partition by paths.observed, paths.patch <> '' "
             "                              order by paths.last_seen desc) as place "
             "      from paths "
-            "      join spelling using (cluster, object, rule_id, fkey, observed) "
-            "      left join clients using (cluster, object, rule_id, fkey, observed)"
+            "      join spelling using (cluster, object, rule_id, fkey, observed, patch) "
+            "      left join clients using (cluster, object, rule_id, fkey, observed, patch)"
             "  ) ranked "
             " where place <= %(limit)s "
             " order by last_seen desc",
@@ -138,12 +140,14 @@ def waf_findings(
     # The newest findings are kept, not the first objects in the alphabet: the
     # one that matters is the one that is happening now.
     #
+    observed = [row for row in fetched if row.observed]
+    blocking = [row for row in fetched if not row.observed and not row.patch]
+    patched = [row for row in fetched if row.patch]
     found = WafFindings(
-        [row for row in fetched if row.observed][:WAF_FINDING_LIMIT]
-        + [row for row in fetched if not row.observed][:WAF_FINDING_LIMIT]
+        row for rows in (observed, blocking, patched) for row in rows[:WAF_FINDING_LIMIT]
     )
-    found.truncated_observed = sum(row.observed for row in fetched) > WAF_FINDING_LIMIT
-    found.truncated_blocking = sum(not row.observed for row in fetched) > WAF_FINDING_LIMIT
+    found.truncated_observed = len(observed) > WAF_FINDING_LIMIT
+    found.truncated_blocking = max(len(blocking), len(patched)) > WAF_FINDING_LIMIT
     # Newest first within an object, whichever class a finding is in; the objects in order. The
     # sort on the objects is stable, so the one on the time first is what stays inside each.
     found.sort(key=lambda row: row.last_seen, reverse=True)
@@ -159,8 +163,11 @@ def waf_finding_matched(
     rule_id: int,
     field: str,
     since: datetime,
+    patch: str = "",
 ) -> str:
     """What the rule last matched in that field of that object since then; empty where nothing.
+
+    A virtual patch is asked for by its name, with 0 for the rule.
 
     Read for *Allow…* here, rather than carried in its link, so the value -
     which can be a request's own text - is in no address, history or proxy
@@ -169,10 +176,11 @@ def waf_finding_matched(
 
     row = connection.execute(
         "select matched from waf_finding_path"
-        " where cluster = %s and object = %s and rule_id = %s and lower(field) = lower(%s)"
+        " where cluster = %s and object = %s and rule_id = %s and patch = %s"
+        "   and lower(field) = lower(%s)"
         "   and hour >= date_trunc('hour', %s, 'UTC')"
         " order by last_seen desc limit 1",
-        (cluster, object_, rule_id, field, since),
+        (cluster, object_, rule_id, patch, field, since),
     ).fetchone()
     return str(row[0]) if row else ""
 
@@ -442,9 +450,10 @@ def waf_verdicts(
 ) -> dict[tuple[str, str], tuple[int, int]]:
     """Per cluster and object: requests the engine judged an attack, and their clients.
 
-    Read from the traffic record (`crs:log` or `crs:deny`, 0051) and the
-    engine's transaction ID that names the object (`<object>.p<level>.<uuid>`, B557;
-    `<object>.<uuid>` before it, 0052).
+    Read from the traffic record (`crs:log` or `crs:deny`, 0051; `vpatch:log` or
+    `vpatch:deny` for a virtual patch, B628) and the engine's transaction ID that
+    names the object (`<object>.p<level>.<uuid>`, B557; `<object>.<uuid>` before
+    it, 0052; `<object>.v.<uuid>` where only the patches were asked).
     """
 
     with connection.cursor() as cursor:
@@ -453,7 +462,7 @@ def waf_verdicts(
             "       count(distinct client)::int "
             "  from traffic_log_read "
             " where cluster = any(%(clusters)s) and occurred_at >= %(since)s "
-            "   and rule in ('crs:log', 'crs:deny') and waf_id <> '' "
+            "   and rule in ('crs:log', 'crs:deny', 'vpatch:log', 'vpatch:deny') and waf_id <> '' "
             " group by 1, 2",
             {"clusters": list(clusters), "since": since},
         )

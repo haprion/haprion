@@ -1360,6 +1360,16 @@ class Run:
             )
             return row.strip() == "2 1"
 
+        def read_without_it() -> bool:
+            _, naming = self.on(
+                "mgr",
+                'sudo -u postgres psql -d haprion -tAc "select count(*) from cluster_objects '
+                "where outcome <> 'done' or poll_error is not null "
+                "or result::text like '%community%'\"",
+                check=False,
+            )
+            return naming.strip() == "0"
+
         def apply_list(excepts: list[str]) -> None:
             listed = {
                 "name": "community",
@@ -1426,8 +1436,11 @@ class Run:
             )
         #
         # A job of the worker's, in its sandbox: the definition and what the
-        # timer kept of the list are both gone after it.
+        # timer kept of the list are both gone after it. It is refused while
+        # the poller's last reading has the object naming the list, and that
+        # reading is up to one interval older than the publish above.
         #
+        until("the poller did not read the object without the list", read_without_it)
         self.on("mgr", "haprion-blocklists remove community")
         self.on(
             "mgr", "! ls -A /etc/haprion/blocklists /var/lib/haprion/blocklists | grep community"
@@ -5001,8 +5014,8 @@ def storage_problem(count: int) -> str:
     disk that was four fifths full (26-12-22).
     """
 
-    asked = subprocess.run(
-        [PODMAN, "info", "--format", "{{.Store.GraphRoot}}"],  # noqa: S607 - podman on PATH
+    asked = subprocess.run(  # noqa: S603 - podman, fixed arguments
+        [PODMAN, "info", "--format", "{{.Store.GraphRoot}}"],
         capture_output=True,
         text=True,
         check=True,

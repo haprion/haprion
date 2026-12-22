@@ -50,6 +50,15 @@ class CertbotProjectTests(unittest.TestCase):
         locked = {package["name"] for package in tomllib.loads(LOCK.read_text())["package"]}
         self.assertNotIn("certbot-dns-azure", locked)
 
+    def test_lexicon_is_held_where_a_zone_s_own_ovh_token_works(self) -> None:
+        """A refresh of the lock must not lift it: 3.26.0 broke OVH (certbot #10873)."""
+
+        project = tomllib.loads(PROJECT.read_text())
+        lock = tomllib.loads(LOCK.read_text())
+        self.assertIn("dns-lexicon==3.25.2", project["tool"]["uv"]["constraint-dependencies"])
+        found = [p["version"] for p in lock["package"] if p["name"] == "dns-lexicon"]
+        self.assertEqual(found, ["3.25.2"])
+
     def test_the_retired_google_domains_plugin_is_not_offered(self) -> None:
         project = tomllib.loads(PROJECT.read_text())
         dependencies = project["project"]["dependencies"]

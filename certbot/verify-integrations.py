@@ -16,10 +16,12 @@ import re
 import socket
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlsplit
 
 LEVELS = ("packaged", "loaded", "integration-tested", "live-verified")
 NETWORK_AT_SETUP = {"firstdomains"}
@@ -338,6 +340,75 @@ def verify_azure(source_root: Path) -> None:
             raise RuntimeError("Azure cleanup did not preserve an unrelated TXT value")
 
 
+def verify_ovh_zone_token(source_root: Path) -> None:
+    """A certificate for a name inside a zone, with an OVH token that may touch that zone alone.
+
+    OVH answers 403, not 404, for a path outside the token's rights, so a
+    client that asks for `sub.example.com` as a zone stops there (certbot
+    #10873, dns-lexicon 3.26.0).
+    """
+
+    import requests
+
+    sys.path.insert(0, str(source_root))
+    from haprion.dns_provider_catalog import provider_by_id, render_credentials
+
+    zone = "/1.0/domain/zone/example.com/"
+    records: dict[int, dict[str, object]] = {}
+
+    def answer(status: int, body: object) -> requests.Response:
+        response = requests.Response()
+        response.status_code = status
+        response._content = json.dumps(body).encode()
+        return response
+
+    def ovh(
+        session: requests.Session, method: str, url: str, **options: object
+    ) -> requests.Response:
+        path = urlsplit(url).path
+        if (method, path) == ("GET", "/1.0/auth/time"):
+            return answer(200, int(time.time()))
+        if (method, path) == ("GET", "/1.0/domain/zone/"):
+            return answer(200, ["example.com"])
+        if not path.startswith(zone):
+            refused = answer(403, {"message": "This call has not been granted"})
+            refused.url, refused.reason = url, "Forbidden"
+            return refused
+        rest = path.removeprefix(zone)
+        if (method, rest) == ("GET", "status"):
+            return answer(200, {"isDeployed": True})
+        if (method, rest) == ("GET", "record"):
+            return answer(200, list(records))
+        if (method, rest) == ("POST", "record"):
+            number = len(records) + 1
+            records[number] = {"id": number, **json.loads(str(options["data"]))}
+            return answer(200, records[number])
+        if (method, rest) == ("POST", "refresh"):
+            return answer(200, None)
+        number = int(rest.removeprefix("record/"))
+        return answer(200, records.pop(number) if method == "DELETE" else records[number])
+
+    provider = provider_by_id("ovh")
+    values = {field.id: sample_value(field) for field in provider.fields}
+    with tempfile.TemporaryDirectory(prefix="haproxy-provider-ovh-") as raw:
+        path = Path(raw) / "credentials"
+        path.write_text(render_credentials(provider, values), encoding="utf-8")
+        path.chmod(0o600)
+        authenticator = entrypoint_for(provider).load()(
+            _Config(provider.plugin, {"dns_ovh_credentials": str(path)}), provider.plugin
+        )
+        authenticator._setup_credentials()
+        challenge = ("sub.example.com", "_acme-challenge.sub.example.com", "validation-value")
+        with patch.object(requests.Session, "request", ovh):
+            authenticator._perform(*challenge)
+            made = [(record["subDomain"], record["fieldType"]) for record in records.values()]
+            if made != [("_acme-challenge.sub", "TXT")]:
+                raise RuntimeError(f"OVH did not get the challenge's one TXT record: {made}")
+            authenticator._cleanup(*challenge)
+        if records:
+            raise RuntimeError("OVH kept the challenge's TXT record after cleanup")
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         print("usage: verify-integrations.py SOURCE_ROOT REPORT", file=sys.stderr)
@@ -351,6 +422,7 @@ def main() -> int:
     checks: dict[str, Callable[[], None]] = {
         "azure-renderer-plugin-sdk": lambda: verify_azure(source_root),
         "netcup-both-paths": lambda: verify_netcup_paths(source_root),
+        "ovh-zone-token": lambda: verify_ovh_zone_token(source_root),
     }
     for provider in load_catalog():
         if provider.adapter == "azure-service-principal":

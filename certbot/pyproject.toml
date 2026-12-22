@@ -21,18 +21,18 @@ description = "certbot and its DNS plugins for Haprion, locked as one set"
 requires-python = ">=3.13"
 dependencies = [
     # core - certbot and its own plugins, one version
-    "certbot==5.11.0",
-    "certbot-dns-cloudflare==5.11.0",
-    "certbot-dns-digitalocean==5.11.0",
-    "certbot-dns-dnsimple==5.11.0",
-    "certbot-dns-dnsmadeeasy==5.11.0",
-    "certbot-dns-google==5.11.0",
-    "certbot-dns-linode==5.11.0",
-    "certbot-dns-luadns==5.11.0",
-    "certbot-dns-nsone==5.11.0",
-    "certbot-dns-ovh==5.11.0",
-    "certbot-dns-rfc2136==5.11.0",
-    "certbot-dns-route53==5.11.0",
+    "certbot==5.12.1",
+    "certbot-dns-cloudflare==5.12.1",
+    "certbot-dns-digitalocean==5.12.1",
+    "certbot-dns-dnsimple==5.12.1",
+    "certbot-dns-dnsmadeeasy==5.12.1",
+    "certbot-dns-google==5.12.1",
+    "certbot-dns-linode==5.12.1",
+    "certbot-dns-luadns==5.12.1",
+    "certbot-dns-nsone==5.12.1",
+    "certbot-dns-ovh==5.12.1",
+    "certbot-dns-rfc2136==5.12.1",
+    "certbot-dns-route53==5.12.1",
     # community
     "certbot-dns-acmedns>=0.1.0",
     "certbot-dns-active24>=2.0.0",
@@ -129,3 +129,12 @@ build = ["setuptools"]
 [tool.uv]
 package = false
 override-dependencies = ["logging; python_version < '0'"]
+#
+# held: from 3.26.0 (3.28.0 too, 26-12-22) Lexicon's OVH provider asks for each
+# name on its own instead of listing the zones, and an OVH token limited to one
+# zone, the kind certbot's documentation tells people to make, is answered 403
+# for `sub.example.com`: no certificate. certbot 5.12.1 holds 3.25.2 for its own
+# builds only, not in its packages (certbot #10873). Lift it when the check
+# `ovh-zone-token` in verify-integrations.py passes on a newer one.
+#
+constraint-dependencies = ["dns-lexicon==3.25.2"]

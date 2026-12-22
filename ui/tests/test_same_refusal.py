@@ -155,6 +155,8 @@ def status_without(feature: str, *, answered: bool = True) -> dict[str, object]:
         }
         if lacks != "waf":
             status["waf_engine"] = {"version": "0.9.0", "active": True}
+        if lacks != "vpatch":
+            status["vpatch_engine"] = {"version": "0.9.0", "active": True}
         if lacks != "dns":
             status["dns_listener"] = {"version": "2.0.0", "active": True}
         status["ipvs"] = {"included": lacks != "syslog"}
@@ -196,13 +198,14 @@ class TheNodesAreJudgedTheSameWay(unittest.TestCase):
         row = self.Row(document["result"])  # type: ignore[arg-type]
         page = {
             "waf": not waf.engine([], [row]).missing.get("alpha"),
+            "vpatch": not waf.patching_unavailable("alpha", [row]),
             "dns": health.dns_everywhere([row], cluster="alpha"),
             "syslog": health.syslog_everywhere([row], cluster="alpha"),
         }
         return page, dict(from_status(parse_status(document)).lacking)
 
     def test_a_feature_a_node_lacks_is_not_offered_and_is_refused(self) -> None:
-        for feature in ("waf", "dns", "syslog"):
+        for feature in ("waf", "vpatch", "dns", "syslog"):
             with self.subTest(feature):
                 offered, lacking = self.judged(status_without(feature))
 

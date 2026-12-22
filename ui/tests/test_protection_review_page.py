@@ -120,7 +120,7 @@ class TheReviewPage(EditorTestCase):
 
     def test_an_accepted_row_is_dimmed_with_who_and_undo(self) -> None:
         self.review_acks[("alpha", "shop")] = ReviewAck(
-            frozenset({"waf-off", "no-rate-limit"}), "operator", AT
+            frozenset({"patching-off", "waf-off", "no-rate-limit"}), "operator", AT
         )
         page = self.editor().get("/proxies/review").text
 
@@ -138,7 +138,7 @@ class TheReviewPage(EditorTestCase):
         self.row(client.get("/proxies/review").text, "shop")
 
         self.review_acks[("alpha", "shop")] = ReviewAck(
-            frozenset({"waf-off", "no-rate-limit"}), "operator", AT
+            frozenset({"patching-off", "waf-off", "no-rate-limit"}), "operator", AT
         )
         page = client.get("/proxies/review").text
         self.assertNotIn('data-href="/proxies/alpha/shop"', page)

@@ -421,11 +421,6 @@ from haprion_ui.db.waf import (
 )
 
 __all__ = [
-    "VpatchRule",
-    "VpatchState",
-    "record_vpatch",
-    "vpatch_rules",
-    "vpatch_state",
     "ACCOUNT_FAILURE_FACTOR",
     "AUDIT_ORDER_COLUMNS",
     "AUDIT_SEARCH_WINDOW_DAYS",
@@ -529,6 +524,8 @@ __all__ = [
     "TokenNameTaken",
     "TokenRevoked",
     "UpdateCheck",
+    "VpatchRule",
+    "VpatchState",
     "WafCounted",
     "WafCountedPart",
     "WafCountedParts",
@@ -720,6 +717,7 @@ __all__ = [
     "record_update_answer",
     "record_update_failure",
     "record_version_diffs",
+    "record_vpatch",
     "regeneration_fingerprint",
     "rename_draft",
     "renew_lease",
@@ -773,6 +771,8 @@ __all__ = [
     "update_check",
     "use_oidc_login",
     "versions_without_diff",
+    "vpatch_rules",
+    "vpatch_state",
     "waf_counted",
     "waf_counted_parts",
     "waf_finding_matched",

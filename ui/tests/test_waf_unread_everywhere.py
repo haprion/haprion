@@ -456,7 +456,11 @@ class EveryPathThatSavesAnException(ChangesTestCase):
         writers = {
             "db.save_change": {"editor_flow.py", "finished_change.py"},
             "save_object_change": {"editor_flow.py", "api/changes.py"},
-            "finished_change.apply": {"pages/blocklists.py", "pages/path_lists.py"},
+            "finished_change.apply": {
+                "pages/blocklists.py",
+                "pages/path_lists.py",
+                "pages/virtual_patching.py",
+            },
             "finished_change.save": {"waf_work.py"},
         }
         for name, listed in writers.items():

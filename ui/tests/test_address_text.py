@@ -102,6 +102,7 @@ HOW: dict[tuple[str, str], str] = {
     ("pages/traffic.py", "traffic"): "choice",
     ("pages/traffic.py", "view"): "choice",
     ("pages/traffic.py", "waf"): "choice",
+    ("pages/virtual_patching.py", "find"): "filter",
     ("sorting.py", "sort"): "choice",
     ("waf_work.py", "cluster"): "looked up",
     ("waf_work.py", "covered_field"): "looked up",
@@ -137,7 +138,16 @@ class EveryQueryParameterIsSorted(unittest.TestCase):
         read.discard(("waf_work.py", "csrf_token"))
         form_only = {
             ("waf_work.py", name)
-            for name in ("object", "rule", "field", "path", "reason", "scope", "chosen_path")
+            for name in (
+                "object",
+                "rule",
+                "patch",
+                "field",
+                "path",
+                "reason",
+                "scope",
+                "chosen_path",
+            )
         }
         read -= form_only
         self.assertEqual(sorted(read - set(HOW)), [], "a parameter nobody has sorted")

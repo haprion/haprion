@@ -496,7 +496,7 @@ def _read(
                 try:
                     return directory is not None and bool(read_vpatch_rules(directory))
                 except CertificateError as exc:
-                    raise Refusal("changes_invalid", str(exc), exit_codes.FAILED) from exc
+                    raise Refusal("changes_invalid", str(exc), exit_codes.REFUSED) from exc
 
             held = HeldPorts()
             if objects or network is not None or regenerate:

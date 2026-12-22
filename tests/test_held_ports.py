@@ -487,6 +487,14 @@ backends:
             )
             self.assertEqual(self.head(), head)
 
+            # One that cannot be read refuses the same way, with its own reason.
+            (directory / "rules.conf").mkdir()
+            code, answer, _ = self.publish_objects(path, self.request(objects={"agent": patched}))
+            self.assertEqual((code, answer["error"]["code"]), (65, "changes_invalid"))
+            self.assertIn("could not be read", answer["error"]["message"])
+            self.assertEqual(self.head(), head)
+            (directory / "rules.conf").rmdir()
+
             (directory / "rules.conf").write_text("SecRule A\n", encoding="utf-8")
             code, answer, _ = self.publish_objects(path, self.request(objects={"agent": patched}))
 

@@ -25,6 +25,21 @@ import yaml
 SafeLoader: type[yaml.SafeLoader] = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 MERGE = "tag:yaml.org,2002:merge"
+#
+# What PyYAML's constructors and parser raise beside a YAMLError, for a value
+# that does not fit its tag (measured 26-12-22): `!!bool x` a KeyError that holds
+# the value, `!!int ""` an IndexError, `!!timestamp x` an AttributeError,
+# `!!map [x]` a TypeError, a number past Python's limit a ValueError, and a
+# document nested too deep a RecursionError.
+#
+NOT_BUILT = (
+    ArithmeticError,
+    AttributeError,
+    LookupError,
+    RecursionError,
+    TypeError,
+    ValueError,
+)
 
 
 class OurRefusal(yaml.constructor.ConstructorError):
@@ -167,7 +182,5 @@ def load(text: str | bytes, *, source: str = "YAML document", each_key_once: boo
         ) from None
     except yaml.MarkedYAMLError as exc:
         raise _without_the_document(exc, source) from None
-    except ValueError:
-        # Scalar constructors can fail before the document reader sees a value
-        # (in particular Python limits decimal integer conversions).
+    except NOT_BUILT:
         raise UnreadableValue(f"{source}: invalid scalar value") from None

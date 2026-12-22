@@ -253,6 +253,10 @@ class ARefusalSaysTheLineAndNothingTheFileHolds(unittest.TestCase):
             f"{HIDDEN}: ".encode() + b"9" * 5000,
             "not valid YAML: a value that cannot be read",
         )
+        cases["a value its tag refuses"] = (
+            f"first: 1\npassword: !!bool {HIDDEN}\n".encode(),
+            "not valid YAML: a value that cannot be read",
+        )
         cases["encoding"] = (f"first: 1\n{HIDDEN}: ".encode() + b"\xff", "not UTF-8 text at line 2")
         cases["multibyte"] = (
             "# Åtkomst för drift — ändra inte\nname: é\nemoji: 😀\nb: \x01x\n".encode(),
@@ -279,6 +283,29 @@ class ARefusalSaysTheLineAndNothingTheFileHolds(unittest.TestCase):
                                 self.assertIn("not valid YAML", message)
                             else:
                                 self.assertIn(why, message)
+
+    def test_no_tag_and_value_leaves_the_loader_as_another_error(self) -> None:
+        """PyYAML's constructors raise KeyError, IndexError, AttributeError and TypeError too."""
+
+        tags = "bool int float timestamp null binary str set omap pairs seq map merge value"
+        values = (HIDDEN, '""', "_", "0x", "1:x", "2026-13-45", f"[{HIDDEN}]", f"[[{HIDDEN}]]")
+        refused = 0
+        for libyaml in (True, False):
+            with parser(libyaml):
+                for tag in tags.split():
+                    for value in (*values, f"{{{HIDDEN}: 1}}"):
+                        with self.subTest(libyaml=libyaml, tag=tag, value=value):
+                            try:
+                                safe_yaml.load(f"password: !!{tag} {value}\n")
+                            except yaml.YAMLError as exc:
+                                refused += 1
+                                printed = "".join(traceback.format_exception(exc))
+                                self.assertNotIn(HIDDEN, printed)
+        self.assertGreater(refused, 100)
+
+    def test_a_document_nested_too_deep_is_refused(self) -> None:
+        with parser(False), self.assertRaises(yaml.YAMLError):
+            safe_yaml.load("[" * 5000 + "]" * 5000)
 
     def test_the_line_is_the_characters_whatever_is_written_before_it(self) -> None:
         """LibYAML counts bytes and PyYAML characters; the line is neither's offset."""

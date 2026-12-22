@@ -30,6 +30,7 @@ FUNCTION = re.compile(
     r"^keepalived_includes_anywhere\(\) \{.*?^sync_keepalived\(\) \{.*?^\}$",
     re.DOTALL | re.MULTILINE,
 )
+REPLACE = re.compile(r"^replace_file\(\) \{.*?^\}$", re.DOTALL | re.MULTILINE)
 
 STUB = """#!/bin/sh
 echo "$(basename "$0") $*" >> "$RECORD"
@@ -40,10 +41,13 @@ exit "${%s:-0}"
 # `install -o root -g root` is right on a node, where this runs as root, and
 # impossible in a test that does not. Ownership is not what these cases are
 # about - they are about which branch is taken - so the flags are dropped and
-# the copy is real.
+# the copy is real. INSTALL_FAILS names a source a full disk stops halfway.
 #
 INSTALL_STUB = """#!/bin/sh
 set -eu
+case "$*" in
+    *"${INSTALL_FAILS:-/nothing/}"*) for last; do :; done; echo half > "$last"; exit 1 ;;
+esac
 kept=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -59,9 +63,10 @@ class Step(unittest.TestCase):
     """The extracted step in a scratch root, with recording stubs. No tests of its own."""
 
     def setUp(self) -> None:
-        found = FUNCTION.search(SCRIPT.read_text())
-        assert found, "the function is no longer where the test extracts it from"
-        self.function = found.group(0)
+        text = SCRIPT.read_text()
+        found, replace = FUNCTION.search(text), REPLACE.search(text)
+        assert found and replace, "the function is no longer where the test extracts it from"
+        self.function = f"{replace.group(0)}\n{found.group(0)}"
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root, True)
         (self.root / "bin").mkdir()
@@ -398,6 +403,28 @@ class TheIpvsFile(Step):
         self.assertEqual(self.installed.read_text(), "")
         self.assertIn("previous address list restored", output)
         self.assertIn("previous IPVS file restored", output)
+
+    def test_a_file_that_could_not_be_written_replaces_nothing(self) -> None:
+        """Review 2026-12-22, V01: `if !` turns `set -e` off inside the function."""
+
+        for failing in ("addresses.conf", "ipvs.conf"):
+            with self.subTest(failing=failing):
+                installed_addresses = self.both("    192.0.2.20\n")
+
+                code, output = self.run_step(
+                    "if ! sync_keepalived; then exit 1; fi",
+                    INSTALL_FAILS=f"/release/keepalived/{failing}",
+                )
+
+                self.assertEqual(code, 1)
+                self.assertIn(f"{failing} could not be written", output)
+                self.assertEqual(self.calls(), "")
+                self.assertEqual(installed_addresses.read_text(), "    192.0.2.19\n")
+                self.assertEqual(self.installed.read_text(), "")
+                self.assertEqual(
+                    sorted(path.name for path in (self.root / "etc").iterdir()),
+                    ["addresses.conf", "ipvs.conf", "keepalived.conf"],
+                )
 
 
 class TheProductsKeepalivedConf(Step):

@@ -28,7 +28,7 @@ FUNCTIONS = (
     "waf_journal",
     "sync_waf_engine",
     "sync_waf_engines",
-    "install_vpatch_rules",
+    "replace_file",
     "take_vpatch_rules",
 )
 
@@ -65,6 +65,19 @@ ENGINE = """#!/bin/bash
 echo "engine $*" >> "$RECORD"
 exit "${VALIDATE_EXIT:-0}"
 """
+
+
+#
+# Ownership takes root. A full disk is the source named in the environment:
+# half the file, and the exit status that says so.
+#
+INSTALL = """install() {
+    if [[ -n "${INSTALL_FAILS:-}" && "${@: -2:1}" == *"$INSTALL_FAILS" ]]; then
+        echo half > "${@: -1}"
+        return 1
+    fi
+    cp "${@: -2:1}" "${@: -1}"
+}"""
 
 
 def extract(name: str, text: str) -> str:
@@ -117,7 +130,7 @@ class TheWafEngineSteps(unittest.TestCase):
             f'VALIDATE="{self.validate}"\n'
             f'VPATCH_RULES="{self.rules}"\n'
             f'VPATCH_PENDING="{self.root}/vpatch.pending"\n'
-            'install() { cp "${@: -2:1}" "${@: -1}"; }\n'
+            f"{INSTALL}\n"
             "WAF_WAIT_SECONDS=1\n"
             f"{self.functions}\n"
             f"{call}\n"
@@ -402,6 +415,48 @@ class TheWafEngineSteps(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual((self.rules / "rules.conf").read_text(), "SecRule old\n")
         self.assertIn("could not be returned", output)
+        self.assertTrue(self.pending())
+
+    def test_patches_that_could_not_be_written_never_replace_the_file(self) -> None:
+        """Review 2026-12-22, V01: `|| exit 1` turns `set -e` off inside the function."""
+
+        self.with_rules(self.current, "vpatch")
+        self.in_force()
+        for pending in (False, True):
+            with self.subTest(pending=pending):
+                if pending:
+                    (self.root / "vpatch.pending").touch()
+                code, output = self.run_step(
+                    f"{self.new_rules()} || exit 1",
+                    ACTIVE="1",
+                    ENABLED="1",
+                    REPLY_LINE=self.TOOK,
+                    INSTALL_FAILS="fetched.conf",
+                )
+                self.assertEqual(code, 1)
+                self.assertIn("could not be written", output)
+                self.assertEqual((self.rules / "rules.conf").read_text(), "SecRule old\n")
+                self.assertEqual([p.name for p in self.rules.iterdir()], ["rules.conf"])
+                self.assertNotIn("reload", self.calls())
+                # The engine still has not taken the file an earlier run left.
+                self.assertEqual(self.pending(), pending)
+
+    def test_previous_patches_that_could_not_be_put_back_leave_the_marker(self) -> None:
+        self.with_rules(self.current, "vpatch")
+        self.in_force()
+
+        code, output = self.run_step(
+            f"{self.new_rules()} || exit 1",
+            ACTIVE="1",
+            ENABLED="1",
+            REPLY_LINE=self.KEPT,
+            INSTALL_FAILS="previous.conf",
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn("could not be returned", output)
+        self.assertEqual((self.rules / "rules.conf").read_text(), "SecRule new\n")
+        self.assertEqual(self.calls().count("systemctl reload"), 1)
         self.assertTrue(self.pending())
 
     def test_the_same_patches_after_a_run_that_was_stopped_are_loaded(self) -> None:

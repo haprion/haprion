@@ -162,6 +162,12 @@ never hold a transaction open across a CLI command.
   `/etc/haprion/blocklists`, mode 0600 in a 0700 directory, written by its helper from a sealed box the
   web cannot open and the helper opens only for the URL, authorization and username it was sealed for. The lists the timer keeps in `/var/lib/haprion/blocklists` are root's; the timer and
   the blocklist check helper read them.
+- The virtual patches are fetched by root's own timer, `haprion-vpatch-refresh`, as long as the feature is
+  on in `/etc/haprion/virtual-patching/settings.json`. The rules are somebody else's text, so the timer
+  does not read them itself: the converter and the engine that tries them run in a unit of their own, as a
+  dynamic user with no network and nothing it can write. What comes out is kept in
+  `/var/lib/haprion/virtual-patching` and copied to each cluster's certificate tree, where the nodes
+  fetch it.
 - A path list is root's alone: one file in `/etc/haprion/path-lists`, mode 0600 in a 0700 directory,
   written by its helper from the worker's job. Every publish reads it as root and copies the lists its
   objects name into the version, where the nodes' configuration is made from that copy. Removing one reads each cluster's committed objects, as a publish does, and refuses while one names it.

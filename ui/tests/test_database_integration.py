@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from collections.abc import Callable, Iterator
@@ -14146,6 +14147,7 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
                     re.M,
                 )
             )
+            + "CLOSING_SECONDS=5\n"
             + "DRAIN_COMMAND=/bin/true\nDRAIN_SECONDS=900\nWORKER_UNIT=haprion-worker.service\n"
             f"PLATFORM_STEPS={self.directory / 'steps'}\n"
             f"COLLECTOR_CONFIG={self.directory / 'none'}\nCOLLECTOR_COMMAND=/bin/false\n"
@@ -14338,6 +14340,68 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
         self.assertEqual(self.tokens(), [("kept", None), ("leaked", "restore")])
         self.assertEqual(list((self.directory / "lib/database-restore").iterdir()), [])
 
+    def test_a_connection_that_closes_in_a_moment_is_waited_for(self) -> None:
+        """26-12-22: a service has stopped a moment before PostgreSQL has ended its connection."""
+
+        dump = self.dump_with_a_token_revoked_after()
+        closing = self.scratch()
+        timer = threading.Timer(2, closing.close)
+        timer.start()
+        self.addCleanup(timer.join)
+
+        done = self.restore(dump)
+
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.tokens(), [("kept", None), ("leaked", "restore")])
+
+    def test_a_connection_that_stays_is_refused_and_nothing_is_restored(self) -> None:
+        dump = self.dump_with_a_token_revoked_after()
+        with self.scratch() as staying:
+            staying.execute("select 1")
+            failed = self.restore(dump)
+
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertIn("1 connection to haprion_restore_check_a1 still open", failed.stderr)
+        self.assertEqual(self.tokens(), [("kept", None), ("leaked", "admin")])
+
+    def test_postgresql_s_own_vacuum_does_not_stop_a_restore(self) -> None:
+        """26-12-22: the gate fell on it. `drop database` ends an autovacuum worker by itself."""
+
+        dump = self.dump_with_a_token_revoked_after()
+        self.addCleanup(self.superuser, "select pg_reload_conf()")
+        self.addCleanup(self.superuser, "alter system reset autovacuum_naptime")
+        with self.scratch() as connection:
+            # A vacuum that takes minutes: a page at a time, a tenth of a second between them.
+            connection.execute(
+                "create table slow (id int, filler text) with (autovacuum_vacuum_threshold = 0,"
+                " autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_cost_delay = 100,"
+                " autovacuum_vacuum_cost_limit = 1)"
+            )
+            connection.execute(
+                "insert into slow select n, repeat('x', 900) from generate_series(1, 9000) n"
+            )
+            connection.commit()
+            connection.execute("delete from slow where id % 2 = 0")
+            connection.commit()
+        self.superuser("alter system set autovacuum_naptime = '1s'")
+        self.superuser("select pg_reload_conf()")
+        asked = (
+            "select count(*) from pg_stat_activity"
+            " where datname = %s and backend_type = 'autovacuum worker'"
+        )
+        with psycopg.connect(DSN, autocommit=True) as watching:
+            for _ in range(200):
+                if watching.execute(asked, (self.NAME,)).fetchone() != (0,):
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail("no autovacuum worker came")
+
+        done = self.restore(dump)
+
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.tokens(), [("kept", None), ("leaked", "restore")])
+
     def test_the_token_is_revoked_as_soon_as_pg_restore_is_done_not_at_the_end(self) -> None:
         """Review 26-10-31, P2-1: a failure on 03-verify and a reboot left it live."""
 
@@ -14346,7 +14410,11 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
         failed = self.restore(dump, proved=False)
 
         self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
-        self.assertEqual(self.tokens(), [("kept", None), ("leaked", "restore")])
+        self.assertEqual(
+            self.tokens(),
+            [("kept", None), ("leaked", "restore")],
+            failed.stdout + failed.stderr,
+        )
 
     def test_a_set_left_by_a_run_that_never_reached_pg_restore_is_read_again(self) -> None:
         """Review 26-10-31, P3-1: the database it described has changed since."""

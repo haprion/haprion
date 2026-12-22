@@ -698,6 +698,8 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
                 "set -Eeuo pipefail\n"
                 f'DRAIN_COMMAND="{drained}"\n'
                 + "".join(re.findall(r"^(?:DRAIN_SECONDS|WORKER_UNIT)=.*\n", source, re.MULTILINE))
+                # A connection that stays is asked about twice, not for ten seconds.
+                + "CLOSING_SECONDS=1\n"
                 + "\n"
                 'log() { echo "$*"; }; warn() { echo "WARNING: $*" >&2; }; step_log() { :; }\n'
                 'die() { echo "ERROR: $*" >&2; exit 1; }\n'

@@ -166,6 +166,7 @@ ending in `ubuntu26.04_amd64.deb` or `deb13_amd64.deb`. To build the packages yo
 | `haprion-crs` | the manager | the WAF rules, with the rule set's ready-made exceptions for three applications; each release carries them on to the nodes |
 | `haprion-node` | each node | the node's scripts and its preparation step |
 | `haprion-coraza-spoa` | the manager and the nodes | the WAF engine; the CLI release carries a copy, so a node restored onto a new VM gets it back |
+| `haprion-vpatch-spoa` | installed separately | a second Coraza process for CrowdSec Hub rules and a converter for the collection |
 | `haprion-archive-keyring` | the manager and the nodes | the key the repository is signed with |
 
 ### Updating
@@ -718,11 +719,20 @@ build stops if the engine can reach a known vulnerability, in its modules or in 
 vulnerability only in code the engine never calls is reported but does not stop it. Then upstream's own tests run
 – the engine's, Coraza's and the SPOE library's – and the build stops if any fails.
 
+The separate `vpatch` build uses the same SPOA source with CrowdSec's Coraza fork. It runs the same
+checks and tests the converter. The package includes no Hub rules. To convert a collection, run
+`/usr/lib/haprion-vpatch-spoa/convert <collection.yaml> <appsec-rules> <output>`, where
+`<appsec-rules>` contains the `crowdsecurity` directory. Use a fresh output directory for each run.
+The converter writes `rules.conf` and `rules.json`. The service reads `/etc/haproxy/waf/vpatch.yaml`
+and logs to the `haprion-vpatch` journal namespace.
+
 To build one package at a time, these are the steps the command runs:
 
 ```bash
 python3 tools/build-coraza-package.py crs --source-dir <dir> --output-dir <out>
 python3 tools/build-coraza-package.py coraza --source-dir <dir> --go-root <go> \
+    --govulncheck <dir>/govulncheck --output-dir <out>
+python3 tools/build-coraza-package.py vpatch --source-dir <dir> --go-root <go> \
     --govulncheck <dir>/govulncheck --output-dir <out>
 tools/build-keyring-package.py --source "$(pwd)" --output-dir <out>
 tools/build-cli-package.py --source "$(pwd)" --output-dir <out> --uv /path/to/uv \

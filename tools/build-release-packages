@@ -10,7 +10,7 @@ repository is published only when the builds agree byte for byte - so a build
 that differs, wherever it ran, publishes nothing. The order is the one
 `docs/install.md` gives, because the CLI package carries the engine package:
 
-    haprion-crs, haprion-coraza-spoa   tools/build-coraza-package.py
+    haprion-crs, haprion-coraza-spoa, haprion-vpatch-spoa   tools/build-coraza-package.py
     haprion-archive-keyring             tools/build-keyring-package.py
     haprion-cli                         tools/build-cli-package.py
     haprion-node                        tools/node-package.py
@@ -18,12 +18,12 @@ that differs, wherever it ran, publishes nothing. The order is the one
     haprion-scep                        per distribution, from pinned archive files
 
 Every input that is not in the tree is fetched into the cache and checked
-against a digest before it is used: the Coraza, CRS and rule set plugin
+against a digest before it is used: the Coraza, CrowdSec, CRS and rule set plugin
 archives against the digests `build-coraza-package.py` pins, and the Go toolchain against the digest
 below, so the engine is compiled by the same toolchain bytes everywhere.
 govulncheck is built with that toolchain, at the version the engine tool names.
 
-`--only waf` builds the engine and the rules and nothing else: an engine
+`--only waf` builds the engines and the rules and nothing else: an engine
 update merged on `main` reaches the repository without a release (B323),
 beside the release packages the site already serves.
 
@@ -335,7 +335,7 @@ def _build(
     #
     with cache_lock(cache):
         sources.mkdir(exist_ok=True)
-        for pinned in (tool.CORAZA, tool.CRS, *tool.PLUGINS.values()):
+        for pinned in (tool.CORAZA, tool.CROWDSEC, tool.CRS, *tool.PLUGINS.values()):
             fetched(sources, pinned.file, pinned.url, pinned.sha256)
         go = go_root(cache, tool.GO_VERSION)
         bin_dir = tool.scanner_dir(cache)
@@ -370,19 +370,20 @@ def _build(
         "--output-dir",
         output_dir,
     )
-    step(
-        python,
-        tools / "build-coraza-package.py",
-        "coraza",
-        "--source-dir",
-        sources,
-        "--go-root",
-        go,
-        "--govulncheck",
-        govulncheck,
-        "--output-dir",
-        output_dir,
-    )
+    for package in ("coraza", "vpatch"):
+        step(
+            python,
+            tools / "build-coraza-package.py",
+            package,
+            "--source-dir",
+            sources,
+            "--go-root",
+            go,
+            "--govulncheck",
+            govulncheck,
+            "--output-dir",
+            output_dir,
+        )
     (engine,) = file_state.glob(output_dir, "haprion-coraza-spoa_*_amd64.deb")
     if waf_only:
         return write_sums(output_dir)
@@ -452,7 +453,7 @@ def main() -> int:
     )
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "haprion-build")
     parser.add_argument("--podman", default="podman")
-    parser.add_argument("--only", choices=("waf",), help="the engine and the rules only")
+    parser.add_argument("--only", choices=("waf",), help="the engines and the rules only")
     args = parser.parse_args()
     try:
         packages = build(

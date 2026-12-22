@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Build the WAF engine and rule set packages from pinned upstream sources.
 
-Two Debian packages, one tool (B229):
+Three Debian packages, one tool (B229):
 
     coraza  haprion-coraza-spoa  the Coraza SPOA engine, built from source
                                          with a pinned Go; installed on the manager
                                          (validation only) and on every node
+    vpatch  haprion-vpatch-spoa  the Hub rule engine and converter
     crs     haprion-crs          the OWASP Core Rule Set files, and the rule
                                          set's official exclusion plugins for three
                                          applications; installed on the manager only -
@@ -13,7 +14,7 @@ Two Debian packages, one tool (B229):
                                          (managed/waf)
 
 Every input is pinned by SHA-256 below, the Go toolchain by version, and the Go
-modules by the source's own go.sum. The same inputs give the same package bytes:
+modules by go.sum. The same inputs give the same package bytes:
 file times are clamped to the newest time in the source archive, owners are
 root, and the Go build drops paths and build IDs. Build twice and compare.
 
@@ -30,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -47,6 +49,8 @@ from haprion.debian_package import package, write  # the path above comes first
 # changes (the unit, the build), not when the other package does.
 #
 CORAZA_REVISION = "4"
+VPATCH_REVISION = "1"
+VPATCH = Path(__file__).resolve().parent / "vpatch-engine"
 CRS_REVISION = "2"
 GO_VERSION = "go1.27.5"
 GOVULNCHECK_VERSION = "v1.11.0"
@@ -58,7 +62,6 @@ UNIT = "coraza-spoa.service"
 # systemd, which runs the unit, is on every machine the package is for.
 #
 DEPENDS = "mawk | awk"
-LIBEXEC = "usr/lib/haprion-coraza-spoa"
 #
 # The engine logs one JSON line per matched rule, and a line carries the
 # matched value whole - as long as the request field it came from. rsyslog
@@ -146,6 +149,13 @@ CORAZA = Source(
     version="0.9.1",
     url="https://github.com/corazawaf/coraza-spoa/archive/c9b34f409e04cfb60219602bd1ad711afd15eaa3.tar.gz",
 )
+CROWDSEC = Source(
+    file="crowdsec-8a7a177463d6e2a4505eed6e83a624c68319edd7.tar.gz",
+    sha256="e87d849920a3e17d99270e86fd6236851b249fbf2dffeded24970545f70a8d17",
+    top="crowdsec-8a7a177463d6e2a4505eed6e83a624c68319edd7",
+    version="1.8.3",
+    url="https://github.com/crowdsecurity/crowdsec/archive/8a7a177463d6e2a4505eed6e83a624c68319edd7.tar.gz",
+)
 #
 # The LTS line (B227). The minimal archive is signed by the CRS release key,
 # fingerprint 3600 6F0E 0BA1 6783 2158 8211 38EE ACA1 AB8A 6E72, which is in
@@ -203,6 +213,7 @@ PLUGINS = {
 PLUGIN_PARTS = ("config", "before", "after")
 PLUGIN_REQUIRED = ("config", "before")
 
+
 #
 # The engine reads a configuration only a release provides, so the unit stays
 # inert until one does; the node's deploy script enables and disables it with
@@ -213,27 +224,28 @@ PLUGIN_REQUIRED = ("config", "before")
 # The engine's memory is held to a share of the node's, not to a fixed size:
 # systemd takes a percentage of the memory the kernel sees when it loads the
 # unit, so a node given more memory and restarted gives the engine more too.
-# HAProxy keeps at least 60 %. Above MemoryHigh the engine is slowed and made
+# Above MemoryHigh the engine is slowed and made
 # to give memory back; at MemoryMax it is killed and restarted, and each
 # object's on-engine-error setting decides what its traffic gets meanwhile
 # (B240, 26-10-03). Measured: 35-52 MB for one object on a 1 GB node, 122 MB
 # for twenty.
 #
-UNIT_FILE = f"""\
+def unit_file(engine: str, namespace: str, high: int, maximum: int) -> str:
+    return f"""\
 [Unit]
 Description=Coraza SPOA web application firewall engine for HAProxy
 Documentation=https://github.com/corazawaf/coraza-spoa
 After=network.target
 Before=haproxy.service
-ConditionPathExists=/etc/haproxy/waf/coraza.yaml
+ConditionPathExists=/etc/haproxy/waf/{engine}.yaml
 
 [Service]
 Type=simple
-ExecStart=/usr/sbin/coraza-spoa -config /etc/haproxy/waf/coraza.yaml
-ExecStartPost=/{LIBEXEC}/wait-listening /etc/haproxy/waf/coraza.yaml
+ExecStart=/usr/sbin/{engine}-spoa -config /etc/haproxy/waf/{engine}.yaml
+ExecStartPost=/usr/lib/haprion-{engine}-spoa/wait-listening /etc/haproxy/waf/{engine}.yaml
 ExecReload=/bin/kill -HUP $MAINPID
 TimeoutStartSec=90
-LogNamespace={JOURNAL_NAMESPACE}
+LogNamespace={namespace}
 Restart=on-failure
 RestartSec=2s
 DynamicUser=yes
@@ -261,12 +273,15 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
-MemoryHigh=30%
-MemoryMax=40%
+MemoryHigh={high}%
+MemoryMax={maximum}%
 
 [Install]
 WantedBy=multi-user.target
 """
+
+
+UNIT_FILE = unit_file("coraza", JOURNAL_NAMESPACE, 30, 40)
 
 #
 # An upgrade replaces the binary under a running engine, which keeps the old
@@ -435,7 +450,7 @@ def vulnerability_check(tree: Path, go_root: Path, govulncheck: Path, work: Path
     return f"{scanner.strip()}\n{report}"
 
 
-def go_build(tree: Path, go_root: Path, work: Path, version: str) -> Path:
+def go_build(tree: Path, go_root: Path, work: Path, version: str, *, target: str = ".") -> Path:
     """Build the engine statically with exactly the pinned Go."""
     go_root = go_root.resolve()  # the build runs inside the source tree
     go = go_root / "bin" / "go"
@@ -450,7 +465,7 @@ def go_build(tree: Path, go_root: Path, work: Path, version: str) -> Path:
     ).stdout.strip()
     if toolchain != GO_VERSION:
         raise ValueError(f"Go is {toolchain or 'unknown'}, the package is pinned to {GO_VERSION}")
-    output = work / "coraza-spoa"
+    output = work / ("convert" if target == "./convert" else "coraza-spoa")
     subprocess.run(  # noqa: S603 - pinned toolchain, fixed arguments
         [
             str(go),
@@ -460,7 +475,7 @@ def go_build(tree: Path, go_root: Path, work: Path, version: str) -> Path:
             f"-ldflags=-buildid= -X main.version=v{version}",
             "-o",
             str(output),
-            ".",
+            target,
         ],
         check=True,
         cwd=tree,
@@ -482,10 +497,76 @@ def build_coraza(
     built: Path | None = None,
 ) -> Path:
     """`built` skips the check and the Go build - for tests, which have neither network nor Go."""
+    return build_engine(source_dir, go_root, output_dir, govulncheck, source, built)
+
+
+def build_vpatch(
+    source_dir: Path,
+    go_root: Path,
+    output_dir: Path,
+    *,
+    govulncheck: Path | None = None,
+    source: Source = CORAZA,
+    crowdsec: Source = CROWDSEC,
+    built: tuple[Path, Path] | None = None,
+) -> Path:
+    return build_engine(
+        source_dir,
+        go_root,
+        output_dir,
+        govulncheck,
+        source,
+        built[0] if built else None,
+        crowdsec,
+        built[1] if built else None,
+    )
+
+
+def build_engine(
+    source_dir: Path,
+    go_root: Path,
+    output_dir: Path,
+    govulncheck: Path | None,
+    source: Source,
+    built: Path | None,
+    crowdsec: Source | None = None,
+    converter: Path | None = None,
+) -> Path:
+    engine = "vpatch" if crowdsec else "coraza"
+    revision = VPATCH_REVISION if crowdsec else CORAZA_REVISION
+    namespace = "haprion-vpatch" if crowdsec else JOURNAL_NAMESPACE
+    name = f"haprion-{engine}-spoa"
+    unit = f"{engine}-spoa.service"
+    libexec = f"usr/lib/{name}"
     archive = verified(source_dir, source)
     with tempfile.TemporaryDirectory(prefix="coraza-package-") as directory:
         work = Path(directory)
         tree, epoch = unpack(archive, source, work / "src")
+        licence = (tree / "LICENSE").read_bytes()
+        details = "rules: none - the embedded rule set is not used; releases carry the CRS\n"
+        if crowdsec:
+            hub, stamp = unpack(verified(source_dir, crowdsec), crowdsec, work / "hub")
+            epoch = max(epoch, stamp)
+            licence += b"\nCrowdSec appsec_rule\n" + (hub / "LICENSE").read_bytes()
+            details = (
+                f"crowdsec: {crowdsec.version} {crowdsec.url}\ncrowdsec_sha256: {crowdsec.sha256}\n"
+                f"govulncheck: {GOVULNCHECK_VERSION}\n"
+            )
+            for filename in ("go.mod", "go.sum", "convert/main.go", "convert/main_test.go"):
+                path = VPATCH / filename
+                details += f"{filename}_sha256: {hashlib.sha256(path.read_bytes()).hexdigest()}\n"
+            for line in (VPATCH / "go.mod").read_text().splitlines():
+                if line.startswith("replace "):
+                    details += line + "\n"
+            if built is None:
+                for filename in ("go.mod", "go.sum"):
+                    shutil.copyfile(VPATCH / filename, tree / filename)
+                rules = tree / "convert/appsec_rule"
+                rules.mkdir(parents=True)
+                for filename in ("main.go", "main_test.go"):
+                    shutil.copyfile(VPATCH / "convert" / filename, rules.parent / filename)
+                for filename in ("appsec_rule.go", "modsecurity.go", "types.go"):
+                    shutil.copyfile(hub / "pkg/appsec/appsec_rule" / filename, rules / filename)
         if built is None:
             if govulncheck is None:
                 raise ValueError("building the engine needs govulncheck")
@@ -493,34 +574,44 @@ def build_coraza(
             print(upstream_tests(tree, go_root, work), file=sys.stderr)
         binary = built or go_build(tree, go_root, work, source.version)
         root = work / "root"
-        doc = "usr/share/doc/haprion-coraza-spoa"
-        write(root, "usr/sbin/coraza-spoa", binary.read_bytes(), 0o755)
-        write(root, f"usr/lib/systemd/system/{UNIT}", UNIT_FILE.encode(), 0o644)
-        write(root, f"{LIBEXEC}/wait-listening", WAIT_LISTENING.encode(), 0o755)
+        doc = f"usr/share/doc/{name}"
+        service = UNIT_FILE
+        if crowdsec:
+            service = unit_file(engine, namespace, 15, 20)
+            converter = converter or go_build(
+                tree, go_root, work, source.version, target="./convert"
+            )
+            write(root, f"{libexec}/convert", converter.read_bytes(), 0o755)
+        write(root, f"usr/sbin/{engine}-spoa", binary.read_bytes(), 0o755)
+        write(root, f"usr/lib/systemd/system/{unit}", service.encode(), 0o644)
+        write(root, f"{libexec}/wait-listening", WAIT_LISTENING.encode(), 0o755)
+        journal = JOURNAL_CONF.replace(JOURNAL_NAMESPACE, namespace).replace(
+            "haprion-coraza-spoa", name
+        )
         write(
             root,
-            f"usr/lib/systemd/journald@{JOURNAL_NAMESPACE}.conf.d/haprion.conf",
-            JOURNAL_CONF.encode(),
+            f"usr/lib/systemd/journald@{namespace}.conf.d/haprion.conf",
+            journal.encode(),
             0o644,
         )
-        write(root, f"{doc}/copyright", (tree / "LICENSE").read_bytes(), 0o644)
+        write(root, f"{doc}/copyright", licence, 0o644)
         write(
             root,
             f"{doc}/BUILD",
             (
                 f"source: {source.url}\nsource_sha256: {source.sha256}\ngo: {GO_VERSION}\n"
                 f"flags: CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags='-buildid= -X main.version=v{source.version}'\n"
-                "rules: none - the embedded rule set is not used; releases carry the CRS\n"
+                f"{details}"
             ).encode(),
             0o644,
         )
-        for name, script in (("postinst", POSTINST), ("prerm", PRERM), ("postrm", POSTRM)):
-            write(root, f"DEBIAN/{name}", script.encode(), 0o755)
+        for filename, script in (("postinst", POSTINST), ("prerm", PRERM), ("postrm", POSTRM)):
+            write(root, f"DEBIAN/{filename}", script.replace(UNIT, unit).encode(), 0o755)
         return package(
             root,
             {
-                "Package": "haprion-coraza-spoa",
-                "Version": f"{source.version}-{CORAZA_REVISION}",
+                "Package": name,
+                "Version": f"{source.version}-{revision}",
                 "Architecture": "amd64",
                 "Depends": DEPENDS,
                 "Section": "net",
@@ -637,23 +728,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("package", choices=("coraza", "crs"))
+    parser.add_argument("package", choices=("coraza", "crs", "vpatch"))
     parser.add_argument(
         "--source-dir", type=Path, required=True, help="directory holding the pinned archive"
     )
-    parser.add_argument("--go-root", type=Path, help=f"a {GO_VERSION} toolchain (coraza only)")
+    parser.add_argument("--go-root", type=Path, help=f"a {GO_VERSION} toolchain (engines only)")
     parser.add_argument(
         "--govulncheck",
         type=Path,
-        help=f"a govulncheck {GOVULNCHECK_VERSION} binary (coraza only)",
+        help=f"a govulncheck {GOVULNCHECK_VERSION} binary (engines only)",
     )
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     try:
-        if args.package == "coraza":
+        if args.package != "crs":
             if args.go_root is None or args.govulncheck is None:
-                parser.error("coraza needs --go-root and --govulncheck")
-            target = build_coraza(
+                parser.error(f"{args.package} needs --go-root and --govulncheck")
+            builder = build_vpatch if args.package == "vpatch" else build_coraza
+            target = builder(
                 args.source_dir, args.go_root, args.output_dir, govulncheck=args.govulncheck
             )
         else:

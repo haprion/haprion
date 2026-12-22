@@ -73,7 +73,7 @@ class TheToolchainIsPinned(unittest.TestCase):
                 unittest.mock.patch.object(
                     RELEASE,
                     "engine_tool",
-                    return_value=SimpleNamespace(CORAZA=pin, CRS=pin, PLUGINS={}),
+                    return_value=SimpleNamespace(CORAZA=pin, CROWDSEC=pin, CRS=pin, PLUGINS={}),
                 ),
                 unittest.mock.patch.object(RELEASE, "fetched", side_effect=fetched),
                 self.assertRaises(Stop),
@@ -150,7 +150,11 @@ class TheToolchainIsPinned(unittest.TestCase):
 
         pin = SimpleNamespace(file="x", url="https://example.org/x", sha256="0" * 64)
         tool = SimpleNamespace(
-            CORAZA=pin, CRS=pin, PLUGINS={}, scanner_dir=lambda cache: cache / "scanner"
+            CORAZA=pin,
+            CROWDSEC=pin,
+            CRS=pin,
+            PLUGINS={},
+            scanner_dir=lambda cache: cache / "scanner",
         )
         with (
             tempfile.TemporaryDirectory() as directory,
@@ -179,6 +183,7 @@ class TheToolchainIsPinned(unittest.TestCase):
 
         tool = SimpleNamespace(
             CORAZA=pin("engine"),
+            CROWDSEC=pin("crowdsec"),
             CRS=pin("rules"),
             PLUGINS={"alpha": pin("alpha"), "beta": pin("beta")},
             GO_VERSION="go0",
@@ -193,7 +198,24 @@ class TheToolchainIsPinned(unittest.TestCase):
         ):
             tree = self.committed_tree(Path(directory))
             RELEASE.build(tree, Path(directory) / "a", Path("uv"), Path(directory) / "c", "podman")
-        self.assertEqual(names, ["engine", "rules", "alpha", "beta"])
+        self.assertEqual(names, ["engine", "crowdsec", "rules", "alpha", "beta"])
+
+    def test_waf_build_runs_both_engines_with_the_same_toolchain(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scanner = ENGINE.scanner_dir(root) / "govulncheck"
+            scanner.parent.mkdir()
+            scanner.touch()
+            (root / "haprion-coraza-spoa_0.0.1_amd64.deb").touch()
+            with (
+                unittest.mock.patch.object(RELEASE, "fetched"),
+                unittest.mock.patch.object(RELEASE, "go_root", return_value=root),
+                unittest.mock.patch.object(RELEASE, "run") as run,
+            ):
+                RELEASE._build(BASE, root, root, root, "podman", root, waf_only=True)
+            steps = [call.args for call in run.call_args_list]
+            self.assertEqual([step[2] for step in steps], ["crs", "coraza", "vpatch"])
+            self.assertEqual(steps[1][3:], steps[2][3:])
 
     def test_a_dead_builds_scratch_goes_and_the_builds_own_after_it(self) -> None:
         class Stop(Exception):

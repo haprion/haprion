@@ -19,6 +19,7 @@ from uuid import UUID
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from haprion import blocklist_check_socket
+from haprion import blocklists as engine_blocklists
 from haprion.blocklist_check import CheckError
 
 from haprion_ui import (
@@ -93,7 +94,7 @@ def build_router(config: Config) -> APIRouter:
                 "existing": existing,
                 "auth_labels": blocklist_form.AUTH_LABEL,
                 "secret_labels": blocklist_form.SECRET_LABEL,
-                "hours": (1, 6, 12, 24),
+                "hours": engine_blocklists.FETCH_HOURS,
                 "problem": problem,
                 "conflict": conflict,
                 "tested": tested,

@@ -17,7 +17,7 @@ A file that carries a secret is refused unless only its owner may read it.
     blocklists:
       - name: community
         url: https://lists.example.com/community.txt
-        every_hours: 24                 # 1, 6, 12 or 24
+        every_hours: 24                 # 1, 2, 4, 8, 12 or 24
         authorization: basic            # none | basic | bearer
         username: svc-app
         secret: "..."

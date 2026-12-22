@@ -28,7 +28,7 @@ from uuid import uuid4
 
 import psycopg
 import psycopg.sql
-from haprion import blocklists, exit_codes, path_lists, stored_documents
+from haprion import blocklist_store, blocklists, exit_codes, path_lists, stored_documents
 from haprion.config import CLUSTER_ID
 from haprion.traffic_collector import (
     RETENTION_DAYS,
@@ -5516,7 +5516,7 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             kept = db.save_blocklist(
                 web,
                 previous=1,
-                **{**fields, "every_hours": 6, "ciphertext": None, "keep_secret": True},
+                **{**fields, "every_hours": 8, "ciphertext": None, "keep_secret": True},
             )
             with self.assertRaises(db.BlocklistChanged):
                 db.save_blocklist(web, previous=1, **{**fields, "every_hours": 12})
@@ -5531,7 +5531,7 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             latest = db.latest_blocklist_jobs(web)
             listed = db.blocklists(web)
 
-        self.assertEqual((first.revision, kept.revision, kept.every_hours), (1, 2, 6))
+        self.assertEqual((first.revision, kept.revision, kept.every_hours), (1, 2, 8))
         self.assertEqual(kept.excepts, ["192.0.2.10/32", "partner-sites"])
         self.assertEqual(list(latest), ["community"])
         self.assertEqual(latest["community"].id, job.id)
@@ -14326,6 +14326,36 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
 
     def test_a_dump_at_0136_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         self.restored_from("0136", grants_differ="0136 has no match columns")
+
+    def test_a_dump_at_0137_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0138 changes how often a blocklist may be fetched (B619); it grants nothing.
+        self.restored_from("0137", grants_differ=None)
+        with self.scratch() as connection:
+            row = connection.execute(
+                "select pg_get_constraintdef(oid) from pg_constraint"
+                " where conname = 'blocklist_every_hours_check'"
+            ).fetchone()
+        hours = [int(number) for number in re.findall(r"\d+", row[0] if row else "")]
+        # And what the form before it writes after a rollback.
+        self.assertEqual(set(hours), {*blocklists.FETCH_HOURS, *blocklist_store.EARLIER_HOURS})
+
+    def test_0138_fetches_a_list_of_every_six_hours_every_four(self) -> None:
+        self.alembic("upgrade", "0137")
+        with self.scratch() as connection:
+            for name, hours in (("six", 6), ("twelve", 12)):
+                connection.execute(
+                    "insert into blocklist (name, description, url, auth, username, every_hours,"
+                    " excepts, revision, secret_revision, updated_by)"
+                    " values (%s, '', 'https://example.com/l', 'none', '', %s, '{}', 1, 1, 'admin')",
+                    (name, hours),
+                )
+            connection.commit()
+        self.alembic("upgrade", "head")
+        with self.scratch() as connection:
+            rows = connection.execute(
+                "select name, every_hours, revision from blocklist order by name"
+            ).fetchall()
+        self.assertEqual(rows, [("six", 4, 1), ("twelve", 12, 1)])
 
     def test_a_dump_at_0135_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0136 masks stored WAF matches and grants nothing (GC-02).

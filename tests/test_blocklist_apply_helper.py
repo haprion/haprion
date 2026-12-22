@@ -208,7 +208,7 @@ class Applying(ApplyFixture):
     def test_fields_the_rules_refuse_are_refused(self) -> None:
         for override in (
             {"url": "http://example.com/"},
-            {"every_hours": 2},
+            {"every_hours": 6},
             {"name": "Bad"},
             {"excepts": ["192.0.2.1/24"]},
             {"ciphertext": "not base64!"},

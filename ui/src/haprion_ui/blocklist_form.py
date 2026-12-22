@@ -125,7 +125,7 @@ def checked(form: Form) -> blocklists.Definition:
     try:
         every = int(form.every_hours)
     except ValueError:
-        raise FormProblem("Fetch every is 1, 6, 12 or 24 hours.") from None
+        raise FormProblem(f"{blocklists.FETCH_HOURS_RULE}.") from None
     try:
         return blocklists.definition(
             name=form.name,

@@ -386,10 +386,16 @@ class TheDefinitionIsChecked(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 self._definition(url=url)
 
-    def test_fetch_every_is_one_of_four(self) -> None:
-        for every in (0, 2, True, "24", 48):
-            with self.subTest(every=every), self.assertRaises(ValueError):
+    def test_fetch_every_is_one_of_the_list(self) -> None:
+        for every in (0, 6, True, "24", 48):
+            with (
+                self.subTest(every=every),
+                self.assertRaisesRegex(ValueError, "Fetch every is 1, 2, 4, 8, 12 or 24 hours"),
+            ):
                 self._definition(every_hours=every)
+        for every in blocklists.FETCH_HOURS:
+            with self.subTest(every=every):
+                self.assertEqual(self._definition(every_hours=every).every_hours, every)
 
     def test_basic_needs_a_username_and_only_basic_takes_one(self) -> None:
         with self.assertRaises(ValueError):

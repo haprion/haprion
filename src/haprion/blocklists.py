@@ -68,7 +68,12 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_ENTRIES = 100_000
 TIMEOUT_SECONDS = 30
 
-FETCH_HOURS = (1, 6, 12, 24)
+#
+# The one list of intervals (B619): the form's choices and the refusal's words.
+# A test holds the database's constraint to it.
+#
+FETCH_HOURS = (1, 2, 4, 8, 12, 24)
+FETCH_HOURS_RULE = f"Fetch every is {', '.join(str(hours) for hours in FETCH_HOURS[:-1])} or {FETCH_HOURS[-1]} hours"
 AUTHORIZATIONS = ("none", "basic", "bearer")
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -240,7 +245,7 @@ def definition(
         or isinstance(every_hours, bool)
         or every_hours not in FETCH_HOURS
     ):
-        raise ValueError("Fetch every is 1, 6, 12 or 24 hours")
+        raise ValueError(FETCH_HOURS_RULE)
     if authorization not in AUTHORIZATIONS:
         raise ValueError("Authorization is None, Basic or Bearer")
     if not isinstance(username, str) or len(username) > USERNAME_MAX or ":" in username:

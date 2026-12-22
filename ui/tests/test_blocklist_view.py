@@ -282,7 +282,8 @@ class TheForm(unittest.TestCase):
         cases = (
             (replace(good, name="Community"), "name is lowercase"),
             (replace(good, url="http://lists.example.com/l.txt"), "must start with https://"),
-            (replace(good, every_hours="2"), "Fetch every is 1, 6, 12 or 24 hours."),
+            (replace(good, every_hours="6"), "Fetch every is 1, 2, 4, 8, 12 or 24 hours."),
+            (replace(good, every_hours="x"), "Fetch every is 1, 2, 4, 8, 12 or 24 hours."),
             (replace(good, excepts="192.0.2.10\n0.0.0.0/0"), "entire address family"),
             (replace(good, auth="basic"), "Basic authorization needs a username"),
             (
@@ -436,7 +437,7 @@ class TheFilesOnTheManager(unittest.TestCase):
         self.assertEqual((row.status, row.button), ("Not applied", "apply_again"))
 
     def test_other_content_at_the_same_revision_is_not_applied(self) -> None:
-        (row,) = self.rows([blocklist_row(every_hours=6)], [file_row()])
+        (row,) = self.rows([blocklist_row(every_hours=8)], [file_row()])
         self.assertEqual(row.status, "Not applied")
 
     def test_a_reading_of_empty_directories_leaves_the_row_not_applied(self) -> None:
@@ -1145,8 +1146,8 @@ class TheCommand(unittest.TestCase):
         ):
             blocklist_apply.read_file(path)
         self.assertEqual(len(blocklist_apply.read_file(path)), 1)
-        with self.assertRaisesRegex(blocklist_apply.ApplyError, "1, 6, 12 or 24"):
-            blocklist_apply.read_file(self.file(body.replace("every_hours: 24", "every_hours: 2")))
+        with self.assertRaisesRegex(blocklist_apply.ApplyError, "1, 2, 4, 8, 12 or 24"):
+            blocklist_apply.read_file(self.file(body.replace("every_hours: 24", "every_hours: 6")))
         with self.assertRaisesRegex(blocklist_apply.ApplyError, "unknown field: color"):
             blocklist_apply.read_file(self.file(body + "    color: red\n"))
 
@@ -1166,7 +1167,7 @@ class TheCommand(unittest.TestCase):
             "blocklists:\n"
             "  - name: community\n    url: https://lists.example.com/community.txt\n    every_hours: 24\n"
             "  - name: drop\n    url: https://lists.example.com/drop.txt\n    every_hours: 12\n"
-            "  - name: fresh\n    url: https://lists.example.com/fresh.txt\n    every_hours: 6\n"
+            "  - name: fresh\n    url: https://lists.example.com/fresh.txt\n    every_hours: 4\n"
         )
         done = queued(
             operation="blocklist_apply",
@@ -1242,7 +1243,7 @@ class TheCommand(unittest.TestCase):
         self.assertEqual(agreed.unchanged, ("community", "drop"))
 
         changed = self.plan(
-            body.replace("every_hours: 24", "every_hours: 6"), stored[:1], {"community": done}
+            body.replace("every_hours: 24", "every_hours: 8"), stored[:1], {"community": done}
         )
         self.assertEqual(changed.changes[0].action, "replace")
 
@@ -1250,7 +1251,7 @@ class TheCommand(unittest.TestCase):
         stored = [blocklist_row(auth="bearer", key_id="0" * 16)]
         body = (
             "blocklists:\n  - name: community\n    url: https://lists.example.com/community.txt\n"
-            f"    every_hours: 6\n    authorization: bearer\n    secret: {GUARD}\n"
+            f"    every_hours: 8\n    authorization: bearer\n    secret: {GUARD}\n"
         )
         kept = self.plan(body, stored, {}).changes[0]
         self.assertEqual((kept.action, kept.keep), ("replace", True))
@@ -1623,7 +1624,8 @@ class NeedsAttention(unittest.TestCase):
             state_row(name="fine"),
             state_row(name="gone", attempted_at=failed, failed_at=failed),
         ]
-        items = attention.from_blocklists(states, ["community", "drop", "fine"])
+        listed = [blocklist_row(name=name) for name in ("community", "drop", "fine")]
+        items = attention.from_blocklists(listed, states, now=NOW + timedelta(hours=49))
 
         self.assertEqual([item.subject for item in items], ["community", "drop"])
         self.assertIn("the source answered 503; the list fetched ", items[0].message)
@@ -1634,7 +1636,29 @@ class NeedsAttention(unittest.TestCase):
 
     def test_a_good_fetch_after_a_failure_says_nothing(self) -> None:
         recovered = state_row(failed_at=NOW - timedelta(hours=1))
-        self.assertEqual(attention.from_blocklists([recovered], ["community"]), [])
+        late = NOW + timedelta(days=30)
+        self.assertEqual(attention.from_blocklists([blocklist_row()], [recovered], now=late), [])
+
+    def test_a_failure_is_said_when_the_list_kept_is_two_intervals_old_and_a_day(self) -> None:
+        """B619: one failed fetch was a warning, with a list an hour old still in place."""
+
+        for every, quiet in ((1, 24), (4, 24), (12, 24), (24, 48)):
+            for hours, said in ((1, 0), (quiet, 0), (quiet + 1, 1)):
+                with self.subTest(every=every, hours=hours):
+                    now = NOW + timedelta(hours=hours)
+                    state = state_row(
+                        fetched_at=NOW, attempted_at=now, failed_at=now, error="no answer"
+                    )
+                    items = attention.from_blocklists(
+                        [blocklist_row(every_hours=every)], [state], now=now
+                    )
+                    self.assertEqual(len(items), said)
+
+    def test_a_list_never_fetched_is_said_at_once(self) -> None:
+        state = state_row(fetched_at=None, attempted_at=NOW, failed_at=NOW, error="no address")
+        self.assertEqual(
+            len(attention.from_blocklists([blocklist_row(every_hours=1)], [state], now=NOW)), 1
+        )
 
 
 WRITTEN = NOW - timedelta(hours=2)

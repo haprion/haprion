@@ -349,7 +349,7 @@ class TheHelperAndTheCommand(Fixture):
 
     def test_a_field_the_form_cannot_hold_is_refused_before_anything_is_fetched(self) -> None:
         for fields in (
-            self.form(every_hours=2),
+            self.form(every_hours=6),
             self.form(url="http://lists.example.com/raw"),
             self.form(secret=TYPED, keep_secret=True),
             self.form(path="/etc/shadow"),

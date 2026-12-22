@@ -1284,21 +1284,37 @@ def from_api_tokens(rows: Sequence[ApiToken], *, now: datetime) -> list[Item]:
     return items
 
 
-def from_blocklists(states: Sequence[BlocklistState], defined: Iterable[str]) -> list[Item]:
-    """Blocklists whose last fetch failed (B496, 13; B500), as the poller last read the timer.
+#
+# How old the list kept may be before a failing fetch is said (B619): two of
+# its intervals, and a day at least. A source that is away for an hour, or for
+# a night, is not something to act on; the list's row shows it all the same.
+#
+BLOCKLIST_INTERVALS = 2
+BLOCKLIST_STALE = timedelta(hours=24)
 
-    The nodes keep the last good list, so a failure refuses nobody new and
-    lets nobody through who was refused; it is a warning. The list kept is
-    the variant, so an acknowledged row comes back after the next good fetch
-    fails in its turn. A list Settings no longer defines says nothing.
+
+def from_blocklists(
+    listed: Sequence[Blocklist], states: Sequence[BlocklistState], *, now: datetime
+) -> list[Item]:
+    """Blocklists whose fetches fail and whose kept list is old (B496, 13; B500, B619).
+
+    As the poller last read the timer. The nodes keep the last good list, so a
+    failure refuses nobody new and lets nobody through who was refused; it is a
+    warning. The list kept is the variant, so an acknowledged row comes back
+    after the next good fetch fails in its turn. A list that has never been
+    fetched refuses nobody, and is said at the first failure. A list Settings
+    no longer defines says nothing.
     """
 
-    named = set(defined)
+    every = {row.name: timedelta(hours=row.every_hours) for row in listed}
     items: list[Item] = []
     for state in sorted(states, key=lambda row: row.name):
-        if state.name not in named or state.failed_at is None:
+        if state.name not in every or state.failed_at is None:
             continue
         if state.failed_at != state.attempted_at:
+            continue
+        allowed = max(BLOCKLIST_INTERVALS * every[state.name], BLOCKLIST_STALE)
+        if state.fetched_at is not None and now - state.fetched_at <= allowed:
             continue
         reason = state.error.rstrip(".") or "no reason was given"
         if state.fetched_at is None:

@@ -858,7 +858,7 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
         items += attention.from_api_tokens(db.api_tokens(connection), now=now)
         blocklist_rows = db.blocklists(connection)
         blocklist_states = db.blocklist_states(connection)
-        items += attention.from_blocklists(blocklist_states, (row.name for row in blocklist_rows))
+        items += attention.from_blocklists(blocklist_rows, blocklist_states, now=now)
         items += attention.from_blocklist_timer(blocklist_rows, blocklist_states, now=now)
         items += attention.from_regeneration(regeneration_rows)
         items += attention.from_handwritten(handwritten_rows)

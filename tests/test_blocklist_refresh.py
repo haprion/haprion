@@ -50,7 +50,7 @@ class WhenAListIsDue(unittest.TestCase):
     def test_a_good_list_waits_its_interval(self) -> None:
         then = (NOW - dt.timedelta(hours=5)).isoformat()
         state = ListState(fetched_at=then, attempted_at=then, source=_stored().source)
-        self.assertFalse(blocklist_refresh.due(_stored(every=6), state, NOW))
+        self.assertFalse(blocklist_refresh.due(_stored(every=8), state, NOW))
         self.assertTrue(blocklist_refresh.due(_stored(every=1), state, NOW))
 
     def test_a_new_source_is_due_whatever_the_interval_says(self) -> None:

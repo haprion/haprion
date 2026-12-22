@@ -2112,7 +2112,7 @@ changes without a publish or a deploy: the nodes swap it in place.
   or token is sealed when it is saved and is never shown again; leave it empty to keep the one stored.
   It belongs to the address it was typed for, so a new *URL*, kind of authorization or *Username* needs it
   typed again.
-- *Fetch every* is 1, 6, 12 or 24 hours.
+- *Fetch every* is 1, 2, 4, 8, 12 or 24 hours.
 - *Except* names addresses, networks or groups never taken from the list. It takes effect when the list is
   saved, without waiting for a fetch.
 
@@ -2143,8 +2143,9 @@ A list is offered under *Denied* only. Under *Reachable from* or a rule's *Sourc
 match, whoever a stranger decides.
 
 **When a fetch fails,** the last good list stays in effect, and the row under *Last fetched* says
-*Failed* with the list kept. The reason is on the row and under *Needs attention*. A failed list is tried
-again after an hour. An empty answer is a failure too: an empty list would refuse nobody. When the first
+*Failed* with the list kept, and why. A failed list is tried again after an hour. *Needs attention* lists it
+once the list kept is older than two of its intervals, and at least 24 hours: a source that is away for a night
+is nothing to act on. A list that has never been fetched is listed at its first failure. An empty answer is a failure too: an empty list would refuse nobody. When the first
 fetch from a new URL fails, the list from the old URL stays in effect and the row says it is from the
 previous source, until a fetch from the new one succeeds.
 

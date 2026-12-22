@@ -375,6 +375,14 @@ def forget(name: str, *, directory: Path = STATE) -> None:
         write_state(states, directory=directory)
 
 
+#
+# An interval an earlier release offered, as this one reads it (B619): migration
+# 0138 gives the row the same, so the file and the row stay in step without an
+# apply, and the next one writes it.
+#
+EARLIER_HOURS = {6: 4}
+
+
 def _read_one(path: Path) -> Stored:
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
@@ -403,11 +411,14 @@ def _read_one(path: Path) -> Stored:
         raise StoreError(f"{path}: excepts is not a list of text")
     if not isinstance(secret, str):
         raise StoreError(f"{path}: the secret is not text")
+    every = document["every_hours"]
+    if isinstance(every, int):
+        every = EARLIER_HOURS.get(every, every)
     try:
         item = blocklists.definition(
             name=document["name"],
             url=document["url"],
-            every_hours=document["every_hours"],
+            every_hours=every,
             authorization=document["authorization"],
             username=document["username"],
             description=document["description"],

@@ -73,7 +73,7 @@ class TheSecretIsBoundToItsList(unittest.TestCase):
             blocklist_store.open_secret(
                 self.private,
                 self.seal(),
-                definition=_item(excepts=["198.51.100.7"], every_hours=6),
+                definition=_item(excepts=["198.51.100.7"], every_hours=8),
                 revision=3,
             ),
             SECRET,
@@ -115,7 +115,7 @@ class TheSecretIsBoundToItsList(unittest.TestCase):
 
     def test_the_source_key_follows_what_a_fetch_depends_on(self) -> None:
         base = blocklist_store.source_key(_item(), 1)
-        self.assertEqual(base, blocklist_store.source_key(_item(excepts=[], every_hours=6), 1))
+        self.assertEqual(base, blocklist_store.source_key(_item(excepts=[], every_hours=8), 1))
         for other in (
             blocklist_store.source_key(_item(url="https://example.com/other.txt"), 1),
             blocklist_store.source_key(_item(username="other"), 1),
@@ -154,9 +154,21 @@ class TheDefinitionIsRootOnly(unittest.TestCase):
         self.assertEqual((kept.revision, kept.definition.every_hours), (3, 12))
         (note,) = notes
         self.assertIn("revision 4", note)
-        self._write(_stored(revision=4, every_hours=6))
+        self._write(_stored(revision=4, every_hours=8))
         (stored,) = blocklist_store.read_all(directory=self.directory)
-        self.assertEqual(stored.definition.every_hours, 6)
+        self.assertEqual(stored.definition.every_hours, 8)
+
+    def test_a_file_from_before_0138_with_six_hours_is_four(self) -> None:
+        """B619: refused, it stopped every list's refresh and check until it was applied again."""
+
+        path = self._write(_stored(revision=4, every_hours=4))
+        now = blocklist_store.listing(directory=self.directory)
+        path.write_text(path.read_text().replace('"every_hours":4', '"every_hours":6'))
+        self.assertIn('"every_hours":6', path.read_text())
+        (stored,) = blocklist_store.read_all(directory=self.directory)
+        self.assertEqual(stored.definition.every_hours, 4)
+        # The row migration 0138 left at four is the same list, by revision and digest.
+        self.assertEqual(blocklist_store.listing(directory=self.directory), now)
 
     def test_the_listing_says_revision_and_digest_and_never_the_secret(self) -> None:
         self._write(_stored(revision=4))

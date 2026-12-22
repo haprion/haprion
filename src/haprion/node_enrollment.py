@@ -544,13 +544,15 @@ def keys_with(text: bytes, line: str, node: str, purpose: str) -> bytes:
 # ---------------------------------------------------------------- the lists
 
 
-def cluster_document(text: bytes, source: str = "clusters") -> Any:
+def cluster_document(text: bytes, source: str = "the cluster file") -> Any:
+    """The cluster file as it is read before a change is written into it, or EnrollmentError."""
+
     try:
         return safe_yaml.load(text.decode("utf-8"), source=source)
     except (UnicodeError, yaml.YAMLError) as exc:
         raise EnrollmentError(
             "dependency_unavailable",
-            f"cannot read the cluster file: {source}: {safe_yaml.failure(exc)}",
+            f"cannot read {source}: {safe_yaml.failure(exc)}",
             exit_codes.CONFIG,
         ) from exc
 

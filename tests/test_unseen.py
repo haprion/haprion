@@ -9,6 +9,7 @@ from pathlib import Path
 from haprion import (
     blocklists,
     bmc_targets,
+    cert_export,
     cluster_definition,
     cluster_settings,
     config,
@@ -104,6 +105,9 @@ class TestUnseen(unittest.TestCase):
         with self.assertRaises(bmc_targets.TargetError) as raised:
             bmc_targets.check_account("alpha", "a\x07b")
         self.assertNotIn("U+", str(raised.exception))
+        with self.assertRaises(cert_export.ExportError) as refused:
+            cert_export.check_password("pkcs12", "example\x07password")
+        self.assertNotIn("U+", str(refused.exception))
 
     def test_inventory(self) -> None:
         root = Path(__file__).resolve().parents[1]

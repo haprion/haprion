@@ -1037,6 +1037,8 @@ def _write_policy(policy_path: Path, text: str) -> None:
 
 
 def _read_policy(path: Path) -> tuple[str, Any]:
+    """The policy's text, which is edited, and what it says; or NdesServerError."""
+
     try:
         text = path.read_text(encoding="utf-8")
         return text, safe_yaml.load(text, source=str(path)) or {}

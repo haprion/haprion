@@ -122,12 +122,33 @@ def _line_of_character(text: str | bytes, position: int) -> int:
     return decoded.count("\n", 0, found.start())
 
 
+def _without_the_document(exc: yaml.MarkedYAMLError, source: str) -> yaml.MarkedYAMLError:
+    """The error with its line and nothing the document holds.
+
+    PyYAML's own quotes the document twice: in its reason, and in the lines its
+    marks carry. Our refusals are worded here and keep their reason.
+    """
+
+    ours = isinstance(exc, OurRefusal)
+    mark = exc.problem_mark or exc.context_mark
+    return (OurRefusal if ours else yaml.MarkedYAMLError)(
+        problem=exc.problem if ours else "not valid YAML",
+        problem_mark=yaml.error.Mark(source, mark.index, mark.line, mark.column, None, 0)
+        if mark
+        else None,
+    )
+
+
 def load(text: str | bytes, *, source: str = "YAML document", each_key_once: bool = True) -> Any:
     """`yaml.safe_load`, with LibYAML's safe loader when it is installed, and each key once.
 
     `each_key_once=False` reads a file another program owns as that program
     does: a node's Netplan file in its backup, which `netplan` accepts with a
     key given twice, and a restore must not refuse (review 26-10-25, 1-02).
+
+    An error leaves here without PyYAML's own behind it (`from None`): a reader
+    raises its refusal from the error, and a program that does not catch the
+    refusal prints every cause (26-12-22).
     """
 
     loader = _UniqueKeys if each_key_once else SafeLoader
@@ -143,8 +164,10 @@ def load(text: str | bytes, *, source: str = "YAML document", each_key_once: boo
             None,
             "found a character a YAML document may not hold",
             yaml.error.Mark(source, end, line, 0, None, 0),
-        ) from exc
-    except ValueError as exc:
+        ) from None
+    except yaml.MarkedYAMLError as exc:
+        raise _without_the_document(exc, source) from None
+    except ValueError:
         # Scalar constructors can fail before the document reader sees a value
         # (in particular Python limits decimal integer conversions).
-        raise UnreadableValue(f"{source}: invalid scalar value") from exc
+        raise UnreadableValue(f"{source}: invalid scalar value") from None

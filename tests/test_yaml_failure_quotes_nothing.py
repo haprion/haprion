@@ -15,9 +15,11 @@ import contextlib
 import importlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -190,6 +192,7 @@ READERS: dict[tuple[str, str], tuple[type[Exception], Callable[[bytes], object]]
         in_file(lambda path: tool_answer.read_yaml_file(path, 10000)),
     ),
 }
+READING = re.compile(r"safe_yaml\.load|yaml\.(\w+_)?(load|compose|parse|scan)(_all)?")
 EXEMPT = {
     ("src/haprion/safe_yaml.py", "load"): "The parser supplies errors to the readers.",
     (
@@ -213,21 +216,15 @@ class ARefusalSaysTheLineAndNothingTheFileHolds(unittest.TestCase):
                 parents = {
                     child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
                 }
-                for call in ast.walk(tree):
-                    if not isinstance(call, ast.Call):
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ImportFrom):
+                        # A bare `load` would pass by the names looked for below.
+                        self.assertNotIn(node.module, ("yaml", "haprion.safe_yaml"), path)
+                    if not isinstance(node, ast.Attribute) or not READING.fullmatch(
+                        ast.unparse(node)
+                    ):
                         continue
-                    name = ast.unparse(call.func)
-                    if name not in {
-                        "safe_yaml.load",
-                        "yaml.load",
-                        "yaml.safe_load",
-                        "yaml.load_all",
-                        "yaml.safe_load_all",
-                        "yaml.compose",
-                        "yaml.parse",
-                    }:
-                        continue
-                    owner: ast.AST = call
+                    owner: ast.AST = node
                     while owner in parents and not isinstance(
                         owner, (ast.FunctionDef, ast.AsyncFunctionDef)
                     ):
@@ -271,8 +268,13 @@ class ARefusalSaysTheLineAndNothingTheFileHolds(unittest.TestCase):
                             with self.assertRaises(error) as raised:
                                 read(data)
                             message = str(raised.exception)
-                            self.assertNotIn(HIDDEN, message)
-                            self.assertNotIn(ALIAS, message)
+                            #
+                            # The whole report, the causes it was raised from included:
+                            # what a program that does not catch the refusal prints.
+                            #
+                            printed = "".join(traceback.format_exception(raised.exception))
+                            self.assertNotIn(HIDDEN, printed)
+                            self.assertNotIn(ALIAS, printed)
                             if what == "encoding" and read is _block:
                                 self.assertIn("not valid YAML", message)
                             else:

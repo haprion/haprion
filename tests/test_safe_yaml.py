@@ -211,7 +211,7 @@ class OversizedIntegers(unittest.TestCase):
             lambda: nodes.clusters_without(self.bad, "alpha", "node-a"),
         )
         for edit in edits:
-            with self.subTest(edit), self.assertRaisesRegex(nodes.EnrollmentError, "clusters"):
+            with self.subTest(edit), self.assertRaisesRegex(nodes.EnrollmentError, "cluster file"):
                 edit()
 
     def test_netplan_and_block_reader(self) -> None:

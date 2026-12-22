@@ -361,13 +361,28 @@ stored_documents_check() {
 }
 
 #
+# One answer from the runtime policy, read by the current release: $1 its Python,
+# $2 the statement that prints the answer from `config` and `policy`. A policy
+# that cannot be read is one line, never a traceback.
+#
+policy_says() {
+    "$1" -I -c 'import sys
+from haprion import config
+try:
+    policy = config.load_policy()
+except config.ConfigError as exc:
+    sys.exit(f"ERROR: {exc}")
+'"$2"
+}
+
+#
 # What the worker's sandbox opens beyond the product's own directories, read
 # from the runtime policy by the current release (haprion.config,
 # worker_writable_paths). One line, space separated.
 #
 worker_writable_paths() {
-    "${1:-${UI_ROOT}/current/venv/bin/python}" -I -c 'from haprion.config import load_policy, worker_writable_paths
-print(" ".join(str(path) for path in worker_writable_paths(load_policy())))'
+    policy_says "${1:-${UI_ROOT}/current/venv/bin/python}" \
+        'print(" ".join(str(path) for path in config.worker_writable_paths(policy)))'
 }
 
 #
@@ -376,8 +391,8 @@ print(" ".join(str(path) for path in worker_writable_paths(load_policy())))'
 # the webroot with a leading "-", or nothing when the policy names none.
 #
 http01_check_writable_path() {
-    "${1:-${UI_ROOT}/current/venv/bin/python}" -I -c 'from haprion.config import http01_check_writable_path, load_policy
-print(http01_check_writable_path(load_policy()))'
+    policy_says "${1:-${UI_ROOT}/current/venv/bin/python}" \
+        'print(config.http01_check_writable_path(policy))'
 }
 
 #
@@ -402,9 +417,8 @@ render_example() {
 # (haprion-bmc-sweep.path, pass Å).
 #
 policy_certificate_registry() {
-    "${1:-${UI_ROOT}/current/venv/bin/python}" -I -c 'from haprion.config import load_policy
-policy = load_policy()
-print(policy.certificate_registry or "")'
+    policy_says "${1:-${UI_ROOT}/current/venv/bin/python}" \
+        'print(policy.certificate_registry or "")'
 }
 
 #
@@ -413,9 +427,8 @@ print(policy.certificate_registry or "")'
 # step 05 and every update serve it on port 80.
 #
 policy_acme_webroot() {
-    "${1:-${UI_ROOT}/current/venv/bin/python}" -I -c 'from haprion.config import load_policy
-policy = load_policy()
-print(policy.acme.webroot if policy.acme is not None and policy.acme.webroot is not None else "")'
+    policy_says "${1:-${UI_ROOT}/current/venv/bin/python}" \
+        'print(policy.acme.webroot if policy.acme is not None and policy.acme.webroot is not None else "")'
 }
 
 #

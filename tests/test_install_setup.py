@@ -1226,6 +1226,73 @@ class TheHttp01WebrootIsMadeBeforeTheUnitOpensIt(unittest.TestCase):
         self.assertIn("policy.acme.webroot", lib[start : lib.index("\n}\n", start)])
 
 
+class APolicyThatCannotBeReadIsRefusedNotTraced(unittest.TestCase):
+    """Every step's question to the runtime policy, with the policy broken and with it whole."""
+
+    ASKED = (
+        "worker_writable_paths",
+        "http01_check_writable_path",
+        "policy_certificate_registry",
+        "policy_acme_webroot",
+    )
+
+    def ask(self, function: str, load: str) -> subprocess.CompletedProcess[str]:
+        """`function`, through a Python whose `load_policy` is `load`."""
+
+        with tempfile.TemporaryDirectory() as scratch:
+            python = Path(scratch) / "python"
+            python.write_text(
+                f"#!{sys.executable}\n"
+                "import sys\n"
+                f"sys.path.insert(0, {str(INSTALL.parent / 'src')!r})\n"
+                "from pathlib import Path\n"
+                "from types import SimpleNamespace\n"
+                "from haprion import config\n"
+                "read = config.load_policy\n"
+                f"policy = Path({scratch!r}) / 'policy.yaml'\n"
+                "policy.write_text('first: 1\\npassword: !hidden-example\\n')\n"
+                f"config.load_policy = {load}\n"
+                "exec(sys.argv[3])\n"
+            )
+            python.chmod(0o755)
+            return bash(f'source "$1"; {function} "$2"', str(LIB), str(python))
+
+    def test_a_broken_policy(self) -> None:
+        for function in self.ASKED:
+            with self.subTest(function):
+                done = self.ask(function, "lambda: read(policy, require_secure=False)")
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(done.stdout, "")
+                # lib.sh's own trap then says which command stopped, as for any other.
+                self.assertRegex(done.stderr, r"\AERROR: [^\n]+not valid YAML at line 2\n")
+                self.assertNotIn("Traceback", done.stderr)
+                self.assertNotIn("hidden-example", done.stderr)
+
+    def test_a_policy_that_reads(self) -> None:
+        whole = "lambda: SimpleNamespace(certificate_registry='/srv/example/registry', acme=None)"
+        for function, said in (
+            ("policy_certificate_registry", "/srv/example/registry\n"),
+            ("policy_acme_webroot", "\n"),
+        ):
+            with self.subTest(function):
+                done = self.ask(function, whole)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, said, ""))
+
+    def test_every_question_goes_through_the_one_reader(self) -> None:
+        asking = [
+            str(path.relative_to(INSTALL))
+            for path in sorted(INSTALL.rglob("*"))
+            if path.is_file() and path.suffix in ("", ".sh")
+            for _ in re.findall(r"load_policy\(", path.read_text(errors="replace"))
+        ]
+        self.assertEqual(asking, ["lib.sh"])
+        lib = LIB.read_text()
+        self.assertEqual(
+            sorted(re.findall(r"^(\w+)\(\) \{\n    policy_says ", lib, re.MULTILINE)),
+            sorted(self.ASKED),
+        )
+
+
 class AnotherSiteOnPort80IsSaid(unittest.TestCase):
     """PL09: the port 80 server answers for any name only while no site before it does."""
 

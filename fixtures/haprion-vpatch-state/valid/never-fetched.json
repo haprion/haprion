@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "outcome": "done",
+  "operation": "vpatch_state",
+  "cluster": null,
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "result": {
+    "enabled": false,
+    "every_hours": 4,
+    "attempted_at": null,
+    "fetched_at": null,
+    "failed_at": null,
+    "failure": "",
+    "error": "",
+    "version": "",
+    "taken_at": null,
+    "patches": 0,
+    "rules": 0,
+    "held": null,
+    "listed": []
+  },
+  "warnings": [],
+  "error": null
+}

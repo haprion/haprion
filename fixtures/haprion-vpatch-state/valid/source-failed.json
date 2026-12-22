@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "outcome": "done",
+  "operation": "vpatch_state",
+  "cluster": null,
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "result": {
+    "enabled": true,
+    "every_hours": 4,
+    "attempted_at": "2026-12-22T10:00:02Z",
+    "fetched_at": "2026-12-22T06:00:02Z",
+    "failed_at": "2026-12-22T10:00:02Z",
+    "failure": "source",
+    "error": "the host took too long",
+    "version": "17.8",
+    "taken_at": "2026-12-22T06:00:02Z",
+    "patches": 2,
+    "rules": 3,
+    "held": null,
+    "listed": null
+  },
+  "warnings": [],
+  "error": null
+}

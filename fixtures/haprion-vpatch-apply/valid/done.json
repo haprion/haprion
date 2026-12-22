@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "outcome": "done",
+  "operation": "vpatch_apply",
+  "cluster": null,
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "result": {
+    "enabled": true,
+    "every_hours": 4,
+    "refresh_started": true
+  },
+  "warnings": [],
+  "error": null
+}

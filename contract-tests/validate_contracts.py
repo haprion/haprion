@@ -6,6 +6,7 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -862,6 +863,51 @@ def check_path_list_apply_semantics(document: dict[str, object], path: Path) -> 
         )
 
 
+def check_vpatch_apply_semantics(document: dict[str, object], path: Path) -> None:
+    """A done apply says the settings it wrote, or that a held version was accepted; never both."""
+
+    result = document["result"]
+    if document["outcome"] != "done":
+        if result is not None:
+            raise AssertionError(f"{path}: a vpatch_apply that was not done carries no result")
+        return
+    if not isinstance(result, dict):
+        raise AssertionError(f"{path}: a done vpatch_apply carries a result")
+    if ("enabled" in result) != ("every_hours" in result) or ("enabled" in result) == (
+        "accepted" in result
+    ):
+        raise AssertionError(f"{path}: a done vpatch_apply is the settings whole, or an accept")
+
+
+def check_vpatch_state_semantics(document: dict[str, object], path: Path) -> None:
+    """The counts, the times and the listed patches are of one version."""
+
+    result = document["result"]
+    if (document["outcome"] == "done") != isinstance(result, dict):
+        raise AssertionError(f"{path}: a vpatch_state carries a result exactly when it is done")
+    if not isinstance(result, dict):
+        return
+    failed = result["failed_at"] is not None
+    if failed != bool(result["failure"]) or failed != bool(result["error"]):
+        raise AssertionError(f"{path}: a failure is a time, a kind and a reason, or none of them")
+    # Not `taken_at`: a held version is taken when it is accepted, between two attempts.
+    for name in ("fetched_at", "failed_at"):
+        if result[name] is not None and (
+            result["attempted_at"] is None
+            or datetime.fromisoformat(result[name]) > datetime.fromisoformat(result["attempted_at"])
+        ):
+            raise AssertionError(f"{path}: {name} is after the last attempt")
+    if (result["taken_at"] is None) != (result["patches"] == 0):
+        raise AssertionError(f"{path}: patches are counted exactly when a version was taken")
+    held, listed = result["held"], result["listed"]
+    if held is not None and held["patches"] * 2 >= result["patches"]:
+        raise AssertionError(f"{path}: a version is held for having less than half the patches")
+    if listed is not None:
+        names = [patch["name"] for patch in listed]
+        if len(set(names)) != len(names) or len(names) != result["patches"]:
+            raise AssertionError(f"{path}: every patch in force is listed once")
+
+
 def check_blocklist_check_semantics(document: dict[str, object], path: Path) -> None:
     """A result only when done; a test says why exactly when it failed, and an
     address is excepted only on clusters its list goes to."""
@@ -1715,6 +1761,8 @@ SEMANTIC_CHECKS = {
     "dns_profile_apply": check_dns_profile_apply_semantics,
     "blocklist_apply": check_blocklist_apply_semantics,
     "path_list_apply": check_path_list_apply_semantics,
+    "vpatch_apply": check_vpatch_apply_semantics,
+    "vpatch_state": check_vpatch_state_semantics,
     "blocklist_check": check_blocklist_check_semantics,
     "ndes_profile_apply": check_dns_profile_apply_semantics,
     "cert_publish": check_cert_publish_semantics,
@@ -1867,6 +1915,20 @@ def make_semantically_invalid(document: dict[str, object]) -> dict[str, object]:
             result["paths"] = 1
         else:
             result["removed"] = False
+    elif operation == "vpatch_apply":
+        if "accepted" in result:
+            result["enabled"] = True
+        else:
+            result["accepted"] = True
+    elif operation == "vpatch_state":
+        if result["listed"]:
+            result["listed"].append(dict(result["listed"][0]))
+        elif result["held"] is not None:
+            result["held"]["patches"] = result["patches"]
+        elif result["failed_at"] is not None:
+            result["error"] = ""
+        else:
+            result["patches"] = 1
     elif operation == "blocklist_check":
         if result is None:
             invalid["outcome"] = "done"

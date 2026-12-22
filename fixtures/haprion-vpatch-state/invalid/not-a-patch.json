@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "outcome": "done",
+  "operation": "vpatch_state",
+  "cluster": null,
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "result": {
+    "enabled": true,
+    "every_hours": 4,
+    "attempted_at": "2026-12-22T06:00:02Z",
+    "fetched_at": "2026-12-22T06:00:02Z",
+    "failed_at": null,
+    "failure": "",
+    "error": "",
+    "version": "17.8",
+    "taken_at": "2026-12-22T06:00:02Z",
+    "patches": 1,
+    "rules": 3,
+    "held": null,
+    "listed": [
+      {
+        "name": "base-config",
+        "label": "",
+        "description": "A made-up patch",
+        "cves": [],
+        "changed_at": null
+      }
+    ]
+  },
+  "warnings": [],
+  "error": null
+}

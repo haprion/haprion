@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "outcome": "done",
+  "operation": "vpatch_apply",
+  "cluster": null,
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "result": {
+    "accepted": true,
+    "refresh_started": false
+  },
+  "warnings": [
+    {
+      "code": "refresh_not_started",
+      "message": "The refresh did not start now; the timer's next pass applies the change"
+    }
+  ],
+  "error": null
+}

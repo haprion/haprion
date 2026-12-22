@@ -38,6 +38,26 @@ class TheScenariosAreOptIn(unittest.TestCase):
     def install_test(self) -> Any:
         return load_install_test(self)
 
+    def test_a_disk_the_collector_would_not_fetch_on_is_said_before_the_run(self) -> None:
+        """26-12-22: the run failed at the traffic log, over the host's own full disk."""
+
+        from haprion import traffic_collector
+
+        tool = self.install_test()
+        self.assertEqual(tool.COLLECTOR_FREE_SHARE, traffic_collector.FREE_SHARE)
+        asked = mock.Mock(stdout="/srv/containers\n")
+        for free, one, two in ((9, True, False), (13, True, True), (8, False, False)):
+            space = mock.Mock(f_blocks=46, f_frsize=tool.GIB, f_bavail=free)
+            with (
+                self.subTest(free=free),
+                mock.patch.object(tool.subprocess, "run", return_value=asked),
+                mock.patch.object(tool.os, "statvfs", return_value=space),
+            ):
+                self.assertEqual(tool.storage_problem(1) == "", one)
+                self.assertEqual(tool.storage_problem(2) == "", two)
+                if not one:
+                    self.assertIn("8.0 GiB free under /srv/containers", tool.storage_problem(1))
+
     def test_there_are_four_and_a_release_run_starts_no_machine_limited(self) -> None:
         tool = self.install_test()
 
@@ -401,6 +421,7 @@ class TheDistributionsRunSideBySideWhenTheHostHasRoom(unittest.TestCase):
                 self.subTest(cpus=have_cpus, mib=have_mib),
                 mock.patch.object(tool.os, "sched_getaffinity", return_value=set(range(have_cpus))),
                 mock.patch.object(tool, "available_mib", return_value=have_mib),
+                mock.patch.object(tool, "storage_problem", return_value=""),
             ):
                 self.assertEqual(tool.in_turn_because(2), said)
 

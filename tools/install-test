@@ -1429,7 +1429,9 @@ class Run:
         # timer kept of the list are both gone after it.
         #
         self.on("mgr", "haprion-blocklists remove community")
-        self.on("mgr", "! ls -A /etc/haprion/blocklists /var/lib/haprion/blocklists | grep community")
+        self.on(
+            "mgr", "! ls -A /etc/haprion/blocklists /var/lib/haprion/blocklists | grep community"
+        )
         self.answers_on_the_vip()
 
     def virtual_patching_chain(self) -> None:
@@ -4970,6 +4972,14 @@ def run_upgrade(
 #
 RUN_CPUS = 3
 RUN_MIB = 2048
+#
+# What one distribution's machines write to podman's file system. 26-12-22: with
+# two running, 9.5 GiB free fell below 4.6 before either had finished; rounded up.
+#
+GIB = 1024**3
+RUN_DISK = 4 * GIB
+COLLECTOR_FREE_SHARE = 0.10
+"""`traffic_collector.FREE_SHARE`, which needs more than this script's Python has."""
 RESULT = re.compile(r"^  (\S+(?: upgrade)?): (PASSED|FAILED)$", re.MULTILINE)
 
 
@@ -4980,6 +4990,31 @@ def available_mib() -> int:
         if line.startswith("MemAvailable:"):
             return int(line.split()[1]) // 1024
     return 0
+
+
+def storage_problem(count: int) -> str:
+    """Why the machines of `count` distributions do not fit on podman's file system, or "".
+
+    The machines see the host's disk as theirs, and the traffic collector
+    stops fetching where less than `COLLECTOR_FREE_SHARE` of a disk is free:
+    the run then failed at the traffic log, thirteen minutes in, over a host
+    disk that was four fifths full (26-12-22).
+    """
+
+    asked = subprocess.run(
+        [PODMAN, "info", "--format", "{{.Store.GraphRoot}}"],  # noqa: S607 - podman on PATH
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    root = asked.stdout.strip()
+    space = os.statvfs(root)
+    capacity = space.f_blocks * space.f_frsize
+    left = space.f_bavail * space.f_frsize - count * RUN_DISK
+    if left >= capacity * COLLECTOR_FREE_SHARE:
+        return ""
+    needed = capacity * COLLECTOR_FREE_SHARE + count * RUN_DISK
+    return f"{space.f_bavail * space.f_frsize / GIB:.1f} GiB free under {root}, {needed / GIB:.1f} needed"
 
 
 def in_turn_because(count: int) -> str:
@@ -4996,7 +5031,7 @@ def in_turn_because(count: int) -> str:
     available = available_mib()
     if available < count * RUN_MIB:
         return f"{available} MiB available, {count * RUN_MIB} needed"
-    return ""
+    return storage_problem(count)
 
 
 def side_by_side(chosen: list[str], logs: Path) -> int:
@@ -5127,6 +5162,9 @@ def main() -> int:
     for cpus, memory in ((scale.cpus, scale.memory), (scale.node_cpus, scale.node_memory)):
         if not re.fullmatch(r"[1-9][0-9]*", cpus) or not re.fullmatch(r"[1-9][0-9]*g", memory):
             parser.error("--*-cpus is a whole number, --*-memory one with g (8g)")
+    full = storage_problem(1)
+    if full:
+        parser.error(f"the machines do not fit: {full}")
     logs = args.logs or Path(tempfile.mkdtemp(prefix="haprion-install-test-"))
     chosen = list(DISTRIBUTIONS) if args.distribution == "all" else [args.distribution]
     if args.scenario:

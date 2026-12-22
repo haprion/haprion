@@ -168,6 +168,32 @@ systemctl enable --now --quiet "${UNIT}.timer"
 systemctl is-active --quiet "${UNIT}.timer" || die "${UNIT}.timer is not active"
 log "  active   ${UNIT}.timer"
 
+#
+# Only now that the upgrade is proved and renewal runs on it: the environments
+# before the one just replaced go. Each is close to half a GiB, and nothing
+# removed them (26-12-22: seven on one manager, 3.3 GiB). The current one and
+# the one it replaced always stay - that is the rollback below - and so does one
+# the runtime policy names by its own path. A run that replaced nothing cannot
+# say which was the previous one, so it removes nothing.
+#
+prune_releases() {
+    local name
+    [[ -n "$previous" && "$previous" != "$release" ]] || return 0
+    step "Older environments"
+    while IFS= read -r name; do
+        [[ "releases/${name}" == "$release" || "releases/${name}" == "$previous" ]] && continue
+        if grep -Fq "${TARGET}/releases/${name}/" "$POLICY" 2>/dev/null; then
+            log "  kept     ${name}, which ${POLICY} names"
+        elif rm -rf -- "${TARGET}/releases/${name}"; then
+            log "  removed  ${name}"
+        else
+            warn "could not remove certbot environment ${name}; it stays"
+        fi
+    done < <(find "${TARGET}/releases" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+    log "  ok       ${previous##*/} stays, to go back to"
+}
+prune_releases
+
 step "The runtime policy"
 #
 # Not edited here: the policy is the operator's file. Until it names this

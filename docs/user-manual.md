@@ -8702,6 +8702,8 @@ certbot's default changes no key.
   staging server or the network - try again with
   `sudo /usr/share/haprion-ui/install/platform/14-platform-certbot -`.
 - Rolling back by hand is one symlink, which the step prints, followed by the same dry run.
+- The environment that was replaced stays, to roll back to. The ones before it are removed once the new one has
+  passed the dry run; each takes close to half a GiB.
 
 #### The DNS profile key pair
 

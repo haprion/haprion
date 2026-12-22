@@ -1587,6 +1587,28 @@ class Run:
         if missing:
             raise Failed("missing after installation:\n  " + "\n  ".join(missing))
 
+    def the_pollers_reads_stay_out_of_the_journal(self) -> None:
+        """26-12-22: its allowed sudo calls were four fifths of a manager's journal.
+
+        Asked here because only a real systemd, sudo and PAM show whether the
+        unit's patterns match what they write; Ubuntu's sudo-rs and Debian's sudo
+        write different lines. The worker's calls change things and are kept,
+        which is also what proves that sudo logs in this machine at all.
+        """
+
+        def lines(unit: str) -> list[str]:
+            _, journal = self.on("mgr", f"journalctl -u {unit} --no-pager -o cat", check=False)
+            return [
+                line
+                for line in journal.splitlines()
+                if "sudo:session" in line or "COMMAND=" in line
+            ]
+
+        if not any("COMMAND=" in line for line in lines("haprion-worker")):
+            raise Failed("the worker's sudo calls are not in the journal")
+        if routine := lines("haprion-poller"):
+            raise Failed(f"{len(routine)} of the poller's sudo lines, the last:\n{routine[-1]}")
+
     def one_rsyslogd_per_node(self) -> None:
         """Exactly one rsyslogd on each node, the one rsyslog.service runs.
 
@@ -2232,6 +2254,10 @@ def run_one(
             run.on("mgr", "rm -f /root/api-install-test-*")
 
         step("the API tokens are revoked and refused", the_tokens_are_revoked)
+        step(
+            "the poller's own reads stay out of the journal, the worker's calls do not",
+            run.the_pollers_reads_stay_out_of_the_journal,
+        )
 
         def removed_steps_down() -> tuple[str, str]:
             """B319, Fas 18 finding 73: a removed node left running took the address."""

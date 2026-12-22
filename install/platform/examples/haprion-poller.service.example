@@ -76,6 +76,15 @@ ProtectProc=invisible
 # says is kept. Hiding the processes and withholding the capability are the
 # sandbox doing its job, and neither is loosened for a log line.
 LogFilterPatterns=~^Could not get parent process starting time$
+# And the three lines sudo writes for each of the poller's own calls that went
+# well: some 100 000 a day, everything this unit logged and four fifths of the
+# manager's journal (measured 26-12-22). The helpers only read, and what a call
+# answered is in the database. Whole lines only: a refused command, another
+# command, another user or another PAM message is kept. Brackets rather than
+# backslashes, which systemd reads as escapes; `current` is how Debian's sudo
+# names the path, the release how sudo-rs does.
+LogFilterPatterns=~^pam_unix[(]sudo:session[)]: session (opened for user root[(]uid=0[)] by [^ ]*[(]uid=[0-9]+[)]|closed for user root)$
+LogFilterPatterns=~^ *_haprion-poller : +PWD=/ ; USER=root ; COMMAND=/opt/haprion/(current|releases/[^/ ]+)/bin/haprion-(status|inventory|readings|cluster-list)-helper$
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes

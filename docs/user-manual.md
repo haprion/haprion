@@ -10805,8 +10805,12 @@ the unit file with its reason:
 the root that sudo runs as, because the sandbox withholds `CAP_SYS_PTRACE`. sudo-rs then warns on
 every call that it *could not get parent process starting time*. It needs the parent's start time
 only to tie a cached password to, and these rules need no password. The poller and worker units
-drop that one exact line with `LogFilterPatterns=`. Everything else sudo logs, refusals included,
-reaches the journal.
+drop that one exact line with `LogFilterPatterns=`.
+
+**The poller's own calls, filtered out.** sudo writes three lines for each call, and the poller makes some
+30 000 calls a day. Its unit drops those lines for its four helpers when the call was allowed. They only read,
+and what they answered is in the database. The worker's calls, which change things, are all logged. Everything
+else sudo logs, refusals included, reaches the journal from both.
 
 **Two traps that do not show as errors.** The status identity's key is owned by root and lives
 under `/root`, so the unit needs a hole in `ProtectHome`:

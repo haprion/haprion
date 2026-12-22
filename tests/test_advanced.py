@@ -72,6 +72,124 @@ class TheKeywordTableIsTheManualS(unittest.TestCase):
         self.assertEqual(advanced.keyword_of(["no", "option", "httpchk"]), (None, None))
 
 
+#
+# The rule sets HAProxy names its actions for, as the text would write them.
+#
+RULE_SETS = tuple(" ".join(words) for words in sorted(advanced.ACTION_RULES))
+
+
+def _expected_actions(rules: str) -> set[str]:
+    """The actions the installed HAProxy says it takes in a rule set.
+
+    Asked for one it does not have, it answers with every one it does.
+    """
+
+    import tempfile
+
+    haproxy = shutil.which("haproxy")
+    assert haproxy is not None
+    with tempfile.TemporaryDirectory() as directory:
+        config = Path(directory) / "t.cfg"
+        config.write_text(f"defaults\n    mode http\nlisten f\n    {rules} no-such-action\n")
+        checked = subprocess.run(
+            [haproxy, "-c", "-f", str(config)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    said = checked.stdout + checked.stderr
+    _, _, listed = said.partition(" expects ")
+    listed = re.split(r" in \w+ 'f'|, but got", listed)[0]
+    return set(re.findall(r"'([a-z][a-z0-9-]*)(?:\(\*\))?'", listed))
+
+
+class TheActionListIsTheManualS(unittest.TestCase):
+    """B613. HAProxy finds an action by how the word begins, so one that is not on the
+    list, or is spelled in a way of its own, is refused rather than let through."""
+
+    @unittest.skipUnless(MANUAL.exists(), "the HAProxy manual is not installed here")
+    def test_the_list_equals_section_4_3_of_the_installed_manual(self) -> None:
+        with gzip.open(MANUAL, "rt", encoding="utf-8") as manual:
+            text = manual.read().split("\n")
+        start = text.index("4.3. Actions keywords matrix")
+        end = text.index("4.4. Alphabetically sorted actions reference", start)
+        rows = [line for line in text[start:end] if re.search(r"(?:\s+[X-]){8}\s*$", line)]
+
+        self.assertGreater(len(rows), 70)
+        self.assertEqual({row.split()[0] for row in rows}, advanced.ACTIONS)
+
+    @unittest.skipUnless(shutil.which("haproxy"), "HAProxy is not installed here")
+    def test_the_installed_haproxy_has_no_action_the_list_lacks(self) -> None:
+        """The manual leaves some out: `ot-group` is not in its matrix."""
+
+        known = advanced.ACTIONS | set(advanced.ACTIONS_REFUSED)
+        for rules in RULE_SETS:
+            with self.subTest(rules):
+                actions = _expected_actions(rules)
+                self.assertGreater(len(actions), 1)
+                # Without its number: HAProxy's own name for the family.
+                self.assertEqual(actions - known - {"track-sc"}, set())
+
+    def test_every_rule_set_with_actions_is_a_proxy_keyword(self) -> None:
+        self.assertLessEqual(advanced.ACTION_RULES, set(advanced.KEYWORDS))
+
+    def test_an_action_the_list_lacks_is_refused_in_every_rule_set(self) -> None:
+        for rules in RULE_SETS:
+            for protocol in ("http", "tcp"):
+                with self.subTest(rules=rules, protocol=protocol):
+                    self.assertEqual(
+                        fate(f"{rules} write-file /x", protocol=protocol), REFUSED_FATE
+                    )
+            with self.subTest(rules=rules, section="backend"):
+                self.assertEqual(
+                    fates(f"backend shop-b\n    {rules} write-file /x\n")[1][1], REFUSED_FATE
+                )
+
+    def test_a_shared_list_is_not_changed_however_the_action_is_spelled(self) -> None:
+        """Each of these changed the list in a running HAProxy 3.4.10 (2026-12-22)."""
+
+        path = "/etc/haproxy/maps/hosts.map"
+        for line in (
+            f"http-request set-map({path}) k v",
+            f"http-request set-map:{path}: k v",
+            f"http-request set-map[{path}] k v",
+            f"http-request set-mapx{path}x k v",
+            f"http-request set-map {path} v",
+            f"http-request del-map:{path}: k",
+            f"http-request del-map {path}",
+            f"http-response add-acl:{path}: k",
+            f"http-request del-acl {path}",
+        ):
+            with self.subTest(line):
+                self.assertEqual(fate(line), REFUSED_FATE)
+                self.assertEqual(fates(f"backend shop-b\n    {line}\n")[1][1], REFUSED_FATE)
+
+    def test_the_cluster_s_counter_is_not_reached_by_another_spelling(self) -> None:
+        """Measured the same day: `track-sc` tracks slot 0, and what follows the
+        parenthesis of `sc-inc-gpc0(0)x` is not read."""
+
+        for line in (
+            "http-request track-sc src table shop-t",
+            "tcp-request content track-sc src table shop-t",
+            "http-request sc-inc-gpc0(0)x",
+            "http-request sc-set-gpt0(0)) 1",
+        ):
+            with self.subTest(line):
+                self.assertEqual(fate_beside_own(line), REFUSED_FATE)
+
+    def test_an_action_s_name_elsewhere_on_the_line_is_a_value(self) -> None:
+        for line in (
+            "http-request set-header X set-map(a)",
+            "http-request set-header X write-file",
+            "http-request set-var(txn.x) str(a)",
+            "http-request track-sc2 src table shop-t",
+            "http-request sc-inc-gpc0(2)",
+        ):
+            with self.subTest(line):
+                self.assertEqual(fate_beside_own(line), PLACED)
+
+
 class LinesAreSplitTheWayHAProxySplitsThem(unittest.TestCase):
     def test_quotes_group_and_an_unquoted_hash_ends_the_line(self) -> None:
         self.assertEqual(

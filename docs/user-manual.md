@@ -1700,6 +1700,8 @@ Write each as a plain number; `size` also takes `k`, `m` or `g`.
 - `guid`, on a section or a server, since the generator gives every section its identity;
 - a keyword HAProxy does not take in that place - on an http object, for example, a frontend-only keyword,
   since the frontend is shared with other objects - and a word that is not an HAProxy proxy keyword at all;
+- an action HAProxy's manual does not list for `http-request`, `tcp-request` and their kin, or one spelled
+  another way than the manual spells it, such as `track-sc` without its number;
 - on a tcp object, every HTTP keyword (`http-request`, `redirect`, `option forwardfor` and the like), since
   a tcp object has no requests;
 - a line that begins with `.` - conditional blocks and directives belong to the process;

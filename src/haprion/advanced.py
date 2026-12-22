@@ -28,14 +28,16 @@ node opens - a ring's `backing-file` creates and truncates one - would
 otherwise be a way from the interface to any file on the node (code review
 2026-10-30, E1).
 
-What follows a keyword is held to less. The actions of `http-request` and
-its kin, and the fetches and converters in a line, are many and grow with
-every HAProxy release, so they are read for what this module knows to be
-dangerous rather than held to a list: a file outside the generator's
-directories, a table, ring or cache the text does not add, a counter slot or
-variable the generator owns, the statistics page. A new action that writes
-somewhere else would pass until it is added here; `haproxy -c` does not know
-the difference either.
+The action of `http-request` and its kin is held to a list too, `ACTIONS`,
+and must be written the way the manual writes it.
+
+What follows is held to less. The fetches and converters in a line are many
+and grow with every HAProxy release, so they are read for what this module
+knows to be dangerous rather than held to a list: a file outside the
+generator's directories, a table, ring or cache the text does not add, a
+counter slot or variable the generator owns, the statistics page. A new one
+that writes somewhere else would pass until it is added here; `haproxy -c`
+does not know the difference either.
 
 What this module promises is narrower than "the text works": only that each
 line lands where it says, and that a line which would have been ignored, or
@@ -599,6 +601,125 @@ KEYWORDS = parse_matrix(MATRIX.splitlines())
 _LONGEST = max(len(words) for words in KEYWORDS)
 
 #
+# Every action HAProxy 3.4 documents (configuration.txt 4.3), by its first
+# word. A test holds the list to the installed manual, and to what the
+# installed HAProxy says it takes. A new action is read against this module's
+# refusals - does it open a file, or change a list, a table, a counter or a
+# variable that is not the text's - before it is added here.
+#
+ACTIONS = frozenset(
+    {
+        "accept",
+        "add-acl",
+        "add-header",
+        "add-headers-bin",
+        "allow",
+        "attach-srv",
+        "auth",
+        "cache-store",
+        "cache-use",
+        "capture",
+        "close",
+        "del-acl",
+        "del-header",
+        "del-headers-bin",
+        "del-map",
+        "deny",
+        "dgram-drop",
+        "disable-l7-retry",
+        "do-log",
+        "do-resolve",
+        "early-hint",
+        "expect-netscaler-cip",
+        "expect-proxy",
+        "normalize-uri",
+        "pause",
+        "redirect",
+        "reject",
+        "replace-header",
+        "replace-path",
+        "replace-pathq",
+        "replace-uri",
+        "replace-value",
+        "return",
+        "sc-add-gpc",
+        "sc-inc-gpc",
+        "sc-inc-gpc0",
+        "sc-inc-gpc1",
+        "sc-set-gpt",
+        "sc-set-gpt0",
+        "send-retry",
+        "send-spoe-group",
+        "set-bandwidth-limit",
+        "set-bc-mark",
+        "set-bc-tos",
+        "set-dst",
+        "set-dst-port",
+        "set-fc-mark",
+        "set-fc-tos",
+        "set-header",
+        "set-headers-bin",
+        "set-log-level",
+        "set-map",
+        "set-mark",
+        "set-method",
+        "set-nice",
+        "set-path",
+        "set-pathq",
+        "set-priority-class",
+        "set-priority-offset",
+        "set-query",
+        "set-retries",
+        "set-src",
+        "set-src-port",
+        "set-status",
+        "set-timeout",
+        "set-tos",
+        "set-uri",
+        "set-var",
+        "set-var-fmt",
+        "silent-drop",
+        "strict-mode",
+        "switch-mode",
+        "tarpit",
+        "track-sc0",
+        "track-sc1",
+        "track-sc2",
+        "unset-var",
+        "use-service",
+        "wait-for-body",
+        "wait-for-handshake",
+    }
+)
+#
+# The ones HAProxy has and its matrix leaves out, with why they are refused.
+#
+ACTIONS_REFUSED = {
+    "ot-group": "the opentracing filter reads its configuration from a file on the node",
+}
+#
+# The rules whose next word is an action.
+#
+ACTION_RULES = frozenset(
+    {
+        ("http-after-response",),
+        ("http-request",),
+        ("http-response",),
+        ("quic-initial",),
+        ("tcp-request", "connection"),
+        ("tcp-request", "content"),
+        ("tcp-request", "session"),
+        ("tcp-response", "content"),
+    }
+)
+#
+# The actions that change a list at run time are refused whatever they name: a
+# list is shared by every line that reads it, other objects' included.
+#
+LIST_ACTIONS = frozenset({"add-acl", "del-acl", "del-map", "set-map"})
+_ACTION = re.compile(r"(?P<name>[a-z][a-z0-9-]*)(?:\([^()]*\))?")
+
+#
 # Always the interface's (B215 class 1, B223 point 6). `source` because the
 # address a pool is reached from is what a firewall further in is written
 # against, and the object's is set by the interface; `guid` because the
@@ -1051,6 +1172,32 @@ def keyword_of(tokens: Sequence[str]) -> tuple[tuple[str, ...] | None, Keyword |
                 return None, None
             return found.words, found
     return None, None
+
+
+def _action_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:
+    """Why the action of this rule is not one the text may use, or "".
+
+    HAProxy finds an action by how the word begins and then takes the
+    arguments its own way, so other spellings than the documented one work
+    (measured on 3.4.10, 2026-12-22): `set-map:<file>:` and `set-map <file>`
+    change the list, `track-sc` without a number is slot 0, and what follows
+    the parenthesis in `sc-inc-gpc0(0)x` is not read. The word must therefore
+    be a name on the list, alone or with one whole parenthesis, so the checks
+    that look for a name find every line that uses it.
+    """
+
+    if keyword not in ACTION_RULES or len(tokens) <= len(keyword):
+        return ""
+    action = tokens[len(keyword)]
+    match = _ACTION.fullmatch(action)
+    name = match["name"] if match else ""
+    if name in ACTIONS_REFUSED:
+        return ACTIONS_REFUSED[name]
+    if name in LIST_ACTIONS:
+        return "a list is shared by every line that reads it; the text may read one, not change it"
+    if name in ACTIONS or TRACK.fullmatch(action):
+        return ""
+    return f"{action} is not an action in HAProxy 3.4's action matrix, written as it is there"
 
 
 def _starts(words_: tuple[str, ...], prefixes: Iterable[tuple[str, ...]]) -> bool:
@@ -1877,15 +2024,13 @@ def _filter_problem(
 # Lists read from a file: an ACL's `-f <file>` and the `map*` converters'
 # first argument. HAProxy reads them as root when it loads, so they are held
 # to the cluster's lists, which the release carries to every node (B228).
-# The actions that change a list at run time - `set-map`, `del-map`,
-# `add-acl`, `del-acl` - are refused whatever they name: a list is shared by
-# every line that reads it, other objects' included. `jwt_verify` and its
-# kin read a key or certificate file when they name one.
+# The actions that change a list at run time are refused by name
+# (`LIST_ACTIONS`). `jwt_verify` and its kin read a key or certificate file
+# when they name one.
 #
 MAPS = "/etc/haproxy/maps/"
 MAP_FILE = _file_in(MAPS)
 _MAP_CONVERTER = re.compile(r"map(?:_[a-z0-9_]+)?")
-_LIST_ACTION = re.compile(r"^(?:set-map|del-map|add-acl|del-acl)\(")
 _JWT_FILE = re.compile(r"jwt_(?:verify|verify_cert|decrypt_cert)")
 
 
@@ -1894,10 +2039,6 @@ def _list_problem(tokens: Sequence[str]) -> str:
     for index, word in enumerate(tokens):
         if word == "-f":
             named.append(tokens[index + 1] if index + 1 < len(tokens) else "")
-        if _LIST_ACTION.match(word):
-            return (
-                "a list is shared by every line that reads it; the text may read one, not change it"
-            )
         named.extend(
             given or "" for _, given in _calls(word, _MAP_CONVERTER, whole=True, reading=OPEN)
         )
@@ -1968,7 +2109,8 @@ def _line_problem(
     """What every proxy line is held to, on the object's rows and in an added backend."""
 
     return (
-        _server_problem(tokens, keyword)
+        _action_problem(tokens, keyword)
+        or _server_problem(tokens, keyword)
         or _check_connect_problem(tokens, keyword)
         or _waf_problem(tokens, keyword)
         or _variable_problem(tokens)

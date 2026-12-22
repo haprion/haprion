@@ -4792,7 +4792,7 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         self.assertEqual({match["rule_id"] for match in counters}, {320272})
         self.assertIn("paranoia-level/3", counters[0]["tags"])
         [row] = self.collected(marker, counters=True)
-        self.assertTrue(row[11], "the counter of a level 3 rule was stored as blocking")
+        self.assertTrue(row[12], "the counter of a level 3 rule was stored as blocking")
 
     def test_a_rule_that_names_no_field_logs_the_one_it_found(self) -> None:
         """B601: 920230 looks in every argument and said nothing of which; the page could only offer the rule.

@@ -5258,7 +5258,7 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
     def forget(self) -> None:
         with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
             for table in ("waf_match", "waf_finding_path", "waf_finding_client", "traffic_log"):
-                connection.execute(f"delete from {table} where cluster = 'vp-a'")  # noqa: S608 - fixed names
+                connection.execute(f"delete from {table} where cluster = 'service-demo'")  # noqa: S608 - fixed names
             connection.execute("delete from vpatch_state")
             connection.execute("delete from vpatch_rule")
             connection.commit()
@@ -5269,7 +5269,7 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
         connection.execute(
             "insert into waf_match (event_id, cluster, node, occurred_at, request_id, object, "
             "rule_id, field, matched, path, client, patch) values "
-            "(%s, 'vp-a', 'node-a', %s, %s, 'shop', %s, 'REQUEST_URI', '/x', '/x', %s, %s)",
+            "(%s, 'service-demo', 'node-a', %s, %s, 'shop', %s, 'REQUEST_URI', '/x', '/x', %s, %s)",
             (os.urandom(32), self.now, f"shop.v.{uuid4()}", rule, client, patch),
         )
 
@@ -5330,17 +5330,17 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
                     "insert into traffic_log (event_id, cluster, node, occurred_at, request_number, "
                     "client, method, host, path, frontend, backend, server, status, request_time, "
                     "queue_time, connect_time, response_time, total_time, bytes, rule, waf_id) values "
-                    "(%s, 'vp-a', 'node-a', %s, %s, '192.0.2.1', 'GET', 'shop.example.com', '/x', "
+                    "(%s, 'service-demo', 'node-a', %s, %s, '192.0.2.1', 'GET', 'shop.example.com', '/x', "
                     "'f', 'b', 's', 403, 0, 0, 0, 0, 0, 0, %s, %s)",
                     (os.urandom(32), self.now, index, rule, waf_id),
                 )
             connection.commit()
         since = self.now - timedelta(hours=1)
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as web:
-            found = db.waf_findings(web, clusters=["vp-a"], since=since)
-            verdicts = db.waf_verdicts(web, clusters=["vp-a"], since=since)
+            found = db.waf_findings(web, clusters=["service-demo"], since=since)
+            verdicts = db.waf_verdicts(web, clusters=["service-demo"], since=since)
             asked: dict[str, Any] = {
-                "cluster": "vp-a", "object_": "shop", "rule_id": 0, "field": "request_uri",
+                "cluster": "service-demo", "object_": "shop", "rule_id": 0, "field": "request_uri",
                 "since": since,
             }  # fmt: skip
             self.assertEqual(db.waf_finding_matched(web, **asked, patch="vpatch-env-access"), "/x")
@@ -5353,7 +5353,7 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
                 (942100, "", 1, 1),
             ],
         )
-        self.assertEqual(verdicts, {("vp-a", "shop"): (2, 1)})
+        self.assertEqual(verdicts, {("service-demo", "shop"): (2, 1)})
 
     def test_many_patches_do_not_push_a_rule_out_of_the_list(self) -> None:
         with self.connect("HAPRION_UI_TEST_COLLECTOR_ROLE") as connection:
@@ -5365,7 +5365,9 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
             self.connect("HAPRION_UI_TEST_WEB_ROLE") as web,
             mock.patch("haprion_ui.db.waf.WAF_FINDING_LIMIT", 2),
         ):
-            found = db.waf_findings(web, clusters=["vp-a"], since=self.now - timedelta(hours=1))
+            found = db.waf_findings(
+                web, clusters=["service-demo"], since=self.now - timedelta(hours=1)
+            )
         self.assertEqual([row.rule_id for row in found if not row.patch], [942100])
         self.assertEqual(sum(bool(row.patch) for row in found), 2)
         self.assertTrue(found.truncated)

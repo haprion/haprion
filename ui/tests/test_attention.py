@@ -15,6 +15,7 @@ from unittest import mock
 from haprion import address_ranges
 
 from haprion_ui import attention, auth, dashboard, db, health, jobs, operations
+from haprion_ui.dashboard import EngineBehind
 from haprion_ui.db import StatusAccess
 from tests.test_job_page import job
 from tests.test_login import LoginTestCase, configuration
@@ -47,8 +48,7 @@ def node(
     *,
     prepare_pending: bool = False,
     package_message: str | None = None,
-    engine_message: str | None = None,
-    engine_known: str | None = None,
+    engines: tuple[EngineBehind, ...] = (),
     host_name_message: str | None = None,
 ) -> Any:
     return SimpleNamespace(
@@ -58,8 +58,7 @@ def node(
         detail=detail,
         prepare_pending=prepare_pending,
         package_message=package_message,
-        engine_message=engine_message,
-        engine_known=engine_known,
+        engines=engines,
         host_name_message=host_name_message,
     )
 
@@ -441,8 +440,7 @@ class EachKindComesAndGoes(unittest.TestCase):
                             "healthy",
                             "Online",
                             package_message=package,
-                            engine_message=engine,
-                            engine_known="0.9.1-3",
+                            engines=(EngineBehind("waf_engine", "", engine, "0.9.1-3"),),
                         ),
                     ),
                 )
@@ -472,8 +470,14 @@ class EachKindComesAndGoes(unittest.TestCase):
                                 "node-b",
                                 "healthy",
                                 "Online",
-                                engine_message=f"WAF engine 0.9.1-2 is installed; {known} is published",
-                                engine_known=known,
+                                engines=(
+                                    EngineBehind(
+                                        "waf_engine",
+                                        "",
+                                        f"WAF engine 0.9.1-2 is installed; {known} is published",
+                                        known,
+                                    ),
+                                ),
                             ),
                         ),
                     )

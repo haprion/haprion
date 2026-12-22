@@ -32,7 +32,15 @@ from haprion.node_package import short_version
 from haprion_ui import api_tokens, labels, moments
 from haprion_ui import jobs as jobs_module
 from haprion_ui.cluster_identity import card_link as cluster_card_link
-from haprion_ui.db import ApiToken, Blocklist, BlocklistState, ClaimPause, Job, PackageWaiting
+from haprion_ui.db import (
+    ApiToken,
+    Blocklist,
+    BlocklistState,
+    ClaimPause,
+    Job,
+    PackageWaiting,
+    VpatchState,
+)
 
 type Severity = Literal["critical", "warning"]
 SEVERITIES: tuple[Severity, ...] = ("critical", "warning")
@@ -251,6 +259,7 @@ PAGES = {
     "regeneration": "Review changes",
     "handwritten": "Review changes",
     "blocklist": "Settings",
+    "virtual_patching": "Settings",
 }
 KINDS = tuple(PAGES)
 
@@ -492,21 +501,21 @@ def from_dashboard(
                         link=card_link(cluster.cluster),
                     )
                 )
-            if node.engine_message:
+            for engine in node.engines:
                 items.append(
                     Item(
                         kind="node_package",
                         severity="warning",
                         cluster=cluster.cluster,
                         subject=node.name,
-                        message=node.engine_message,
+                        message=engine.message,
                         since=None,
                         link=card_link(cluster.cluster),
                         #
                         # The newest engine in the key: an acknowledged row
                         # comes back when a newer one is published.
                         #
-                        variant=f"waf_engine {node.engine_known}",
+                        variant=f"{engine.key} {engine.known}",
                     )
                 )
             if node.host_name_message:
@@ -1400,17 +1409,28 @@ def from_blocklist_timer(
     return items
 
 
-def from_blocklist_nodes(
+def from_sent_files(
     certificate_rows: Iterable[Any],
     status_rows: Iterable[Any],
     *,
-    now: datetime,
     unread: Collection[str] = (),
 ) -> list[Item]:
-    """Nodes that do not carry a cluster's current blocklist, whatever stopped it (review 2026-11-13, BL06).
+    """Nodes that do not carry a cluster's current blocklists or virtual patches (BL06, B628)."""
+
+    listings, statuses = tuple(certificate_rows), tuple(status_rows)
+    return [
+        *_behind_the_manager(listings, statuses, "blocklists", unread),
+        *_behind_the_manager(listings, statuses, "vpatch_rules", unread),
+    ]
+
+
+def _behind_the_manager(
+    certificate_rows: Iterable[Any], status_rows: Iterable[Any], key: str, unread: Collection[str]
+) -> list[Item]:
+    """The nodes whose file under `key` is not the manager's, whatever stopped it (review 2026-11-13, BL06).
 
     The manager's file is the hash the cluster's certificate listing carries
-    (`blocklists`); the node's is the one it reports for the same list, as it
+    under `key`; the node's is the one it reports under the same key, as it
     does for its certificates. A file written less than `BLOCKLIST_REACHES`
     before the node was read is not late yet. A node whose package does not
     report lists is the deploy's to say, and a cluster whose reading is old
@@ -1421,7 +1441,7 @@ def from_blocklist_nodes(
     items: list[Item] = []
     for listing in certificate_rows:
         status = statuses.get(listing.cluster)
-        files = listing.result.get("blocklists") if isinstance(listing.result, Mapping) else None
+        files = listing.result.get(key) if isinstance(listing.result, Mapping) else None
         if (
             status is None
             or listing.cluster in unread
@@ -1434,7 +1454,7 @@ def from_blocklist_nodes(
             node_status = entry.get("status") if isinstance(entry, Mapping) else None
             if not entry.get("status_ok") or not isinstance(node_status, Mapping):
                 continue
-            carried = node_status.get("blocklists")
+            carried = node_status.get(key)
             if not isinstance(carried, list):
                 continue
             held = {
@@ -1459,22 +1479,77 @@ def from_blocklist_nodes(
                 continue
             names = ", ".join(sorted(behind))
             since = min(behind.values())
+            patches = key == "vpatch_rules"
+            missing = "virtual patches" if patches else f"blocklist {names}"
             items.append(
                 Item(
-                    kind="blocklist",
+                    kind="virtual_patching" if patches else "blocklist",
                     severity="warning",
                     cluster=listing.cluster,
                     subject=str(entry.get("name", "")),
                     message=(
-                        f"{entry.get('name', '')} does not have the current blocklist {names}; "
-                        f"the manager wrote it {moments.moment(since)} and it has not reached the node"
+                        f"{entry.get('name', '')} does not have the current {missing}; "
+                        f"the manager wrote {'them' if patches else 'it'} {moments.moment(since)} "
+                        f"and {'they have' if patches else 'it has'} not reached the node"
                     ),
                     since=since,
-                    link="/settings#blocklists",
+                    link="/settings#virtual-patching" if patches else "/settings#blocklists",
                     variant=names,
                 )
             )
     return items
+
+
+def from_virtual_patching(state: VpatchState | None, *, now: datetime) -> list[Item]:
+    """A source of virtual patches that does not answer, and a refresh that stands still (B628).
+
+    Judged as a blocklist is: the patches in force stay, so a failure is said
+    once they are older than two intervals and at least a day, and patches
+    never fetched at the first failure. The reading is the poller's last one,
+    so an old one says nothing here. With the feature off nothing is fetched,
+    and nothing is wrong.
+    """
+
+    if state is None or not state.enabled or now - state.seen_at > BLOCKLIST_LATE:
+        return []
+    every = timedelta(hours=state.every_hours)
+    failed = state.failed_at is not None and state.failed_at == state.attempted_at
+    wait = min(every, timedelta(hours=1)) if failed else every
+    if state.attempted_at is not None and now - state.attempted_at > wait + BLOCKLIST_LATE:
+        since = state.attempted_at
+        message = (
+            f"the manager has not asked for new patches since {moments.moment(since)}; "
+            "its refresh timer may have stopped"
+        )
+        variant = "late"
+    elif failed and (
+        state.fetched_at is None
+        or now - state.fetched_at > max(BLOCKLIST_INTERVALS * every, BLOCKLIST_STALE)
+    ):
+        since = state.failed_at or now
+        reason = state.error.rstrip(".") or "no reason was given"
+        if state.fetched_at is None:
+            message, variant = f"the patches have never been fetched: {reason}", "never"
+        else:
+            message = (
+                f"the patches could not be updated: {reason}; "
+                f"those fetched {moments.moment(state.fetched_at)} are kept"
+            )
+            variant = state.fetched_at.astimezone(UTC).isoformat()
+    else:
+        return []
+    return [
+        Item(
+            kind="virtual_patching",
+            severity="warning",
+            cluster=None,
+            subject="Virtual patching",
+            message=message,
+            since=since,
+            link="/settings#virtual-patching",
+            variant=variant,
+        )
+    ]
 
 
 def from_manager(

@@ -101,6 +101,16 @@ class HaproxyVersions(unittest.TestCase):
 class WafEngine(unittest.TestCase):
     """A node's WAF engine, read against the newest the status says the manager knows (PI09)."""
 
+    KEY, NAME, NOTE = "waf_engine", "WAF engine", "Older WAF engine"
+
+    @staticmethod
+    def note(node: Any) -> str | None:
+        return next((engine.note for engine in node.engines if engine.note), None)
+
+    @staticmethod
+    def message(node: Any) -> str | None:
+        return next((engine.message for engine in node.engines), None)
+
     def nodes(
         self,
         engines: tuple[object, object],
@@ -111,14 +121,14 @@ class WafEngine(unittest.TestCase):
         result = dict(status.result)
         nodes = [dict(node) for node in result["nodes"]]
         for index, (node, engine) in enumerate(zip(nodes, engines, strict=True)):
-            body = {key: value for key, value in node["status"].items() if key != "waf_engine"}
+            body = {key: value for key, value in node["status"].items() if key != self.KEY}
             if engine is not None:
-                body["waf_engine"] = {"version": engine, "active": True}
+                body[self.KEY] = {"version": engine, "active": True}
             if partners is not None:
-                body["packages"] = {"waf_engine": partners[index]}
+                body["packages"] = {self.KEY: partners[index]}
             node["status"] = body
         result["nodes"] = nodes
-        result["summary"] = {**result["summary"], "waf_engine_newest": newest}
+        result["summary"] = {**result["summary"], f"{self.KEY}_newest": newest}
         return build_dashboard(
             ("alpha",),
             (replace(status, result=result),),
@@ -129,12 +139,12 @@ class WafEngine(unittest.TestCase):
     def test_an_older_engine_is_named_with_what_to_run(self) -> None:
         cluster = self.nodes(("0.9.1-3", "0.9.1-2"))
         current, older = cluster.nodes
-        self.assertIsNone(current.engine_note)
-        self.assertIsNone(current.engine_message)
-        self.assertEqual(older.engine_note, "Older WAF engine")
+        self.assertIsNone(self.note(current))
+        self.assertIsNone(self.message(current))
+        self.assertEqual(self.note(older), self.NOTE)
         self.assertEqual(
-            older.engine_message,
-            "WAF engine 0.9.1-2 is installed; 0.9.1-3 is published"
+            self.message(older),
+            f"{self.NAME} 0.9.1-2 is installed; 0.9.1-3 is published"
             " - run sudo apt upgrade on the node",
         )
         self.assertEqual(cluster.label, "Healthy")
@@ -143,28 +153,35 @@ class WafEngine(unittest.TestCase):
         for engines in (("0.9.1-3", "0.9.1-3"), ("0.9.1-4", "0.9.2-1"), ("0.9.1-10", "0.9.1-3")):
             with self.subTest(engines=engines):
                 for node in self.nodes(engines).nodes:
-                    self.assertIsNone(node.engine_note)
-                    self.assertIsNone(node.engine_message)
+                    self.assertIsNone(self.note(node))
+                    self.assertIsNone(self.message(node))
 
     def test_a_node_that_reports_no_engine_says_nothing(self) -> None:
         for node in self.nodes((None, None)).nodes:
-            self.assertIsNone(node.engine_note)
-            self.assertIsNone(node.engine_message)
+            self.assertIsNone(self.note(node))
+            self.assertIsNone(self.message(node))
 
     def test_the_manager_naming_no_engine_says_nothing(self) -> None:
         for node in self.nodes(("0.9.1-2", "0.9.1-1"), newest=None).nodes:
-            self.assertIsNone(node.engine_message)
+            self.assertIsNone(self.message(node))
 
     def test_a_newer_engine_in_the_repository_counts(self) -> None:
         cluster = self.nodes(("0.9.1-3", "0.9.1-4"), newest="0.9.1-4")
-        self.assertEqual([node.engine_note for node in cluster.nodes], ["Older WAF engine", None])
-        self.assertIn("0.9.1-4 is published", cluster.nodes[0].engine_message or "")
+        self.assertEqual([self.note(node) for node in cluster.nodes], [self.NOTE, None])
+        self.assertIn("0.9.1-4 is published", self.message(cluster.nodes[0]) or "")
 
     def test_a_node_already_older_than_its_partner_does_not_say_it_twice(self) -> None:
         cluster = self.nodes(("0.9.1-3", "0.9.1-2"), partners=("0.9.1-3", "0.9.1-2"))
-        self.assertIsNone(cluster.nodes[1].engine_note)
-        self.assertIn("Older package: WAF engine", cluster.nodes[1].runtime_note or "")
-        self.assertIn("0.9.1-2 is installed", cluster.nodes[1].engine_message or "")
+        self.assertIsNone(self.note(cluster.nodes[1]))
+        self.assertIn(f"Older package: {self.NAME}", cluster.nodes[1].runtime_note or "")
+        self.assertIn("0.9.1-2 is installed", self.message(cluster.nodes[1]) or "")
+
+
+class VirtualPatchingEngine(WafEngine):
+    """The second engine the same way (B628): a process and a package of its own."""
+
+    KEY, NAME = "vpatch_engine", "Virtual patching engine"
+    NOTE = "Older virtual patching engine"
 
 
 class NodePackage(unittest.TestCase):

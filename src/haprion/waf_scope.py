@@ -17,6 +17,7 @@ from haprion.proxy_model import (
     WAF_KEYED_FIELDS,
     WAF_KEYLESS_FIELDS,
     ModelError,
+    PatchException,
     Proxy,
     WafException,
     load_proxy,
@@ -253,16 +254,29 @@ def where(field: str, paths: Iterable[str], name: str) -> str:
     return f"Everywhere on {name}"
 
 
-def coverage_warnings(name: str, exceptions: Sequence[WafException]) -> list[str]:
-    """One sentence for each exception of the object that another covers."""
+def coverage_warnings(
+    name: str,
+    exceptions: Sequence[WafException],
+    patches: Sequence[PatchException] = (),
+) -> list[str]:
+    """One sentence for each exception of the object that another covers.
 
+    A virtual patch is let through by name and paths alone (B628), so one is
+    compared with the others for the same patch.
+    """
+
+    by_patch: dict[str, list[WafException]] = {}
+    for patch in patches:
+        by_patch.setdefault(patch.patch, []).append(WafException(rule=0, paths=patch.paths))
     said = []
-    for place, other in covering_exceptions(exceptions).items():
-        covered, covering = exceptions[place], exceptions[other]
-        said.append(
-            f"{name}: the exception for {covered.rule} ({_scope(covered, name)}) is covered by "
-            f"the one on {_scope(covering, name)}; it lets nothing more through and can be removed."
-        )
+    for what, listed in (("", list(exceptions)), *by_patch.items()):
+        for place, other in covering_exceptions(listed).items():
+            covered, covering = listed[place], listed[other]
+            said.append(
+                f"{name}: the exception for {what or covered.rule} ({_scope(covered, name)}) is "
+                f"covered by the one on {_scope(covering, name)}; it lets nothing more through "
+                "and can be removed."
+            )
     return said
 
 

@@ -30,6 +30,7 @@ BASE = Path(__file__).resolve().parents[1]
 REQUEST_ID = "55555555-5555-4555-8555-555555555555"
 TARGET_HASH = "c" * 40
 CARRIED = "0.99.6+git20261029120000.0123abcd4567"
+NEWEST = {"haprion-coraza-spoa": "0.9.1-3", "haprion-vpatch-spoa": "0.9.1-1"}
 
 
 def request(cluster: str = "alpha", **overrides: object) -> bytes:
@@ -84,6 +85,7 @@ def node_status(
     addresses: object = None,
     runtime: str = "3.2.9",
     waf_engine: dict[str, object] | None = None,
+    vpatch_engine: dict[str, object] | None = None,
     dns_listener: dict[str, object] | None = None,
     ipvs: dict[str, object] | None = None,
     forward_file: dict[str, object] | None = None,
@@ -98,6 +100,7 @@ def node_status(
             **({} if forward_file is None else {"forward_file": forward_file}),
             **({} if preparation is None else {"preparation": preparation}),
             **({} if waf_engine is None else {"waf_engine": waf_engine}),
+            **({} if vpatch_engine is None else {"vpatch_engine": vpatch_engine}),
             **({} if dns_listener is None else {"dns_listener": dns_listener}),
             **({} if ipvs is None else {"ipvs": ipvs}),
             "schema_version": 1,
@@ -250,7 +253,7 @@ class HelperFixture(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         version_reader = overrides.pop("version_reader", lambda: "3.2.9-1")
         package_reader = overrides.pop("package_reader", lambda: None)
-        engine_reader = overrides.pop("engine_reader", lambda: None)
+        engine_reader = overrides.pop("engine_reader", dict)
         code = status_helper.main(
             [],
             policy_path=policy_path or self.runtime(**overrides),
@@ -1089,10 +1092,11 @@ class CallerTests(HelperFixture):
         )
 
     def test_the_newest_waf_engine_this_host_knows_is_in_the_summary(self) -> None:
-        code, out, _ = self.run_helper(request(), engine_reader=lambda: "0.9.1-3")
+        code, out, _ = self.run_helper(request(), engine_reader=lambda: NEWEST)
         self.assertEqual(code, 0)
         summary = assert_contract("haprion-status", out)["result"]["summary"]
         self.assertEqual(summary["waf_engine_newest"], "0.9.1-3")
+        self.assertEqual(summary["vpatch_engine_newest"], "0.9.1-1")
 
     def test_the_helper_reads_the_engine_from_dpkg_and_apt_lists(self) -> None:
         """PI09: an engine only published in the lists is the one the nodes are read against."""
@@ -1111,12 +1115,12 @@ class CallerTests(HelperFixture):
                 mock.patch.object(package_inventory, "DPKG_STATUS", root / "status"),
                 mock.patch.object(package_inventory, "APT_LISTS", lists),
             ):
-                self.assertEqual(status_helper._newest_engine(), "0.9.1-3")
+                self.assertEqual(status_helper._newest_engines()["haprion-coraza-spoa"], "0.9.1-3")
                 (lists / "example.org_x_Packages").unlink()
                 lists.rmdir()
-                self.assertEqual(status_helper._newest_engine(), "0.9.1-2")
+                self.assertEqual(status_helper._newest_engines()["haprion-coraza-spoa"], "0.9.1-2")
                 (root / "status").unlink()
-                self.assertIsNone(status_helper._newest_engine())
+                self.assertIsNone(status_helper._newest_engines()["haprion-coraza-spoa"])
 
     def test_a_node_engine_older_than_this_hosts_says_what_to_run(self) -> None:
         def engine(version: str | None) -> dict[str, object]:
@@ -1133,10 +1137,11 @@ class CallerTests(HelperFixture):
                         owner=False,
                         release_hash=TARGET_HASH,
                         waf_engine=engine("0.9.1-2"),
+                        vpatch_engine=engine("0.9.0-1"),
                     ),
                 }
             ),
-            engine_reader=lambda: "0.9.1-3",
+            engine_reader=lambda: NEWEST,
         )
         assert_contract("haprion-status", payload)
         _, out, _ = self.run_caller(["-c", "alpha"], completed(payload))
@@ -1145,6 +1150,10 @@ class CallerTests(HelperFixture):
             "WAF engine:   ACTIVE (0.9.1-2)  OLDER - 0.9.1-3 is published"
             " - run sudo apt upgrade on the node\n",
             out,
+        )
+        self.assertIn(
+            "  OLDER - 0.9.1-1 is published - run sudo apt upgrade on the node\n",
+            next(line for line in out.splitlines(True) if "Virtual patching:" in line),
         )
 
     def test_a_node_package_dpkg_did_not_configure_says_what_to_run(self) -> None:

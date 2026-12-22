@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, TextIO
 
 from haprion import haproxy_versions, log_forwarding, node_package, node_resources
@@ -240,6 +240,18 @@ def _node_package_line(installation: object, carried: object) -> str | None:
     return f"{shown}  {said}" if shown else said
 
 
+def _older(status: Mapping[str, Any], summary: Mapping[str, Any], key: str) -> str:
+    """What an engine's line adds when this host knows a newer version of it."""
+
+    known = summary.get(f"{key}_newest")
+    if haproxy_versions.engine_behind(status.get(key), known) is None:
+        return ""
+    return (
+        f"  OLDER - {haproxy_versions.engine_published(str(known))}"
+        f" - {haproxy_versions.UPGRADE_ON_THE_NODE}"
+    )
+
+
 def _engine_line(engine: object, stopped: bool) -> str | None:
     """The node's WAF engine or dnsdist; stopped is whatever `node_findings` says it is.
 
@@ -328,17 +340,13 @@ def _render(envelope: dict[str, Any], writer: TextIO) -> None:
         found = {finding.code for finding in node_findings(node, summary)}
         engine = _engine_line(status.get("waf_engine"), WAF_ENGINE_STOPPED in found)
         if engine is not None:
-            known = summary.get("waf_engine_newest")
-            if haproxy_versions.engine_behind(status.get("waf_engine"), known) is not None:
-                engine += (
-                    f"  OLDER - {haproxy_versions.engine_published(str(known))}"
-                    f" - {haproxy_versions.UPGRADE_ON_THE_NODE}"
-                )
+            engine += _older(status, summary, "waf_engine")
             writer.write(f"  WAF engine:   {engine}\n")
         patching = _engine_line(status.get("vpatch_engine"), VPATCH_ENGINE_STOPPED in found)
         if patching is not None:
             if status.get("vpatch_rules") == []:
                 patching += ", no rules"
+            patching += _older(status, summary, "vpatch_engine")
             writer.write(f"  Virtual patching: {patching}\n")
         listener = _engine_line(status.get("dns_listener"), DNS_LISTENER_STOPPED in found)
         if listener is not None:

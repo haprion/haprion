@@ -1699,7 +1699,7 @@ class NeedsAttentionAboutWhatTheNodesCarry(unittest.TestCase):
 
     def items(self, carried: Any, **kwargs: Any) -> list[attention.Item]:
         certificates, statuses = _readings(carried, **kwargs)
-        return attention.from_blocklist_nodes(certificates, statuses, now=NOW)
+        return attention.from_sent_files(certificates, statuses)
 
     def test_a_node_with_an_older_list_is_named_with_the_list(self) -> None:
         (item,) = self.items([{"id": "community", "fingerprint_sha256": OLD}])
@@ -1723,13 +1723,11 @@ class NeedsAttentionAboutWhatTheNodesCarry(unittest.TestCase):
     def test_two_readings_far_apart_are_not_compared(self) -> None:
         certificates, statuses = _readings([])
         late = [replace(row, observed_at=NOW + timedelta(hours=1)) for row in statuses]
-        self.assertEqual(attention.from_blocklist_nodes(certificates, late, now=NOW), [])
+        self.assertEqual(attention.from_sent_files(certificates, late), [])
 
     def test_a_cluster_whose_reading_is_old_says_nothing(self) -> None:
         certificates, statuses = _readings([])
-        self.assertEqual(
-            attention.from_blocklist_nodes(certificates, statuses, now=NOW, unread={"alpha"}), []
-        )
+        self.assertEqual(attention.from_sent_files(certificates, statuses, unread={"alpha"}), [])
 
 
 class NeedsAttentionWhenTheTimerStands(unittest.TestCase):

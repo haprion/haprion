@@ -294,6 +294,21 @@
             "additionalProperties": false
           }
         },
+        "vpatch_rules": {
+          "description": "Additive: the virtual patches the refresh timer wrote for this cluster, one file or none, by the SHA-256 of its bytes and when it was written, for comparing with what each node reports. Absent from an older producer.",
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "fingerprint_sha256", "written_at"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+              "fingerprint_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "written_at": { "type": "string", "format": "date-time" }
+            },
+            "additionalProperties": false
+          }
+        },
         "default_certificate": {
           "description": "Additive: the certificate ID the cluster serves where no object names one (its cluster definition's default_certificate), or null where it has none. Absent from an older producer.",
           "type": ["string", "null"]

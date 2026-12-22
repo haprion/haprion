@@ -61,6 +61,7 @@ PACKAGES = {
     "keepalived": "2.3.4-1",
     "dnsdist": "2.1.10-1pdns.ubuntu26.04",
     "waf_engine": "0.9.0-4",
+    "vpatch_engine": "0.9.0-4",
     "openssl": "3.5.5-1ubuntu3.10",
 }
 

@@ -45,6 +45,7 @@ from haprion.certificates import (
     BLOCKLIST_DIRECTORY,
     CERTIFICATE_OPENING,
     MAX_CERTIFICATE_BYTES,
+    VPATCH_DIRECTORY,
     CertificateError,
     authority_path,
     bundle_fingerprint,
@@ -52,6 +53,7 @@ from haprion.certificates import (
     leaf_block,
     leaf_fingerprint,
     read_blocklists,
+    read_vpatch_rules,
 )
 from haprion.config import (
     AUTHORITY,
@@ -64,6 +66,7 @@ from haprion.config import (
     Registry,
     cluster_certificates,
 )
+from haprion.deploy_plan import CertificateRef
 from haprion.ndes_state import pending_requests, renewal_of, request_is_pending
 
 OPENSSL = "/usr/bin/openssl"
@@ -1080,7 +1083,8 @@ def cert_list_result(
             )
             for name in order
         ],
-        "blocklists": _blocklist_files(root),
+        "blocklists": _sent_files(root, read_blocklists, f"{BLOCKLIST_DIRECTORY}/{{}}.lst"),
+        "vpatch_rules": _sent_files(root, read_vpatch_rules, f"{VPATCH_DIRECTORY}/{{}}.conf"),
         #
         # The certificate the cluster serves where no object names one: the
         # certificate page says which clusters it is the default of (B552).
@@ -1090,8 +1094,10 @@ def cert_list_result(
     return result
 
 
-def _blocklist_files(root: Path) -> list[dict[str, Any]]:
-    """The blocklist files the refresh timer wrote for the cluster, by hash and when (B500).
+def _sent_files(
+    root: Path, read: Callable[[Path], tuple[CertificateRef, ...]], place: str
+) -> list[dict[str, Any]]:
+    """The files a refresh timer wrote for the cluster, by hash and when: blocklists, patches (B500, B628).
 
     The interface compares them with what each node reports it carries. A
     directory that cannot be read lists none: the certificates are the answer
@@ -1099,18 +1105,15 @@ def _blocklist_files(root: Path) -> list[dict[str, Any]]:
     """
 
     try:
-        refs = read_blocklists(root)
         return [
             {
                 "id": ref.id,
                 "fingerprint_sha256": ref.fingerprint,
                 "written_at": _timestamp(
-                    datetime.fromtimestamp(
-                        (root / BLOCKLIST_DIRECTORY / f"{ref.id}.lst").stat().st_mtime, UTC
-                    )
+                    datetime.fromtimestamp((root / place.format(ref.id)).stat().st_mtime, UTC)
                 ),
             }
-            for ref in refs
+            for ref in read(root)
         ]
     except (CertificateError, OSError):
         return []

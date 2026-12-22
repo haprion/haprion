@@ -449,7 +449,7 @@ def covered_exceptions(name: str, document: str) -> list[str]:
         return []
     if proxy.waf is None:
         return []
-    return waf_scope.coverage_warnings(proxy.name, proxy.waf.exceptions)
+    return waf_scope.coverage_warnings(proxy.name, proxy.waf.exceptions, proxy.waf.patch_exceptions)
 
 
 def unread_exceptions(name: str, document: str) -> list[str]:

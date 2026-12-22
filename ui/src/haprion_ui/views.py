@@ -864,6 +864,7 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
         blocklist_states = db.blocklist_states(connection)
         items += attention.from_blocklists(blocklist_rows, blocklist_states, now=now)
         items += attention.from_blocklist_timer(blocklist_rows, blocklist_states, now=now)
+        items += attention.from_virtual_patching(db.vpatch_state(connection), now=now)
         items += attention.from_regeneration(regeneration_rows)
         items += attention.from_handwritten(handwritten_rows)
         if config.traffic_logs.enabled:
@@ -877,7 +878,7 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
             now=now,
         )
     unread = frozenset(view.cluster for view in board.clusters if view.stale)
-    items += attention.from_blocklist_nodes(certificate_rows, status_rows, now=now, unread=unread)
+    items += attention.from_sent_files(certificate_rows, status_rows, unread=unread)
     items += attention.from_log_forwarding(status_rows, now=now, unread=unread)
     items += attention.from_traffic_stream(status_rows, unread=unread)
     items += attention.from_dashboard(

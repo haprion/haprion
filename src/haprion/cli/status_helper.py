@@ -30,11 +30,17 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
-from haprion import exit_codes, node_package, package_inventory, waf_engine_package
+from haprion import (
+    exit_codes,
+    node_package,
+    package_inventory,
+    vpatch_engine_package,
+    waf_engine_package,
+)
 from haprion.candidate_validation import validator_version
 from haprion.config import (
     DEFAULT_POLICY_PATH,
@@ -79,7 +85,7 @@ def main(
     node_reader: ReadNode | None = None,
     version_reader: Callable[[], str | None] | None = None,
     package_reader: Callable[[], str | None] | None = None,
-    engine_reader: Callable[[], str | None] | None = None,
+    engine_reader: Callable[[], Mapping[str, str | None]] | None = None,
 ) -> int:
     argv = sys.argv[1:] if argv is None else argv
     writer: TextIO = output_stream or sys.stdout
@@ -181,20 +187,31 @@ def main(
         package_reader or node_package.carried_version
     )()
     #
-    # And the newest WAF engine this host knows, installed or published in its
+    # And the newest of each engine this host knows, installed or published in its
     # apt lists (the poller's source for what is waiting), which the nodes'
     # engines are read against: the engine is published apart from the
     # releases, so a node can be left behind it. The one value the CLI and the
     # interface both read (PI09).
     #
-    report.result["summary"]["waf_engine_newest"] = (engine_reader or _newest_engine)()
+    newest = (engine_reader or _newest_engines)()
+    for key, package in ENGINE_PACKAGES.items():
+        report.result["summary"][f"{key}_newest"] = newest.get(package)
     return write_document(
         writer, report.as_envelope(request.cluster, request_id=request.request_id), report.exit_code
     )
 
 
-def _newest_engine() -> str | None:
-    return package_inventory.newest_known(waf_engine_package.PACKAGE)
+#
+# The node status's key for each engine, and the package it is.
+#
+ENGINE_PACKAGES = {
+    "waf_engine": waf_engine_package.PACKAGE,
+    "vpatch_engine": vpatch_engine_package.PACKAGE,
+}
+
+
+def _newest_engines() -> Mapping[str, str | None]:
+    return package_inventory.newest_of(tuple(ENGINE_PACKAGES.values()))
 
 
 if __name__ == "__main__":

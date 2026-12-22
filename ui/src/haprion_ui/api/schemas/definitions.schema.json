@@ -137,7 +137,8 @@
             "api_token",
             "regeneration",
             "handwritten",
-            "blocklist"
+            "blocklist",
+            "virtual_patching"
           ],
           "description": "Code. What kind of fault the row reports."
         },

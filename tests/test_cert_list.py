@@ -282,6 +282,11 @@ class ResultTests(unittest.TestCase):
             lists.mkdir()
             (lists / "crowdsec.lst").write_bytes(b"192.0.2.0/24\n")
             os.utime(lists / "crowdsec.lst", (1_700_000_000, 1_700_000_000))
+            self.assertEqual(self._result(directory, ("alpha",))["vpatch_rules"], [])
+            patches = Path(directory) / "vpatch"
+            patches.mkdir()
+            (patches / "rules.conf").write_bytes(b"SecRule\n")
+            os.utime(patches / "rules.conf", (1_700_000_000, 1_700_000_000))
             result = self._result(directory, ("alpha",))
 
         self.assertEqual(
@@ -290,6 +295,16 @@ class ResultTests(unittest.TestCase):
                 {
                     "id": "crowdsec",
                     "fingerprint_sha256": hashlib.sha256(b"192.0.2.0/24\n").hexdigest(),
+                    "written_at": "2023-11-14T22:13:20Z",
+                }
+            ],
+        )
+        self.assertEqual(
+            result["vpatch_rules"],
+            [
+                {
+                    "id": "rules",
+                    "fingerprint_sha256": hashlib.sha256(b"SecRule\n").hexdigest(),
                     "written_at": "2023-11-14T22:13:20Z",
                 }
             ],

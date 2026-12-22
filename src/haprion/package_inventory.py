@@ -20,6 +20,7 @@ check).
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -100,7 +101,15 @@ def installed_version(name: str, status: Path = DPKG_STATUS) -> str | None:
 
 
 def newest_known(name: str, status: Path | None = None, lists: Path | None = None) -> str | None:
-    """The newest version of one project package this host knows: installed, or offered by apt's lists.
+    """`newest_of` for one package."""
+
+    return newest_of((name,), status, lists)[name]
+
+
+def newest_of(
+    names: Sequence[str], status: Path | None = None, lists: Path | None = None
+) -> dict[str, str | None]:
+    """The newest version of each project package this host knows: installed, or offered by apt's lists.
 
     The same two sources the poller's `Reader` compares, read once, and from
     the lists of the project's own repository when there are any: every list
@@ -111,22 +120,21 @@ def newest_known(name: str, status: Path | None = None, lists: Path | None = Non
     Never raises: a status report is not worth a failure over it.
     """
 
-    found: list[str] = []
-    try:
-        version = installed(status or DPKG_STATUS).get(name)
-        if version:
-            found.append(version)
-    except (OSError, ValueError):
-        pass
-    try:
+    sources: list[Mapping[str, str]] = []
+    with contextlib.suppress(OSError, ValueError):
+        sources.append(installed(status or DPKG_STATUS))
+    with contextlib.suppress(OSError, ValueError):
         every = _lists(lists or APT_LISTS)
         ours = [path for path in every if path.name.startswith(PROJECT_LISTS)]
-        offered = available(ours or every).get(name)
-        if offered:
-            found.append(offered)
-    except (OSError, ValueError):
-        pass
-    return max(found, key=cmp_to_key(compare)) if found else None
+        sources.append(available(ours or every))
+    return {
+        name: max(
+            (version for source in sources if (version := source.get(name))),
+            key=cmp_to_key(compare),
+            default=None,
+        )
+        for name in names
+    }
 
 
 def _lists(directory: Path) -> list[Path]:

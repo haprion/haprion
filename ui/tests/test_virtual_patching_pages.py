@@ -10,7 +10,7 @@ from typing import Any
 from unittest import mock
 from uuid import uuid4
 
-from haprion_ui import auth, db, features, vpatch_form
+from haprion_ui import attention, auth, db, features, vpatch_form
 from haprion_ui.db import FeatureSwitch, VpatchRule, VpatchState
 from tests.test_editor_page import OBJECTS, SHOP
 from tests.test_login import LoginTestCase, configuration
@@ -40,6 +40,74 @@ def patching_state(**fields: Any) -> VpatchState:
         ),
         **fields,
     )
+
+
+class NeedsAttention(unittest.TestCase):
+    """The source and the refresh, judged as a blocklist's are (B619, B628)."""
+
+    def items(self, now: datetime, **fields: Any) -> list[attention.Item]:
+        return attention.from_virtual_patching(patching_state(seen_at=now, **fields), now=now)
+
+    def test_a_failing_source_is_said_when_the_patches_are_two_intervals_old_and_a_day(
+        self,
+    ) -> None:
+        for every, quiet in ((1, 24), (4, 24), (24, 48)):
+            for hours, said in ((1, 0), (quiet, 0), (quiet + 1, 1)):
+                with self.subTest(every=every, hours=hours):
+                    now = NOW + timedelta(hours=hours)
+                    found = self.items(
+                        now,
+                        every_hours=every,
+                        attempted_at=now,
+                        failed_at=now,
+                        failure="source",
+                        error="the source answered 503.",
+                    )
+                    self.assertEqual(len(found), said)
+        (item,) = found
+        self.assertEqual(
+            (item.kind, item.severity, item.link),
+            ("virtual_patching", "warning", "/settings#virtual-patching"),
+        )
+        self.assertIn("could not be updated: the source answered 503; those fetched ", item.message)
+
+    def test_patches_never_fetched_are_said_at_the_first_failure(self) -> None:
+        (item,) = self.items(
+            NOW, fetched_at=None, attempted_at=NOW, failed_at=NOW, error="no answer"
+        )
+        self.assertEqual(item.message, "the patches have never been fetched: no answer")
+
+    def test_a_refresh_that_stands_still_is_said_after_its_interval_and_an_hour(self) -> None:
+        self.assertEqual(self.items(NOW + timedelta(hours=5)), [])
+        (item,) = self.items(NOW + timedelta(hours=5, minutes=1))
+        self.assertIn("its refresh timer may have stopped", item.message)
+
+    def test_nothing_is_said_while_it_is_off_or_the_reading_is_old(self) -> None:
+        late = NOW + timedelta(days=3)
+        self.assertEqual(self.items(late, enabled=False), [])
+        self.assertEqual(attention.from_virtual_patching(patching_state(), now=late), [])
+        self.assertEqual(attention.from_virtual_patching(None, now=late), [])
+
+    def test_a_node_without_the_current_patches_is_named(self) -> None:
+        file = {"id": "rules", "fingerprint_sha256": "a" * 64}
+        listed = {**file, "written_at": (NOW - timedelta(hours=2)).isoformat()}
+
+        def found(carried: Any) -> list[attention.Item]:
+            node = {"name": "node-a", "status_ok": True, "status": {"vpatch_rules": carried}}
+            return attention.from_sent_files(
+                [
+                    SimpleNamespace(
+                        cluster="alpha", observed_at=NOW, result={"vpatch_rules": [listed]}
+                    )
+                ],
+                [SimpleNamespace(cluster="alpha", observed_at=NOW, result={"nodes": [node]})],
+            )
+
+        (item,) = found([{**file, "fingerprint_sha256": "b" * 64}])
+        self.assertEqual((item.kind, item.subject), ("virtual_patching", "node-a"))
+        self.assertIn("node-a does not have the current virtual patches; ", item.message)
+        self.assertEqual(found([file]), [])
+        self.assertEqual(found(None), [], "a node package that reports none is the deploy's to say")
 
 
 def job(payload: dict[str, Any], state: str = "done", finished: datetime | None = NOW) -> Any:

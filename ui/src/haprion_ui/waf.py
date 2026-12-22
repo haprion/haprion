@@ -432,7 +432,7 @@ def object_application(document: str) -> str | None:
 
 
 def object_modes(document: str) -> tuple[str, str]:
-    """`log`, `block` or `off`, as the object says; `off` without WAF settings."""
+    """CRS's and virtual patching's: `log`, `block` or `off`; `off` without WAF settings."""
 
     try:
         data = read_document("object", document.encode())
@@ -442,10 +442,6 @@ def object_modes(document: str) -> tuple[str, str]:
     if not isinstance(block, Mapping):
         return "off", "off"
     return str(block["mode"]), str(block.get("virtual_patching") or "off")
-
-
-def object_mode(document: str) -> str:
-    return object_modes(document)[0]
 
 
 def describe(

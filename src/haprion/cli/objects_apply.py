@@ -514,7 +514,9 @@ def _covered_exceptions(plan: Plan) -> list[str]:
         except ModelError:
             continue
         if proxy.waf is not None:
-            said.extend(waf_scope.coverage_warnings(name, proxy.waf.exceptions))
+            said.extend(
+                waf_scope.coverage_warnings(name, proxy.waf.exceptions, proxy.waf.patch_exceptions)
+            )
     return said
 
 

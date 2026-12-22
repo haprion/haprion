@@ -6,7 +6,13 @@ import itertools
 import unittest
 
 from haprion import crs
-from haprion.proxy_model import WAF_KEYED_FIELDS, WAF_KEYLESS_FIELDS, WafException, waf_field
+from haprion.proxy_model import (
+    WAF_KEYED_FIELDS,
+    WAF_KEYLESS_FIELDS,
+    PatchException,
+    WafException,
+    waf_field,
+)
 from haprion.waf_scope import (
     coverage_warnings,
     covering_exceptions,
@@ -207,6 +213,22 @@ class TheWarningSaysWhichIsCoveredAndByWhich(unittest.TestCase):
             sentence,
             "shop: the exception for 920230 (/a) is covered by the one on everything; "
             "it lets nothing more through and can be removed.",
+        )
+
+    def test_virtual_patches_are_compared_by_name_and_apart_from_the_rules(self) -> None:
+        """B628: a patch on every path covers the same patch on one, and no other."""
+
+        patches = [
+            PatchException("vpatch-CVE-2099-0001", ("/search",)),
+            PatchException("vpatch-CVE-2099-0001"),
+            PatchException("vpatch-CVE-2099-0002", ("/search",)),
+        ]
+        self.assertEqual(
+            coverage_warnings("shop", [exception(920230)], patches),
+            [
+                "shop: the exception for vpatch-CVE-2099-0001 (/search) is covered by the one on "
+                "everything; it lets nothing more through and can be removed."
+            ],
         )
 
     def test_no_covered_exception_is_no_sentence(self) -> None:

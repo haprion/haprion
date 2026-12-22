@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Any, Literal
 
 from haprion import cluster_status, haproxy_versions, node_package, node_resources
@@ -28,6 +29,18 @@ from haprion_ui.cluster_identity import accent_index
 from haprion_ui.db import ClusterStatus
 
 type Tone = Literal["healthy", "warning", "critical", "unknown"]
+
+
+@dataclass(frozen=True, slots=True)
+class EngineBehind:
+    """An engine a node has older than the newest the manager knows (PI09, B628)."""
+
+    key: str
+    """The node status's own key: `waf_engine` or `vpatch_engine`."""
+    note: str
+    """The Runtime cell's words; empty where the cell already says it."""
+    message: str
+    known: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,12 +83,10 @@ class NodeView:
     package_note: str | None = None
     package_message: str | None = None
     #
-    # The same for the node's WAF engine, read against the newest the manager
-    # has: published apart from the releases, so a node can be left behind it.
+    # The same for each engine the node has older than the newest the manager
+    # knows: published apart from the releases, so a node can be left behind.
     #
-    engine_note: str | None = None
-    engine_message: str | None = None
-    engine_known: str | None = None
+    engines: tuple[EngineBehind, ...] = ()
     #
     # The host name the node reports is not the name Haprion knows it by
     # (B447, N02). The node's deploy keeps working under the name in its
@@ -380,22 +391,34 @@ def node_package_words(installation: object, carried: object) -> tuple[str, str]
     )
 
 
-def node_engine_words(engine: object, known: object) -> tuple[str, str] | None:
-    """The Runtime cell's note and Needs attention's sentence for a node's WAF engine.
+def engines_behind(
+    status: Mapping[str, Any], summary: Mapping[str, Any]
+) -> tuple[EngineBehind, ...]:
+    """Each of the node's engines older than the newest the manager knows.
 
-    Read against `known`, the newest engine version the manager knows, from the
-    status's `waf_engine_newest`. None when the node's is the same or
-    newer, or says nothing.
+    Read against the status's `waf_engine_newest` and `vpatch_engine_newest`,
+    the one place those are worked out (PI09). An engine that is the same or
+    newer, or that says nothing, is not in it.
     """
 
-    installed = haproxy_versions.engine_behind(engine, known)
-    if installed is None:
-        return None
-    return (
-        "Older WAF engine",
-        f"WAF engine {installed} is installed; {haproxy_versions.engine_published(str(known))}"
-        f" - {haproxy_versions.UPGRADE_ON_THE_NODE}",
-    )
+    behind = []
+    for key in ("waf_engine", "vpatch_engine"):
+        known = summary.get(f"{key}_newest")
+        installed = haproxy_versions.engine_behind(status.get(key), known)
+        if installed is None:
+            continue
+        name = haproxy_versions.PACKAGES[key]
+        behind.append(
+            EngineBehind(
+                key=key,
+                note=f"Older {name if name.startswith('WAF') else name[0].lower() + name[1:]}",
+                message=f"{name} {installed} is installed; "
+                f"{haproxy_versions.engine_published(str(known))}"
+                f" - {haproxy_versions.UPGRADE_ON_THE_NODE}",
+                known=str(known),
+            )
+        )
+    return tuple(behind)
 
 
 def _error_message(node: Mapping[str, Any]) -> str | None:
@@ -422,7 +445,7 @@ def _node_view(
     target_hash: str | None = None,
     target_version: object = None,
     carried: object = None,
-    engine: object = None,
+    summary: Mapping[str, Any] = MappingProxyType({}),
 ) -> NodeView:
     node = _mapping(value)
     name = _text(node.get("name"), "Unnamed node")
@@ -496,10 +519,7 @@ def _node_view(
         None,
         None,
     )
-    engine_note, engine_message = node_engine_words(status.get("waf_engine"), engine) or (
-        None,
-        None,
-    )
+    engines = engines_behind(status, summary)
     haproxy = _mapping(status.get("haproxy"))
     keepalived = _mapping(status.get("keepalived"))
     vip = _mapping(status.get("vip"))
@@ -584,9 +604,7 @@ def _node_view(
             prepare_pending=prepare_pending,
             package_note=package_note,
             package_message=package_message,
-            engine_note=engine_note,
-            engine_message=engine_message,
-            engine_known=str(engine) if engine_message else None,
+            engines=engines,
             host_name_message=host_name_message,
             package_version=_known_text(_mapping(status.get("installation")).get("version")),
         )
@@ -608,9 +626,7 @@ def _node_view(
         prepare_pending=prepare_pending,
         package_note=package_note,
         package_message=package_message,
-        engine_note=engine_note,
-        engine_message=engine_message,
-        engine_known=str(engine) if engine_message else None,
+        engines=engines,
         host_name_message=host_name_message,
         release_number=_positive(release.get("version")),
         haproxy_version=_known_text(runtime.get("version")),
@@ -788,11 +804,6 @@ def _cluster_view(
     node_values = result.get("nodes")
     target_hash = _mapping(summary.get("target")).get("hash")
     target_version = _mapping(summary.get("target")).get("version")
-    #
-    # The newest WAF engine the manager knows, as the status helper worked it
-    # out: the one place that value is counted (PI09).
-    #
-    engine = summary.get("waf_engine_newest")
     nodes = (
         tuple(
             _node_view(
@@ -800,7 +811,7 @@ def _cluster_view(
                 target_hash if isinstance(target_hash, str) else None,
                 target_version,
                 summary.get("node_package_version"),
-                engine,
+                summary,
             )
             for value in node_values
         )
@@ -835,9 +846,15 @@ def _cluster_view(
         nodes = tuple(
             replace(
                 node,
-                engine_note=None
-                if any(label == "WAF engine" for label, _ in partners.get(node.name, ()))
-                else node.engine_note,
+                engines=tuple(
+                    replace(engine, note="")
+                    if any(
+                        label == haproxy_versions.PACKAGES[engine.key]
+                        for label, _ in partners.get(node.name, ())
+                    )
+                    else engine
+                    for engine in node.engines
+                ),
                 runtime_note=behind.get(node.name),
                 runtime_title=exact.get(node.name)
                 if exact.get(node.name) != behind.get(node.name)

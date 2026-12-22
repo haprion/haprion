@@ -10,6 +10,7 @@ checked at.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import replace
 from typing import Any
 from unittest import mock
@@ -17,11 +18,12 @@ from unittest import mock
 from haprion_ui import features
 from haprion_ui.db import ReviewAck, ReviewView
 from haprion_ui.templates import STATIC_DIRECTORY
-from tests.test_editor_page import EditorTestCase
+from tests.test_editor_page import SHOP, EditorTestCase
 from tests.test_login import LoginTestCase, configuration
 from tests.test_protection_review_page import AT, inventory
 from tests.test_virtual_patching_pages import NOW, job, patching_state, switch
 from tests.test_virtual_patching_pages import card as patching_card
+from tests.test_waf_page import finding, objects
 
 if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
     raise RuntimeError(
@@ -222,7 +224,59 @@ class TheVirtualPatchingCards(LoginTestCase):
         ):
             html = self.admin().get("/waf").text
         self.assertIn(">Virtual patches<", html)
+        #
+        # Nothing in the row moves with the figures' digits (26-12-22): Show and
+        # Cluster went sideways each time a tab passed 9, 99 or 999.
+        #
+        row = """() => Array.from(document.querySelectorAll(".waf-strip a, .waf-strip select"),
+            (item) => item.getBoundingClientRect().left)"""
+        placed = []
+        for figure in ("2", "27", "1297", "123456"):
+            tabs = figure if len(figure) < 5 else "1500"
+            shown = re.sub(r"<b>0</b>", f"<b>{tabs}</b>", html).replace(
+                "<b>1297</b>", f"<b>{figure}</b>"
+            )
+            self.assertIn(f"Requests <b>{figure}</b>", shown)
+            placed.append(measured(shown, row))
+        for moved in placed[1:]:
+            self.assertEqual(len(moved), len(placed[0]))
+            for here, before in zip(moved, placed[0], strict=True):
+                self.assertAlmostEqual(here, before, delta=0.5)
         over = "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
         for width in (360, 390, 700, 1050, 1280):
             with self.subTest(width=width):
                 self.assertLessEqual(measured(html, over, width), 0)
+
+    def test_a_finding_card_s_figures_never_lie_over_the_proxy_s_name(self) -> None:
+        """At 1280 px every mark at once was wider than the card (26-12-22)."""
+
+        document = SHOP + (
+            "waf:\n  mode: block\n  observe: 3\n  virtual_patching: block\n"
+            "  application: nextcloud\n  exceptions: [{rule: 942100}]\n"
+        )
+        rows = [finding(), finding(920350, "")]
+        counted = {("alpha", "shop"): (12420, 310)}
+        with (
+            mock.patch("haprion_ui.db.cluster_objects", return_value=objects(document)),
+            mock.patch("haprion_ui.db.waf_findings", return_value=rows),
+            mock.patch("haprion_ui.db.waf_verdicts", return_value=counted),
+            mock.patch("haprion_ui.db.waf_observed", return_value=counted),
+            mock.patch("haprion_ui.db.waf_request_count", return_value=1297),
+            mock.patch("haprion_ui.db.waf_counted", return_value={}),
+            mock.patch("haprion.crs.installed_catalog", return_value={}),
+        ):
+            html = self.admin().get("/waf").text
+        html = html.replace("<h3>shop</h3>", "<h3>a-proxy-with-a-long-name_user-access</h3>")
+        self.assertIn("1 finding now excepted", html)
+        apart = """() => {
+            const box = (name) => document.querySelector(".finding-card " + name).getBoundingClientRect();
+            const [card, name, state] = [
+                box(".cluster-header"), box(".cluster-identity"), box(".cluster-state")];
+            const beside = state.left >= name.right, below = state.top >= name.bottom;
+            const inside = Array.from(document.querySelectorAll(".finding-card .cluster-state > *"))
+                .every((item) => item.getBoundingClientRect().right <= card.right);
+            return (beside || below) && inside;
+        }"""
+        for width in (390, 680, 681, 1050, 1280, 1920):
+            with self.subTest(width=width):
+                self.assertTrue(measured(html, apart, width))

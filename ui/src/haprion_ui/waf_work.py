@@ -30,6 +30,8 @@ from haprion_ui import (
     db,
     features,
     finished_change,
+    metrics,
+    moments,
     objects,
     traffic_logs,
     waf,
@@ -108,6 +110,8 @@ class WafOverview:
     """What the WAF page's three tabs show, and the figure on each (mock round 7)."""
 
     days: int
+    since: datetime
+    """The start of the window, on a whole minute: what a link's *From* can say."""
     findings: list[Any]
     exceptions: list[Any]
     request_count: int
@@ -119,16 +123,17 @@ class WafOverview:
     truncated_blocking: bool = False
     truncated_observed: bool = False
     truncated_patches: bool = False
+    truncated_crs: bool = False
 
     @property
     def truncated(self) -> bool:
         return self.truncated_blocking or self.truncated_observed
 
     def truncated_in(self, show: str) -> bool:
-        """Whether what `show` lists was cut: Blocking is not cut by the observed noise."""
+        """Whether what `show` lists was cut: *CRS blocking* is not cut by the observed noise."""
 
         if show == "blocking":
-            return self.truncated_blocking
+            return self.truncated_crs
         if show == "observed":
             return self.truncated_observed
         if show == "patches":
@@ -174,7 +179,7 @@ def waf_overview(
     """What the WAF page shows: the published exceptions and the saved drafts, to every role."""
 
     days = min(WAF_DAYS, config.traffic_logs.retention_days)
-    since = datetime.now(UTC) - timedelta(days=days)
+    since = (datetime.now(UTC) - timedelta(days=days)).replace(second=0, microsecond=0)
     rules = crs.installed_catalog()
     object_rows = waf_objects(request, config)
     with request.app.state.pool.connection() as connection:
@@ -215,6 +220,7 @@ def waf_overview(
         }
     return WafOverview(
         days=days,
+        since=since,
         findings=waf.build_findings(
             rows, verdicts, stored, drafted, rules, reached, observed, patches
         ),
@@ -232,6 +238,7 @@ def waf_overview(
         truncated_blocking=getattr(rows, "truncated_blocking", False),
         truncated_observed=getattr(rows, "truncated_observed", False),
         truncated_patches=getattr(rows, "truncated_patches", False),
+        truncated_crs=getattr(rows, "truncated_crs", False),
     )
 
 
@@ -289,6 +296,14 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "findings": findings,
             "tab_counts": overview.tab_counts(show),
             "show": show,
+            #
+            # Where the card's figure leads: the same requests, from the same
+            # minute. Left out where the log holds no more than the window, as
+            # Requests refuses a From before its first day.
+            #
+            "judged_from": moments.picked(metrics.shown(overview.since))
+            if days < config.traffic_logs.retention_days
+            else "",
             "findings_truncated": overview.truncated_in(show),
             # Not working is read from both classes' rows, whatever Show says.
             "rows_truncated": overview.truncated,

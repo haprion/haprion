@@ -678,6 +678,18 @@ def build_router(config: Config) -> APIRouter:
         selected_object = request.query_params.get("object", "")[:40]
         if not selected_cluster or not proxy_model.NAME.fullmatch(selected_object):
             selected_object = ""
+        #
+        # From a card's *Blocked N requests* (26-12-22): the requests that
+        # figure counts: both protections', and not an access rule's.
+        #
+        judged_only = (
+            waf_page
+            and show == "all"
+            and bool(selected_object)
+            and request.query_params.get("judged") == "1"
+        )
+        if judged_only:
+            selected_waf = "judged"
         owned: list[traffic_logs.Claim] | None = None
         now = datetime.now(UTC)
         local_now = metrics.shown(now)
@@ -763,7 +775,9 @@ def build_router(config: Config) -> APIRouter:
                         to_at=to_at,
                         server_addresses=server_addresses,
                         waf=selected_waf,
-                        owned=owned,
+                        # The engine named the object itself; its hostnames say no more.
+                        waf_object=selected_object if judged_only else "",
+                        owned=None if judged_only else owned,
                         owners=owners,
                     )
         else:
@@ -796,6 +810,7 @@ def build_router(config: Config) -> APIRouter:
                 ("view", "requests" if waf_page else ""),
                 ("show", "errors" if errors_view else show if show != "all" else ""),
                 ("object", selected_object),
+                ("judged", "1" if judged_only else ""),
             )
             if value
         }
@@ -835,8 +850,15 @@ def build_router(config: Config) -> APIRouter:
                 else traffic_log_table.EXPORT_COLUMNS,
                 "selected_waf": selected_waf,
                 "selected_object": selected_object,
+                "judged_only": judged_only,
                 "all_objects": ("/waf?" if waf_page else "/logs?")
-                + urlencode({key: value for key, value in filters.items() if key != "object"}),
+                + urlencode(
+                    {
+                        key: value
+                        for key, value in filters.items()
+                        if key not in ("object", "judged")
+                    }
+                ),
                 "management_writes": config.management_writes,
                 # The row's Edit link (B550): whoever may change an object, as Proxies says.
                 "editable": config.management_writes and session.role == "admin",

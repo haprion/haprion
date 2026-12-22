@@ -57,7 +57,8 @@ class WafFindings(list[WafFinding]):
     truncated_blocking: bool = False
     truncated_observed: bool = False
     truncated_patches: bool = False
-    """The virtual patches' own; `truncated_blocking` is true with it, as they are part of what it says."""
+    truncated_crs: bool = False
+    """The rule set's own that block. `truncated_blocking` is the API's figure: either of the two."""
 
     @property
     def truncated(self) -> bool:
@@ -150,7 +151,8 @@ def waf_findings(
     )
     found.truncated_observed = len(observed) > WAF_FINDING_LIMIT
     found.truncated_patches = len(patched) > WAF_FINDING_LIMIT
-    found.truncated_blocking = len(blocking) > WAF_FINDING_LIMIT or found.truncated_patches
+    found.truncated_crs = len(blocking) > WAF_FINDING_LIMIT
+    found.truncated_blocking = found.truncated_crs or found.truncated_patches
     # The objects in order; within one, what counts towards a refusal before what was only observed
     # (26-12-22), and the newest first in each. The second sort is stable, so the first one's order stays.
     found.sort(key=lambda row: row.last_seen, reverse=True)
@@ -461,12 +463,13 @@ def waf_verdicts(
 
     with connection.cursor() as cursor:
         cursor.execute(
-            "select cluster, split_part(waf_id, '.', 1), count(*)::int, "
-            "       count(distinct client)::int "
-            "  from traffic_log_read "
-            " where cluster = any(%(clusters)s) and occurred_at >= %(since)s "
-            "   and rule in ('crs:log', 'crs:deny', 'vpatch:log', 'vpatch:deny') and waf_id <> '' "
-            " group by 1, 2",
+            sql.SQL(
+                "select cluster, split_part(waf_id, '.', 1), count(*)::int, "
+                "       count(distinct client)::int "
+                "  from traffic_log_read "
+                " where cluster = any(%(clusters)s) and occurred_at >= %(since)s and {} "
+                " group by 1, 2"
+            ).format(sql.SQL(traffic_logs.WAF_JUDGED)),
             {"clusters": list(clusters), "since": since},
         )
         return {(row[0], row[1]): (row[2], row[3]) for row in cursor.fetchall()}
@@ -505,7 +508,7 @@ def waf_request_count(
 ) -> int:
     """Requests a rule met (an access rule or the engine), the WAF page's Requests tab.
 
-    The same rows the tab lists for its *Show* (`waf`: `hits`, `blocking`,
+    The same rows the tab lists for its *Show* (`waf`: `hits`, `crs`,
     `patches` or `observed`, by `traffic_logs.waf_condition`, review 2026-12-06 R04),
     counted over the page's days; each partition's partial index on
     `occurred_at` (0050) answers it.

@@ -1032,7 +1032,7 @@ class TheTrafficLogPage(LoginTestCase):
         # integration suite holds to it (`rule <> ''`).
         self.assertEqual(self.asked[-1]["waf"], "hits")
         # B557: Show narrows to what an observed level logged, or to the rest.
-        for show, asked in (("observed", "observed"), ("blocking", "blocking"), ("x", "hits")):
+        for show, asked in (("observed", "observed"), ("blocking", "crs"), ("x", "hits")):
             with (
                 self.subTest(show=show),
                 patch("haprion_ui.db.cluster_objects", return_value=[]),
@@ -1108,6 +1108,39 @@ class TheTrafficLogPage(LoginTestCase):
         self.assertIn(f'href="/waf?view=requests&amp;show=observed{carried}"', page)
         # The tabs keep Show, so the figure on a tab leads to the page it counted.
         self.assertIn('href="/waf?view=findings&amp;show=observed&amp;cluster=alpha"', page)
+
+    def test_a_card_s_blocked_figure_lists_the_engine_s_requests_on_the_object(self) -> None:
+        """26-12-22: not an access rule's, and by the object the engine named."""
+
+        self.healthy_meta()
+        with (
+            patch("haprion_ui.db.cluster_objects", return_value=[]),
+            patch("haprion_ui.db.waf_findings", return_value=[]),
+            patch("haprion_ui.db.waf_verdicts", return_value={}),
+            patch("haprion_ui.db.waf_observed", return_value={}),
+            patch("haprion_ui.db.waf_request_count", return_value=12),
+            patch("haprion_ui.db.waf_counted", return_value={}),
+            patch("haprion.crs.installed_catalog", return_value={}),
+        ):
+            whole = "?view=requests&cluster=alpha&object=shop&judged=1"
+            page = self.page(path="/waf", query=whole)
+            asked = self.asked[-1]
+            self.assertEqual(
+                (asked["waf"], asked["waf_object"], asked["owned"]), ("judged", "shop", None)
+            )
+            self.assertIn("Only what the WAF counted as blocking on <strong>shop</strong>", page)
+            self.assertIn('<input type="hidden" name="judged" value="1">', page)
+            everything = re.search(r'<a href="([^"]+)">All proxies</a>', page)
+            self.assertNotIn("judged", everything[1] if everything else "judged")
+            # Another Show, or no object, is the page as it was.
+            for query in (
+                whole + "&show=blocking",
+                whole.replace("&object=shop", ""),
+            ):
+                with self.subTest(query=query):
+                    self.assertNotIn('name="judged"', self.page(path="/waf", query=query))
+                    self.assertNotEqual(self.asked[-1]["waf"], "judged")
+                    self.assertEqual(self.asked[-1]["waf_object"], "")
 
     def test_a_client_that_left_is_labelled_where_the_name_is_shown(self) -> None:
         """26-11-01: the node's name stays in the title and the export; the page says what it means."""

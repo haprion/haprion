@@ -2697,10 +2697,16 @@ catches more attacks, and also raises more false alarms.
 block. What they find refuses nothing: the object keeps blocking at its `paranoia`. A request
 only the higher level found something in is served, and its record says `crs:observe`. On *WAF logs* such a
 finding is marked *Observed* with its level, and the object's card counts those requests apart. *Show*, on
-*Findings* and *Requests*, picks *All*, *Blocking* or *Observed*, and *Virtual patches* while
-[virtual patching](#virtual-patching) is on. *Observed* is the list of what the higher level would stop. On each card
+*Findings* and *Requests*, picks *All*, *CRS blocking* or *Observed*, and *Virtual patches* while
+[virtual patching](#virtual-patching) is on. No finding is under more than one of the three; what the access rules refused
+is under *All* on *Requests*. *Observed* is the list of what the higher level would stop. On each card
 the findings that count towards a refusal come first, then the observed ones. The card's *Observed* figure counts
 requests served where only that level found something: a request that was blocked counts as blocked, and findings count per rule, so the figures differ.
+
+The card's *Blocked* figure counts the requests the WAF refused in the last seven days, and is a link to them on
+*Requests*. It counts what happened, so a request stays in it after an exception lets the same through; the
+finding leaves the list, and the card says how many did, under the proxy's name: *2 findings now excepted*. On an object that only logs, the
+figure is called *Would have blocked*.
 
 Make exceptions for the false alarms there, with *Allow*, as for any finding. Then raise `paranoia` to that
 level and remove `observe`; nothing moves up by itself. A finding keeps the level it matched under, so the

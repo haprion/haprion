@@ -9300,6 +9300,46 @@ class AnObservedMatchIsKeptApart(unittest.TestCase):
         self.assertEqual(sorted(entry.rule for entry in read), ["vpatch:deny", "vpatch:log"])
         self.assertEqual(counted, 2)
 
+    def test_a_card_s_figure_and_its_link_are_the_same_requests(self) -> None:
+        """26-12-22: the link lists what `waf_verdicts` counts, and nothing beside it."""
+
+        beside = (
+            ("vpatch:deny", f"shop.v.{uuid4()}"),
+            ("admin-post:deny", ""),  # an access rule's
+            ("crs:deny", f"other.p1.{uuid4()}"),  # another object's
+        )
+        with self.connect("HAPRION_UI_TEST_COLLECTOR_ROLE") as connection:
+            for index, (rule, waf_id) in enumerate(beside):
+                connection.execute(
+                    "insert into traffic_log (event_id, cluster, node, occurred_at, request_number, "
+                    "client, method, host, path, frontend, backend, server, status, request_time, "
+                    "queue_time, connect_time, response_time, total_time, bytes, rule, waf_id) values "
+                    "(%s, 'ob-a', 'node-a', %s, %s, '192.0.2.4', 'GET', 'shop.example.com', '/.env', "
+                    "'f', 'b', 's', 403, 0, 0, 0, 0, 0, 0, %s, %s)",
+                    (os.urandom(32), self.now, 20 + index, rule, waf_id),
+                )
+            connection.commit()
+        since = self.now - timedelta(days=1)
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection,
+        ):
+            listed = traffic_logs.read_database(
+                connection,
+                Path(temporary),
+                ("ob-a",),
+                waf="judged",
+                waf_object="shop",
+                from_at=since,
+            ).entries
+            counted = db.waf_verdicts(connection, clusters=["ob-a"], since=since)
+            crs_alone = traffic_logs.read_database(
+                connection, Path(temporary), ("ob-a",), waf="crs"
+            ).entries
+        self.assertEqual({entry.rule for entry in crs_alone}, {"crs:deny"})
+        self.assertEqual(sorted(entry.rule for entry in listed), ["crs:deny", "vpatch:deny"])
+        self.assertEqual(counted[("ob-a", "shop")][0], len(listed))
+
     def test_observed_requests_are_counted_from_the_record_apart_from_the_refused(self) -> None:
         since = self.now - timedelta(days=1)
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:

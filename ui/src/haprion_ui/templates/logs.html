@@ -18,7 +18,7 @@
 {% if enabled %}
 <form class="log-filters{% if not waf_page %} log-filters-waf log-filters-show{% else %} waf-request-filters{% endif %}" method="get" action="{{ '/waf' if waf_page else '/logs' }}" data-log-filters{% if waf_page %} id="waf-request-filters"{% endif %}>
   {% if waf_page %}<input type="hidden" name="view" value="requests">{% if show | default('all') != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}{% endif %}
-  {% if selected_object %}<input type="hidden" name="object" value="{{ selected_object }}">{% endif %}
+  {% if selected_object %}<input type="hidden" name="object" value="{{ selected_object }}">{% if judged_only %}<input type="hidden" name="judged" value="1">{% endif %}{% endif %}
   {#- The WAF page's Cluster is in the row above, with the views (`_waf-views.html`). -#}
   {#- What the log shows (B570): chosen, it applies at once, as the WAF page's views do. -#}
   {% if not waf_page %}<label>Show<select name="show" data-log-submit-on-change><option value="">Requests</option><option value="errors"{% if errors_view %} selected{% endif %}>Connection errors</option></select></label>{% endif %}
@@ -33,7 +33,7 @@
 </form>
 
 {#- One object, from its own page (26-10-10): said, with the way back to all of them. -#}
-{% if selected_object %}<p class="log-object-filter">Only <strong>{{ selected_object }}</strong> · <a href="{{ all_objects }}">All proxies</a></p>{% endif %}
+{% if selected_object %}<p class="log-object-filter">Only {% if judged_only %}what the WAF counted as blocking on {% endif %}<strong>{{ selected_object }}</strong> · <a href="{{ all_objects }}">All proxies</a></p>{% endif %}
 {% if reading.filter_error %}<p class="preview-notice form-problem" role="alert"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ reading.filter_error }}</strong></p>{% endif %}
 {% if errors_view %}{#- What the collector did not keep (B570): said, so a scanner cannot hide that it crowded the rest out. -#}
 {% if reading.dropped %}<p class="log-kept">At most {{ error_limit }} a minute per node are kept; {{ reading.dropped }} in this range were not.</p>{% endif %}

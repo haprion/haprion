@@ -1120,7 +1120,7 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 /* Within a group the buttons sit as before; the strip's larger gap is between groups (C10b). */
 .certificate-actions .action-group, .heading-badges .action-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .certificate-views a { padding: 7px 15px; font-size: 13.5px; }
-.certificate-views b { margin-left: 7px; font-variant-numeric: tabular-nums; }
+.certificate-views b { display: inline-block; min-width: 3ch; text-align: left; margin-left: 7px; font-variant-numeric: tabular-nums; }
 
 /* One table for both views since 2026-09-12 - the registry and each cluster's
    card draw the same seven columns - and one set of column positions, so the
@@ -2733,12 +2733,17 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .waf-strip { display: flex; align-items: center; gap: 20px; margin: 0 0 18px; }
 /* Below the width its three controls need, the row folds instead of pushing the page sideways (26-12-22). */
 @media (max-width: 1049px) { .waf-strip { flex-wrap: wrap; gap: 10px 20px; } }
-@media (max-width: 480px) { .waf-strip .waf-show a { padding-left: 6px; padding-right: 6px; } }
+@media (max-width: 480px) { .waf-strip .waf-show { flex-wrap: wrap; } .waf-strip .waf-show a { padding-left: 6px; padding-right: 6px; } }
 /* Metrics: the range, then which clusters, on one strip that folds on a narrow screen (26-11-14). */
 .metrics-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; }
 .metrics-clusters { display: inline-flex; align-items: center; gap: 10px; }
 .strip-label { color: var(--muted); font-size: 12px; font-weight: 620; }
 .waf-views a { padding: 7px 15px; font-size: 13.5px; }
+/* Room for the figure at its largest, so nothing right of it moves when it gains a digit (26-12-22). */
+.waf-views b:not(.status-badge) { display: inline-block; min-width: 4ch; text-align: left; }
+.waf-views a:last-child b:not(.status-badge) { min-width: 6ch; }
+/* On a phone the tabs have a line of their own, with nothing beside them to move and no room to reserve. */
+@media (max-width: 480px) { .waf-views b:not(.status-badge), .waf-views a:last-child b:not(.status-badge) { min-width: 0; } }
 .waf-views b { margin-left: 7px; font-variant-numeric: tabular-nums; }
 /* A count that is something to do (Protection review), within the line's own height. */
 .waf-views b.status-badge { min-height: 0; padding: 0 7px; line-height: 15px; vertical-align: middle; }
@@ -2759,8 +2764,13 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .finding-observed { flex: none; }
 .finding-card + .finding-card { margin-top: 18px; }
 .finding-card .cluster-header { padding: 12px 20px; }
+/* The figures and marks fold inside the card rather than run over the proxy's name (26-12-22). */
+@media (min-width: 681px) {
+  .finding-card .cluster-identity { flex: 0 0 auto; }
+  .finding-card .cluster-state { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+}
 .finding-verdict { color: var(--text-secondary); font-size: 13px; }
-.finding-verdict strong { color: var(--text-strong); font-weight: 650; }
+.finding-verdict strong, .finding-verdict a { color: var(--text-strong); font-weight: 650; }
 .finding-table, .exception-table { table-layout: fixed; }
 .finding-table th:nth-child(1), .finding-table td:nth-child(1) { width: auto; }
 .finding-table th:nth-child(2), .finding-table td:nth-child(2) { width: 210px; }

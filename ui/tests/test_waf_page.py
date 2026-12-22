@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import yaml
 from haprion import crs
@@ -495,13 +496,47 @@ class WhatAnObservedLevelFound(EditorTestCase):
 
     def test_the_card_says_what_the_object_observes_and_marks_the_observed_row(self) -> None:
         text = self.editor().get("/waf").text
-        self.assertIn("Blocked <strong>14 requests</strong> from <strong>3 clients</strong>", text)
+        self.assertRegex(text, r'Blocked <a href="[^"]+">14 requests</a> from <strong>3 clients')
+        self.assertNotIn("now excepted", text)
         self.assertIn(
             "Observed <strong>1482 requests</strong> from <strong>9 clients</strong>", text
         )
         self.assertIn(">Observing 2</span>", text)
         self.assertEqual(text.count(">Observed · 2</span>"), 1)
         self.assertIn("Findings <b>2</b>", text)
+
+    def test_the_blocked_figure_leads_to_its_requests_and_says_what_is_excepted(self) -> None:
+        """26-12-22: the figure counts what an exception has let through since, which no row shows."""
+
+        excepted = OBSERVING + "  exceptions: [{rule: 942100}]\n"
+        config = writing_configuration()
+        client = self.client(
+            replace(config, traffic_logs=replace(config.traffic_logs, retention_days=14))
+        )
+        self.sign_in(client)
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(excepted)):
+            text = client.get("/waf").text
+            # The log holds no more than the figure's days: no From, which Requests would refuse.
+            self.assertNotIn("&amp;from=", self.editor().get("/waf").text)
+        self.assertNotIn("rule=942100&amp;", text)
+        link = re.search(r'Blocked <a href="([^"]+)">14 requests</a>', text)
+        query = parse_qs(urlsplit(html.unescape(link[1] if link else "")).query)
+        self.assertRegex(query.pop("from")[0], r"^\d\d-\d\d-\d\d \d\d:\d\d$")
+        self.assertEqual(
+            query,
+            {
+                "view": ["requests"],
+                "cluster": ["alpha"],
+                "object": ["shop"],
+                "judged": ["1"],
+            },
+        )
+        self.assertIn("<h3>shop</h3><p>alpha · 1 finding now excepted</p>", text)
+
+        # What an observed level found is not in the figure, so neither is its exception.
+        excepted = OBSERVING + "  exceptions: [{rule: 942430}]\n"
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(excepted)):
+            self.assertNotIn("now excepted", self.editor().get("/waf").text)
 
     def test_the_card_names_the_application_in_grey_after_the_mode(self) -> None:
         """B569, mock v3: a grey badge with the application as a person reads it."""
@@ -617,7 +652,10 @@ class ThePage(EditorTestCase):
                     self.assertEqual(
                         f'status-badge-warning">{title} logs<' in page, setting == "log"
                     )
-                self.assertEqual("Blocked <strong>14" in page, "block" in (mode, virtual))
+                self.assertEqual(
+                    '">14 requests</a>' in page and "Would have" not in page,
+                    "block" in (mode, virtual),
+                )
                 self.assertEqual("Observing 2" in page, mode != "off")
                 self.assertEqual("Nextcloud" in page, mode != "off")
                 self.assertEqual("rule=942100" in page, mode != "off")
@@ -743,9 +781,7 @@ class ThePage(EditorTestCase):
         self.assertEqual(page.status_code, 200)
         text = page.text
         self.assertIn("<h3>shop</h3>", text)
-        self.assertIn(
-            "Would have blocked <strong>14 requests</strong> from <strong>3 clients</strong>", text
-        )
+        self.assertIn(">14 requests</a> from <strong>3 clients</strong>", text)
         self.assertIn('status-badge-warning">CRS logs', text)
         self.assertIn("q: 1&#39; OR 1=1--", text)
         self.assertIn("/waf/allow?cluster=alpha&amp;object=shop&amp;rule=942100", text)
@@ -1192,12 +1228,17 @@ class ThePage(EditorTestCase):
             page = self.editor().get("/waf?show=patches").text
             self.assertIn(f'{link}" class="is-current" aria-current="true"', page)
             self.assertIn("Findings <b>1</b>", page)
-            choices = [f"<span>{name}</span>" for name in ("All", "Virtual patches", "Blocking")]
-            places = [page.index(choice) for choice in (*choices, "<span>Observed</span>")]
+            names = ("All", "Virtual patches", "CRS blocking", "Observed")
+            places = [page.index(f"<span>{name}</span>") for name in names]
             self.assertEqual(places, sorted(places))
             self.assertIn(f"patch={PATCH}&amp;", page)
             self.assertNotIn("rule=942100&amp;", page)
             self.assertNotIn("rule=942430&amp;", page)
+            # The rule set's own: the patches' are under theirs (seen 26-12-22, the two were the same).
+            page = self.editor().get("/waf?show=blocking").text
+            self.assertIn("Findings <b>1</b>", page)
+            self.assertIn("rule=942100&amp;", page)
+            self.assertNotIn(f"patch={PATCH}&amp;", page)
             for view in ("findings", "requests"):
                 self.assertIn(link, self.editor().get(f"/waf?view={view}").text)
             self.assertNotIn(link, self.editor().get("/waf?view=exceptions").text)

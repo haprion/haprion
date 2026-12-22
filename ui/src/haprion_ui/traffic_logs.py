@@ -1363,6 +1363,14 @@ def owned_hosts(hostnames: Sequence[str], others: Iterable[str]) -> tuple[str, .
     return (*hostnames, *(f"!{name}" for name in yielded))
 
 
+#
+# A request the engine judged an attack, refused or only logged, with the
+# transaction ID that names its object: what a card's *Blocked N requests*
+# counts (`db.waf_verdicts`) and what its link lists.
+#
+WAF_JUDGED = "rule in ('crs:log', 'crs:deny', 'vpatch:log', 'vpatch:deny') and waf_id <> ''"
+
+
 def waf_condition(waf: str) -> tuple[str, tuple[str, ...]] | None:
     """The SQL condition on `rule` for a `waf` choice, and its parameters; None for every request.
 
@@ -1373,7 +1381,9 @@ def waf_condition(waf: str) -> tuple[str, tuple[str, ...]] | None:
     decided anything); `observed` is a request let through that only an
     observed level found something in (B557); `blocking` is every hit but
     that: what a rule refused or would have refused; `patches` is a request the
-    record names a virtual patch for (B628); `none` is the rest.
+    record names a virtual patch for (B628); `judged` is `WAF_JUDGED`, an
+    access rule's refusals left out; `crs` is what the rule set alone refused or
+    would have refused, the page's *CRS blocking*; `none` is the rest.
     """
 
     cancelled = f"{WAF_INTERRUPTED}:%"
@@ -1383,6 +1393,10 @@ def waf_condition(waf: str) -> tuple[str, tuple[str, ...]] | None:
         return "rule = %s", (WAF_OBSERVED,)
     if waf == "patches":
         return "rule in (%s, %s)", ("vpatch:deny", "vpatch:log")
+    if waf == "crs":
+        return "rule in (%s, %s)", ("crs:deny", "crs:log")
+    if waf == "judged":
+        return WAF_JUDGED, ()
     if waf == "blocking":
         return "rule <> '' and rule not like %s and rule <> %s", (cancelled, WAF_OBSERVED)
     if waf == "none":
@@ -1419,6 +1433,7 @@ def read_database(
     to_at: datetime | None = None,
     server_addresses: Mapping[tuple[str, str, str], str] | None = None,
     waf: str = "",
+    waf_object: str = "",
     owned: Sequence[Claim] | None = None,
     before: tuple[datetime, int, str, bytes] | None = None,
     inserted_after: datetime | None = None,
@@ -1430,6 +1445,9 @@ def read_database(
     refused (`blocking`), only an observed WAF level found something in
     (`observed`), or no rule met (`none`); empty is every request (Fas 21,
     B557). See `waf_condition`.
+
+    `waf_object` narrows to the object the engine's transaction ID names, as
+    `db.waf_verdicts` counts it.
 
     `owned` narrows to one object (26-10-10): its backends, and its hostnames
     in the frontends it is written into for the requests refused or redirected
@@ -1487,6 +1505,9 @@ def read_database(
     if narrowed is not None:
         conditions.append(sql.SQL(narrowed[0]))
         parameters.extend(narrowed[1])
+    if waf_object:
+        conditions.append(sql.SQL("split_part(waf_id, '.', 1) = %s"))
+        parameters.append(waf_object)
     if from_at is not None:
         conditions.append(sql.SQL("occurred_at >= %s"))
         parameters.append(from_at)

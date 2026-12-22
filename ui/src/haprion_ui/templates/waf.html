@@ -21,9 +21,9 @@
 {% for card in findings %}
 <section class="cluster-card finding-card {{ card.cluster | cluster_accent }}">
   <header class="cluster-header">
-    <div class="cluster-identity"><div><h3>{{ card.name }}</h3><p>{{ card.cluster }}</p></div></div>
+    <div class="cluster-identity"><div><h3>{{ card.name }}</h3><p>{{ card.cluster }}{% if card.excepted %} · {{ card.excepted }} finding{{ 's' if card.excepted != 1 }} now excepted{% endif %}</p></div></div>
     <div class="cluster-state">
-      {% if card.judged %}<span class="finding-verdict">{{ 'Would have blocked' if 'block' not in (card.mode, card.virtual_patching) else 'Blocked' }} <strong>{{ card.judged }} request{{ 's' if card.judged != 1 }}</strong> from <strong>{{ card.clients }} client{{ 's' if card.clients != 1 }}</strong></span>{% endif %}
+      {% if card.judged %}<span class="finding-verdict">{{ 'Would have blocked' if 'block' not in (card.mode, card.virtual_patching) else 'Blocked' }} <a href="/waf?view=requests&amp;cluster={{ card.cluster | urlencode }}&amp;object={{ card.name | urlencode }}&amp;judged=1{% if judged_from %}&amp;from={{ judged_from | urlencode }}{% endif %}">{{ card.judged }} request{{ 's' if card.judged != 1 }}</a> from <strong>{{ card.clients }} client{{ 's' if card.clients != 1 }}</strong></span>{% endif %}
       {% if card.observed %}<span class="finding-verdict" title="Requests served where only the observed level found something. A request that was blocked counts as blocked, and a finding counts per rule, so the figures differ.">Observed <strong>{{ card.observed }} request{{ 's' if card.observed != 1 }}</strong> from <strong>{{ card.observed_clients }} client{{ 's' if card.observed_clients != 1 }}</strong></span>{% endif %}
       {% for protection, mode in [('Virtual patching', card.virtual_patching), ('CRS', card.mode)] %}
       {% if mode == 'block' %}<span class="status-badge status-badge-critical">{{ protection }} blocks</span>{% elif mode == 'log' %}<span class="status-badge status-badge-warning">{{ protection }} logs</span>{% endif %}

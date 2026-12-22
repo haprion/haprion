@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -508,6 +509,8 @@ class ObjectFindings:
     virtual_patching: str = "off"
     application: str | None = None
     """The application whose rule set exceptions the object runs (B569); None for none."""
+    excepted: int = 0
+    """Findings counted in `judged` that a published exception covers now, so they are not listed."""
 
     @property
     def application_name(self) -> str:
@@ -516,16 +519,18 @@ class ObjectFindings:
 
 
 #
-# What the WAF page's Findings and Requests show (B557): every finding, the ones
-# that count towards a refusal, the ones an observed level found, or the virtual
-# patches' (26-12-22), which is offered only while that feature is on.
+# What the WAF page's Findings and Requests show (B557): every finding, the virtual
+# patches' (offered only while that feature is on), the rule set's that count
+# towards a refusal, or the ones an observed level found. No finding is under two
+# of the last three: *Blocking* held the patches' too, so on an object where only
+# they had matched it and *Virtual patches* showed the same (26-12-22).
 #
-SHOW = ("all", "blocking", "observed", "patches")
+SHOW = ("all", "patches", "blocking", "observed")
 
 # What each *Show* reads of the traffic record (`traffic_logs.waf_condition`).
 SHOW_REQUESTS = {
     "all": "hits",
-    "blocking": "blocking",
+    "blocking": "crs",
     "observed": "observed",
     "patches": "patches",
 }
@@ -541,7 +546,7 @@ def shown_findings(cards: Sequence[ObjectFindings], show: str) -> list[ObjectFin
         findings = tuple(
             f
             for f in card.findings
-            if (bool(f.patch) if show == "patches" else f.observed == (show == "observed"))
+            if show == ("patches" if f.patch else "observed" if f.observed else "blocking")
         )
         if findings:
             kept.append(replace(card, findings=findings))
@@ -746,12 +751,15 @@ def build_findings(
     """
 
     grouped: dict[tuple[str, str], list[Finding]] = {}
+    excepted: Counter[tuple[str, str]] = Counter()
     for row in rows:
         key = (row.cluster, row.object)
         published = object_exceptions(stored.get(key, "")) or ()
         covering = _covering(row, published)
         ineffective = bool(_ineffective(row, covering, reached or {}))
         if covering and not ineffective:
+            if not getattr(row, "observed", False):
+                excepted[key] += 1
             continue
         draft = drafted.get(key)
         pending = object_exceptions(draft) or () if draft is not None else ()
@@ -817,6 +825,7 @@ def build_findings(
                 observed=seen,
                 observed_clients=seen_clients,
                 application=object_application(document) if mode != "off" else None,
+                excepted=excepted[(cluster, name)],
             )
         )
     return cards

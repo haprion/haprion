@@ -56,6 +56,8 @@ class WafFindings(list[WafFinding]):
 
     truncated_blocking: bool = False
     truncated_observed: bool = False
+    truncated_patches: bool = False
+    """The virtual patches' own; `truncated_blocking` is true with it, as they are part of what it says."""
 
     @property
     def truncated(self) -> bool:
@@ -147,11 +149,12 @@ def waf_findings(
         row for rows in (observed, blocking, patched) for row in rows[:WAF_FINDING_LIMIT]
     )
     found.truncated_observed = len(observed) > WAF_FINDING_LIMIT
-    found.truncated_blocking = max(len(blocking), len(patched)) > WAF_FINDING_LIMIT
-    # Newest first within an object, whichever class a finding is in; the objects in order. The
-    # sort on the objects is stable, so the one on the time first is what stays inside each.
+    found.truncated_patches = len(patched) > WAF_FINDING_LIMIT
+    found.truncated_blocking = len(blocking) > WAF_FINDING_LIMIT or found.truncated_patches
+    # The objects in order; within one, what counts towards a refusal before what was only observed
+    # (26-12-22), and the newest first in each. The second sort is stable, so the first one's order stays.
     found.sort(key=lambda row: row.last_seen, reverse=True)
-    found.sort(key=lambda row: (row.cluster, row.object))
+    found.sort(key=lambda row: (row.cluster, row.object, row.observed))
     return found
 
 
@@ -502,8 +505,8 @@ def waf_request_count(
 ) -> int:
     """Requests a rule met (an access rule or the engine), the WAF page's Requests tab.
 
-    The same rows the tab lists for its *Show* (`waf`: `hits`, `blocking` or
-    `observed`, by `traffic_logs.waf_condition`, review 2026-12-06 R04),
+    The same rows the tab lists for its *Show* (`waf`: `hits`, `blocking`,
+    `patches` or `observed`, by `traffic_logs.waf_condition`, review 2026-12-06 R04),
     counted over the page's days; each partition's partial index on
     `occurred_at` (0050) answers it.
     """

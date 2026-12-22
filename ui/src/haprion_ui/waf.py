@@ -517,22 +517,32 @@ class ObjectFindings:
 
 #
 # What the WAF page's Findings and Requests show (B557): every finding, the ones
-# that count towards a refusal, or the ones an observed level found.
+# that count towards a refusal, the ones an observed level found, or the virtual
+# patches' (26-12-22), which is offered only while that feature is on.
 #
-SHOW = ("all", "blocking", "observed")
+SHOW = ("all", "blocking", "observed", "patches")
 
 # What each *Show* reads of the traffic record (`traffic_logs.waf_condition`).
-SHOW_REQUESTS = {"all": "hits", "blocking": "blocking", "observed": "observed"}
+SHOW_REQUESTS = {
+    "all": "hits",
+    "blocking": "blocking",
+    "observed": "observed",
+    "patches": "patches",
+}
 
 
 def shown_findings(cards: Sequence[ObjectFindings], show: str) -> list[ObjectFindings]:
     """The cards with the findings `show` asks for; a card left with none is left out."""
 
-    if show not in ("blocking", "observed"):
+    if show not in ("blocking", "observed", "patches"):
         return list(cards)
     kept = []
     for card in cards:
-        findings = tuple(f for f in card.findings if f.observed == (show == "observed"))
+        findings = tuple(
+            f
+            for f in card.findings
+            if (bool(f.patch) if show == "patches" else f.observed == (show == "observed"))
+        )
         if findings:
             kept.append(replace(card, findings=findings))
     return kept
@@ -855,6 +865,12 @@ class ExceptionRow:
     """Whether *Edit* has anything to narrow it to: its own paths, or what its counter saw."""
     removed: bool = False
     """Still published, but removed in the draft."""
+
+    @property
+    def added(self) -> datetime | None:
+        """When it was made; the document keeps it in UTC, and the page shows it in the reader's clock."""
+
+        return exception_moment(self.exception)
 
 
 def _counters(published: Sequence[ObjectException]) -> dict[ObjectException, int]:

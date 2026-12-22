@@ -28,6 +28,7 @@ from haprion.digits import is_digits
 from haprion_ui import (
     auth,
     db,
+    features,
     finished_change,
     objects,
     traffic_logs,
@@ -117,6 +118,7 @@ class WafOverview:
     #
     truncated_blocking: bool = False
     truncated_observed: bool = False
+    truncated_patches: bool = False
 
     @property
     def truncated(self) -> bool:
@@ -129,6 +131,8 @@ class WafOverview:
             return self.truncated_blocking
         if show == "observed":
             return self.truncated_observed
+        if show == "patches":
+            return self.truncated_patches
         return self.truncated
 
     def tab_counts(self, show: str = "all") -> dict[str, int]:
@@ -227,13 +231,20 @@ def waf_overview(
         request_count=request_count,
         truncated_blocking=getattr(rows, "truncated_blocking", False),
         truncated_observed=getattr(rows, "truncated_observed", False),
+        truncated_patches=getattr(rows, "truncated_patches", False),
     )
 
 
 def shown_choice(request: Request) -> str:
-    """The page's *Show* (B557): one of `waf.SHOW`, `all` for anything else."""
+    """The page's *Show* (B557): one of `waf.SHOW`, `all` for anything else.
+
+    *Virtual patches* is a choice only while the feature is on; an old link to
+    it shows everything after that.
+    """
 
     asked = request.query_params.get("show", "")
+    if asked == "patches" and not features.is_on(features.VIRTUAL_PATCHING):
+        return "all"
     return asked if asked in waf.SHOW else "all"
 
 

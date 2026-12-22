@@ -2697,9 +2697,10 @@ catches more attacks, and also raises more false alarms.
 block. What they find refuses nothing: the object keeps blocking at its `paranoia`. A request
 only the higher level found something in is served, and its record says `crs:observe`. On *WAF logs* such a
 finding is marked *Observed* with its level, and the object's card counts those requests apart. *Show*, on
-*Findings* and *Requests*, picks *All*, *Blocking* or *Observed*. *Observed* is the list of what the higher
-level would stop. The card's *Observed* figure counts requests served where only that level found something: a request
-that was blocked counts as blocked, and findings count per rule, so the figures differ.
+*Findings* and *Requests*, picks *All*, *Blocking* or *Observed*, and *Virtual patches* while
+[virtual patching](#virtual-patching) is on. *Observed* is the list of what the higher level would stop. On each card
+the findings that count towards a refusal come first, then the observed ones. The card's *Observed* figure counts
+requests served where only that level found something: a request that was blocked counts as blocked, and findings count per rule, so the figures differ.
 
 Make exceptions for the false alarms there, with *Allow*, as for any finding. Then raise `paranoia` to that
 level and remove `observe`; nothing moves up by itself. A finding keeps the level it matched under, so the
@@ -3063,6 +3064,8 @@ it](#the-waf-engine), also on an object with virtual patching alone.
 
 **What it found.** *WAF logs* lists the matches among the others, with the product, the vulnerability and its CVE.
 The object's card says for each protection whether it blocks or logs.
+*Show: Virtual patches* lists them alone, on *Findings* and on *Requests*. *Requests* goes by the rule the record
+names, so a request that a patch only logged and CRS also matched is listed there under CRS, not here.
 
 **Letting one through.** *Allow…* on a finding lets the patch through on the paths it was seen on, or
 everywhere on the object. A patch reads several parts of a request together, so it cannot be let through

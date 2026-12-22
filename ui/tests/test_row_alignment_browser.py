@@ -232,3 +232,22 @@ class TheVirtualPatchingCards(LoginTestCase):
                 with self.subTest(state=name, cell=cell["says"]):
                     self.assertLessEqual(cell["over"], 0.6)
         self.assertEqual(len(starts), 1, starts)
+
+    def test_the_waf_page_s_row_stays_inside_the_window_with_every_choice(self) -> None:
+        """The row did not fold, so a phone got a page wider than itself (26-12-22)."""
+
+        with (
+            mock.patch("haprion_ui.db.cluster_objects", return_value=[]),
+            mock.patch("haprion_ui.db.waf_findings", return_value=[]),
+            mock.patch("haprion_ui.db.waf_verdicts", return_value={}),
+            mock.patch("haprion_ui.db.waf_observed", return_value={}),
+            mock.patch("haprion_ui.db.waf_request_count", return_value=1297),
+            mock.patch("haprion_ui.db.waf_counted", return_value={}),
+            mock.patch("haprion.crs.installed_catalog", return_value={}),
+        ):
+            html = self.admin().get("/waf").text
+        self.assertIn(">Virtual patches<", html)
+        over = "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
+        for width in (360, 390, 700, 1050, 1280):
+            with self.subTest(width=width):
+                self.assertLessEqual(measured(html, over, width), 0)

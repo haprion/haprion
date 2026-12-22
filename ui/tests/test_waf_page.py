@@ -6,7 +6,7 @@ import html
 import re
 import unittest
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
@@ -14,8 +14,15 @@ import yaml
 from haprion import crs
 from haprion.crs import Rule
 
-from haprion_ui import waf
-from haprion_ui.db import ProxyDraft, VpatchRule, WafCounted, WafFinding, WafFindings
+from haprion_ui import features, metrics, waf
+from haprion_ui.db import (
+    FeatureSwitch,
+    ProxyDraft,
+    VpatchRule,
+    WafCounted,
+    WafFinding,
+    WafFindings,
+)
 from tests.test_editor_page import OBJECTS, SHOP, EditorTestCase, writing_configuration
 
 SEEN = datetime(2026, 10, 2, 14, 30, tzinfo=UTC)
@@ -942,6 +949,26 @@ class ThePage(EditorTestCase):
         self.assertEqual(exception["reason"], "SQL examples in the docs")
         self.assertEqual(list(exception), ["rule", "reason", "by", "at"])
 
+    def test_when_an_exception_was_made_is_said_in_the_reader_s_clock(self) -> None:
+        """It was cut out of the document, which keeps UTC: an hour or two early (26-12-22)."""
+
+        made = "by: admin, at: '2026-12-22T23:43:29Z'"
+        document = SHOP + (
+            f"waf: {{mode: log, virtual_patching: log, exceptions: [{{rule: 920350, {made}}}], "
+            f"patch_exceptions: [{{patch: {PATCH}, {made}}}]}}\n"
+        )
+        client = self.editor()
+        with (
+            mock.patch("haprion_ui.db.cluster_objects", return_value=objects(document)),
+            mock.patch("haprion_ui.db.vpatch_rules", return_value=[]),
+            mock.patch.object(metrics, "shown", side_effect=lambda at: at + timedelta(hours=1)),
+        ):
+            for address in ("/waf?view=exceptions", "/proxies/alpha/shop/edit?open=waf"):
+                with self.subTest(address=address):
+                    page = client.get(address).text
+                    self.assertEqual(page.count("26-12-23 00:43:29"), 2)
+                    self.assertNotIn("26-12-22 23:43:29", page)
+
     def test_the_reason_has_a_column_of_its_own(self) -> None:
         document = LOGGING + "  exceptions: [{rule: 920350, reason: The probe sends no Accept}]\n"
         with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(document)):
@@ -1152,6 +1179,33 @@ class ThePage(EditorTestCase):
         self.assertIn("/waf/exceptions/remove", admin)
         self.assertNotIn("/waf/exceptions/remove", reader)
 
+    def test_show_offers_the_virtual_patches_while_the_feature_is_on(self) -> None:
+        document = SHOP + "waf: {mode: block, observe: 2, virtual_patching: block}\n"
+        rows = [finding(), finding(942430, observed=True), finding(0, "", patch=PATCH)]
+        off = FeatureSwitch(features.VIRTUAL_PATCHING, False, {}, datetime.now(UTC), None)
+        link = "show=patches"
+        with (
+            mock.patch("haprion_ui.db.cluster_objects", return_value=objects(document)),
+            mock.patch("haprion_ui.db.waf_findings", return_value=rows),
+            mock.patch("haprion_ui.db.vpatch_rules", return_value=[]),
+        ):
+            page = self.editor().get("/waf?show=patches").text
+            self.assertIn(f'{link}" class="is-current" aria-current="true"', page)
+            self.assertIn("Findings <b>1</b>", page)
+            self.assertIn(f"patch={PATCH}&amp;", page)
+            self.assertNotIn("rule=942100&amp;", page)
+            self.assertNotIn("rule=942430&amp;", page)
+            for view in ("findings", "requests"):
+                self.assertIn(link, self.editor().get(f"/waf?view={view}").text)
+            self.assertNotIn(link, self.editor().get("/waf?view=exceptions").text)
+
+            self.switches = {features.VIRTUAL_PATCHING: off}
+            page = self.editor().get("/waf?show=patches").text
+        self.assertNotIn(link, page)
+        self.assertNotIn("Virtual patches<", page)
+        # An old link to it shows everything.
+        self.assertIn("Findings <b>3</b>", page)
+
     def test_a_cut_list_of_findings_says_so(self) -> None:
         cut = WafFindings([finding()])
         cut.truncated_blocking = True
@@ -1168,9 +1222,9 @@ class ThePage(EditorTestCase):
         with mock.patch("haprion_ui.db.waf_findings", return_value=cut):
             said = {
                 show: notice in self.editor().get("/waf", params={"show": show}).text
-                for show in ("all", "blocking", "observed")
+                for show in ("all", "blocking", "observed", "patches")
             }
-        self.assertEqual(said, {"all": True, "blocking": False, "observed": True})
+        self.assertEqual(said, {"all": True, "blocking": False, "observed": True, "patches": False})
 
     def test_the_exceptions_tab_says_when_its_findings_were_cut(self) -> None:
         """Review 2026-12-06 O1-04: Not working is read from the same rows, whatever Show says."""

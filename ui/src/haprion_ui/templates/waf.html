@@ -81,7 +81,7 @@
         <td>{% if row.counted %}<span class="finding-count">{{ row.clients }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
         <td>{% if row.last_seen %}<span class="users-date">{{ row.last_seen | shown_at }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
         {#- Who in the title, beside the counts (B273): the time is what a row is compared by. -#}
-        <td{% if row.exception.by %} title="Added by {{ row.exception.by }}"{% endif %}><span class="users-date">{% if row.exception.at %}{{ row.exception.at[2:10] }} {{ row.exception.at[11:19] }}{% elif row.exception.by %}{{ row.exception.by }}{% endif %}</span>{% if row.in_draft %} <span class="finding-draft">Not published</span>{% endif %}</td>
+        <td{% if row.exception.by %} title="Added by {{ row.exception.by }}"{% endif %}><span class="users-date">{% if row.added %}{{ row.added | shown_at }}{% elif row.exception.by %}{{ row.exception.by }}{% endif %}</span>{% if row.in_draft %} <span class="finding-draft">Not published</span>{% endif %}</td>
         <td>{% if can_write or row.removed %}<div class="exception-actions">
           {% if row.removed %}<span class="finding-draft">Removed</span>{% endif %}
           {% if can_write %}

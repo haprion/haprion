@@ -1372,7 +1372,8 @@ def waf_condition(waf: str) -> tuple[str, tuple[str, ...]] | None:
     26-11-02: it carries a rule name since a rule closes it, but no rule
     decided anything); `observed` is a request let through that only an
     observed level found something in (B557); `blocking` is every hit but
-    that: what a rule refused or would have refused; `none` is the rest.
+    that: what a rule refused or would have refused; `patches` is a request the
+    record names a virtual patch for (B628); `none` is the rest.
     """
 
     cancelled = f"{WAF_INTERRUPTED}:%"
@@ -1380,6 +1381,8 @@ def waf_condition(waf: str) -> tuple[str, tuple[str, ...]] | None:
         return "rule <> '' and rule not like %s", (cancelled,)
     if waf == "observed":
         return "rule = %s", (WAF_OBSERVED,)
+    if waf == "patches":
+        return "rule in (%s, %s)", ("vpatch:deny", "vpatch:log")
     if waf == "blocking":
         return "rule <> '' and rule not like %s and rule <> %s", (cancelled, WAF_OBSERVED)
     if waf == "none":

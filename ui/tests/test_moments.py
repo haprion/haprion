@@ -9,6 +9,7 @@ anywhere else in the interface.
 from __future__ import annotations
 
 import ast
+import re
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -72,7 +73,8 @@ class OneFormat(unittest.TestCase):
         templates = [
             str(path.relative_to(PACKAGE))
             for path in sorted((PACKAGE / "templates").rglob("*.html"))
-            if "strftime" in path.read_text(encoding="utf-8")
+            # A stored stamp cut into its date and time is UTC to every reader (26-12-22).
+            if re.search(r"strftime|\[\d+:\d+\]", path.read_text(encoding="utf-8"))
         ]
         self.assertEqual(templates, [], "use the shown_at, shown_day and shown_time filters")
 

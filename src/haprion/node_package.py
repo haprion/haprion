@@ -89,6 +89,11 @@ JOIN_SCRIPTS = ("haprion-node-key", "haprion-node-join")
 #
 PREPARE_SCRIPTS = ("haprion-node-prepare",)
 #
+# What the postinst starts to run that command by itself (B617).
+#
+PREPARE_UNIT = "haprion-node-prepare.service"
+UNIT_DIR = "/usr/lib/systemd/system"
+#
 # Path in the package -> (path in the commit, mode). Data rather than programs
 # is 0644: the shell library the step sources - node-lib.sh, the node's part of
 # install/lib.sh, so that the step's digest (B361) moves only with the node's
@@ -102,6 +107,7 @@ CONTENTS: dict[str, tuple[str, int]] = {
         f"usr/sbin/{name}": (f"install/node/{name}", 0o755)
         for name in (*NODE_SCRIPTS, *JOIN_SCRIPTS, *PREPARE_SCRIPTS)
     },
+    f"{UNIT_DIR[1:]}/{PREPARE_UNIT}": (f"install/node/{PREPARE_UNIT}", 0o644),
     f"{INSTALL_DIR[1:]}/04-node-prepare": ("install/04-node-prepare", 0o755),
     #
     # The removal (B372), beside the step rather than in its directory: the
@@ -158,7 +164,7 @@ DEPENDS = (
     "haprion-archive-keyring"
 )
 #
-# Nothing to start and nothing to stop: the scripts run when the manager asks.
+# No service of its own: the scripts run when the manager asks.
 # On a node no manager has joined yet, the package says which command prints
 # the block to paste into the interface (B317), and prints no block itself:
 # dpkg's output is kept in apt's logs (Sec-review 26-12-12, R3). On a joined node an
@@ -167,8 +173,10 @@ DEPENDS = (
 # there (review 26-10-24, 03-01). A record that could not be made
 # does not leave the package half installed: the message says what to run.
 # Step 4 is not run from here - it installs packages, and dpkg holds the lock -
-# but when the package brings another step than the one that last ran, it says
-# so (B361). Asked inside `if`: as the last command of the `&&` list, a step
+# but when the package brings another step than the one that last ran, a unit
+# is started that waits for apt to end and then runs it (B617). A machine
+# without systemd running, or a start that is refused, gets the command to run
+# (B361). Asked inside `if`: as the last command of the `&&` list, a step
 # that differs - the answer, not a failure - set off node-lib.sh's trap for a
 # failed command, and the upgrade printed an ERROR line above the advice (lab
 # 26-10-27, 0.99.1 -> 0.99.2).
@@ -183,7 +191,12 @@ if [ "$1" = configure ]; then
             || echo "{PACKAGE}: the record of its scripts was not written; run  sudo dpkg-reconfigure {PACKAGE}" >&2
         bash -c '. {INSTALL_DIR}/node-lib.sh && . {INSTALL_DIR}/node-installation.sh \\
             && if node_prepared_by {INSTALL_DIR}; then exit 0; else exit 1; fi' \\
-            || echo "{PACKAGE}: this release's preparation step differs from the one last run on this node; run  sudo haprion-node-prepare" >&2
+            || if [ -d /run/systemd/system ] && systemctl daemon-reload \\
+                && systemctl start --no-block {PREPARE_UNIT}; then
+                echo "{PACKAGE}: preparing this node again when apt has ended; follow it with  sudo journalctl -fu haprion-node-prepare"
+            else
+                echo "{PACKAGE}: this release's preparation step differs from the one last run on this node; run  sudo haprion-node-prepare" >&2
+            fi
     fi
     {SBIN}/haprion-node-key --package \\
         || echo "{PACKAGE}: to add this node to a manager, run  sudo haprion-node-key" >&2
@@ -205,25 +218,6 @@ class PackageFacts:
     # node running this package reports installed (B335).
     #
     scripts: dict[str, str] = field(default_factory=dict)
-    #
-    # The digest of the step directory the package installs, as a node
-    # records it when it runs the step (`step_digest`): what the manager reads
-    # a node's last run against (26-12-08).
-    #
-    step: str = ""
-
-
-def step_digest(files: dict[str, bytes]) -> str:
-    """`step_digest` in node-installation.sh over files given by their path in the step.
-
-    sha256sum's line for every file, in byte order of the path, digested: the
-    same digest a node records, held to the shell's by a test.
-    """
-
-    lines = b""
-    for name in sorted(files, key=lambda name: name.encode()):
-        lines += f"{hashlib.sha256(files[name]).hexdigest()}  ./{name}\n".encode()
-    return hashlib.sha256(lines).hexdigest()
 
 
 def sha256_file(path: Path) -> str:
@@ -366,7 +360,6 @@ def verify_package(deb: Path, expected_sha256: str | None = None) -> PackageFact
         raise PackageError("package version is not one this project builds")
     found: dict[str, int] = {}
     scripts: dict[str, str] = {}
-    step: dict[str, bytes] = {}
     build = b""
     try:
         with tarfile.open(fileobj=io.BytesIO(_dpkg_deb("--fsys-tarfile", str(deb)))) as tree:
@@ -386,11 +379,6 @@ def verify_package(deb: Path, expected_sha256: str | None = None) -> PackageFact
                 if name == BUILD_FILE:
                     extracted = tree.extractfile(member)
                     build = extracted.read() if extracted is not None else b""
-                if name.startswith(f"{INSTALL_DIR[1:]}/"):
-                    extracted = tree.extractfile(member)
-                    step[name.removeprefix(f"{INSTALL_DIR[1:]}/")] = (
-                        extracted.read() if extracted is not None else b""
-                    )
     except tarfile.TarError as exc:
         raise PackageError(f"cannot read the package's files: {exc}") from exc
     if found != FILES:
@@ -403,7 +391,6 @@ def verify_package(deb: Path, expected_sha256: str | None = None) -> PackageFact
         commit=recorded.group(1).decode(),
         sha256=actual,
         scripts=scripts,
-        step=step_digest(step),
     )
 
 
@@ -485,23 +472,6 @@ def carried_version(release: Path | None = None) -> str | None:
         return None
     version = record.get("version") if record is not None else None
     return version if isinstance(version, str) and VERSION.fullmatch(version) else None
-
-
-def carried_step(release: Path | None = None) -> str | None:
-    """The step digest of the node package the running release carries, as its record names it.
-
-    What a node's last run of the step is read against: a node still to be
-    upgraded that last ran another step has to run the new one after the
-    upgrade (26-12-08). None when the release carries no package, or was
-    installed before the record named the step.
-    """
-
-    try:
-        record = _release_record(release or Path(__file__).resolve().parents[2])
-    except PackageError:
-        return None
-    step = record.get("step_digest") if record is not None else None
-    return step if isinstance(step, str) and SHA256.fullmatch(step) else None
 
 
 #

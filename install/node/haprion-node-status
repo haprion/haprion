@@ -192,6 +192,7 @@ SBIN = Path("/usr/sbin")
 #
 NODE_STEP = Path("/usr/share/haprion-node/install")
 NODE_PREPARED = Path("/var/lib/haprion-node/prepared")
+PREPARE_UNIT = "haprion-node-prepare.service"
 MAX_INSTALLATION_BYTES = 64 * 1024
 #
 # The package the scripts came with, whose version the manager holds against
@@ -324,15 +325,14 @@ def step_digest(directory: Path) -> str:
 def read_preparation() -> dict[str, Any] | None:
     """Whether the step this package brings is the one that last ran here (B363).
 
-    An upgrade replaces the step and runs nothing; `apt upgrade` says so, but a
-    node upgraded unattended is read by nobody. So the status says it, and
-    the manager lists the node until `haprion-node-prepare` has run. A node
-    with no record has not run this package's step. null when it cannot be read.
+    An upgrade that brings another step starts a run of it (B617). One that
+    failed or was cut short is read by nobody on the node. So the status says
+    it, and the manager lists the node until `haprion-node-prepare` has run. A
+    node with no record has not run this package's step. null while that run
+    waits for apt or works, and when it cannot be read.
 
     `last_run` is the digest of the step that last ran, null without a
-    record: the manager reads it against the step of the package it carries,
-    and tells a node still to be upgraded whether the upgrade asks for the
-    step too (26-12-08).
+    record: which release's step the node runs on (26-12-08).
     """
 
     try:
@@ -342,10 +342,12 @@ def read_preparation() -> dict[str, Any] | None:
             recorded = None
         if recorded is not None and not re.fullmatch(r"[0-9a-f]{64}", recorded):
             recorded = None
-        return {
-            "current": recorded is not None and recorded == step_digest(NODE_STEP),
-            "last_run": recorded,
-        }
+        current = recorded is not None and recorded == step_digest(NODE_STEP)
+        if not current:
+            unit = run("/usr/bin/systemctl", "is-active", PREPARE_UNIT)
+            if unit.stdout.strip() == "activating":
+                return None
+        return {"current": current, "last_run": recorded}
     except (OSError, ValueError):
         return None
 

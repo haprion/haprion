@@ -336,6 +336,50 @@ class ThePostinstAsksWhetherTheStepRan(unittest.TestCase):
     """0.99.1 -> 0.99.2 in the lab: a step that differs printed an ERROR line from
     node-lib.sh's trap above the advice, for what is the answer and not a failure."""
 
+    def postinst(self, *, current: bool, started: bool) -> tuple[str, str, list[str]]:
+        """The part after the question, run with a stand-in for it and for systemctl."""
+
+        script = node_package.POSTINST
+        begins = script.index("        bash -c", script.index("record_node_installation"))
+        part = script[begins : script.index("    fi\n    /usr/sbin/haprion-node-key")]
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            for name, body in (
+                ("bash", f"exit {0 if current else 1}"),
+                ("systemctl", f'echo "$*" >> {root}/asked; exit {0 if started else 1}'),
+            ):
+                (root / name).write_text(f"#!/bin/sh\n{body}\n")
+                (root / name).chmod(0o755)
+            done = subprocess.run(
+                ["/bin/sh", "-e", "-c", part.replace("/run/systemd/system", raw)],
+                capture_output=True,
+                text=True,
+                check=True,
+                env={"PATH": f"{raw}:/usr/bin:/bin"},
+            )
+            asked = root / "asked"
+            return (
+                done.stdout,
+                done.stderr,
+                asked.read_text().splitlines() if asked.exists() else [],
+            )
+
+    def test_another_step_is_run_by_the_unit(self) -> None:
+        """B617: `apt upgrade` is the one command; the step waits for it and then runs."""
+
+        said, refused, asked = self.postinst(current=False, started=True)
+        self.assertEqual(asked, ["daemon-reload", "start --no-block haprion-node-prepare.service"])
+        self.assertIn("preparing this node again when apt has ended", said)
+        self.assertEqual(refused, "")
+
+    def test_a_unit_that_cannot_be_started_leaves_the_command(self) -> None:
+        said, refused, _ = self.postinst(current=False, started=False)
+        self.assertEqual(said, "")
+        self.assertIn("run  sudo haprion-node-prepare", refused)
+
+    def test_the_same_step_starts_nothing(self) -> None:
+        self.assertEqual(self.postinst(current=True, started=True), ("", "", []))
+
     def test_it_says_what_it_knows_and_no_more(self) -> None:
         """The check knows the step differs from the one last run here, not what it sets up."""
 

@@ -5,6 +5,7 @@
     sudo haprion-node-prepare --manager <new name or address>
     sudo haprion-node-prepare --key <purpose>=<public key>
     sudo haprion-node-prepare --remove [--yes]
+    haprion-node-prepare --after-upgrade      (haprion-node-prepare.service runs this)
 
 Step 4 (04-node-prepare) sets up what the node scripts need beside them: the
 accounts and their sudo rules, the release layout, dnsdist, HAProxy's log
@@ -33,8 +34,13 @@ status, probe, backup, traffic_log), and the key is written by step 4's own
 gives it. The other keys stay. It is the node's side of a rotated or added
 manager key: the manager has no way to send one.
 
-The package's postinst says when to run this: when the step it brings is not
-the one that last ran here.
+`--after-upgrade` is the package's own run (B617). When an upgrade brings a
+step that is not the one that last ran here, the postinst starts
+haprion-node-prepare.service and lets apt go on: the step installs packages
+itself, and changes files other packages of the same run may still be putting
+in place. So this waits until apt has let go of its lock, and then does what
+the command does. One run at a time: a second, started by hand meanwhile, waits
+for the first and reads node.conf after it.
 
 `--remove` lists what Haprion made on this node, and with `--yes` removes it
 (B372; node-remove beside the step says what and in which order).
@@ -45,12 +51,14 @@ from __future__ import annotations
 import base64
 import binascii
 import errno
+import fcntl
 import hashlib
 import os
 import re
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -131,6 +139,14 @@ NODE_CONF = Path(os.environ.get("NODE_CONF", "/etc/haprion/node.conf"))
 KNOWN_HOSTS = Path(os.environ.get("ROOT_KNOWN_HOSTS", "/root/.ssh/known_hosts"))
 SSH_KEYGEN = "/usr/bin/ssh-keygen"
 STATE_DIR = Path(os.environ.get("JOIN_DIR", "/var/lib/haprion-node"))
+#
+# apt and dpkg hold this from the first package to the last - `apt upgrade` and
+# unattended-upgrades both, on Debian 13 and Ubuntu 26.04 (measured 26-12-22).
+# A record lock (fcntl), not flock's. An upgrade may stand at a question to its
+# operator, hence the long wait; one that outlasts it leaves the node listed.
+#
+APT_LOCK = Path(os.environ.get("APT_LOCK", "/var/lib/dpkg/lock-frontend"))
+APT_LOCK_WAIT = 3600
 KEEPALIVED_ADDRESSES = Path(
     os.environ.get("KEEPALIVED_ADDRESSES", "/etc/keepalived/addresses.conf")
 )
@@ -337,13 +353,30 @@ def carried_host_key(old: str) -> str | None:
     return None
 
 
+def wait_for_apt(limit: float = APT_LOCK_WAIT, pause: float = 2) -> bool:
+    """Until no apt or dpkg run holds the lock; False when one still does after `limit` seconds."""
+
+    until = time.monotonic() + limit
+    with APT_LOCK.open("a") as lock:
+        while True:
+            try:
+                fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (BlockingIOError, PermissionError):
+                if time.monotonic() >= until:
+                    return False
+                time.sleep(pause)
+            else:
+                return True
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["--remove"]:
         os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", str(REMOVE), *argv[1:]])  # noqa: S606 - this package's own removal, by its full path
     manager: str | None = None
     new_key: str | None = None
-    if argv:
+    after_upgrade = argv == ["--after-upgrade"]
+    if argv and not after_upgrade:
         if len(argv) != 2 or argv[0] not in ("--manager", "--key"):
             print(USAGE, file=sys.stderr)
             return 64
@@ -364,6 +397,22 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 64
+    if after_upgrade and not wait_for_apt():
+        print(
+            f"haprion-node-prepare: apt has held {APT_LOCK} for an hour;"
+            " when it has ended, run  sudo haprion-node-prepare",
+            file=sys.stderr,
+        )
+        return 75
+    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (STATE_DIR / "prepare.lock").open("a") as running:
+        fcntl.flock(running, fcntl.LOCK_EX)
+        return prepare(manager, new_key)
+
+
+def prepare(manager: str | None, new_key: str | None) -> int:
+    """Read the answers back out of node.conf and run step 4 with them."""
+
     try:
         replacement = None if new_key is None else manager_key(new_key)
         if replacement is not None and not file_state.exists(STATE_DIR / "joined"):
@@ -384,7 +433,6 @@ def main(argv: list[str] | None = None) -> int:
     except (Refused, UnicodeDecodeError) as refused:
         print(f"haprion-node-prepare: {refused}", file=sys.stderr)
         return 64
-    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     answers_file = STATE_DIR / "prepare.env"
     answers_file.touch(mode=0o600)
     answers_file.chmod(0o600)

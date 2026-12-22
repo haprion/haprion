@@ -343,18 +343,11 @@ def observation_label(observed_at: datetime, now: datetime) -> str:
     return f"Observed {relative_age(observed_at, now).lower()}"
 
 
-def node_package_words(
-    installation: object,
-    carried: object,
-    preparation: object = None,
-    carried_step: object = None,
-) -> tuple[str, str] | None:
+def node_package_words(installation: object, carried: object) -> tuple[str, str] | None:
     """The Runtime cell's note and Needs attention's sentence for a node's haprion-node.
 
     Read against the node package the manager's release carries, the one the
     nodes should run (26-10-29). None when they match or nothing can be said.
-    An older node is told to run the preparation step too when the carried
-    package's differs from the one it last ran (`upgrade_advice`, 26-12-08).
     """
 
     standing = haproxy_versions.node_package_standing(installation, carried)
@@ -374,7 +367,7 @@ def node_package_words(
             f"haprion-node {node_package.short_version(str(installed))} is installed,"
             f" newer than the manager's {manager}",
         )
-    advice = haproxy_versions.upgrade_advice(preparation, carried_step)
+    advice = haproxy_versions.UPGRADE_ON_THE_NODE
     if installed is None:
         return (
             "Older node package",
@@ -430,7 +423,6 @@ def _node_view(
     target_version: object = None,
     carried: object = None,
     engine: object = None,
-    carried_step: object = None,
 ) -> NodeView:
     node = _mapping(value)
     name = _text(node.get("name"), "Unnamed node")
@@ -500,9 +492,10 @@ def _node_view(
         if isinstance(reported_name, str) and reported_name and reported_name != name
         else None
     )
-    package_note, package_message = node_package_words(
-        status.get("installation"), carried, status.get("preparation"), carried_step
-    ) or (None, None)
+    package_note, package_message = node_package_words(status.get("installation"), carried) or (
+        None,
+        None,
+    )
     engine_note, engine_message = node_engine_words(status.get("waf_engine"), engine) or (
         None,
         None,
@@ -808,7 +801,6 @@ def _cluster_view(
                 target_version,
                 summary.get("node_package_version"),
                 engine,
-                summary.get("node_package_step"),
             )
             for value in node_values
         )

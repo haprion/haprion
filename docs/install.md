@@ -174,9 +174,9 @@ ending in `ubuntu26.04_amd64.deb` or `deb13_amd64.deb`. To build the packages yo
 time, starting with a node that does not hold the VIP: a new WAF engine restarts the engine on that node. The web
 interface's package updates the running interface by itself.
 
-Publish a cluster again only once its nodes are updated and prepared: `sudo apt upgrade` on each node, then
-`sudo haprion-node-prepare` on it when the update asks for it. The dashboard and `haprion-status` say beforehand
-which nodes need both. A release that logs the traffic stream to HAProxy's
+Publish a cluster again only once its nodes are updated. When an update changes how a node is set up, the node prepares
+itself again as soon as `apt` has ended; it takes a minute or so. If that fails, *Needs attention* and `haprion-status`
+name the node and the command to run. A release that logs the traffic stream to HAProxy's
 socket is not sent to a node still on the old package. The deploy stops before it touches any node and names them
 (`traffic_stream_not_prepared`). A node whose HAProxy is older than 3.4.8 is deployed to with a warning
 (`haproxy_below_floor`): `sudo apt install --only-upgrade haproxy` on that node updates it. On a node that serves a
@@ -188,9 +188,9 @@ reloads HAProxy when it is upgraded, which starts a worker with nothing set; the
 (`/etc/systemd/system/haproxy.service.d/haprion-server-state.conf`) runs `haprion-server-state after-reload` after the
 unit's own reload lines and puts each kept state back. A state HAProxy does not hold, however it was lost, shows on the
 server's card as `DRAIN LOST` or `MAINT LOST`.
-The drop-in is written by `haprion-node-prepare`, not by the package: where an upgrade of `haprion-node` changes it,
-prepare the node before HAProxy is upgraded. HAProxy upgraded in the same `apt` run reloads under the old drop-in,
-and its drained servers take traffic until they are set again.
+The drop-in is written by the preparation, not by the package, and the preparation runs after `apt`. Where an update
+of `haprion-node` changes the drop-in, a HAProxy upgraded in the same `apt` run reloads under the old one, and its
+drained servers take traffic until they are set again.
 
 **What is released when.** A version with new functions (1.2, 1.3) is made by hand. A patch version (1.1.1,
 1.1.2) adds no new area of its own. One made by hand fixes bugs or extends a function that is already there; one

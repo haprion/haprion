@@ -5624,8 +5624,8 @@ box is not shown.
   reports Online, or a status reading that failed or returned no node.
 - **Nodes** that are down or have a warning - for example *Counters not shared*. A node that is only
   behind the published version is not listed: that is a publish waiting for its deploy.
-- **A node to prepare again**, as a warning, when the preparation step its node package carries differs
-  from the one last run on it: run `sudo haprion-node-prepare` on it ([Installing and changing node scripts](#installing-and-changing-node-scripts)).
+- **A node to prepare again**, as a warning, when an upgrade brought another preparation step and the node's
+  own run of it did not finish: run `sudo haprion-node-prepare` on it ([Installing and changing node scripts](#installing-and-changing-node-scripts)).
 - **A node whose host name differs from its name**, as a warning: *the node reports the host name
   lb-01-old; Haprion knows it as lb-01*. A renamed host keeps deploying under the name in its `node.conf`;
   see *Changing a node's host* under [Adding and removing a node](#adding-and-removing-a-node) to move it to the new name.
@@ -9166,12 +9166,12 @@ the deploy fails on that node and says to run `haprion-node-prepare` there first
 round - a node prepared with this release while its configuration was published by an older
 manager - the node drops the traffic log until the cluster is published again, and *Needs
 attention* says so. Step 4 writes the day file's rule whenever the traffic log is on, so
-`sudo haprion-node-prepare` after an update brings it to the rule that checks the mark; a
+its run after an update brings it to the rule that checks the mark; a
 traffic log turned off with `haprion-traffic-log-enable --disable` stays off. A node whose release
 logs to the socket while its day file's rule still takes unmarked lines is listed under *Needs
 attention* as unguarded until the step has run there. A node still on the old package cannot make that refusal itself, so the deploy
-refuses it first: it stops before any node is touched and names the nodes that need
-`sudo haprion-node-prepare` after an update. After an upgrade, update and prepare the nodes, then
+refuses it first: it stops before any node is touched and names the nodes that need an update.
+After an upgrade, update the nodes, then
 publish and deploy each cluster.
 
 The generated configuration names the socket by its full path, `/var/lib/haproxy/dev/haprion-traffic`.
@@ -9554,12 +9554,7 @@ sudo apt update && sudo apt upgrade                      # on that cluster's oth
 The dashboard shows which nodes an upgrade has not reached. Such a node says *Older node package* in its
 *Runtime* cell, and pointing at it gives both versions. *Needs attention* lists it until it runs the
 package the manager's release carries. `haprion-status` says the same on the node's `Node package:` line.
-Both say what to run. When the manager's package brings another preparation step than the one the node
-last ran (below), the line asks for both in one command:
-
-```text
-run  sudo apt upgrade && sudo haprion-node-prepare  on the node
-```
+Both say to run `sudo apt upgrade` on the node.
 
 The WAF engine is published apart from the releases, so a node can be left behind it on its own. Such a
 node says *Older WAF engine*, and *Needs attention* lists it until `sudo apt upgrade` has run on it.
@@ -9569,19 +9564,18 @@ lists. An acknowledged row returns when a newer engine is
 published.
 
 On a node that is already joined, the package replaces the node scripts and records their digests
-again; it changes nothing else. It does not run `04-node-prepare`, the step that sets up what the
-scripts need (accounts, sudo rules, the release layout, dnsdist, the log socket). The node keeps a
-record of the step it last ran, and when the package brings a step that differs from it, the upgrade
-says so. It knows that the files differ, not what the difference does, so running the step again is
-the answer:
+again. What the scripts need - accounts, sudo rules, the release layout, dnsdist, the log socket - is
+set up by a step of its own, `04-node-prepare`. The node keeps a record of the step it last ran. When
+an upgrade brings another one, the node runs it by itself:
 
 ```text
-haprion-node: this release's preparation step differs from the one last run on this node; run  sudo haprion-node-prepare
+haprion-node: preparing this node again when apt has ended; follow it with  sudo journalctl -fu haprion-node-prepare
 ```
 
-A node upgraded without anyone reading that line says it too: its status reports it, and the
-dashboard's *Needs attention* lists the node with the same command until it has run. Then run it on
-that node:
+The run is `haprion-node-prepare.service`. It waits until `apt` has ended, since the step installs
+packages too. It never restarts HAProxy. It can restart rsyslog, and sshd when its address changed;
+open SSH sessions stay. If it fails, the node's status says so, and *Needs attention* lists the node
+until the step has run. The reason is in the journal. Correct it, then run the step by hand:
 
 ```bash
 sudo haprion-node-prepare

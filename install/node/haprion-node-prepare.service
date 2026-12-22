@@ -1,0 +1,11 @@
+# Started by the haprion-node package's postinst when an upgrade brings another
+# preparation step than the one last run on this node (B617). Not enabled: a
+# run that failed or was cut short shows in the node's status, and the manager's
+# Needs attention lists the node until the step has run.
+[Unit]
+Description=Prepare this Haprion node again after an upgrade of haprion-node
+ConditionPathExists=/etc/haprion/node.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/haprion-node-prepare --after-upgrade

@@ -780,6 +780,7 @@ NODE_ACCOUNTED = {
     "/var/lib/cmk-agent/cmk-agent-ctl.toml": "named in advice to the operator, never written (F23)",
     "/var/lib/haproxy/dev/log": "rsyslog's socket, taken back when rsyslog restarts",
     "/var/log/journal": "journald's directory; the haprion-waf namespace is listed (PATTERNS)",
+    "/var/lib/dpkg/lock-frontend": "apt's and dpkg's own lock, which the run after an upgrade waits for",
 }
 MANAGER_ACCOUNTED = {
     "/etc/apt/keyrings": "apt's directory",

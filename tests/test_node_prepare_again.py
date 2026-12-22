@@ -8,13 +8,17 @@ up - the documented way needed the source tree and an answers file.
 from __future__ import annotations
 
 import base64
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import ModuleType
@@ -254,6 +258,110 @@ class TheCommand(CommandFixture):
             self.assertEqual(PREPARE.main([]), 77)
 
 
+class AfterAnUpgrade(CommandFixture):
+    """B617: the run the package starts. It waits for apt, and for a run by hand."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.apt_lock = self.root / "lock-frontend"
+        self.apt_lock.touch()
+        patch = mock.patch.object(PREPARE, "APT_LOCK", self.apt_lock)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def hold(self, lock: Path, call: str) -> subprocess.Popen[str]:
+        """Another process holding `lock` until its stdin is closed."""
+
+        holder = subprocess.Popen(  # fixed interpreter, a scratch file
+            [
+                sys.executable,
+                "-c",
+                "import fcntl, sys\n"
+                "lock = open(sys.argv[1], 'a')\n"
+                f"fcntl.{call}(lock, fcntl.LOCK_EX)\n"
+                "print('held', flush=True)\n"
+                "sys.stdin.read()\n",
+                str(lock),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+
+        def end() -> None:
+            holder.communicate()
+
+        self.addCleanup(end)
+        assert holder.stdout is not None
+        self.assertEqual(holder.stdout.readline(), "held\n")
+        return holder
+
+    def test_it_runs_the_step_with_the_node_s_own_answers(self) -> None:
+        seen = self.step(0)
+        self.assertEqual(PREPARE.main(["--after-upgrade"]), 0)
+        self.assertTrue(seen.exists())
+
+    def test_the_step_does_not_start_while_apt_holds_its_lock(self) -> None:
+        seen = self.step(0)
+        holder = self.hold(self.apt_lock, "lockf")
+        self.assertFalse(PREPARE.wait_for_apt(limit=0, pause=0))
+        done: list[int] = []
+        runner = threading.Thread(target=lambda: done.append(PREPARE.main(["--after-upgrade"])))
+        runner.start()
+        self.addCleanup(runner.join)
+        runner.join(0.5)
+        self.assertEqual((done, seen.exists()), ([], False))
+        assert holder.stdin is not None
+        holder.stdin.close()
+        runner.join(15)
+        self.assertEqual((done, seen.exists()), ([0], True))
+
+    def test_an_apt_that_never_ends_is_named_with_the_command(self) -> None:
+        seen = self.step(0)
+        self.hold(self.apt_lock, "lockf")
+        said = io.StringIO()
+        with (
+            mock.patch.object(PREPARE, "wait_for_apt", lambda: False),
+            contextlib.redirect_stderr(said),
+        ):
+            self.assertEqual(PREPARE.main(["--after-upgrade"]), 75)
+        self.assertIn("run  sudo haprion-node-prepare", said.getvalue())
+        self.assertFalse(seen.exists())
+
+    def test_a_run_waits_for_the_one_before_and_reads_node_conf_after_it(self) -> None:
+        """A `--manager` run by hand meanwhile would otherwise get this run's answers."""
+
+        self.step(0)
+        self.state.mkdir(mode=0o700)
+        holder = self.hold(self.state / "prepare.lock", "flock")
+        done: list[int] = []
+        runner = threading.Thread(target=lambda: done.append(PREPARE.main([])))
+        runner.start()
+        self.addCleanup(runner.join)
+        runner.join(0.5)
+        self.assertEqual((done, (self.state / "prepare.env").exists()), ([], False))
+        text = self.node_conf.read_text()
+        manager = re.search(r'^MANAGER="([^"]*)"$', text, re.MULTILINE)
+        assert manager is not None
+        self.node_conf.write_text(text.replace(manager[0], 'MANAGER="mgr-new.example.com"'))
+        assert holder.stdin is not None
+        holder.stdin.close()
+        runner.join(15)
+        self.assertEqual(done, [0])
+        self.assertIn(
+            'MANAGER_HOST="mgr-new.example.com"', (self.state / "prepare.env").read_text()
+        )
+
+    def test_the_unit_runs_it_and_is_the_package_s(self) -> None:
+        unit = (INSTALL / "node" / node_package.PREPARE_UNIT).read_text()
+        self.assertIn("ExecStart=/usr/sbin/haprion-node-prepare --after-upgrade\n", unit)
+        self.assertIn("Type=oneshot\n", unit)
+        self.assertEqual(
+            node_package.CONTENTS[f"usr/lib/systemd/system/{node_package.PREPARE_UNIT}"],
+            (f"install/node/{node_package.PREPARE_UNIT}", 0o644),
+        )
+
+
 class TheKeyOption(CommandFixture):
     """`--key <purpose>=<key>`: one manager key, on a node that has joined (review 26-10-30)."""
 
@@ -449,11 +557,10 @@ class TheRecordOfTheStep(unittest.TestCase):
         )
         self.assertLess(record, step.index('if [[ "${PREPARED_AGAIN:-}" == yes ]]; then\n    echo'))
 
-    def test_the_postinst_says_when_to_run_it_on_a_joined_node(self) -> None:
+    def test_the_postinst_asks_on_a_joined_node_only(self) -> None:
         script = node_package.POSTINST
         guard = script.index("if [ -f /etc/haprion/node.conf ]; then")
         self.assertLess(guard, script.index(f"node_prepared_by {node_package.INSTALL_DIR}"))
-        self.assertIn("run  sudo haprion-node-prepare", script)
         self.assertEqual(
             node_package.CONTENTS["usr/sbin/haprion-node-prepare"],
             ("install/node/haprion-node-prepare", 0o755),
@@ -463,7 +570,7 @@ class TheRecordOfTheStep(unittest.TestCase):
 STATUS_SCRIPT = BASE / "install" / "node" / "haprion-node-status"
 
 
-def status_reader(record: Path, step: Path) -> dict[str, Any]:
+def status_reader(record: Path, step: Path, unit: str = "inactive") -> dict[str, Any]:
     """`step_digest` and `read_preparation`, cut verbatim from the node's status script."""
 
     text = STATUS_SCRIPT.read_text()
@@ -478,6 +585,8 @@ def status_reader(record: Path, step: Path) -> dict[str, Any]:
         "Any": Any,
         "NODE_PREPARED": record,
         "NODE_STEP": step,
+        "PREPARE_UNIT": node_package.PREPARE_UNIT,
+        "run": lambda *argv: subprocess.CompletedProcess(argv, 3, f"{unit}\n", ""),
     }
     exec(compile(code, str(STATUS_SCRIPT), "exec"), namespace)  # noqa: S102 - the script's own code
     return namespace
@@ -510,19 +619,17 @@ class TheStatusSaysIt(TheRecordOfTheStep):
         reader = status_reader(self.record, self.step)
         self.assertEqual(reader["read_preparation"](), {"current": False, "last_run": None})
 
-    def test_the_manager_digests_a_step_as_the_node_records_it(self) -> None:
-        """26-12-08: the release's record of the carried step is read against a node's last run."""
+    def test_while_the_upgrade_s_run_waits_or_works_nothing_is_said(self) -> None:
+        """B617: the node was otherwise listed for every upgrade that brings a step."""
 
-        (self.step / "sysusers").mkdir(exist_ok=True)
-        (self.step / "sysusers" / "a-b.conf").write_text("x\n")
-        (self.step / "a_b").write_text("y\n")
-        self.assertEqual(self.bash("record_node_prepared"), 0)
-        files = {
-            str(path.relative_to(self.step)): path.read_bytes()
-            for path in self.step.rglob("*")
-            if path.is_file() and not path.is_symlink()
-        }
-        self.assertEqual(node_package.step_digest(files), self.record.read_text().strip())
+        for unit, said in (
+            ("activating", None),
+            ("failed", {"current": False, "last_run": None}),
+            ("inactive", {"current": False, "last_run": None}),
+        ):
+            with self.subTest(unit):
+                reader = status_reader(self.record, self.step, unit)
+                self.assertEqual(reader["read_preparation"](), said)
 
     def test_an_unreadable_step_is_null(self) -> None:
         self.assertEqual(self.bash("record_node_prepared"), 0)

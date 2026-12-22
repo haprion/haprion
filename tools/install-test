@@ -4537,6 +4537,36 @@ def run_upgrade(
                     f"{role}: {fields['Package']} is {have.strip()}, not {fields['Version']}"
                 )
 
+    def node_updated(role: str, files: list[Path]) -> str:
+        """`apt` is the one command: a node whose step is another prepares itself (B617).
+
+        The release may bring the step the node ran already, so the first node's
+        record is made another's before the update; the other node's is left.
+        """
+
+        another = role == NODES[0]
+        if another:
+            run.on(role, f"echo {'0' * 64} > /var/lib/haprion-node/prepared")
+        upgraded(role, files)
+        unit = "haprion-node-prepare.service"
+        deadline = time.monotonic() + 300
+        while True:
+            _, state = run.on(role, f"systemctl show -P ActiveState {unit}")
+            if state.strip() not in ("activating", "reloading"):
+                break
+            if time.monotonic() > deadline:
+                raise Failed(f"{role}: {unit} still runs after five minutes")
+            time.sleep(2)
+        _, log = run.on(role, f"journalctl --no-pager -o cat -u {unit}", check=False)
+        ran = "recorded this step as the one last run here" in log
+        _, answer = run.on(role, "haprion-node-status --json")
+        preparation = json.loads(answer).get("preparation") or {}
+        if preparation.get("current") is not True or (another and not ran):
+            raise Failed(
+                f"{role} did not prepare itself after the update ({state}):\n{log[-3000:]}"
+            )
+        return f"{role}: {'prepared itself again' if ran else 'the step it ran already'}"
+
     def the_web_answers(after: str) -> None:
         for unit in ("haprion-web.socket", "haprion-worker", "haprion-poller"):
             run.on("mgr", f"systemctl is-active --quiet {unit}")
@@ -4786,10 +4816,11 @@ def run_upgrade(
         )
         print(f"      {said}")
         for role in NODES:
-            step(
-                f"{role} updated to this release with apt",
-                functools.partial(upgraded, role, new_node),
+            said = step(
+                f"{role} updated to this release with apt, and nothing else",
+                functools.partial(node_updated, role, new_node),
             )
+            print(f"      {said}")
         step("the manager serves, deploys, and the object answers", the_manager_serves_after_it)
         step(f"haprion-rollback to {before}'s interface and forward again", rolled_back_and_forward)
         said = step(

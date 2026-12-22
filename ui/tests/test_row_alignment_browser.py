@@ -14,11 +14,14 @@ from dataclasses import replace
 from typing import Any
 from unittest import mock
 
+from haprion_ui import features
 from haprion_ui.db import ReviewAck, ReviewView
 from haprion_ui.templates import STATIC_DIRECTORY
 from tests.test_editor_page import EditorTestCase
 from tests.test_login import LoginTestCase, configuration
 from tests.test_protection_review_page import AT, inventory
+from tests.test_virtual_patching_pages import NOW, job, patching_state, switch
+from tests.test_virtual_patching_pages import card as patching_card
 
 if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
     raise RuntimeError(
@@ -156,3 +159,76 @@ class ProtectionReviewIsDrawnAsTheProxyList(EditorTestCase):
                     self.assertLessEqual(card["below"], 0.6)
                     self.assertLessEqual(card["beside"], 0)
                     self.assertLessEqual(card["label"], 0)
+
+
+NOTICE = """() => {
+    const notice = document.querySelector("#features .settings-notice");
+    const card = document.querySelector("#features");
+    const [a, b] = [notice.getBoundingClientRect(), card.getBoundingClientRect()];
+    const next = notice.nextElementSibling.getBoundingClientRect();
+    return {
+        left: a.left - b.left, right: b.right - a.right, below: next.top - a.bottom,
+        bold: notice.querySelector("strong").textContent,
+        ground: getComputedStyle(notice).backgroundColor !== getComputedStyle(card).backgroundColor,
+        weight: Number(getComputedStyle(notice).fontWeight),
+    };
+}"""
+
+
+CELLS = """() => Array.from(
+    document.querySelectorAll("#virtual-patching td"), (cell) => {
+        const words = document.createRange();
+        words.selectNodeContents(cell);
+        const style = getComputedStyle(cell);
+        const [box, text] = [cell.getBoundingClientRect(), words.getBoundingClientRect()];
+        const room = box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return { left: box.left, over: text.width - room, says: cell.textContent.trim() };
+    })"""
+
+
+class TheVirtualPatchingCards(LoginTestCase):
+    """26-12-22, both seen on the first installation."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.switches = {features.VIRTUAL_PATCHING: switch()}
+        self.vpatch_state = patching_state()
+
+    def admin(self) -> Any:
+        client = self.client(replace(configuration(), management_writes=True, clusters=("alpha",)))
+        self.assertEqual(self.sign_in(client).status_code, 303)
+        return client
+
+    def test_the_line_is_inset_and_only_its_first_sentence_is_bold(self) -> None:
+        """`.preview-notice`, later in the stylesheet, took the margin away, so the line lay
+        against the card's edges, all of it bold."""
+
+        found = measured(self.admin().get("/settings?switched=virtual_patching-on").text, NOTICE)
+        self.assertGreaterEqual(min(found["left"], found["right"]), 20)
+        self.assertGreaterEqual(found["below"], 14)
+        self.assertEqual(found["bold"], "Virtual patching turned on.")
+        self.assertTrue(found["ground"])
+        self.assertLess(found["weight"], 600)
+
+    def test_no_cell_is_cut_off_and_no_column_moves_with_what_the_row_says(self) -> None:
+        """*None yet* was cut to "None …", and *Apply again* had more buttons than room."""
+
+        held = patching_state(held_at=NOW, held_version="17.9", held_patches=1238, patches=1224)
+        failed = [job({"enabled": True, "every_hours": 4}, state="failed")]
+        many = {"alpha": tuple(f"proxy-{number}" for number in range(128))}
+        starts = set()
+        for name, row in (
+            ("never fetched", patching_card(state=None)),
+            ("in step", patching_card(used=many)),
+            ("held", patching_card(state=held, used=many)),
+            ("apply failed", patching_card(applied=failed, used=many)),
+        ):
+            with mock.patch("haprion_ui.vpatch_form.card", return_value=row):
+                html = self.admin().get("/settings").text
+            cells = measured(html, CELLS)
+            self.assertEqual(len(cells), 6)
+            starts.add(tuple(round(cell["left"]) for cell in cells))
+            for cell in cells:
+                with self.subTest(state=name, cell=cell["says"]):
+                    self.assertLessEqual(cell["over"], 0.6)
+        self.assertEqual(len(starts), 1, starts)

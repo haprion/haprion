@@ -310,7 +310,6 @@ svg { fill: none; stroke: currentcolor; stroke-linecap: round; stroke-linejoin: 
 .icon-button span { font-size: 13px; font-weight: 600; }
 .settings-card .cluster-facts { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .settings-card .cluster-facts .status-dot { margin-right: 6px; vertical-align: 1px; }
-.settings-notice { margin: 14px 20px 0; }
 
 .account-menu { position: relative; }
 .account-menu summary {
@@ -1374,6 +1373,8 @@ a.login-sso, a.login-action { display: flex; align-items: center; justify-conten
    the tone its orb already has, on the cards' own ground. Blue stays information. */
 .preview-notice.notice-done { border-left-color: var(--healthy); background: var(--panel); }
 .preview-notice.notice-warning { border-left-color: var(--warning); background: var(--panel); }
+/* Inside a card: inset from its edges, on a ground that is not the card's own. */
+.cluster-card > .preview-notice.settings-notice { margin: 14px 20px; background: var(--panel-soft); }
 .notice-with-action { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .notice-with-action > form { margin: 0; flex: none; }
 /* One column that never grows past the page: an implicit one is as wide as its widest content (400 px, 26-10-10). */
@@ -2911,12 +2912,14 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .blocklist-table .inline-form, .path-list-table .inline-form, .patching-table .inline-form { display: inline-flex; margin: 0; vertical-align: middle; }
 /* Settings -> Virtual patching, and its list of rules (B628). */
 @media (min-width: 1050px) {
-  .patching-table th:nth-child(1), .patching-table td:nth-child(1) { width: 150px; }
-  .patching-table th:nth-child(2), .patching-table td:nth-child(2) { width: 70px; }
-  .patching-table th:nth-child(3), .patching-table td:nth-child(3) { width: 80px; }
-  .patching-table th:nth-child(4), .patching-table td:nth-child(4) { width: 100px; }
+  /* The first four share the room as the window grows. The actions keep the width of the longest
+     row of buttons (Apply again), so no column moves when a button or a longer text comes. */
+  .patching-table th:nth-child(1), .patching-table td:nth-child(1) { width: clamp(142px, 12vw, 210px); }
+  .patching-table th:nth-child(2), .patching-table td:nth-child(2) { width: min(7.4vw, 112px); }
+  .patching-table th:nth-child(3), .patching-table td:nth-child(3) { width: min(8.6vw, 134px); }
+  .patching-table th:nth-child(4), .patching-table td:nth-child(4) { width: min(10.5vw, 164px); }
   .patching-table th:nth-child(5), .patching-table td:nth-child(5) { width: auto; }
-  .patching-table th:nth-child(6), .patching-table td:nth-child(6) { width: 370px; text-align: right; }
+  .patching-table th:nth-child(6), .patching-table td:nth-child(6) { width: 410px; text-align: right; }
   .patch-rules-table { table-layout: fixed; }
   .patch-rules-table th:nth-child(1), .patch-rules-table td:nth-child(1) { width: 170px; }
   .patch-rules-table th:nth-child(2), .patch-rules-table td:nth-child(2) { width: 260px; }

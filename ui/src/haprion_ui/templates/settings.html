@@ -297,7 +297,7 @@
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Features</h3></div></div></header>
   {# The switch answers with #features, so what it did is said where the page lands (26-11-19). #}
   {% if done %}
-  <p class="preview-notice settings-notice notice-done"><span class="status-orb status-healthy" aria-hidden="true"></span><strong>{{ done }}</strong></p>
+  <p class="preview-notice settings-notice notice-done"><span class="status-orb status-healthy" aria-hidden="true"></span>{% set said = done.partition(". ") %}<strong>{{ said[0] }}{{ said[1] | trim }}</strong>{% if said[2] %} {{ said[2] }}{% endif %}</p>
   {% endif %}
   {% for feature, on in features %}
   <div class="cluster-actions feature-row">

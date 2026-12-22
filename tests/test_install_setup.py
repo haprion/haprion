@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 from typing import ClassVar
 
-from haprion import config, traffic_collector
+from haprion import blocklist_store, config, path_lists, traffic_collector
 from haprion.cli.cluster_config import main as cluster_config_main
 from haprion.cluster_definition import sudoers_with
 from haprion.config import ConfigError, load_policy, load_registry, load_runtime_config
@@ -1209,6 +1209,33 @@ class TheWorkersSandboxOpensWhatExists(unittest.TestCase):
         assert loop is not None
         made |= {entry.split(":")[0] for entry in loop.group(1).split()}
         self.assertEqual(set(fixed) - made, set(self.ELSEWHERE))
+
+
+class TheWorkersSandboxOpensWhatItsHelpersWrite(unittest.TestCase):
+    """A helper run through sudo keeps the worker's namespace: a directory it writes and
+    the unit does not open answers "Read-only file system", as root (26-12-22: a blocklist
+    could be neither removed nor accepted from the interface).
+
+    Each directory is the constant its helper writes by, under the helper's name.
+    """
+
+    WRITES = {
+        "haprion-blocklist-apply-helper": (blocklist_store.DEFINITIONS, blocklist_store.STATE),
+        "haprion-path-list-apply-helper": (path_lists.DIRECTORY,),
+    }
+
+    def test_every_directory_a_helper_writes_is_open(self) -> None:
+        examples = INSTALL / "platform/examples"
+        unit = (examples / "haprion-worker.service.example").read_text()
+        line = re.search(r"^ReadWritePaths=(.*)$", unit, re.MULTILINE)
+        assert line is not None
+        opened = line.group(1).split()
+        granted = (examples / "haprion-worker.sudoers.example").read_text()
+        for helper, directories in self.WRITES.items():
+            self.assertIn(f"/{helper} ", granted)
+            for directory in directories:
+                with self.subTest(helper=helper, directory=str(directory)):
+                    self.assertIn(str(directory), opened)
 
 
 class TheHttp01WebrootIsMadeBeforeTheUnitOpensIt(unittest.TestCase):

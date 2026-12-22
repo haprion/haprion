@@ -107,7 +107,8 @@ ensure_worker_directories() {
     # The path lists (B532), written by their apply helper; every publish reads them.
     ensure_dir /etc/haprion/path-lists root:root 700
     # The timer's last good lists and state (B500), the one place its sandbox
-    # writes outside the policy's roots.
+    # writes outside the policy's roots; the apply helper removes a list's
+    # there, and asks there for a held version to be sent.
     ensure_dir /var/lib/haprion/blocklists root:root 755
     # And the virtual patches' (B628).
     ensure_dir /var/lib/haprion/virtual-patching root:root 755

@@ -1416,7 +1416,6 @@ class Run:
                 f"&& haprion-deploy -c {CLUSTER} >/dev/null",
                 check=False,
             )
-            self.on("mgr", "haprion-blocklists remove community", check=False)
             self.on(
                 "mgr",
                 "systemctl stop install-test-blocklist; rm -rf /root/blocklist-fake "
@@ -1425,6 +1424,12 @@ class Run:
                 "update-ca-certificates --fresh >/dev/null",
                 check=False,
             )
+        #
+        # A job of the worker's, in its sandbox: the definition and what the
+        # timer kept of the list are both gone after it.
+        #
+        self.on("mgr", "haprion-blocklists remove community")
+        self.on("mgr", "! ls -A /etc/haprion/blocklists /var/lib/haprion/blocklists | grep community")
         self.answers_on_the_vip()
 
     def virtual_patching_chain(self) -> None:

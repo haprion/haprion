@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	rule "github.com/corazawaf/coraza-spoa/convert/appsec_rule"
 )
 
 const alpha = "crowdsecurity/vpatch-alpha"
@@ -39,6 +41,15 @@ func TestDirectives(t *testing.T) {
 		if _, err := (item{Name: alpha, Inline: lines}).convert(alpha, new(strings.Builder), map[uint32]bool{}); err == nil {
 			t.Errorf("accepted %q", lines)
 		}
+	}
+}
+
+func TestMessage(t *testing.T) {
+	it := item{Name: alpha, Description: "Alpha's \"beta\"\n  in C:\\gamma", Rules: []rule.CustomRule{{Zones: []string{"URI"}, Match: rule.Match{Type: "contains", Value: "example"}}}}
+	var conf strings.Builder
+	e, err := it.convert(alpha, &conf, map[uint32]bool{})
+	if err != nil || e.Description != it.Description || !strings.Contains(conf.String(), "msg:'Alpha’s ”beta” in C:/gamma'") {
+		t.Fatal(err, e, conf.String())
 	}
 }
 

@@ -131,6 +131,15 @@ func (c *chain) check(line, name string, seen map[uint32]bool) (uint32, error) {
 	return id, nil
 }
 
+// message is a description as the engine's log carries it. The upstream converter
+// puts it between quotes as it stands, so a description that holds one, or a line
+// break, would be refused below and hold the whole collection back. The index keeps
+// the description as it was written.
+func message(description string) string {
+	text := strings.NewReplacer("\"", "”", "'", "’", "\\", "/").Replace(description)
+	return strings.Join(strings.Fields(text), " ")
+}
+
 func (it item) convert(name string, conf *strings.Builder, seen map[uint32]bool) (entry, error) {
 	e := entry{strings.TrimPrefix(name, "crowdsecurity/"), it.Description, it.Labels.Label, []string{}, []uint32{}}
 	if it.Name != name {
@@ -155,8 +164,7 @@ func (it item) convert(name string, conf *strings.Builder, seen map[uint32]bool)
 		conf.WriteByte('\n')
 		return nil
 	}
-	// Keep double quotes in the index, outside the quoted action list.
-	msg := strings.ReplaceAll(it.Description, "\"", "”")
+	msg := message(it.Description)
 	for i, r := range it.Rules {
 		s, ids, err := r.Convert(rule.ModsecurityRuleType, name, msg, i)
 		if err != nil {

@@ -525,6 +525,81 @@ class CaPull(PullHarness):
         self.assertFalse((self.certs / "ca" / "corp-root.pem").exists())
 
 
+class VirtualPatchPull(PullHarness):
+    """`--vpatch` (B628): one checked file, handed to haprion-pull-deploy."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.taken = self.root / "taken.conf"
+        deploy = self.bin / "haprion-pull-deploy"
+        deploy.write_text(
+            '#!/bin/sh\n[ "$1" = --vpatch-rules ] || exit 64\n'
+            f'cp "$2" "{self.taken}"\nexit "${{TAKEN:-0}}"\n',
+            encoding="utf-8",
+        )
+        deploy.chmod(0o755)
+        self.script.write_text(
+            self.script.read_text(encoding="utf-8").replace(
+                'PULL_DEPLOY="/usr/sbin/haprion-pull-deploy"', f'PULL_DEPLOY="{deploy}"'
+            ),
+            encoding="utf-8",
+        )
+        (self.offered / "vpatch").mkdir()
+
+    def pull(self, content: bytes | None, *names: str, taken: int = 0) -> tuple[int, str]:
+        if content is not None:
+            (self.offered / "vpatch" / "rules.conf").write_bytes(content)
+        finished = subprocess.run(
+            ["/bin/bash", str(self.script), "--vpatch", *(names or ("rules",))],
+            capture_output=True,
+            text=True,
+            env={
+                "TAKEN": str(taken),
+                "PATH": f"{self.bin}:/usr/bin:/bin",
+                "OFFERED": str(self.offered),
+                "RECORD": str(self.record),
+                "UNITS": str(self.tree.units),
+                "TMPDIR": str(self.root),
+            },
+            check=False,
+        )
+        return finished.returncode, finished.stdout + finished.stderr
+
+    RULES = b'SecRule ARGS "@rx a" "id:1,deny"\nSecRule ARGS "@rx b" "id:2,deny"\n'
+
+    def test_the_file_reaches_the_deploy_helper_and_haproxy_is_left_alone(self) -> None:
+        code, output = self.pull(self.RULES)
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.taken.read_bytes(), self.RULES)
+        self.assertEqual(self.reloads(), 0)
+        self.assertEqual(list(self.root.glob("haproxy-vpatch.*")), [])
+
+    def test_what_is_not_the_converter_s_file_is_refused(self) -> None:
+        for content, words in (
+            (b"", "empty"),
+            (self.RULES + b"Include /etc/shadow\n", "not a rule"),
+            (self.RULES + b"\n", "not a rule"),
+            (b"SecRule " + b"a" * 4194304, "larger"),
+        ):
+            with self.subTest(words=words):
+                code, output = self.pull(content)
+                self.assertEqual(code, 1, output)
+                self.assertIn(words, output)
+                self.assertFalse(self.taken.exists())
+
+    def test_a_file_that_cannot_be_fetched_or_another_name_is_refused(self) -> None:
+        self.assertEqual(self.pull(None)[0], 1)
+        self.assertEqual(self.pull(self.RULES, "other")[0], 1)
+        self.assertFalse(self.taken.exists())
+
+    def test_a_file_the_engine_refuses_is_a_failed_pull(self) -> None:
+        code, output = self.pull(self.RULES, taken=1)
+
+        self.assertEqual(code, 1, output)
+        self.assertNotIn("deployed", output)
+
+
 class BlocklistPull(PullHarness):
     """`--blocklist` (B500): lists under `blocklists/`, swapped in without a reload."""
 

@@ -30,6 +30,18 @@ SSH_KEY="$CONFIG_PULL_KEY"
 
 HAPROXY_DIR="/etc/haproxy"
 #
+# `--vpatch-rules <file>` (B628): instead of fetching a release, put a new version
+# of the virtual patches in force. haprion-cert-pull fetched it; it is installed
+# here because it is this script that knows the engine and holds the deploy lock.
+#
+NEW_VPATCH_RULES=""
+if [[ "${1:-}" == "--vpatch-rules" && $# -eq 2 ]]; then
+    NEW_VPATCH_RULES="$2"
+elif (( $# > 0 )); then
+    echo "Usage: haprion-pull-deploy [--vpatch-rules <file>]" >&2
+    exit 64
+fi
+#
 # Every reload goes through the server state helper (Fas 20, B263): it reloads,
 # waits for the new worker and puts back any server kept in drain or
 # maintenance. A plain `systemctl reload haproxy` would quietly send traffic
@@ -95,8 +107,13 @@ log() {
 # writes: in the shared /run/lock any local account could create the file or
 # hold the lock first and refuse every deploy (review 26-10-24, 10-06).
 #
+# New virtual patches wait for a deploy that is running: it is seconds, and
+# nobody is watching who could ask again.
+#
 exec 9>/run/haprion-deploy.lock
-if ! flock -n 9; then
+LOCK_WAIT=0
+[[ -z "$NEW_VPATCH_RULES" ]] || LOCK_WAIT=60
+if ! flock -w "$LOCK_WAIT" 9; then
     log "ERROR: Another HAProxy deploy is already running."
     exit 1
 fi
@@ -488,47 +505,73 @@ sync_keepalived() {
 }
 
 #
-# The WAF engine (Fas 21, B229-B232). It is a package a person installs, and it
-# reads rules only a release provides: a release with `waf/` turns it on, a
-# release without one turns it off. Coraza re-reads its rules on SIGHUP and,
+# The WAF engines (Fas 21, B229-B232; B628): `coraza` runs the rule set and
+# `vpatch` the virtual patches, each a process of its own. An engine is a package
+# with everything named after it - /usr/sbin/<engine>-spoa, <engine>-spoa.service,
+# waf/<engine>.yaml in the release - and a release with its file turns it on, one
+# without turns it off. Coraza re-reads its rules on SIGHUP and,
 # when they do not compile, keeps the previous ones and says so only in its
 # log - so the candidate is compiled with -validate before anything changes,
 # and a reload counts only once the engine has said it took the new rules.
 #
-WAF_ENGINE="/usr/sbin/coraza-spoa"
-WAF_UNIT="coraza-spoa.service"
+WAF_SBIN="/usr/sbin"
 WAF_WAIT_SECONDS=10
+#
+# The virtual patches themselves are not in the release: the manager fetches them
+# and sends them as it does the blocklists. The marker is there from the moment
+# the file is replaced until the engine has taken it; `haprion-node-status` leaves
+# the rules out while it is, so the manager sends them again.
+#
+VPATCH_RULES="${HAPROXY_DIR}/vpatch"
+VPATCH_PENDING="/run/haprion-vpatch-rules.pending"
+
+waf_name() {
+    case "$1" in
+        vpatch) echo "virtual patching engine" ;;
+        *) echo "WAF engine" ;;
+    esac
+}
 
 validate_waf_candidate() {
-    local candidate="$1"
+    local candidate="$1" engine
 
-    [[ -e "${candidate}/waf" ]] || return 0
-    if [[ ! -x "$WAF_ENGINE" ]]; then
-        #
-        # Refused rather than deployed without it: HAProxy would accept the
-        # configuration and then send every request to an engine that is not
-        # there, which is a block-mode object's on_engine_error for every request.
-        #
-        log "ERROR: the release carries WAF rules, but the WAF engine is not installed on this node."
-        log "ERROR: install the haprion-coraza-spoa package, then deploy again."
-        return 1
-    fi
-    log "Validating candidate WAF rules..."
-    if ! "$WAF_ENGINE" -validate -config "${candidate}/waf/coraza.yaml"; then
-        log "ERROR: the WAF engine rejected the candidate rules. The existing config is left untouched."
-        return 1
-    fi
-    log "Candidate WAF rules OK."
+    for engine in coraza vpatch; do
+        [[ -e "${candidate}/waf/${engine}.yaml" ]] || continue
+        if [[ ! -x "${WAF_SBIN}/${engine}-spoa" ]]; then
+            #
+            # Refused rather than deployed without it: HAProxy would accept the
+            # configuration and then send every request to an engine that is not
+            # there, which is a block-mode object's on_engine_error for every request.
+            #
+            log "ERROR: the release needs the $(waf_name "$engine"), and it is not installed on this node."
+            log "ERROR: install the haprion-${engine}-spoa package, then deploy again."
+            return 1
+        fi
+        if [[ "$engine" == vpatch && ! -s "${VPATCH_RULES}/rules.conf" ]]; then
+            #
+            # The engine would start on none and let everything through.
+            #
+            log "ERROR: the release uses virtual patching, and the rules have not reached this node."
+            log "ERROR: run haprion-cert-deploy for the cluster on the manager, then deploy again."
+            return 1
+        fi
+        log "Validating what the release gives the $(waf_name "$engine")..."
+        if ! "${WAF_SBIN}/${engine}-spoa" -validate -config "${candidate}/waf/${engine}.yaml"; then
+            log "ERROR: the $(waf_name "$engine") rejected the candidate rules. The existing config is left untouched."
+            return 1
+        fi
+        log "Accepted by the $(waf_name "$engine")."
+    done
 }
 
 waf_listening() {
-    local bind port
+    local engine="$1" bind port
     #
     # The generator writes `bind: 127.0.0.1:<port>` and nothing else on that
     # line; a value this does not read as a port is a release this node
     # cannot confirm, and is treated as not listening.
     #
-    bind="$(sed -n 's/^bind:[[:space:]]*//p' "${CURRENT}/waf/coraza.yaml" | awk 'NR == 1')"
+    bind="$(sed -n 's/^bind:[[:space:]]*//p' "${CURRENT}/waf/${engine}.yaml" | awk 'NR == 1')"
     port="${bind##*:}"
     [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
     #
@@ -536,7 +579,7 @@ waf_listening() {
     # would read as an engine that started while the engine itself failed to
     # bind. `-p` names the process, which needs root - as this script runs.
     #
-    ss -Hltnp "sport = :${port}" | grep '"coraza-spoa"' >/dev/null
+    ss -Hltnp "sport = :${port}" | grep "\"${engine}-spoa\"" >/dev/null
 }
 
 #
@@ -546,26 +589,32 @@ waf_listening() {
 # the right journal under either package revision.
 #
 waf_journal() {
-    local namespace
-    namespace="$(systemctl show -P LogNamespace "$WAF_UNIT" 2>/dev/null || true)"
+    local unit="$1" namespace
+    shift
+    namespace="$(systemctl show -P LogNamespace "$unit" 2>/dev/null || true)"
     if [[ -n "$namespace" ]]; then
-        journalctl --namespace="$namespace" -u "$WAF_UNIT" "$@"
+        journalctl --namespace="$namespace" -u "$unit" "$@"
     else
-        journalctl -u "$WAF_UNIT" "$@"
+        journalctl -u "$unit" "$@"
     fi
 }
 
 #
-# Whether two releases give the engine different rules: their `waf/`, file by
-# file (review 26-10-08, R5). Neither having one is no difference; one having
-# it is. The engine is reloaded only when this says so - an http change that
-# leaves the rules alone used to reload them on every deploy.
+# Whether two releases give an engine different rules: its part of their `waf/`,
+# file by file (review 26-10-08, R5). Neither having one is no difference; one
+# having it is. The engine is reloaded only when this says so - an http change
+# that leaves the rules alone used to reload them on every deploy. The virtual
+# patching engine reads one file; all the others are the rule set's or HAProxy's.
 #
 waf_differs() {
-    local old="$1/waf" new="$2/waf"
-    [[ -d "$old" || -d "$new" ]] || return 1
-    [[ -d "$old" && -d "$new" ]] || return 0
-    ! diff -qr "$old" "$new" >/dev/null
+    local engine="$1" old="$2/waf" new="$3/waf"
+    [[ -f "${old}/${engine}.yaml" || -f "${new}/${engine}.yaml" ]] || return 1
+    [[ -f "${old}/${engine}.yaml" && -f "${new}/${engine}.yaml" ]] || return 0
+    if [[ "$engine" == vpatch ]]; then
+        if cmp -s "${old}/vpatch.yaml" "${new}/vpatch.yaml"; then return 1; fi
+    else
+        if diff -qr --exclude='vpatch*' "$old" "$new" >/dev/null; then return 1; fi
+    fi
 }
 
 #
@@ -614,39 +663,40 @@ prune_releases() {
 }
 
 sync_waf_engine() {
-    local changed="$1" cursor lines waited
+    local engine="$1" changed="$2" unit="$1-spoa.service" name cursor lines waited
+    name="$(waf_name "$engine")"
 
-    if [[ ! -f "${CURRENT}/waf/coraza.yaml" ]]; then
-        if systemctl is-enabled --quiet "$WAF_UNIT" 2>/dev/null \
-            || systemctl is-active --quiet "$WAF_UNIT" 2>/dev/null; then
-            log "WAF: the release carries no rules. Stopping the engine."
-            if ! systemctl disable --quiet --now "$WAF_UNIT"; then
-                log "ERROR: the WAF engine could not be stopped."
+    if [[ ! -f "${CURRENT}/waf/${engine}.yaml" ]]; then
+        if systemctl is-enabled --quiet "$unit" 2>/dev/null \
+            || systemctl is-active --quiet "$unit" 2>/dev/null; then
+            log "The release does not use the ${name}. Stopping it."
+            if ! systemctl disable --quiet --now "$unit"; then
+                log "ERROR: the ${name} could not be stopped."
                 return 1
             fi
         fi
         return 0
     fi
 
-    if ! systemctl is-active --quiet "$WAF_UNIT"; then
-        log "WAF: starting the engine."
-        if ! systemctl enable --quiet --now "$WAF_UNIT"; then
-            log "ERROR: the WAF engine could not be started."
+    if ! systemctl is-active --quiet "$unit"; then
+        log "Starting the ${name}."
+        if ! systemctl enable --quiet --now "$unit"; then
+            log "ERROR: the ${name} could not be started."
             return 1
         fi
         for (( waited = 0; waited < WAF_WAIT_SECONDS * 5; waited++ )); do
-            if waf_listening; then
-                log "WAF: engine listening."
+            if waf_listening "$engine"; then
+                log "The ${name} is listening."
                 return 0
             fi
             sleep 0.2
         done
-        log "ERROR: the WAF engine did not start listening within ${WAF_WAIT_SECONDS}s."
+        log "ERROR: the ${name} did not start listening within ${WAF_WAIT_SECONDS}s."
         return 1
     fi
 
     # Running but not enabled is a node that would lose its engine at reboot.
-    systemctl is-enabled --quiet "$WAF_UNIT" || systemctl enable --quiet "$WAF_UNIT"
+    systemctl is-enabled --quiet "$unit" || systemctl enable --quiet "$unit"
     (( changed )) || return 0
 
     #
@@ -654,29 +704,89 @@ sync_waf_engine() {
     # journal's own position, so an earlier reload's line - even one within
     # the same second - is never read as this one's answer.
     #
-    cursor="$(waf_journal -n 0 --show-cursor --no-pager | sed -n 's/^-- cursor: //p')"
-    log "WAF: reloading the engine's rules."
-    if ! systemctl reload "$WAF_UNIT"; then
-        log "ERROR: the WAF engine could not be signalled."
+    cursor="$(waf_journal "$unit" -n 0 --show-cursor --no-pager | sed -n 's/^-- cursor: //p')"
+    log "Reloading the rules of the ${name}."
+    if ! systemctl reload "$unit"; then
+        log "ERROR: the ${name} could not be signalled."
         return 1
     fi
     for (( waited = 0; waited < WAF_WAIT_SECONDS * 5; waited++ )); do
         if [[ -n "$cursor" ]]; then
-            lines="$(waf_journal --after-cursor "$cursor" -o cat --no-pager)"
+            lines="$(waf_journal "$unit" --after-cursor "$cursor" -o cat --no-pager)"
         else
-            lines="$(waf_journal -n 20 -o cat --no-pager)"
+            lines="$(waf_journal "$unit" -n 20 -o cat --no-pager)"
         fi
         if grep -q 'Configuration successfully reloaded' <<<"$lines"; then
-            log "WAF: engine took the new rules."
+            log "The ${name} took the new rules."
             return 0
         fi
         if grep -q 'Failed to reload configuration' <<<"$lines"; then
-            log "ERROR: the WAF engine refused the new rules and kept the previous ones."
+            log "ERROR: the ${name} refused the new rules and kept the previous ones."
             return 1
         fi
         sleep 0.2
     done
-    log "ERROR: the WAF engine did not confirm the new rules within ${WAF_WAIT_SECONDS}s."
+    log "ERROR: the ${name} did not confirm the new rules within ${WAF_WAIT_SECONDS}s."
+    return 1
+}
+
+#
+# Both engines, each told whether its rules changed. The second is seen to also
+# when the first failed: what is left behind is then one engine's problem.
+#
+sync_waf_engines() {
+    local failed=0
+    sync_waf_engine coraza "$1" || failed=1
+    sync_waf_engine vpatch "$2" || failed=1
+    return "$failed"
+}
+
+#
+# A new version of the virtual patches (B628): compiled with the objects this
+# node has before the file is replaced, and put back when the engine does not
+# take it. HAProxy and the rule set's engine are not touched. An engine that is
+# not running reads the file when a release starts it.
+#
+install_vpatch_rules() {
+    install -o root -g root -m 644 "$1" "${VPATCH_RULES}/.rules.new"
+    mv -f "${VPATCH_RULES}/.rules.new" "${VPATCH_RULES}/rules.conf"
+}
+
+take_vpatch_rules() {
+    local new="$1" rules="${VPATCH_RULES}/rules.conf" try="${VALIDATE}/vpatch"
+
+    if [[ ! -e "$VPATCH_PENDING" && -f "$rules" ]] && cmp -s "$new" "$rules"; then
+        log "The virtual patches are unchanged."
+        return 0
+    fi
+    if [[ -f "${CURRENT}/waf/vpatch.yaml" ]]; then
+        mkdir -p "$try"
+        cp "$new" "${try}/rules.conf"
+        sed "s#/etc/haproxy/vpatch/#${try}/#g" "${CURRENT}/waf/vpatch.yaml" > "${VALIDATE}/vpatch.yaml"
+        log "Validating the new virtual patches..."
+        if ! "${WAF_SBIN}/vpatch-spoa" -validate -config "${VALIDATE}/vpatch.yaml"; then
+            log "ERROR: the engine rejected the new virtual patches. The ones in force are left untouched."
+            return 1
+        fi
+    fi
+    [[ -d "$VPATCH_RULES" ]] || mkdir -m 755 "$VPATCH_RULES"
+    [[ ! -f "$rules" ]] || cp "$rules" "${VALIDATE}/previous.conf"
+    : > "$VPATCH_PENDING"
+    install_vpatch_rules "$new"
+    if sync_waf_engine vpatch 1; then
+        rm -f "$VPATCH_PENDING"
+        log "The new virtual patches are in place."
+        return 0
+    fi
+    if [[ -f "${VALIDATE}/previous.conf" ]]; then
+        log "ERROR: putting the previous virtual patches back."
+        install_vpatch_rules "${VALIDATE}/previous.conf"
+        if sync_waf_engine vpatch 1; then
+            rm -f "$VPATCH_PENDING"
+        else
+            log "ERROR: the engine could not be returned to the previous virtual patches either."
+        fi
+    fi
     return 1
 }
 
@@ -913,6 +1023,11 @@ settle_pending() {
     fi
 }
 
+if [[ -n "$NEW_VPATCH_RULES" ]]; then
+    take_vpatch_rules "$NEW_VPATCH_RULES" || exit 1
+    exit 0
+fi
+
 log "Fetching published configuration from ${MANAGER}..."
 
 touch -r "$SSH_KEY" "$KEY_TIME" || {
@@ -1021,7 +1136,7 @@ if (( ! REJOINING )) && diff -qr "$OLD_RELEASE" "$STAGE" >/dev/null; then
             log "ERROR: HAProxy rejected the configuration an earlier run switched to."
             exit 1
         }
-        sync_waf_engine 1
+        sync_waf_engines 1 1
         sync_dns_listener "$RUNNING"
         "$SERVER_STATE" reload
         mark_incomplete
@@ -1042,7 +1157,7 @@ if (( ! REJOINING )) && diff -qr "$OLD_RELEASE" "$STAGE" >/dev/null; then
     # its addresses until the next unrelated configuration change.
     #
     # And the engine, which a reboot or a person may have stopped.
-    sync_waf_engine 0 || exit 1
+    sync_waf_engines 0 0 || exit 1
     sync_dns_listener "$CURRENT" || exit 1
     if ! sync_keepalived; then
         #
@@ -1162,21 +1277,23 @@ fi
 # and a file comparison does not say what a process has loaded.
 #
 WAF_CHANGED=1
-if (( ! WAS_PENDING )) && ! waf_differs "$RUNNING" "$RELEASE"; then
-    WAF_CHANGED=0
+VPATCH_CHANGED=1
+if (( ! WAS_PENDING )); then
+    waf_differs coraza "$RUNNING" "$RELEASE" || WAF_CHANGED=0
+    waf_differs vpatch "$RUNNING" "$RELEASE" || VPATCH_CHANGED=0
 fi
-if ! sync_waf_engine "$WAF_CHANGED"; then
-    log "ERROR: the WAF engine did not take the new rules. Rolling back to ${OLD_RELEASE}."
+if ! sync_waf_engines "$WAF_CHANGED" "$VPATCH_CHANGED"; then
+    log "ERROR: a WAF engine did not take the new rules. Rolling back to ${OLD_RELEASE}."
 
     rm -f "$NEW_LINK"
     ln -s "$OLD_RELEASE" "$NEW_LINK"
     mv -Tf "$NEW_LINK" "$CURRENT"
     settle_pending
 
-    if sync_waf_engine 1; then
+    if sync_waf_engines 1 1; then
         settle_incomplete
     else
-        log "ERROR: the WAF engine could not be returned to the previous rules either."
+        log "ERROR: a WAF engine could not be returned to the previous rules either."
     fi
 
     exit 1
@@ -1195,7 +1312,7 @@ if ! sync_dns_listener "$OLD_RELEASE"; then
     settle_pending
 
     restored=1
-    sync_waf_engine 1 || { restored=0; log "ERROR: the WAF engine could not be returned to the previous rules either."; }
+    sync_waf_engines 1 1 || { restored=0; log "ERROR: a WAF engine could not be returned to the previous rules either."; }
     sync_dns_listener "$RELEASE" || { restored=0; log "ERROR: dnsdist could not be returned to the previous listener either."; }
     (( ! restored )) || settle_incomplete
 
@@ -1267,7 +1384,7 @@ elif (( REJOINING )); then
     restored=1
     systemctl disable --quiet --now haproxy || { restored=0; log "ERROR: HAProxy could not be stopped again."; }
     settle_pending
-    sync_waf_engine 1 || restored=0
+    sync_waf_engines 1 1 || restored=0
     sync_dns_listener "$RELEASE" || restored=0
     (( ! restored )) || settle_incomplete
 
@@ -1286,7 +1403,7 @@ else
         restored=1
     fi
     settle_pending
-    sync_waf_engine 1 || restored=0
+    sync_waf_engines 1 1 || restored=0
     sync_dns_listener "$RELEASE" || restored=0
     (( ! restored )) || settle_incomplete
 

@@ -50,7 +50,7 @@ read -r -a parts <<< "$request"
 # The CA files a cluster's pools verify against (B276) go through the same two
 # helpers with `--authority`: they live in a directory of their own, and are
 # fetched from one. The blocklists (B500) go through the pull helper with
-# `--blocklist`, the same way.
+# `--blocklist`, the same way, and the virtual patches (B628) with `--vpatch`.
 #
 FLAGS=()
 case "${parts[0]:-}" in
@@ -59,6 +59,7 @@ case "${parts[0]:-}" in
     ca-pull) HELPER="$PULL_HELPER"; FLAGS=(--authority) ;;
     ca-remove) HELPER="$REMOVE_HELPER"; FLAGS=(--authority) ;;
     blocklist-pull) HELPER="$PULL_HELPER"; FLAGS=(--blocklist) ;;
+    vpatch-pull) HELPER="$PULL_HELPER"; FLAGS=(--vpatch) ;;
     *) fail "unknown request: ${parts[0]:-<empty>}" ;;
 esac
 

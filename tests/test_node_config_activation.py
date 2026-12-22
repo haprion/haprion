@@ -513,7 +513,7 @@ class ARolledBackReleaseLeavesTheMarkerAsItWas(Node):
         code, output = self.deploy()
 
         self.assertEqual(code, 1, output)
-        self.assertIn("the WAF engine did not take the new rules", output)
+        self.assertIn("a WAF engine did not take the new rules", output)
         self.assertFalse(self.incomplete.exists())
 
     def test_dnsdist_that_refuses_the_release_leaves_no_marker_once_it_is_put_back(self) -> None:

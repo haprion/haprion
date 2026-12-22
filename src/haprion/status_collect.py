@@ -44,6 +44,7 @@ from haprion.certificates import AUTHORITY_DIRECTORY
 from haprion.cluster_status import (
     DNS_LISTENER_STOPPED,
     NO_ANSWER,
+    VPATCH_ENGINE_STOPPED,
     WAF_ENGINE_STOPPED,
     addresses_current,
     forwarding_current,
@@ -186,13 +187,13 @@ def read_waf_published(publish_path: Path, node_path: str) -> bool | None:
     privilege boundary - says which.
     """
 
-    node_root = publish_path / "current" / node_path
-    try:
-        if not file_state.is_file(node_root / "RELEASE"):
-            return None
-        return file_state.is_file(node_root / "waf" / "coraza.yaml")
-    except OSError:
-        return None
+    return _carries(publish_path, node_path, "waf/coraza.yaml")
+
+
+def read_vpatch_published(publish_path: Path, node_path: str) -> bool | None:
+    """The same for virtual patching and its own engine (B628)."""
+
+    return _carries(publish_path, node_path, "waf/vpatch.yaml")
 
 
 def read_dns_published(publish_path: Path, node_path: str) -> bool | None:
@@ -202,11 +203,17 @@ def read_dns_published(publish_path: Path, node_path: str) -> bool | None:
     cluster without a dns object and a fault on one with them.
     """
 
+    return _carries(publish_path, node_path, "dns/dnsdist.conf")
+
+
+def _carries(publish_path: Path, node_path: str, name: str) -> bool | None:
+    """Whether the published release has the file `name`; None when it cannot be read."""
+
     node_root = publish_path / "current" / node_path
     try:
         if not file_state.is_file(node_root / "RELEASE"):
             return None
-        return file_state.is_file(node_root / "dns" / "dnsdist.conf")
+        return file_state.is_file(node_root / name)
     except OSError:
         return None
 
@@ -368,6 +375,7 @@ DNS_SERVER_MOVED = "dns_server_moved"
 #
 ENGINE_WARNING = {
     WAF_ENGINE_STOPPED: "the WAF engine is not running on {node}",
+    VPATCH_ENGINE_STOPPED: "the virtual patching engine is not running on {node}",
     DNS_LISTENER_STOPPED: "dnsdist is not running on {node}",
 }
 
@@ -837,6 +845,7 @@ def collect(
     target: ReleaseTarget | None,
     publish_path: Path | None = None,
     waf_published: bool | None = None,
+    vpatch_published: bool | None = None,
     dns_published: bool | None = None,
     dns_names: tuple[PublishedName, ...] = (),
     resolve: dnsdist_config.Lookup | None = None,
@@ -886,12 +895,16 @@ def collect(
     #
     published = {
         key: value
-        for key, value in (("waf_published", waf_published), ("dns_published", dns_published))
+        for key, value in (
+            ("waf_published", waf_published),
+            ("vpatch_published", vpatch_published),
+            ("dns_published", dns_published),
+        )
         if value is not None
     }
     #
-    # All the WAF engines, then all the dnsdists, as the envelope has always
-    # listed them: a reader that takes the first warning sees the same one.
+    # All the WAF engines, then virtual patching's, then all the dnsdists: a
+    # reader that takes the first warning sees the same one every time.
     #
     found = [(entry, finding) for entry in results for finding in node_findings(entry, published)]
     for code in ENGINE_WARNING:
@@ -927,8 +940,7 @@ def collect(
             #
             "target": None if target is None else {"version": target.version, "hash": target.hash},
             "release_state": _release_state(results, target),
-            **({} if waf_published is None else {"waf_published": waf_published}),
-            **({} if dns_published is None else {"dns_published": dns_published}),
+            **published,
         },
         #
         # Per object rather than per cluster, and empty when the comparison

@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import haprion
-from haprion import blocklists
+from haprion import blocklists, http_answer
 from haprion.blocklists import BlocklistError
 from tests.test_oidc import CA_PEM, SERVER_CONTEXT
 
@@ -531,6 +531,37 @@ class TheFetchIsHttpsAndNothingElse(unittest.TestCase):
             blocklists.fetch(self._item(), context=self.context, timeout=1)
         self.assertEqual(caught.exception.code, "unreachable")
         self.assertLess(time.monotonic() - started, 2.5)
+
+
+class AnUnchangedFileIsNotFetchedAgain(unittest.TestCase):
+    """`http_answer.get` with the ETag the last answer had (B628)."""
+
+    def setUp(self) -> None:
+        self.source = Source()
+        self.addCleanup(self.source.close)
+        self.context = ssl.create_default_context(cadata=CA_PEM)
+
+    def get(self, etag: str = "") -> http_answer.Answer:
+        return http_answer.get(
+            self.source.url, headers={}, limit=1000, timeout=5, context=self.context, etag=etag
+        )
+
+    def test_the_etag_comes_back_and_is_sent_the_next_time(self) -> None:
+        self.source.answer = (200, {"ETag": '"one"'}, b"body")
+        first = self.get()
+        self.assertEqual((first.body, first.etag, first.unchanged), (b"body", '"one"', False))
+        self.assertNotIn("If-None-Match", self.source.seen[-1])
+
+        self.source.answer = (304, {"ETag": '"one"'}, b"")
+        second = self.get(first.etag)
+        self.assertEqual((second.body, second.etag, second.unchanged), (b"", '"one"', True))
+        self.assertEqual(self.source.seen[-1]["If-None-Match"], '"one"')
+
+    def test_not_modified_without_having_asked_is_refused(self) -> None:
+        self.source.answer = (304, {}, b"")
+        with self.assertRaises(http_answer.NotAnsweredError) as caught:
+            self.get()
+        self.assertEqual(caught.exception.code, "refused")
 
 
 if __name__ == "__main__":

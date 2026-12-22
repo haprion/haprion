@@ -631,6 +631,7 @@ class NodeGap:
     missing_authorities: tuple[str, ...] = ()
     stale_authorities: tuple[str, ...] = ()
     missing_blocklists: tuple[str, ...] = ()
+    missing_vpatch_rules: bool = False
 
     @property
     def behind(self) -> bool:
@@ -640,6 +641,7 @@ class NodeGap:
             or self.missing_authorities
             or self.stale_authorities
             or self.missing_blocklists
+            or self.missing_vpatch_rules
         )
 
     def describe(self) -> str:
@@ -654,6 +656,8 @@ class NodeGap:
             parts.append(f"carries an older CA {', '.join(self.stale_authorities)}")
         if self.missing_blocklists:
             parts.append(f"is missing the blocklist {', '.join(self.missing_blocklists)}")
+        if self.missing_vpatch_rules:
+            parts.append("is missing the virtual patches")
         return f"{self.node} {' and '.join(parts)}"
 
 
@@ -723,6 +727,7 @@ def _gaps(value: object) -> tuple[NodeGap, ...]:
                 missing_authorities=_ids(entry.get("missing_authorities")),
                 stale_authorities=_ids(entry.get("stale_authorities")),
                 missing_blocklists=_ids(entry.get("missing_blocklists")),
+                missing_vpatch_rules=entry.get("missing_vpatch_rules") is True,
             )
             if gap.node and gap.behind:
                 gaps.append(gap)

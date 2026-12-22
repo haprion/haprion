@@ -176,7 +176,7 @@ Command-specific stable codes:
 | `list_backups` | `backup_metadata_unavailable`, `backup_directory_missing` |
 | `cert_list` | `certificate_metadata_unavailable` |
 | `publish` | `candidate_invalid`, `base_version_changed`, `tls_defaults_stale`, `stick_counters_short`, `traffic_log_unreachable`, `publish_incomplete` |
-| `deploy` | the run: `deploy_blocked` (split brain, unknown VIP owner, no usable status), `status_unavailable`, `certificates_not_deployed`, `blocklists_not_supported`, `traffic_stream_not_prepared`, `certificate_missing`, `deploy_failed`, `caller_released`, `deploy_budget_exhausted` - a warning, not the error, when the run is `partial`; a node: `node_status_unavailable`, `trigger_failed`, `target_not_reached`, `node_lost_after_deploy` (the node answered its deploy and could not be read for 30 seconds by the clock); warnings: `cluster_state`, `cluster_not_converged`, `node_unverified`, `target_not_reached`, `counters_not_shared`, `node_lost_after_deploy`, `vip_not_owned`, `certificates_unverified`, `certificates_unchecked`, `haproxy_below_floor` (a configuration deploy only: a node's HAProxy, its process or else its package, is older than the floor) |
+| `deploy` | the run: `deploy_blocked` (split brain, unknown VIP owner, no usable status), `status_unavailable`, `certificates_not_deployed`, `blocklists_not_supported`, `vpatch_not_supported`, `traffic_stream_not_prepared`, `certificate_missing`, `deploy_failed`, `caller_released`, `deploy_budget_exhausted` - a warning, not the error, when the run is `partial`; a node: `node_status_unavailable`, `trigger_failed`, `target_not_reached`, `node_lost_after_deploy` (the node answered its deploy and could not be read for 30 seconds by the clock); warnings: `cluster_state`, `cluster_not_converged`, `node_unverified`, `target_not_reached`, `counters_not_shared`, `node_lost_after_deploy`, `vip_not_owned`, `certificates_unverified`, `certificates_unchecked`, `haproxy_below_floor` (a configuration deploy only: a node's HAProxy, its process or else its package, is older than the floor) |
 | `revert` | `dirty_worktree`, `handwritten_invalid`, `handwritten_unavailable`, `expected_target_changed`, `candidate_invalid`, `changes_invalid`, `publish_incomplete` |
 | `cert_deploy` | the same as `deploy`, which it shares its engine with, and `certificate_missing` for a certificate the manager does not hold |
 | `changes_publish` | `dirty_worktree`, `handwritten_changed`, `handwritten_invalid`, `handwritten_unavailable`, `network_missing`, `network_invalid`, `settings_invalid`, `changes_invalid`, `candidate_invalid`, `advanced_ignored`, `tls_defaults_stale`, `stick_counters_short`, `traffic_log_unreachable`, `publish_incomplete` |
@@ -226,7 +226,10 @@ These rules are shared by config deploy and certificate deploy:
   `haprion-cert-deploy` invocation to run first. Nothing chains the two: the certificate deploy is
   always asked for by name, and a new `haprion-deploy` follows it. A release that loads a blocklist
   is refused the same way, as `blocklists_not_supported` with `error.details.nodes` naming the nodes,
-  when a readable node runs a package from before the lists; the fix is the node package. A node that did not report
+  when a readable node runs a package from before the lists; the fix is the node package. A release
+  that uses virtual patching waits for the patches the same way (`missing_vpatch_rules` on the node
+  that has none), and is refused as `vpatch_not_supported` on a node package from before them. A node
+  that has an older list or older patches is not held up: they reach it on their own. A node that did not report
   its certificates or CA files is let through with a `certificates_unverified` warning; a manager
   without a `certificate_root` skips the check with a `certificates_unchecked` warning. A
   referenced certificate the manager itself does not hold is refused as `certificate_missing`, the

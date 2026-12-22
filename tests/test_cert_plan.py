@@ -35,6 +35,7 @@ from haprion.deploy_plan import (
     certificate_gaps,
     unverified_certificates,
     without_blocklist_support,
+    without_vpatch_support,
 )
 from tests.plan_harness import drive, pair
 
@@ -415,6 +416,65 @@ class TheClustersCaFilesCount(unittest.TestCase):
             [{"id": "corp-root", "fingerprint_sha256": ROTATED}],
         )
         self.assertNotIn("target_authorities", ONE.result_fields())
+
+
+class TheVirtualPatchesCount(unittest.TestCase):
+    """B628: one file the refresh timer wrote, judged as a blocklist is."""
+
+    TARGET = CertificateTarget(
+        certificates=(CertificateRef(id="example-net", fingerprint=WILDCARD),),
+        vpatch_rules=(CertificateRef(id="rules", fingerprint=ROTATED),),
+    )
+
+    def observed(self, rules: tuple[tuple[str, str], ...] | None) -> NodeObservation:
+        return NodeObservation(
+            name="node-a",
+            status_ok=True,
+            certificates=(("example-net", WILDCARD),),
+            vpatch_rules=rules,
+        )
+
+    def seen(self, rules: tuple[tuple[str, str], ...] | None) -> ClusterObservation:
+        return ClusterObservation(nodes=(self.observed(rules),), vip_state=VipState.SINGLE_OWNER)
+
+    def test_only_the_same_file_is_current(self) -> None:
+        self.assertIs(self.TARGET.is_current(self.observed((("rules", ROTATED),))), True)
+        self.assertIs(self.TARGET.is_current(self.observed((("rules", UNRELATED),))), False)
+        self.assertIs(self.TARGET.is_current(self.observed(())), False)
+
+    def test_a_node_package_from_before_it_is_judged_on_the_rest(self) -> None:
+        self.assertIs(self.TARGET.is_current(self.observed(None)), True)
+        self.assertEqual(without_vpatch_support(self.seen(None), self.TARGET), ("node-a",))
+        self.assertEqual(without_vpatch_support(self.seen(()), self.TARGET), ())
+        self.assertEqual(without_vpatch_support(self.seen(None), ONE), ())
+
+    def test_a_node_without_the_file_stops_a_configuration_deploy(self) -> None:
+        (gap,) = certificate_gaps(self.seen(()), self.TARGET)
+
+        self.assertIs(gap.as_dict()["missing_vpatch_rules"], True)
+        self.assertIn("missing the virtual patches", gap.describe())
+
+    def test_an_older_file_does_not_stop_one(self) -> None:
+        self.assertEqual(certificate_gaps(self.seen((("rules", UNRELATED),)), self.TARGET), ())
+
+    def test_the_manager_reads_the_file_the_refresh_wrote(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertEqual(certificates.read_vpatch_rules(root), ())
+            (root / "vpatch").mkdir()
+            (root / "vpatch" / "rules.conf").write_bytes(b"SecRule A\n")
+            digest = hashlib.sha256(b"SecRule A\n").hexdigest()
+            self.assertEqual(
+                certificates.read_vpatch_rules(root),
+                (CertificateRef(id="rules", fingerprint=digest),),
+            )
+
+    def test_the_result_names_the_file(self) -> None:
+        self.assertEqual(
+            self.TARGET.result_fields()["target_vpatch_rules"],
+            [{"id": "rules", "fingerprint_sha256": ROTATED}],
+        )
+        self.assertNotIn("target_vpatch_rules", ONE.result_fields())
 
 
 class TheClustersBlocklistsCount(unittest.TestCase):

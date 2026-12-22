@@ -773,6 +773,7 @@ NODE_ACCOUNTED = {
     "/etc/sysctl.d": "read by the state export",
     "/etc/systemd/system": "systemd's directory; haprion-* and the drop-ins are listed",
     "/etc/systemd/system/haproxy.service.d": "removed when empty (DROPIN_DIRS)",
+    "/etc/tmpfiles.d": "systemd-tmpfiles' directory; Haprion's files in it are listed",
     "/etc/systemd/system/ipvsadm.service": "the mask, undone (MASKS)",
     "/etc/sysusers.d": "systemd's directory; Haprion's fragment is listed",
     "/root/.ssh": "root's; Haprion's keys in it are listed",

@@ -63,6 +63,12 @@
           "type": "array",
           "items": { "$ref": "#/$defs/certificate_target" }
         },
+        "target_vpatch_rules": {
+          "description": "The virtual patches the cluster's nodes carry (B628), one file by its SHA-256; absent when there are none.",
+          "type": "array",
+          "maxItems": 1,
+          "items": { "$ref": "#/$defs/certificate_target" }
+        },
         "converged": { "type": "boolean" },
         "override_used": { "type": "boolean" },
         "initial_summary": {

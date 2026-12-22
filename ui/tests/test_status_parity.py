@@ -21,7 +21,7 @@ from tests.test_dashboard import NOW, reading
 
 
 def broken_reading() -> Any:
-    """The single-owner reading with every finding there is: both engines stopped, a peer cut off."""
+    """The single-owner reading with every finding there is: every engine stopped, a peer cut off."""
 
     base = reading("done-single-owner.json")
     result = dict(base.result)
@@ -30,12 +30,18 @@ def broken_reading() -> Any:
         node["status"] = {
             **node["status"],
             "waf_engine": {"version": "0.9.0-4", "active": node["name"] != "node-a"},
+            "vpatch_engine": {"version": "0.9.0-4", "active": node["name"] != "node-a"},
             "dns_listener": {"version": "2.1.2-1pdns", "active": node["name"] != "node-a"},
             "peers": [{"name": peer, "connected": False}],
             "runtime": {"version": "3.2.9", "uptime_sec": 600},
         }
     result["nodes"] = nodes
-    result["summary"] = {**result["summary"], "waf_published": True, "dns_published": True}
+    result["summary"] = {
+        **result["summary"],
+        "waf_published": True,
+        "vpatch_published": True,
+        "dns_published": True,
+    }
     return base.__class__(
         cluster=base.cluster,
         observed_at=base.observed_at,
@@ -83,6 +89,12 @@ class ThreeReadersOneReading(unittest.TestCase):
         for published in (True, False, None):
             for key, summary_key, code, label in (
                 ("waf_engine", "waf_published", cluster_status.WAF_ENGINE_STOPPED, "WAF engine:"),
+                (
+                    "vpatch_engine",
+                    "vpatch_published",
+                    cluster_status.VPATCH_ENGINE_STOPPED,
+                    "Virtual patching:",
+                ),
                 (
                     "dns_listener",
                     "dns_published",

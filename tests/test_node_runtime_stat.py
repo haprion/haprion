@@ -385,6 +385,7 @@ class ReadingPackages(unittest.TestCase):
         namespace: dict[str, Any] = {
             "DNS_PACKAGE": "dnsdist",
             "WAF_PACKAGE": "haprion-coraza-spoa",
+            "VPATCH_PACKAGE": "haprion-vpatch-spoa",
             "package_version": installed.get,
         }
         exec(found.group(0), namespace)  # noqa: S102 - the file under test, read from disk
@@ -396,6 +397,7 @@ class ReadingPackages(unittest.TestCase):
                 "keepalived": None,
                 "dnsdist": None,
                 "waf_engine": None,
+                "vpatch_engine": None,
                 "openssl": "3.0.13-0ubuntu3.5",
             },
         )

@@ -77,6 +77,10 @@ AUTHORITY_VERB = "ca-pull"
 #
 BLOCKLIST_VERB = "blocklist-pull"
 #
+# The virtual patches (B628), with `--vpatch`.
+#
+VPATCH_VERB = "vpatch-pull"
+#
 # The most IDs one request may carry: the node's trigger wrapper refuses more
 # (`MAX_CERTIFICATES` in `install/node/haprion-cert-trigger`), and a test holds
 # the two numbers together. A cluster with more files is asked in batches.
@@ -137,6 +141,12 @@ def trigger_node(
         writer.write(f"WARNING: {node.name} runs a node package without blocklists; update it\n")
     else:
         requests.extend(_batches(BLOCKLIST_VERB, [ref.id for ref in target.blocklists]))
+    if target.vpatch_rules and node.status_ok and node.vpatch_rules is None:
+        writer.write(
+            f"WARNING: {node.name} runs a node package without virtual patching; update it\n"
+        )
+    else:
+        requests.extend(_batches(VPATCH_VERB, [ref.id for ref in target.vpatch_rules]))
     for request in requests:
         code = run_trigger(
             node_ssh.ssh_argv(identity.key, identity.user, node.mgmt_host, request),

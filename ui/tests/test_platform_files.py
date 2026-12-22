@@ -413,10 +413,13 @@ class TheListsAreTheSteps(unittest.TestCase):
         ),
         ("11-platform-retention", '"/etc/systemd/system/${timer}.${kind}"'): ("haprion-retention"),
         ("07-platform-services", '"/etc/systemd/system/haprion-blocklist-refresh.${kind}"'): (
-            "ALWAYS_TIMERS=(haprion-blocklist-refresh haprion-bmc-sweep)"
+            "ALWAYS_TIMERS=(haprion-blocklist-refresh haprion-vpatch-refresh haprion-bmc-sweep)"
+        ),
+        ("07-platform-services", '"/etc/systemd/system/haprion-vpatch-refresh.${kind}"'): (
+            "ALWAYS_TIMERS=(haprion-blocklist-refresh haprion-vpatch-refresh haprion-bmc-sweep)"
         ),
         ("07-platform-services", '"/etc/systemd/system/haprion-bmc-sweep.${kind}"'): (
-            "ALWAYS_TIMERS=(haprion-blocklist-refresh haprion-bmc-sweep)"
+            "ALWAYS_TIMERS=(haprion-blocklist-refresh haprion-vpatch-refresh haprion-bmc-sweep)"
         ),
         ("07-platform-services", "/etc/systemd/system/haprion-bmc-sweep.path"): (
             "examples/haprion-bmc-sweep.path.example"

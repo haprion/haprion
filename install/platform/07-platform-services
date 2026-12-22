@@ -357,6 +357,19 @@ systemctl daemon-reload
 systemctl enable --quiet --now haprion-blocklist-refresh.timer
 log "  enabled  haprion-blocklist-refresh.timer (every 15 minutes)"
 
+step "The virtual patching timer"
+#
+# B628: root fetches CrowdSec's virtual patches as Settings says in
+# /etc/haprion/virtual-patching, and does nothing while the feature is off.
+#
+for kind in service timer; do
+    install_file "/etc/systemd/system/haprion-vpatch-refresh.${kind}" root:root 644 \
+        "$(sed -e "s|@POLICY_PATHS@|${policy_paths}|" "examples/haprion-vpatch-refresh.${kind}.example")"
+done
+systemctl daemon-reload
+systemctl enable --quiet --now haprion-vpatch-refresh.timer
+log "  enabled  haprion-vpatch-refresh.timer (every 15 minutes)"
+
 #
 # B536: root asks every certificate's BMC what it serves, and installs the
 # current certificate where one answers with anything else.

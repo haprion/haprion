@@ -52,6 +52,7 @@ from haprion.deploy_plan import (
     unverified_certificates,
     warnings_for,
     without_blocklist_support,
+    without_vpatch_support,
 )
 from haprion.envelope import Message, envelope
 from haprion.helper_protocol import Lifeline
@@ -204,6 +205,10 @@ HAPROXY_FLOOR_NEXT_COMMAND = "sudo apt install --only-upgrade haproxy"
 # under that code.
 #
 BLOCKLISTS_NOT_SUPPORTED = "blocklists_not_supported"
+#
+# The same for a release that uses virtual patching (B628).
+#
+VPATCH_NOT_SUPPORTED = "vpatch_not_supported"
 
 
 @dataclass(frozen=True, slots=True)
@@ -831,6 +836,7 @@ def _certificate_preflight(
         not preflight.target.certificates
         and not preflight.target.authorities
         and not preflight.target.blocklists
+        and not preflight.target.vpatch_rules
     ):
         #
         # Nothing referenced, nothing to be behind on. Warning about nodes
@@ -860,19 +866,28 @@ def _certificate_preflight(
         )
         return DeployRun(exit_codes.BLOCKED, report)
 
-    unsupported = without_blocklist_support(observation, preflight.target)
-    if unsupported:
-        named = ", ".join(unsupported)
+    for unsupported, code, what in (
+        (
+            without_blocklist_support(observation, preflight.target),
+            BLOCKLISTS_NOT_SUPPORTED,
+            "names a blocklist, and {} runs a node package without blocklists",
+        ),
+        (
+            without_vpatch_support(observation, preflight.target),
+            VPATCH_NOT_SUPPORTED,
+            "uses virtual patching, and {} runs a node package without it",
+        ),
+    ):
+        if not unsupported:
+            continue
         reason = (
-            f"the release names a blocklist, and {named} runs a node package without blocklists; "
+            f"the release {what.format(', '.join(unsupported))}; "
             "update the node package there, then deploy again"
         )
-        writer.write(f"\nERROR: [{BLOCKLISTS_NOT_SUPPORTED}] {reason}\n")
+        writer.write(f"\nERROR: [{code}] {reason}\n")
         report.outcome = Outcome.BLOCKED
         report.final_summary = status.summary
-        report.error = Message(
-            code=BLOCKLISTS_NOT_SUPPORTED, message=reason, details={"nodes": list(unsupported)}
-        )
+        report.error = Message(code=code, message=reason, details={"nodes": list(unsupported)})
         return DeployRun(exit_codes.BLOCKED, report)
 
     for name, what in unverified_certificates(observation, preflight.target):

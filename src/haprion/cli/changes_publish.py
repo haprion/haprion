@@ -39,7 +39,7 @@ from haprion.candidate_validation import (
     validate_in_sandbox,
 )
 from haprion.cert_inventory import coverage_for
-from haprion.certificates import blocklist_names
+from haprion.certificates import CertificateError, blocklist_names, read_vpatch_rules
 from haprion.cli import managed_helper
 from haprion.cli.managed_helper import (
     SUDO,
@@ -489,6 +489,15 @@ def _read(
                     return geo.tree_reader(base, geo.location_database())
                 return geo.location_database()
 
+            def patches_ready() -> bool:
+                """Whether the refresh timer has written the cluster's rules (B628)."""
+
+                directory = policy.certificate_directory(cluster.cluster_id)
+                try:
+                    return directory is not None and bool(read_vpatch_rules(directory))
+                except CertificateError as exc:
+                    raise Refusal("changes_invalid", str(exc), exit_codes.FAILED) from exc
+
             held = HeldPorts()
             if objects or network is not None or regenerate:
                 held = held_ports.read(policy, cluster)
@@ -507,7 +516,16 @@ def _read(
                 said = held_ports.node_refusal(held, name, written, stored)
                 if said:
                     raise Refusal("changes_invalid", said, exit_codes.REFUSED)
-                starting |= held_ports.starting_needs(written, stored)
+                starts = held_ports.starting_needs(written, stored)
+                if "vpatch" in starts and not patches_ready():
+                    raise Refusal(
+                        "changes_invalid",
+                        f"No virtual patches have been fetched for {cluster.cluster_id} yet, so "
+                        f"{name} cannot start using them. Turn on Virtual patching under "
+                        "Settings; the first fetch takes a few minutes.",
+                        exit_codes.REFUSED,
+                    )
+                starting |= starts
             #
             # Not a refusal, but not silence either: a node that has not answered
             # may come up without what an object now needs, and every later release

@@ -34,13 +34,11 @@ comes back within reach replaces it as any fetch does.
 from __future__ import annotations
 
 import datetime as dt
-import os
-import stat
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from haprion import atomic_file, blocklist_store, blocklists, file_state
+from haprion import atomic_file, blocklist_store, blocklists, cluster_files, file_state
 from haprion.blocklist_store import ListState, Stored
 
 DIRECTORY = "blocklists"
@@ -50,15 +48,10 @@ Fetch = Callable[[blocklists.Definition, str], bytes]
 
 
 @dataclass(frozen=True)
-class ClusterTarget:
+class ClusterTarget(cluster_files.ClusterTarget):
     """Where one cluster's lists go, and the groups its exceptions may name."""
 
-    cluster: str
-    directory: Path
-    groups: Mapping[str, Sequence[str]]
-    uid: int
-    gid: int
-    mode: int
+    groups: Mapping[str, Sequence[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -166,22 +159,6 @@ def fetch_one(
     )
 
 
-def _secure_subdirectory(target: ClusterTarget) -> Path:
-    """`<cluster>/blocklists`, made like the cluster's directory; a link refused."""
-
-    directory = target.directory / DIRECTORY
-    if not file_state.exists(directory):
-        parent = target.directory.lstat()
-        directory.mkdir(mode=0o700)
-        os.chmod(directory, stat.S_IMODE(parent.st_mode) & 0o750)
-        if os.geteuid() == 0:
-            os.chown(directory, parent.st_uid, parent.st_gid)
-    found = directory.lstat()
-    if not stat.S_ISDIR(found.st_mode) or stat.S_ISLNK(found.st_mode):
-        raise blocklist_store.StoreError(f"{directory} is not a directory")
-    return directory
-
-
 def write_cluster(
     target: ClusterTarget,
     stored: Stored,
@@ -191,30 +168,19 @@ def write_cluster(
 ) -> Written:
     """One list's file in one cluster, with that cluster's exceptions out; written only if it differs.
 
-    `before_change` is told the cluster just before its file is replaced, so a
-    pass that dies after the write has already remembered that the nodes were
-    not sent the file (review 2026-11-13, BL08).
+    `before_change` is `cluster_files.write`'s.
     """
 
     item = stored.definition
     result = blocklists.subtract(networks, item.excepts, target.groups)
     content = blocklists.render(result.networks)
-    path = _secure_subdirectory(target) / f"{item.name}{blocklist_store.LIST_SUFFIX}"
-    try:
-        changed = path.read_bytes() != content
-    except FileNotFoundError:
-        changed = True
-    if changed:
-        if before_change is not None:
-            before_change(target.cluster)
-        owned = os.geteuid() == 0
-        atomic_file.write(
-            path,
-            content,
-            mode=target.mode,
-            uid=target.uid if owned else None,
-            gid=target.gid if owned else None,
-        )
+    changed = cluster_files.write(
+        target,
+        DIRECTORY,
+        f"{item.name}{blocklist_store.LIST_SUFFIX}",
+        content,
+        before_change=before_change,
+    )
     return Written(
         cluster=target.cluster,
         name=item.name,

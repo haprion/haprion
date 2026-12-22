@@ -37,7 +37,12 @@ from pathlib import Path
 from typing import BinaryIO, TextIO, cast
 
 from haprion import exit_codes, file_state, node_ssh
-from haprion.certificates import BLOCKLIST_DIRECTORY, CertificateError, target_for
+from haprion.certificates import (
+    BLOCKLIST_DIRECTORY,
+    VPATCH_DIRECTORY,
+    CertificateError,
+    target_for,
+)
 from haprion.cluster_lock import DEFAULT_LOCK_ROOT, LockBusy, hold
 from haprion.cluster_status import ClusterStatus, NodeStatus, parse_status
 from haprion.config import (
@@ -70,6 +75,7 @@ from haprion.status_collect import (
     read_references_published,
     read_target,
     read_traffic_published,
+    read_vpatch_published,
 )
 
 OPERATION = "deploy_cluster"
@@ -340,12 +346,19 @@ def main(
     directory = policy.certificate_directory(cluster.cluster_id)
     #
     # The blocklists the timer wrote for the cluster (B500) are checked the
-    # same way, so a cluster with lists and no certificate is checked too.
+    # same way, and so are the virtual patches (B628), so a cluster with
+    # either and no certificate is checked too.
     #
     checked = bool(
         cluster.certificate_ids
         or cluster.authority_ids
-        or (directory is not None and file_state.is_dir(directory / BLOCKLIST_DIRECTORY))
+        or (
+            directory is not None
+            and any(
+                file_state.is_dir(directory / name)
+                for name in (BLOCKLIST_DIRECTORY, VPATCH_DIRECTORY)
+            )
+        )
     )
     if checked and directory is None:
         preflight = CertificatePreflight(
@@ -449,6 +462,10 @@ def main(
                             certificates=None if named is None else named.certificates,
                             authorities=None if named is None else named.authorities,
                             blocklists=None if named is None else named.blocklists,
+                            vpatch=read_vpatch_published(
+                                Path(cluster.publish_path), cluster.node_path
+                            )
+                            is not False,
                         ),
                         referenced=referenced,
                         next_command=next_command,

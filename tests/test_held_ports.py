@@ -21,6 +21,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+import yaml
+
 from haprion import crs
 from haprion.cluster_status import StatusError, parse_status
 from haprion.config import Vip
@@ -227,6 +229,8 @@ def node_that_serves(**withheld: bool) -> dict[str, Any]:
     status = node_status({"active": True})
     if not withheld.get("waf"):
         status["waf_engine"] = {"version": "0.9.0", "active": True}
+    if not withheld.get("vpatch"):
+        status["vpatch_engine"] = {"version": "0.9.0", "active": True}
     if not withheld.get("dns"):
         status["dns_listener"] = {"version": "2.0.0", "active": True}
     status["ipvs"] = {"included": not withheld.get("syslog")}
@@ -247,6 +251,11 @@ class TheNodesSayWhatTheyServe(unittest.TestCase):
         self.assertEqual(
             held.lacking, {"waf": ("node-b",), "dns": ("node-b",), "syslog": ("node-b",)}
         )
+
+    def test_the_two_waf_engines_are_told_apart(self) -> None:
+        held = from_status(two_nodes(node_that_serves(vpatch=True)))
+
+        self.assertEqual(held.lacking, {"vpatch": ("node-b",)})
 
     def test_a_node_that_serves_everything_lacks_nothing(self) -> None:
         self.assertEqual(from_status(two_nodes(node_that_serves())).lacking, {})
@@ -453,6 +462,36 @@ backends:
         self.assertEqual(answer["error"]["code"], "changes_invalid")
         self.assertIn("dnsdist is not installed on node-b", answer["error"]["message"])
         self.assertEqual(head, "same")
+
+    def test_virtual_patching_waits_until_the_cluster_has_its_rules(self) -> None:
+        patched = proxy("agent", "agent.example.com").replace(
+            "routes:", "waf: {mode: 'off', virtual_patching: block}\nroutes:"
+        )
+        with tempfile.TemporaryDirectory() as raw, mock.patch("haprion.held_ports.read") as read:
+            read.return_value = HeldPorts()
+            root = Path(raw)
+            path = self.runtime(root)
+            policy = yaml.safe_load(path.read_text())
+            policy["certificate_root"] = str(root / "certdist")
+            path.write_text(yaml.safe_dump(policy), encoding="utf-8")
+            directory = root / "certdist" / "vpatch"
+            directory.mkdir(parents=True)
+            self.seed()
+            head = self.head()
+
+            code, answer, _ = self.publish_objects(path, self.request(objects={"agent": patched}))
+
+            self.assertEqual((code, answer["error"]["code"]), (65, "changes_invalid"))
+            self.assertIn(
+                "No virtual patches have been fetched for alpha", answer["error"]["message"]
+            )
+            self.assertEqual(self.head(), head)
+
+            (directory / "rules.conf").write_text("SecRule A\n", encoding="utf-8")
+            code, answer, _ = self.publish_objects(path, self.request(objects={"agent": patched}))
+
+            self.assertEqual(code, 0, answer)
+            self.assertNotEqual(self.head(), head)
 
     def test_a_waf_object_is_refused_and_a_plain_one_is_published(self) -> None:
         waf = proxy("agent", "agent.example.com").replace("routes:", "waf: {}\nroutes:")

@@ -102,11 +102,15 @@ ensure_worker_directories() {
     ensure_dir /etc/haprion/dns-profiles root:root 700
     # The blocklists' definitions (B500), written by the apply helper.
     ensure_dir /etc/haprion/blocklists root:root 700
+    # Whether the virtual patches are fetched, and how often (B628).
+    ensure_dir /etc/haprion/virtual-patching root:root 700
     # The path lists (B532), written by their apply helper; every publish reads them.
     ensure_dir /etc/haprion/path-lists root:root 700
     # The timer's last good lists and state (B500), the one place its sandbox
     # writes outside the policy's roots.
     ensure_dir /var/lib/haprion/blocklists root:root 755
+    # And the virtual patches' (B628).
+    ensure_dir /var/lib/haprion/virtual-patching root:root 755
     #
     # Where the helpers behind sockets keep their answers for recovery (B367):
     # root's, read by the worker. Not in the worker's ReadWritePaths - it only

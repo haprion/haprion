@@ -944,6 +944,59 @@ class CertificatePreflightTests(HelperFixture):
         self.assertEqual(self.triggered, ["node-b", "node-a"])
         self.assertEqual(assert_contract("haprion-deploy", out)["outcome"], "done")
 
+    def publish_vpatch_use(self, *, used: bool) -> Path:
+        """A cluster holding the virtual patches, and a release that does or does not use them."""
+
+        policy_path = self.runtime(distributed=REFERENCED)
+        (self.root / "certdist" / "vpatch").mkdir()
+        (self.root / "certdist" / "vpatch" / "rules.conf").write_bytes(b"SecRule A\n")
+        if used:
+            release = self.root / "published" / "alpha" / "current"
+            waf = next(release.iterdir()) / "waf"
+            waf.mkdir(exist_ok=True)
+            (waf / "vpatch.yaml").write_text("applications: []\n", encoding="utf-8")
+        for node in self.cluster.nodes:
+            node.certificates = tuple((i, fingerprint(i)) for i in REFERENCED)
+            node.vpatch_rules = ()
+        return policy_path
+
+    def test_virtual_patches_the_release_does_not_use_do_not_block_the_deploy(self) -> None:
+        policy_path = self.publish_vpatch_use(used=False)
+        for node in self.cluster.nodes:
+            node.vpatch_rules = None
+
+        code, out, _ = self.run_helper(request(json=True), policy_path=policy_path)
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.triggered, ["node-b", "node-a"])
+
+    def test_a_release_that_uses_them_waits_for_a_node_that_lacks_them(self) -> None:
+        policy_path = self.publish_vpatch_use(used=True)
+
+        code, out, _ = self.run_helper(request(json=True), policy_path=policy_path)
+
+        self.assertEqual(code, exit_codes.BLOCKED, out)
+        self.assertEqual(self.triggered, [])
+        document = assert_contract("haprion-deploy", out)
+        self.assertEqual(document["error"]["code"], "certificates_not_deployed")
+        self.assertEqual(
+            [node["missing_vpatch_rules"] for node in document["error"]["details"]["nodes"]],
+            [True, True],
+        )
+
+    def test_a_release_that_uses_them_is_refused_on_a_node_package_from_before(self) -> None:
+        policy_path = self.publish_vpatch_use(used=True)
+        for node in self.cluster.nodes:
+            node.vpatch_rules = None
+
+        code, out, _ = self.run_helper(request(json=True), policy_path=policy_path)
+
+        self.assertEqual(code, exit_codes.BLOCKED, out)
+        self.assertEqual(self.triggered, [])
+        document = assert_contract("haprion-deploy", out)
+        self.assertEqual(document["error"]["code"], "vpatch_not_supported")
+        self.assertEqual(document["error"]["details"]["nodes"], ["node-a", "node-b"])
+
     def test_the_human_mode_names_the_command_to_run_next(self) -> None:
         self.carry("example.com")
 

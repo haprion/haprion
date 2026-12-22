@@ -145,9 +145,9 @@ func (it item) convert(name string, conf *strings.Builder, seen map[uint32]bool)
 	if it.Name != name {
 		return e, errors.New("name does not match collection")
 	}
-	for _, s := range it.Labels.Classification {
-		if strings.HasPrefix(strings.ToUpper(s), "CVE.CVE-") {
-			e.CVEs = append(e.CVEs, strings.ToUpper(s[4:]))
+	for _, class := range it.Labels.Classification {
+		if strings.HasPrefix(strings.ToUpper(class), "CVE.CVE-") {
+			e.CVEs = append(e.CVEs, strings.ToUpper(class[4:]))
 		}
 	}
 	var c chain
@@ -190,48 +190,64 @@ func (it item) convert(name string, conf *strings.Builder, seen map[uint32]bool)
 	return e, nil
 }
 
-func run(collection, dir, out string) error {
+type index struct {
+	Version int     `json:"schema_version"`
+	Rules   []entry `json:"rules"`
+}
+
+// collect converts every patch the collection names: the rules, what they are, and
+// the names in the collection that are not patches.
+func collect(collection, dir string) (string, index, []string, error) {
+	var conf strings.Builder
+	found := index{1, []entry{}}
+	skipped := []string{}
 	var list struct {
 		Items []string `yaml:"appsec-rules"`
 	}
 	if err := read(collection, &list, false); err != nil {
-		return fmt.Errorf("%s: %w", collection, err)
+		return "", found, nil, fmt.Errorf("%s: %w", collection, err)
 	}
 	if list.Items == nil || len(list.Items) > maxItems {
-		return fmt.Errorf("%s: missing appsec-rules or over 2000 items", collection)
+		return "", found, nil, fmt.Errorf("%s: missing appsec-rules or over 2000 items", collection)
 	}
-	var conf strings.Builder
 	seen := map[uint32]bool{}
-	index := struct {
-		Version int     `json:"schema_version"`
-		Rules   []entry `json:"rules"`
-	}{1, []entry{}}
 	size := len(`{"schema_version":1,"rules":[]}`)
 	for _, name := range list.Items {
 		if !hubName.MatchString(name) {
-			fmt.Printf("skipped %q\n", name)
+			skipped = append(skipped, name)
 			continue
 		}
 		var it item
 		if err := read(filepath.Join(dir, name+".yaml"), &it, true); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return "", found, nil, fmt.Errorf("%s: %w", name, err)
 		}
 		e, err := it.convert(name, &conf, seen)
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return "", found, nil, fmt.Errorf("%s: %w", name, err)
 		}
 		data, _ := json.Marshal(e)
-		if len(index.Rules) > 0 {
+		if len(found.Rules) > 0 {
 			size++
 		}
 		size += len(data)
 		if size+conf.Len() > maxOutput {
-			return fmt.Errorf("%s: output exceeds 4 MiB", name)
+			return "", found, nil, fmt.Errorf("%s: output exceeds 4 MiB", name)
 		}
-		index.Rules = append(index.Rules, e)
+		found.Rules = append(found.Rules, e)
 	}
-	sort.Slice(index.Rules, func(i, j int) bool { return index.Rules[i].Name < index.Rules[j].Name })
-	data, _ := json.Marshal(index)
+	sort.Slice(found.Rules, func(i, j int) bool { return found.Rules[i].Name < found.Rules[j].Name })
+	return conf.String(), found, skipped, nil
+}
+
+func run(collection, dir, out string) error {
+	conf, found, skipped, err := collect(collection, dir)
+	if err != nil {
+		return err
+	}
+	for _, name := range skipped {
+		fmt.Printf("skipped %q\n", name)
+	}
+	data, _ := json.Marshal(found)
 	if err := os.MkdirAll(out, 0755); err != nil {
 		return err
 	}
@@ -241,7 +257,7 @@ func run(collection, dir, out string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	for file, content := range map[string][]byte{"rules.conf": []byte(conf.String()), "rules.json": data} {
+	for file, content := range map[string][]byte{"rules.conf": []byte(conf), "rules.json": data} {
 		if err := os.WriteFile(filepath.Join(tmp, file), content, 0644); err != nil {
 			return err
 		}
@@ -258,11 +274,16 @@ func run(collection, dir, out string) error {
 }
 
 func main() {
-	if len(os.Args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: convert <collection.yaml> <rules directory> <output directory>")
-		os.Exit(1)
+	var err error
+	switch {
+	case len(os.Args) == 4:
+		err = run(os.Args[1], os.Args[2], os.Args[3])
+	case len(os.Args) == 3 && os.Args[1] == "prepare":
+		err = prepare(os.Args[2], os.Stdout)
+	default:
+		err = errors.New("usage: convert <collection.yaml> <rules directory> <output directory> | convert prepare <directory>")
 	}
-	if err := run(os.Args[1], os.Args[2], os.Args[3]); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, strings.Join(strings.Fields(err.Error()), " "))
 		os.Exit(1)
 	}

@@ -289,6 +289,30 @@
           },
           "additionalProperties": false
         },
+        "vpatch_engine": {
+          "description": "The virtual patching engine (B628), as `waf_engine` is told: the installed package's version, null when it is not installed, and whether a release that uses it has started it. Absent from nodes installed before it was reported.",
+          "type": "object",
+          "required": ["version", "active"],
+          "properties": {
+            "version": { "type": ["string", "null"], "maxLength": 64 },
+            "active": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "vpatch_rules": {
+          "description": "The virtual patches the node carries (B628), one file, by its SHA-256. Empty when there are none, or when the file is installed and the engine has not taken it. Absent from nodes installed before it was reported.",
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "fingerprint_sha256"],
+            "properties": {
+              "id": { "const": "rules" },
+              "fingerprint_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            },
+            "additionalProperties": false
+          }
+        },
         "dns_listener": {
           "description": "dnsdist, which serves the cluster's dns listeners (B249): the installed package's version, null when it is not installed, and whether a release with a listener has started it. Absent from nodes installed before it was reported, which the interface treats as a node without it.",
           "type": "object",
@@ -386,13 +410,14 @@
           "additionalProperties": false
         },
         "packages": {
-          "description": "Installed versions of the packages beside HAProxy's process, as dpkg reports them (26-10-09): HAProxy's own package, keepalived, dnsdist, the WAF engine and the OpenSSL library HAProxy links (libssl3t64, or libssl3). Null where a package is not installed; absent from a node reporting before it. Compared across a cluster's nodes in dpkg's order.",
+          "description": "Installed versions of the packages beside HAProxy's process, as dpkg reports them (26-10-09): HAProxy's own package, keepalived, dnsdist, the WAF engine, the virtual patching engine and the OpenSSL library HAProxy links (libssl3t64, or libssl3). Null where a package is not installed; absent from a node reporting before it. Compared across a cluster's nodes in dpkg's order.",
           "type": "object",
           "properties": {
             "haproxy": { "type": ["string", "null"], "maxLength": 64 },
             "keepalived": { "type": ["string", "null"], "maxLength": 64 },
             "dnsdist": { "type": ["string", "null"], "maxLength": 64 },
             "waf_engine": { "type": ["string", "null"], "maxLength": 64 },
+            "vpatch_engine": { "type": ["string", "null"], "maxLength": 64 },
             "openssl": { "type": ["string", "null"], "maxLength": 64 }
           },
           "additionalProperties": false
@@ -755,6 +780,10 @@
         },
         "waf_published": {
           "description": "Whether the published release carries WAF rules (`waf/`), so whether each node's WAF engine should be running (review 2026-10-04 F3). Absent when the published tree could not be read, and from an engine older than the field.",
+          "type": "boolean"
+        },
+        "vpatch_published": {
+          "description": "Whether the published release uses virtual patching (B628), which its engine is started for. Absent when the release could not be read.",
           "type": "boolean"
         },
         "dns_published": {

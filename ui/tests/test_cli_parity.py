@@ -582,6 +582,9 @@ NOT_COMMANDS: dict[str, str] = {
     "haprion-blocklist-refresh": (
         "a pass the timer runs (B500); Settings shows its state, which the poller reads"
     ),
+    "haprion-vpatch-refresh": (
+        "a pass the timer runs (B628); Settings shows its state, which the poller reads"
+    ),
     "haprion-bmc-sweep": (
         "a pass the timer runs (B536); the certificate row shows its state, which the poller reads"
     ),

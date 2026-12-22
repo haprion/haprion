@@ -115,6 +115,10 @@ class NodeObservation:
     #
     blocklists: tuple[tuple[str, str], ...] | None = None
     #
+    # The virtual patches (B628), the same way: one file, or none.
+    #
+    vpatch_rules: tuple[tuple[str, str], ...] | None = None
+    #
     # The chain fingerprint (id, chain) of each certificate that reported one.
     # Empty for a node from before the field: its certificates are then
     # compared by the leaf alone, as they were.
@@ -275,6 +279,11 @@ class CertificateTarget:
     # certificates do, with the same key, and need no configuration version.
     #
     blocklists: tuple[CertificateRef, ...] = ()
+    #
+    # The virtual patches (B628), one file the refresh timer wrote. They go the
+    # blocklists' way and are judged as they are.
+    #
+    vpatch_rules: tuple[CertificateRef, ...] = ()
 
     def is_current(self, node: NodeObservation) -> bool | None:
         if node.certificates is None:
@@ -291,6 +300,7 @@ class CertificateTarget:
         chains = dict(node.chains)
         held = dict(node.authorities or ())
         lists = dict(node.blocklists or ())
+        patches = dict(node.vpatch_rules or ())
         return (
             all(ref.matches(carried.get(ref.id), chains.get(ref.id)) for ref in self.certificates)
             and all(held.get(ref.id) == ref.fingerprint for ref in self.authorities)
@@ -304,6 +314,10 @@ class CertificateTarget:
                 #
                 node.blocklists is None
                 or all(lists.get(ref.id) == ref.fingerprint for ref in self.blocklists)
+            )
+            and (
+                node.vpatch_rules is None
+                or all(patches.get(ref.id) == ref.fingerprint for ref in self.vpatch_rules)
             )
         )
 
@@ -323,6 +337,10 @@ class CertificateTarget:
         if self.blocklists:
             fields["target_blocklists"] = [
                 {"id": ref.id, "fingerprint_sha256": ref.fingerprint} for ref in self.blocklists
+            ]
+        if self.vpatch_rules:
+            fields["target_vpatch_rules"] = [
+                {"id": ref.id, "fingerprint_sha256": ref.fingerprint} for ref in self.vpatch_rules
             ]
         return fields
 
@@ -357,6 +375,11 @@ class CertificateGap:
     # next deploy replaces without a version.
     #
     missing_blocklists: tuple[str, ...] = ()
+    #
+    # And the virtual patches (B628), for the same reasons: without them the
+    # node refuses the release, and an older version is still a version.
+    #
+    missing_vpatch_rules: bool = False
 
     def as_dict(self) -> dict[str, object]:
         document: dict[str, object] = {
@@ -369,6 +392,8 @@ class CertificateGap:
             document["stale_authorities"] = list(self.stale_authorities)
         if self.missing_blocklists:
             document["missing_blocklists"] = list(self.missing_blocklists)
+        if self.missing_vpatch_rules:
+            document["missing_vpatch_rules"] = True
         return document
 
     def describe(self) -> str:
@@ -383,6 +408,8 @@ class CertificateGap:
             parts.append(f"stale CA {', '.join(self.stale_authorities)}")
         if self.missing_blocklists:
             parts.append(f"missing blocklist {', '.join(self.missing_blocklists)}")
+        if self.missing_vpatch_rules:
+            parts.append("missing the virtual patches")
         return f"{self.node} ({'; '.join(parts)})"
 
 
@@ -442,7 +469,15 @@ def certificate_gaps(
             )
         if node.blocklists is not None:
             missing_blocklists, _ = _behind(node.blocklists, certificates.blocklists)
-        if missing or stale or missing_authorities or stale_authorities or missing_blocklists:
+        missing_vpatch_rules = bool(certificates.vpatch_rules) and node.vpatch_rules == ()
+        if (
+            missing
+            or stale
+            or missing_authorities
+            or stale_authorities
+            or missing_blocklists
+            or missing_vpatch_rules
+        ):
             gaps.append(
                 CertificateGap(
                     node=node.name,
@@ -451,6 +486,7 @@ def certificate_gaps(
                     missing_authorities=missing_authorities,
                     stale_authorities=stale_authorities,
                     missing_blocklists=missing_blocklists,
+                    missing_vpatch_rules=missing_vpatch_rules,
                 )
             )
     return tuple(gaps)
@@ -489,6 +525,16 @@ def without_blocklist_support(
     if not certificates.blocklists:
         return ()
     return tuple(node.name for node in observation.usable if node.blocklists is None)
+
+
+def without_vpatch_support(
+    observation: ClusterObservation, certificates: CertificateTarget
+) -> tuple[str, ...]:
+    """The readable nodes whose package is from before virtual patching (B628), which the release uses."""
+
+    if not certificates.vpatch_rules:
+        return ()
+    return tuple(node.name for node in observation.usable if node.vpatch_rules is None)
 
 
 @dataclass(frozen=True, slots=True)

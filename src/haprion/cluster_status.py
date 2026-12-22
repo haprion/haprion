@@ -191,6 +191,10 @@ class NodeStatus:
     #
     blocklists: tuple[tuple[str, str], ...] | None = None
     #
+    # The virtual patches it carries (B628), the same way: one file, or none.
+    #
+    vpatch_rules: tuple[tuple[str, str], ...] | None = None
+    #
     # The certificates' chain fingerprints as the node reports them, as (id,
     # chain) for each one that did. Empty on a node whose status script
     # predates the field; its certificates are then judged by the leaf alone.
@@ -216,6 +220,7 @@ class NodeStatus:
     # on a node that gave no usable answer.
     #
     waf_engine_installed: bool | None = None
+    vpatch_engine_installed: bool | None = None
     dns_listener_installed: bool | None = None
     #
     # The HAProxy a deploy holds to `haproxy_versions.FLOOR` (26-12-04): the
@@ -261,6 +266,7 @@ class ClusterStatus:
                     certificates=node.certificates,
                     authorities=node.authorities,
                     blocklists=node.blocklists,
+                    vpatch_rules=node.vpatch_rules,
                     chains=node.chains,
                 )
                 for node in self.nodes
@@ -757,6 +763,7 @@ def _node(entry: Mapping[str, Any]) -> NodeStatus:
         certificates=_certificates(status),
         authorities=_certificates(status, "authorities"),
         blocklists=_certificates(status, "blocklists"),
+        vpatch_rules=_certificates(status, "vpatch_rules"),
         chains=_chains(status),
         servers=_servers(status),
         frontends=_frontends(status),
@@ -765,6 +772,7 @@ def _node(entry: Mapping[str, Any]) -> NodeStatus:
         wildcard_listeners=_wildcard_listeners(status),
         traffic_stream_reported=("traffic_stream" in status) if usable else None,
         waf_engine_installed=_installed(status, "waf_engine") if usable else None,
+        vpatch_engine_installed=_installed(status, "vpatch_engine") if usable else None,
         dns_listener_installed=_installed(status, "dns_listener") if usable else None,
         haproxy_version=(
             _text(_mapping(status.get("runtime")).get("version"))
@@ -858,6 +866,7 @@ def keepalived_state(keepalived: Any) -> str | None:
 NO_ANSWER = "SSH gave no answer within"
 
 WAF_ENGINE_STOPPED = "waf_engine_stopped"
+VPATCH_ENGINE_STOPPED = "vpatch_engine_stopped"
 DNS_LISTENER_STOPPED = "dns_listener_stopped"
 COUNTERS_NOT_SHARED = "counters_not_shared"
 
@@ -865,7 +874,12 @@ COUNTERS_NOT_SHARED = "counters_not_shared"
 # Every code in this tuple is a finding `node_findings` or `counter_findings`
 # can return, and so one `haprion-status` and the interface both read.
 #
-FINDING_CODES = (WAF_ENGINE_STOPPED, DNS_LISTENER_STOPPED, COUNTERS_NOT_SHARED)
+FINDING_CODES = (
+    WAF_ENGINE_STOPPED,
+    VPATCH_ENGINE_STOPPED,
+    DNS_LISTENER_STOPPED,
+    COUNTERS_NOT_SHARED,
+)
 
 #
 # The codes the status helper writes in its envelope's warnings that are not
@@ -913,7 +927,7 @@ def _engine_stopped(entry: Mapping[str, Any], key: str, published: object) -> bo
 def node_findings(entry: Mapping[str, Any], summary: Mapping[str, Any]) -> tuple[Finding, ...]:
     """What is wrong with one node that answered, from its own status and the cluster's summary.
 
-    Both engines are the same kind of fault: while one is stopped, what the
+    The engines are all the same kind of fault: while one is stopped, what the
     release serves through it is not served, and a stopped dnsdist on the node
     that holds the VIP answers nothing at all (D11-02).
     """
@@ -923,6 +937,15 @@ def node_findings(entry: Mapping[str, Any], summary: Mapping[str, Any]) -> tuple
         found.append(
             Finding(
                 WAF_ENGINE_STOPPED, "warning", "WAF engine stopped", "The WAF engine is not running"
+            )
+        )
+    if _engine_stopped(entry, "vpatch_engine", summary.get("vpatch_published")):
+        found.append(
+            Finding(
+                VPATCH_ENGINE_STOPPED,
+                "warning",
+                "Virtual patching stopped",
+                "The virtual patching engine is not running",
             )
         )
     if _engine_stopped(entry, "dns_listener", summary.get("dns_published")):

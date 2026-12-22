@@ -171,8 +171,10 @@ KEEPALIVED_MARK = "# Written by Haprion - a deploy replaces this file."
 FIXED_PATHS = (
     "/etc/tmpfiles.d/haprion-waf.conf",
     "/etc/tmpfiles.d/haprion-waf-engine.conf",
+    "/etc/tmpfiles.d/haprion-vpatch.conf",
     "/etc/tmpfiles.d/haprion-dns.conf",
     f"{SYSTEMD}/coraza-spoa.service.d/haprion.conf",
+    f"{SYSTEMD}/vpatch-spoa.service.d/haprion.conf",
     f"{SYSTEMD}/dnsdist.service.d/haprion.conf",
     f"{SYSTEMD}/haproxy.service.d/haprion-server-state.conf",
     "/etc/sudoers.d/haprion-node",
@@ -201,16 +203,18 @@ FIXED_PATHS = (
     "/etc/haproxy/releases",
     "/etc/haproxy/certs",
     "/etc/haproxy/blocklists",
+    "/etc/haproxy/vpatch",
     "/etc/haproxy/current",
     "/etc/keepalived/addresses.conf",
     "/etc/keepalived/ipvs.conf",
 )
 #
-# Found by pattern: the WAF engine's journal namespace, rsyslog's disk queues
+# Found by pattern: the WAF engines' journal namespaces, rsyslog's disk queues
 # for external receivers (named haprion-<receiver>, under its work directory).
 #
 PATTERNS = (
     "/var/log/journal/*.haprion-waf",
+    "/var/log/journal/*.haprion-vpatch",
     "/var/spool/rsyslog/haprion-*",
     "/var/lib/rsyslog/haprion-*",
 )
@@ -218,13 +222,29 @@ PATTERNS = (
 # Step 4 points these at the release; with the release gone they point nowhere.
 #
 RELEASE_LINKS = ("haproxy.cfg", "conf.d", "maps", "waf", "dns")
-SERVICES = ("keepalived.service", "haproxy.service", "dnsdist.service", "coraza-spoa.service")
+SERVICES = (
+    "keepalived.service",
+    "haproxy.service",
+    "dnsdist.service",
+    "coraza-spoa.service",
+    "vpatch-spoa.service",
+)
 #
 # Masks the steps or a test-mode restore set; each is undone only if it is one.
 #
 MASKS = ("ipvsadm.service", "keepalived.service")
-DROPIN_DIRS = ("coraza-spoa.service.d", "dnsdist.service.d", "haproxy.service.d")
-PACKAGES = ("haprion-node", "haprion-coraza-spoa", "haprion-archive-keyring")
+DROPIN_DIRS = (
+    "coraza-spoa.service.d",
+    "vpatch-spoa.service.d",
+    "dnsdist.service.d",
+    "haproxy.service.d",
+)
+PACKAGES = (
+    "haprion-node",
+    "haprion-coraza-spoa",
+    "haprion-vpatch-spoa",
+    "haprion-archive-keyring",
+)
 SOURCES = ("/etc/apt/sources.list.d/haprion.sources",)
 SHARED_PACKAGES = ("haproxy", "keepalived", "dnsdist", "ipvsadm")
 SHARED_SOURCES = (

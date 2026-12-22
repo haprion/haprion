@@ -12,7 +12,7 @@ rollback still catches the collision, and a node that is down must not block
 every change to the cluster. Its ports are simply not checked there, and the
 publish says so when an object starts to need what only a node can have.
 
-The same reading says what each node that answered can serve: the WAF engine,
+The same reading says what each node that answered can serve: the WAF engines,
 dnsdist, the syslog objects' file. An object that needs one a node lacks is
 refused here, for the terminal, the page and the API alike (K04, 26-11-05).
 """
@@ -38,7 +38,7 @@ class HeldPorts:
 
     held: Mapping[tuple[str, int], Holders] = field(default_factory=dict)
     lacking: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    """Per feature (`waf`, `dns`, `syslog`), the nodes that answered and cannot serve it."""
+    """Per feature (`waf`, `vpatch`, `dns`, `syslog`), the nodes that answered and cannot serve it."""
     unchecked: tuple[str, ...] = ()
     """The nodes nothing was read from - all of them when the reading failed altogether."""
     unchecked_reason: str | None = None
@@ -59,6 +59,7 @@ def from_status(status: ClusterStatus) -> HeldPorts:
     lacking: dict[str, tuple[str, ...]] = {}
     for feature, attribute in (
         ("waf", "waf_engine_installed"),
+        ("vpatch", "vpatch_engine_installed"),
         ("dns", "dns_listener_installed"),
         ("syslog", "ipvs_included"),
     ):
@@ -103,13 +104,15 @@ def _joined(names: tuple[str, ...]) -> str:
 
 
 def _needs(proxy: Proxy | None) -> frozenset[str]:
-    """The node features an object needs: the WAF engine, dnsdist, the syslog file."""
+    """The node features an object needs: the WAF engines, dnsdist, the syslog file."""
 
     if proxy is None:
         return frozenset()
     found = set()
     if proxy.inspected is not None:
         found.add("waf")
+    if proxy.patched is not None:
+        found.add("vpatch")
     if proxy.listen.protocol in ("dns", "syslog"):
         found.add(proxy.listen.protocol)
     return frozenset(found)
@@ -121,7 +124,12 @@ def starting_needs(written: Proxy, stored: Proxy | None) -> frozenset[str]:
     return _needs(written) - _needs(stored)
 
 
-FEATURES = {"waf": "the WAF engine", "dns": "dnsdist", "syslog": "the syslog file's include"}
+FEATURES = {
+    "waf": "the WAF engine",
+    "vpatch": "the virtual patching engine",
+    "dns": "dnsdist",
+    "syslog": "the syslog file's include",
+}
 
 
 def unchecked_warning(
@@ -159,6 +167,11 @@ def node_refusal(held: HeldPorts, name: str, written: Proxy, stored: Proxy | Non
     if "waf" in starting and (nodes := held.lacking.get("waf")):
         return (
             f"The WAF engine is not installed on {_joined(nodes)}, so {name} cannot start using it."
+        )
+    if "vpatch" in starting and (nodes := held.lacking.get("vpatch")):
+        return (
+            f"The virtual patching engine is not installed on {_joined(nodes)}, so {name} cannot "
+            "start using it."
         )
     if "dns" in starting and (nodes := held.lacking.get("dns")):
         return f"{name} is a DNS object and dnsdist is not installed on {_joined(nodes)}."

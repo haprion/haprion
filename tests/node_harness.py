@@ -92,6 +92,10 @@ class FakeNode:
     #
     blocklists: tuple[tuple[str, str], ...] | None = None
     #
+    # And the virtual patches under `vpatch_rules` (B628).
+    #
+    vpatch_rules: tuple[tuple[str, str], ...] | None = None
+    #
     # How this node stands on the keepalived address list its release carries.
     # A release activates HAProxy and the addresses in two steps, so the node
     # can be on the new release with the old list - the state the release hash
@@ -163,6 +167,11 @@ class FakeNode:
             "certificates": self._certificates(),
             **({} if self.authorities is None else {"authorities": self._listed(self.authorities)}),
             **({} if self.blocklists is None else {"blocklists": self._listed(self.blocklists)}),
+            **(
+                {}
+                if self.vpatch_rules is None
+                else {"vpatch_rules": self._listed(self.vpatch_rules)}
+            ),
             **({} if self.peers is None else {"peers": self.peers}),
             **({"traffic_stream": None} if self.reports_traffic_stream else {}),
             **(

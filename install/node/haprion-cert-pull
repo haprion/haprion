@@ -86,6 +86,7 @@ CA_PENDING="/run/haprion-ca-pull.pending"
 # running HAProxy.
 #
 BLOCKLIST_PENDING="/run/haprion-blocklist-pull.pending"
+PULL_DEPLOY="/usr/sbin/haprion-pull-deploy"
 
 ID_PATTERN='^[a-z0-9][a-z0-9._-]{0,254}$'
 
@@ -110,18 +111,26 @@ fail() {
 # with the cluster's exceptions taken out - and swapped into the running
 # HAProxy through the admin socket, without a reload.
 #
+# `--vpatch` (B628): the virtual patches, one file named `rules`, from `vpatch/`
+# under the same directory. haprion-pull-deploy puts them in force, without
+# touching HAProxy.
+#
 AUTHORITY=0
 BLOCKLIST=0
+VPATCH=0
 if [[ "${1:-}" == "--authority" ]]; then
     AUTHORITY=1
     shift
 elif [[ "${1:-}" == "--blocklist" ]]; then
     BLOCKLIST=1
     shift
+elif [[ "${1:-}" == "--vpatch" ]]; then
+    VPATCH=1
+    shift
 fi
 
 (( $# > 0 )) || {
-    echo "Usage: haprion-cert-pull [--authority | --blocklist] <id> [...]" >&2
+    echo "Usage: haprion-cert-pull [--authority | --blocklist | --vpatch] <id> [...]" >&2
     exit 64
 }
 
@@ -439,6 +448,40 @@ pull_blocklists() {
 
 if (( BLOCKLIST )); then
     pull_blocklists "$@"
+fi
+
+#
+# The virtual patches. The manager's converter writes one directive to a line and
+# no other than SecRule, at most 4 MiB; anything else is not that file, and the
+# engine reads it as root's.
+#
+VPATCH_MAX_BYTES=4194304
+
+pull_vpatch_rules() {
+    local work
+    [[ "$*" == "rules" ]] || fail "the virtual patches are one file, named rules"
+    work="$(mktemp -d -t haproxy-vpatch.XXXXXX)"
+    # shellcheck disable=SC2064 # the path is fixed now, on purpose
+    trap "rm -rf '${work}'" EXIT
+    log "Fetching the virtual patches..."
+    rsync -t --timeout=120 \
+        -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o UpdateHostKeys=no" \
+        "${REMOTE_USER}@${MANAGER}:vpatch/rules.conf" \
+        "${work}/rules.conf" \
+        || fail "the virtual patches could not be fetched"
+    [[ -s "${work}/rules.conf" ]] || fail "the virtual patches are an empty file; refused"
+    (( $(stat -c %s "${work}/rules.conf") <= VPATCH_MAX_BYTES )) \
+        || fail "the virtual patches are larger than they can be; refused"
+    if LC_ALL=C grep -qv '^SecRule ' "${work}/rules.conf"; then
+        fail "the virtual patches hold a line that is not a rule; refused"
+    fi
+    "$PULL_DEPLOY" --vpatch-rules "${work}/rules.conf" || exit 1
+    log "Virtual patches deployed."
+    exit 0
+}
+
+if (( VPATCH )); then
+    pull_vpatch_rules "$@"
 fi
 
 #

@@ -28,6 +28,7 @@ from haprion import haproxy_versions, log_forwarding, node_package, node_resourc
 from haprion.cli.caller import timed_out, usage, without_answer
 from haprion.cluster_status import (
     DNS_LISTENER_STOPPED,
+    VPATCH_ENGINE_STOPPED,
     WAF_ENGINE_STOPPED,
     StatusError,
     ahead_of,
@@ -334,6 +335,11 @@ def _render(envelope: dict[str, Any], writer: TextIO) -> None:
                     f" - {haproxy_versions.UPGRADE_ON_THE_NODE}"
                 )
             writer.write(f"  WAF engine:   {engine}\n")
+        patching = _engine_line(status.get("vpatch_engine"), VPATCH_ENGINE_STOPPED in found)
+        if patching is not None:
+            if status.get("vpatch_rules") == []:
+                patching += ", no rules"
+            writer.write(f"  Virtual patching: {patching}\n")
         listener = _engine_line(status.get("dns_listener"), DNS_LISTENER_STOPPED in found)
         if listener is not None:
             writer.write(f"  DNS listener: {listener}\n")

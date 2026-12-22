@@ -257,6 +257,14 @@ class CaFilesOnTheNode(ScriptFixture):
             self.record.read_text().strip(), f"{self.pull} --blocklist crowdsec spamhaus-drop"
         )
 
+    def test_vpatch_pull_reaches_the_pull_helper_with_its_flag(self) -> None:
+        """B628: and so do the virtual patches."""
+
+        code, output = self.run_trigger("vpatch-pull rules")
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.record.read_text().strip(), f"{self.pull} --vpatch rules")
+
 
 if __name__ == "__main__":
     unittest.main()

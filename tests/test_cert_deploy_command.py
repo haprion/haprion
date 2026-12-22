@@ -354,6 +354,7 @@ class BatchTests(unittest.TestCase):
         authorities: int = 0,
         blocklists: int = 0,
         *,
+        vpatch: bool = False,
         carries: tuple[tuple[str, str], ...] | None = (),
         said: io.StringIO | None = None,
     ) -> list[str]:
@@ -369,6 +370,7 @@ class BatchTests(unittest.TestCase):
             certificates=refs("site", certificates),
             authorities=refs("root", authorities),
             blocklists=refs("list", blocklists),
+            vpatch_rules=(CertificateRef(id="rules", fingerprint="b" * 64),) if vpatch else (),
         )
         sent: list[str] = []
 
@@ -390,6 +392,7 @@ class BatchTests(unittest.TestCase):
             release_hash=None,
             error_code=None,
             blocklists=carries,
+            vpatch_rules=carries,
         )
         with mock.patch.object(node_ssh, "run_bounded", fake_run):
             code = cert_deploy_helper.trigger_node(
@@ -438,6 +441,20 @@ class BatchTests(unittest.TestCase):
 
         self.assertEqual(sent, ["cert-pull site01"])
         self.assertIn("node-a runs a node package without blocklists; update it", said.getvalue())
+
+    def test_the_virtual_patches_are_asked_for_after_everything_else(self) -> None:
+        self.assertEqual(
+            self.ask(1, blocklists=1, vpatch=True),
+            ["cert-pull site01", "blocklist-pull list01", "vpatch-pull rules"],
+        )
+
+    def test_a_node_package_without_virtual_patching_is_told_so(self) -> None:
+        said = io.StringIO()
+
+        self.assertEqual(self.ask(1, vpatch=True, carries=None, said=said), ["cert-pull site01"])
+        self.assertIn(
+            "node-a runs a node package without virtual patching; update it", said.getvalue()
+        )
 
     def test_a_cluster_with_only_blocklists_asks_for_them_alone(self) -> None:
         self.assertEqual(self.ask(0, blocklists=1), ["blocklist-pull list01"])

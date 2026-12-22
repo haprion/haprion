@@ -1,0 +1,55 @@
+[Unit]
+Description=Haprion virtual patching refresh
+Documentation=file:///opt/haprion/current
+After=network-online.target
+Wants=network-online.target
+
+# Fetches CrowdSec's virtual patches when they are due, has them converted and
+# tried, writes them for each cluster under the certificate root and deploys them
+# with haprion-cert-deploy, as the blocklists go (B628). As root, and sandboxed to
+# what a pass writes. The converter, which reads somebody else's text, does not
+# run here: systemd-run starts it in a unit of its own with no network, no root
+# and nothing it can write (`vpatch_rules.command`).
+#
+# The runtime policy's roots are filled in below as for the worker's unit.
+[Service]
+Type=oneshot
+ExecStart=/opt/haprion/current/bin/haprion-vpatch-refresh
+# The pass peaked at 42 MB with 224 patches (26-12-22), before the deploy it
+# starts, haprion-cert-deploy, which runs in this unit too.
+MemoryMax=256M
+MemorySwapMax=0
+# Each file has 30 s, the converter a minute and a node's deploy a minute of
+# silence at most, so a pass is minutes. One that stalls past this is ended, and
+# the next timer starts a pass; without it a oneshot unit has no start timeout.
+TimeoutStartSec=20min
+
+# haprion-cert-deploy hands its request to the root helper through sudo, also
+# when root runs it, and sudo changes its user and writes an audit record: it
+# needs privileges to be raised, the capabilities below and netlink, as the
+# worker's unit gives it. What may be run is still the sudoers file.
+NoNewPrivileges=no
+ProtectSystem=strict
+ReadWritePaths=/var/lib/haprion/virtual-patching /run @POLICY_PATHS@
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@obsolete
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# sudo's: CAP_SETUID, CAP_SETGID, CAP_SETPCAP, CAP_AUDIT_WRITE. The rest: root
+# writes files owned by each cluster's certificate account, in directories that
+# account owns.
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_AUDIT_WRITE CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH

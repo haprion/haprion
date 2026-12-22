@@ -269,6 +269,26 @@ def read_blocklists(root: Path) -> tuple[CertificateRef, ...]:
     return tuple(found)
 
 
+#
+# The virtual patches the refresh timer wrote for a cluster (B628): one file.
+#
+VPATCH_DIRECTORY = "vpatch"
+VPATCH_RULES = "rules"
+
+
+def read_vpatch_rules(root: Path) -> tuple[CertificateRef, ...]:
+    """The virtual patches in the cluster's directory, by the SHA-256 of their file; empty without them."""
+
+    path = root / VPATCH_DIRECTORY / f"{VPATCH_RULES}.conf"
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return ()
+    except OSError as exc:
+        raise CertificateError(f"the virtual patches could not be read: {exc}") from exc
+    return (CertificateRef(id=VPATCH_RULES, fingerprint=digest),)
+
+
 def blocklist_names(root: Path | None) -> tuple[str, ...]:
     """The blocklists the cluster's nodes are sent, by name: the groups *Denied* may name.
 
@@ -290,6 +310,7 @@ def target_for(
     certificates: Collection[str] | None = None,
     authorities: Collection[str] | None = None,
     blocklists: Collection[str] | None = None,
+    vpatch: bool = True,
 ) -> CertificateTarget:
     """The certificates this cluster references, in configured order.
 
@@ -303,6 +324,7 @@ def target_for(
     deploy waits only for the files its release opens, so a CA nothing uses
     stops nothing. None is all the cluster carries - what `cert-deploy`
     sends, and what a release whose names cannot be read is judged against.
+    `vpatch` is whether the virtual patches are part of it, the same way.
     A name the cluster does not carry is not added: the publish refused it,
     and the node's own check says so if it is there.
     """
@@ -322,4 +344,5 @@ def target_for(
         blocklists=tuple(
             ref for ref in read_blocklists(root) if blocklists is None or ref.id in blocklists
         ),
+        vpatch_rules=read_vpatch_rules(root) if vpatch else (),
     )

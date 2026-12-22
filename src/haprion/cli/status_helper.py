@@ -59,6 +59,7 @@ from haprion.status_collect import (
     read_dns_names,
     read_dns_published,
     read_target,
+    read_vpatch_published,
     read_waf_published,
 )
 
@@ -161,6 +162,7 @@ def main(
         target=read_target(Path(cluster.publish_path), cluster.node_path),
         publish_path=Path(cluster.publish_path),
         waf_published=read_waf_published(Path(cluster.publish_path), cluster.node_path),
+        vpatch_published=read_vpatch_published(Path(cluster.publish_path), cluster.node_path),
         dns_published=read_dns_published(Path(cluster.publish_path), cluster.node_path),
         dns_names=read_dns_names(Path(cluster.publish_path), cluster.node_path),
         vip=cluster.vip,

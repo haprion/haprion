@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from haprion import node_package
+from haprion import file_state, node_package
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install/node/haprion-node-status"
 INSTALLER = Path(__file__).resolve().parents[1] / "install/04-node-prepare"
@@ -170,7 +170,7 @@ class NodeInstallationReadingTests(unittest.TestCase):
     def test_release_root_denies_unprivileged_service_accounts(self) -> None:
         self.assertIn("ensure_dir /etc/haproxy/releases root:root 750", INSTALLER.read_text())
 
-    def test_only_the_waf_engine_passes_through_the_release_root(self) -> None:
+    def test_only_the_waf_engines_pass_through_the_release_root(self) -> None:
         """26-10-03: the engine's DynamicUser could not reach /etc/haproxy/waf through it."""
 
         installer = INSTALLER.read_text()
@@ -179,12 +179,13 @@ class NodeInstallationReadingTests(unittest.TestCase):
         self.assertIn(
             "readonly WAF_GROUP=_haprion-waf", (INSTALLER.parent / "accounts.sh").read_text()
         )
-        self.assertIn("has members; only the WAF engine may pass", installer)
+        self.assertIn("has members; only the WAF engines may pass", installer)
         # Given to the engine beside its package, which names no account of ours.
         self.assertIn(
-            'WAF_ENGINE_DROPIN="/etc/systemd/system/coraza-spoa.service.d/haprion.conf"',
+            'WAF_ENGINE_DROPIN="/etc/systemd/system/${engine}-spoa.service.d/haprion.conf"',
             installer,
         )
+        self.assertIn("for engine in coraza vpatch; do", installer)
         self.assertIn("SupplementaryGroups=${WAF_GROUP}", installer)
         # After the directory exists, so a fresh node gets the entry too.
         self.assertLess(
@@ -321,6 +322,55 @@ class PackageStateTests(unittest.TestCase):
         for status in ("", "deinstall ok config-files", "unknown ok not-installed"):
             with self.subTest(status=status):
                 self.assertEqual(self.state(status), ((None, True), None))
+
+
+VPATCH_READING = re.compile(r"^def read_vpatch_rules\(.*?(?=^#\n)", re.DOTALL | re.MULTILINE)
+
+
+class VirtualPatchReadingTests(unittest.TestCase):
+    """B628: the node names its virtual patches by their file, once the engine took it."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.rules = Path(temporary.name) / "rules.conf"
+        self.pending = Path(temporary.name) / "pending"
+
+    def read(self) -> Any:
+        found = VPATCH_READING.search(SCRIPT.read_text())
+        assert found, "the reader is no longer where the test extracts it from"
+        namespace: dict[str, Any] = {
+            "Any": Any,
+            "file_state": file_state,
+            "hashlib": hashlib,
+            "VPATCH_RULES": self.rules,
+            "VPATCH_PENDING": self.pending,
+            "MAX_VPATCH_BYTES": 100,
+        }
+        exec(found.group(0), namespace)  # noqa: S102 - verbatim function from the node script
+        return namespace["read_vpatch_rules"]()
+
+    def test_the_file_is_named_by_its_digest(self) -> None:
+        self.assertEqual(self.read(), [])
+        self.rules.write_bytes(b"SecRule A\n")
+        self.assertEqual(
+            self.read(),
+            [
+                {
+                    "id": "rules",
+                    "fingerprint_sha256": hashlib.sha256(b"SecRule A\n").hexdigest(),
+                }
+            ],
+        )
+
+    def test_a_file_the_engine_has_not_taken_counts_as_missing(self) -> None:
+        self.rules.write_bytes(b"SecRule A\n")
+        self.pending.touch()
+        self.assertEqual(self.read(), [])
+
+    def test_a_file_larger_than_the_manager_writes_counts_as_missing(self) -> None:
+        self.rules.write_bytes(b"a" * 101)
+        self.assertEqual(self.read(), [])
 
 
 if __name__ == "__main__":

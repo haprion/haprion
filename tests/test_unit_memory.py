@@ -32,6 +32,8 @@ LIMITED = {
     "haprion-blocklist-check-helper@.service.example": ("256M", 90),
     # Two such lists in four clusters, before the deploy it starts (26-11-11).
     "haprion-blocklist-refresh.service.example": ("512M", 145),
+    # 224 patches fetched and worked through (26-12-22); the converter has a unit of its own.
+    "haprion-vpatch-refresh.service.example": ("256M", 42),
     # A BMC's Check against the test BMC (26-11-27, 31 MB), and an install with
     # the fake BMC and the test around it (57 MB, an upper bound): the helpers
     # and the timer's pass run the same code.
@@ -80,14 +82,23 @@ class EachUnitHasItsMeasuredLimit(unittest.TestCase):
 class TheRefreshPassIsBoundedAndSandboxed(unittest.TestCase):
     """The timer's pass fetches text from the internet as root (review 2026-11-13, BL03, BL15)."""
 
-    def setUp(self) -> None:
-        self.text = (EXAMPLES / "haprion-blocklist-refresh.service.example").read_text()
+    WRITES = {
+        "haprion-blocklist-refresh.service.example": "/var/lib/haprion/blocklists",
+        "haprion-vpatch-refresh.service.example": "/var/lib/haprion/virtual-patching",
+    }
 
     def test_a_stalled_pass_is_ended(self) -> None:
         # A oneshot unit has no start timeout of its own.
-        self.assertEqual(len(directives(self.text, "TimeoutStartSec")), 1)
+        for unit in self.WRITES:
+            with self.subTest(unit=unit):
+                text = (EXAMPLES / unit).read_text()
+                self.assertEqual(len(directives(text, "TimeoutStartSec")), 1)
 
     def test_it_is_sandboxed_to_what_a_pass_writes(self) -> None:
+        for unit, state in self.WRITES.items():
+            self.sandboxed((EXAMPLES / unit).read_text(), state)
+
+    def sandboxed(self, text: str, state: str) -> None:
         for key, value in {
             "ProtectSystem": "strict",
             "ProtectHome": "read-only",
@@ -95,9 +106,9 @@ class TheRefreshPassIsBoundedAndSandboxed(unittest.TestCase):
             "RestrictNamespaces": "yes",
         }.items():
             with self.subTest(key=key):
-                self.assertEqual(directives(self.text, key), [value])
-        writable = directives(self.text, "ReadWritePaths")[0].split()
-        self.assertIn("/var/lib/haprion/blocklists", writable)
+                self.assertEqual(directives(text, key), [value])
+        writable = directives(text, "ReadWritePaths")[0].split()
+        self.assertIn(state, writable)
         self.assertIn("@POLICY_PATHS@", writable)
 
 
@@ -112,6 +123,7 @@ REACHES_SUDO = (
     "haprion-worker.service.example",
     "haprion-poller.service.example",
     "haprion-blocklist-refresh.service.example",
+    "haprion-vpatch-refresh.service.example",
 )
 
 

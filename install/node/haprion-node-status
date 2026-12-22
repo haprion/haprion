@@ -431,6 +431,15 @@ def wildcard_summary(listeners: list[dict[str, Any]] | None) -> str:
 #
 WAF_PACKAGE = "haprion-coraza-spoa"
 WAF_UNIT = "coraza-spoa.service"
+#
+# Virtual patching's, a process of its own (B628), and the rules it reads: one
+# file the manager sends (B628), marked while it is on disk and not yet taken.
+#
+VPATCH_PACKAGE = "haprion-vpatch-spoa"
+VPATCH_UNIT = "vpatch-spoa.service"
+VPATCH_RULES = Path("/etc/haproxy/vpatch/rules.conf")
+VPATCH_PENDING = Path("/run/haprion-vpatch-rules.pending")
+MAX_VPATCH_BYTES = 4 * 1024 * 1024
 
 
 #
@@ -469,6 +478,26 @@ def read_waf_engine() -> dict[str, Any]:
     return {"version": package_version(WAF_PACKAGE), "active": service_active(WAF_UNIT)}
 
 
+def read_vpatch_engine() -> dict[str, Any]:
+    return {"version": package_version(VPATCH_PACKAGE), "active": service_active(VPATCH_UNIT)}
+
+
+def read_vpatch_rules() -> list[dict[str, Any]]:
+    """The virtual patches this node carries, by the SHA-256 of their one file (B628).
+
+    Empty when there are none, or when a run stopped before the engine took the
+    file: the manager then sees the node as behind and sends it again.
+    """
+
+    try:
+        if file_state.exists(VPATCH_PENDING) or VPATCH_RULES.stat().st_size > MAX_VPATCH_BYTES:
+            return []
+        digest = hashlib.sha256(VPATCH_RULES.read_bytes()).hexdigest()
+    except OSError:
+        return []
+    return [{"id": "rules", "fingerprint_sha256": digest}]
+
+
 #
 # dnsdist, which serves the cluster's dns listeners (B249): installed by
 # 04-node-prepare from PowerDNS's repository, started by a release that carries
@@ -498,6 +527,7 @@ PACKAGES = {
     "keepalived": ("keepalived",),
     "dnsdist": (DNS_PACKAGE,),
     "waf_engine": (WAF_PACKAGE,),
+    "vpatch_engine": (VPATCH_PACKAGE,),
     "openssl": ("libssl3t64", "libssl3"),
 }
 
@@ -2487,6 +2517,8 @@ result: dict[str, Any] = {
     "preparation": read_preparation(),
     "architecture": os.uname().machine,
     "waf_engine": read_waf_engine(),
+    "vpatch_engine": read_vpatch_engine(),
+    "vpatch_rules": read_vpatch_rules(),
     "dns_listener": read_dns_listener(),
     "ipvs": read_ipvs(),
     "resources": read_resources(),
@@ -2523,6 +2555,12 @@ else:
     print(
         f"WAF engine:        {waf['version'] or 'NOT INSTALLED'}"
         f"{' (ACTIVE)' if waf['active'] else ''}"
+    )
+    vpatch = result["vpatch_engine"]
+    print(
+        f"Virtual patching:  {vpatch['version'] or 'NOT INSTALLED'}"
+        f"{' (ACTIVE)' if vpatch['active'] else ''}"
+        f"{'' if result['vpatch_rules'] else ', no rules'}"
     )
     dns = result["dns_listener"]
     print(

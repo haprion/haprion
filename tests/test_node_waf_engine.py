@@ -21,7 +21,16 @@ from pathlib import Path
 from typing import Any
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install" / "node" / "haprion-pull-deploy"
-FUNCTIONS = ("validate_waf_candidate", "waf_listening", "waf_journal", "sync_waf_engine")
+FUNCTIONS = (
+    "waf_name",
+    "validate_waf_candidate",
+    "waf_listening",
+    "waf_journal",
+    "sync_waf_engine",
+    "sync_waf_engines",
+    "install_vpatch_rules",
+    "take_vpatch_rules",
+)
 
 #
 # systemctl answers from the state in the environment and records every call;
@@ -48,7 +57,7 @@ cat "$JOURNAL" 2>/dev/null || true
 """
 SS = """#!/bin/bash
 echo "ss $*" >> "$RECORD"
-[[ "${LISTEN:-0}" == 1 ]] && echo "LISTEN 0 4096 127.0.0.1:12345 0.0.0.0:* users:((\\"coraza-spoa\\",pid=7,fd=3))"
+[[ "${LISTEN:-0}" == 1 ]] && echo "LISTEN 0 4096 127.0.0.1:12345 0.0.0.0:* users:((\\"${ENGINE:-coraza}-spoa\\",pid=7,fd=3))"
 [[ "${LISTEN:-0}" == other ]] && echo "LISTEN 0 4096 127.0.0.1:12345 0.0.0.0:* users:((\\"python3\\",pid=8,fd=3))"
 exit 0
 """
@@ -75,9 +84,14 @@ class TheWafEngineSteps(unittest.TestCase):
         for name, body in (("systemctl", SYSTEMCTL), ("journalctl", JOURNALCTL), ("ss", SS)):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
-        self.engine = self.root / "coraza-spoa"
-        self.engine.write_text(ENGINE)
-        self.engine.chmod(0o755)
+        self.sbin = self.root / "sbin"
+        self.sbin.mkdir()
+        for name in ("coraza", "vpatch"):
+            (self.sbin / f"{name}-spoa").write_text(ENGINE)
+            (self.sbin / f"{name}-spoa").chmod(0o755)
+        self.rules = self.root / "vpatch"
+        self.validate = self.root / "validate"
+        self.validate.mkdir()
         self.current = self.root / "current"
         self.current.mkdir()
         self.candidate = self.root / "candidate"
@@ -85,20 +99,25 @@ class TheWafEngineSteps(unittest.TestCase):
         self.record = self.root / "record"
         self.journal = self.root / "journal"
 
-    def with_rules(self, release: Path) -> None:
-        (release / "waf").mkdir()
-        (release / "waf" / "coraza.yaml").write_text("bind: 127.0.0.1:12345\napplications: []\n")
+    def with_rules(self, release: Path, engine: str = "coraza") -> None:
+        (release / "waf").mkdir(exist_ok=True)
+        (release / "waf" / f"{engine}.yaml").write_text(
+            "bind: 127.0.0.1:12345\napplications:\n  - Include /etc/haproxy/vpatch/*.conf\n"
+        )
 
     def run_step(
-        self, call: str, *, engine: Path | None = None, **environment: str
+        self, call: str, *, sbin: Path | None = None, **environment: str
     ) -> tuple[int, str]:
         script = self.root / "step.sh"
         script.write_text(
             "set -Eeuo pipefail\n"
             'log() { echo "$*"; }\n'
             f'CURRENT="{self.current}"\n'
-            f'WAF_ENGINE="{engine or self.engine}"\n'
-            'WAF_UNIT="coraza-spoa.service"\n'
+            f'WAF_SBIN="{sbin or self.sbin}"\n'
+            f'VALIDATE="{self.validate}"\n'
+            f'VPATCH_RULES="{self.rules}"\n'
+            f'VPATCH_PENDING="{self.root}/vpatch.pending"\n'
+            'install() { cp "${@: -2:1}" "${@: -1}"; }\n'
             "WAF_WAIT_SECONDS=1\n"
             f"{self.functions}\n"
             f"{call}\n"
@@ -133,7 +152,7 @@ class TheWafEngineSteps(unittest.TestCase):
         self.with_rules(self.candidate)
 
         code, output = self.run_step(
-            f'validate_waf_candidate "{self.candidate}"', engine=self.root / "absent"
+            f'validate_waf_candidate "{self.candidate}"', sbin=self.root / "absent"
         )
 
         self.assertEqual(code, 1)
@@ -162,13 +181,13 @@ class TheWafEngineSteps(unittest.TestCase):
     # - a release without rules ----------------------------------------------
 
     def test_without_rules_an_engine_that_never_ran_is_left_alone(self) -> None:
-        code, _ = self.run_step("sync_waf_engine 1")
+        code, _ = self.run_step("sync_waf_engine coraza 1")
 
         self.assertEqual(code, 0)
         self.assertNotIn("disable", self.calls())
 
     def test_without_rules_a_running_engine_is_stopped_and_disabled(self) -> None:
-        code, _ = self.run_step("sync_waf_engine 1", ACTIVE="1", ENABLED="1")
+        code, _ = self.run_step("sync_waf_engine coraza 1", ACTIVE="1", ENABLED="1")
 
         self.assertEqual(code, 0)
         self.assertIn("systemctl disable --quiet --now coraza-spoa.service", self.calls())
@@ -178,17 +197,17 @@ class TheWafEngineSteps(unittest.TestCase):
     def test_the_first_release_with_rules_starts_and_enables_the_engine(self) -> None:
         self.with_rules(self.current)
 
-        code, output = self.run_step("sync_waf_engine 1", LISTEN="1")
+        code, output = self.run_step("sync_waf_engine coraza 1", LISTEN="1")
 
         self.assertEqual(code, 0)
         self.assertIn("systemctl enable --quiet --now coraza-spoa.service", self.calls())
         self.assertIn("sport = :12345", self.calls())
-        self.assertIn("engine listening", output)
+        self.assertIn("The WAF engine is listening", output)
 
     def test_another_process_on_the_port_is_not_the_engine(self) -> None:
         self.with_rules(self.current)
 
-        code, output = self.run_step("sync_waf_engine 1", LISTEN="other")
+        code, output = self.run_step("sync_waf_engine coraza 1", LISTEN="other")
 
         self.assertEqual(code, 1)
         self.assertIn("did not start listening", output)
@@ -196,7 +215,7 @@ class TheWafEngineSteps(unittest.TestCase):
     def test_an_engine_that_never_listens_fails_the_deploy(self) -> None:
         self.with_rules(self.current)
 
-        code, output = self.run_step("sync_waf_engine 1", LISTEN="0")
+        code, output = self.run_step("sync_waf_engine coraza 1", LISTEN="0")
 
         self.assertEqual(code, 1)
         self.assertIn("did not start listening", output)
@@ -205,7 +224,7 @@ class TheWafEngineSteps(unittest.TestCase):
         self.with_rules(self.current)
 
         code, output = self.run_step(
-            "sync_waf_engine 1",
+            "sync_waf_engine coraza 1",
             ACTIVE="1",
             ENABLED="1",
             REPLY_LINE='{"level":"info","message":"Configuration successfully reloaded"}',
@@ -223,7 +242,7 @@ class TheWafEngineSteps(unittest.TestCase):
                 self.record.unlink(missing_ok=True)
                 self.journal.unlink(missing_ok=True)
                 code, _ = self.run_step(
-                    "sync_waf_engine 1",
+                    "sync_waf_engine coraza 1",
                     ACTIVE="1",
                     ENABLED="1",
                     NAMESPACE=namespace,
@@ -241,7 +260,7 @@ class TheWafEngineSteps(unittest.TestCase):
         self.with_rules(self.current)
 
         code, output = self.run_step(
-            "sync_waf_engine 1",
+            "sync_waf_engine coraza 1",
             ACTIVE="1",
             ENABLED="1",
             REPLY_LINE='{"level":"error","message":"Failed to reload configuration, using old configuration"}',
@@ -253,7 +272,7 @@ class TheWafEngineSteps(unittest.TestCase):
     def test_an_engine_that_says_nothing_fails_the_deploy(self) -> None:
         self.with_rules(self.current)
 
-        code, output = self.run_step("sync_waf_engine 1", ACTIVE="1", ENABLED="1")
+        code, output = self.run_step("sync_waf_engine coraza 1", ACTIVE="1", ENABLED="1")
 
         self.assertEqual(code, 1)
         self.assertIn("did not confirm", output)
@@ -261,7 +280,7 @@ class TheWafEngineSteps(unittest.TestCase):
     def test_an_unchanged_release_does_not_signal_the_engine(self) -> None:
         self.with_rules(self.current)
 
-        code, _ = self.run_step("sync_waf_engine 0", ACTIVE="1", ENABLED="1")
+        code, _ = self.run_step("sync_waf_engine coraza 0", ACTIVE="1", ENABLED="1")
 
         self.assertEqual(code, 0)
         self.assertNotIn("reload", self.calls())
@@ -270,10 +289,142 @@ class TheWafEngineSteps(unittest.TestCase):
         # A person who started it by hand left a node that loses it at reboot.
         self.with_rules(self.current)
 
-        code, _ = self.run_step("sync_waf_engine 0", ACTIVE="1", ENABLED="0")
+        code, _ = self.run_step("sync_waf_engine coraza 0", ACTIVE="1", ENABLED="0")
 
         self.assertEqual(code, 0)
         self.assertIn("systemctl enable --quiet coraza-spoa.service", self.calls())
+
+    # - the virtual patching engine (B628) ------------------------------------
+
+    TOOK = '{"level":"info","message":"Configuration successfully reloaded"}'
+    KEPT = '{"level":"error","message":"Failed to reload configuration, using old configuration"}'
+
+    def new_rules(self, text: str = "SecRule new\n") -> str:
+        path = self.root / "fetched.conf"
+        path.write_text(text)
+        return f'take_vpatch_rules "{path}"'
+
+    def in_force(self, text: str = "SecRule old\n") -> None:
+        self.rules.mkdir()
+        (self.rules / "rules.conf").write_text(text)
+
+    def pending(self) -> bool:
+        return (self.root / "vpatch.pending").exists()
+
+    def test_each_engine_is_validated_with_its_own_file(self) -> None:
+        self.with_rules(self.candidate)
+        self.with_rules(self.candidate, "vpatch")
+        self.in_force()
+
+        code, output = self.run_step(f'validate_waf_candidate "{self.candidate}"')
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(
+            self.calls().splitlines(),
+            [
+                f"engine -validate -config {self.candidate}/waf/{name}.yaml"
+                for name in ("coraza", "vpatch")
+            ],
+        )
+
+    def test_virtual_patching_without_rules_on_the_node_is_refused(self) -> None:
+        self.with_rules(self.candidate, "vpatch")
+
+        code, output = self.run_step(f'validate_waf_candidate "{self.candidate}"')
+
+        self.assertEqual((code, self.calls()), (1, ""))
+        self.assertIn("haprion-cert-deploy", output)
+
+    def test_the_two_engines_follow_the_release_apart(self) -> None:
+        self.with_rules(self.current, "vpatch")
+
+        code, output = self.run_step(
+            "sync_waf_engines 1 1", ACTIVE="1", ENABLED="1", REPLY_LINE=self.TOOK
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertIn("systemctl disable --quiet --now coraza-spoa.service", self.calls())
+        self.assertIn("systemctl reload vpatch-spoa.service", self.calls())
+
+    def test_one_engine_failing_does_not_leave_the_other_undone(self) -> None:
+        self.with_rules(self.current)
+        self.with_rules(self.current, "vpatch")
+
+        code, _ = self.run_step(
+            "sync_waf_engines 1 1", ACTIVE="1", ENABLED="1", REPLY_LINE=self.KEPT
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn("reload coraza-spoa.service", self.calls())
+        self.assertIn("reload vpatch-spoa.service", self.calls())
+
+    def test_new_patches_reload_their_engine_and_nothing_else(self) -> None:
+        self.with_rules(self.current)
+        self.with_rules(self.current, "vpatch")
+        self.in_force()
+
+        code, output = self.run_step(
+            self.new_rules(), ACTIVE="1", ENABLED="1", REPLY_LINE=self.TOOK
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual((self.rules / "rules.conf").read_text(), "SecRule new\n")
+        self.assertNotIn("coraza", self.calls())
+        self.assertNotIn("haproxy", self.calls())
+        self.assertFalse(self.pending())
+        checked = (self.validate / "vpatch.yaml").read_text()
+        self.assertIn(f"Include {self.validate}/vpatch/*.conf", checked)
+
+    def test_patches_the_engine_rejects_never_replace_the_file(self) -> None:
+        self.with_rules(self.current, "vpatch")
+        self.in_force()
+
+        code, output = self.run_step(self.new_rules(), ACTIVE="1", ENABLED="1", VALIDATE_EXIT="1")
+
+        self.assertEqual(code, 1)
+        self.assertIn("left untouched", output)
+        self.assertEqual((self.rules / "rules.conf").read_text(), "SecRule old\n")
+        self.assertNotIn("reload", self.calls())
+        self.assertFalse(self.pending())
+
+    def test_patches_the_running_engine_does_not_take_are_put_back(self) -> None:
+        #
+        # The stub refuses every reload, so going back is refused too: the file
+        # is the old one and the marker stays, and the manager sends them again.
+        #
+        self.with_rules(self.current, "vpatch")
+        self.in_force()
+
+        code, output = self.run_step(
+            self.new_rules(), ACTIVE="1", ENABLED="1", REPLY_LINE=self.KEPT
+        )
+
+        self.assertEqual(code, 1)
+        self.assertEqual((self.rules / "rules.conf").read_text(), "SecRule old\n")
+        self.assertIn("could not be returned", output)
+        self.assertTrue(self.pending())
+
+    def test_the_same_patches_after_a_run_that_was_stopped_are_loaded(self) -> None:
+        self.with_rules(self.current, "vpatch")
+        self.in_force("SecRule new\n")
+        for pending in (False, True):
+            with self.subTest(pending=pending):
+                if pending:
+                    (self.root / "vpatch.pending").touch()
+                code, _ = self.run_step(
+                    self.new_rules(), ACTIVE="1", ENABLED="1", REPLY_LINE=self.TOOK
+                )
+                self.assertEqual(code, 0)
+                self.assertEqual("reload" in self.calls(), pending)
+                self.assertFalse(self.pending())
+
+    def test_patches_reach_a_node_whose_release_uses_none(self) -> None:
+        code, output = self.run_step(self.new_rules())
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual((self.rules / "rules.conf").read_text(), "SecRule new\n")
+        self.assertNotIn("engine", self.calls())
+        self.assertNotIn("enable --", self.calls())
 
 
 STATUS = Path(__file__).resolve().parents[1] / "install" / "node" / "haprion-node-status"
@@ -331,7 +482,7 @@ class TheOrderInTheDeploy(unittest.TestCase):
 
     def test_the_engine_takes_the_rules_before_haproxy_reloads(self) -> None:
         self.assertLess(
-            self.position('if ! sync_waf_engine "$WAF_CHANGED"; then'),
+            self.position('if ! sync_waf_engines "$WAF_CHANGED" "$VPATCH_CHANGED"; then'),
             self.position('log "Reloading HAProxy..."'),
         )
 
@@ -360,7 +511,13 @@ class TheRulesAreReloadedOnlyWhenTheyChange(unittest.TestCase):
 
     def differs(self, old: Path, new: Path) -> bool:
         finished = subprocess.run(
-            ["/bin/bash", "-c", f'{self.function}\nwaf_differs "$0" "$1"', str(old), str(new)],
+            [
+                "/bin/bash",
+                "-c",
+                f'{self.function}\nwaf_differs coraza "$0" "$1"',
+                str(old),
+                str(new),
+            ],
             check=False,
         )
         return finished.returncode == 0
@@ -380,12 +537,46 @@ class TheRulesAreReloadedOnlyWhenTheyChange(unittest.TestCase):
         self.assertTrue(self.differs(self.release("c", "rules: 1\n"), self.release("d", None)))
         self.assertFalse(self.differs(self.release("e", None), self.release("f", None)))
 
+    def test_each_engine_is_reloaded_for_its_own_file(self) -> None:
+        """A virtual patching change never has the rule set compiled again, nor the other way."""
+
+        old, patched, ruled = (self.release(name, "rules: 1\n") for name in ("a", "b", "c"))
+        for release in (old, ruled):
+            (release / "waf" / "vpatch.yaml").write_text("patches: 1\n")
+        (patched / "waf" / "vpatch.yaml").write_text("patches: 2\n")
+        (ruled / "waf" / "coraza.yaml").write_text("rules: 2\n")
+
+        def changed(new: Path) -> list[bool]:
+            return [
+                subprocess.run(
+                    [
+                        "/bin/bash",
+                        "-c",
+                        f'{self.function}\nwaf_differs "$0" "$1" "$2"',
+                        engine,
+                        str(old),
+                        str(new),
+                    ],
+                    check=False,
+                ).returncode
+                == 0
+                for engine in ("coraza", "vpatch")
+            ]
+
+        self.assertEqual(changed(patched), [False, True])
+        self.assertEqual(changed(ruled), [True, False])
+
     def test_a_new_release_asks_with_what_it_found(self) -> None:
         """The call site passes the comparison, and an interrupted run forces the reload."""
 
         source = SCRIPT.read_text()
-        self.assertIn('if (( ! WAS_PENDING )) && ! waf_differs "$RUNNING" "$RELEASE"; then', source)
-        self.assertIn('if ! sync_waf_engine "$WAF_CHANGED"; then', source)
+        self.assertRegex(
+            source,
+            r"(?s)WAF_CHANGED=1\nVPATCH_CHANGED=1\nif \(\( ! WAS_PENDING \)\); then\n"
+            r'    waf_differs coraza "\$RUNNING" "\$RELEASE" \|\| WAF_CHANGED=0\n'
+            r'    waf_differs vpatch "\$RUNNING" "\$RELEASE" \|\| VPATCH_CHANGED=0\n',
+        )
+        self.assertIn('if ! sync_waf_engines "$WAF_CHANGED" "$VPATCH_CHANGED"; then', source)
 
 
 if __name__ == "__main__":

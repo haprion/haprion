@@ -695,7 +695,7 @@ class EveryWarningCodeHasAReader(unittest.TestCase):
         written = self.written_codes()
         self.assertEqual(
             set(status_collect.ENGINE_WARNING),
-            {"waf_engine_stopped", "dns_listener_stopped"},
+            {"waf_engine_stopped", "vpatch_engine_stopped", "dns_listener_stopped"},
         )
         unread = written - known - {"status_unavailable"}
         self.assertEqual(unread, set())

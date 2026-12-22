@@ -66,6 +66,8 @@ NODE_CONF="/etc/haprion/node.conf"
 TRAFFIC_LOG_ROOT="/var/log/haprion"
 # The engine package's LogNamespace=, read by haprion-traffic-log-read.
 WAF_JOURNAL_NAMESPACE="haprion-waf"
+# And the virtual patching engine's (B628).
+VPATCH_JOURNAL_NAMESPACE="haprion-vpatch"
 
 # shellcheck source=node-installation.sh
 source ./node-installation.sh
@@ -186,12 +188,14 @@ write_manager_keys
 # (tmpfiles.d/systemd.conf), which needs no acl package. Measured on a node
 # (26-10-03): read whole, read after rotation, system journal still refused.
 #
-WAF_JOURNAL_TMPFILES="/etc/tmpfiles.d/haprion-waf.conf"
-install_file "$WAF_JOURNAL_TMPFILES" root:root 644 "# Installed by install/04-node-prepare.
-d /var/log/journal/%m.${WAF_JOURNAL_NAMESPACE} 2755 root systemd-journal -
-a+ /var/log/journal/%m.${WAF_JOURNAL_NAMESPACE} - - - - d:group:${LOGS_GROUP}:r-x,group:${LOGS_GROUP}:r-x"
-systemd-tmpfiles --create "$WAF_JOURNAL_TMPFILES"
-log "  applied  ${WAF_JOURNAL_TMPFILES}"
+for namespace in "$WAF_JOURNAL_NAMESPACE" "$VPATCH_JOURNAL_NAMESPACE"; do
+    WAF_JOURNAL_TMPFILES="/etc/tmpfiles.d/${namespace}.conf"
+    install_file "$WAF_JOURNAL_TMPFILES" root:root 644 "# Installed by install/04-node-prepare.
+d /var/log/journal/%m.${namespace} 2755 root systemd-journal -
+a+ /var/log/journal/%m.${namespace} - - - - d:group:${LOGS_GROUP}:r-x,group:${LOGS_GROUP}:r-x"
+    systemd-tmpfiles --create "$WAF_JOURNAL_TMPFILES"
+    log "  applied  ${WAF_JOURNAL_TMPFILES}"
+done
 
 step "HAProxy"
 ensure_haproxy node
@@ -225,19 +229,22 @@ ensure_dir /etc/haproxy/certs    root:root 750
 #
 ensure_group "$WAF_GROUP"
 [[ -z "$(getent group "$WAF_GROUP" | cut -d: -f4)" ]] \
-    || die "${WAF_GROUP} has members; only the WAF engine may pass through /etc/haproxy/releases"
+    || die "${WAF_GROUP} has members; only the WAF engines may pass through /etc/haproxy/releases"
 WAF_ENGINE_TMPFILES="/etc/tmpfiles.d/haprion-waf-engine.conf"
 install_file "$WAF_ENGINE_TMPFILES" root:root 644 "# Installed by install/04-node-prepare.
 a+ /etc/haproxy/releases - - - - group:${WAF_GROUP}:--x"
 systemd-tmpfiles --create "$WAF_ENGINE_TMPFILES"
 log "  applied  ${WAF_ENGINE_TMPFILES}"
-WAF_ENGINE_DROPIN="/etc/systemd/system/coraza-spoa.service.d/haprion.conf"
-ensure_dir "${WAF_ENGINE_DROPIN%/*}" root:root 755
-install_file "$WAF_ENGINE_DROPIN" root:root 644 "# Installed by install/04-node-prepare.
+# Both engines': the rule set's and virtual patching's (B628).
+for engine in coraza vpatch; do
+    WAF_ENGINE_DROPIN="/etc/systemd/system/${engine}-spoa.service.d/haprion.conf"
+    ensure_dir "${WAF_ENGINE_DROPIN%/*}" root:root 755
+    install_file "$WAF_ENGINE_DROPIN" root:root 644 "# Installed by install/04-node-prepare.
 [Service]
 SupplementaryGroups=${WAF_GROUP}"
+    log "  applied  ${WAF_ENGINE_DROPIN}"
+done
 systemctl daemon-reload
-log "  applied  ${WAF_ENGINE_DROPIN}"
 #
 # dnsdist, which serves a cluster's dns listeners (B249), the same way: its
 # package runs it as `_dnsdist`, which the drop-in gives a member-less group

@@ -1130,6 +1130,24 @@ class TheTrafficLogPage(LoginTestCase):
         # The export says the same as the page: an empty cell, not a 0 (26-11-01).
         self.assertIn('data-export-status=""', everything)
 
+    def test_virtual_patching_s_rules_are_labelled_where_the_name_is_shown(self) -> None:
+        """B628: `vpatch` is the node's name for it; the page says what it means."""
+
+        self.healthy_meta()
+        with (self.root / "alpha--node-a.jsonl").open("wb") as mirror:
+            mirror.write(record(request=1, path="/.env", status=403, rule="vpatch:deny"))
+            mirror.write(record(request=2, path="/late", rule="waf-engine/virtual-patching:log"))
+
+        page = self.page()
+        self.assertIn(">Virtual patch</span>", page)
+        self.assertIn('title="A virtual patch matched, vpatch:deny — ', page)
+        self.assertIn(">waf-engine</span>", page)
+        self.assertIn(
+            'title="The virtual patching engine gave no answer, waf-engine/virtual-patching:log — ',
+            page,
+        )
+        self.assertIn('data-export-rule="vpatch"', page)
+
     def test_a_request_no_server_took_shows_a_dash_not_haproxy_s_marker(self) -> None:
         self.healthy_meta()
         with (self.root / "alpha--node-a.jsonl").open("wb") as mirror:

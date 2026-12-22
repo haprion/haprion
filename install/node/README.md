@@ -6,8 +6,8 @@ one is there.
 | Script | What it does |
 |---|---|
 | `haprion-pull-deploy` | fetches the published release, validates it, installs it, reloads once |
-| `haprion-cert-trigger` | unprivileged wrapper: validates certificate IDs, then escalates (`cert-pull`, `cert-remove`, and `ca-pull`, `ca-remove` for CA files) |
-| `haprion-cert-pull` | fetches the requested certificates, validates them, installs, reloads; with `--authority`, CA files into `/etc/haproxy/certs/ca/`, reloaded only when the configuration names one |
+| `haprion-cert-trigger` | unprivileged wrapper: validates certificate IDs, then escalates (`cert-pull`, `cert-remove`, `ca-pull`, `ca-remove` for CA files, `blocklist-pull` for the blocklists, and `vpatch-pull` for the virtual patches) |
+| `haprion-cert-pull` | fetches the requested certificates, validates them, installs, reloads; with `--authority`, CA files into `/etc/haproxy/certs/ca/`, reloaded only when the configuration names one; with `--vpatch`, the virtual patches into `/etc/haproxy/vpatch/`, tried by the node's own engine first and taken up without reloading HAProxy |
 | `haprion-cert-remove` | removes certificates nothing installed names; with `--authority`, CA files |
 | `haprion-node-key` | makes this node's enrollment block for a manager to join it with; prints the same block while its one-time key is unused and valid; `--again` makes a new key, and an earlier block stops working; `--new-keys` also makes the node's fetch keys new, and the node fetches nothing until a manager has joined the block (*Add a node* with the block again updates the keys on the manager to the block's). It is also how a node prepared by hand gets new keys: a block without a one-time key (`haproxy-node-v1:`, from `04-node-prepare`) is taken for a node the cluster already has only when it repeats the keys the manager holds |
 | `haprion-node-join` | joins the node to the manager that connected with the block's key: runs step 4 from the manager's answers and installs its keys |
@@ -18,7 +18,7 @@ one is there.
 | `haprion-health-probe` | tries a health check against named servers, from this node, and reports whether they answered |
 | `haprion-keepalived-state` | records the keepalived transition to a state file |
 | `haprion-state-export` | writes this node's permanent state to stdout as a gzipped tar |
-| `haprion-traffic-log-read` | returns bounded, whole JSONL records for one validated UTC day and cursor, or the WAF engine's journal lines after a journal cursor (`waf <cursor>`) |
+| `haprion-traffic-log-read` | returns bounded, whole JSONL records for one validated UTC day and cursor, or the WAF and virtual patching engines' journal lines after a journal cursor (`waf <cursor>`) |
 | `haprion-traffic-log-enable` | installs or removes the node's rsyslog route and its retention timer |
 | `haprion-traffic-log-prune` | deletes traffic days past the 14-day window, or the oldest over the space budget, whole and never renamed; prints the hour limit the rsyslog rule writes |
 

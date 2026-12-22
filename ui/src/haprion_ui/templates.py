@@ -224,6 +224,8 @@ RULE_LABELS = {
         "The client cancelled the request before the WAF had answered; nothing reached the server",
         "Cancelled",
     ),
+    "vpatch": ("A virtual patch matched", "Virtual patch"),
+    "waf-engine/virtual-patching": ("The virtual patching engine gave no answer", "waf-engine"),
 }
 #
 # What the long label says depends on the mode too, where the two differ: a

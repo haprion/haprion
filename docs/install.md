@@ -75,6 +75,8 @@ and HTTP-01.
 | manager | each cluster's VIP, HTTP on port 80 | *Check HTTP-01*: the manager fetches its test file over the name, so passed as it is, with no web proxy answering in between |
 | manager | `location.ipfire.org` | once a day, for countries in access rules; without it the database ages but keeps working |
 | manager | `api.github.com` | once a day, only when *Update check* is on |
+| manager | `cdn-hub.crowdsec.net` | every few hours, only when *Virtual patching* is on: its rules |
+| manager | the address of each blocklist | when you add one, then as often as it is set to |
 | manager | your NDES server, identity provider and certificate receivers | when you use them |
 | manager | each BMC it installs a certificate on, HTTPS (443 unless the BMC uses another port) | when you use it ([user manual](user-manual.md#installing-on-a-supermicro-bmc)) |
 | nodes | your log receivers | when you send the traffic log or syslog on |

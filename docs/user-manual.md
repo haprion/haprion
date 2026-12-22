@@ -44,6 +44,7 @@ names used below, that is a bug in the software, not in this guide.
 - [Dynamic blocking](#dynamic-blocking)
 - [The WAF engine](#the-waf-engine)
   - [Using the WAF with a downstream IPS](#using-the-waf-with-a-downstream-ips)
+- [Virtual patching](#virtual-patching)
 - [Certificates](#certificates)
   - [Publishing certificates](#publishing-certificates)
   - [Issuing a certificate](#issuing-a-certificate)
@@ -336,7 +337,7 @@ One word per thing, the same on every page:
 | Older package | a node whose packages are older than another node's | the dashboard's *Runtime* cell |
 | Older node package | a node whose `haprion-node` is older than the one the manager's release carries | the dashboard's *Runtime* cell, *Needs attention* |
 | Newer node package | a node whose `haprion-node` is newer than the one the manager's release carries | the dashboard's *Runtime* cell, *Needs attention* |
-| Older WAF engine | a node whose `haprion-coraza-spoa` is older than the newest engine the manager knows, installed on it or published in its apt lists | the dashboard's *Runtime* cell, *Needs attention* |
+| Older WAF engine, Older virtual patching engine | a node whose `haprion-coraza-spoa` or `haprion-vpatch-spoa` is older than the newest one the manager knows, installed on it or published in its apt lists | the dashboard's *Runtime* cell, *Needs attention* |
 | Node package not configured | a node whose `haprion-node` install script failed, or whose unpacking stopped; `sudo dpkg --configure -a` on the node finishes it, or `sudo apt install --reinstall haprion-node` | the dashboard's *Runtime* cell, *Needs attention* |
 | Reconfigured · deploy to activate | a published change to a proxy the nodes do not serve yet | *Proxies*, *Network* |
 | Waiting for deploy | how far a proxy's newest version has come | the proxy's page |
@@ -869,8 +870,8 @@ already serve. A publish refuses only these:
 | a port `manual/reservations.yaml` reserves | the handwritten half binds it |
 | a port another program holds on every address of a node | it holds the VIP's port too |
 
-The Prometheus exporter, dnsdist's statistics (9521), the shared counters' port and the WAF engine (9520,
-loopback) never take a VIP's port.
+The Prometheus exporter, dnsdist's statistics (9521), the shared counters' port, the WAF engine and
+virtual patching (9520 and 9522, loopback) never take a VIP's port.
 
 The last row of the table comes from the nodes themselves. A publish that changes objects or the network
 reads each node's status. The refusal names the program and the node - *agent listens on main port
@@ -889,7 +890,7 @@ rolls back if the port is taken there. `haprion-node-status` on a node shows the
 list, as *Every address*.
 
 The same reading says what each node can serve. A publish refuses an object that starts to use the WAF
-engine, or is a DNS or syslog object, when a node that answered lacks the engine, dnsdist, or the include
+engine or virtual patching, or is a DNS or syslog object, when a node that answered lacks that engine, dnsdist, or the include
 of the syslog file in its `keepalived.conf`. The refusal names the nodes. It is the same from the
 terminal, the page and the API. An object that already used the feature keeps it, and a node that does
 not answer is not asked. When an object starts to need one of these and a node did not answer, or the
@@ -1503,11 +1504,11 @@ stays when you are one of them. The page and the audit event (`sessions_ended`, 
 how many ended; so does the answer of `haprion-settings apply` and `haprion-user apply` (`sessions_ended`
 in `--json`).
 
-**Settings from a file**, for automation. `haprion-settings`, run as root on the manager, sets what three
-parts of the settings set: *External monitoring*, *Features* and the OIDC configuration. It uses the same
+**Settings from a file**, for automation. `haprion-settings`, run as root on the manager, sets what four
+parts of the settings set: *External monitoring*, *Features*, *Virtual patching* and the OIDC configuration. It uses the same
 code and the same refusals, and is audited with `via: cli`.
 
-- Each of the three sections is optional. A section the file leaves out is left alone.
+- Each of the four sections is optional. A section the file leaves out is left alone.
 - Only what differs from what is stored is written, so the same file twice changes nothing.
 - `--check` says what would change and keeps nothing. It runs the refusals of the run - the switches' and the database's guard on turning sign-in on - and asks the provider to Verify the settings, as the run does.
 - `show --json` prints what is set, never the client secret.
@@ -1517,6 +1518,9 @@ status_access: [192.0.2.10, 198.51.100.0/24]   # [] switches /status/ off
 features:
   node_backups: true
   advanced_config: false
+  virtual_patching: true
+virtual_patching:
+  every_hours: 4                 # 1, 2, 4, 8, 12 or 24
 oidc:
   issuer: https://idp.example.com/realms/main
   client_id: haprion
@@ -1541,6 +1545,9 @@ sudo haprion-settings apply settings.yaml --json
 sudo haprion-settings show --json
 ```
 
+`sudo haprion-settings accept-patches` sends a version of the virtual patches that was held, as *Accept* does
+([Virtual patching](#virtual-patching)).
+
 The `oidc` section holds what the configuration page saves. `enabled` is the page's *On* and *Off*.
 Turning it on runs Verify first, as the page does. The page takes the redirect URI from the browser; the
 command takes it from `interface_url`, the address people sign in at. Settings saved while sign-in is off
@@ -1555,7 +1562,7 @@ certificate changes, or with `--replace-oidc-secret`. Otherwise the stored one i
 
 ## Features and advanced configuration
 
-**Settings → Features** has six switches. An admin flips them, on an installation with `management_writes`
+**Settings → Features** has seven switches. An admin flips them, on an installation with `management_writes`
 on; `haprion-settings apply` flips them from a file, with the same refusals (*Settings from a file*,
 above).
 
@@ -1565,6 +1572,7 @@ above).
 | Node backups | off | node backups, their timers and node restores |
 | Cluster colours | on | a coloured rule down each cluster card's left edge |
 | Advanced config | off | the *Advanced config* button on an object's page |
+| Virtual patching | off | whether the virtual patches are fetched, and offered on objects |
 | WAF engine | off | whether objects are offered the WAF engine, and the *WAF logs* page |
 | Update check | off | a daily check for a newer release |
 
@@ -1613,6 +1621,11 @@ the text as `advanced` in its YAML.
 
 Off hides only the button and the dialog. An object that has text keeps it, its page says so, and the
 generator writes it on every publish: what a cluster runs must not depend on an interface setting.
+
+**Virtual patching.** On, the manager fetches the virtual patches, *Settings* has a card for them, and the
+*WAF* group of an http or https object offers them ([Virtual patching](#virtual-patching)). Turning it on
+changes no object. The switch's row says how many rules are in force, or where the engine is missing. It cannot be
+turned off while an object uses it, a saved change or a draft included; the refusal names the objects.
 
 **WAF engine.** On, the form of an http or https object offers the *WAF* group, and *WAF logs* appears in
 the menu ([The WAF engine](#the-waf-engine)). The switch's row says which engine and rule set versions are
@@ -1730,8 +1743,8 @@ Write each as a plain number; `size` also takes `k`, `m` or `g`.
   visitors with its own content. On the object's own lines such a fetch, converter or bandwidth limit must
   name its table, since the pool's own is the rate limit's. Reading another table, as
   `table_http_req_rate(<name>)` does, is allowed.
-- **The WAF engine's wiring.** The engine's SPOE filter, and the `txn.coraza.*` variables its verdict is
-  read from. A line that set them could make the engine's answer say something it did not.
+- **The WAF engine's and virtual patching's wiring.** The engines' SPOE filters, and the `txn.coraza.*` and
+  `txn.vpatch.*` variables their verdicts are read from. A line that set them could make the engine's answer say something it did not.
 - **HAProxy's statistics page.** Every `stats` keyword, and `use-service prometheus-exporter`. The page
   shows every object's servers and addresses, and `stats admin` lets an anonymous visitor put another
   object's server in maintenance. The cluster has its own metrics.
@@ -2502,7 +2515,8 @@ alarm, and it is not part of *Needs attention*.
 
 A proxy's row names, as marks:
 
-- *WAF off*, where the cluster offers the WAF engine, or *WAF log only*;
+- *Virtual patching off*, where the cluster offers it, or *Virtual patching log only*;
+- *CRS off*, where the cluster offers the WAF engine, or *CRS log only*;
 - *No rate limit*, also when the proxy has [path limits](#path-limits), which protect their own paths only;
 - *No HSTS*, on an https proxy;
 - *Backend TLS not verified*, when a pool speaks TLS and does not check the servers' certificate;
@@ -2640,7 +2654,8 @@ can send the block back, so a block is lifted on every node and then checked aga
 ## The WAF engine
 
 An http or https object can have its requests inspected by a web application firewall (WAF): Coraza, with
-the OWASP Core Rule Set (CRS). The engine runs beside HAProxy on every node, on loopback. For each request
+the OWASP Core Rule Set (CRS). [Virtual patching](#virtual-patching) is a second protection beside it, with its
+own rules and its own engine; an object can use either, both or neither. The engine runs beside HAProxy on every node, on loopback. For each request
 of an object that has `waf`, HAProxy asks the engine about it: its query, its headers and its body - the
 body as far as HAProxy's buffer holds it.
 
@@ -2689,11 +2704,11 @@ that was blocked counts as blocked, and findings count per rule, so the figures 
 Make exceptions for the false alarms there, with *Allow*, as for any finding. Then raise `paranoia` to that
 level and remove `observe`; nothing moves up by itself. A finding keeps the level it matched under, so the
 week before the change still reads as observed. Observing a level costs what blocking at it costs: the
-engine runs the same rules. In the form, *Observe level* offers only levels above *Strictness level*.
+engine runs the same rules. In the form, *CRS observe level* offers only levels above *CRS strictness level*.
 
 **Ready-made exceptions for a known application.** Nextcloud, WordPress and phpMyAdmin send requests the
 rule set takes for attacks: file sync, calendars and contacts, editors, imports. The rule set's own project
-keeps exceptions for each of them, as a plugin. Choose the application under *Application exceptions* in the
+keeps exceptions for each of them, as a plugin. Choose the application under *CRS application exceptions* in the
 object's WAF group, or write `application:` in the object. The exceptions then apply to that object only, and
 its card on *WAF logs* names the application.
 
@@ -2851,6 +2866,14 @@ enough padding would pass. Therefore:
   which a backend may resolve to somewhere else. Such a path is held to the limit like any other.
 - A body that arrives too slowly is answered 408 after a second.
 
+**Inspecting more of a body.** A cluster can read further by giving HAProxy larger buffers: a
+`tune.bufsize` line in the `global` section of the cluster's `core/haproxy.cfg`
+([The cluster's `core/haproxy.cfg`](#the-clusters-corehaproxycfg)), then a publish and a deploy. With
+`tune.bufsize 32768` the engines read about 31 kB of a body. The limit above, and what is refused with a 413,
+follow the setting. It holds for every object on the cluster and has a price: the buffers belong to every
+connection, inspected or not, so doubling them doubles that memory. HAProxy needs about 33 kB for each
+connection at the default. Where only a few paths take large bodies, `large_bodies` is the better choice.
+
 **A request the engine cannot read.** The rule set inspects what the engine took apart, so what it could
 not take apart would pass as clean. The engine therefore judges these as it judges a rule set match:
 
@@ -2910,7 +2933,8 @@ the request, the path and the count are kept, which is what an exception needs. 
 request is kept only when an exception could name it. The deciding and reporting rules are not kept at all, since the traffic record already carries
 the score and the decision.
 
-**The engine's memory** is held to a share of the node's, so that HAProxy always keeps at least 60 %:
+**The engine's memory** is held to a share of the node's, so that HAProxy always keeps at least 60 % beside it,
+and at least 40 % where [virtual patching](#virtual-patching) runs too:
 
 - Above 30 % (`MemoryHigh`), the engine is slowed down and made to give memory back.
 - At 40 % (`MemoryMax`), it is stopped and restarted. While it restarts, a blocking object's
@@ -2982,6 +3006,123 @@ If the IPS closes an established connection before it sends HTTP response header
 the traffic record's time, server pool and addresses with the IPS event log to identify the rule and
 the IPS's verdict. The termination message describes a connection outcome that can have several
 causes. Haprion's own WAF decisions and findings continue to be recorded by the WAF as described above.
+
+## Virtual patching
+
+A virtual patch stops the known attack on one published vulnerability before the request reaches the
+application. It protects the application while its own update is not installed yet; it does not replace the
+update.
+
+The rule set behind [the WAF engine](#the-waf-engine) (CRS) looks for what attacks in general have in common.
+Virtual patches are the opposite: each knows one vulnerability in one product, most of them with a CVE number.
+So they rarely stop ordinary traffic, and they say nothing about an attack nobody has written a rule for.
+The two run in an engine each, and an object chooses each by itself.
+
+The rules are CrowdSec's virtual patching collection, fetched from their public Hub. No CrowdSec account
+or agent is involved, and nothing about your traffic is sent anywhere.
+
+**Turning it on.**
+
+1. Turn on *Virtual patching* under *Settings → Features*. The manager fetches the rules at once. No object
+   changes.
+2. On the *Virtual patching* card, *Add to proxies…* asks which clusters, and turns it on for every http and
+   https object in them, as saved changes: *block* where CRS blocks, *log* on the others. An object that
+   already has it is left as it is. So is one with a draft, and the page says which. To choose one object at a time, use
+   *Virtual patching* in the *WAF* group of its form.
+3. Publish and deploy each cluster.
+
+[Protection review](#protection-review) lists the objects without it. A new object starts with it *off*.
+
+```yaml
+waf:
+  mode: "off"                # CRS, chosen by itself
+  virtual_patching: block    # off (the default), log or block
+  on_engine_error: deny      # shared with CRS
+  large_bodies: [/upload]    # shared with CRS
+  patch_exceptions:          # patches let through on this object
+    - patch: vpatch-CVE-2026-0001   # the patch's name
+      paths: [/plugins/upload]      # optional: exact paths, * for one whole segment; absent = every path
+      reason: Our own plugin uses this address   # optional
+```
+
+In `log`, a request a patch matches is served, and its traffic record says `vpatch:log`. In `block` the
+visitor gets a 403, and the record says `vpatch:deny`. Virtual patching is asked first: a request it refuses never
+reaches CRS.
+
+**What it shares with CRS.** Two fields in the *WAF* group hold for both protections:
+
+- *Large bodies on*. A body longer than the engines read is refused with a 413 when either protection blocks,
+  except on the paths listed there ([A body longer than the engine reads](#the-waf-engine)).
+- *Engine not answering*. When virtual patching gives no answer, the record names the rule
+  `waf-engine/virtual-patching`. In `log` the request is served. In `block` the field decides: *refuse (503)*
+  or *let through*. Where CRS blocks on the same object, the request goes on to CRS either way, so it is still
+  inspected.
+
+A request the engine cannot read - broken JSON, a malformed upload - is judged as [CRS judges
+it](#the-waf-engine), also on an object with virtual patching alone.
+
+**What it found.** *WAF logs* lists the matches among the others, with the product, the vulnerability and its CVE.
+The object's card says for each protection whether it blocks or logs.
+
+**Letting one through.** *Allow…* on a finding lets the patch through on the paths it was seen on, or
+everywhere on the object. A patch reads several parts of a request together, so it cannot be let through
+for one parameter only. The exception holds the patch's name, and stays in force when the patch is updated. It
+is listed under *Exceptions* and in the object's form, where it can be removed. What it lets through is not
+counted, so the list shows a dash, and *Edit* is greyed: remove it and use *Allow…* again to change it. An
+exception that another one on the same patch includes is marked *Covered*.
+
+**Is this CVE covered?** *Rules* on the card lists every patch in force: the CVE, the product, what it stops
+and when it last changed. The search takes a CVE number or a product. *Changed* is the day this manager
+got the patch or a change to it; the first ones fetched have no date.
+
+**How the rules are updated.** The manager asks the Hub every 4 hours; *Edit* on the card changes that to 1, 2,
+4, 8, 12 or 24. New rules reach the nodes without a publish and without reloading HAProxy, and they block at
+once on the objects set to *block*. Before that, the manager tries them:
+
+- the whole version must convert and load in the engine, or none of it is used;
+- a set of ordinary requests - pages, forms, sign-ins, uploads, API calls - must pass;
+- two known attacks must be stopped.
+
+A version that fails is not sent, and there is nothing to accept: the last good one stays in force, and the card
+says why. These trials catch a rule that is plainly wrong. They cannot know your application, which
+is what *log* and exceptions are for.
+
+**When the source does not answer,** the rules in force stay. The manager tries again within the hour. *Needs
+attention* says so when the rules were last confirmed more than two intervals ago, and at least 24 hours, or at
+once if they have never been fetched.
+
+**When a version is much smaller,** with less than half the patches of the one in force, it is held. The card says
+*New rules held*, *Needs attention* lists it, and **Accept** sends it. The source may have dropped them on
+purpose, or something may be wrong there.
+
+**When a node lacks the rules,** *Needs attention* names it. The manager sends them again every
+15 minutes until the node has them. A deploy of a version that uses virtual patching is refused on a node that has no
+rules at all.
+
+**Not applied.** The switch and the interval are written to a file on the manager. Where that file says something
+else - a database restored from an older dump, a job that did not finish - the card says *Not applied*, and *Apply
+again* writes it.
+
+**From the terminal,** on the manager:
+
+```bash
+sudo haprion-vpatch-refresh --force    # fetch now, and say what is in force
+sudo haprion-vpatch-refresh --accept   # send a held version
+```
+
+`haprion-settings` sets the switch and the interval from a file (*Settings from a file*, under
+[Signing in through an OpenID Connect provider](#signing-in-through-an-openid-connect-provider)), and
+`haprion-objects apply` takes `virtual_patching` and `patch_exceptions` as above. `haprion-status` has a *Virtual
+patching* line for each node.
+
+**The engine** is the package `haprion-vpatch-spoa`, on the manager and on every node. The form offers virtual
+patching on an object only when all of them have it, and otherwise says where it is missing. The engine
+listens on `127.0.0.1:9522`, runs only while a published configuration uses it, and may use at most 20 % of the
+node's memory. It logs to the same journal as CRS's (`journalctl --namespace=haprion-waf -u vpatch-spoa`). A
+node where it should run and does not is marked *Virtual patching stopped*.
+
+**Going back to an older version** of a cluster brings back that version's choice on each object. It does not
+bring back older rules: they are fetched data, as a blocklist is, and the newest ones stay.
 
 ## Certificates
 
@@ -4694,7 +4835,7 @@ how far each node has been fetched, stay. The next run imports every staged day 
 duplicate check passes over records the database already holds, so nothing is counted twice. What
 staging no longer holds (older than the retention window plus one day) cannot be replayed.
 
-The WAF engine's matches are replayed the same way, from the nodes rather than from staging. The
+The WAF engine's matches, and virtual patching's, are replayed the same way, from the nodes rather than from staging. The
 command also forgets how far each node's WAF journal has been imported. The next runs then read each
 journal again from its oldest entry, a page per minute. What a node's journal no longer holds (older
 than its 14 days) cannot be replayed.
@@ -4831,9 +4972,9 @@ and remove its directory. Prepare a new one.
   with the OS image, the archive's APT sources, and old `.replaced-` copies (kept on the node for 30
   days - see [What a node keeps and for how long](#what-a-node-keeps-and-for-how-long));
 - the node package that will prepare the node;
-- for a node that had the project's package repository, that repository on the VM - the WAF engine and
-  the repository key come from it. For a node installed from files: the WAF engine package, when the
-  node ran it, and the repository key package;
+- for a node that had the project's package repository, that repository on the VM - the engines and
+  the repository key come from it. For a node installed from files: the package of the WAF engine and of the virtual
+  patching engine, each when the node ran it, and the repository key package;
 - every account, with its user and group IDs and its groups;
 - in test mode, every rewritten field with its old and new value.
 
@@ -4841,8 +4982,8 @@ and remove its directory. Prepare a new one.
 
 - this manager's CLI release carries no node package, or one that does not verify (see
   [Part 3](#part-3--the-versioned-cli-release));
-- for a node that ran the WAF engine, on a target without it: the release carries no engine package, or
-  one that does not verify;
+- for a node that ran the WAF engine or virtual patching, on a target without that engine: the release carries no
+  package of it, or one that does not verify;
 - for a node without the project's repository: the release carries no repository key package, which the
   node package depends on;
 - a `node.conf` in the archive that cannot be read back into installation answers;
@@ -4896,9 +5037,9 @@ preview saw. So what was approved is what is written.
      that sshd answers on every address it names, and stops before the network is touched when sshd
      does not take the node's own address: an `sshd_config` without the `Include` of
      `sshd_config.d` reads neither drop-in.
-   - when the archive shows the node ran the WAF engine, the engine package that the manager's own CLI
-     release carries is installed next. It is in no repository, and the node's deploy refuses a release
-     with WAF rules without it.
+   - when the archive shows the node ran the WAF engine or virtual patching, the package of each that the
+     manager's own CLI release carries is installed next. The node's deploy refuses a release that uses an
+     engine it does not have.
    - last, the node package of the manager's own CLI release is installed on the VM, and its
      `04-node-prepare` runs with an answers file read back out of the archive's `node.conf` (and the
      manager's publish root). The package puts the node scripts of the running release in place, not
@@ -5645,6 +5786,10 @@ box is not shown.
   release would refuse the published configuration. The row's **Versions** button opens the difference.
   Acknowledging it holds until the difference is another one.
 - **A WAF exception** marked *Not working*.
+- **A blocklist, or the virtual patches,** as a warning: a version is held until somebody accepts it, the source
+  has not answered for more than two intervals and at least 24 hours, nothing has ever been fetched, the manager
+  has stopped asking, or a node does not have the current ones ([Blocklists](#blocklists), [Virtual
+  patching](#virtual-patching)).
 - **A node backup** that is missing, old or failed.
 - **Traffic log collection** on a node that failed, has not succeeded for five minutes, or is still
   behind after five runs or with older days waiting. Catching up after a burst is left to the log page's
@@ -6345,8 +6490,8 @@ a rename are not done through the API: create a new object and remove the old on
 Removing an object is held to what replacing one is held to. A removal is refused with 409 `conflict` while the
 object has a draft somebody is editing in the interface, and while it has changes somebody else saved, unless
 `If-Match` names the revision of those changes: the removal then takes them with it, as the page's *Remove*
-does. Where *Advanced config* or the *WAF engine* is switched off under *Settings*, a document may not change
-an object's advanced config or start the engine on it (400 `bad_input`), and the engine cannot be started on an object of a cluster while it is missing from the manager or a node of that cluster; what an object already has stays.
+does. Where *Advanced config*, the *WAF engine* or *Virtual patching* is switched off under *Settings*, a document may not change
+an object's advanced config or start that protection on it (400 `bad_input`), and neither protection can be started on an object of a cluster while its engine is missing from the manager or a node of that cluster; what an object already has stays.
 
 Publishing and going back are jobs, as on the pages: they need an `Idempotency-Key` header holding a new UUID for
 each change, so that a call repeated after a lost answer is the same job and not two: the same key with the same
@@ -6500,6 +6645,7 @@ are audited and versioned the same way.
 | *Node backups*: schedule, run, restore | `haprion-backup-schedule`, `haprion-state-backup -c <cluster> --json`, `haprion-node-restore` |
 | *Settings → Users* | `haprion-user` |
 | *External monitoring*, *Features*, OIDC | `haprion-settings` |
+| *Settings → Virtual patching* | `haprion-settings`, `haprion-vpatch-refresh` |
 | *Settings → Blocklists* | `haprion-blocklists`, `haprion-blocklist-check` |
 | *Settings → Path lists* | `haprion-path-lists` |
 | The interface's own certificate | `haprion-tls` |
@@ -7006,7 +7152,7 @@ interface down, for three reasons, none of them visible from the symlink:
   release counts them, and the target's own readers read each one. The question comes after the wait for
   the worker's jobs and just before the switch, so what was saved during the wait is asked too.
   **What stops it:** a document the target cannot open. It stops before switching, naming each document
-  and why. Remove the field first: set *Observe level* to *no* in the form and publish the object, publish
+  and why. Remove the field first: set *CRS observe level* to *no* in the form and publish the object, publish
   the network or the settings without the setting, and publish or discard a saved change, or discard a
   draft, that still carries it. A policy the target refuses stops it, naming the runtime policy and the
   key: remove the key before rolling back. When the target cannot be asked at all, because it did not
@@ -7072,6 +7218,11 @@ in the section linked.
   932240 the part is the member that made the rule hit; for a rule whose steps name none, 920450 among them,
   *Allow* offers the rule or a path. The rules over the names of the headers give no part either
   ([The WAF engine](#the-waf-engine)).
+- **Virtual patching covers what its source has rules for.** A CVE without a patch in the collection is not
+  covered, and Haprion takes no other source and no rules of your own there. *Rules* on the card says what is
+  covered today ([Virtual patching](#virtual-patching)).
+- **A virtual patch cannot be let through for one parameter,** only on paths or on the whole object, and what
+  its exceptions let through is not counted ([Virtual patching](#virtual-patching)).
 - **The WAF does not inspect responses.** The engine is given the request only, so the rule set's response
   rules (950xxx to 956xxx: data leaks, web shells) never run, and an exception for one is refused.
 - **An exception cannot name an uploaded file.** The engine logs an upload without saying which field it
@@ -9044,7 +9195,8 @@ This section explains what the scripts do and why. Run the script rather than fo
 **Size.** One vCPU and 1 GB of memory per node carries HAProxy and keepalived. **With the WAF engine, start
 from 2 GB per node.** The engine may use up to 40 % of the node's memory (see
 [The WAF engine](#the-waf-engine)). Its rules take about 50 MB for the first object and a few MB for each
-further one, and HAProxy keeps the rest. The DNS listener adds about 85 MB.
+further one, and HAProxy keeps the rest. The virtual patching engine may use up to 20 % and takes about 50 MB for
+twenty objects. The DNS listener adds about 85 MB.
 
 One vCPU is where a node starts, not what every node needs. CPU use follows the traffic:
 
@@ -9352,7 +9504,7 @@ not group-writable:
 | `haprion-keepalived-state` | records the keepalived transition to a state file |
 | `haprion-state-export` | writes this node's permanent state to stdout as a gzipped tar |
 | `haprion-health-probe` | opens one connection per named target and reports the status line |
-| `haprion-traffic-log-read` | returns whole records from a validated UTC day and byte offset, capped at 8 MiB; `waf <cursor>` returns the WAF engine's journal lines after a journal cursor, same cap |
+| `haprion-traffic-log-read` | returns whole records from a validated UTC day and byte offset, capped at 8 MiB; `waf <cursor>` returns the journal lines of the WAF and virtual patching engines after a journal cursor, same cap |
 | `haprion-traffic-log-enable` | installs or removes this node's rsyslog route and retention timer |
 | `haprion-traffic-log-prune` | deletes traffic days past the 14-day window, or the oldest over the space budget, whole and never renamed; prints the hour limit the rsyslog rule writes |
 | `haprion-server-state-trigger` | unprivileged wrapper: validates `server-state <guid> <ready\|drain\|maint>` or `unblock <object> <address>...`, then escalates |
@@ -9486,7 +9638,7 @@ needs to pass through. Files inside a release may stay `0644` without exposing t
 configuration to those accounts. There are two exceptions, each through an access-control entry
 (ACL) for a group of its own with no members:
 
-- the WAF engine, given the group `_haprion-waf` in a systemd drop-in;
+- the WAF and virtual patching engines, given the group `_haprion-waf` in a systemd drop-in each;
 - dnsdist, given the group `_haprion-dns` the same way.
 
 Each may pass through the releases directory to its own files, but not list it.
@@ -9499,9 +9651,10 @@ Each may pass through the releases directory to its own files, but not list it.
 2. It builds a new release directory, which is never changed afterwards.
 3. It swaps the `current` symlink in one atomic step.
 4. It validates again, through exactly the paths `systemd` uses.
-5. It brings the WAF engine and the DNS listener onto the new release, then reloads HAProxy.
+5. It brings the WAF engine, the virtual patching engine and the DNS listener onto the new release, then reloads
+   HAProxy.
 
-If the second validation, the WAF engine, the DNS listener or the reload fails, the symlink is
+If the second validation, an engine, the DNS listener or the reload fails, the symlink is
 swapped back. A failure after a successful reload - keepalived's address list or the log forwarding
 not taking - is reported as a failure but not rolled back, because HAProxy already serves the right
 configuration. The node remembers the failure and reports its release as incomplete, so the next
@@ -9558,9 +9711,9 @@ The dashboard shows which nodes an upgrade has not reached. Such a node says *Ol
 package the manager's release carries. `haprion-status` says the same on the node's `Node package:` line.
 Both say to run `sudo apt upgrade` on the node.
 
-The WAF engine is published apart from the releases, so a node can be left behind it on its own. Such a
-node says *Older WAF engine*, and *Needs attention* lists it until `sudo apt upgrade` has run on it.
-`haprion-status` adds `OLDER - <version> is published` to the node's `WAF engine:` line, and the dashboard
+The WAF engine and the virtual patching engine are published apart from the releases, so a node can be left behind
+one on its own. Such a node says *Older WAF engine* or *Older virtual patching engine*, and *Needs attention* lists it until `sudo apt upgrade` has run on it.
+`haprion-status` adds `OLDER - <version> is published` to the node's `WAF engine:` or `Virtual patching:` line, and the dashboard
 names the same version. The version is the newest the manager knows, installed on it or published in its apt
 lists. An acknowledged row returns when a newer engine is
 published.
@@ -9741,7 +9894,7 @@ repository (`haprion-ui` depends on it), or the package file from a release. The
 
 - the wheel;
 - the node package of the same commit;
-- the WAF engine and repository key packages;
+- the WAF engine, virtual patching engine and repository key packages;
 - the release installer;
 - the operators' sudo rules.
 
@@ -9774,8 +9927,8 @@ with one. They never name `%haprion`, which holds the worker.
 #### The release installer
 
 `install-release.py` puts a CLI release in place under `/opt/haprion`. The package's `postinst`
-runs it with the wheel and the three packages it carries - the node package, the WAF engine
-package and the repository key package - each with its digest. On an installation that already has
+runs it with the wheel and the four packages it carries - the node package, the two engine
+packages and the repository key package - each with its digest. On an installation that already has
 clusters (a runtime policy at `/etc/haprion/runtime-policy.yaml`), `postinst` then runs
 `haprion-node pull-keys`, which binds each node's fetch keys to its cluster and addresses. If that
 step cannot finish, it warns and leaves the package installed: every node still fetches as before,
@@ -10370,7 +10523,7 @@ minute. It cannot select, update or delete the rows. It owns one SSH key, and
 on the node that key runs one forced command, which can return only:
 
 - one node's traffic log, from a validated day and byte offset; or
-- the WAF engine's journal on that node, after a journal cursor.
+- the journal of the WAF and virtual patching engines on that node, after a journal cursor.
 
 The step checks that boundary rather than describing it. It checks by actually passing through
 each directory, because `ls` on a directory fails whether or not an account can pass through it,
@@ -10437,7 +10590,7 @@ log warning says that the node's clock differs from the manager's (`clock`) inst
 node whose clock is ahead has already let go of the oldest day the manager asks for, which is skipped
 until the clocks agree.
 
-The WAF engine's journal is read apart from the traffic log, and its result is kept apart: a node whose
+The engines' journal is read apart from the traffic log, and its result is kept apart: a node whose
 journal cannot be read, or whose matches the database refused, stays current in the traffic log and shows
 *WAF findings not collected* in the log warning and under Needs attention. The *Findings* tab says the list
 is incomplete. The nodes after it are imported as usual.

@@ -133,6 +133,8 @@ the machines must reach. The [user manual](docs/user-manual.md) covers everythin
 - a WAF engine (Coraza with the OWASP Core Rule Set), in log or block mode per object, with
   exceptions made from the findings, and the rule set's own ready-made ones for Nextcloud, WordPress
   and phpMyAdmin
+- virtual patching beside it: published rules against known CVEs, from CrowdSec's Hub, fetched on a
+  schedule, tried on the manager and swapped in on the nodes without a deploy
 - an advanced configuration layer per object, behind a feature switch, for what the forms do not
   cover
 

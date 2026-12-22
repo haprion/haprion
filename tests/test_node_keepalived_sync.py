@@ -487,6 +487,16 @@ class TheProductsKeepalivedConf(Step):
         self.assertIn("systemctl start keepalived", self.calls())
         self.assertNotIn("reload", self.calls())
 
+    def test_a_file_that_cannot_be_read_is_not_an_empty_configuration(self) -> None:
+        (self.root / "bin" / "cat").write_text("#!/bin/sh\nexit 1\n")
+        (self.root / "bin" / "cat").chmod(0o755)
+
+        code, _ = self.run_step("if ! sync_keepalived; then exit 1; fi", ACTIVE_EXIT="3")
+
+        self.assertEqual(code, 1)
+        self.assertFalse(self.conf.exists())
+        self.assertEqual(self.calls(), "")
+
     def test_a_running_keepalived_is_reloaded_when_its_file_changes(self) -> None:
         self.conf.write_text("# Written by Haprion - a deploy replaces this file.\nold\n")
 

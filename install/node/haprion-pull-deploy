@@ -291,7 +291,7 @@ stage_keepalived_conf() {
     # The interface, where the cluster file names none: the one that carries
     # this node's own address, which the file names as unicast_src_ip.
     #
-    rendered="$(cat "$published")"
+    rendered="$(cat "$published")" || return 1
     if [[ "$rendered" == *"$KEEPALIVED_INTERFACE_FROM_NODE"* ]]; then
         own="$(awk '$1 == "unicast_src_ip" { print $2; exit }' "$published")"
         interface="$(ip -o addr show | awk -v own="$own" '{ split($4, a, "/"); if (a[1] == own) { if (!done) print $2; done = 1 } }')"

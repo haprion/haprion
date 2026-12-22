@@ -1,9 +1,11 @@
 """haprion-settings - the interface's own settings, from a root shell (Fas 23, B293).
 
 What *Settings* sets for the interface itself - *External monitoring*, the
-feature switches and sign-in through an OIDC provider - for automation:
-`show` reads them and `apply` writes a file's worth of them where they
-differ (see `settings_apply`). Root connects as `haprion-user` does, as the
+feature switches, how often the virtual patches are fetched and sign-in
+through an OIDC provider - for automation: `show` reads them and `apply`
+writes a file's worth of them where they differ (see `settings_apply`).
+`accept-patches` sends a version of the virtual patches that was held, as the
+page's *Accept*. Root connects as `haprion-user` does, as the
 migration role, and reads `ui.toml` for what the web would know: the cluster
 list before the poller's, how old a backup reading may be, and the key the
 client secret is sealed against.
@@ -28,10 +30,12 @@ from haprion_ui import (
     config,
     db,
     feature_switch,
+    features,
     job_wait,
     labels,
     settings_apply,
     tool_answer,
+    vpatch_form,
 )
 from haprion_ui.admin import AdminError, actor_name, connect, load_environment
 
@@ -90,6 +94,14 @@ def command_apply(args: argparse.Namespace, *, sleep: Callable[[float], None] = 
                 outcome.status_access = settings_apply.apply_status_access(
                     connection, wanted.status_access, actor=actor
                 )
+            if wanted.every_hours is not None:
+                outcome.virtual_patching = settings_apply.apply_patching(
+                    connection,
+                    wanted.every_hours,
+                    actor=actor,
+                    wanted=wanted.features.get(features.VIRTUAL_PATCHING),
+                    queued=queued,
+                )
             if wanted.features:
                 outcome.features = settings_apply.apply_features(
                     connection,
@@ -135,16 +147,20 @@ def command_apply(args: argparse.Namespace, *, sleep: Callable[[float], None] = 
                 # Node backups on starts the schedules it stopped as jobs. A
                 # schedule set right after this (`haprion-backup-schedule`)
                 # must not be overwritten by one of them running later, so
-                # the command ends when they have run.
+                # the command ends when they have run - and so does the one
+                # that writes the virtual patches' settings.
                 #
                 for job in queued:
                     _state, problem = job_wait.finished(
                         connection, job.id, wait=args.wait, sleep=sleep
                     )
                     if problem:
-                        raise settings_apply.ApplyError(
-                            f"backup schedule for {job.cluster}: {problem}", code="job_not_done"
+                        about = (
+                            "virtual patching"
+                            if job.operation == vpatch_form.OPERATION
+                            else f"backup schedule for {job.cluster}"
                         )
+                        raise settings_apply.ApplyError(f"{about}: {problem}", code="job_not_done")
                 if stopped is not None:
                     raise stopped
     except settings_apply.ApplyError as exc:
@@ -182,6 +198,10 @@ def command_apply(args: argparse.Namespace, *, sleep: Callable[[float], None] = 
             print(f"{lead} stop {network} asking /status/")
     for name, enabled in outcome.features.items():
         print(f"{lead} turn {name} {'on' if enabled else 'off'}")
+    if outcome.virtual_patching:
+        hours = outcome.virtual_patching["every_hours"]
+        again = " again" if outcome.virtual_patching["applied_again"] else ""
+        print(f"{lead} set the virtual patches to be fetched every {hours} h{again}")
     if outcome.oidc:
         if outcome.oidc["fields"]:
             print(f"{lead} change the OIDC provider: {', '.join(outcome.oidc['fields'])}")
@@ -210,6 +230,32 @@ def _saved_then_stopped(
     return exit_codes.PARTIAL
 
 
+def command_accept(args: argparse.Namespace, *, sleep: Callable[[float], None] = time.sleep) -> int:
+    """The version of the virtual patches held for being much smaller, sent (B628)."""
+
+    try:
+        with connect(load_environment()) as connection:
+            job, answer = settings_apply.accept_patches(connection, actor=actor_name())
+            connection.commit()
+            _state, problem = job_wait.finished(connection, job.id, wait=args.wait, sleep=sleep)
+    except settings_apply.ApplyError as exc:
+        return tool_answer.refusal(
+            args, settings_apply.OPERATION, exc.code, str(exc), exc.exit_code
+        )
+    result = settings_apply.summary(settings_apply.Outcome(virtual_patching=answer), check=False)
+    if problem:
+        message = f"the acceptance was queued, but {problem}"
+        if args.json:
+            return tool_answer.partial(settings_apply.OPERATION, result, "job_not_done", message)
+        print(f"ERROR: {message}", file=sys.stderr)
+        return exit_codes.PARTIAL
+    if args.json:
+        return tool_answer.done(settings_apply.OPERATION, result)
+    accepted = answer["accepted"]
+    print(f"accepted version {accepted['version']}, {accepted['patches']} rules; it is being sent")
+    return 0
+
+
 SHOW_OPERATION = "settings_show"
 
 
@@ -219,6 +265,7 @@ def command_show(args: argparse.Namespace) -> int:
         provider = db.oidc_provider(connection)
     access: list[str] = shown["status_access"]
     switches: dict[str, bool] = shown["features"]
+    patching: dict[str, int] | None = shown.get("virtual_patching")
     shown["oidc"] = None
     if provider is not None:
         shown["oidc"] = {
@@ -231,6 +278,8 @@ def command_show(args: argparse.Namespace) -> int:
     print("status_access: " + (", ".join(access) or "(off)"))
     for name, enabled in switches.items():
         print(f"feature {name}: {'on' if enabled else 'off'}")
+    if patching is not None:
+        print(f"virtual_patching: fetched every {patching['every_hours']} h")
     if shown["oidc"] is not None:
         oidc = shown["oidc"]
         state = "on" if oidc["enabled"] else "off"
@@ -242,7 +291,8 @@ def command_show(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = arguments.ArgumentParser(
         prog="haprion-settings",
-        description="The interface's own settings: External monitoring, features, OIDC. Root only.",
+        description="The interface's own settings: External monitoring, features, virtual patching, "
+        "OIDC. Root only.",
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
     apply = subcommands.add_parser("apply", help="write a file's settings where they differ")
@@ -258,12 +308,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--wait",
         type=job_wait.seconds,
         default=job_wait.WAIT_SECONDS,
-        help="seconds to wait for each backup schedule job a switch queues; 0 does not wait",
+        help="seconds to wait for each job the file queues; 0 does not wait",
     )
     apply.add_argument(
         "--oidc-secret-stdin",
         action="store_true",
         help="read the client secret from one line on stdin instead of the file",
+    )
+    accept = subcommands.add_parser(
+        "accept-patches",
+        help="send the version of the virtual patches held for being much smaller",
+    )
+    accept.add_argument("--json", action="store_true")
+    accept.add_argument(
+        "--wait",
+        type=job_wait.seconds,
+        default=job_wait.WAIT_SECONDS,
+        help="seconds to wait for the job; 0 does not wait",
     )
     show = subcommands.add_parser("show", help="what is set now; the client secret never")
     show.add_argument("--json", action="store_true")
@@ -278,7 +339,9 @@ def main(argv: list[str] | None = None) -> int:
             args, contract, "not_root", "run this with sudo", exit_codes.NOT_ROOT
         )
     try:
-        return command_apply(args) if args.command == "apply" else command_show(args)
+        if args.command == "apply":
+            return command_apply(args)
+        return command_accept(args) if args.command == "accept-patches" else command_show(args)
     except AdminError as exc:
         return tool_answer.refusal(args, contract, exc.code, str(exc), exc.exit_code)
     except psycopg.Error as exc:

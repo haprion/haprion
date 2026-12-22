@@ -1,0 +1,36 @@
+{% extends "layout.html" %}
+{% from "_back.html" import back_button %}
+{% block title %}Virtual patches — Haprion{% endblock %}
+{% block content %}
+{#
+  Every patch in force (B628): is the CVE in today's news covered? Changed is
+  when this manager got the patch, or got it changed; the first version's have
+  no date, and the source gives none.
+#}
+<section class="page-heading">
+  <div class="heading-title">{{ back_button('/settings#virtual-patching', 'Settings') }}<h1>Virtual patches</h1></div>
+</section>
+
+<section class="cluster-card">
+  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Virtual patches</h3><p>{% if asked %}{{ rows | length }} of {{ total }} rules{% else %}{{ total }} rules{% endif %}</p></div></div>
+    <div class="cluster-state"><form class="check-address" method="get" action="/settings/virtual-patching/rules"><input name="find" value="{{ asked }}" maxlength="64" aria-label="CVE or product" placeholder="CVE or product" spellcheck="false"><button class="secondary-button" type="submit">Search</button></form></div>
+  </header>
+  {% if rows %}
+  <div class="table-scroll"><table class="node-table patch-rules-table">
+    <thead><tr><th>CVE</th><th>Product</th><th>What it stops</th><th>Changed</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td data-label="CVE" title="{{ row.cves }}">{% if row.cves %}<strong>{{ row.cves }}</strong>{% else %}<span class="table-empty">—</span>{% endif %}</td>
+        <td data-label="Product" title="{{ row.product }}">{{ row.product }}</td>
+        <td data-label="What it stops" title="{{ row.stops }}">{{ row.stops }}</td>
+        <td data-label="Changed">{% if row.changed %}<span class="users-date">{{ row.changed }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="empty-state">{% if total %}No rule names “{{ asked }}”.{% else %}No virtual patches have been fetched yet.{% endif %}</p>
+  {% endif %}
+</section>
+{% endblock %}

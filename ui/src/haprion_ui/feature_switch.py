@@ -4,7 +4,9 @@
 this, so the refusals are the same sentences and the side effects the same
 jobs: node backups off stops every running backup schedule through the
 schedule job the backup page queues and remembers them, and on starts exactly
-those again; the WAF engine is refused off while an object uses it.
+those again; the WAF engine is refused off while an object uses it, and so is
+virtual patching, whose switch also tells the manager whether to fetch the
+patches (`vpatch_form`).
 
 What a flip needs to know besides the switch row - the backup
 readings, the stored objects, whether a node restore is waiting - comes from
@@ -28,8 +30,10 @@ from haprion_ui import (
     metrics,
     node_restores,
     operations,
+    vpatch_form,
     waf,
 )
+from haprion_ui.blocklist_form import FormProblem
 
 
 class UnknownFeature(Exception):
@@ -68,7 +72,7 @@ def switch(
     via: str,
     readings: Readings,
 ) -> tuple[db.Job, ...] | None:
-    """Flip `name` to `want`, and the schedule jobs that queued; None when it already was.
+    """Flip `name` to `want`, and the jobs that queued; None when it already was.
 
     Refusals raise `SwitchRefused`.
     """
@@ -82,14 +86,28 @@ def switch(
     # A WAF the interface no longer shows still filters traffic (B231).
     #
     if name == features.WAF_ENGINE and not want:
-        using = waf.objects_using(readings.objects())
+        rows = list(readings.objects())
+        using = waf.objects_using(
+            rows, db.live_drafts(connection, sorted({row.cluster for row in rows}))
+        )
         if using:
             shown = ", ".join(using[:3]) + (f" and {len(using) - 3} more" if len(using) > 3 else "")
             raise features.SwitchRefused(
                 f"The WAF engine inspects {shown}. Turn it off there first."
             )
 
-    remembered: dict[str, Any] = {}
+    if name == features.VIRTUAL_PATCHING and not want:
+        held = vpatch_form.users(connection)
+        if held:
+            raise features.SwitchRefused(vpatch_form.in_use_sentence(held))
+
+    #
+    # What is kept with the switch: node backups' own is what off stopped, and
+    # on forgets it; virtual patching's is how often, whichever way it stands.
+    #
+    remembered: dict[str, Any] = (
+        dict(current.remembered) if name == features.VIRTUAL_PATCHING else {}
+    )
     schedules: dict[str, dict[str, Any]] = {}
     if name == features.NODE_BACKUPS and not want:
         if readings.restore_waiting():
@@ -152,4 +170,18 @@ def switch(
             request_id=job.request_id,
             detail={"operation": job.operation, "job": job.id},
         )
+    if name == features.VIRTUAL_PATCHING:
+        try:
+            queued.append(
+                vpatch_form.queue_settings(
+                    connection,
+                    enabled=want,
+                    hours=vpatch_form.every_hours(current),
+                    actor=actor,
+                    via=via,
+                    key=uuid4(),
+                )
+            )
+        except FormProblem as problem:
+            raise features.SwitchRefused(str(problem)) from None
     return tuple(queued)

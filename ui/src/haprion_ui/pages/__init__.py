@@ -23,6 +23,7 @@ from haprion_ui.pages import (
     sign_in,
     tls_profiles,
     traffic,
+    virtual_patching,
 )
 
 
@@ -32,6 +33,7 @@ def build_router(config: Config) -> APIRouter:
     router.include_router(certificate_bmc.build_router(config))
     router.include_router(settings.build_router(config))
     router.include_router(blocklists.build_router(config))
+    router.include_router(virtual_patching.build_router(config))
     router.include_router(path_lists.build_router(config))
     router.include_router(tls_profiles.build_router(config))
     router.include_router(api_tokens.build_router(config))

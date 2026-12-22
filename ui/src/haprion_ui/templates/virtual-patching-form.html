@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{# The page follows a certificate job while one runs; base.html draws the marker for it. #}
+{% set follows_certificate_job = true %}
+{% from "_back.html" import back_button %}
+{% from "_certificate_job.html" import certificate_job_notice %}
+{% block title %}Virtual patching — Haprion{% endblock %}
+{% block content %}
+{# How often the patches are fetched (B628). Whether they are is the switch under Features. #}
+<section class="page-heading">
+  <div class="heading-title">{{ back_button('/settings#virtual-patching', 'Settings') }}<h1>Virtual patching</h1></div>
+</section>
+
+{% if problem %}
+<p class="preview-notice form-problem"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ problem }}</strong></p>
+{% endif %}
+{% if certificate_job %}{% call certificate_job_notice(certificate_job) %}Saving waits for it to finish.{% endcall %}{% endif %}
+
+<form method="post" action="/settings/virtual-patching" class="preview-form" autocomplete="off">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
+  <section class="cluster-card">
+    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>{{ source }}</h3></div></div></header>
+    <div class="form-grid">
+      <label><span class="field-title">Fetch every</span><select name="every_hours">{% for hour in hours %}<option value="{{ hour }}"{% if hour == every_hours %} selected{% endif %}>{{ hour }} h</option>{% endfor %}</select></label>
+    </div>
+    <div class="editor-actions editor-submit">
+      <div class="form-buttons"><a class="secondary-button" href="/settings#virtual-patching">Cancel</a><button type="submit" class="secondary-button deploy-button"{% if certificate_job %} disabled{% endif %}>Save</button></div>
+    </div>
+  </section>
+</form>
+{% endblock %}

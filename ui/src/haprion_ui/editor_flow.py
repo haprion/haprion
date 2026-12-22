@@ -1360,11 +1360,12 @@ def editor_submit(
         object_id,
         result.document,
         stands,
-        cluster=cluster,
-        offered=features.is_on(features.WAF_ENGINE),
-        where=waf.engine(
+        waf.offered(
+            cluster,
             read_source(request, config, OBJECTS_SOURCE)[1],
             read_source(request, config, STATUS_SOURCE)[1],
+            engine_on=features.is_on(features.WAF_ENGINE),
+            patching_on=features.is_on(features.VIRTUAL_PATCHING),
         ),
     )
     if locked:

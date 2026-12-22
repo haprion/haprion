@@ -26,6 +26,12 @@
           "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,63}$" },
           "additionalProperties": { "type": "boolean" }
         },
+        "virtual_patching": {
+          "type": "object",
+          "required": ["every_hours"],
+          "properties": { "every_hours": { "enum": [1, 2, 4, 8, 12, 24] } },
+          "additionalProperties": false
+        },
         "oidc": {
           "oneOf": [
             { "type": "null" },

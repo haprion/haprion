@@ -208,6 +208,10 @@ class LoginTestCase(unittest.TestCase):
         # When the poller last read root's list files (B534); None before it has.
         self.files_read_at: datetime | None = None
         self.blocklist_states: list[Any] = []
+        # What the poller read of the virtual patches (0139), and the drafts of every cluster.
+        self.vpatch_state: Any = None
+        self.vpatch_rules: list[Any] = []
+        self.live_drafts: list[Any] = []
         # The getting started list (B316) is shown until a test hides it.
         self.getting_started_hidden_at: datetime | None = None
         self.hidden_by: list[str] = []
@@ -400,6 +404,17 @@ class LoginTestCase(unittest.TestCase):
             # No path list (B532) unless a test says so.
             mock.patch("haprion_ui.db.path_lists", return_value=[]),
             mock.patch("haprion_ui.db.latest_path_list_jobs", return_value={}),
+            # No virtual patches (B628) unless a test says so.
+            mock.patch("haprion_ui.db.vpatch_state", side_effect=lambda _c: self.vpatch_state),
+            mock.patch(
+                "haprion_ui.db.vpatch_rules", side_effect=lambda _c: list(self.vpatch_rules)
+            ),
+            mock.patch(
+                "haprion_ui.db.live_drafts",
+                side_effect=lambda _c, clusters: [
+                    draft for draft in self.live_drafts if draft.cluster in clusters
+                ],
+            ),
             # No file has been read on the manager (B534) unless a test says so.
             mock.patch("haprion_ui.db.list_files", side_effect=lambda _c, kind: []),
             mock.patch(

@@ -11,7 +11,11 @@
     ],
     "features": {
       "cluster_colours": true,
+      "virtual_patching": true,
       "waf_engine": false
+    },
+    "virtual_patching": {
+      "every_hours": 4
     },
     "oidc": {
       "enabled": true,

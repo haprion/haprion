@@ -25,6 +25,7 @@ NODE_BACKUPS = "node_backups"
 CLUSTER_COLOURS = "cluster_colours"
 ADVANCED_CONFIG = "advanced_config"
 WAF_ENGINE = "waf_engine"
+VIRTUAL_PATCHING = "virtual_patching"
 UPDATE_CHECK = "update_check"
 
 
@@ -60,6 +61,12 @@ FEATURES = (
     #
     Feature(ADVANCED_CONFIG, "Advanced config"),
     #
+    # Whether CrowdSec's virtual patches are fetched, and offered on an object
+    # (B628). A protection of its own beside the rule set: either works without
+    # the other. Refused off while an object uses it, as the WAF engine is.
+    #
+    Feature(VIRTUAL_PATCHING, "Virtual patching"),
+    #
     # Whether the interface offers the engine on an object (B231). Not whether
     # it is installed - that is the packages, and the row says where it is
     # missing. Refused off while an object uses it: a WAF the interface no
@@ -77,17 +84,19 @@ BY_NAME = {feature.name: feature for feature in FEATURES}
 
 #
 # The paths a switch hides, as prefixes. A page under one of them answers 404
-# while its switch is off, whatever handler would have drawn it.
+# while its switch is off - every one of them, where it shows what several do -
+# whatever handler would have drawn it.
 #
 HIDDEN_PATHS = (
-    ("/backups", NODE_BACKUPS),
-    ("/certificates/receivers", CERT_RECEIVERS),
+    ("/backups", (NODE_BACKUPS,)),
+    ("/certificates/receivers", (CERT_RECEIVERS,)),
+    ("/settings/virtual-patching", (VIRTUAL_PATCHING,)),
     #
-    # Off only while no object uses the engine, so nothing writes a match: the
-    # page said "Nothing found in the last 7 days" about an engine that was not
-    # there (review 2026-10-22, 7-5).
+    # Both off only while no object uses either protection, so nothing writes a
+    # match: the page said "Nothing found in the last 7 days" about an engine
+    # that was not there (review 2026-10-22, 7-5).
     #
-    ("/waf", WAF_ENGINE),
+    ("/waf", (WAF_ENGINE, VIRTUAL_PATCHING)),
 )
 
 #
@@ -120,11 +129,11 @@ def is_on(name: str) -> bool:
 
 
 def hiding(path: str) -> str | None:
-    """The switch that hides this path, when it is off; else None."""
+    """The switch that hides this path, when it and any it shares it with are off; else None."""
 
-    for prefix, name in HIDDEN_PATHS:
-        if (path == prefix or path.startswith(f"{prefix}/")) and not is_on(name):
-            return name
+    for prefix, names in HIDDEN_PATHS:
+        if (path == prefix or path.startswith(f"{prefix}/")) and not any(map(is_on, names)):
+            return names[0]
     return None
 
 

@@ -2907,7 +2907,22 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .blocklist-grid .field-span4 { grid-column: 1 / -1; }
 .test-answer { margin: 4px 20px 0; color: var(--text-primary); font-size: 13px; }
 .blocklist-group td:nth-child(2) { color: var(--text-secondary); }
-.blocklist-table .inline-form, .path-list-table .inline-form { display: inline-flex; margin: 0; vertical-align: middle; }
+.blocklist-table .inline-form, .path-list-table .inline-form, .patching-table .inline-form { display: inline-flex; margin: 0; vertical-align: middle; }
+/* Settings -> Virtual patching, and its list of rules (B628). */
+@media (min-width: 1050px) {
+  .patching-table th:nth-child(1), .patching-table td:nth-child(1) { width: 150px; }
+  .patching-table th:nth-child(2), .patching-table td:nth-child(2) { width: 70px; }
+  .patching-table th:nth-child(3), .patching-table td:nth-child(3) { width: 80px; }
+  .patching-table th:nth-child(4), .patching-table td:nth-child(4) { width: 100px; }
+  .patching-table th:nth-child(5), .patching-table td:nth-child(5) { width: auto; }
+  .patching-table th:nth-child(6), .patching-table td:nth-child(6) { width: 370px; text-align: right; }
+  .patch-rules-table { table-layout: fixed; }
+  .patch-rules-table th:nth-child(1), .patch-rules-table td:nth-child(1) { width: 170px; }
+  .patch-rules-table th:nth-child(2), .patch-rules-table td:nth-child(2) { width: 260px; }
+  .patch-rules-table th:nth-child(3), .patch-rules-table td:nth-child(3) { width: auto; }
+  .patch-rules-table th:nth-child(4), .patch-rules-table td:nth-child(4) { width: 110px; }
+  .patch-rules-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 /*
  * Settings -> Path lists (B527): the name takes what the counts leave, so a
  * name of 40 characters stays on its line at 1280 px (26-11-24).

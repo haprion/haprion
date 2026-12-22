@@ -1,15 +1,15 @@
 """``haprion-settings apply`` - the interface's own settings from a file (Fas 23, B293).
 
-The terminal's way to three things under *Settings*: who may ask `/status/`
-(*External monitoring*), the feature switches, and sign-in through an OIDC
-provider. Each section is optional, and a section the file leaves out is left
+The terminal's way to four things under *Settings*: who may ask `/status/`
+(*External monitoring*), the feature switches, how often the virtual patches
+are fetched, and sign-in through an OIDC provider. Each section is optional, and a section the file leaves out is left
 as it is. What is stored is read first and only what differs is written, so
 the same file twice changes nothing.
 
 Every write goes through the code the web's own pages use: the address list
 through `attention.access_list` and `db.set_status_access`, a switch through
-`feature_switch.switch` (with its refusals and its backup schedule jobs), and
-the provider through `oidc_web.parse`, the OIDC helper's Verify and the
+`feature_switch.switch` (with its refusals and its jobs), the virtual patches
+through `vpatch_form`, and the provider through `oidc_web.parse`, the OIDC helper's Verify and the
 row's own guards - sign-in through the provider turns on only at settings that
 passed Verify, and only with an active break-glass admin.
 
@@ -24,6 +24,9 @@ owner may read it.
     features:
       node_backups: true
       waf_engine: false
+      virtual_patching: true
+    virtual_patching:
+      every_hours: 4                  # 1, 2, 4, 8, 12 or 24
     oidc:
       issuer: https://idp.example.com/realms/main
       client_id: haprion
@@ -51,13 +54,24 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
-from haprion import oidc
+from haprion import exit_codes, oidc, vpatch_store
 
-from haprion_ui import attention, db, feature_switch, features, labels, oidc_web, tool_answer
+from haprion_ui import (
+    attention,
+    db,
+    feature_switch,
+    features,
+    labels,
+    oidc_web,
+    tool_answer,
+    vpatch_form,
+)
+from haprion_ui.blocklist_form import FormProblem
 
 OPERATION = "settings_apply"
-SECTIONS = frozenset({"status_access", "features", "oidc"})
+SECTIONS = frozenset({"status_access", "features", "virtual_patching", "oidc"})
 MAX_FILE_BYTES = 256 * 1024
 #
 # What the provider form has, as the file names it. `client_secret` is the
@@ -103,6 +117,8 @@ class SavedThenStopped(ApplyError):
 class Wanted:
     status_access: tuple[str, ...] | None = None
     features: dict[str, bool] = field(default_factory=dict)
+    every_hours: int | None = None
+    """How often the virtual patches are fetched."""
     oidc: dict[str, Any] | None = field(default=None, repr=False)
 
 
@@ -110,6 +126,8 @@ class Wanted:
 class Outcome:
     status_access: dict[str, list[str]] | None = None
     features: dict[str, bool] = field(default_factory=dict)
+    virtual_patching: dict[str, Any] | None = None
+    """`every_hours` as saved, `applied_again` for the same settings, or the version `accepted`."""
     oidc: dict[str, Any] | None = None
 
     @property
@@ -117,6 +135,7 @@ class Outcome:
         return bool(
             self.status_access
             or self.features
+            or self.virtual_patching
             or (self.oidc and (self.oidc["fields"] or self.oidc["enabled"] is not None))
         )
 
@@ -124,7 +143,9 @@ class Outcome:
 def read_file(path: Path) -> Wanted:
     document, mode = tool_answer.read_yaml_file(path, MAX_FILE_BYTES, ApplyError)
     if not isinstance(document, Mapping) or not document:
-        raise ApplyError(f"{path}: the file holds status_access, features, oidc or several")
+        raise ApplyError(
+            f"{path}: the file holds status_access, features, virtual_patching, oidc or several"
+        )
     unknown = sorted(str(key) for key in document if key not in SECTIONS)
     if unknown:
         raise ApplyError(
@@ -157,6 +178,16 @@ def read_file(path: Path) -> Wanted:
                 raise ApplyError(f"{path}: features.{name} must be true or false")
             switches[str(name)] = value
 
+    hours: int | None = None
+    if "virtual_patching" in document:
+        given = document["virtual_patching"]
+        if not isinstance(given, Mapping) or set(given) != {"every_hours"}:
+            raise ApplyError(f"{path}: virtual_patching holds every_hours; the switch is a feature")
+        try:
+            hours = vpatch_store.checked_settings(True, given["every_hours"]).every_hours
+        except vpatch_store.StoreError as exc:
+            raise ApplyError(f"{path}: virtual_patching: {exc}") from exc
+
     provider: dict[str, Any] | None = None
     if "oidc" in document:
         given = document["oidc"]
@@ -184,7 +215,7 @@ def read_file(path: Path) -> Wanted:
                 f"{path} carries the client secret and may be read by others than its owner; "
                 "make it mode 0600"
             )
-    return Wanted(status_access=access, features=switches, oidc=provider)
+    return Wanted(status_access=access, features=switches, every_hours=hours, oidc=provider)
 
 
 def document(connection: Any) -> dict[str, Any]:
@@ -197,12 +228,15 @@ def document(connection: Any) -> dict[str, Any]:
     `interface_url` to turn sign-in on.
     """
 
+    switches = db.feature_switches(connection)
     shown: dict[str, Any] = {
         "status_access": [entry.network for entry in db.status_access(connection)],
-        "features": {
-            name: switch.enabled for name, switch in sorted(db.feature_switches(connection).items())
-        },
+        "features": {name: switch.enabled for name, switch in sorted(switches.items())},
     }
+    if features.VIRTUAL_PATCHING in switches:
+        shown["virtual_patching"] = {
+            "every_hours": vpatch_form.every_hours(switches[features.VIRTUAL_PATCHING])
+        }
     provider = db.oidc_provider(connection)
     if provider is not None and provider.issuer is not None:
         shown["oidc"] = provider_fields(provider)
@@ -274,6 +308,78 @@ def apply_features(
         except features.SwitchRefused as exc:
             raise ApplyError(f"{name}: {exc}") from exc
     return flipped
+
+
+# - virtual patching ----------------------------------------------------------------
+
+
+def apply_patching(
+    connection: Any,
+    hours: int,
+    *,
+    actor: str,
+    wanted: bool | None,
+    queued: list[db.Job] | None = None,
+) -> dict[str, Any] | None:
+    """How often the patches are fetched; None where nothing differs.
+
+    Called before the switches. Where the file also flips the switch
+    (`wanted`), the interval is only kept here: the switch's own job carries
+    it, and one job at a time is what the queue takes. Otherwise it is applied
+    by a job of its own - also where the row is as asked but root's file, as
+    the poller last read it, is not: the page's *Apply again*.
+    """
+
+    switch = db.feature_switches(connection).get(features.VIRTUAL_PATCHING)
+    if switch is None:
+        raise ApplyError("this database has no virtual patching; is the schema current?")
+    same = vpatch_form.every_hours(switch) == hours
+    flips = wanted is not None and wanted != switch.enabled
+    if flips and same:
+        return None
+    if same:
+        newest = next(
+            (
+                job
+                for job in db.operation_jobs(connection, vpatch_form.OPERATION, limit=20)
+                if "enabled" in job.payload
+            ),
+            None,
+        )
+        if vpatch_form.in_step(
+            enabled=switch.enabled, hours=hours, state=db.vpatch_state(connection), job=newest
+        ):
+            return None
+    try:
+        if flips:
+            vpatch_form.keep_interval(connection, switch, hours, actor=actor)
+        else:
+            job = vpatch_form.save(connection, switch, hours, actor=actor, via="cli", key=uuid4())
+            if queued is not None:
+                queued.append(job)
+    except FormProblem as problem:
+        raise ApplyError(f"virtual_patching: {problem}", code=problem.code) from None
+    return {"every_hours": hours, "applied_again": same, "accepted": None}
+
+
+def accept_patches(connection: Any, *, actor: str) -> tuple[db.Job, dict[str, Any]]:
+    """*Accept*: the version held for being much smaller, as the poller last read it."""
+
+    state = db.vpatch_state(connection)
+    held_at = vpatch_form.held_time(state)
+    if state is None or not held_at:
+        raise ApplyError(
+            vpatch_form.NOTHING_HELD, code="nothing_held", exit_code=exit_codes.BLOCKED
+        )
+    try:
+        job = vpatch_form.accept(connection, held_at, actor=actor, via="cli", key=uuid4())
+    except FormProblem as problem:
+        raise ApplyError(str(problem), code=problem.code, exit_code=exit_codes.BLOCKED) from None
+    return job, {
+        "every_hours": None,
+        "applied_again": False,
+        "accepted": {"version": state.held_version, "patches": state.held_patches},
+    }
 
 
 # - the OIDC provider -------------------------------------------------------------
@@ -530,5 +636,6 @@ def summary(outcome: Outcome, *, check: bool) -> dict[str, Any]:
         "check": check,
         "status_access": outcome.status_access,
         "features": outcome.features,
+        "virtual_patching": outcome.virtual_patching,
         "oidc": outcome.oidc,
     }

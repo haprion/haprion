@@ -1,0 +1,35 @@
+{% extends "layout.html" %}
+{% from "_back.html" import back_button %}
+{% block title %}Add virtual patching to proxies — Haprion{% endblock %}
+{% block content %}
+{# Which clusters' proxies get virtual patching (B628), as a blocklist's Add to proxies. #}
+<section class="page-heading">
+  <div class="heading-title">{{ back_button('/settings#virtual-patching', 'Settings') }}<h1>Add virtual patching to proxies</h1></div>
+</section>
+
+{% if problem %}
+<p class="preview-notice form-problem"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ problem }}</strong></p>
+{% endif %}
+
+<form method="post" action="/settings/virtual-patching/add-to-proxies" class="preview-form certificate-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <section class="cluster-card">
+    <div class="form-grid">
+      <div class="field field-wide">
+        <span class="field-title">Clusters</span>
+        <div class="form-checks form-checks-stacked">
+          {% for cluster, reach, missing in clusters %}
+          <label class="check"><input type="checkbox" name="clusters" value="{{ cluster }}"{% if cluster in chosen %} checked{% endif %}{% if missing %} disabled{% endif %}> <span><strong>{{ cluster }}</strong> — {% if missing %}{{ missing }}{% elif reach is none %}no current reading{% elif reach.proxies == 0 %}no http or https proxy{% else %}{{ reach.proxies }} prox{{ 'y' if reach.proxies == 1 else 'ies' }}, {% if reach.named == 0 %}none has it{% elif reach.named == reach.proxies %}all have it{% else %}{{ reach.named }} {{ 'has' if reach.named == 1 else 'have' }} it{% endif %}{% endif %}</span></label>
+          {% else %}
+          <p class="table-empty">No cluster yet.</p>
+          {% endfor %}
+        </div>
+        <small>Blocks where CRS blocks, logs on the others.</small>
+      </div>
+    </div>
+    <div class="editor-actions editor-submit">
+      <div class="form-buttons"><a class="secondary-button" href="/settings#virtual-patching">Cancel</a><button type="submit" class="secondary-button deploy-button"{% if refused %} disabled{% endif %}>Add</button></div>
+    </div>
+  </section>
+</form>
+{% endblock %}

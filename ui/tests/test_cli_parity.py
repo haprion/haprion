@@ -206,6 +206,7 @@ REFUSED_CALLS: dict[str, list[str]] = {
     "haprion-server-state": [*BAD_CLUSTER, "-o", "shop", "drain", "192.0.2.10:80"],
     "haprion-server-state unblock": [*BAD_CLUSTER, "-o", "shop", "unblock", "192.0.2.10"],
     "haprion-settings apply": ["apply", "/nonexistent.yaml"],
+    "haprion-settings accept-patches": ["accept-patches"],
     "haprion-state-backup": [*BAD_CLUSTER],
     "haprion-user apply": ["apply", "/nonexistent.yaml"],
 }
@@ -319,6 +320,14 @@ PARITY: dict[str, Command | Gap | NotASetting] = {
         "haprion-blocklists accept", "haprion-blocklists-apply"
     ),
     "/settings/blocklists/{name}/add-to-proxies": Command(
+        "haprion-objects apply", "haprion-objects-apply"
+    ),
+    "/settings/virtual-patching": Command("haprion-settings apply", "haprion-settings-apply"),
+    "/settings/apply-virtual-patching": Command("haprion-settings apply", "haprion-settings-apply"),
+    "/settings/virtual-patching/accept": Command(
+        "haprion-settings accept-patches", "haprion-settings-apply"
+    ),
+    "/settings/virtual-patching/add-to-proxies": Command(
         "haprion-objects apply", "haprion-objects-apply"
     ),
     "/settings/path-lists/new": Command("haprion-path-lists apply", "haprion-path-lists-apply"),
@@ -624,6 +633,7 @@ BEHIND_SOMETHING: dict[str, str] = {
     "haprion-objects remove": BEHIND_A_HELPER,
     "haprion-probe": BEHIND_A_HELPER,
     "haprion-server-state": BEHIND_A_HELPER,
+    "haprion-settings accept-patches": BEHIND_THE_DATABASE,
     "haprion-server-state unblock": BEHIND_A_HELPER,
 }
 

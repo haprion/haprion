@@ -143,9 +143,10 @@ class Engine:
         )
         if not places:
             return unread
-        joined = places[0] if len(places) == 1 else f"{', '.join(places[:-1])} and {places[-1]}"
         return " ".join(
-            part for part in (f"The WAF engine is not installed on {joined}.", unread) if part
+            part
+            for part in (f"The WAF engine is not installed on {_joined(places)}.", unread)
+            if part
         )
 
     def summary(self) -> str:
@@ -155,11 +156,55 @@ class Engine:
         if self.read and (self.engine is None or self.rules is None):
             places.append("the manager")
         if places:
-            joined = places[0] if len(places) == 1 else f"{', '.join(places[:-1])} and {places[-1]}"
-            return f"Not installed on {joined}"
+            return f"Not installed on {_joined(places)}"
         if not self.read:
             return "Not read yet"
         return f"Engine {self.engine} · CRS {self.rules}"
+
+
+def _without(status_rows: Iterable[Any], field: str) -> dict[str, tuple[str, ...]]:
+    """Per cluster, the nodes whose status does not say this engine is installed."""
+
+    missing: dict[str, tuple[str, ...]] = {}
+    for row in status_rows:
+        result = row.result if isinstance(row.result, Mapping) else {}
+        absent = []
+        for entry in result.get("nodes") or ():
+            if not isinstance(entry, Mapping):
+                continue
+            status = entry.get("status")
+            found = status.get(field) if isinstance(status, Mapping) else None
+            #
+            # A node from before the field, or one that did not answer, is a
+            # node the engine cannot be counted on: the schema says so (B231).
+            #
+            if not isinstance(found, Mapping) or not isinstance(found.get("version"), str):
+                absent.append(str(entry.get("name", "")))
+        missing[row.cluster] = tuple(sorted(absent))
+    return missing
+
+
+def _joined(places: Sequence[str]) -> str:
+    return places[0] if len(places) == 1 else f"{', '.join(places[:-1])} and {places[-1]}"
+
+
+def patching_missing(status_rows: Iterable[Any]) -> str:
+    """The Features row of virtual patching: the nodes without its engine; empty when none is (B628).
+
+    The manager has it whenever it has the command line: the package depends on it.
+    """
+
+    places = sorted(
+        {node for nodes in _without(status_rows, "vpatch_engine").values() for node in nodes}
+    )
+    return f"Not installed on {_joined(places)}" if places else ""
+
+
+def patching_unavailable(cluster: str, status_rows: Iterable[Any]) -> str:
+    """Why an object on this cluster cannot start virtual patching; empty when it can."""
+
+    places = _without(status_rows, "vpatch_engine").get(cluster, ())
+    return f"The virtual patching engine is not installed on {_joined(places)}." if places else ""
 
 
 def engine(object_rows: Iterable[Any], status_rows: Iterable[Any]) -> Engine:
@@ -172,22 +217,7 @@ def engine(object_rows: Iterable[Any], status_rows: Iterable[Any]) -> Engine:
             versions = found
             read = True
             break
-    missing: dict[str, tuple[str, ...]] = {}
-    for row in status_rows:
-        result = row.result if isinstance(row.result, Mapping) else {}
-        absent = []
-        for entry in result.get("nodes") or ():
-            if not isinstance(entry, Mapping):
-                continue
-            status = entry.get("status")
-            waf = status.get("waf_engine") if isinstance(status, Mapping) else None
-            #
-            # A node from before the field, or one that did not answer, is a
-            # node the engine cannot be counted on: the schema says so (B231).
-            #
-            if not isinstance(waf, Mapping) or not isinstance(waf.get("version"), str):
-                absent.append(str(entry.get("name", "")))
-        missing[row.cluster] = tuple(sorted(absent))
+    missing = _without(status_rows, "waf_engine")
     engine_version = versions.get("engine")
     rules_version = versions.get("crs")
     return Engine(
@@ -201,74 +231,104 @@ def engine(object_rows: Iterable[Any], status_rows: Iterable[Any]) -> Engine:
 def inspects(name: str, text: str | None) -> bool:
     """Whether this document has the engine inspect its traffic."""
 
+    return "crs" in _protections(name, text)
+
+
+def _protections(name: str, text: str | None) -> frozenset[str]:
+    """Which of the two protections look at this document's traffic: `crs`, `patching`."""
+
     if text is None:
-        return False
+        return frozenset()
     try:
-        return load_proxy(name, text.encode()).inspected is not None
+        proxy = load_proxy(name, text.encode())
     except (ModelError, UnicodeError):
-        return False
+        return frozenset()
+    found = (("crs", proxy.inspected), ("patching", proxy.patched))
+    return frozenset(name for name, waf in found if waf is not None)
 
 
-def inspects_as_written(text: str | None) -> bool:
-    """Whether this document inspects, read under the name it carries itself."""
+def _protections_as_written(text: str | None) -> frozenset[str]:
+    """The same, read under the name the document carries itself."""
 
     if text is None:
-        return False
+        return frozenset()
     try:
         written = read_document("object", text.encode()).get("name")
     except (ModelError, UnicodeError):
-        return False
-    return isinstance(written, str) and inspects(written, text)
+        return frozenset()
+    return _protections(written, text) if isinstance(written, str) else frozenset()
 
 
-def start_refusal(
-    name: str,
-    document: str,
-    stands: Iterable[str | None],
-    *,
+@dataclass(frozen=True, slots=True)
+class Offered:
+    """What an object on one cluster may start: each protection's reason not to, or empty."""
+
+    crs: str
+    patching: str
+
+
+def offered(
     cluster: str,
-    offered: bool,
-    where: Engine,
-) -> str:
-    """Why this document may not start using the engine; empty when it may (B231).
+    object_rows: Iterable[Any],
+    status_rows: Iterable[Any],
+    *,
+    engine_on: bool,
+    patching_on: bool,
+) -> Offered:
+    """Read once for the form, its save and the API, so the three say the same (B231, B628)."""
 
-    One rule for the page's save and the API: an object that does not inspect
-    cannot be given the engine while its switch is off or the engine is missing
-    from the manager or a node of the cluster. One that already inspects keeps,
-    changes or turns off its settings. `stands` are the documents the object
-    has - its draft, its saved change, its published one: if any of them
-    inspects, the object is not starting. Each is read under its own name, as
-    a rename makes the old one differ from `name`.
+    status_rows = list(status_rows)
+    return Offered(
+        crs=engine(object_rows, status_rows).unavailable(cluster)
+        if engine_on
+        else "The WAF engine is switched off on this installation, so an object cannot start "
+        "using it.",
+        patching=patching_unavailable(cluster, status_rows)
+        if patching_on
+        else "Virtual patching is switched off on this installation, so an object cannot start "
+        "using it.",
+    )
+
+
+def start_refusal(name: str, document: str, stands: Iterable[str | None], where: Offered) -> str:
+    """Why this document may not start using a protection; empty when it may (B231, B628).
+
+    One rule for the page's save and the API: an object that does not use the
+    engine, or virtual patching, cannot be given it while its switch is off or
+    it is missing from the manager or a node of the cluster. One that already
+    uses it keeps, changes or turns off its settings. `stands` are the
+    documents the object has - its draft, its saved change, its published one:
+    if any of them uses it, the object is not starting. Each is read under its
+    own name, as a rename makes the old one differ from `name`.
     """
 
-    if not inspects(name, document) or any(inspects_as_written(text) for text in stands):
-        return ""
-    if not offered:
-        return (
-            "The WAF engine is switched off on this installation, so an object cannot start "
-            "using it."
-        )
-    return where.unavailable(cluster)
+    starts = _protections(name, document)
+    if starts:
+        starts = starts.difference(*(_protections_as_written(text) for text in stands))
+    return " ".join(
+        why
+        for protection, why in (("crs", where.crs), ("patching", where.patching))
+        if protection in starts and why
+    )
 
 
-def objects_using(object_rows: Iterable[Any]) -> list[str]:
-    """`cluster/object` for every stored object the engine inspects (B231).
+def objects_using(object_rows: Iterable[Any], drafts: Iterable[Any] = ()) -> list[str]:
+    """`cluster/object` for every object the engine inspects, or will when its changes are published.
 
     An object in `off` is not one: its settings are kept, and nothing the
-    engine would filter is hidden by turning the switch off.
+    engine would filter is hidden by turning the switch off. A draft or a saved
+    change counts (B231): published after the switch went off, it would start a
+    WAF the interface no longer shows.
     """
 
-    using = []
+    using = set()
     for row in object_rows:
         for view in objects.cluster_object_views(row):
-            if not view.readable:
-                continue
-            try:
-                proxy = load_proxy(view.name, view.document.encode())
-            except (ModelError, UnicodeError):
-                continue
-            if proxy.inspected is not None:
-                using.append(f"{row.cluster}/{view.name}")
+            if view.readable and inspects(view.name, view.document):
+                using.add(f"{row.cluster}/{view.name}")
+    for draft in drafts:
+        if inspects(draft.object_id, draft.yaml):
+            using.add(f"{draft.cluster}/{draft.object_id}")
     return sorted(using)
 
 

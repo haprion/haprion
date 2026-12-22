@@ -121,7 +121,13 @@ class Switched(LoginTestCase):
         client = self.admin()
         self.assertIn('href="/waf"', client.get("/").text)
 
+        # Virtual patching writes to the same page, so one of the two is enough (B628).
         self.off(features.WAF_ENGINE)
+        self.assertIn('href="/waf"', client.get("/").text)
+        features.read_in(self.switches)
+        self.assertIsNone(features.hiding("/waf"))
+
+        self.off(features.VIRTUAL_PATCHING)
 
         self.assertNotIn('href="/waf"', client.get("/").text)
         self.assertEqual(client.get("/waf").status_code, 404)
@@ -383,6 +389,21 @@ class TheWafEngineSwitch(Switched):
         self.assertIn("The WAF engine inspects alpha/shop. Turn it off there first.", answer.text)
         self.assertEqual(self.flips, [])
 
+    def test_a_saved_change_that_starts_it_holds_the_switch_too(self) -> None:
+        """26-12-22: published after the switch went off, it started a WAF nobody was shown."""
+
+        from tests.test_editor_page import SHOP
+
+        self.switches[features.WAF_ENGINE] = switch(features.WAF_ENGINE, enabled=True)
+        self.live_drafts = [
+            SimpleNamespace(cluster="alpha", object_id="shop", yaml=SHOP + "waf: {mode: block}\n")
+        ]
+        client = self.admin()
+        with self.objects(""):
+            answer = self.post(client, "/settings/features/waf_engine", enabled="off")
+        self.assertEqual(answer.status_code, 409)
+        self.assertIn("The WAF engine inspects alpha/shop.", answer.text)
+
     def test_an_object_with_the_engine_off_does_not_hold_the_switch(self) -> None:
         self.switches[features.WAF_ENGINE] = switch(features.WAF_ENGINE, enabled=True)
         client = self.admin()
@@ -409,6 +430,13 @@ class TheWafEngineSwitch(Switched):
         with self.objects(""), mock.patch("haprion_ui.db.cluster_statuses", return_value=[status]):
             page = client.get("/settings")
         self.assertIn("Not installed on node-b", page.text)
+
+    def test_virtual_patching_alone_does_not_hold_the_waf_engine(self) -> None:
+        self.switches[features.WAF_ENGINE] = switch(features.WAF_ENGINE, enabled=True)
+        client = self.admin()
+        with self.objects("waf: {mode: 'off', virtual_patching: block}\n"):
+            answer = self.post(client, "/settings/features/waf_engine", enabled="off")
+        self.assertEqual(answer.status_code, 303)
 
 
 if __name__ == "__main__":

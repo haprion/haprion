@@ -19,7 +19,7 @@
     "networks": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
     "settings_apply_result": {
       "type": "object",
-      "required": ["changed", "check", "status_access", "features", "oidc"],
+      "required": ["changed", "check", "status_access", "features", "virtual_patching", "oidc"],
       "properties": {
         "changed": { "type": "boolean" },
         "check": { "type": "boolean" },
@@ -38,6 +38,31 @@
           "type": "object",
           "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,63}$" },
           "additionalProperties": { "type": "boolean" }
+        },
+        "virtual_patching": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["every_hours", "applied_again", "accepted"],
+              "properties": {
+                "every_hours": { "enum": [1, 2, 4, 8, 12, 24, null] },
+                "applied_again": { "type": "boolean" },
+                "accepted": {
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "required": ["version", "patches"],
+                      "properties": { "version": { "type": "string", "maxLength": 128 }, "patches": { "type": "integer", "minimum": 0 } },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
         },
         "oidc": {
           "oneOf": [

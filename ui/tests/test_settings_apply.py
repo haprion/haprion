@@ -360,6 +360,71 @@ class TheColoursSwitch(unittest.TestCase):
         self.assertEqual(flipped, {"cluster_colours": True})
 
 
+class HowOftenThePatchesAreFetched(unittest.TestCase):
+    """B628: the interval is kept with the switch, and one job carries both."""
+
+    NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+
+    def run_with(
+        self, hours: int, *, wanted: bool | None = None, enabled: bool = True, state: Any = None
+    ) -> tuple[Any, list[Any], list[Any]]:
+        row = db.FeatureSwitch(
+            "virtual_patching", enabled, {"every_hours": 4, "other": 1}, self.NOW, None
+        )
+        queued: list[Any] = []
+        with (
+            mock.patch.object(db, "feature_switches", return_value={"virtual_patching": row}),
+            mock.patch.object(db, "operation_jobs", return_value=[]),
+            mock.patch.object(db, "vpatch_state", return_value=state),
+            mock.patch.object(db, "set_feature_remembered") as kept,
+            mock.patch.object(
+                db,
+                "queue_job",
+                side_effect=lambda _c, **asked: SimpleNamespace(id=1, request_id=None, **asked),
+            ),
+            mock.patch.object(db, "record_audit_event"),
+        ):
+            answer = settings_apply.apply_patching(
+                object(), hours, actor="t", wanted=wanted, queued=queued
+            )
+        return answer, queued, [call.kwargs["remembered"] for call in kept.call_args_list]
+
+    def test_another_interval_is_kept_and_applied(self) -> None:
+        answer, queued, kept = self.run_with(8)
+
+        self.assertEqual(answer, {"every_hours": 8, "applied_again": False, "accepted": None})
+        self.assertEqual([job.payload for job in queued], [{"enabled": True, "every_hours": 8}])
+        self.assertEqual(kept, [{"every_hours": 8, "other": 1}])
+
+    def test_the_same_interval_changes_nothing_while_the_manager_agrees(self) -> None:
+        state = SimpleNamespace(enabled=True, every_hours=4, seen_at=self.NOW)
+        self.assertEqual(self.run_with(4, state=state), (None, [], []))
+
+    def test_the_same_interval_is_applied_again_where_the_manager_differs(self) -> None:
+        state = SimpleNamespace(enabled=False, every_hours=4, seen_at=self.NOW)
+        answer, queued, _kept = self.run_with(4, state=state)
+
+        self.assertIs(answer["applied_again"], True)
+        self.assertEqual(len(queued), 1)
+
+    def test_beside_a_flipped_switch_it_is_kept_for_the_switchs_own_job(self) -> None:
+        """The queue takes one job at a time; the second one refused the whole file."""
+
+        answer, queued, kept = self.run_with(8, wanted=False)
+
+        self.assertEqual(answer["every_hours"], 8)
+        self.assertEqual(queued, [])
+        self.assertEqual(kept, [{"every_hours": 8, "other": 1}])
+
+    def test_nothing_held_is_nothing_to_accept(self) -> None:
+        with (
+            mock.patch.object(db, "vpatch_state", return_value=None),
+            self.assertRaises(settings_apply.ApplyError) as raised,
+        ):
+            settings_apply.accept_patches(object(), actor="t")
+        self.assertEqual(raised.exception.code, "nothing_held")
+
+
 class TheRunThatSavedAndStopped(unittest.TestCase):
     """Review 26-10-30, E5: Verify failing after the commit is `partial`, with what was saved."""
 
@@ -419,6 +484,7 @@ class TheAnswer(unittest.TestCase):
         outcome = Outcome(
             status_access={"added": ["192.0.2.10/32"], "removed": []},
             features={"waf_engine": True},
+            virtual_patching={"every_hours": 8, "applied_again": False, "accepted": None},
             oidc={
                 "fields": ["button_text"],
                 "enabled": None,

@@ -47,6 +47,7 @@ from haprion_ui import (
     tls_profiles,
     update_check,
     users,
+    vpatch_form,
     waf,
 )
 from haprion_ui.access import admin_write_gate, forbidden_page, reading_gate
@@ -236,6 +237,14 @@ def build_router(config: Config) -> APIRouter:
                 writes=config.management_writes,
                 read_at=files_read_at,
             )
+            patching_state = db.vpatch_state(connection)
+            patching_card = vpatch_form.card(
+                switches.get(features.VIRTUAL_PATCHING),
+                patching_state,
+                db.operation_jobs(connection, vpatch_form.OPERATION, limit=20),
+                vpatch_form.users(connection),
+                writes=config.management_writes,
+            )
             saved_lists = db.path_lists(connection)
             path_list_rows = (
                 path_list_form.rows(
@@ -266,6 +275,10 @@ def build_router(config: Config) -> APIRouter:
                 # The blocklists, and what Check address answered (B500).
                 #
                 "blocklists": blocklist_rows,
+                #
+                # Where the virtual patches come from and what is in force (B628).
+                #
+                "virtual_patching": patching_card,
                 #
                 # The path lists *Denied paths* names (B527).
                 #
@@ -332,6 +345,13 @@ def build_router(config: Config) -> APIRouter:
                         read_source(request, config, OBJECTS_SOURCE)[1],
                         read_source(request, config, STATUS_SOURCE)[1],
                     ).summary(),
+                    features.VIRTUAL_PATCHING: vpatch_form.detail(
+                        patching_state,
+                        on=features.is_on(features.VIRTUAL_PATCHING),
+                        missing=waf.patching_missing(
+                            read_source(request, config, STATUS_SOURCE)[1]
+                        ),
+                    ),
                     #
                     # When GitHub last answered, or since when it has not (B342).
                     #

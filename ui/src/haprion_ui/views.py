@@ -212,6 +212,10 @@ SWITCHED = {
     "cluster_colours-on": "Cluster colours turned on.",
     "advanced_config-off": "Advanced config turned off. Proxies keep their text and it is still published.",
     "advanced_config-on": "Advanced config turned on.",
+    "virtual_patching-off": "Virtual patching turned off. The patches are not fetched any more.",
+    "virtual_patching-on": "Virtual patching turned on. No proxy is changed: choose it on each one, or with Add to proxies….",
+    "waf_engine-off": "WAF engine turned off.",
+    "waf_engine-on": "WAF engine turned on.",
     "update_check-off": "Update check turned off. GitHub is not asked again.",
     "update_check-on": "Update check turned on. The poller asks GitHub within a minute.",
 }

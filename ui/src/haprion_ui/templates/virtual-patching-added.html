@@ -1,0 +1,25 @@
+{% extends "layout.html" %}
+{% from "_back.html" import back_button %}
+{% block title %}Virtual patching added — Haprion{% endblock %}
+{% block content %}
+{# What Add to proxies did (B628): saved for each proxy's next publish. #}
+<section class="page-heading">
+  <div class="heading-title">{{ back_button('/settings#virtual-patching', 'Settings') }}<h1>Virtual patching on proxies</h1></div>
+</section>
+
+<div class="cluster-list">
+{% for result in results %}
+<section class="cluster-card {{ result.cluster | cluster_accent }}">
+  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>{{ result.cluster }}</h3><p>{% if result.added %}Added to {{ result.added }} prox{{ 'y' if result.added == 1 else 'ies' }}{% if result.blocking %}, blocking on {{ result.blocking | length }}{% endif %}{% if result.logging %}, logging on {{ result.logging | length }}{% endif %}. Saved for the next publish.{% if result.already %} {{ result.already | length }} already had it.{% endif %}{% elif result.already and result.skipped %}{{ result.already | length }} already had it.{% elif result.already %}Every proxy already has it.{% elif result.skipped %}Added to none.{% else %}No http or https proxy.{% endif %}</p></div></div>
+    {% if result.added %}<div class="cluster-state"><a class="secondary-button" href="/proxies?{{ {'cluster': result.cluster} | urlencode }}">Publish…</a></div>{% endif %}
+  </header>
+  {% if result.skipped %}
+  <div class="table-scroll"><table class="node-table">
+    <thead><tr><th>Not changed</th><th>Why</th></tr></thead>
+    <tbody>{% for proxy, why in result.skipped %}<tr><td data-label="Not changed"><a href="/proxies/{{ result.cluster }}/{{ proxy }}">{{ proxy }}</a></td><td data-label="Why">{{ why }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+</section>
+{% endfor %}
+</div>
+{% endblock %}

@@ -10,6 +10,7 @@
     "check": false,
     "status_access": {"added": ["192.0.2.10/32"], "removed": []},
     "features": {"waf_engine": true},
+    "virtual_patching": {"every_hours": 8, "applied_again": false, "accepted": null},
     "oidc": {"fields": ["button_text"], "enabled": null, "sealing": "kept", "sessions_ended": 0}
   },
   "warnings": [],

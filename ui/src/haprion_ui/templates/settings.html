@@ -223,6 +223,30 @@
   {% endif %}
 </section>
 
+{% if virtual_patching %}
+{#
+  Virtual patching (B628): one row for the one source. Drawn while the feature
+  is on, and while the manager's file does not say what the switch does.
+#}
+{% set vp = virtual_patching %}
+<section class="cluster-card settings-card" id="virtual-patching">
+  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Virtual patching</h3></div></div></header>
+  <div class="table-scroll"><table class="node-table settings-cluster-table patching-table">
+    <thead><tr><th>Source</th><th>Every</th><th>Rules</th><th>Used by</th><th>Last fetched</th><th class="settings-actions"><span class="visually-hidden">Action</span></th></tr></thead>
+    <tbody>
+      <tr>
+        <td data-label="Source"><strong>CrowdSec Hub</strong></td>
+        <td data-label="Every">{{ vp.every }}</td>
+        <td data-label="Rules"{% if not vp.rules %} class="table-empty"{% endif %}>{{ vp.rules or 'None yet' }}</td>
+        <td data-label="Used by"{% if not vp.used_by %} class="table-empty"{% endif %}>{{ vp.used_by or 'No proxy' }}</td>
+        <td data-label="Last fetched"{% if vp.fetched_title %} title="{{ vp.fetched_title }}"{% endif %}>{% if vp.status and vp.job_href %}<a class="status-badge status-badge-{{ vp.status_tone }}" href="{{ vp.job_href }}">{{ vp.status }}</a> {% elif vp.status %}<span class="status-badge status-badge-{{ vp.status_tone }}">{{ vp.status }}</span> {% endif %}{% if not vp.status or vp.button == 'accept' %}{% if vp.fetched_tone == 'warning' %}<span class="warning-text">{{ vp.fetched }}</span>{% elif vp.fetched_tone == 'muted' %}<span class="table-empty">{{ vp.fetched }}</span>{% else %}{{ vp.fetched }}{% endif %}{% endif %}</td>
+        <td data-label="" class="settings-actions">{% if vp.button == 'apply_again' %}<form class="inline-form" method="post" action="/settings/apply-virtual-patching"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Apply again</button></form> {% elif vp.button == 'accept' %}<form class="inline-form" method="post" action="/settings/virtual-patching/accept"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="held_at" value="{{ vp.held_at }}"><button class="secondary-button settings-edit" type="submit">Accept</button></form> {% endif %}{% if feature_on('virtual_patching') %}<a class="secondary-button settings-edit" href="/settings/virtual-patching/rules">Rules</a> <a class="secondary-button settings-edit" href="/settings/virtual-patching/add-to-proxies">Add to proxies…</a> <a class="secondary-button settings-edit" href="/settings/virtual-patching">Edit</a>{% endif %}</td>
+      </tr>
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+
 <section class="cluster-card settings-card" id="path-lists">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Path lists — files, folders and URL fragments</h3></div></div>
     <div class="cluster-state"><a class="secondary-button" href="/settings/path-lists/new">Add path list</a></div>

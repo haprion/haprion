@@ -1454,8 +1454,9 @@ class Run:
         (a systemd-run of its own) are the ones in use. The source is the
         published one: its address is not a setting. The object has the rule
         set off, so a refusal is the patches' alone; with the patches in log
-        only the same request goes through. The object and the setting are put
-        back after.
+        only the same request goes through. Rules a node's engine cannot read
+        are refused there, and what was matched reaches the manager. The object
+        and the setting are put back after.
         """
 
         settings = "/etc/haprion/virtual-patching/settings.json"
@@ -1487,6 +1488,42 @@ class Run:
                     raise Failed(f"{what}: {path} answered {code}, not {wanted}")
                 time.sleep(2)
 
+        def refuses_broken_rules(role: str, kept: str) -> None:
+            """Rules the node's own engine cannot read: refused, the ones in force and the engine kept."""
+
+            code, said = self.on(
+                role,
+                "{ cat /etc/haproxy/vpatch/rules.conf; echo 'SecRule BROKEN'; } > /root/broken.conf; "
+                "/usr/sbin/haprion-pull-deploy --vpatch-rules /root/broken.conf; "
+                "code=$?; rm -f /root/broken.conf; exit $code",
+                check=False,
+            )
+            if code == 0 or "the engine rejected the new virtual patches" not in said:
+                raise Failed(f"{role} did not refuse rules its engine cannot read:\n{said}")
+            _, held = self.on(role, "sha256sum < /etc/haproxy/vpatch/rules.conf")
+            if held != kept:
+                raise Failed(f"{role} took rules its engine cannot read")
+            self.on(role, "systemctl is-active vpatch-spoa.service")
+
+        def until_recorded() -> None:
+            """Both verdicts in the traffic log, and the match under the patch's name."""
+
+            deadline = time.monotonic() + 60
+            while True:
+                self.on("mgr", "systemctl start haprion-traffic-collector.service", check=False)
+                _, found = self.on(
+                    "mgr",
+                    "sudo -u postgres psql -d haprion -tA "
+                    "-c \"select distinct rule from traffic_log where rule like 'vpatch:%' order by 1\" "
+                    "-c \"select distinct patch from waf_match where patch <> ''\"",
+                    check=False,
+                )
+                if found.split() == ["vpatch:deny", "vpatch:log", "vpatch-env-access"]:
+                    return
+                if time.monotonic() > deadline:
+                    raise Failed(f"the manager did not collect what the patch matched:\n{found}")
+                time.sleep(3)
+
         try:
             self.on(
                 "mgr",
@@ -1500,7 +1537,11 @@ class Run:
                 _, held = self.on(role, "sha256sum < /etc/haproxy/vpatch/rules.conf")
                 if held != kept:
                     raise Failed(f"{role} does not hold the rules the manager took")
-            for mode, wanted in (("block", "403"), ("log", "200")):
+            #
+            # Passed on, the attack is the server's to answer, and it has no
+            # such file: 404 is the server's word, 403 the engine's.
+            #
+            for mode, wanted in (("block", "403"), ("log", "404")):
                 serve(
                     f"{plain}waf:\n  mode: 'off'\n  virtual_patching: {mode}\n",
                     f"virtual patching {mode}",
@@ -1509,6 +1550,11 @@ class Run:
                     self.on(role, "systemctl is-active vpatch-spoa.service")
                 answers(attack, wanted, f"virtual patching {mode}, an attack")
                 answers("/", "200", f"virtual patching {mode}, an ordinary request")
+                if mode == "block":
+                    for role in NODES:
+                        refuses_broken_rules(role, kept)
+                    answers(attack, "403", "after rules the engine cannot read, an attack")
+            until_recorded()
         except Exception:
             for role, name in (("mgr", unit), *((role, "vpatch-spoa") for role in NODES)):
                 _, log = self.on(

@@ -84,6 +84,7 @@ class TheFindings(WafCase):
                     {
                         "object": "shop",
                         "mode": "log",
+                        "virtual_patching": "off",
                         "requests_judged": 14,
                         "clients": 3,
                         "observe": None,
@@ -93,6 +94,8 @@ class TheFindings(WafCase):
                         "findings": [
                             {
                                 "rule": 942100,
+                                "patch": None,
+                                "cves": [],
                                 "kind": "SQL injection",
                                 "explanation": waf.kind(942)[1],
                                 "message": CATALOG[942100].message,
@@ -112,6 +115,8 @@ class TheFindings(WafCase):
                             },
                             {
                                 "rule": 920350,
+                                "patch": None,
+                                "cves": [],
                                 "kind": "Protocol",
                                 "explanation": waf.kind(920)[1],
                                 "message": CATALOG[920350].message,
@@ -185,6 +190,8 @@ class TheExceptions(WafCase):
                     {
                         "object": "shop",
                         "rule": 942100,
+                        "patch": None,
+                        "cves": [],
                         "kind": "SQL injection",
                         "explanation": waf.kind(942)[1],
                         "message": CATALOG[942100].message,

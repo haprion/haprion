@@ -23,9 +23,11 @@
   <header class="cluster-header">
     <div class="cluster-identity"><div><h3>{{ card.name }}</h3><p>{{ card.cluster }}</p></div></div>
     <div class="cluster-state">
-      {% if card.judged %}<span class="finding-verdict">{{ 'Would have blocked' if card.mode != 'block' else 'Blocked' }} <strong>{{ card.judged }} request{{ 's' if card.judged != 1 }}</strong> from <strong>{{ card.clients }} client{{ 's' if card.clients != 1 }}</strong></span>{% endif %}
+      {% if card.judged %}<span class="finding-verdict">{{ 'Would have blocked' if 'block' not in (card.mode, card.virtual_patching) else 'Blocked' }} <strong>{{ card.judged }} request{{ 's' if card.judged != 1 }}</strong> from <strong>{{ card.clients }} client{{ 's' if card.clients != 1 }}</strong></span>{% endif %}
       {% if card.observed %}<span class="finding-verdict" title="Requests served where only the observed level found something. A request that was blocked counts as blocked, and a finding counts per rule, so the figures differ.">Observed <strong>{{ card.observed }} request{{ 's' if card.observed != 1 }}</strong> from <strong>{{ card.observed_clients }} client{{ 's' if card.observed_clients != 1 }}</strong></span>{% endif %}
-      {% if card.mode == 'block' %}<span class="status-badge status-badge-critical">Blocking</span>{% elif card.mode == 'log' %}<span class="status-badge status-badge-warning">Logging</span>{% else %}<span class="status-badge status-badge-unknown">Off</span>{% endif %}
+      {% for protection, mode in [('Virtual patching', card.virtual_patching), ('CRS', card.mode)] %}
+      {% if mode == 'block' %}<span class="status-badge status-badge-critical">{{ protection }} blocks</span>{% elif mode == 'log' %}<span class="status-badge status-badge-warning">{{ protection }} logs</span>{% endif %}
+      {% endfor %}
       {% if card.observe and card.mode != 'off' %}<span class="status-badge status-badge-info" title="Runs the rules of level {{ card.observe }} beside the blocking ones: what they find is not counted">Observing {{ card.observe }}</span>{% endif %}
       {% if card.application_name %}<span class="status-badge status-badge-unknown" title="The rule set's exceptions for {{ card.application_name }}">{{ card.application_name }}</span>{% endif %}
       {% if can_write %}<a class="secondary-button" href="{{ card.edit_href }}">Edit proxy</a>{% endif %}
@@ -37,7 +39,7 @@
       {% for finding in card.findings %}
       {% set shown = (finding.shown_field ~ ': ' ~ finding.matched) if finding.shown_field else finding.matched %}
       <tr>
-        <td title="{{ finding.message }}">{{ finding_what(finding.kind, finding.explanation, finding.severity, finding.message, false, finding.level if finding.observed else 0, finding.observed) }}</td>
+        <td title="{{ finding.message }}">{{ finding_what(finding.kind, finding.explanation, finding.severity, finding.message, false, finding.level if finding.observed else 0, finding.observed, cves=finding.cves) }}</td>
         {# A rule that logs no data (CRS's empty-header rules) matched nothing to show. #}
         <td{% if shown %} title="{{ shown }}"{% endif %}>{% if shown %}<code class="matched">{{ shown }}</code>{% else %}<span class="table-empty">—</span>{% endif %}</td>
         <td title="{{ finding.paths | join(', ') }}"><code>{{ finding.paths | join(', ') }}</code>{% if finding.more_paths %} <span class="finding-more">+{{ finding.more_paths }}</span>{% endif %}</td>
@@ -71,11 +73,11 @@
     <tbody>
       {% for row in rows %}
       <tr{% if row.removed %} class="exception-removed"{% endif %}>
-        <td title="{{ row.message }}">{{ finding_what(row.kind, row.explanation, row.severity, row.message, true, row.observed, false, row.covered_by, row.not_run, row.runs_to, row.unread) }}</td>
+        <td title="{{ row.message }}">{{ finding_what(row.kind, row.explanation, row.severity, row.message, true, row.observed, false, row.covered_by, row.not_run, row.runs_to, row.unread, cves=row.cves) }}{% if row.exception.patch and row.ineffective %} <span class="status-badge status-badge-warning">Not working</span>{% endif %}</td>
         <td title="{{ where(row.exception, row.name) }}">{{ where(row.exception, row.name) }}</td>
         <td{% if row.exception.reason %} title="{{ row.exception.reason }}">{{ row.exception.reason }}{% else %}><span class="table-empty">—</span>{% endif %}</td>
         {#- What the exception let through, as its counter counted it (B273); a dash where nothing counts it. -#}
-        <td>{% if row.ineffective %}<span class="status-badge status-badge-warning" title="{{ row.requests }} let through">Not working</span>{% elif row.counted %}<span class="finding-count">{{ row.requests }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
+        <td>{% if row.ineffective and not row.exception.patch %}<span class="status-badge status-badge-warning" title="{{ row.requests }} let through">Not working</span>{% elif row.counted %}<span class="finding-count">{{ row.requests }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
         <td>{% if row.counted %}<span class="finding-count">{{ row.clients }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
         <td>{% if row.last_seen %}<span class="users-date">{{ row.last_seen | shown_at }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
         {#- Who in the title, beside the counts (B273): the time is what a row is compared by. -#}
@@ -87,7 +89,7 @@
           <form method="post" action="/waf/exceptions/{{ 'undo' if row.removed else 'remove' }}{% if selected_cluster %}?cluster={{ selected_cluster | urlencode }}{% endif %}" class="inline-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="cluster" value="{{ row.cluster }}"><input type="hidden" name="object" value="{{ row.name }}">
-            <input type="hidden" name="rule" value="{{ row.exception.rule }}"><input type="hidden" name="field" value="{{ row.exception.field }}">
+            {% if row.exception.patch %}<input type="hidden" name="patch" value="{{ row.exception.patch }}">{% else %}<input type="hidden" name="rule" value="{{ row.exception.rule }}"><input type="hidden" name="field" value="{{ row.exception.field }}">{% endif %}
             {% for path in row.exception.paths %}<input type="hidden" name="path" value="{{ path }}">{% endfor %}
             <button type="submit" class="secondary-button">{{ 'Undo' if row.removed else 'Remove' }}</button>
           </form>

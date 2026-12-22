@@ -15,11 +15,13 @@ from haprion import crs
 from haprion.crs import Rule
 
 from haprion_ui import waf
-from haprion_ui.db import ProxyDraft, WafCounted, WafFinding, WafFindings
+from haprion_ui.db import ProxyDraft, VpatchRule, WafCounted, WafFinding, WafFindings
 from tests.test_editor_page import OBJECTS, SHOP, EditorTestCase, writing_configuration
 
 SEEN = datetime(2026, 10, 2, 14, 30, tzinfo=UTC)
 LOGGING = SHOP + "waf:\n  mode: log\n"
+PATCH = "vpatch-CVE-2026-0001"
+PATCHING = LOGGING + "  virtual_patching: block\n"
 CATALOG = {
     942100: Rule(942100, "SQL Injection Attack Detected via libinjection", "critical", 942, 1),
     920350: Rule(920350, "Host header is a numeric IP address", "warning", 920, 1),
@@ -247,6 +249,35 @@ class AnExceptionThatDoesNotWork(unittest.TestCase):
             documents, {}, CATALOG, waf.ineffective_exceptions(rows, documents, reached)
         )
         return findings, exceptions
+
+    def test_patch_coverage(self) -> None:
+        row = finding(0, "", patch=PATCH)
+        document = (
+            PATCHING
+            + f"  patch_exceptions: [{{patch: {PATCH}, paths: [/search], at: '2026-10-02T14:00:00Z'}}]\n"
+        )
+        key = ("alpha", "shop")
+        self.assertEqual(waf.exception_moments([row], {key: document}), {"alpha": {self.MADE}})
+        self.assertEqual(self.build(row, stored=document, reached={})[0], [])
+        [card] = waf.build_findings([row], {}, {key: PATCHING}, {key: document}, CATALOG)
+        self.assertTrue(card.findings[0].in_draft)
+        [card], [exception] = self.build(row, stored=document)
+        self.assertTrue(card.findings[0].ineffective)
+        self.assertTrue(exception.ineffective)
+        self.assertFalse(exception.counted)
+        self.assertEqual(waf.counter_scopes({key: document}, CATALOG), [])
+        merged = waf.with_exception("shop", document, {"patch": PATCH, "paths": ["/orders"]})
+        self.assertEqual(waf.exceptions_in(merged, PATCH)[0]["paths"], ["/orders", "/search"])
+        wide = waf.with_exception("shop", merged, {"patch": PATCH})
+        self.assertEqual(waf.exceptions_in(wide, PATCH), [{"patch": PATCH}])
+        self.assertEqual(
+            len(
+                waf.build_findings(
+                    [finding(0, "", patch="vpatch-other")], {}, {key: wide}, {}, CATALOG
+                )
+            ),
+            1,
+        )
 
     def test_a_match_after_the_deploy_is_shown_on_both_tabs(self) -> None:
         [card], [exception] = self.build(finding())
@@ -534,6 +565,136 @@ class ThePage(EditorTestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def test_patch_cards(self) -> None:
+        client = self.editor()
+        patch = finding(0, "", patch=PATCH)
+        entry = VpatchRule(
+            PATCH,
+            "Example - SQL injection in the Content API",
+            "",
+            ["CVE-2026-0001", "CVE-2026-0002"],
+        )
+        for mode, virtual in (
+            ("log", "block"),
+            ("block", "log"),
+            ("off", "log"),
+            ("log", "off"),
+            ("block", "block"),
+            ("log", "log"),
+            ("off", "off"),
+        ):
+            document = (
+                SHOP
+                + f"waf:\n  mode: {mode}\n  virtual_patching: {virtual}\n  observe: 2\n  application: nextcloud\n"
+            )
+            with (
+                self.subTest(mode=mode, virtual=virtual),
+                mock.patch("haprion_ui.db.cluster_objects", return_value=objects(document)),
+                mock.patch("haprion_ui.db.waf_findings", return_value=[finding(), patch]),
+                mock.patch("haprion_ui.db.vpatch_rules", return_value=[entry]),
+            ):
+                page = client.get("/waf").text
+                for title, setting in (("Virtual patching", virtual), ("CRS", mode)):
+                    self.assertEqual(
+                        f'status-badge-critical">{title} blocks<' in page, setting == "block"
+                    )
+                    self.assertEqual(
+                        f'status-badge-warning">{title} logs<' in page, setting == "log"
+                    )
+                self.assertEqual("Blocked <strong>14" in page, "block" in (mode, virtual))
+                self.assertEqual("Observing 2" in page, mode != "off")
+                self.assertEqual("Nextcloud" in page, mode != "off")
+                self.assertEqual("rule=942100" in page, mode != "off")
+                self.assertEqual("Known exploit" in page, virtual != "off")
+                if virtual != "off":
+                    self.assertIn("Example: SQL injection in the Content API", page)
+                    self.assertIn(f"patch={PATCH}&amp;path=", page)
+                    for cve in entry.cves:
+                        self.assertIn(f'finding-observed">{cve}</span>', page)
+                    self.assertNotIn("Known exploit", client.get("/waf?show=observed").text)
+
+    def test_patch_allow(self) -> None:
+        client = self.editor()
+        data = {
+            "cluster": "alpha",
+            "object": "shop",
+            "patch": PATCH,
+            "path": ["/orders/12", "/orders/13"],
+        }
+        with (
+            mock.patch("haprion_ui.db.vpatch_rules", return_value=[]),
+            mock.patch("haprion_ui.db.cluster_objects", return_value=objects(PATCHING)),
+        ):
+            page = client.get("/waf/allow", params=data).text
+            self.assertEqual(page.count('name="scope"'), 2)
+            self.assertIn('value="paths" checked> On this path', page)
+            self.assertIn('value="/orders/*"', page)
+            self.assertIn("Everywhere on shop", page)
+            self.assertNotIn('name="rule"', page)
+            for bad in ({"rule": "942100"}, {"patch": "bad"}):
+                self.assertEqual(client.get("/waf/allow", params={**data, **bad}).status_code, 400)
+            self.assertEqual(
+                client.post(
+                    "/waf/allow", data={**data, "csrf_token": "forged", "scope": "object"}
+                ).status_code,
+                403,
+            )
+            for scope in ("paths", "object"):
+                response = client.post(
+                    "/waf/allow",
+                    data={
+                        **data,
+                        "csrf_token": self.token(client),
+                        "scope": scope,
+                        "chosen_path": "/orders/*",
+                        "reason": "example",
+                    },
+                    follow_redirects=False,
+                )
+                self.assertEqual(response.status_code, 303)
+                [item] = yaml.safe_load(self.saved[-1]["yaml"])["waf"]["patch_exceptions"]
+                self.assertTrue(item.pop("at"))
+                expected = {"patch": PATCH, "by": "operator", "reason": "example"}
+                self.assertEqual(
+                    item, {**expected, "paths": ["/orders/*"]} if scope == "paths" else expected
+                )
+
+    def test_patch_remove_and_undo(self) -> None:
+        document = (
+            PATCHING
+            + f"  patch_exceptions: [{{patch: {PATCH}, paths: [/search]}}, {{patch: {PATCH}}}]\n"
+        )
+        with (
+            mock.patch("haprion_ui.db.cluster_objects", return_value=objects(document)),
+            mock.patch("haprion_ui.db.vpatch_rules", return_value=[]),
+        ):
+            client = self.editor()
+            page = client.get("/waf?view=exceptions").text
+            self.assertIn(">Covered<", page)
+            self.assertIn("Nothing is counted for this exception", page)
+            self.assertIn(f'name="patch" value="{PATCH}"', page)
+            data = {
+                "cluster": "alpha",
+                "object": "shop",
+                "patch": PATCH,
+                "path": "/search",
+                "csrf_token": self.token(client),
+            }
+            self.assertEqual(
+                client.post(
+                    "/waf/exceptions/remove", data=data, follow_redirects=False
+                ).status_code,
+                303,
+            )
+            draft = self.saved.pop()["yaml"]
+            self.assertEqual(yaml.safe_load(draft)["waf"]["patch_exceptions"], [{"patch": PATCH}])
+            self.draft = replace(self.removed_draft(), yaml=draft)
+            self.assertEqual(
+                client.post("/waf/exceptions/undo", data=data, follow_redirects=False).status_code,
+                303,
+            )
+            self.assertEqual(self.discarded, [("alpha", "shop", 2)])
+
     def test_the_row_above_is_the_same_in_every_view(self) -> None:
         """26-12-08: Cluster and Show came and went with the view, and the row moved with them."""
 
@@ -567,7 +728,7 @@ class ThePage(EditorTestCase):
         self.assertIn(
             "Would have blocked <strong>14 requests</strong> from <strong>3 clients</strong>", text
         )
-        self.assertIn('status-badge-warning">Logging', text)
+        self.assertIn('status-badge-warning">CRS logs', text)
         self.assertIn("q: 1&#39; OR 1=1--", text)
         self.assertIn("/waf/allow?cluster=alpha&amp;object=shop&amp;rule=942100", text)
         self.assertIn("Findings <b>1</b>", text)
@@ -661,7 +822,13 @@ class ThePage(EditorTestCase):
         self.assertNotIn('name="matched"', dialog)
         self.assertEqual(
             {k: v for k, v in asked.call_args.kwargs.items() if k != "since"},
-            {"cluster": "alpha", "object_": "shop", "rule_id": 942100, "field": "ARGS:q"},
+            {
+                "cluster": "alpha",
+                "object_": "shop",
+                "rule_id": 942100,
+                "field": "ARGS:q",
+                "patch": "",
+            },
         )
 
     def test_allow_offers_the_thumbnails_of_every_picture(self) -> None:

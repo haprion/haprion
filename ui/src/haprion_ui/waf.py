@@ -36,7 +36,7 @@ from haprion.proxy_model import (
 )
 
 from haprion_ui import objects
-from haprion_ui.db import CounterScope, WafCounted, WafCountedPart
+from haprion_ui.db import CounterScope, VpatchRule, WafCounted, WafCountedPart
 from haprion_ui.preview import canonical_waf, canonical_waf_exception
 
 #
@@ -338,22 +338,18 @@ def objects_using(object_rows: Iterable[Any], drafts: Iterable[Any] = ()) -> lis
 
 
 @dataclass(frozen=True, slots=True)
-class ObjectException:
-    """One exception as an object carries it: a rule, and as narrow as it was made."""
+class ObjectException(WafException):
+    """A virtual patch keeps its name across rule renumbering (B628)."""
 
-    rule: int
-    field: str
-    paths: tuple[str, ...]
-    by: str
-    at: str
-    reason: str = ""
+    patch: str = ""
 
-    def covers(self, rule: int, field: str, paths: Iterable[str]) -> bool:
+    def covers(self, rule: int, field: str, paths: Iterable[str], patch: str = "") -> bool:
         """Whether this lets the rule through wherever it was found (the engine's rule, `waf_scope`)."""
 
-        return waf_scope.covers(
-            WafException(rule=self.rule, field=self.field, paths=self.paths), rule, field, paths
-        )
+        return self.patch == patch and waf_scope.covers(self, rule, field, paths)
+
+    def covers_exception(self, other: ObjectException) -> bool:
+        return self.patch == other.patch and waf_scope.covers_exception(self, other)
 
 
 def object_exceptions(document: str) -> tuple[ObjectException, ...] | None:
@@ -373,20 +369,25 @@ def _exceptions_from(block: Mapping[str, Any]) -> tuple[ObjectException, ...]:
     """The exceptions in an object's `waf` block, as one reader reads them everywhere."""
 
     found = []
-    for item in block.get("exceptions", []) or []:
-        if not isinstance(item, Mapping) or not isinstance(item.get("rule"), int):
-            continue
-        paths = item.get("paths", [])
-        found.append(
-            ObjectException(
-                rule=item["rule"],
-                field=str(item.get("field", "") or ""),
-                paths=tuple(str(p) for p in paths) if isinstance(paths, list) else (),
-                by=str(item.get("by", "") or ""),
-                at=str(item.get("at", "") or ""),
-                reason=str(item.get("reason", "") or ""),
+    for key, identity, expected in (
+        ("exceptions", "rule", int),
+        ("patch_exceptions", "patch", str),
+    ):
+        for item in block.get(key, []) or []:
+            if not isinstance(item, Mapping) or not isinstance(item.get(identity), expected):
+                continue
+            paths = item.get("paths", [])
+            found.append(
+                ObjectException(
+                    rule=item.get("rule", 0),
+                    patch=item.get("patch", ""),
+                    field=str(item.get("field", "") or ""),
+                    paths=tuple(str(p) for p in paths) if isinstance(paths, list) else (),
+                    by=str(item.get("by", "") or ""),
+                    at=str(item.get("at", "") or ""),
+                    reason=str(item.get("reason", "") or ""),
+                )
             )
-        )
     return tuple(found)
 
 
@@ -426,15 +427,41 @@ def object_application(document: str) -> str | None:
     return name if isinstance(name, str) and name in WAF_APPLICATIONS else None
 
 
-def object_mode(document: str) -> str:
+def object_modes(document: str) -> tuple[str, str]:
     """`log`, `block` or `off`, as the object says; `off` without WAF settings."""
 
     try:
         data = read_document("object", document.encode())
     except (ModelError, UnicodeError):
-        return "off"
+        return "off", "off"
     block = canonical_waf(data.get("waf"))
-    return str(block.get("mode", "log")) if isinstance(block, Mapping) else "off"
+    if not isinstance(block, Mapping):
+        return "off", "off"
+    return str(block["mode"]), str(block.get("virtual_patching") or "off")
+
+
+def object_mode(document: str) -> str:
+    return object_modes(document)[0]
+
+
+def describe(
+    rule_id: int, rule: Any, patch: str, patches: Mapping[str, VpatchRule] | None
+) -> tuple[str, str, str, str, tuple[str, ...]]:
+    """Use the stable patch name even after a catalog update (B628)."""
+
+    if patch:
+        entry = (patches or {}).get(patch)
+        message = entry.label.replace(" - ", ": ", 1) if entry else patch
+        cves = entry.cves if entry else re.findall(r"CVE-\d{4}-\d{4,}", patch)
+        return (
+            "Known exploit",
+            "The request matches a known vulnerability in one named product.",
+            message,
+            "critical",
+            tuple(cves),
+        )
+    message = rule.message if rule and rule.message else f"Rule {rule_id}"
+    return *kind(rule_id // 1000), message, rule.severity if rule else "", ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,6 +481,8 @@ class Finding:
     last_seen: Any
     in_draft: bool
     allow_href: str
+    patch: str = ""
+    cves: tuple[str, ...] = ()
     ineffective: bool = False
     """Covered by a published exception, and still matched after it reached the nodes."""
     observed: bool = False
@@ -476,6 +505,7 @@ class ObjectFindings:
     observed: int = 0
     """Requests let through that only the observed level found something in, and their clients."""
     observed_clients: int = 0
+    virtual_patching: str = "off"
     application: str | None = None
     """The application whose rule set exceptions the object runs (B569); None for none."""
 
@@ -583,8 +613,12 @@ def _allow_href(cluster: str, name: str, row: Any) -> str:
 
     if row.rule_id // 1000 == crs.ENGINE_RULE_FILE:
         return ""
-    query = [("cluster", cluster), ("object", name), ("rule", str(row.rule_id))]
-    if row.field:
+    query = [
+        ("cluster", cluster),
+        ("object", name),
+        ("patch", row.patch) if row.patch else ("rule", str(row.rule_id)),
+    ]
+    if row.field and not row.patch:
         query.append(("field", row.field))
     query += [("path", path) for path in row.paths]
     return "/waf/allow?" + urlencode(query)
@@ -620,7 +654,7 @@ def _covering(row: Any, published: Iterable[ObjectException]) -> list[ObjectExce
     return [
         e
         for e in published
-        if e.covers(row.rule_id, row.field, row.paths) and (complete or not e.paths)
+        if e.covers(row.rule_id, row.field, row.paths, row.patch) and (complete or not e.paths)
     ]
 
 
@@ -686,6 +720,7 @@ def build_findings(
     rules: Mapping[int, Any],
     reached: Mapping[tuple[str, datetime], datetime] | None = None,
     observed: Mapping[tuple[str, str], tuple[int, int]] | None = None,
+    patches: Mapping[str, VpatchRule] | None = None,
 ) -> list[ObjectFindings]:
     """The Findings view: per object, its rules, without what a published exception covers.
 
@@ -711,16 +746,16 @@ def build_findings(
         draft = drafted.get(key)
         pending = object_exceptions(draft) or () if draft is not None else ()
         rule = rules.get(row.rule_id)
-        name, explanation = kind(row.rule_id // 1000)
+        name, explanation, message, severity, cves = describe(row.rule_id, rule, row.patch, patches)
         grouped.setdefault(key, []).append(
             Finding(
                 rule=row.rule_id,
                 kind=name,
                 explanation=explanation,
-                message=(
-                    rule.message if rule is not None and rule.message else f"Rule {row.rule_id}"
-                ),
-                severity=rule.severity if rule is not None else "",
+                message=message,
+                severity=severity,
+                patch=row.patch,
+                cves=cves,
                 field=row.field,
                 shown_field=shown_field(row.field) if row.field else "",
                 matched=row.matched,
@@ -729,18 +764,19 @@ def build_findings(
                 requests=row.requests,
                 clients=row.clients,
                 last_seen=row.last_seen,
-                in_draft=any(e.covers(row.rule_id, row.field, row.paths) for e in pending),
+                in_draft=bool(_covering(row, pending)),
                 allow_href=_allow_href(row.cluster, row.object, row),
                 ineffective=ineffective,
-                observed=bool(getattr(row, "observed", False)),
+                observed=not row.patch and bool(getattr(row, "observed", False)),
                 level=int(getattr(rule, "paranoia", 0) or 0),
             )
         )
     cards = []
     for (cluster, name), findings in sorted(grouped.items()):
         document = drafted.get((cluster, name)) or stored.get((cluster, name), "")
-        mode = object_mode(document)
-        if mode == "off":
+        mode, patching = object_modes(document)
+        findings = [f for f in findings if (patching if f.patch else mode) != "off"]
+        if not findings:
             continue
         judged, clients = verdicts.get((cluster, name), (0, 0))
         seen, seen_clients = (observed or {}).get((cluster, name), (0, 0))
@@ -749,14 +785,15 @@ def build_findings(
                 cluster=cluster,
                 name=name,
                 mode=mode,
+                virtual_patching=patching,
                 judged=judged,
                 clients=clients,
                 findings=tuple(findings),
                 edit_href=f"/proxies/{cluster}/{name}/edit",
-                observe=object_observe(document),
+                observe=object_observe(document) if mode != "off" else None,
                 observed=seen,
                 observed_clients=seen_clients,
-                application=object_application(document),
+                application=object_application(document) if mode != "off" else None,
             )
         )
     return cards
@@ -780,6 +817,7 @@ class ExceptionRow:
     """Made in the draft and not yet published."""
     index: int = -1
     """Its place in the form's own list, which the editor's Remove names; -1 elsewhere."""
+    cves: tuple[str, ...] = ()
     ineffective: bool = False
     """Its rule still matched what it covers after it reached the nodes."""
     counted: bool = False
@@ -809,9 +847,8 @@ class ExceptionRow:
 def _counters(published: Sequence[ObjectException]) -> dict[ObjectException, int]:
     """Each published exception's counter, numbered as the generator numbers them."""
 
-    ids = waf_counter_ids(
-        [WafException(rule=e.rule, field=e.field, paths=e.paths) for e in published]
-    )
+    published = [e for e in published if not e.patch]
+    ids = waf_counter_ids(published)
     return {e: counter for e, counter in zip(published, ids, strict=True) if counter is not None}
 
 
@@ -880,6 +917,7 @@ def build_exceptions(
     reads: Mapping[int, crs.Reads] | None = None,
     *,
     include_removed: bool = True,
+    patches: Mapping[str, VpatchRule] | None = None,
 ) -> list[ExceptionRow]:
     """The draft's exceptions and those removed from the published document, in place.
 
@@ -903,15 +941,21 @@ def build_exceptions(
         displayed = [(item, False) for item in current]
         if include_removed:
             # Keep published places stable even when the draft has new exceptions.
-            by_scope = {scope_of(item.rule, item.field, item.paths): item for item in current}
+            by_scope = {
+                scope_of(item.patch or item.rule, item.field, item.paths): item for item in current
+            }
             displayed = []
             for item in published:
-                present = by_scope.pop(scope_of(item.rule, item.field, item.paths), None)
+                present = by_scope.pop(
+                    scope_of(item.patch or item.rule, item.field, item.paths), None
+                )
                 displayed.append((present or item, present is None))
             displayed.extend((item, False) for item in by_scope.values())
         for exception, removed in displayed:
             rule = rules.get(exception.rule)
-            name, explanation = kind(exception.rule // 1000)
+            name, explanation, message, severity, cves = describe(
+                exception.rule, rule, exception.patch, patches
+            )
             # One that lets nothing through has no counter worth showing: the engine's counts
             # what the rule would have matched, which a blocked request is (B605).
             unread = _said_unread(exception, reads)
@@ -929,10 +973,9 @@ def build_exceptions(
                     exception=exception,
                     kind=name,
                     explanation=explanation,
-                    message=rule.message
-                    if rule is not None and rule.message
-                    else f"Rule {exception.rule}",
-                    severity=rule.severity if rule is not None else "",
+                    message=message,
+                    severity=severity,
+                    cves=cves,
                     in_draft=exception not in published,
                     ineffective=(key[0], key[1], exception) in failing,
                     counted=counter is not None,
@@ -944,9 +987,10 @@ def build_exceptions(
                     observed=level if blocking < level <= (observe or 0) else 0,
                     not_run=level if level > max(blocking, observe or 0) else 0,
                     runs_to=max(blocking, observe or 0),
-                    edit_href="" if removed else _edit_href(key, exception),
+                    edit_href="" if removed or exception.patch else _edit_href(key, exception),
                     removed=removed,
                     editable=not removed
+                    and not exception.patch
                     and not unread
                     and (bool(exception.paths) or (tally is not None and tally.requests > 0)),
                 )
@@ -974,17 +1018,17 @@ def _edit_href(key: tuple[str, str], exception: ObjectException) -> str:
     return "/waf/exceptions/edit?" + urlencode(query)
 
 
-def _waf_exceptions(exceptions: Iterable[ObjectException]) -> list[WafException]:
-    return [WafException(rule=e.rule, field=e.field, paths=e.paths) for e in exceptions]
-
-
 def covered_by(name: str, exceptions: Sequence[ObjectException]) -> dict[ObjectException, str]:
     """For each exception another on the object covers, where the first that does lets it through."""
 
-    listed = list(exceptions)
+    # Patch exceptions have no rule number. Compare only within each patch (B628).
+    groups: dict[str, list[ObjectException]] = {}
+    for item in exceptions:
+        groups.setdefault(item.patch, []).append(item)
     return {
         listed[place]: waf_scope.where(listed[other].field, listed[other].paths, name)
-        for place, other in waf_scope.covering_exceptions(_waf_exceptions(listed)).items()
+        for listed in groups.values()
+        for place, other in waf_scope.covering_exceptions(listed).items()
     }
 
 
@@ -1085,10 +1129,11 @@ def exception_for(
     by: str,
     at: str,
     reason: str = "",
+    patch: str = "",
 ) -> dict[str, Any]:
     """The exception a choice in the Allow dialog makes, with why where somebody said."""
 
-    refusal = waf_rule_refusal(rule)
+    refusal = "" if patch else waf_rule_refusal(rule)
     if refusal:
         raise ValueError(f"Rule {refusal}")
     if scope not in SCOPES or (scope.startswith("field") and not field):
@@ -1096,7 +1141,7 @@ def exception_for(
     chosen = sorted(set(paths))
     if scope in ("field_paths", "paths") and not chosen:
         raise ValueError("choose at least one path")
-    exception: dict[str, Any] = {"rule": rule}
+    exception: dict[str, Any] = {"patch": patch} if patch else {"rule": rule}
     if scope.startswith("field"):
         exception["field"] = field
     if scope in ("field_paths", "paths"):
@@ -1147,20 +1192,20 @@ def _also_replaces(plan: ExceptionPlan, lead: str) -> str:
     return f"{lead}{_exceptions_on(plan.removed)}." if plan.removed else "."
 
 
-def let_through_by(listed: Sequence[Any], rule: int, field: str, path: str) -> Any:
+def let_through_by(listed: Sequence[Any], rule: int, field: str, path: str, patch: str = "") -> Any:
     """The exception of the list that already lets the rule through on that path, in that field."""
 
     for item in listed:
         seen = _as_exception(item)
-        if seen is not None and waf_scope.covers(seen, rule, field, [path]):
+        if seen is not None and seen.covers(rule, field, [path], patch):
             return item
     return None
 
 
-def let_through(listed: Sequence[Any], rule: int, field: str, path: str) -> bool:
+def let_through(listed: Sequence[Any], rule: int, field: str, path: str, patch: str = "") -> bool:
     """Whether an exception of the list already lets the rule through on that path, in that field."""
 
-    return let_through_by(listed, rule, field, path) is not None
+    return let_through_by(listed, rule, field, path, patch) is not None
 
 
 def said_of(name: str, item: Any) -> str:
@@ -1170,7 +1215,13 @@ def said_of(name: str, item: Any) -> str:
 
 
 def allow_choices(
-    name: str, listed: Sequence[Any], *, rule: int, field: str, paths: Sequence[str]
+    name: str,
+    listed: Sequence[Any],
+    *,
+    rule: int,
+    field: str,
+    paths: Sequence[str],
+    patch: str = "",
 ) -> dict[str, AllowChoice]:
     """What each choice of *Allow…* does to the exceptions the object has, by the rule `with_exception` uses.
 
@@ -1183,10 +1234,11 @@ def allow_choices(
         wide = scope in ("field", "object")
         scope_field = field if scope.startswith("field") else ""
         offered = tuple(
-            (path, let_through(listed, rule, scope_field, path)) for path in ([] if wide else paths)
+            (path, let_through(listed, rule, scope_field, path, patch))
+            for path in ([] if wide else paths)
         )
         left = [path for path, already in offered if not already]
-        exception: dict[str, Any] = {"rule": rule}
+        exception: dict[str, Any] = {"patch": patch} if patch else {"rule": rule}
         if scope_field:
             exception["field"] = scope_field
         if not wide:
@@ -1353,7 +1405,7 @@ def item_scope(item: Any) -> tuple[Any, str, tuple[str, ...]]:
         return (None, "", ())
     paths = item.get("paths", [])
     return scope_of(
-        item.get("rule"),
+        item.get("patch") or item.get("rule"),
         str(item.get("field", "") or ""),
         (str(p) for p in paths) if isinstance(paths, list) else (),
     )
@@ -1381,14 +1433,17 @@ class ExceptionPlan:
     """For `covered`: the exceptions of the list that cover it, as the document writes them."""
 
 
-def _as_exception(item: Any) -> WafException | None:
+def _as_exception(item: Any) -> ObjectException | None:
     """The exception an item of the document's list is, for asking what covers what."""
 
-    if not isinstance(item, Mapping) or not isinstance(item.get("rule"), int):
+    if not isinstance(item, Mapping) or not (
+        isinstance(item.get("rule"), int) or isinstance(item.get("patch"), str)
+    ):
         return None
     paths = item.get("paths", [])
-    return WafException(
-        rule=item["rule"],
+    return ObjectException(
+        rule=item.get("rule", 0),
+        patch=item.get("patch", ""),
         field=str(item.get("field", "") or ""),
         paths=tuple(str(p) for p in paths) if isinstance(paths, list) else (),
     )
@@ -1415,6 +1470,12 @@ def _said(name: str, item: Any, beside: WafException | None = None) -> str:
     return waf_scope.where(seen.field, seen.paths, name)
 
 
+def _canonical_item(item: dict[str, Any]) -> dict[str, Any]:
+    if "patch" in item:
+        return {key: value for key, value in item.items() if value not in (None, "", [])}
+    return dict(canonical_waf_exception(item))
+
+
 def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any]) -> ExceptionPlan:
     """The object's exceptions with one more, such that none covers another (B597).
 
@@ -1428,13 +1489,13 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
     new = _as_exception(exception)
     items = [dict(item) if isinstance(item, Mapping) else item for item in listed]
     if new is None:
-        return ExceptionPlan("added", [*items, canonical_waf_exception(dict(exception))])
+        return ExceptionPlan("added", [*items, _canonical_item(dict(exception))])
     if new.paths:
         new = replace(new, paths=tuple(_irredundant(new.paths)))
         exception = {**exception, "paths": list(new.paths)}
     for item in items:
         seen = _as_exception(item)
-        if seen is not None and waf_scope.covers_exception(seen, new):
+        if seen is not None and seen.covers_exception(new):
             return ExceptionPlan("covered", items, (_said(name, item, new),), covering=(item,))
     full = ""
     if new.paths:
@@ -1443,6 +1504,7 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
             if (
                 seen is None
                 or not seen.paths
+                or seen.patch != new.patch
                 or (seen.rule, waf_field_key(seen.field)) != (new.rule, waf_field_key(new.field))
             ):
                 continue
@@ -1456,7 +1518,7 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
             for key in ("by", "at"):
                 merged[key] = exception.get(key, "")
             merged["reason"] = exception.get("reason") or item.get("reason", "")
-            items[place] = canonical_waf_exception(merged)
+            items[place] = _canonical_item(merged)
             kept, gone = _without_covered(items, place)
             return ExceptionPlan(
                 "merged", kept, (said,), tuple(_said(name, item, new) for item in gone)
@@ -1464,9 +1526,9 @@ def plan_exception(name: str, listed: Sequence[Any], exception: Mapping[str, Any
     covered = [
         place
         for place, item in enumerate(items)
-        if (seen := _as_exception(item)) is not None and waf_scope.covers_exception(new, seen)
+        if (seen := _as_exception(item)) is not None and new.covers_exception(seen)
     ]
-    added = canonical_waf_exception(dict(exception))
+    added = _canonical_item(dict(exception))
     if not covered:
         return ExceptionPlan(
             "separate" if full else "added", [*items, added], (full,) if full else ()
@@ -1497,14 +1559,18 @@ def _without_covered(items: list[Any], place: int) -> tuple[list[Any], list[Any]
     kept, gone = [], []
     for other, item in enumerate(items):
         seen = _as_exception(item)
-        if other != place and seen is not None and waf_scope.covers_exception(keeper, seen):
+        if other != place and seen is not None and keeper.covers_exception(seen):
             gone.append(item)
         else:
             kept.append(item)
     return kept, gone
 
 
-def exceptions_in(document: str) -> list[Any]:
+def _list_key(patch: str) -> str:
+    return "patch_exceptions" if patch else "exceptions"
+
+
+def exceptions_in(document: str, patch: str = "") -> list[Any]:
     """The exceptions an object's document lists, as it writes them; none where it has no WAF."""
 
     try:
@@ -1512,18 +1578,18 @@ def exceptions_in(document: str) -> list[Any]:
     except (ModelError, UnicodeError):
         return []
     block = canonical_waf(data.get("waf"))
-    return list(block.get("exceptions", []) or []) if isinstance(block, Mapping) else []
+    return list(block.get(_list_key(patch), []) or []) if isinstance(block, Mapping) else []
 
 
-def _written(name: str, document: str, listed: list[Any]) -> str:
+def _written(name: str, document: str, listed: list[Any], patch: str = "") -> str:
     data: dict[str, Any] = dict(read_document(name, document.encode()))
     block = canonical_waf(data.get("waf"))
     if not isinstance(block, dict):
         raise ValueError(f"{name} no longer uses the WAF engine")
     if listed:
-        block["exceptions"] = listed
+        block[_list_key(patch)] = listed
     else:
-        block.pop("exceptions", None)
+        block.pop(_list_key(patch), None)
     data["waf"] = block
     return dump_document(data)
 
@@ -1543,10 +1609,11 @@ def planned_exception(
     block = canonical_waf(data.get("waf"))
     if not isinstance(block, dict):
         raise ValueError(f"{name} no longer uses the WAF engine")
-    plan = plan_exception(name, list(block.get("exceptions", [])), exception)
+    patch = exception.get("patch", "")
+    plan = plan_exception(name, list(block.get(_list_key(patch), [])), exception)
     if plan.kind == "covered":
         return document, plan
-    return _written(name, document, plan.exceptions), plan
+    return _written(name, document, plan.exceptions, patch), plan
 
 
 def edited_exception(
@@ -1589,16 +1656,16 @@ def edited_exception(
         kept.pop("reason", None)
         if narrowed.get("reason"):
             kept["reason"] = narrowed["reason"]
-        listed[place] = canonical_waf_exception(kept)
+        listed[place] = _canonical_item(kept)
         return _written(name, document, listed), ExceptionPlan("reason", listed)
     others = [item for n, item in enumerate(listed) if n != place]
     for item in others:
         seen = _as_exception(item)
-        if seen is not None and waf_scope.covers_exception(seen, new):
+        if seen is not None and seen.covers_exception(new):
             return _written(name, document, others), ExceptionPlan(
                 "covered", others, (_said(name, item),), covering=(item,)
             )
-    listed[place] = canonical_waf_exception(dict(narrowed))
+    listed[place] = _canonical_item(dict(narrowed))
     listed, gone = _without_covered(listed, place)
     return _written(name, document, listed), ExceptionPlan(
         "edited", listed, (), tuple(_said(name, item, new) for item in gone)
@@ -1606,7 +1673,7 @@ def edited_exception(
 
 
 def without_exception(
-    name: str, document: str, *, rule: int, field: str, paths: Iterable[str]
+    name: str, document: str, *, rule: int, field: str, paths: Iterable[str], patch: str = ""
 ) -> str:
     """The object's document without the exception of that scope."""
 
@@ -1614,15 +1681,15 @@ def without_exception(
     block = canonical_waf(data.get("waf"))
     if not isinstance(block, dict):
         raise ValueError(f"{name} has no WAF exceptions")
-    wanted = scope_of(rule, field, paths)
-    listed = list(block.get("exceptions", []))
+    wanted = scope_of(patch or rule, field, paths)
+    listed = list(block.get(_list_key(patch), []))
     kept = [item for item in listed if item_scope(item) != wanted]
     if len(kept) == len(listed):
         raise ValueError("that exception is no longer on the proxy")
     if kept:
-        block["exceptions"] = kept
+        block[_list_key(patch)] = kept
     else:
-        block.pop("exceptions", None)
+        block.pop(_list_key(patch), None)
     rewritten = canonical_waf(block)
     if rewritten is None:
         data.pop("waf", None)
@@ -1632,13 +1699,20 @@ def without_exception(
 
 
 def restore_exception(
-    name: str, document: str, published: str, *, rule: int, field: str, paths: Iterable[str]
+    name: str,
+    document: str,
+    published: str,
+    *,
+    rule: int,
+    field: str,
+    paths: Iterable[str],
+    patch: str = "",
 ) -> str:
     """Put back the published exception, with its original metadata and position."""
 
-    wanted = scope_of(rule, field, paths)
-    listed = exceptions_in(document)
-    original = exceptions_in(published)
+    wanted = scope_of(patch or rule, field, paths)
+    listed = exceptions_in(document, patch)
+    original = exceptions_in(published, patch)
     if any(item_scope(item) == wanted for item in listed):
         raise ValueError("that exception is already on the proxy")
     place = next((i for i, item in enumerate(original) if item_scope(item) == wanted), None)
@@ -1656,7 +1730,7 @@ def restore_exception(
         block = {"mode": "off"}
     if not isinstance(block, dict):
         raise ValueError(f"{name} has invalid WAF settings")
-    block["exceptions"] = listed
+    block[_list_key(patch)] = listed
     data["waf"] = canonical_waf(block)
     # Removing the last exception can have removed an otherwise empty off block.
     # Compare in the same canonical form before deciding whether work remains.

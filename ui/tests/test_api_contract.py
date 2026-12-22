@@ -54,7 +54,7 @@ from tests.test_api_servers import KEY as WRITE_KEY
 from tests.test_api_servers import HealthCheckCase, Queueing
 from tests.test_api_traffic import NODE
 from tests.test_api_traffic import entry as traffic_entry
-from tests.test_api_waf import WafCase
+from tests.test_api_waf import WafCase, objects_with
 from tests.test_api_writing import a_job as queued_job
 from tests.test_certificates import NOW as CERTIFICATES_NOW
 from tests.test_editor_page import OBJECTS
@@ -703,6 +703,31 @@ class TheWafRoutes(Checked, WafCase):
     findings = [finding(), finding(920350, "", ("/health", "/status"), matched="192.0.2.10")]
     reached = {AnExceptionThatDoesNotWork.MADE: AnExceptionThatDoesNotWork.DEPLOYED}
 
+    def test_patch_only_answers(self) -> None:
+        patch = "vpatch-CVE-2026-0001"
+        document = self.document.replace(
+            "mode: log",
+            f"mode: off\n  virtual_patching: block\n  patch_exceptions: [{{patch: {patch}, paths: [/orders]}}]",
+        )
+
+        with (
+            mock.patch("haprion_ui.db.cluster_objects", return_value=objects_with(document)),
+            mock.patch("haprion_ui.db.waf_findings", return_value=[finding(0, "", patch=patch)]),
+            mock.patch("haprion_ui.db.vpatch_rules", return_value=[]),
+        ):
+            findings = self.get("findings").json()
+            exceptions = self.get("exceptions").json()
+        held_to(self, "waf_findings", findings)
+        held_to(self, "waf_exceptions", exceptions)
+        [card] = findings["result"]["objects"]
+        self.assertEqual((card["mode"], card["virtual_patching"]), ("off", "block"))
+        for row in (card["findings"][0], exceptions["result"]["exceptions"][-1]):
+            self.assertIsNone(row["rule"])
+            self.assertEqual(
+                (row["patch"], row["message"], row["cves"]), (patch, patch, ["CVE-2026-0001"])
+            )
+            self.assertEqual((row["kind"], row["severity"]), ("Known exploit", "critical"))
+
     def counted(self) -> dict[Any, WafCounted]:
         [scope] = waf.counter_scopes({("alpha", "shop"): self.document}, CATALOG)
         return {scope: WafCounted(5, 2, WAF_SEEN)}
@@ -1125,7 +1150,7 @@ class TheCodesAreTheOnesTheCodeUses(unittest.TestCase):
                     "properties",
                     "mode",
                 ),
-                [m for m in ENGINE_WAF_MODES if m != "off"],
+                ENGINE_WAF_MODES,
             ),
         }
         for name, (written, used) in pairs.items():

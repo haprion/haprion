@@ -176,6 +176,12 @@ def waf_overview(
     with request.app.state.pool.connection() as connection:
         stored, drafted = _waf_documents(object_rows, connection, chosen, drafts=True)
         rows = db.waf_findings(connection, clusters=chosen, since=since)
+        patches = (
+            {entry.name: entry for entry in db.vpatch_rules(connection)}
+            if any(row.patch for row in rows)
+            or any("patch_exceptions" in doc for docs in (stored, drafted) for doc in docs.values())
+            else {}
+        )
         verdicts = db.waf_verdicts(connection, clusters=chosen, since=since)
         observed = db.waf_observed(connection, clusters=chosen, since=since)
         # Only the page's third tab shows it; a script that asks for findings does not pay for the count.
@@ -205,7 +211,9 @@ def waf_overview(
         }
     return WafOverview(
         days=days,
-        findings=waf.build_findings(rows, verdicts, stored, drafted, rules, reached, observed),
+        findings=waf.build_findings(
+            rows, verdicts, stored, drafted, rules, reached, observed, patches
+        ),
         exceptions=waf.build_exceptions(
             stored,
             drafted,
@@ -214,6 +222,7 @@ def waf_overview(
             counted,
             crs.installed_reads(),
             include_removed=include_removed,
+            patches=patches,
         ),
         request_count=request_count,
         truncated_blocking=getattr(rows, "truncated_blocking", False),
@@ -312,7 +321,7 @@ def _saved_notice(request: Request, config: Config) -> dict[str, str]:
             (
                 e
                 for e in waf.object_exceptions(drafted or stored) or ()
-                if waf.scope_of(e.rule, e.field, e.paths) == wanted
+                if waf.scope_of(e.patch or e.rule, e.field, e.paths) == wanted
             ),
             None,
         )
@@ -389,6 +398,12 @@ def _object_document(request: Request, config: Config, cluster: str, name: str) 
     return stored.get((cluster, name), ""), drafted.get((cluster, name), "")
 
 
+def _invalid_patch(values: Any) -> bool:
+    return "patch" in values and (
+        "rule" in values or not proxy_model.PATCH_NAME.fullmatch(str(values["patch"]))
+    )
+
+
 def allow_waf_exception(request: Request, config: Config, form: Any) -> Response:
     """The Allow dialog (B234, B235): where to let a finding through, as narrow as it allows."""
 
@@ -401,13 +416,16 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
     session = gate
     cluster = cluster_id_of(str(values.get("cluster", "")))
     name = str(values.get("object", ""))[:40]
-    rule_text = str(values.get("rule", ""))[:6]
+    if _invalid_patch(values):
+        return PlainTextResponse("Invalid patch", status_code=400)
+    patch = str(values.get("patch", ""))
+    rule_text = "0" if patch else str(values.get("rule", ""))[:6]
     field = str(values.get("field", ""))[:256]
     offered = [str(path)[:1024] for path in values.getlist("path")][:20]
     if not _waf_target(request, config, cluster, name) or not is_digits(rule_text):
         return PlainTextResponse("Not found", status_code=404)
     rule = int(rule_text)
-    if field and not proxy_model.waf_field(field):
+    if patch or (field and not proxy_model.waf_field(field)):
         field = ""
     #
     # A path the engine could not be told exactly - percent-encoded, with an
@@ -443,6 +461,7 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
                 k: v
                 for k, v in {
                     "rule": rule,
+                    "patch": patch,
                     "field": field if chosen.startswith("field") else "",
                     "reason": reason,
                 }.items()
@@ -456,7 +475,7 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             # exception already covers is left out, and the change is the plan
             # the dialog's notes were made from (B597).
             #
-            listed = waf.exceptions_in(base)
+            listed = waf.exceptions_in(base, patch)
             scope_field = field if chosen.startswith("field") else ""
             wanted = taken
             if chosen == "paths" and field:
@@ -470,10 +489,10 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
                 left = [
                     path
                     for path in wanted
-                    if waf.let_through_by(listed, rule, scope_field, path) is None
+                    if waf.let_through_by(listed, rule, scope_field, path, patch) is None
                 ]
                 if wanted and not left:
-                    first = waf.let_through_by(listed, rule, scope_field, wanted[0])
+                    first = waf.let_through_by(listed, rule, scope_field, wanted[0], patch)
                     raise ValueError(
                         waf.plan_note(waf.ExceptionPlan("covered", [], (waf.said_of(name, first),)))
                     )
@@ -485,6 +504,7 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
                 by=session.username,
                 at=at,
                 reason=reason,
+                patch=patch,
             )
             document, plan = waf.planned_exception(name, base, made)
             plans.append(plan)
@@ -517,11 +537,23 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
     since = datetime.now(UTC) - timedelta(days=min(WAF_DAYS, config.traffic_logs.retention_days))
     with request.app.state.pool.connection() as connection:
         matched = db.waf_finding_matched(
-            connection, cluster=cluster, object_=name, rule_id=rule, field=field, since=since
+            connection,
+            cluster=cluster,
+            object_=name,
+            rule_id=rule,
+            field=field,
+            since=since,
+            patch=patch,
         )
+        patches = {entry.name: entry for entry in db.vpatch_rules(connection)} if patch else {}
     stored, drafted = _object_document(request, config, cluster, name)
     choices = waf.allow_choices(
-        name, waf.exceptions_in(drafted or stored), rule=rule, field=field, paths=paths
+        name,
+        waf.exceptions_in(drafted or stored, patch),
+        rule=rule,
+        field=field,
+        paths=paths,
+        patch=patch,
     )
     asked = str(values.get("scope", ""))
     scope = (
@@ -537,7 +569,7 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
         )
     )
     catalog = crs.installed_catalog().get(rule)
-    kind, explanation = waf.kind(rule // 1000)
+    kind, explanation, message, severity, cves = waf.describe(rule, catalog, patch, patches)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
     return TEMPLATES.TemplateResponse(
         request,
@@ -551,6 +583,7 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             "cluster": cluster,
             "name": name,
             "rule": rule,
+            "patch": patch,
             "field": field,
             "shown_field": waf.shown_field(field) if field else "",
             "field_words": waf.field_words(field) if field else ("", ""),
@@ -558,10 +591,9 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             "choices": choices,
             "kind": kind,
             "explanation": explanation,
-            "message": catalog.message
-            if catalog is not None and catalog.message
-            else f"Rule {rule}",
-            "severity": catalog.severity if catalog is not None else "",
+            "message": message,
+            "severity": severity,
+            "cves": cves,
             "matched": matched,
             "reason": reason,
             "scope": scope,
@@ -608,7 +640,7 @@ def edit_waf_exception(request: Request, config: Config, form: Any) -> Response:
         (
             e
             for e in waf.object_exceptions(drafted or stored) or ()
-            if waf.scope_of(e.rule, e.field, e.paths) == wanted
+            if waf.scope_of(e.patch or e.rule, e.field, e.paths) == wanted
         ),
         None,
     )
@@ -742,7 +774,10 @@ def remove_waf_exception(
         return gate
     cluster = cluster_id_of(str(form.get("cluster", "")))
     name = str(form.get("object", ""))[:40]
-    rule_text = str(form.get("rule", ""))[:6]
+    if _invalid_patch(form):
+        return PlainTextResponse("Invalid patch", status_code=400)
+    patch = str(form.get("patch", ""))
+    rule_text = "0" if patch else str(form.get("rule", ""))[:6]
     if not _waf_target(request, config, cluster, name) or not is_digits(rule_text):
         return PlainTextResponse("Not found", status_code=404)
     field = str(form.get("field", ""))[:256]
@@ -756,10 +791,13 @@ def remove_waf_exception(
                 base,
                 published_document(state, name),
                 rule=int(rule_text),
+                patch=patch,
                 field=field,
                 paths=paths,
             )
-        return waf.without_exception(name, base, rule=int(rule_text), field=field, paths=paths)
+        return waf.without_exception(
+            name, base, rule=int(rule_text), patch=patch, field=field, paths=paths
+        )
 
     detail_key = "waf_exception_restored" if undo else "waf_exception_removed"
     problem = finished_change.save(
@@ -768,7 +806,11 @@ def remove_waf_exception(
         state,
         name=name,
         change=change,
-        detail={detail_key: {"rule": int(rule_text), "field": field, "paths": paths}},
+        detail={
+            detail_key: {"patch": patch, "paths": paths}
+            if patch
+            else {"rule": int(rule_text), "field": field, "paths": paths}
+        },
         restore_published=undo,
     )
     if problem:

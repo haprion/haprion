@@ -25,7 +25,9 @@ router = APIRouter(tags=["waf"])
 
 def _finding(finding: Finding) -> dict[str, Any]:
     return {
-        "rule": finding.rule,
+        "rule": None if finding.patch else finding.rule,
+        "patch": finding.patch or None,
+        "cves": list(finding.cves),
         "kind": finding.kind,
         "explanation": finding.explanation,
         "message": finding.message,
@@ -49,6 +51,7 @@ def _object(card: ObjectFindings) -> dict[str, Any]:
     return {
         "object": card.name,
         "mode": card.mode,
+        "virtual_patching": card.virtual_patching,
         "requests_judged": card.judged,
         "clients": card.clients,
         "observe": card.observe,
@@ -62,7 +65,9 @@ def _object(card: ObjectFindings) -> dict[str, Any]:
 def _exception(row: ExceptionRow) -> dict[str, Any]:
     return {
         "object": row.name,
-        "rule": row.exception.rule,
+        "rule": None if row.exception.patch else row.exception.rule,
+        "patch": row.exception.patch or None,
+        "cves": list(row.cves),
         "kind": row.kind,
         "explanation": row.explanation,
         "message": row.message,

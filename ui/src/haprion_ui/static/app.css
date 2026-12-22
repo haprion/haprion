@@ -3003,15 +3003,17 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .review-table td:first-child strong { font-weight: var(--font-weight-regular); color: var(--text-strong); }
 .review-table form { display: inline-flex; margin: 0; }
 /*
- * The proxy list's row, in height (34.5px with its badge) and in type: the
- * marks are that list's protocol badge. Only while it is a row: as a card it
- * is as tall as its cells, and a fixed height drew each card over the next.
+ * The proxy list's row, in height and in type: the marks are that list's
+ * protocol badge. One height for both, set on both: a figure measured on the
+ * one and written on the other was a pixel off with the interface's own font
+ * (26-12-22). Only while it is a row: as a card it is as tall as its cells,
+ * and a fixed height drew each card over the next.
  */
 @media (min-width: 1050px) {
   .node-table.review-table td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }
   .node-table.review-table th { padding-top: 7px; padding-bottom: 7px; }
   .review-table td:last-child, .review-table th:last-child { text-align: right; padding-right: 20px; }
-  .review-table tbody tr { height: 34.5px; }
+  .proxy-table tbody tr, .review-table tbody tr { height: 34px; }
   .review-cell-action { justify-content: flex-end; }
 }
 @media (max-width: 1049px) {

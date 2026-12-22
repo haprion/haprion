@@ -14,6 +14,7 @@ import re
 from dataclasses import replace
 from typing import Any
 from unittest import mock
+from urllib.parse import urlsplit
 
 from haprion_ui import features
 from haprion_ui.db import ReviewAck, ReviewView
@@ -30,7 +31,7 @@ if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
         "set PLAYWRIGHT_BROWSERS_PATH to the directory holding the Playwright browsers"
     )
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Route, sync_playwright
 
 ROW = """() => Array.from(
     document.querySelectorAll(
@@ -49,11 +50,27 @@ VIPS = """() => ({
 
 
 def measured(html: str, script: str, width: int = 1280) -> Any:
+    """What the script finds on the page, drawn with its own stylesheet and font.
+
+    The page is given an address and its files, not only its text: without the
+    font the rows were measured in the system's, a pixel taller (26-12-22).
+    """
+
+    def serve(route: Route) -> None:
+        path = urlsplit(route.request.url).path
+        if path.startswith("/static/"):
+            route.fulfill(path=str(STATIC_DIRECTORY / path.removeprefix("/static/")))
+        else:
+            route.fulfill(body=html, content_type="text/html")
+
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": width, "height": 900})
-        page.set_content(html)
-        page.add_style_tag(path=str(STATIC_DIRECTORY / "app.css"))
+        page.route("**/*", serve)
+        page.goto("https://manager.example.com/page")
+        drawn = "document.fonts.ready.then(() => document.fonts.check('13px \"Inter Var\"'))"
+        if not page.evaluate(drawn):
+            raise AssertionError("the interface's font was not loaded")
         found = page.evaluate(script)
         browser.close()
     return found

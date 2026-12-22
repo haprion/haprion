@@ -26,6 +26,7 @@ from haprion import (
     restore_fetch,
     restore_plan,
     restore_source,
+    vpatch_engine_package,
     waf_engine_package,
 )
 from haprion.cli import node_restore as cli
@@ -123,9 +124,13 @@ def members(payload: bytes) -> list[str]:
         return ["/" + member.name for member in archive.getmembers()]
 
 
+NOTHING_SENT = node_restore.SentFiles(blocklists=(), vpatch=False)
+
+
 class RestoreTest(unittest.TestCase):
     engine: waf_engine_package.ReleasePackage | None = None
     keyring: keyring_package.ReleasePackage | None = None
+    patching: vpatch_engine_package.ReleasePackage | None = None
 
     def setUp(self) -> None:
         work = Path(tempfile.mkdtemp())
@@ -155,6 +160,17 @@ class RestoreTest(unittest.TestCase):
         )
         patch = mock.patch.object(
             keyring_package, "release_package", side_effect=lambda: self.keyring
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        # And on virtual patching's engine (B628).
+        second = work / "haprion-vpatch-spoa.deb"
+        second.write_bytes(b"the release's virtual patching engine package")
+        self.patching = vpatch_engine_package.ReleasePackage(
+            path=second, version="0.9.1-1", sha256=hashlib.sha256(second.read_bytes()).hexdigest()
+        )
+        patch = mock.patch.object(
+            vpatch_engine_package, "release_package", side_effect=lambda: self.patching
         )
         patch.start()
         self.addCleanup(patch.stop)
@@ -192,7 +208,13 @@ class RestoreTest(unittest.TestCase):
             **kwargs,
         )
 
-    def carry_out(self, run: str, confirm: str = "node-test", **kwargs: Any) -> dict[str, Any]:
+    def carry_out(
+        self,
+        run: str,
+        confirm: str = "node-test",
+        cluster_files: node_restore.SentFiles = NOTHING_SENT,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
         ticks = iter(range(0, 10_000))
         clock = Clock(now=lambda: float(next(ticks)), sleep=lambda _: None)
         return node_restore.run(
@@ -208,6 +230,7 @@ class RestoreTest(unittest.TestCase):
             publish_root=PUBLISH_ROOT,
             package_of=lambda: self.package,
             lock_root=self.root / "locks",
+            cluster_files=cluster_files,
             **{"fetch_access": self.fetching.access, **kwargs},
         )
 
@@ -483,7 +506,9 @@ class Run(RestoreTest):
 
     def test_three_sessions_in_order_at_the_right_addresses(self) -> None:
         run = self.previewed()
-        result = self.carry_out(run, blocklists=("community",))
+        result = self.carry_out(
+            run, cluster_files=node_restore.SentFiles(blocklists=("community",), vpatch=True)
+        )
         self.assertEqual(result["outcome"], "done", result)
         self.assertEqual(
             [(address, header["op"]) for address, header, _ in FakeSession.calls],
@@ -504,6 +529,8 @@ class Run(RestoreTest):
         self.assertEqual(FakeSession.calls[3][1]["authorities"], ["corp-root"])
         # And the lists the cluster's nodes are sent (26-11-11).
         self.assertEqual(FakeSession.calls[3][1]["blocklists"], ["community"])
+        # And whether it has virtual patches (B628).
+        self.assertIs(FakeSession.calls[3][1]["vpatch"], True)
         self.assertEqual(FakeSession.calls[3][1]["keepalived"], "mask")
 
     def test_a_cluster_busy_with_another_operation_is_refused_before_anything_is_written(
@@ -969,6 +996,7 @@ class Overwrite(RestoreTest):
             package_of=lambda: self.package,
             lock_root=self.root / "locks",
             checks=self.checks,
+            cluster_files=NOTHING_SENT,
         )
         self.assertEqual((result["outcome"], result["stage"]), ("failed", "network"), result)
         self.assertEqual(FakeSession.calls[-1][1], {"op": "rollback", "run": run})
@@ -1300,7 +1328,11 @@ class TheTerminalAnswersInTheEnvelope(Timed):
         self, *argv: str, root: bool = False, problems: list[str] | None = None
     ) -> tuple[int, str]:
         out = io.StringIO()
-        policy = SimpleNamespace(backup_root=self.backups, publish_root=PUBLISH_ROOT)
+        policy = SimpleNamespace(
+            backup_root=self.backups,
+            publish_root=PUBLISH_ROOT,
+            certificate_directory=lambda _cluster: None,
+        )
         runtime = RuntimeConfig(schema_version=1, clusters={"alpha": CLUSTER})  # type: ignore[dict-item]
         real_preview, real_run = node_restore.preview, node_restore.run
         ticks = iter(range(10_000))
@@ -1726,6 +1758,31 @@ class KeyringToANewVm(Run):
         )
 
 
+class VpatchEngineToANewVm(Run):
+    """B628: the node package depends on it, whether or not the node ran it."""
+
+    def test_the_preview_names_it_and_the_run_carries_it(self) -> None:
+        summary = self.preview(self.prepare())
+        self.assertEqual(summary["problems"], [])
+        self.assertEqual(summary["vpatch_engine"], {"version": "0.9.1-1"})
+        run = self.previewed()
+        self.carry_out(run)
+        header, carried = FakeSession.calls[1][1], FakeSession.calls[1][2]
+        assert self.patching is not None
+        self.assertEqual(
+            header["vpatch_engine"], {"version": "0.9.1-1", "sha256": self.patching.sha256}
+        )
+        self.assertIn(f"/var/lib/haprion-restore/{run}/haprion-vpatch-spoa.deb", members(carried))
+
+    def test_a_release_without_it_stops_the_restore(self) -> None:
+        self.patching = None
+        summary = self.preview(self.prepare())
+        self.assertIn(
+            "carries none; install the release with --vpatch-engine-package",
+            " ".join(summary["problems"]),
+        )
+
+
 #
 # A node installed from the project's repository (B339): the new VM gets the
 # repository, and the engine and the key come from there, as new as it has them.
@@ -1755,6 +1812,7 @@ class FromTheRepository(Run):
         header, carried = FakeSession.calls[1][1], FakeSession.calls[1][2]
         self.assertIsNone(header["waf_engine"])
         self.assertIsNone(header["keyring"])
+        self.assertIsNone(header["vpatch_engine"])
         written = members(carried)
         self.assertIn(haprion_repository.SOURCE_PATH, written)
         self.assertIn(haprion_repository.KEY_PATH, written)
@@ -1763,6 +1821,7 @@ class FromTheRepository(Run):
     def test_a_release_without_carried_packages_does_not_matter(self) -> None:
         self.engine = None
         self.keyring = None
+        self.patching = None
         self.assertEqual(self.preview(self.prepare())["problems"], [])
 
 
@@ -1795,6 +1854,34 @@ class WafEngineOverTheNode(Overwrite):
         summary = self.preview_overwrite(self.prepare_overwrite())
         self.assertEqual(summary["waf_engine"], {"version": "0.9.0-7"})
         self.assertIn(waf_engine_package.PACKAGE, FakeSession.calls[0][1]["packages"])
+
+
+class VpatchEngineOverTheNode(Overwrite):
+    """B628: only a node that ran it and lacks it gets it; its own package needs no other."""
+
+    def ran_it(self) -> None:
+        archive = self.backups / "node-a" / f"{VERSION}.tar.gz"
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        meta = {"meta/package-versions.txt": "haproxy\t3.4.4-1\nhaprion-vpatch-spoa\t0.9.1-1\n"}
+        shutil.move(build(work, meta=meta), archive)
+
+    def test_a_node_that_never_ran_it_gets_none(self) -> None:
+        self.patching = None
+        summary = self.preview_overwrite(self.prepare_overwrite())
+        self.assertEqual(summary["problems"], [])
+        self.assertNotIn("vpatch_engine", summary)
+
+    def test_a_node_that_has_it_keeps_its_own_and_one_that_lost_it_gets_it(self) -> None:
+        self.ran_it()
+        FakeSession.answers["inspect"]["product_installed"] = [
+            *restore_plan.PRODUCT_PACKAGES,
+            vpatch_engine_package.PACKAGE,
+        ]
+        self.assertNotIn("vpatch_engine", self.preview_overwrite(self.prepare_overwrite()))
+        FakeSession.answers["inspect"]["product_installed"] = [*restore_plan.PRODUCT_PACKAGES]
+        summary = self.preview_overwrite(self.prepare_overwrite())
+        self.assertEqual(summary["vpatch_engine"], {"version": "0.9.1-1"})
 
 
 class TheTargetsClock(RestoreTest):

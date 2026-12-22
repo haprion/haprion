@@ -150,6 +150,7 @@ INSTALLED_BY_THE_PRODUCT = {
     "pg_restore": "ensure-postgresql installs the server, and its client with it",
     "psql": "ensure-postgresql installs the server, and its client with it",
     "coraza-spoa": "the WAF engine package the CLI release carries",
+    "vpatch-spoa": "the virtual patching engine package the CLI release carries",
     "nologin": "a login shell written for an account, never run",
     "policy-rc.d": "a file the restore agent writes on a node, never run here",
 }
@@ -365,13 +366,18 @@ class TheRepositoryResolvesTheRest(unittest.TestCase):
     a node with its engine, from the project's repository (B325)."""
 
     def test_the_manager_brings_engine_rules_and_key(self) -> None:
-        for package in ("haprion-coraza-spoa", "haprion-crs", "haprion-archive-keyring"):
+        for package in (
+            "haprion-coraza-spoa",
+            "haprion-vpatch-spoa",
+            "haprion-crs",
+            "haprion-archive-keyring",
+        ):
             with self.subTest(package=package):
                 self.assertIn(package, names(CLI.DEPENDS))
         self.assertTrue({"haprion-cli", "haprion-certbot"} <= names(UI.depends("3.14", 1)))
 
     def test_a_node_brings_its_engine_and_key(self) -> None:
-        for package in ("haprion-coraza-spoa", "haprion-archive-keyring"):
+        for package in ("haprion-coraza-spoa", "haprion-vpatch-spoa", "haprion-archive-keyring"):
             with self.subTest(package=package):
                 self.assertIn(package, names(node_package.DEPENDS))
         self.assertNotIn("haprion-crs", names(node_package.DEPENDS))

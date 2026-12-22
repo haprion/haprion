@@ -17,7 +17,14 @@ from typing import Any
 from unittest import mock
 from uuid import uuid4
 
-from haprion import exit_codes, keyring_package, node_package, node_restore, restore_fetch
+from haprion import (
+    exit_codes,
+    keyring_package,
+    node_package,
+    node_restore,
+    restore_fetch,
+    vpatch_engine_package,
+)
 from haprion.cli import node_restore_ask, node_restore_helper
 from haprion.cli.node_restore_helper import (
     DISCARD,
@@ -59,6 +66,7 @@ class HelperTest(unittest.TestCase):
         (self.backups / "node-a").mkdir(parents=True)
         shutil.move(build(work), self.backups / "node-a" / f"{VERSION}.tar.gz")
         self.root = work / "runs"
+        self.certificates = work / "certificates"
         self.lock_root = work / "locks"
         FakeSession.calls = []
         FakeSession.answers = {"inspect": dict(INSPECTED)}
@@ -81,6 +89,15 @@ class HelperTest(unittest.TestCase):
         patch = mock.patch.object(keyring_package, "release_package", return_value=keyring)
         patch.start()
         self.addCleanup(patch.stop)
+        # And on virtual patching's engine (B628).
+        second = work / "haprion-vpatch-spoa.deb"
+        second.write_bytes(b"the release's virtual patching engine package")
+        patching = vpatch_engine_package.ReleasePackage(
+            path=second, version="0.9.1-1", sha256=hashlib.sha256(second.read_bytes()).hexdigest()
+        )
+        patch = mock.patch.object(vpatch_engine_package, "release_package", return_value=patching)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def answering(self, address: str) -> bool:
         if address in self.silent and any(c[1]["op"] == "network" for c in FakeSession.calls):
@@ -97,6 +114,7 @@ class HelperTest(unittest.TestCase):
             read_json=node_restore.read_json,
             run_directory=node_restore.run_directory,
             discard=node_restore.discard,
+            sent_files=node_restore.sent_files,
             fetch_access_for=lambda _policy: self.access,
             lazy_fetch_access=lambda _load: self.access,
             status=node_restore.status,
@@ -142,7 +160,11 @@ class HelperTest(unittest.TestCase):
                 }
             )
         )
-        policy = SimpleNamespace(backup_root=self.backups, publish_root=PUBLISH_ROOT)
+        policy = SimpleNamespace(
+            backup_root=self.backups,
+            publish_root=PUBLISH_ROOT,
+            certificate_directory=lambda _cluster: self.certificates,
+        )
         runtime = SimpleNamespace(cluster=lambda _cluster: CLUSTER)
         output = io.StringIO()
         with (
@@ -237,6 +259,24 @@ class ThreeJobs(HelperTest):
         self.assertEqual((document["outcome"], code), ("done", 0), document)
         self.assertEqual(document["result"]["address"], "192.0.2.29")
         self.assertNotIn("$y$", json.dumps(document))
+
+    def test_the_node_is_told_of_the_cluster_s_lists_and_patches(self) -> None:
+        """26-12-22: the interface's restore left the blocklists out, and the node refused
+        the configuration that loads them."""
+
+        for name, content in (
+            ("blocklists/crowdsec.lst", b"192.0.2.0/24\n"),
+            ("vpatch/rules.conf", b"SecRule A\n"),
+        ):
+            (self.certificates / name).parent.mkdir(parents=True)
+            (self.certificates / name).write_bytes(content)
+        self.prepared()
+        self.ask(PREVIEW, {"run": RUN_ID, "fingerprint": FINGERPRINT})
+        FakeSession.answers["network"] = {"ok": True, "rollback_unit": "u"}
+        document, code = self.ask(RUN, {"run": RUN_ID, "confirm": "node-test"})
+        self.assertEqual((document["outcome"], code), ("done", 0), document)
+        finish = next(call[1] for call in FakeSession.calls if call[1]["op"] == "finish")
+        self.assertEqual((finish["blocklists"], finish["vpatch"]), (["crowdsec"], True))
 
     def test_keys_that_would_not_come_out_are_said_in_a_document_that_keeps_its_contract(
         self,

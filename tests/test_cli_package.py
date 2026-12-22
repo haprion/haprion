@@ -100,6 +100,8 @@ class TheTree(unittest.TestCase):
         node.write_bytes(b"node package")
         engine = self.root / "haprion-coraza-spoa_0.9.0-7_amd64.deb"
         engine.write_bytes(b"engine package")
+        patching = self.root / "haprion-vpatch-spoa_0.9.1-1_amd64.deb"
+        patching.write_bytes(b"virtual patching engine package")
         keyring = self.root / "haprion-archive-keyring_2026.10.17_all.deb"
         keyring.write_bytes(b"key package")
         tree = self.root / "tree"
@@ -109,6 +111,7 @@ class TheTree(unittest.TestCase):
             wheel=wheel,
             node_deb=node,
             waf_engine_deb=engine,
+            vpatch_engine_deb=patching,
             keyring_deb=keyring,
             installer=b"#!/usr/bin/python3\n",
             sudoers=SUDOERS.read_bytes(),
@@ -123,6 +126,9 @@ class TheTree(unittest.TestCase):
         self.assertIn(f"WAF_ENGINE_PACKAGE={engine.name}\n", payload)
         self.assertEqual((lib / engine.name).read_bytes(), b"engine package")
         self.assertIn("--waf-engine-package", (tree / "DEBIAN/postinst").read_text())
+        self.assertIn(f"VPATCH_ENGINE_PACKAGE={patching.name}\n", payload)
+        self.assertEqual((lib / patching.name).read_bytes(), b"virtual patching engine package")
+        self.assertIn("--vpatch-engine-package", (tree / "DEBIAN/postinst").read_text())
         # The node package depends on it; a node restored from files gets it here (B339).
         self.assertIn(f"KEYRING_PACKAGE={keyring.name}\n", payload)
         self.assertEqual((lib / keyring.name).read_bytes(), b"key package")
@@ -189,6 +195,7 @@ class TheTree(unittest.TestCase):
                 wheel=wheel,
                 node_deb=node,
                 waf_engine_deb=node,
+                vpatch_engine_deb=node,
                 keyring_deb=node,
                 installer=b"",
                 sudoers=b"%sudo ALL=(root) NOPASSWD /broken\n",

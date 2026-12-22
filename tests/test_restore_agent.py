@@ -768,6 +768,61 @@ ENGINE_FILE: Member = (
 )
 
 
+PATCHING = b"the release's virtual patching engine package"
+PATCHING_HEADER = dict(
+    APPLY_HEADER,
+    vpatch_engine={"version": "0.9.1-1", "sha256": hashlib.sha256(PATCHING).hexdigest()},
+)
+PATCHING_FILE: Member = (
+    f"/var/lib/haprion-restore/{RUN}/{restore_agent.VPATCH_ENGINE_FILE}",
+    "file",
+    0o600,
+    0,
+    0,
+    PATCHING,
+)
+
+
+class VpatchEngine(AgentTest):
+    """B628: the second engine, held to the same checks as the first."""
+
+    def test_both_are_installed_before_the_node_is_prepared(self) -> None:
+        header = {**ENGINE_HEADER, "vpatch_engine": PATCHING_HEADER["vpatch_engine"]}
+        result = self.serve(header, payload([*APPLY_FILES, ENGINE_FILE, PATCHING_FILE]))
+        self.assertTrue(result["ok"], result)
+        installed = [
+            Path(argv[-1]).name
+            for argv in self.host.commands[
+                : next(i for i, argv in enumerate(self.host.commands) if argv[0] == "bash")
+            ]
+            if argv[:2] == ["apt-get", "install"] and argv[-1].endswith(".deb")
+        ]
+        self.assertEqual(
+            installed[:2], [restore_agent.WAF_ENGINE_FILE, restore_agent.VPATCH_ENGINE_FILE]
+        )
+        steps = [step["step"] for step in result["steps"]]
+        self.assertLess(steps.index("waf-engine"), steps.index("vpatch-engine"))
+
+    def test_a_wrong_digest_and_a_missing_description_stop_it(self) -> None:
+        wrong = dict(PATCHING_HEADER, vpatch_engine={"version": "0.9.1-1", "sha256": "0" * 64})
+        for header, files, said in (
+            (wrong, [*APPLY_FILES, PATCHING_FILE], "does not match"),
+            (APPLY_HEADER, [*APPLY_FILES, PATCHING_FILE], "do not come together"),
+            (PATCHING_HEADER, APPLY_FILES, "do not come together"),
+        ):
+            with self.subTest(said):
+                result = self.serve(header, payload(files))
+                self.assertFalse(result["ok"])
+                self.assertIn("the virtual patching engine package", result["error"])
+                self.assertIn(said, result["error"])
+                self.assertEqual(self.host.commands, [])
+
+    def test_the_name_is_the_release_s(self) -> None:
+        from haprion import vpatch_engine_package
+
+        self.assertEqual(restore_agent.VPATCH_ENGINE_FILE, vpatch_engine_package.RELEASE_PACKAGE)
+
+
 class WafEngine(AgentTest):
     """B298: the engine the node ran, installed before the node package prepares the node."""
 
@@ -981,6 +1036,30 @@ class Finish(AgentTest):
         self.assertTrue(result["ok"], result)
         self.assertNotIn("--blocklist", [arg for argv in self.host.commands for arg in argv])
 
+    def test_the_virtual_patches_come_before_the_configuration_that_uses_them(self) -> None:
+        """B628, and only where the engine is: a node put back over itself keeps its packages,
+        and one from before them has neither the engine nor the fetch."""
+
+        for installed in (True, False):
+            with self.subTest(installed=installed):
+                self.setUp()
+                self.host.active.update(
+                    {f"haprion-restore-rollback-{RUN}.timer": "active", "haproxy": "active"}
+                )
+                if installed:
+                    engine = self.host.path(restore_agent.VPATCH_ENGINE)
+                    engine.parent.mkdir(parents=True, exist_ok=True)
+                    engine.write_bytes(b"engine")
+                result = self.serve({**self.header(), "vpatch": True}, payload(self.KEYS))
+                self.assertTrue(result["ok"], result)
+                pull = ["/usr/sbin/haprion-cert-pull", "--vpatch", "rules"]
+                self.assertEqual(pull in self.host.commands, installed)
+                if installed:
+                    self.assertLess(
+                        self.host.commands.index(pull),
+                        self.host.commands.index(["/usr/sbin/haprion-pull-deploy"]),
+                    )
+
     def test_a_list_name_is_read_as_the_engine_reads_it(self) -> None:
         """The agent imports nothing from the package; its pattern is held to the engine's."""
 
@@ -1052,6 +1131,7 @@ class Finish(AgentTest):
             ("authorities", ["../x"]),
             ("blocklists", ["../x"]),
             ("blocklists", "community"),
+            ("vpatch", "rules"),
         ):
             with self.subTest(key=key):
                 header = {**self.header(), key: value}

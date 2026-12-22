@@ -15,7 +15,7 @@ import re
 import unittest
 from pathlib import Path
 
-from haprion import node_package, restore_plan, waf_engine_package
+from haprion import node_package, restore_plan, vpatch_engine_package, waf_engine_package
 
 ROOT = Path(__file__).resolve().parents[1]
 ROW = re.compile(r"^\| ((?:`[a-z0-9.+-]+`(?:, )?)+) \| ([^|]+) \|", re.M)
@@ -43,7 +43,7 @@ def carried() -> set[str]:
     restore = (ROOT / "src/haprion/node_restore.py").read_text(encoding="utf-8")
     return {
         module.PACKAGE
-        for module in (node_package, waf_engine_package)
+        for module in (node_package, waf_engine_package, vpatch_engine_package)
         if f"{module.__name__.rsplit('.', 1)[-1]}.release_package" in restore
     }
 
@@ -60,7 +60,9 @@ def restored() -> set[str]:
 
 class EveryNodePackageComesBack(unittest.TestCase):
     def test_install_md_names_the_node_packages(self) -> None:
-        self.assertGreaterEqual(node_packages(), {"haprion-node", "haprion-coraza-spoa"})
+        self.assertGreaterEqual(
+            node_packages(), {"haprion-node", "haprion-coraza-spoa", "haprion-vpatch-spoa"}
+        )
 
     def test_each_is_put_back_by_the_restore(self) -> None:
         self.assertEqual(sorted(node_packages() - restored()), [])

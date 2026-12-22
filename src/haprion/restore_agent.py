@@ -249,6 +249,19 @@ PACKAGE_VERSION = re.compile(r"(\d+\.\d+\.\d+)\+git(\d{14})\.([0-9a-f]{12})")
 WAF_ENGINE_FILE = "haprion-coraza-spoa.deb"
 WAF_ENGINE_VERSION = re.compile(r"\d+\.\d+\.\d+-\d+")
 #
+# Virtual patching's engine (B628), which the node package depends on as it
+# does the WAF engine (`haprion.vpatch_engine_package`).
+#
+VPATCH_ENGINE_FILE = "haprion-vpatch-spoa.deb"
+VPATCH_ENGINE = "/usr/sbin/vpatch-spoa"
+#
+# The two engines: the header's key, the file, the step and its name in words.
+#
+ENGINES = (
+    ("waf_engine", WAF_ENGINE_FILE, "waf-engine", "WAF engine"),
+    ("vpatch_engine", VPATCH_ENGINE_FILE, "vpatch-engine", "virtual patching engine"),
+)
+#
 # The repository key, which the node package depends on, carried to a new VM
 # the repository is not given to (`haprion.keyring_package`, B339).
 #
@@ -969,18 +982,18 @@ def _validate_apply(header: dict[str, Any], items: list[Item]) -> Item:
         if not NAME.fullmatch(str(record.get("name", ""))):
             raise Refused("the header names an unusable account or group")
     wanted = _package_path(header["run"])
-    engine_path = f"{STATE}/{header['run']}/{WAF_ENGINE_FILE}"
+    engine_paths = {f"{STATE}/{header['run']}/{file}": file for _, file, _, _ in ENGINES}
     keyring_path = f"{STATE}/{header['run']}/{KEYRING_FILE}"
     carried: Item | None = None
-    engine: Item | None = None
+    engines: dict[str, Item] = {}
     keyring: Item | None = None
     for item in items:
         if item.path == ROOT_KEYS or item.path == NETPLAN or item.path.startswith(f"{NETPLAN}/"):
             raise Refused(f"{item.path} is written by a later session, not by apply")
         if item.path == wanted and item.kind == "file":
             carried = item
-        elif item.path == engine_path and item.kind == "file":
-            engine = item
+        elif item.path in engine_paths and item.kind == "file":
+            engines[engine_paths[item.path]] = item
         elif item.path == keyring_path and item.kind == "file":
             keyring = item
         elif item.path == STATE or item.path.startswith(f"{STATE}/"):
@@ -992,16 +1005,17 @@ def _validate_apply(header: dict[str, Any], items: list[Item]) -> Item:
         raise Refused("the node package's version is not usable")
     if hashlib.sha256(carried.data).hexdigest() != described.get("sha256"):
         raise Refused("the node package does not match the digest the manager sent")
-    waf = header.get("waf_engine")
-    if (waf is None) != (engine is None):
-        raise Refused("the WAF engine package and its description do not come together")
-    if waf is not None and engine is not None:
-        if not isinstance(waf, dict) or not WAF_ENGINE_VERSION.fullmatch(
-            str(waf.get("version", ""))
-        ):
-            raise Refused("the WAF engine package's version is not usable")
-        if hashlib.sha256(engine.data).hexdigest() != waf.get("sha256"):
-            raise Refused("the WAF engine package does not match the digest the manager sent")
+    for name, file, _, words in ENGINES:
+        engine, sent = engines.get(file), header.get(name)
+        if (sent is None) != (engine is None):
+            raise Refused(f"the {words} package and its description do not come together")
+        if sent is not None and engine is not None:
+            if not isinstance(sent, dict) or not WAF_ENGINE_VERSION.fullmatch(
+                str(sent.get("version", ""))
+            ):
+                raise Refused(f"the {words} package's version is not usable")
+            if hashlib.sha256(engine.data).hexdigest() != sent.get("sha256"):
+                raise Refused(f"the {words} package does not match the digest the manager sent")
     key = header.get("keyring")
     if (key is None) != (keyring is None):
         raise Refused("the repository key package and its description do not come together")
@@ -1063,29 +1077,30 @@ def _keyring(host: Host, header: dict[str, Any], items: list[Item], report: Repo
     report.step("keyring", version=key["version"])
 
 
-def _waf_engine(host: Host, header: dict[str, Any], items: list[Item], report: Report) -> None:
-    """Install the WAF engine the node ran, when the manager sent it.
+def _engines(host: Host, header: dict[str, Any], items: list[Item], report: Report) -> None:
+    """Install the WAF engine and virtual patching's, each when the manager sent it.
 
-    The manager sends it to a new VM always and to the node itself only when
-    the node lacks it (B183), so installing it never replaces a running
-    node's own. Before the node package, whose 04-node-prepare gives the
-    engine's service its drop-in.
+    The manager sends them to a new VM always and to the node itself only when
+    the node lacks one it ran (B183), so installing them never replaces a
+    running node's own. Before the node package, which depends on them and
+    whose 04-node-prepare gives each one's service its drop-in.
     """
 
-    waf = header.get("waf_engine")
-    if waf is None:
-        return
-    path = f"{STATE}/{header['run']}/{WAF_ENGINE_FILE}"
-    engine = next(item for item in items if item.path == path)
-    work = host.path(f"{STATE}/{header['run']}/waf-engine")
-    work.mkdir(parents=True, exist_ok=True, mode=0o700)
-    work.chmod(0o700)
-    deb = work / WAF_ENGINE_FILE
-    deb.write_bytes(engine.data)
-    deb.chmod(0o644)
-    with _services_held(host):
-        host.run(["apt-get", "install", "-y", "--no-install-recommends", *APT_WAIT, str(deb)])
-    report.step("waf-engine", version=waf["version"])
+    for key, file, step, _ in ENGINES:
+        described = header.get(key)
+        if described is None:
+            continue
+        path = f"{STATE}/{header['run']}/{file}"
+        engine = next(item for item in items if item.path == path)
+        work = host.path(f"{STATE}/{header['run']}/{step}")
+        work.mkdir(parents=True, exist_ok=True, mode=0o700)
+        work.chmod(0o700)
+        deb = work / file
+        deb.write_bytes(engine.data)
+        deb.chmod(0o644)
+        with _services_held(host):
+            host.run(["apt-get", "install", "-y", "--no-install-recommends", *APT_WAIT, str(deb)])
+        report.step(step, version=described["version"])
 
 
 def _node_package(
@@ -1758,7 +1773,7 @@ def _apply(
         _layout(host, header["run"], report)
     _services(host, header, report)
     _keyring(host, header, items, report)
-    _waf_engine(host, header, items, report)
+    _engines(host, header, items, report)
     _node_package(host, header, carried, items, report)
     answer: dict[str, Any] = {"steps": report.steps, "warnings": report.warnings}
     if header.get("report_keys"):
@@ -1864,6 +1879,8 @@ def finish(host: Host, header: dict[str, Any], payload: IO[bytes]) -> dict[str, 
         not isinstance(value, str) or not BLOCKLIST_NAME.fullmatch(value) for value in lists
     ):
         raise Refused("a blocklist name is not usable")
+    if not isinstance(header.get("vpatch", False), bool):
+        raise Refused("whether to fetch the virtual patches is not usable")
     if header["keepalived"] not in {"start", "mask"}:
         raise Refused("keepalived must be started or masked")
     if header.get("address") is not None and not _ipv4(header["address"]):
@@ -1924,6 +1941,14 @@ def _start(
     if lists:
         host.run(["/usr/sbin/haprion-cert-pull", "--blocklist", *lists])
         report.step("blocklists", pulled=list(lists))
+    #
+    # The virtual patches (B628): pull-deploy refuses a release that uses them
+    # on a node without them. A node put back over itself keeps its own
+    # packages, and one from before them can neither fetch nor use the file.
+    #
+    if header.get("vpatch") and file_state.is_file(host.path(VPATCH_ENGINE)):
+        host.run(["/usr/sbin/haprion-cert-pull", "--vpatch", "rules"])
+        report.step("virtual-patches", pulled=True)
     host.run(["/usr/sbin/haprion-pull-deploy"])
     if file_state.exists(host.path(LEFT_MARKER)):
         try:

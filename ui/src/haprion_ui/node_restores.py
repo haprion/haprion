@@ -252,6 +252,7 @@ class RestoreRun:
     # The manager's node package the preview found (B180): version and commit.
     node_package: Mapping[str, Any] | None = None
     waf_engine: Mapping[str, Any] | None = None
+    vpatch_engine: Mapping[str, Any] | None = None
     # Accounts and groups whose number on the VM differs from the archive's (B181).
     renumbered: tuple[str, ...] = ()
     # When the prepare job was queued, and when the hour to start the run ends (B182).
@@ -490,6 +491,9 @@ def run_view(
         else None,
         waf_engine=preview.get("waf_engine")
         if isinstance(preview.get("waf_engine"), dict)
+        else None,
+        vpatch_engine=preview.get("vpatch_engine")
+        if isinstance(preview.get("vpatch_engine"), dict)
         else None,
         renumbered=_strings(preview.get("renumbered")),
         prepared_at=prepared.created_at,

@@ -2,7 +2,7 @@ name: upstream watch
 
 # The WAF packages' upstream sources, watched every night (B323, B337):
 #
-#   vulnerabilities  govulncheck on the pinned engine, and the SCEP client's pins in OSV, against today's database;
+#   vulnerabilities  govulncheck on both pinned engines, and the SCEP client's pins in OSV, against today's database;
 #                    a finding opens an issue and makes the next proposal a
 #                    security one (the engine side only, two days' wait)
 #   propose          tools/upstream-watch rewrites the pins on the branch
@@ -11,7 +11,8 @@ name: upstream watch
 #                    an unchanged proposal's failed checks run again;
 #                    a rule set plugin left out for want of tests (B573) whose
 #                    newer release has some is an issue for a person;
-#                    so is a certbot newer than the environment's pin (K4)
+#                    so is a certbot newer than the environment's pin (K4), and a
+#                    CrowdSec that runs another Coraza fork than virtual patching's
 #   locks            the Python locks against today's advisories (B353): every
 #                    package an advisory names a fix for is upgraded on the
 #                    branch `dependency-watch`, in a pull request of its own that
@@ -42,6 +43,7 @@ env:
   MAJOR_TITLE: "Major upstream updates of the WAF packages need a decision"
   TESTS_TITLE: "A WAF application plugin left out for want of tests now has some"
   CERTBOT_TITLE: "A newer certbot is out for the certbot environment"
+  FORK_TITLE: "CrowdSec runs another version of its Coraza fork"
   LOCKS_BRANCH: dependency-watch
   HELD_TITLE: "A locked dependency has a known vulnerability no upgrade clears"
 
@@ -251,6 +253,37 @@ jobs:
             fi
           elif [[ "$(jq '.certbot.unasked == null' "${proposal}")" == true && -n "${open}" ]]; then
             gh issue close "${open}" --comment "The certbot environment pins the newest certbot."
+          fi
+
+      # The fork virtual patching's engine is built with (B628), for a person,
+      # the same way.
+      - name: Report a new Coraza fork of CrowdSec's, or close the report
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NOTIFY: ${{ vars.UPSTREAM_WATCH_NOTIFY }}
+        run: |
+          set -euo pipefail
+          proposal="${RUNNER_TEMP}/proposal.json"
+          jq -r '.vpatch.unasked // empty | "::warning::crowdsec: \(.)"' "${proposal}"
+          open=$(gh issue list --state open --search "in:title \"${FORK_TITLE}\"" \
+            --json number,title --jq "map(select(.title == env.FORK_TITLE))[0].number // empty")
+          if [[ "$(jq '.vpatch.newer != null' "${proposal}")" == true ]]; then
+            body="${RUNNER_TEMP}/fork.md"
+            { jq -r '.vpatch.newer | "CrowdSec \(.release), released \(.released_at), runs \(.fork); haprion-vpatch-spoa is built with \(.pinned)."' "${proposal}"
+              echo
+              echo "Lift the replace line in tools/vpatch-engine/go.mod and go.sum, and CROWDSEC in"
+              echo "tools/build-coraza-package.py to that release's commit, raise VPATCH_REVISION,"
+              echo "build the package and prepare the Hub's rules with it."
+            } > "${body}"
+            if [[ -n "${open}" ]]; then
+              gh issue edit "${open}" --body-file "${body}"
+            else
+              gh issue create --title "${FORK_TITLE}" --body-file "${body}" \
+                ${NOTIFY:+--assignee "${NOTIFY}"}
+            fi
+          elif [[ "$(jq '.vpatch.unasked == null' "${proposal}")" == true && -n "${open}" ]]; then
+            gh issue close "${open}" --comment "Virtual patching's engine is built with the fork CrowdSec runs."
           fi
 
       # One branch, one pull request: what is newer today, on top of main. It

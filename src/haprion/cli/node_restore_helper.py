@@ -470,6 +470,7 @@ def answer(
             backup_failed_ok=bool(parameters.get("backup_failed_ok", False)),
             break_traffic=bool(parameters.get("break_traffic", False)),
             fetch_access=engine.fetch_access_for(policy),
+            cluster_files=engine.sent_files(policy, cluster.cluster_id),
         )
     except (RestoreError, ArchiveError) as exc:
         return refuse("restore_refused", str(exc), exit_codes.BLOCKED)

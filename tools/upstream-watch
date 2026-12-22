@@ -45,6 +45,12 @@ failed every pull request until somebody moved the lock (PR #4, 26-10-23).
 the DNS providers' credentials, and an upgrade is tried with the certificate
 tests and an issuance in the rig, never merged by itself.
 
+`check` also reports a CrowdSec release that runs another version of its Coraza
+fork than tools/vpatch-engine/go.mod pins (B628), for a person: the fork, the
+converter and CrowdSec's parser are lifted together and tried against the Hub.
+A new Go, and a new release of the engine's source, reach that package by
+themselves, as they do the WAF engine's.
+
 `check` also reports the registry's official plugins the package leaves out
 for want of tests of their own (B573): a release newer than the one last
 looked at that carries regression tests is named for a person, who runs them
@@ -178,6 +184,9 @@ WAITING_FOR_TESTS = {
     "xenforo": "1.0.0",
 }
 TEST_CASE = re.compile(rb"^\s*(?:-\s*)?test_id:", re.MULTILINE)
+CROWDSEC_REPOSITORY = "crowdsecurity/crowdsec"
+VPATCH_MODULE = "tools/vpatch-engine/go.mod"
+FORK = re.compile(r"^replace \S+ => github\.com/crowdsecurity/coraza/v3 (v\S+)$", re.MULTILINE)
 GO_REPOSITORY = "golang/go"
 VULN_REPOSITORY = "golang/vuln"
 GITHUB_API = "https://api.github.com"
@@ -432,6 +441,9 @@ def coraza_candidates(upstream: Upstream, pins: Pins) -> list[Candidate]:
                 ),
             )
 
+            # Virtual patching's engine is built from the same source.
+            replace_constant(tree / ENGINE_TOOL, "VPATCH_REVISION", "1")
+
         candidates.append(Candidate(change, write))
     return candidates
 
@@ -519,6 +531,7 @@ def go_candidates(upstream: Upstream, pins: Pins) -> list[Candidate]:
             # Another Go is another engine binary under the same upstream
             # version: without a new revision apt would not take it.
             next_revision(tree / ENGINE_TOOL, "CORAZA_REVISION")
+            next_revision(tree / ENGINE_TOOL, "VPATCH_REVISION")
 
         candidates.append(Candidate(change, write))
     return candidates
@@ -699,6 +712,43 @@ def certbot_release(tree: Path, upstream: Upstream) -> dict[str, Any]:
     }
 
 
+def vpatch_fork(tree: Path, upstream: Upstream) -> dict[str, Any]:
+    """The Coraza fork CrowdSec's newest release runs, when it is not the one pinned here.
+
+    One that could not be asked is said as that, as for the plugins.
+    """
+
+    pinned = FORK.search((tree / VPATCH_MODULE).read_text(encoding="utf-8"))
+    if pinned is None:
+        raise WatchError(f"{VPATCH_MODULE} pins no fork of CrowdSec's")
+    try:
+        found = []
+        for release in upstream.releases(CROWDSEC_REPOSITORY):
+            with contextlib.suppress(WatchError):
+                found.append((version(release["tag_name"]), release))
+        newest_release = max(found, key=lambda item: item[0])[1]
+        tag = newest_release["tag_name"]
+        module = upstream.download(
+            f"https://raw.githubusercontent.com/{CROWDSEC_REPOSITORY}/{tag}/go.mod"
+        )
+        runs = FORK.search(module.decode("utf-8"))
+        if runs is None:
+            raise WatchError(f"crowdsec {tag} names no fork")
+    except (WatchError, OSError, KeyError, ValueError) as exc:
+        return {"newer": None, "unasked": str(exc)}
+    if runs.group(1) == pinned.group(1):
+        return {"newer": None, "unasked": None}
+    return {
+        "newer": {
+            "pinned": pinned.group(1),
+            "fork": runs.group(1),
+            "release": tag,
+            "released_at": newest_release["published_at"],
+        },
+        "unasked": None,
+    }
+
+
 COMPONENTS: dict[str, Callable[[Upstream, Pins], list[Candidate]]] = {
     "go": go_candidates,
     "govulncheck": govulncheck_candidates,
@@ -835,6 +885,7 @@ def check(tree: Path, upstream: Upstream, *, apply: bool, security_only: bool) -
         "held": [asdict(c) for c in held],
         "tests": waiting_for_tests(upstream),
         "certbot": certbot_release(tree, upstream),
+        "vpatch": vpatch_fork(tree, upstream),
     }
 
 
@@ -1135,7 +1186,7 @@ def scep_advisories(
 
 
 def vuln(tree: Path, cache: Path) -> int:
-    """govulncheck on the pinned engine, as the build runs it, and the SCEP client's pins
+    """govulncheck on both pinned engines, as the build runs it, and the SCEP client's pins
     against OSV; 3 on findings."""
     affected = scep_advisories(tree)
     for line in affected:
@@ -1146,7 +1197,10 @@ def vuln(tree: Path, cache: Path) -> int:
     engine = release.engine_tool(tree)
     sources = cache / "sources"
     sources.mkdir(exist_ok=True)
-    archive = release.fetched(sources, engine.CORAZA.file, engine.CORAZA.url, engine.CORAZA.sha256)
+    archive, crowdsec = (
+        release.fetched(sources, source.file, source.url, source.sha256)
+        for source in (engine.CORAZA, engine.CROWDSEC)
+    )
     go = release.go_root(cache, engine.GO_VERSION)
     bin_dir = engine.scanner_dir(cache)
     govulncheck = bin_dir / "govulncheck"
@@ -1166,12 +1220,20 @@ def vuln(tree: Path, cache: Path) -> int:
                 },
             )
         tree_dir, _ = engine.unpack(archive, engine.CORAZA, work / "src")
-        try:
-            print(engine.vulnerability_check(tree_dir, go, govulncheck, work))
-        except ValueError as exc:
-            print(exc)
-            return 3 if "reaches known vulnerabilities" in str(exc) else 1
-    return 3 if affected else 0
+        reaches = False
+        for name in ("haprion-coraza-spoa", "haprion-vpatch-spoa"):
+            if name == "haprion-vpatch-spoa":
+                hub, _ = engine.unpack(crowdsec, engine.CROWDSEC, work / "hub")
+                engine.make_vpatch(tree_dir, hub)
+            print(f"{name}:")
+            try:
+                print(engine.vulnerability_check(tree_dir, go, govulncheck, work))
+            except ValueError as exc:
+                print(exc)
+                if "reaches known vulnerabilities" not in str(exc):
+                    return 1
+                reaches = True
+    return 3 if affected or reaches else 0
 
 
 def main() -> int:

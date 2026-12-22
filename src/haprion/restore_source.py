@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from haprion import waf_engine_package
+from haprion import vpatch_engine_package, waf_engine_package
 from haprion.backup_archive import MANIFEST, ArchiveError, ArchiveFacts, validate
 from haprion.digits import is_digits
 
@@ -134,6 +134,8 @@ class RestoreSource:
     # Empty when the node did not run it.
     #
     waf_engine_version: str = ""
+    vpatch_engine_version: str = ""
+    """The same for virtual patching's engine (B628)."""
 
     @property
     def hostname(self) -> str:
@@ -377,6 +379,7 @@ def read(path: Path) -> RestoreSource:
             haproxy_version=_version(versions, "haproxy"),
             entries=entries,
             waf_engine_version=_version(versions, waf_engine_package.PACKAGE),
+            vpatch_engine_version=_version(versions, vpatch_engine_package.PACKAGE),
         )
 
 

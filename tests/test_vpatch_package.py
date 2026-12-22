@@ -43,6 +43,19 @@ class Vpatch(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "pinned SHA-256"):
                 self.build("bad-" + name, corrupt=name)
 
+    def test_every_file_of_the_converter_is_built(self) -> None:
+        tree, hub = self.root / "tree", self.root / "hub"
+        tree.mkdir()
+        (hub / "pkg/appsec/appsec_rule").mkdir(parents=True)
+        for name in ("appsec_rule.go", "modsecurity.go", "types.go"):
+            (hub / "pkg/appsec/appsec_rule" / name).touch()
+        self.tool.make_vpatch(tree, hub)
+        self.assertEqual(
+            sorted(path.name for path in (tree / "convert").glob("*.go")),
+            sorted(path.name for path in (TOOLS / "vpatch-engine/convert").glob("*.go")),
+        )
+        self.assertIn("crowdsecurity/coraza", (tree / "go.mod").read_text())
+
     def test_the_fork_is_pinned(self) -> None:
         folder = TOOLS / "vpatch-engine"
         fork = "github.com/crowdsecurity/coraza/v3 v3.8.1-crowdsec.20261110"
@@ -56,7 +69,9 @@ class Vpatch(unittest.TestCase):
     def test_the_package_is_reproducible_and_independent(self) -> None:
         deb = self.build("one")
         self.assertEqual(deb.read_bytes(), self.build("two").read_bytes())
-        self.assertEqual(deb.name, "haprion-vpatch-spoa_0.9.1-1_amd64.deb")
+        self.assertEqual(
+            deb.name, f"haprion-vpatch-spoa_0.9.1-{self.tool.VPATCH_REVISION}_amd64.deb"
+        )
         self.assertEqual(field(deb, "Depends"), self.tool.DEPENDS)
         dest = self.root / "contents"
         subprocess.run(["/usr/bin/dpkg-deb", "-R", str(deb), str(dest)], check=True)
@@ -97,6 +112,9 @@ class Vpatch(unittest.TestCase):
                     "coraza-spoa.service", "vpatch-spoa.service"
                 ),
             )
+        build = (dest / doc / "BUILD").read_text()
+        for path in sorted((TOOLS / "vpatch-engine/convert").glob("*.go")):
+            self.assertIn(f"convert/{path.name}_sha256: ", build)
         for name in ("engine", "crowdsec"):
             self.assertIn(name + " licence", (dest / doc / "copyright").read_text())
             self.assertIn("https://example.org/" + name, (dest / doc / "BUILD").read_text())

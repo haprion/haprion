@@ -31,7 +31,8 @@ def deb(
         f"Package: {name}\nVersion: {version}\nArchitecture: {architecture}\n"
         "Maintainer: test <test@example.com>\nDescription: test\n"
     )
-    target = tree / ("usr/sbin/coraza-spoa" if engine else "usr/share/doc/x/README")
+    binary = "vpatch-spoa" if name == "haprion-vpatch-spoa" else "coraza-spoa"
+    target = tree / (f"usr/sbin/{binary}" if engine else "usr/share/doc/x/README")
     target.parent.mkdir(parents=True)
     target.write_text("engine\n")
     output = directory / f"{name}_{version}_{architecture}_{engine}.deb"

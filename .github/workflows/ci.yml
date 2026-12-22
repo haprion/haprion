@@ -308,7 +308,7 @@ jobs:
             mv "${packages}" "${RUNNER_TEMP}/previous"
             mkdir "${packages}"
           else
-            rm -f "${packages}"/haprion-coraza-spoa_*.deb "${packages}"/haprion-crs_*.deb
+            rm -f "${packages}"/haprion-{coraza,vpatch}-spoa_*.deb "${packages}"/haprion-crs_*.deb
           fi
           cp "${RUNNER_TEMP}"/waf/*.deb "${packages}/"
           ls -l "${packages}"

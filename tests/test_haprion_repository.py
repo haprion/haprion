@@ -12,6 +12,7 @@ from haprion import (
     keyring_package,
     node_package,
     restore_source,
+    vpatch_engine_package,
     waf_engine_package,
 )
 from tests.restore_fixture import FILES, build
@@ -81,7 +82,11 @@ class WhatTheNodePackageNeedsReachesANewVm(unittest.TestCase):
             for alternative in relation.split("|")
             if alternative.strip().startswith("haprion-")
         }
-        carried = {waf_engine_package.PACKAGE, keyring_package.PACKAGE}
+        carried = {
+            waf_engine_package.PACKAGE,
+            vpatch_engine_package.PACKAGE,
+            keyring_package.PACKAGE,
+        }
         self.assertEqual(depended - carried, set())
 
 

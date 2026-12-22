@@ -151,6 +151,8 @@ DEFAULT_KEEP = 10
 NODE_PACKAGE_NAME = "haprion-node.deb"
 # And the WAF engine's; `haprion.waf_engine_package` finds it there.
 WAF_ENGINE_PACKAGE_NAME = "haprion-coraza-spoa.deb"
+# And the virtual patching engine's; `haprion.vpatch_engine_package`.
+VPATCH_ENGINE_PACKAGE_NAME = "haprion-vpatch-spoa.deb"
 # And the repository key's, which the node package depends on (B339).
 KEYRING_PACKAGE_NAME = "haprion-archive-keyring.deb"
 EXPECTED_PROJECT = "haprion"
@@ -663,6 +665,8 @@ def install_release(
     node_package_sha256: str | None = None,
     waf_engine_package: Path | None = None,
     waf_engine_package_sha256: str | None = None,
+    vpatch_engine_package: Path | None = None,
+    vpatch_engine_package_sha256: str | None = None,
     keyring_package: Path | None = None,
     keyring_package_sha256: str | None = None,
     policy: Path | None = None,
@@ -694,6 +698,9 @@ def install_release(
     waf_engine_package = _checked_package(
         waf_engine_package, waf_engine_package_sha256, "WAF engine package"
     )
+    vpatch_engine_package = _checked_package(
+        vpatch_engine_package, vpatch_engine_package_sha256, "virtual patching engine package"
+    )
     keyring_package = _checked_package(
         keyring_package, keyring_package_sha256, "repository key package"
     )
@@ -724,6 +731,11 @@ def install_release(
         for record, label, wanted in (
             ("node_package", "node package", node_package_sha256),
             ("waf_engine_package", "WAF engine package", waf_engine_package_sha256),
+            (
+                "vpatch_engine_package",
+                "virtual patching engine package",
+                vpatch_engine_package_sha256,
+            ),
             ("keyring_package", "repository key package", keyring_package_sha256),
         ):
             carried = (installed.get(record) or {}).get("sha256")
@@ -757,6 +769,17 @@ def install_release(
                     waf_engine_package_sha256,
                 )
                 shutil.copyfile(waf_engine_package, staging / WAF_ENGINE_PACKAGE_NAME)
+            vpatch_facts = None
+            if vpatch_engine_package is not None and vpatch_engine_package_sha256 is not None:
+                vpatch_facts = _verify_carried_package(
+                    python,
+                    lib_dir,
+                    "vpatch_engine_package",
+                    "virtual patching engine package",
+                    vpatch_engine_package,
+                    vpatch_engine_package_sha256,
+                )
+                shutil.copyfile(vpatch_engine_package, staging / VPATCH_ENGINE_PACKAGE_NAME)
             keyring_facts = None
             if keyring_package is not None and keyring_package_sha256 is not None:
                 keyring_facts = _verify_carried_package(
@@ -786,6 +809,11 @@ def install_release(
                 installation["waf_engine_package"] = {
                     "file": WAF_ENGINE_PACKAGE_NAME,
                     **engine_facts,
+                }
+            if vpatch_facts is not None:
+                installation["vpatch_engine_package"] = {
+                    "file": VPATCH_ENGINE_PACKAGE_NAME,
+                    **vpatch_facts,
                 }
             if keyring_facts is not None:
                 installation["keyring_package"] = {"file": KEYRING_PACKAGE_NAME, **keyring_facts}
@@ -884,6 +912,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--waf-engine-package-sha256")
     parser.add_argument(
+        "--vpatch-engine-package",
+        type=Path,
+        help="the virtual patching engine package (tools/build-coraza-package.py) for restored nodes",
+    )
+    parser.add_argument("--vpatch-engine-package-sha256")
+    parser.add_argument(
         "--keyring-package",
         type=Path,
         help="the repository key package (tools/build-keyring-package.py) for restored nodes",
@@ -936,6 +970,8 @@ def main(argv: list[str] | None = None) -> int:
             node_package_sha256=args.node_package_sha256,
             waf_engine_package=args.waf_engine_package,
             waf_engine_package_sha256=args.waf_engine_package_sha256,
+            vpatch_engine_package=args.vpatch_engine_package,
+            vpatch_engine_package_sha256=args.vpatch_engine_package_sha256,
             keyring_package=args.keyring_package,
             keyring_package_sha256=args.keyring_package_sha256,
             policy=DEFAULT_POLICY,

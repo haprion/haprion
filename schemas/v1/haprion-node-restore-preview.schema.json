@@ -339,6 +339,15 @@
             "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+$" }
           }
         },
+        "vpatch_engine": {
+          "description": "The virtual patching engine package the run installs (B628), as `waf_engine`: the node package depends on it and the target lacks it.",
+          "type": "object",
+          "required": ["version"],
+          "additionalProperties": false,
+          "properties": {
+            "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+$" }
+          }
+        },
         "renumbered": {
           "type": "array",
           "items": {

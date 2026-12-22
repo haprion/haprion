@@ -385,6 +385,7 @@ def _build(
             output_dir,
         )
     (engine,) = file_state.glob(output_dir, "haprion-coraza-spoa_*_amd64.deb")
+    (patching,) = file_state.glob(output_dir, "haprion-vpatch-spoa_*_amd64.deb")
     if waf_only:
         return write_sums(output_dir)
     # Before the CLI package, which carries it for restored nodes (B339).
@@ -401,6 +402,8 @@ def _build(
         uv,
         "--waf-engine-package",
         engine,
+        "--vpatch-engine-package",
+        patching,
         "--keyring-package",
         keyring,
     )

@@ -151,6 +151,7 @@ PACKAGES = (
     "haprion-scep",
     "haprion-cli",
     "haprion-coraza-spoa",
+    "haprion-vpatch-spoa",
     "haprion-crs",
     "haprion-archive-keyring",
 )

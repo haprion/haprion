@@ -57,6 +57,9 @@ TESTS = b"""tests:
 """
 
 
+MODULE = "replace github.com/corazawaf/coraza/v3 => github.com/crowdsecurity/coraza/v3 {}\n"
+
+
 class Upstream:
     """Upstream as the tests set it: releases, tags, files, signatures."""
 
@@ -73,13 +76,19 @@ class Upstream:
         self.plugin_tag_commits: dict[tuple[str, str], str] = {}
         self.unanswered: set[str] = set()
         self.certbot = ("5.11.0", "2026-12-09T00:00:00.000000Z")
+        self.crowdsec: list[dict[str, Any]] = []
+        self.crowdsec_release("v1.8.3", "v3.8.1-crowdsec.1")
 
     def releases(self, repository: str) -> list[dict[str, Any]]:
         if repository in self.unanswered:
             raise OSError("HTTP Error 502: Bad Gateway")
         if repository.startswith("coreruleset/") and repository.endswith("-plugin"):
             return self.plugins.get(repository, [])
-        return {WATCH.CORAZA_REPOSITORY: self.coraza, WATCH.CRS_REPOSITORY: self.crs}[repository]
+        return {
+            WATCH.CORAZA_REPOSITORY: self.coraza,
+            WATCH.CRS_REPOSITORY: self.crs,
+            WATCH.CROWDSEC_REPOSITORY: self.crowdsec,
+        }[repository]
 
     def contains(self, repository: str, tag: str, commit: str) -> bool:
         return tag in self.containing
@@ -107,6 +116,11 @@ class Upstream:
         return self.files[url]
 
     # Setting it up
+
+    def crowdsec_release(self, tag: str, fork: str) -> None:
+        self.crowdsec.append({"tag_name": tag, "published_at": "2026-12-01T00:00:00Z"})
+        url = f"https://raw.githubusercontent.com/{WATCH.CROWDSEC_REPOSITORY}/{tag}/go.mod"
+        self.files[url] = MODULE.format(fork).encode()
 
     def coraza_release(
         self, tag: str, *, contains: bool = True, commit: str = LATER_COMMIT
@@ -215,6 +229,10 @@ class TheWatch(unittest.TestCase):
         for name in ("build-coraza-package.py", "build-release-packages"):
             shutil.copy(BASE / "tools" / name, self.tree / "tools" / name)
         shutil.copytree(BASE / "src", self.tree / "src")
+        (self.tree / "tools" / "vpatch-engine").mkdir()
+        (self.tree / "tools" / "vpatch-engine" / "go.mod").write_text(
+            MODULE.format("v3.8.1-crowdsec.1")
+        )
         (self.tree / "certbot").mkdir()
         (self.tree / "certbot" / "pyproject.toml").write_text(
             '[project]\ndependencies = [\n    "certbot==5.11.0",\n    "certbot-dns-ovh==5.11.0",\n]\n'
@@ -246,6 +264,7 @@ class TheWatch(unittest.TestCase):
         )
         WATCH.replace_constant(engine, "GO_VERSION", "go1.26.9")
         WATCH.replace_constant(engine, "GOVULNCHECK_VERSION", "v1.8.0")
+        WATCH.replace_constant(engine, "VPATCH_REVISION", "5")
         WATCH.replace_go_archives(
             self.tree / "tools" / "build-release-packages", "go1.26.9", "f" * 64
         )
@@ -274,8 +293,37 @@ class TheWatch(unittest.TestCase):
                 "held": [],
                 "tests": {"found": [], "unasked": []},
                 "certbot": {"newer": None, "unasked": None},
+                "vpatch": {"newer": None, "unasked": None},
             },
         )
+
+    def test_another_fork_in_crowdsec_s_newest_release_is_reported_for_a_person(self) -> None:
+        """B628: the fork, the converter and the parser are lifted together, by hand."""
+
+        self.upstream.crowdsec_release("v1.8.10", "v3.8.1-crowdsec.2")
+        self.upstream.crowdsec_release("v1.8.9", "v3.8.1-crowdsec.1")
+        self.upstream.crowdsec.append({"tag_name": "v1.9.0-rc1", "published_at": "x"})
+        self.assertEqual(
+            self.check()["vpatch"],
+            {
+                "newer": {
+                    "pinned": "v3.8.1-crowdsec.1",
+                    "fork": "v3.8.1-crowdsec.2",
+                    "release": "v1.8.10",
+                    "released_at": "2026-12-01T00:00:00Z",
+                },
+                "unasked": None,
+            },
+        )
+
+    def test_a_crowdsec_that_could_not_be_asked_is_said_as_that(self) -> None:
+        self.upstream.unanswered.add(WATCH.CROWDSEC_REPOSITORY)
+        report = self.check()["vpatch"]
+        self.assertIsNone(report["newer"])
+        self.assertIn("502", report["unasked"])
+
+    def test_the_fork_is_read_from_the_tree(self) -> None:
+        self.assertIsNotNone(WATCH.FORK.search((BASE / WATCH.VPATCH_MODULE).read_text()))
 
     def test_a_newer_certbot_is_reported_for_a_person_and_written_nowhere(self) -> None:
         """Sec-review 26-12-12, K4: the environment runs as root with the providers' credentials."""
@@ -318,6 +366,7 @@ class TheWatch(unittest.TestCase):
         self.assertEqual(engine.CORAZA.top, f"coraza-spoa-{LATER_COMMIT}")
         self.assertIn(LATER_COMMIT, engine.CORAZA.url)
         self.assertEqual(engine.CORAZA_REVISION, "1")
+        self.assertEqual(engine.VPATCH_REVISION, "1")
         # The comment that explained the old pin does not stay with the new one.
         text = (self.tree / "tools" / "build-coraza-package.py").read_text()
         self.assertNotIn("The pin the tests start from.", text)
@@ -367,6 +416,7 @@ class TheWatch(unittest.TestCase):
         self.assertEqual(release.GO_ARCHIVES, {"go1.26.10": "d" * 64})
         # Another Go is another binary: apt takes it only under a new version.
         self.assertEqual(engine.CORAZA_REVISION, "9")
+        self.assertEqual(engine.VPATCH_REVISION, "6")
 
     def test_a_new_engine_release_with_a_new_go_starts_its_revision_over(self) -> None:
         self.upstream.go_release("go1.26.10")
@@ -605,7 +655,13 @@ class ThePinsInTheTree(unittest.TestCase):
         pins = WATCH.read_pins(BASE)
         self.assertRegex(pins.coraza_commit, r"^[0-9a-f]{40}$")
         text = (BASE / "tools" / "build-coraza-package.py").read_text()
-        for name in ("GO_VERSION", "GOVULNCHECK_VERSION", "CORAZA_REVISION", "CRS_REVISION"):
+        for name in (
+            "GO_VERSION",
+            "GOVULNCHECK_VERSION",
+            "CORAZA_REVISION",
+            "VPATCH_REVISION",
+            "CRS_REVISION",
+        ):
             self.assertRegex(text, rf'(?m)^{name} = "[^"]+"$')
         for name in ("CORAZA", "CRS"):
             self.assertRegex(text, rf"(?ms)^{name} = Source\(\n.*?^\)$")
@@ -628,14 +684,22 @@ class ThePinsInTheTree(unittest.TestCase):
             tree = Path(work)
             (tree / "tests").mkdir()
             shutil.copytree(BASE / "tools", tree / "tools")
-            shutil.copy(BASE / "tests" / "test_coraza_package.py", tree / "tests")
+            for name in ("test_coraza_package.py", "test_vpatch_package.py"):
+                shutil.copy(BASE / "tests" / name, tree / "tests")
             shutil.copytree(BASE / "src", tree / "src")
             engine = tree / "tools" / "build-coraza-package.py"
             WATCH.next_revision(engine, "CORAZA_REVISION")
             WATCH.next_revision(engine, "CRS_REVISION")
+            WATCH.next_revision(engine, "VPATCH_REVISION")
             done = subprocess.run(
-                [sys.executable, "-m", "unittest", "test_coraza_package"],
-                cwd=tree / "tests",
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "tests.test_coraza_package",
+                    "tests.test_vpatch_package",
+                ],
+                cwd=tree,
                 capture_output=True,
                 text=True,
                 check=False,

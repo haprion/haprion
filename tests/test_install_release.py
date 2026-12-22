@@ -22,6 +22,7 @@ from haprion import (
     file_state,
     keyring_package,
     node_package,
+    vpatch_engine_package,
     waf_engine_package,
 )
 from tests.test_keyring_package import deb as keyring_deb
@@ -30,6 +31,7 @@ from tests.test_waf_engine_package import deb as engine_deb
 INSTALLER_PATH = Path(__file__).resolve().parents[1] / "tools" / "install-release.py"
 NODE_PACKAGE_SOURCE = Path(node_package.__file__).read_text(encoding="utf-8")
 FILE_STATE_SOURCE = Path(file_state.__file__).read_text(encoding="utf-8")
+VPATCH_ENGINE_SOURCE = Path(vpatch_engine_package.__file__).read_text(encoding="utf-8")
 WAF_ENGINE_SOURCE = Path(waf_engine_package.__file__).read_text(encoding="utf-8")
 KEYRING_SOURCE = Path(keyring_package.__file__).read_text(encoding="utf-8")
 CARRIED_SOURCE = Path(carried_package.__file__).read_text(encoding="utf-8")
@@ -89,6 +91,7 @@ class InstallReleaseTests(unittest.TestCase):
             archive.writestr("haprion/node_package.py", NODE_PACKAGE_SOURCE)
             archive.writestr("haprion/file_state.py", FILE_STATE_SOURCE)
             archive.writestr("haprion/waf_engine_package.py", WAF_ENGINE_SOURCE)
+            archive.writestr("haprion/vpatch_engine_package.py", VPATCH_ENGINE_SOURCE)
             archive.writestr("haprion/keyring_package.py", KEYRING_SOURCE)
             archive.writestr("haprion/carried_package.py", CARRIED_SOURCE)
             archive.writestr("haprion/debian_package.py", DEBIAN_PACKAGE_SOURCE)
@@ -370,6 +373,43 @@ class InstallReleaseTests(unittest.TestCase):
             for path in sorted(release.rglob("*"), reverse=True):
                 path.chmod(0o700 if path.is_dir() else 0o600)
             release.chmod(0o700)
+
+    def test_the_virtual_patching_engine_package_travels_the_same_way(self) -> None:
+        """B628: the node package depends on it, so a restored node gets the release's."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            work = Path(raw).resolve()
+            wheel, digest = self.make_wheel(work)
+            wrong, engine = engine_deb(work), engine_deb(work, name="haprion-vpatch-spoa")
+
+            def install(package: Path) -> str:
+                return str(
+                    install_release_module.install_release(
+                        wheel=wheel,
+                        expected_sha256=digest,
+                        target=work / "target",
+                        python=Path(sys.executable),
+                        require_root=False,
+                        vpatch_engine_package=package,
+                        vpatch_engine_package_sha256=hashlib.sha256(
+                            package.read_bytes()
+                        ).hexdigest(),
+                    )
+                )
+
+            with self.assertRaisesRegex(
+                install_release_module.InstallError, "not a haprion-vpatch"
+            ):
+                install(wrong)
+            found = vpatch_engine_package.release_package(
+                work / "target" / "releases" / install(engine)
+            )
+            assert found is not None
+            self.assertEqual(found.version, "0.9.0-7")
+            with self.assertRaisesRegex(
+                install_release_module.InstallError, "not changed in place"
+            ):
+                install(wrong)
 
     def test_a_waf_engine_package_that_is_not_one_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

@@ -207,6 +207,7 @@ class TheToolchainIsPinned(unittest.TestCase):
             scanner.parent.mkdir()
             scanner.touch()
             (root / "haprion-coraza-spoa_0.0.1_amd64.deb").touch()
+            (root / "haprion-vpatch-spoa_0.0.1_amd64.deb").touch()
             with (
                 unittest.mock.patch.object(RELEASE, "fetched"),
                 unittest.mock.patch.object(RELEASE, "go_root", return_value=root),

@@ -522,6 +522,25 @@ def build_vpatch(
     )
 
 
+def converter_files() -> list[str]:
+    """Every Go file of the converter's, so one added there is in the package and its record."""
+
+    return sorted(path.name for path in file_state.glob(VPATCH / "convert", "*.go"))
+
+
+def make_vpatch(tree: Path, hub: Path) -> None:
+    """The engine's source made virtual patching's: CrowdSec's fork, our converter, their parser."""
+
+    for filename in ("go.mod", "go.sum"):
+        shutil.copyfile(VPATCH / filename, tree / filename)
+    rules = tree / "convert/appsec_rule"
+    rules.mkdir(parents=True)
+    for filename in converter_files():
+        shutil.copyfile(VPATCH / "convert" / filename, rules.parent / filename)
+    for filename in ("appsec_rule.go", "modsecurity.go", "types.go"):
+        shutil.copyfile(hub / "pkg/appsec/appsec_rule" / filename, rules / filename)
+
+
 def build_engine(
     source_dir: Path,
     go_root: Path,
@@ -552,21 +571,18 @@ def build_engine(
                 f"crowdsec: {crowdsec.version} {crowdsec.url}\ncrowdsec_sha256: {crowdsec.sha256}\n"
                 f"govulncheck: {GOVULNCHECK_VERSION}\n"
             )
-            for filename in ("go.mod", "go.sum", "convert/main.go", "convert/main_test.go"):
+            for filename in (
+                "go.mod",
+                "go.sum",
+                *(f"convert/{name}" for name in converter_files()),
+            ):
                 path = VPATCH / filename
                 details += f"{filename}_sha256: {hashlib.sha256(path.read_bytes()).hexdigest()}\n"
             for line in (VPATCH / "go.mod").read_text().splitlines():
                 if line.startswith("replace "):
                     details += line + "\n"
             if built is None:
-                for filename in ("go.mod", "go.sum"):
-                    shutil.copyfile(VPATCH / filename, tree / filename)
-                rules = tree / "convert/appsec_rule"
-                rules.mkdir(parents=True)
-                for filename in ("main.go", "main_test.go"):
-                    shutil.copyfile(VPATCH / "convert" / filename, rules.parent / filename)
-                for filename in ("appsec_rule.go", "modsecurity.go", "types.go"):
-                    shutil.copyfile(hub / "pkg/appsec/appsec_rule" / filename, rules / filename)
+                make_vpatch(tree, hub)
         if built is None:
             if govulncheck is None:
                 raise ValueError("building the engine needs govulncheck")

@@ -9747,12 +9747,13 @@ repository (`haprion-ui` depends on it), or the package file from a release. The
 
 Its `postinst` runs the installer described below. To build the package yourself, run the complete
 repository gate first. Then build it from the clean commit, with the `uv` the repository is locked
-with and the engine and key packages built by `tools/build-coraza-package.py` and
+with and the two engine packages and the key package built by `tools/build-coraza-package.py` and
 `tools/build-keyring-package.py`:
 
 ```bash
 tools/build-cli-package.py --source "$(pwd)" --output-dir /path/to/protected/staging --uv /path/to/uv \
     --waf-engine-package /path/to/protected/staging/haprion-coraza-spoa_0.9.0-7_amd64.deb \
+    --vpatch-engine-package /path/to/protected/staging/haprion-vpatch-spoa_0.9.0-1_amd64.deb \
     --keyring-package /path/to/protected/staging/haprion-archive-keyring_2026.10.17_all.deb
 sudo apt-get install /path/to/protected/staging/haprion-cli_0.1.0+git20261009120000.0123456789ab_all.deb
 ```
@@ -9761,7 +9762,7 @@ The same commit gives the same bytes. The package installs:
 
 | Path | What |
 |---|---|
-| `/usr/lib/haprion/cli/` | the wheel, the node package, the WAF engine and repository key packages, `install-release.py` and `PAYLOAD` with their digests |
+| `/usr/lib/haprion/cli/` | the wheel, the node package, the WAF engine, virtual patching engine and repository key packages, `install-release.py` and `PAYLOAD` with their digests |
 | `/usr/bin/haprion-*` | one line per operator command, into `/opt/haprion/current/bin` |
 | `/etc/sudoers.d/haprion` | the operators' sudo rules, checked with `visudo` when the package is built (below) |
 
@@ -9804,13 +9805,14 @@ sudo /usr/bin/python3 tools/install-release.py \
   --node-package-sha256 fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
 ```
 
-**The packages a release carries.** Three package arguments come in pairs, a path and its digest,
+**The packages a release carries.** Four package arguments come in pairs, a path and its digest,
 and each pair is optional:
 
 | Arguments | Package | Copied into the release as |
 |---|---|---|
 | `--node-package`, `--node-package-sha256` | the node package (`tools/node-package.py build`) | `haprion-node.deb` |
 | `--waf-engine-package`, `--waf-engine-package-sha256` | the WAF engine (`tools/build-coraza-package.py`) | `haprion-coraza-spoa.deb` |
+| `--vpatch-engine-package`, `--vpatch-engine-package-sha256` | the virtual patching engine (`tools/build-coraza-package.py`) | `haprion-vpatch-spoa.deb` |
 | `--keyring-package`, `--keyring-package-sha256` | the repository key (`tools/build-keyring-package.py`) | `haprion-archive-keyring.deb` |
 
 A node restore installs the packages its release carries. Each one is verified by the new

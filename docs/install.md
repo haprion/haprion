@@ -166,13 +166,13 @@ ending in `ubuntu26.04_amd64.deb` or `deb13_amd64.deb`. To build the packages yo
 | `haprion-crs` | the manager | the WAF rules, with the rule set's ready-made exceptions for three applications; each release carries them on to the nodes |
 | `haprion-node` | each node | the node's scripts and its preparation step |
 | `haprion-coraza-spoa` | the manager and the nodes | the WAF engine; the CLI release carries a copy, so a node restored onto a new VM gets it back |
-| `haprion-vpatch-spoa` | installed separately | a second Coraza process for CrowdSec Hub rules and a converter for the collection |
+| `haprion-vpatch-spoa` | the manager and the nodes | the virtual patching engine, and on the manager the program that prepares its rules; the CLI release carries a copy of it too |
 | `haprion-archive-keyring` | the manager and the nodes | the key the repository is signed with |
 
 ### Updating
 
 `sudo apt update && sudo apt upgrade` is the whole update. Update the manager first. Then update the nodes one at a
-time, starting with a node that does not hold the VIP: a new WAF engine restarts the engine on that node. The web
+time, starting with a node that does not hold the VIP: a new WAF or virtual patching engine restarts on that node. The web
 interface's package updates the running interface by itself.
 
 Publish a cluster again only once its nodes are updated. When an update changes how a node is set up, the node prepares
@@ -251,12 +251,12 @@ Then remove it, and purge the packages the last lines name:
 
 ```bash
 sudo haprion-node-prepare --remove --yes
-sudo apt purge haprion-node haprion-coraza-spoa haprion-archive-keyring
+sudo apt purge haprion-node haprion-coraza-spoa haprion-vpatch-spoa haprion-archive-keyring
 ```
 
 ```bash
 sudo haprion-setup --remove --yes
-sudo apt purge haprion-ui haprion-certbot haprion-scep haprion-cli haprion-coraza-spoa haprion-crs haprion-archive-keyring
+sudo apt purge haprion-ui haprion-certbot haprion-scep haprion-cli haprion-coraza-spoa haprion-vpatch-spoa haprion-crs haprion-archive-keyring
 ```
 
 Remove the repository's source as well: the file `haprion.sources` under `/etc/apt/sources.list.d/`.
@@ -437,6 +437,17 @@ as a dynamic user; its group comes from the drop-in `/etc/systemd/system/coraza-
 `/etc/tmpfiles.d/haprion-waf-engine.conf` lets that group through the release directory without listing it.
 `/etc/tmpfiles.d/haprion-waf.conf` lets the traffic log's read group read the `haprion-waf` journal and nothing
 else in the journal.
+
+### The virtual patching engine
+
+Virtual patching runs in a process of its own beside the WAF engine, `vpatch-spoa.service`, set up the same way:
+the same group and drop-in, a journal `haprion-vpatch` with the same limits, and started only when a published
+configuration uses it. The two do not depend on each other: a node can run either alone.
+
+Its rules are not in the release. The manager fetches CrowdSec's virtual patching collection from the Hub, tries
+the rules on ordinary requests and on known attacks, and sends them to the nodes as one file,
+`/etc/haproxy/vpatch/rules.conf`. A node checks the file with its own engine before it puts it in force, and
+HAProxy is not reloaded. A release that uses virtual patching is refused on a node that has no rules yet.
 
 ### DNS listeners
 
@@ -719,12 +730,9 @@ build stops if the engine can reach a known vulnerability, in its modules or in 
 vulnerability only in code the engine never calls is reported but does not stop it. Then upstream's own tests run
 – the engine's, Coraza's and the SPOE library's – and the build stops if any fails.
 
-The separate `vpatch` build uses the same SPOA source with CrowdSec's Coraza fork. It runs the same
-checks and tests the converter. The package includes no Hub rules. To convert a collection, run
-`/usr/lib/haprion-vpatch-spoa/convert <collection.yaml> <appsec-rules> <output>`, where
-`<appsec-rules>` contains the `crowdsecurity` directory. Use a fresh output directory for each run.
-The converter writes `rules.conf` and `rules.json`. The service reads `/etc/haproxy/waf/vpatch.yaml`
-and logs to the `haprion-vpatch` journal namespace.
+The virtual patching engine is the same SPOA source built with CrowdSec's Coraza fork, with the same checks and
+upstream tests. Its package also holds the program that turns the Hub's rules into the engine's; it includes no
+rules, which `haprion-vpatch-refresh` fetches on the manager.
 
 To build one package at a time, these are the steps the command runs:
 
@@ -737,6 +745,7 @@ python3 tools/build-coraza-package.py vpatch --source-dir <dir> --go-root <go> \
 tools/build-keyring-package.py --source "$(pwd)" --output-dir <out>
 tools/build-cli-package.py --source "$(pwd)" --output-dir <out> --uv /path/to/uv \
     --waf-engine-package <out>/haprion-coraza-spoa_<version>_amd64.deb \
+    --vpatch-engine-package <out>/haprion-vpatch-spoa_<version>_amd64.deb \
     --keyring-package <out>/haprion-archive-keyring_<version>_all.deb
 tools/node-package.py build --source . --output-dir <out>
 tools/build-ui-package.py --source "$(pwd)" --output-dir <out> --distribution ubuntu26.04 --uv /path/to/uv

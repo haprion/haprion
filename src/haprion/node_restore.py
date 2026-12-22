@@ -43,7 +43,7 @@ import sys
 import tarfile
 import time
 import zlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, TextIO
@@ -51,6 +51,7 @@ from typing import Any, TextIO
 from haprion import (
     atomic_file,
     backup_retention,
+    carried_package,
     change_journal,
     cluster_lock,
     file_state,
@@ -65,9 +66,11 @@ from haprion import (
     restore_plan,
     restore_runs,
     state_backup,
+    vpatch_engine_package,
     waf_engine_package,
 )
 from haprion.backups import node_backups
+from haprion.certificates import CertificateError, blocklist_names, read_vpatch_rules
 from haprion.cluster_status import StatusError, parse_status
 from haprion.config import Cluster, Node, PathPolicy, same_host
 from haprion.envelope import new_request_id
@@ -562,6 +565,38 @@ class Checked:
     # is not given to (B339). None when nothing is to be installed.
     #
     keyring: keyring_package.ReleasePackage | None = None
+    #
+    # Virtual patching's engine (B628), which the node package depends on: a
+    # new VM the repository is not given to, or a node that ran it and lacks it.
+    #
+    vpatch_engine: vpatch_engine_package.ReleasePackage | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SentFiles:
+    """What a cluster's nodes are sent beside the certificates: the blocklists by name, and
+    whether there are virtual patches (B628)."""
+
+    blocklists: tuple[str, ...]
+    vpatch: bool
+
+
+def sent_files(policy: PathPolicy, cluster_id: str) -> SentFiles:
+    """Read where publishing reads them, for every caller of `run`.
+
+    `run` takes them without a default: the interface's restore left the
+    blocklists out while the command's sent them, and the node refused the
+    configuration that loads them (26-12-22).
+    """
+
+    directory = policy.certificate_directory(cluster_id)
+    try:
+        return SentFiles(
+            blocklists=blocklist_names(directory),
+            vpatch=directory is not None and bool(read_vpatch_rules(directory)),
+        )
+    except CertificateError as exc:
+        raise RestoreError(str(exc)) from exc
 
 
 def _inspect_header(source: RestoreSource, mode: str, run: str) -> dict[str, Any]:
@@ -574,7 +609,11 @@ def _inspect_header(source: RestoreSource, mode: str, run: str) -> dict[str, Any
         # B183: what the node holds, so the preview can say what changes.
         header["hash"] = sorted(entry.path for entry in source.owned() if entry.kind == "file")
         header["list"] = [restore_plan.NETPLAN_DIR, *restore_plan.PRODUCT_DIRECTORIES]
-        header["packages"] = [*restore_plan.PRODUCT_PACKAGES, waf_engine_package.PACKAGE]
+        header["packages"] = [
+            *restore_plan.PRODUCT_PACKAGES,
+            waf_engine_package.PACKAGE,
+            vpatch_engine_package.PACKAGE,
+        ]
         # Root's keys hold this run's one-time key by now; the agent leaves that
         # line out of the file's digest, so a node nobody touched compares equal.
         header["run"] = run
@@ -692,9 +731,7 @@ TAR_OVERHEAD = 1536
 
 def _oversize(
     plan: RestorePlan,
-    package: node_package.ReleasePackage | None,
-    engine: waf_engine_package.ReleasePackage | None,
-    keyring: keyring_package.ReleasePackage | None,
+    *packages: node_package.ReleasePackage | carried_package.ReleasePackage | None,
 ) -> list[str]:
     sizes: list[tuple[int, str]] = []
     for file in plan.files:
@@ -703,7 +740,7 @@ def _oversize(
         size = len(file.data) if file.data is not None else (file.entry.size if file.entry else 0)
         sizes.append((size, file.path))
     total = sum(size for size, _ in sizes) + TAR_OVERHEAD * (len(plan.files) + 3)
-    for carried in (package, engine, keyring):
+    for carried in packages:
         if carried is not None:
             total += carried.path.stat().st_size
     if total <= restore_agent.MAX_PAYLOAD:
@@ -831,6 +868,30 @@ def check(
                     "engine package; install the release with --waf-engine-package"
                 )
     #
+    # Virtual patching's engine (B628), which the node package depends on: a new
+    # VM without the repository has nowhere else to get it. The node itself
+    # gets it only when it ran it and lacks it, as the WAF engine.
+    #
+    patching: vpatch_engine_package.ReleasePackage | None = None
+    if not from_repository and (
+        request.mode != "overwrite"
+        or (
+            source.vpatch_engine_version
+            and vpatch_engine_package.PACKAGE not in inspected.get("product_installed", ())
+        )
+    ):
+        try:
+            patching = vpatch_engine_package.release_package()
+        except vpatch_engine_package.PackageError as exc:
+            problems.append(f"this manager's virtual patching engine package cannot be used: {exc}")
+        else:
+            if patching is None:
+                problems.append(
+                    "the node package depends on the virtual patching engine package, and this "
+                    "manager's CLI release carries none; install the release with "
+                    "--vpatch-engine-package"
+                )
+    #
     # The repository key, which the node package depends on: a new VM without
     # the repository has nowhere else to get it, and apt refuses the node
     # package without it (B339). An overwrite keeps the node's own packages.
@@ -848,7 +909,7 @@ def check(
                     "manager's CLI release carries none; install the release with "
                     "--keyring-package"
                 )
-    problems.extend(_oversize(plan, package, engine, keyring))
+    problems.extend(_oversize(plan, package, engine, patching, keyring))
     derived = ""
     try:
         derived = restore_answers.derive(source, request.cluster, publish_root)
@@ -871,12 +932,22 @@ def check(
         "plan": plan.summary(),
         "node_package": None if package is None else package.sha256,
         "waf_engine": None if engine is None else engine.sha256,
+        "vpatch_engine": None if patching is None else patching.sha256,
         "keyring": None if keyring is None else keyring.sha256,
         "answers": derived,
     }
     digest = hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest()
     return Checked(
-        source, plan, inspected, digest, tuple(problems), package, derived, engine, keyring
+        source,
+        plan,
+        inspected,
+        digest,
+        tuple(problems),
+        package,
+        derived,
+        engine,
+        keyring,
+        patching,
     )
 
 
@@ -1016,6 +1087,8 @@ def _preview(
         }
     if checked.waf_engine is not None:
         summary["waf_engine"] = {"version": checked.waf_engine.version}
+    if checked.vpatch_engine is not None:
+        summary["vpatch_engine"] = {"version": checked.vpatch_engine.version}
     _write_json(directory / "preview.json", summary)
     return summary
 
@@ -1211,13 +1284,13 @@ def run(
     break_traffic: bool = False,
     lock_root: Path = cluster_lock.DEFAULT_LOCK_ROOT,
     fetch_access: FetchAccess | None = None,
-    blocklists: Sequence[str] = (),
+    cluster_files: SentFiles,
 ) -> dict[str, Any]:
     """Carry out the previewed plan, holding the run's directory throughout.
 
-    `blocklists` are the lists the cluster's nodes are sent, by name - the
-    caller reads them where publishing does - and the restored node pulls them
-    before the configuration that loads them.
+    `cluster_files` is what the cluster's nodes are sent beside the certificates
+    (`sent_files`), which the restored node pulls before the configuration that
+    loads it.
 
     The hour is checked once, here at the start: a run that has begun is
     carried to its end however long its sessions take.
@@ -1253,7 +1326,7 @@ def run(
                         backup_failed_ok=backup_failed_ok,
                         break_traffic=break_traffic,
                         fetch_access=fetch_access,
-                        blocklists=tuple(blocklists),
+                        cluster_files=cluster_files,
                     )
                     return carried
                 finally:
@@ -1333,7 +1406,7 @@ def _run(
     backup_failed_ok: bool,
     break_traffic: bool,
     fetch_access: FetchAccess | None,
-    blocklists: tuple[str, ...],
+    cluster_files: SentFiles,
 ) -> dict[str, Any]:
     stream = progress or sys.stderr
     request = Request.from_dict(read_json(directory / "request.json"))
@@ -1423,6 +1496,14 @@ def _run(
             if checked.waf_engine is None
             else {"version": checked.waf_engine.version, "sha256": checked.waf_engine.sha256}
         ),
+        "vpatch_engine": (
+            None
+            if checked.vpatch_engine is None
+            else {
+                "version": checked.vpatch_engine.version,
+                "sha256": checked.vpatch_engine.sha256,
+            }
+        ),
         "keyring": (
             None
             if checked.keyring is None
@@ -1468,35 +1549,23 @@ def _run(
             gid=0,
             data=package.path.read_bytes(),
         )
-        engine = (
-            ()
-            if checked.waf_engine is None
-            else (
-                PlannedFile(
-                    path=f"{restore_agent.STATE}/{run_id}/{restore_agent.WAF_ENGINE_FILE}",
-                    kind="file",
-                    mode=0o600,
-                    uid=0,
-                    gid=0,
-                    data=checked.waf_engine.path.read_bytes(),
-                ),
+        others = tuple(
+            PlannedFile(
+                path=f"{restore_agent.STATE}/{run_id}/{file}",
+                kind="file",
+                mode=0o600,
+                uid=0,
+                gid=0,
+                data=sent_package.path.read_bytes(),
             )
-        )
-        keyring = (
-            ()
-            if checked.keyring is None
-            else (
-                PlannedFile(
-                    path=f"{restore_agent.STATE}/{run_id}/{restore_agent.KEYRING_FILE}",
-                    kind="file",
-                    mode=0o600,
-                    uid=0,
-                    gid=0,
-                    data=checked.keyring.path.read_bytes(),
-                ),
+            for file, sent_package in (
+                (restore_agent.WAF_ENGINE_FILE, checked.waf_engine),
+                (restore_agent.VPATCH_ENGINE_FILE, checked.vpatch_engine),
+                (restore_agent.KEYRING_FILE, checked.keyring),
             )
+            if sent_package is not None
         )
-        body = payload(checked.source, (*plan.files, carried, *engine, *keyring))
+        body = payload(checked.source, (*plan.files, carried, *others))
         sent = True
         applied = session.call(
             request.target,
@@ -1552,7 +1621,7 @@ def _run(
                 finish_with,
                 stream,
                 network=False,
-                blocklists=blocklists,
+                cluster_files=cluster_files,
             )
 
         stage = "network"
@@ -1608,7 +1677,7 @@ def _run(
             finish_with,
             stream,
             network=True,
-            blocklists=blocklists,
+            cluster_files=cluster_files,
         )
     except (RestoreError, OSError) as exc:
         result["sessions"].setdefault(stage, {})
@@ -1660,7 +1729,7 @@ def _finish(
     stream: TextIO,
     *,
     network: bool,
-    blocklists: tuple[str, ...],
+    cluster_files: SentFiles,
 ) -> dict[str, Any]:
     plan = checked.plan
     stream.write(f"finish on {final}\n")
@@ -1671,7 +1740,8 @@ def _finish(
             "run": directory.name,
             "certificates": list(cluster.certificate_ids),
             "authorities": list(cluster.authority_ids),
-            "blocklists": list(blocklists),
+            "blocklists": list(cluster_files.blocklists),
+            "vpatch": cluster_files.vpatch,
             "keepalived": plan.keepalived,
             "overwrite": plan.mode == "overwrite",
             "network": network,

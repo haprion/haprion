@@ -23,7 +23,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import stat
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -32,7 +31,7 @@ from typing import Any
 
 import yaml
 
-from haprion import atomic_file, file_state, safe_yaml
+from haprion import atomic_file, file_state, safe_yaml, unseen
 from haprion.config import ConfigError
 from haprion.proxy_model import (
     MAX_DENIED_PATH,
@@ -42,7 +41,6 @@ from haprion.proxy_model import (
     Proxy,
     denied_fragment,
     denied_paths,
-    invisible_character,
 )
 
 OPERATION = "path_list_apply"
@@ -165,10 +163,10 @@ def checked_description(value: object) -> str:
 
     if not isinstance(value, str):
         raise PathListError(f"a description is text of at most {DESCRIPTION_MAX} characters")
-    control = next((c for c in value if ord(c) < 32 or ord(c) == 127), None)
+    control = unseen.ASCII_CONTROL.search(value)
     if control is not None:
         raise PathListError(
-            f"a description is one line without control characters (U+{ord(control):04X})"
+            f"a description is one line without control characters ({unseen.code_point(control.group())})"
         )
     text = value.strip()
     if len(text) > DESCRIPTION_MAX:
@@ -228,16 +226,18 @@ def blank_row(row: str, match: object = "prefix") -> bool:
     """
 
     text = row.strip() if checked_match(match) == "prefix" else row.strip(" ")
-    return not text and invisible_character(row) is None
+    return not text and unseen.invisible_character(row) is None
 
 
 def lines(text: str, *, match: object = "prefix") -> list[str]:
     """Split only at form line endings. Preserve fragment whitespace for validation."""
     kind = checked_match(match)
-    forbidden = re.search(r"[\x85\u2028\u2029]", text)
+    forbidden = unseen.LINE_BREAK.search(text)
     if forbidden:
         number = text.count("\n", 0, forbidden.start()) + 1
-        raise PathListError(f"line {number}: a Unicode line break is not allowed")
+        raise PathListError(
+            f"line {number}: a Unicode line break is not allowed ({unseen.code_point(forbidden.group())})"
+        )
     rows = text.replace("\r\n", "\n").split("\n")
     if kind == "prefix":
         return [line.strip() for line in rows if not blank_row(line, kind)]

@@ -20,7 +20,7 @@ from typing import Any
 
 import yaml
 
-from haprion import address_ranges, labels, safe_yaml
+from haprion import address_ranges, labels, safe_yaml, unseen
 from haprion.config import TLS_POLICY_NAMES, ConfigError
 from haprion.tls_policy import (
     CURVE_NAMES,
@@ -303,8 +303,8 @@ def _description(raw: Any, where: str) -> str:
         return ""
     if not isinstance(raw, str) or len(raw) > MAX_DESCRIPTION:
         raise ConfigError(f"{where} must be text of at most {MAX_DESCRIPTION} characters")
-    if any(not character.isprintable() for character in raw):
-        raise ConfigError(f"{where} must be one line of printable text")
+    if found := unseen.unprintable(raw):
+        raise ConfigError(f"{where} must be one line of printable text ({found})")
     return raw
 
 

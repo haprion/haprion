@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import encodings.idna
 import re
-import unicodedata
 import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -33,7 +32,7 @@ from typing import Any
 
 import yaml
 
-from haprion import address_ranges, geo, safe_yaml
+from haprion import address_ranges, geo, safe_yaml, unseen
 from haprion import advanced as advanced_config
 from haprion.config import (
     ABUSE_WINDOW,
@@ -411,29 +410,6 @@ HEADER_NAME = re.compile(r"^[!&*+.^_|~0-9A-Za-z-]{1,64}$")
 # single quote in the value would end the string early.
 #
 FORBIDDEN_IN_VALUE = ("\r", "\n", "\0", "'")
-#
-# Every control character, a tab included (B450, X05): RFC 9110 does not allow
-# most of them in a field value, and the model refuses all of them where a value
-# is saved. The generator's own check (`generate._CONTROL_CHARACTER`) is only
-# C0 and DEL, so it must never see a C1 one: the model refuses U+0080 to U+009F
-# too, because nothing draws them, a person who copies one cannot see what the
-# rule holds, and the messages that say "control characters" mean them. A
-# refusal names the character (`control_character`), as one of an invisible
-# character does.
-#
-CONTROL_IN_VALUE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-
-
-def control_character(text: str) -> str | None:
-    """The first control character in `text` that does not show as one, as `U+0092`, or None.
-
-    A line break is left to the messages that say "line breaks": it is drawn as one.
-    """
-
-    for found in CONTROL_IN_VALUE.finditer(text):
-        if found.group() not in "\r\n":
-            return f"U+{ord(found.group()):04X}"
-    return None
 
 
 def _holds_control(found: str) -> str:
@@ -2160,7 +2136,7 @@ def redirect_address_problem(target: Any) -> str | None:
 
     if not isinstance(target, str) or not target.startswith(("http://", "https://")):
         return "must be an absolute http or https URL"
-    if (found := control_character(target)) is not None:
+    if (found := unseen.control_character(target)) is not None:
         return _holds_control(found)
     #
     # An address Python and a browser read to different hosts (review 26-12-13,
@@ -2190,7 +2166,7 @@ def redirect_address_problem(target: Any) -> str | None:
     if (
         any(character in target for character in FORBIDDEN_IN_VALUE)
         or " " in target
-        or CONTROL_IN_VALUE.search(target)
+        or unseen.CONTROL_IN_VALUE.search(target)
     ):
         return "may not contain spaces, quotes, line breaks or control characters"
     return None
@@ -2500,14 +2476,6 @@ def _load_proxy(name: str, document: bytes) -> Proxy:
     )
 
 
-#
-# Below this, a code point in the text is a control character: a terminal
-# escape or a NUL that would land in a file HAProxy reads and in pages the
-# interface draws. A tab is a separator in HAProxy's grammar and is kept.
-#
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-
-
 def _note(value: Any, location: str) -> str:
     """A note for people: one line of at most MAX_NOTE characters, without control characters."""
 
@@ -2515,10 +2483,10 @@ def _note(value: Any, location: str) -> str:
         raise ModelError(f"{location} must be text")
     if len(value) > MAX_NOTE:
         raise ModelError(f"{location} must be at most {MAX_NOTE} characters")
-    found = re.search(r"[\n\r\t]", value) or _CONTROL.search(value)
+    found = re.search(r"[\n\r\t]", value) or unseen.ADVANCED_CONTROL.search(value)
     if found:
         raise ModelError(
-            f"{location} must be one line without control characters (U+{ord(found.group()):04X})"
+            f"{location} must be one line without control characters ({unseen.code_point(found.group())})"
         )
     if value != value.strip():
         raise ModelError(f"{location} may not begin or end with spaces")
@@ -2540,8 +2508,10 @@ def _advanced(
         return None
     if not isinstance(value, str):
         raise ModelError(f"{name}.advanced must be text")
-    if _CONTROL.search(value):
-        raise ModelError(f"{name}.advanced contains a control character")
+    if found := unseen.ADVANCED_CONTROL.search(value):
+        raise ModelError(
+            f"{name}.advanced contains a control character ({unseen.code_point(found.group())})"
+        )
     text = advanced_config.normalise(value)
     if not text:
         raise ModelError(f"{name}.advanced is empty; leave it out instead")
@@ -2956,11 +2926,11 @@ def _header_pairs(value: Any, location: str, reserved: bool) -> tuple[tuple[str,
             raise ModelError(
                 f"{location}.{name} must be between 1 and {MAX_HEADER_EDIT_VALUE} characters"
             )
-        if (found := control_character(text)) is not None:
+        if (found := unseen.control_character(text)) is not None:
             raise ModelError(f"{location}.{name} {_holds_control(found)}")
-        if any(character in text for character in FORBIDDEN_IN_EDIT) or CONTROL_IN_VALUE.search(
-            text
-        ):
+        if any(
+            character in text for character in FORBIDDEN_IN_EDIT
+        ) or unseen.CONTROL_IN_VALUE.search(text):
             raise ModelError(f"{location}.{name} may not contain line breaks or control characters")
         pairs.append((name, text))
     return tuple(pairs)
@@ -3516,27 +3486,9 @@ _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrst
 
 _PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 
-#
-# Text HAProxy compares byte for byte, which a person copies out of a web page:
-# a no-break space or a zero-width space looks like nothing or like a space and
-# is neither, so the rule that holds one meets only a request that holds the
-# same bytes. Format characters (zero-width, bidirectional controls, a byte
-# order mark), line and paragraph separators, and every space but U+0020.
-#
-_INVISIBLE_CATEGORIES = frozenset({"Cf", "Zl", "Zp", "Zs"})
-
-
-def invisible_character(text: str) -> str | None:
-    """The first character in `text` a person cannot see as what it is, as `U+200B`, or None."""
-
-    for character in text:
-        if character != " " and unicodedata.category(character) in _INVISIBLE_CATEGORIES:
-            return f"U+{ord(character):04X}"
-    return None
-
 
 def _refuse_invisible(text: str, location: str) -> None:
-    found = invisible_character(text)
+    found = unseen.invisible_character(text)
     if found is not None:
         raise ModelError(
             f"{location} holds an invisible character ({found}): retype the text without it"
@@ -3555,9 +3507,11 @@ def read_fragment(value: object, location: str, *, query: bool = False) -> str:
     if value.startswith((" ", "#")) or value.endswith(" "):
         raise ModelError(f"{location} may not start with # or have leading or trailing spaces")
     _refuse_invisible(value, location)
-    if (found := control_character(value)) is not None:
+    if (found := unseen.control_character(value)) is not None:
         raise ModelError(f"{location} {_holds_control(found)}")
-    if CONTROL_IN_VALUE.search(value) or any(c in value for c in ("'", "\x85", "\u2028", "\u2029")):
+    if unseen.CONTROL_IN_VALUE.search(value) or any(
+        c in value for c in ("'", "\x85", "\u2028", "\u2029")
+    ):
         raise ModelError(f"{location} may not contain line breaks, controls or a single quote")
     try:
         value.encode("utf-8")
@@ -3720,9 +3674,11 @@ def _header_condition(value: Any, location: str) -> HeaderCondition | None:
     text = str(content)
     if not text or len(text) > MAX_HEADER_VALUE:
         raise ModelError(f"{location}.{match} must be between 1 and {MAX_HEADER_VALUE} characters")
-    if (found := control_character(text)) is not None:
+    if (found := unseen.control_character(text)) is not None:
         raise ModelError(f"{location}.{match} {_holds_control(found)}")
-    if any(character in text for character in FORBIDDEN_IN_VALUE) or CONTROL_IN_VALUE.search(text):
+    if any(character in text for character in FORBIDDEN_IN_VALUE) or unseen.CONTROL_IN_VALUE.search(
+        text
+    ):
         raise ModelError(
             f"{location}.{match} may not contain line breaks, control characters or a single quote"
         )
@@ -3974,8 +3930,11 @@ def _waf_exception(value: Any, location: str) -> WafException:
     if len(set(checked)) != len(checked):
         raise ModelError(f"{location}.paths names the same path twice")
     by = data.get("by", "")
-    if not isinstance(by, str) or len(by) > 64 or any(ord(c) < 32 or ord(c) == 127 for c in by):
-        raise ModelError(f"{location}.by must be an account name of at most 64 characters")
+    by_problem = f"{location}.by must be an account name of at most 64 characters"
+    if not isinstance(by, str) or len(by) > 64:
+        raise ModelError(by_problem)
+    if found := unseen.ASCII_CONTROL.search(by):
+        raise ModelError(f"{by_problem} ({unseen.code_point(found.group())})")
     at = data.get("at", "")
     #
     # YAML reads an unquoted time as a time, and that is how a person writes

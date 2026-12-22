@@ -44,6 +44,7 @@ from haprion import (
     ipvs_config,
     rsyslog_forward,
     tls_policy,
+    unseen,
 )
 from haprion import advanced as advanced_config
 from haprion.certificates import AUTHORITY_DIRECTORY
@@ -2531,23 +2532,15 @@ def _value_lines(start: str, values: Sequence[str]) -> list[str]:
     ]
 
 
-_CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
-#
-# What the model keeps in an object's advanced config: a tab is a separator in
-# HAProxy's grammar, and a pasted line has it between words as often as not.
-#
-_CONTROL_CHARACTER_BUT_TAB = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
-
-
 def _control_character(
-    value: object, where: str, pattern: re.Pattern[str] = _CONTROL_CHARACTER
+    value: object, where: str, pattern: re.Pattern[str] = unseen.ASCII_CONTROL
 ) -> tuple[str, str, str] | None:
     """The first text in `value` that holds a control character: where, which, and the text."""
 
     if isinstance(value, str):
         found = pattern.search(value)
         if found:
-            return where, found.group().encode("unicode_escape").decode(), value
+            return where, unseen.code_point(found.group()), value
     elif isinstance(value, Advanced):
         #
         # The pasted text is lines by nature. It is read word by word by
@@ -2556,7 +2549,7 @@ def _control_character(
         # the model's own, which keeps a tab. The way in is said as the field
         # and not as the placement's internals.
         #
-        inner = _control_character(value.placement, where, _CONTROL_CHARACTER_BUT_TAB)
+        inner = _control_character(value.placement, where, unseen.ASCII_CONTROL_BUT_TAB)
         if inner is not None:
             return where, inner[1], inner[2]
     elif dataclasses.is_dataclass(value) and not isinstance(value, type):

@@ -15,12 +15,11 @@ from __future__ import annotations
 
 import os
 import pwd
-import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from haprion import exit_codes
+from haprion import exit_codes, unseen
 from haprion.git_command import git as _git
 from haprion.helper_protocol import HelperProtocolError
 
@@ -95,11 +94,9 @@ def trailer_name(value: object) -> str:
         raise UnfitName("must be a non-empty string")
     if len(value) > MAX_NAME_LENGTH:
         raise UnfitName(f"must be at most {MAX_NAME_LENGTH} characters")
-    if value != value.strip() or any(
-        unicodedata.category(character).startswith(("C", "Z")) and character != " "
-        for character in value
-    ):
-        raise UnfitName("may not contain control characters or line breaks")
+    found = unseen.unprintable(value)
+    if value != value.strip() or found:
+        raise UnfitName("may not contain control characters or line breaks" + unseen.suffix(found))
     return value
 
 
@@ -126,8 +123,8 @@ def comment_problem(comment: str) -> str | None:
     for character in comment:
         if character in "\t\n":
             continue
-        if unicodedata.category(character) in ("Cc", "Zl", "Zp"):
-            return "may not contain control characters or line separators"
+        if unseen.comment_control(character):
+            return f"may not contain control characters or line separators ({unseen.code_point(character)})"
     return None
 
 

@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from haprion import accounts, address_ranges, exit_codes, file_state, labels, safe_yaml
+from haprion import accounts, address_ranges, exit_codes, file_state, labels, safe_yaml, unseen
 from haprion.tls_policy import PROFILE_NAME
 
 DEFAULT_POLICY_PATH = Path("/etc/haprion/runtime-policy.yaml")
@@ -1888,16 +1888,15 @@ def bmc_target(value: Any, location: str) -> BmcTarget | None:
             f"{location}.fingerprint_sha256 must be 64 lowercase hexadecimal characters"
         )
     username = raw.get("username")
-    if (
-        not isinstance(username, str)
-        or not 1 <= len(username) <= BMC_USERNAME_MAX
-        or not username.isprintable()
-        or username != username.strip()
-    ):
-        raise ConfigError(
-            f"{location}.username must be 1-{BMC_USERNAME_MAX} printable characters "
-            "with no spaces at its ends"
-        )
+    problem = (
+        f"{location}.username must be 1-{BMC_USERNAME_MAX} printable characters "
+        "with no spaces at its ends"
+    )
+    if not isinstance(username, str) or not 1 <= len(username) <= BMC_USERNAME_MAX:
+        raise ConfigError(problem)
+    found = unseen.unprintable(username)
+    if found or username != username.strip():
+        raise ConfigError(problem + unseen.suffix(found))
     return BmcTarget(address=address, fingerprint_sha256=fingerprint, username=username, port=port)
 
 

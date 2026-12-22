@@ -38,7 +38,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from haprion import atomic_file, bmc_redfish, cert_registry, exit_codes, settle
+from haprion import atomic_file, bmc_redfish, cert_registry, exit_codes, settle, unseen
 from haprion.bmc_redfish import BmcError
 from haprion.cert_export import ExportError, bmc_material
 from haprion.cert_inventory import IMPORT_STORE, LETSENCRYPT_LIVE
@@ -106,9 +106,11 @@ class TargetError(Exception):
 def check_account(username: object, password: object) -> tuple[str, str]:
     if not isinstance(username, str) or not 1 <= len(username) <= USERNAME_MAX:
         raise TargetError("bad_input", f"the user is 1-{USERNAME_MAX} characters")
-    if not username.isprintable() or username != username.strip():
+    found = unseen.unprintable(username)
+    if found or username != username.strip():
         raise TargetError(
-            "bad_input", "the user has no spaces at its ends and no control characters"
+            "bad_input",
+            "the user has no spaces at its ends and no control characters" + unseen.suffix(found),
         )
     if not isinstance(password, str) or not 1 <= len(password) <= PASSWORD_MAX:
         raise TargetError("bad_input", f"the password is 1-{PASSWORD_MAX} characters")

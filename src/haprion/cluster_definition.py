@@ -54,6 +54,7 @@ from haprion import (
     node_enrollment,
     node_publish,
     tls_policy,
+    unseen,
 )
 from haprion.change_journal import FileChange as Change
 from haprion.change_journal import Record
@@ -93,7 +94,6 @@ GIT_CONFIG_NOTHING_TO_UNSET = 5
 VISUDO = "/usr/sbin/visudo"
 SYSTEMCTL = "/usr/bin/systemctl"
 MAX_DISPLAY_NAME = 64
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 #
 # The layout every cluster's repository starts with: Create cluster writes it,
@@ -269,14 +269,11 @@ def check_name(
         raise EnrollmentError("cluster_invalid", f"{cluster!r} is not a cluster ID")
     if not file_separator_free(cluster):
         raise EnrollmentError("cluster_invalid", f"{cluster!r}: {SEPARATOR_REFUSED % 'cluster ID'}")
-    if (
-        not display_name.strip()
-        or len(display_name) > MAX_DISPLAY_NAME
-        or CONTROL.search(display_name)
-    ):
-        raise EnrollmentError(
-            "cluster_invalid", f"the display name must be 1-{MAX_DISPLAY_NAME} printable characters"
-        )
+    problem = f"the display name must be 1-{MAX_DISPLAY_NAME} printable characters"
+    if not display_name.strip() or len(display_name) > MAX_DISPLAY_NAME:
+        raise EnrollmentError("cluster_invalid", problem)
+    if found := unseen.ASCII_CONTROL.search(display_name):
+        raise EnrollmentError("cluster_invalid", f"{problem} ({unseen.code_point(found.group())})")
     try:
         address = address_ranges.plain_address(vip)
     except ValueError:

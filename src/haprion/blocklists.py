@@ -42,7 +42,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from haprion import address_ranges, http_answer
+from haprion import address_ranges, http_answer, unseen
 
 #
 # A list's name is the group's name under *Denied — groups*, so it must be one
@@ -251,8 +251,8 @@ def definition(
         raise ValueError("a username goes with Basic authorization only")
     if not isinstance(description, str) or len(description) > DESCRIPTION_MAX:
         raise ValueError(f"the description is at most {DESCRIPTION_MAX} characters")
-    if any(not character.isprintable() for character in description):
-        raise ValueError("the description is one line of printable text")
+    if found := unseen.unprintable(description):
+        raise ValueError(f"the description is one line of printable text ({found})")
     return Definition(
         name=checked_name(name),
         url=checked_url(url),

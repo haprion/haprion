@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from haprion import advanced as advanced_config
+from haprion import unseen
 from haprion.proxy_model import ModelError, Route, advanced_placement, load_proxy
 from haprion.route_match import order_routes, redirect_target, rewrite, select
 
@@ -95,11 +96,11 @@ def checked_target(target: str) -> str:
         raise PathRefused("A path starts with /, such as /api/users?limit=10")
     if len(target) > LONGEST_TARGET:
         raise PathRefused(f"A path is at most {LONGEST_TARGET} characters")
-    if any(
-        character.isspace() or ord(character) < 0x20 or ord(character) == 0x7F
-        for character in target
-    ):
-        raise PathRefused("A path has no spaces or control characters; write a space as %20")
+    if found := unseen.path_space_or_control(target):
+        detail = "" if found == " " else f" ({unseen.code_point(found)})"
+        raise PathRefused(
+            "A path has no spaces or control characters; write a space as %20" + detail
+        )
     if "#" in target:
         raise PathRefused("A browser does not send what follows #; leave it out")
     return target

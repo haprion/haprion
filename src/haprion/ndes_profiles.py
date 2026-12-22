@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from haprion import atomic_file, file_state
+from haprion import atomic_file, file_state, unseen
 from haprion.config import NdesPolicy
 from haprion.dns_profile_keys import (
     DnsProfilePrivateKey,
@@ -63,6 +63,10 @@ def check_endpoint(value: object) -> str:
         port = parsed.port
     except ValueError:
         raise ProfileError("endpoint must be an HTTPS URL") from None
+    problem = (
+        "endpoint must be an HTTPS URL with a path, in ASCII, without credentials, query, "
+        "fragment, quotes, backslashes or spaces"
+    )
     if (
         parsed.scheme != "https"
         or not parsed.hostname
@@ -72,14 +76,13 @@ def check_endpoint(value: object) -> str:
         or parsed.fragment
         or not parsed.path.startswith("/")
         or port == 0
-        # An empty query or fragment parses as none, and GetCACert's own
-        # query is added to the address (review 2026-10-29, B13).
-        or any(ord(c) <= 32 or ord(c) >= 127 or c in "\\\"'?#" for c in value)
     ):
-        raise ProfileError(
-            "endpoint must be an HTTPS URL with a path, in ASCII, without credentials, query, "
-            "fragment, quotes, backslashes or spaces"
-        )
+        raise ProfileError(problem)
+    # An empty query or fragment parses as none, and GetCACert's own
+    # query is added to the address (review 2026-10-29, B13).
+    for c in value:
+        if not c.isascii() or c in "\\\"'?# " or unseen.ASCII_CONTROL.fullmatch(c):
+            raise ProfileError(problem + unseen.suffix(unseen.unprintable(c)))
     return value
 
 

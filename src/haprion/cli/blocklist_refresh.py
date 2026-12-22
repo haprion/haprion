@@ -280,7 +280,7 @@ def main(
                         sorted(runtime.clusters),
                         directory=state,
                         deployer=cluster_deployer,
-                        skip=skipped,
+                        skip={**skipped, **result.failed},
                     )
                 )
 
@@ -311,7 +311,7 @@ def main(
                 f"{written.name} in {written.cluster}: the exception names "
                 f"{', '.join(written.unknown_groups)}, which the cluster does not define\n"
             )
-    for cluster, reason in sorted(skipped.items()):
+    for cluster, reason in sorted({**skipped, **result.failed}.items()):
         writer.write(f"{cluster}: skipped, {' '.join(reason.split())}\n")
         code = exit_codes.PARTIAL
     for cluster, answer in sorted(answers.items()):

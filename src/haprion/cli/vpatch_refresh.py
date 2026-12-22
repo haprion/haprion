@@ -151,7 +151,7 @@ def main(
                         sorted(runtime.clusters),
                         directory=state,
                         deployer=cluster_deployer,
-                        skip=skipped,
+                        skip={**skipped, **result.failed},
                     )
                 )
 
@@ -185,7 +185,7 @@ def main(
             f"held version {seen.held_version} of {seen.held_at}: {seen.held_patches} patches, "
             f"less than half of the {seen.patches} in force (--accept sends it)\n"
         )
-    for cluster, reason in sorted(skipped.items()):
+    for cluster, reason in sorted({**skipped, **result.failed}.items()):
         writer.write(f"{cluster}: skipped, {' '.join(reason.split())}\n")
         code = exit_codes.PARTIAL
     for cluster, answer in sorted(answers.items()):

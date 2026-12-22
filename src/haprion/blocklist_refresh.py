@@ -70,6 +70,8 @@ class Written:
 class Pass:
     states: dict[str, ListState]
     written: tuple[Written, ...]
+    failed: dict[str, str]
+    """The clusters whose files could not all be written, and why; the others got theirs."""
 
     def changed_clusters(self) -> dict[str, tuple[str, ...]]:
         """Each cluster whose files changed, with the lists that did."""
@@ -236,16 +238,27 @@ def run(
                 path.unlink()
     written: list[Written] = []
     served: set[str] = set()
+    failed: dict[str, str] = {}
     for item in stored:
         networks = blocklist_store.kept(item.definition.name, directory=state_directory)
         if networks is None:
             continue
         served.add(item.definition.name)
         for target in targets:
-            written.append(write_cluster(target, item, networks, before_change=before_change))
+            if target.cluster in failed:
+                continue
+            try:
+                written.append(write_cluster(target, item, networks, before_change=before_change))
+            except OSError as exc:
+                failed[target.cluster] = cluster_files.not_written(exc)
     for target in targets:
-        _remove_unserved(target, served)
-    return Pass(states=states, written=tuple(written))
+        if target.cluster in failed:
+            continue
+        try:
+            _remove_unserved(target, served)
+        except OSError as exc:
+            failed[target.cluster] = cluster_files.not_written(exc)
+    return Pass(states=states, written=tuple(written), failed=failed)
 
 
 def _remove_unserved(target: ClusterTarget, served: set[str]) -> None:

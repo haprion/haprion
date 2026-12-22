@@ -36,6 +36,12 @@ class ClusterTarget:
     mode: int
 
 
+def not_written(exc: OSError) -> str:
+    """Why a pass leaves one cluster out and goes on with the others (review 2026-12-22, V02)."""
+
+    return f"its files could not be written: {exc}"
+
+
 def _subdirectory(target: ClusterTarget, name: str) -> Path:
     """`<cluster>/<name>`, made like the cluster's directory; a link refused."""
 

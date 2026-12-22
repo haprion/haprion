@@ -38,6 +38,8 @@ class Pass:
     state: State
     fetched: bool
     changed: tuple[str, ...]
+    failed: dict[str, str]
+    """The clusters whose file could not be written, and why; the others got theirs."""
 
 
 def due(settings: Settings, state: State, now: dt.datetime) -> bool:
@@ -117,15 +119,19 @@ def run(
         vpatch_store.write_state(state, state_directory)
     rules = vpatch_store.kept(state_directory)
     changed = []
+    failed: dict[str, str] = {}
     if rules is not None:
         content = rules.conf.encode("utf-8")
         for target in targets:
-            if cluster_files.write(
-                target,
-                certificates.VPATCH_DIRECTORY,
-                vpatch_store.RULES_FILE,
-                content,
-                before_change=before_change,
-            ):
-                changed.append(target.cluster)
-    return Pass(state=state, fetched=asks, changed=tuple(changed))
+            try:
+                if cluster_files.write(
+                    target,
+                    certificates.VPATCH_DIRECTORY,
+                    vpatch_store.RULES_FILE,
+                    content,
+                    before_change=before_change,
+                ):
+                    changed.append(target.cluster)
+            except OSError as exc:
+                failed[target.cluster] = cluster_files.not_written(exc)
+    return Pass(state=state, fetched=asks, changed=tuple(changed), failed=failed)

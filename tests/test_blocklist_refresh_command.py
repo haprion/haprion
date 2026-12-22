@@ -163,6 +163,29 @@ class TheCommand(RefreshFixture):
         self.assertEqual(self.deployed, ["alpha"])
         self.assertIn("beta: skipped, its certificate directory could not be prepared", out)
 
+    def test_a_cluster_whose_file_cannot_be_written_does_not_stop_the_others(self) -> None:
+        """Review 2026-12-22, V02: `alpha` comes first, and `beta` got nothing."""
+
+        self.policy = self.write_config(
+            {"keeper.example": {"source": {"kind": "acme"}, "clusters": ["alpha", "beta"]}}
+        )
+        self.define()
+        self.alpha.mkdir(parents=True, mode=0o750)
+        blocking = self.alpha / "blocklists"
+        blocking.write_text("a file where the directory belongs\n")
+
+        code, out, _ = self.refresh()
+
+        self.assertEqual(code, exit_codes.PARTIAL)
+        self.assertIn("alpha: skipped, its files could not be written", out)
+        self.assertEqual((self.beta / "blocklists" / "crowdsec.lst").read_bytes(), self.body)
+        self.assertEqual(self.deployed, ["beta"])
+
+        blocking.unlink()
+        code, _, _ = self.refresh(now=NOW + dt.timedelta(minutes=10))
+
+        self.assertEqual((code, self.deployed), (exit_codes.OK, ["beta", "alpha"]))
+
     def test_an_unreadable_pending_file_deploys_every_cluster(self) -> None:
         self.state.mkdir()
         (self.state / command.PENDING).write_text("not json")

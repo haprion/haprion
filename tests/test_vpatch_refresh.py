@@ -470,6 +470,28 @@ class TheNodes(Pass):
         self.refresh(now=NOW + HOUR / 2)
         self.assertEqual(self.deployed, ["alpha", "alpha"])
 
+    def test_a_cluster_whose_file_cannot_be_written_does_not_stop_the_others(self) -> None:
+        """Review 2026-12-22, V02: `alpha` comes first, and `beta` got nothing."""
+
+        self.policy = self.write_config(
+            {"keeper.example": {"source": {"kind": "acme"}, "clusters": ["alpha", "beta"]}}
+        )
+        self.alpha.mkdir(parents=True, mode=0o750)
+        blocking = self.alpha / "vpatch"
+        blocking.write_text("a file where the directory belongs\n")
+
+        code, out, _ = self.refresh()
+
+        self.assertEqual(code, exit_codes.PARTIAL)
+        self.assertIn("alpha: skipped, its files could not be written", out)
+        self.assertEqual((self.beta / "vpatch" / "rules.conf").read_text().count("\n"), 10)
+        self.assertEqual(self.deployed, ["beta"])
+
+        blocking.unlink()
+        code, _, _ = self.refresh(now=NOW + HOUR / 4)
+
+        self.assertEqual((code, self.deployed), (exit_codes.OK, ["beta", "alpha"]))
+
     def test_an_unknown_word_is_a_usage_error(self) -> None:
         for argv in (["--list"], ["--force", "--force"], ["all"]):
             with self.subTest(argv=argv):

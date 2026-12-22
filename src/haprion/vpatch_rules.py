@@ -101,7 +101,11 @@ def _hub_file(items: object, name: str) -> tuple[HubFile, str]:
     if not isinstance(entry, Mapping):
         raise RulesError("source", f"the Hub's index does not have {name}")
     version, path, versions = entry.get("version"), entry.get("path"), entry.get("versions")
-    current = versions.get(version) if isinstance(versions, Mapping) else None
+    current = (
+        versions.get(version)
+        if isinstance(versions, Mapping) and isinstance(version, str)
+        else None
+    )
     sha256 = current.get("digest") if isinstance(current, Mapping) else None
     if (
         not isinstance(version, str)
@@ -124,7 +128,7 @@ def listing(body: bytes) -> Listing:
 
     try:
         document = json.loads(body)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise RulesError("source", "the Hub's index is not JSON") from exc
     if not isinstance(document, Mapping):
         raise RulesError("source", "the Hub's index does not have its shape")

@@ -355,6 +355,43 @@ class AVersionThatGrowsTooFarIsHeld(_PassCase):
         self.assertIsNotNone(state.held_at)
         self.assertEqual(list(self.state.glob("*.accept")), [])
 
+    def test_a_version_nobody_was_shown_is_not_accepted_for_the_one_held(self) -> None:
+        """Review 2026-12-22, V03: a pass that died between the held file and the state."""
+
+        held_at = self.held().states["crowdsec"].held_at
+        assert held_at is not None
+        two = self.BIG.splitlines(keepends=True)[:2]
+        for others in (
+            [b"203.0.113.0/26\n", b"203.0.113.128/26\n"],
+            [b"203.0.113.0/25\n"],  # as many entries, and another reach
+        ):
+            with self.subTest(others=others):
+                body = b"".join([*two, *others])
+                blocklist_store.hold(
+                    "crowdsec", blocklists.parse(body).networks, directory=self.state
+                )
+                blocklist_store.request_accept("crowdsec", held_at, directory=self.state)
+
+                state = self._run(_stored(every=1), now=self.later).states["crowdsec"]
+
+                self.assertEqual(self._file("beta"), self.SMALL)
+                self.assertEqual(state.held_at, held_at)
+
+    def test_an_accept_stopped_before_its_state_is_finished(self) -> None:
+        held_at = self.held().states["crowdsec"].held_at
+        assert held_at is not None
+        blocklist_store.request_accept("crowdsec", held_at, directory=self.state)
+        with (
+            mock.patch.object(blocklist_store, "write_state", side_effect=RuntimeError("stopped")),
+            self.assertRaises(RuntimeError),
+        ):
+            self._run(_stored(every=1), now=self.later)
+
+        state = self._run(_stored(every=1), now=self.later).states["crowdsec"]
+
+        self.assertEqual(self._file("beta"), self.BIG)
+        self.assertIsNone(state.held_at)
+
     def test_a_fetch_back_within_reach_replaces_the_held_one(self) -> None:
         self.held()
         self.source.body = b"192.0.2.0/24\n198.51.100.8\n"

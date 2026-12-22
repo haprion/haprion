@@ -330,10 +330,18 @@ class WhatIsNotTaken(Pass):
         self.stays("source", "vpatch-011.yaml is not the file")
 
     def test_the_index_is_something_else(self) -> None:
-        for body in (b"<html>", b"[]", b"{}"):
-            with self.subTest(body=body), mock.patch.object(self.hub, "index", return_value=body):
-                self.stays("source", "index")
-                self.refresh(now=NOW)
+        listed = json.loads(self.hub.index())
+        listed["collections"][vpatch_rules.COLLECTION]["version"] = ["17.8"]
+        nested = b"[" * 200_000 + b"]" * 200_000
+        bodies = (b"<html>", b"[]", b"{}", json.dumps(listed).encode(), nested)
+        for hour, body in enumerate(bodies, start=4):
+            with (
+                self.subTest(body=body[:80]),
+                mock.patch.object(self.hub, "index", return_value=body),
+            ):
+                now = NOW + hour * HOUR
+                self.stays("source", "index", now)
+                self.assertEqual(self.seen().attempted_at, now.isoformat())
 
     def test_a_path_that_leaves_its_directory_is_refused(self) -> None:
         document = json.loads(self.hub.index())
@@ -394,6 +402,43 @@ class WhatIsNotTaken(Pass):
         self.assertEqual(self.sent().count("\n"), 11)
         self.assertEqual(self.converter.runs, 3)
 
+    def test_a_pass_that_died_before_its_state_is_described_by_the_next(self) -> None:
+        """Review 2026-12-22, V04: the rules in force, and the state of the version before."""
+
+        self.hub.version = "17.9"
+        before = vpatch_store.read_state(self.state)
+        self.refresh(now=NOW + 4 * HOUR)
+        self.assertEqual(self.seen().version, "17.9")
+        vpatch_store.write_state(before, self.state)
+
+        self.refresh(now=NOW + 8 * HOUR)
+
+        seen = self.seen()
+        self.assertEqual((seen.version, seen.patches, seen.rules), ("17.9", 11, 11))
+        self.assertEqual(seen.taken_at, (NOW + 8 * HOUR).isoformat())
+
+    def test_so_is_a_version_with_the_same_rules_under_another_number(self) -> None:
+        del self.hub.patches["vpatch-011"]
+        self.hub.version = "17.9"
+        before = vpatch_store.read_state(self.state)
+        self.refresh(now=NOW + 4 * HOUR)
+        vpatch_store.write_state(before, self.state)
+
+        self.refresh(now=NOW + 8 * HOUR)
+
+        self.assertEqual((self.seen().version, self.sent()), ("17.9", self.before))
+
+    def test_the_source_back_at_the_version_before_is_taken_after_such_a_pass(self) -> None:
+        before = vpatch_store.read_state(self.state)
+        self.refresh(now=NOW + 4 * HOUR)
+        vpatch_store.write_state(before, self.state)
+        del self.hub.patches["vpatch-011"]
+
+        self.refresh(now=NOW + 8 * HOUR)
+
+        self.assertEqual(self.sent(), self.before)
+        self.assertEqual(self.seen().patches, 10)
+
 
 class AMuchSmallerVersion(Pass):
     def setUp(self) -> None:
@@ -431,6 +476,27 @@ class AMuchSmallerVersion(Pass):
 
         self.assertEqual(self.seen().patches, 10)
         self.assertFalse((self.state / vpatch_store.ACCEPT_FILE).exists())
+
+    def test_a_version_nobody_was_shown_is_not_accepted_for_the_one_held(self) -> None:
+        """Review 2026-12-22, V03: a pass that died between the held files and its state."""
+
+        self.refresh(now=NOW + 4 * HOUR)
+        shown = self.seen()
+        self.hub.fill(3)
+        self.hub.version = "18.1"
+        self.refresh(now=NOW + 8 * HOUR)
+        self.assertEqual(self.seen().held_patches, 3)
+        vpatch_store.write_state(shown, self.state)
+
+        self.refresh("--accept", now=NOW + 8 * HOUR + HOUR / 4)
+
+        self.assertEqual(self.sent().count("\n"), 10)
+        self.refresh(now=NOW + 12 * HOUR)
+        self.assertEqual((self.seen().held_version, self.seen().held_patches), ("18.1", 3))
+
+        self.refresh("--accept", now=NOW + 13 * HOUR)
+
+        self.assertEqual(self.sent().count("\n"), 3)
 
     def test_the_patches_coming_back_end_the_wait(self) -> None:
         self.refresh(now=NOW + 4 * HOUR)

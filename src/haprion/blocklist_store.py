@@ -531,6 +531,11 @@ def accept_held(name: str, *, directory: Path = STATE) -> int | None:
 
     The state says the list was fetched when the held version was, so the
     refresh that follows sends it on and the next fetch compares with it.
+
+    None also when the file is not the version the state describes: it is
+    written before the state, so a pass that died between the two left one
+    nobody was shown (review 2026-12-22, V03). A file already made the kept
+    list is this same step, stopped before its state was written.
     """
 
     path = held_path(name, directory=directory)
@@ -546,6 +551,12 @@ def accept_held(name: str, *, directory: Path = STATE) -> int | None:
         raise StoreError(f"the held list of {name} is not a list: {exc}") from exc
     states = read_state(directory=directory)
     state = states.get(name, ListState())
+    before = kept(name, directory=directory)
+    shown = len(networks) == state.held_entries and (
+        before is None or blocklists.grew_too_far(before, networks) == state.held_reach
+    )
+    if not shown and before != networks:
+        return None
     keep(name, networks, directory=directory)
     states[name] = replace(
         state,

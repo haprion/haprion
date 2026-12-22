@@ -102,6 +102,7 @@ class State:
     #
     version: str = ""
     taken_at: str | None = None
+    digest: str = ""
     patches: int = 0
     rules: int = 0
     #
@@ -110,6 +111,7 @@ class State:
     held_at: str | None = None
     held_version: str = ""
     held_patches: int = 0
+    held_digest: str = ""
 
 
 def read_settings(path: Path = SETTINGS) -> Settings:
@@ -224,6 +226,12 @@ def digest(conf: str) -> str:
     return hashlib.sha256(conf.encode("utf-8")).hexdigest()
 
 
+def _whole(rules: Rules) -> str:
+    """What tells one version from another: the index, which names the rules by their sum."""
+
+    return hashlib.sha256(_index(rules)).hexdigest()
+
+
 def _write(rules: Rules, directory: Path, suffix: str) -> None:
     atomic_file.write(directory / f"{INDEX_FILE}{suffix}", _index(rules), mode=0o644)
     atomic_file.write(directory / f"{RULES_FILE}{suffix}", rules.conf.encode("utf-8"), mode=0o644)
@@ -244,6 +252,16 @@ def _read(directory: Path, suffix: str) -> Rules | None:
         #
         return None
     return Rules(str(document.get("version") or ""), conf, patches_of(document))
+
+
+def described(state: State, rules: Rules) -> bool:
+    """Whether the state is of these rules in force.
+
+    It is written after them, so a pass that died between the two left the
+    state of the version before (review 2026-12-22, V04).
+    """
+
+    return state.taken_at is not None and state.digest == _whole(rules)
 
 
 def keep(rules: Rules, state: State, now: str, directory: Path = STATE) -> State:
@@ -271,14 +289,12 @@ def keep(rules: Rules, state: State, now: str, directory: Path = STATE) -> State
     _write(rules, directory, "")
     release_held(directory)
     return replace(
-        state,
+        nothing_held(state),
         version=rules.version,
         taken_at=now,
+        digest=_whole(rules),
         patches=len(rules.patches),
         rules=sum(len(patch.ids) for patch in rules.patches),
-        held_at=None,
-        held_version="",
-        held_patches=0,
     )
 
 
@@ -292,7 +308,30 @@ def hold(rules: Rules, state: State, now: str, directory: Path = STATE) -> State
     """Keep a much smaller version beside the one in force, until it is accepted."""
 
     _write(rules, directory, HELD_SUFFIX)
-    return replace(state, held_at=now, held_version=rules.version, held_patches=len(rules.patches))
+    return replace(
+        state,
+        held_at=now,
+        held_version=rules.version,
+        held_patches=len(rules.patches),
+        held_digest=_whole(rules),
+    )
+
+
+def held(state: State, directory: Path = STATE) -> Rules | None:
+    """The version the state says is held, or None: also when the files are of another.
+
+    They are written before the state, so a pass that died between the two
+    left a version nobody was shown (review 2026-12-22, V03).
+    """
+
+    if state.held_at is None:
+        return None
+    rules = _read(directory, HELD_SUFFIX)
+    return rules if rules is not None and _whole(rules) == state.held_digest else None
+
+
+def nothing_held(state: State) -> State:
+    return replace(state, held_at=None, held_version="", held_patches=0, held_digest="")
 
 
 def release_held(directory: Path = STATE) -> None:
@@ -326,9 +365,9 @@ def accept_requested(state: State, now: str, directory: Path = STATE) -> State:
         asked = path.read_bytes().decode("ascii", "replace")
     except FileNotFoundError:
         return state
-    held = _read(directory, HELD_SUFFIX)
-    if held is not None and same_moment(state.held_at, asked):
-        state = keep(held, state, now, directory)
+    waiting = held(state, directory)
+    if waiting is not None and same_moment(state.held_at, asked):
+        state = keep(waiting, state, now, directory)
         write_state(state, directory)
     path.unlink(missing_ok=True)
     return state

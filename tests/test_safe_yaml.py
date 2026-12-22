@@ -159,17 +159,17 @@ class OversizedIntegers(unittest.TestCase):
                 config._secure_yaml(path, require_secure=False)
             with self.assertRaisesRegex(cert_registry.RegistryError, path.name):
                 cert_registry.read_document(path)
-            with self.assertRaisesRegex(yaml.YAMLError, path.name):
+            with self.assertRaisesRegex(config.ConfigError, path.name):
                 golden.network(root)
             with (
                 mock.patch.object(dns, "files") as files,
-                self.assertRaisesRegex(yaml.YAMLError, "dns-providers.yaml"),
+                self.assertRaisesRegex(dns.ProviderCatalogError, "dns-providers.yaml"),
             ):
                 files.return_value.joinpath.return_value.read_text.return_value = self.bad.decode()
                 dns.load_full_catalog()
-            with self.assertRaisesRegex(yaml.YAMLError, path.name):
+            with self.assertRaisesRegex(ndes.NdesServerError, path.name):
                 ndes._require_profile_key(path)
-            with self.assertRaisesRegex(yaml.YAMLError, path.name):
+            with self.assertRaisesRegex(ndes.NdesServerError, path.name):
                 ndes._remove("example.com", used_by=[], policy_path=path, ca_directory=root)
             with (
                 mock.patch.object(ndes, "_require_profile_key"),
@@ -178,14 +178,20 @@ class OversizedIntegers(unittest.TestCase):
                 ),
                 mock.patch.object(ndes, "check_endpoint", return_value="example.com"),
                 mock.patch.object(ndes, "locked"),
-                self.assertRaisesRegex(yaml.YAMLError, path.name),
             ):
-                ndes.add("example.com", ["a" * 64], policy_path=path, ca_directory=root)
+                with self.assertRaisesRegex(ndes.NdesServerError, path.name):
+                    ndes.add("example.com", ["a" * 64], policy_path=path, ca_directory=root)
+                self.assertEqual(list(root.iterdir()), [path])
+                existing = ndes.ca_file("example.com", b"test", root)
+                existing.write_bytes(b"test")
+                with self.assertRaisesRegex(ndes.NdesServerError, path.name):
+                    ndes.add("example.com", ["a" * 64], policy_path=path, ca_directory=root)
+                self.assertEqual(existing.read_bytes(), b"test")
             policy = mock.Mock(
                 cluster_file=path, config_root=root, publish_root=root, validation_certs_root=root
             )
             runtime = mock.Mock(clusters={})
-            with self.assertRaisesRegex(yaml.YAMLError, path.name):
+            with self.assertRaisesRegex(nodes.EnrollmentError, path.name):
                 cd.plan_add(
                     policy,
                     runtime,
@@ -195,7 +201,7 @@ class OversizedIntegers(unittest.TestCase):
                     tools=mock.Mock(),
                 )
             runtime.clusters["alpha"] = mock.Mock()
-            with self.assertRaisesRegex(yaml.YAMLError, path.name):
+            with self.assertRaisesRegex(nodes.EnrollmentError, path.name):
                 cd.remove(policy, runtime, cluster="alpha")
         from collections.abc import Callable
 
@@ -205,7 +211,7 @@ class OversizedIntegers(unittest.TestCase):
             lambda: nodes.clusters_without(self.bad, "alpha", "node-a"),
         )
         for edit in edits:
-            with self.subTest(edit), self.assertRaisesRegex(yaml.YAMLError, "clusters"):
+            with self.subTest(edit), self.assertRaisesRegex(nodes.EnrollmentError, "clusters"):
                 edit()
 
     def test_netplan_and_block_reader(self) -> None:

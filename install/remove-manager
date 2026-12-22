@@ -202,7 +202,17 @@ def read_yaml(host: Host, name: str) -> Any:
     try:
         return safe_yaml.load(path.read_text(encoding="utf-8"))
     except Exception as exc:
-        raise Unreadable(f"{name} cannot be read: {exc}") from exc
+        if isinstance(exc, OSError):
+            why = str(exc)
+        elif hasattr(safe_yaml, "failure"):
+            why = safe_yaml.failure(exc)
+        elif isinstance(exc, UnicodeDecodeError):
+            why = "not UTF-8 text"
+        else:
+            # CLI 1.4.0 has no failure formatter. Only a mark is safe to quote.
+            mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
+            why = f"not valid YAML at line {mark.line + 1}" if mark else "not valid YAML"
+        raise Unreadable(f"{name} cannot be read: {why}") from exc
 
 
 def sysusers(host: Host) -> tuple[list[str], list[str]]:

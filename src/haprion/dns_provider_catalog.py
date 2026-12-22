@@ -26,6 +26,8 @@ from importlib.resources import files
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+import yaml
+
 from haprion import address_ranges, safe_yaml
 
 PROVIDER_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
@@ -336,9 +338,11 @@ def _provider(value: object, location: str) -> DNSProvider:
 
 
 def load_full_catalog() -> Catalog:
-    document = safe_yaml.load(
-        files("haprion").joinpath("dns-providers.yaml").read_text(), source="dns-providers.yaml"
-    )
+    try:
+        text = files("haprion").joinpath("dns-providers.yaml").read_text(encoding="utf-8")
+        document = safe_yaml.load(text, source="dns-providers.yaml")
+    except (UnicodeError, yaml.YAMLError) as exc:
+        raise ProviderCatalogError(f"dns-providers.yaml: {safe_yaml.failure(exc)}") from exc
     root = _mapping(document, "catalogue")
     _exact(root, {"schema_version", "providers", "not_offered"}, "catalogue")
     if root["schema_version"] != 1 or type(root["schema_version"]) is not int:

@@ -53,7 +53,6 @@ from haprion import (
     file_state,
     node_enrollment,
     node_publish,
-    safe_yaml,
     tls_policy,
 )
 from haprion.change_journal import FileChange as Change
@@ -78,6 +77,7 @@ from haprion.node_enrollment import (
     Enrollment,
     EnrollmentError,
     Locations,
+    cluster_document,
 )
 
 ARCHIVE = ".removed"
@@ -930,7 +930,7 @@ def plan_add(
     )
 
     clusters_before = _read(policy.cluster_file)
-    document = safe_yaml.load(clusters_before, source=str(policy.cluster_file))
+    document = cluster_document(clusters_before, source=str(policy.cluster_file))
     document["clusters"][spec.cluster] = _cluster_entry(
         policy,
         spec,
@@ -1141,7 +1141,7 @@ def remove(
     target = runtime.clusters[cluster]
 
     clusters_before = _read(policy.cluster_file)
-    document = safe_yaml.load(clusters_before, source=str(policy.cluster_file))
+    document = cluster_document(clusters_before, source=str(policy.cluster_file))
     del document["clusters"][cluster]
     clusters_after = yaml.safe_dump(document, sort_keys=False).encode()
     registry_before = _read(policy.certificate_registry)

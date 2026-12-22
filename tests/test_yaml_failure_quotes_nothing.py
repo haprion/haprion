@@ -10,17 +10,19 @@ held to it here, with LibYAML's parser and with PyYAML's own.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import importlib
 import io
 import json
-import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import yaml
 
@@ -28,18 +30,20 @@ from haprion import (
     cert_registry,
     cluster_settings,
     config,
+    dns_provider_catalog,
+    golden,
     managed_network,
+    ndes_servers,
+    node_enrollment,
     path_lists,
     proxy_model,
     reservations,
     restore_plan,
-    restore_source,
     safe_yaml,
 )
 from haprion.cli import block_api_helper, network_apply, objects_apply
 from haprion.cli import cluster_settings as cluster_settings_command
-from tests.restore_fixture import FILES, build
-from tests.test_restore_plan import TARGET
+from tests.test_removal import MANAGER
 from tests.test_server_state_command import HelperFixture, commit
 
 HIDDEN = "Xq7mPw4zLk"
@@ -74,11 +78,11 @@ def parser(libyaml: bool) -> Iterator[None]:
         importlib.reload(safe_yaml)
 
 
-def in_file(read: Callable[[Path], object]) -> Callable[[str], object]:
-    def run(text: str) -> object:
+def in_file(read: Callable[[Path], object]) -> Callable[[bytes], object]:
+    def run(data: bytes) -> object:
         with tempfile.TemporaryDirectory() as raw:
-            path = Path(raw) / "file.yaml"
-            path.write_text(text)
+            path = Path(raw) / golden.NETWORK
+            path.write_bytes(data)
             return read(path)
 
     return run
@@ -92,45 +96,187 @@ def _failure(text: str) -> object:
     return None
 
 
-def _netplan(text: str) -> object:
-    work = Path(tempfile.mkdtemp())
-    try:
-        netplan = "/etc/netplan/50-cloud-init.yaml"
-        source = restore_source.read(build(work, files={**FILES, netplan: (text, 0o600)}))
-        return restore_plan.build(source, "new_vm", TARGET)
-    finally:
-        shutil.rmtree(work)
+def _netplan(data: bytes) -> object:
+    with (
+        mock.patch.object(
+            restore_plan, "_netplan_files", return_value=[mock.Mock(path="netplan.yaml")]
+        ),
+        mock.patch.object(restore_plan, "content", return_value=data),
+    ):
+        return restore_plan._network(mock.Mock(), mock.Mock(), None)
 
 
-READERS: dict[str, Callable[[str], object]] = {
-    "safe_yaml.failure": _failure,
-    "proxy object": lambda text: proxy_model.read_document("shop", text.encode()),
-    "managed network": lambda text: managed_network.load_document(
-        text.encode(), ownership_vip="192.0.2.20", location="managed/network.yaml"
+def _block(data: bytes) -> object:
+    with mock.patch.multiple(
+        block_api_helper,
+        load_policy=mock.Mock(),
+        load_runtime_config=mock.Mock(),
+        resolve_head=mock.Mock(return_value=("main", "head")),
+        read_tree_files=mock.Mock(return_value={str(config.NETWORK_FILE): data}),
+        find_object=mock.Mock(),
+        managed_proxies=mock.Mock(),
+        blocking=mock.Mock(),
+    ):
+        return block_api_helper.prepare(
+            "alpha", "shop", policy_path=Path("policy.yaml"), require_secure=False
+        )
+
+
+def _catalog(path: Path) -> object:
+    with mock.patch.object(dns_provider_catalog, "files") as files:
+        files.return_value.joinpath.return_value = path
+        return dns_provider_catalog.load_full_catalog()
+
+
+def _remove(path: Path) -> object:
+    with mock.patch.object(sys, "path", sys.path.copy()):
+        return MANAGER.read_yaml(mock.Mock(path=mock.Mock(return_value=path)), path.name)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+with mock.patch.object(sys, "path", [*sys.path, str(ROOT / "ui/src")]):
+    tool_answer = importlib.import_module("haprion_ui.tool_answer")
+
+
+READERS: dict[tuple[str, str], tuple[type[Exception], Callable[[bytes], object]]] = {
+    ("src/haprion/proxy_model.py", "read_document"): (
+        proxy_model.ModelError,
+        lambda data: proxy_model.read_document("shop", data),
     ),
-    "cluster settings": lambda text: cluster_settings.load_document(text.encode()),
-    "path list snapshot": lambda text: path_lists.load_snapshot(text.encode()),
-    "reservations": lambda text: reservations.load_reservations(text.encode()),
-    "runtime policy": in_file(lambda path: config._secure_yaml(path, require_secure=False)),
-    "certificate registry": in_file(cert_registry.read_document),
-    "a node's Netplan file": _netplan,
+    ("src/haprion/managed_network.py", "load_document"): (
+        config.ConfigError,
+        lambda data: managed_network.load_document(
+            data, ownership_vip="192.0.2.20", location="managed/network.yaml"
+        ),
+    ),
+    ("src/haprion/cluster_settings.py", "load_document"): (
+        config.ConfigError,
+        cluster_settings.load_document,
+    ),
+    ("src/haprion/path_lists.py", "load_snapshot"): (config.ConfigError, path_lists.load_snapshot),
+    ("src/haprion/reservations.py", "_load"): (
+        reservations.ReservationError,
+        reservations.load_reservations,
+    ),
+    ("src/haprion/config.py", "_secure_yaml"): (
+        config.ConfigError,
+        in_file(lambda path: config._secure_yaml(path, require_secure=False)),
+    ),
+    ("src/haprion/cert_registry.py", "read_document"): (
+        cert_registry.RegistryError,
+        in_file(cert_registry.read_document),
+    ),
+    ("src/haprion/restore_plan.py", "_network"): (restore_plan.PlanError, _netplan),
+    ("src/haprion/cli/block_api_helper.py", "prepare"): (block_api_helper.Refused, _block),
+    ("src/haprion/node_enrollment.py", "cluster_document"): (
+        node_enrollment.EnrollmentError,
+        lambda data: node_enrollment.cluster_document(data),
+    ),
+    ("src/haprion/ndes_servers.py", "_read_policy"): (
+        ndes_servers.NdesServerError,
+        in_file(lambda path: ndes_servers._read_policy(path)),
+    ),
+    ("src/haprion/golden.py", "network"): (
+        config.ConfigError,
+        in_file(lambda path: golden.network(path.parent)),
+    ),
+    ("src/haprion/dns_provider_catalog.py", "load_full_catalog"): (
+        dns_provider_catalog.ProviderCatalogError,
+        in_file(_catalog),
+    ),
+    ("install/remove-manager", "read_yaml"): (MANAGER.Unreadable, in_file(_remove)),
+    ("ui/src/haprion_ui/tool_answer.py", "read_yaml_file"): (
+        tool_answer.ToolError,
+        in_file(lambda path: tool_answer.read_yaml_file(path, 10000)),
+    ),
+}
+EXEMPT = {
+    ("src/haprion/safe_yaml.py", "load"): "The parser supplies errors to the readers.",
+    (
+        "ui/src/haprion_ui/api_token_apply.py",
+        "blocking_objects",
+    ): "Unreadable objects are silently skipped.",
 }
 
 
 class ARefusalSaysTheLineAndNothingTheFileHolds(unittest.TestCase):
+    def test_inventory(self) -> None:
+        found = set()
+        for folder in ("src/haprion", "ui/src/haprion_ui", "install"):
+            for path in (ROOT / folder).rglob("*"):
+                if not path.is_file() or path.suffix not in ("", ".py"):
+                    continue
+                data = path.read_bytes()
+                if not path.suffix and b"python" not in data.partition(b"\n")[0]:
+                    continue
+                tree = ast.parse(data)
+                parents = {
+                    child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+                }
+                for call in ast.walk(tree):
+                    if not isinstance(call, ast.Call):
+                        continue
+                    name = ast.unparse(call.func)
+                    if name not in {
+                        "safe_yaml.load",
+                        "yaml.load",
+                        "yaml.safe_load",
+                        "yaml.load_all",
+                        "yaml.safe_load_all",
+                        "yaml.compose",
+                        "yaml.parse",
+                    }:
+                        continue
+                    owner: ast.AST = call
+                    while owner in parents and not isinstance(
+                        owner, (ast.FunctionDef, ast.AsyncFunctionDef)
+                    ):
+                        owner = parents[owner]
+                    found.add((str(path.relative_to(ROOT)), getattr(owner, "name", "<module>")))
+        self.assertEqual(found, set(READERS) | set(EXEMPT))
+
+    def test_old_release(self) -> None:
+        with mock.patch.object(safe_yaml, "failure"):
+            del safe_yaml.failure
+            for data, why in [
+                (DOCUMENTS["an alias"].encode(), "not valid YAML at line 2"),
+                (b"n: " + b"9" * 5000, "not valid YAML"),
+                (b"\xff", "not UTF-8 text"),
+            ]:
+                with self.assertRaises(MANAGER.Unreadable) as raised:
+                    in_file(_remove)(data)
+                self.assertEqual(str(raised.exception), f"{golden.NETWORK} cannot be read: {why}")
+
     def test_every_reader_with_both_parsers(self) -> None:
+        cases = {
+            key: (value.encode(), f"not valid YAML at line {LINES[key]}")
+            for key, value in DOCUMENTS.items()
+        }
+        cases["large number"] = (
+            f"{HIDDEN}: ".encode() + b"9" * 5000,
+            "not valid YAML: a value that cannot be read",
+        )
+        cases["encoding"] = (f"first: 1\n{HIDDEN}: ".encode() + b"\xff", "not UTF-8 text at line 2")
+        cases["multibyte"] = (
+            "# Åtkomst för drift — ändra inte\nname: é\nemoji: 😀\nb: \x01x\n".encode(),
+            "not valid YAML at line 4",
+        )
         for libyaml in (True, False):
-            for reader, read in READERS.items():
-                for what, text in DOCUMENTS.items():
-                    if what == "a key twice" and reader == "a node's Netplan file":
-                        continue  # read as netplan reads it: a key given twice is accepted
-                    with self.subTest(libyaml=libyaml, reader=reader, document=what):
-                        with parser(libyaml), self.assertRaises(Exception) as raised:
-                            read(text)
-                        message = str(raised.exception)
-                        self.assertNotIn(HIDDEN, message)
-                        self.assertNotIn(ALIAS, message)
-                        self.assertIn(f"not valid YAML at line {LINES[what]}", message)
+            with parser(libyaml):
+                for reader, (error, read) in READERS.items():
+                    for what, (data, why) in cases.items():
+                        if what == "a key twice" and read is _netplan:
+                            continue  # Netplan accepts repeated keys.
+                        with self.subTest(libyaml=libyaml, reader=reader, document=what):
+                            with self.assertRaises(error) as raised:
+                                read(data)
+                            message = str(raised.exception)
+                            self.assertNotIn(HIDDEN, message)
+                            self.assertNotIn(ALIAS, message)
+                            if what == "encoding" and read is _block:
+                                self.assertIn("not valid YAML", message)
+                            else:
+                                self.assertIn(why, message)
 
     def test_the_line_is_the_characters_whatever_is_written_before_it(self) -> None:
         """LibYAML counts bytes and PyYAML characters; the line is neither's offset."""
@@ -148,15 +294,6 @@ class ARefusalSaysTheLineAndNothingTheFileHolds(unittest.TestCase):
                         str(raised.exception),
                         "not valid YAML at line 4: found a character a YAML document may not hold",
                     )
-
-    def test_every_reader_says_the_line_after_multibyte_text(self) -> None:
-        text = "# Åtkomst för drift — ändra inte\nname: é\nemoji: \U0001f600\nb: \x01x\n"
-        for libyaml in (True, False):
-            for reader, read in READERS.items():
-                with self.subTest(libyaml=libyaml, reader=reader):
-                    with parser(libyaml), self.assertRaises(Exception) as raised:
-                        read(text)
-                    self.assertIn("not valid YAML at line 4", str(raised.exception))
 
     def test_an_error_with_only_a_context_mark_keeps_its_line(self) -> None:
         mark = yaml.Mark("document", 0, 6, 0, None, 0)

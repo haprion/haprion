@@ -16,8 +16,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from haprion import cluster_settings, file_state, ipvs_config, rsyslog_forward, safe_yaml
-from haprion.config import AbuseProtection, UnknownHost, Vip
+from haprion.config import AbuseProtection, ConfigError, UnknownHost, Vip
 from haprion.generate import generate
 from haprion.geo import Countries
 from haprion.path_lists import Patterns
@@ -60,7 +62,10 @@ def network(case: Path) -> tuple[dict[str, Vip], str]:
     path = case / NETWORK
     if not file_state.exists(path):
         return dict(DEFAULT_VIPS), "main"
-    document = safe_yaml.load(path.read_text(), source=str(path))
+    try:
+        document = safe_yaml.load(path.read_text(encoding="utf-8"), source=str(path))
+    except (UnicodeError, yaml.YAMLError) as exc:
+        raise ConfigError(f"{path}: {safe_yaml.failure(exc)}") from exc
     vips = {
         name: Vip(
             name=name,

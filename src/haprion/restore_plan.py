@@ -322,7 +322,7 @@ def _text(source: RestoreSource, entry: Entry) -> str:
     try:
         return content(source, entry).decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise PlanError(f"{entry.path} is not UTF-8 text") from exc
+        raise PlanError(f"{entry.path} is {safe_yaml.failure(exc)}") from exc
 
 
 def _netplan_files(source: RestoreSource) -> list[Entry]:

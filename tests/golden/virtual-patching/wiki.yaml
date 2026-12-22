@@ -1,0 +1,19 @@
+schema: 1
+name: wiki
+hostnames: [wiki.example.com]
+listen:
+  protocol: http
+waf:
+  mode: off
+  virtual_patching: block
+routes:
+  - path: /
+    backend: pages
+backends:
+  pages:
+    balance: roundrobin
+    health:
+      type: disabled
+    servers:
+      - host: 198.51.100.11
+        port: 8080

@@ -952,6 +952,8 @@ class TheWafEngineNamesAreTheGenerators(unittest.TestCase):
             "http-request unset-var(txn.coraza.action)",
             "http-request set-var(txn.coraza.app) str(other)",
             "http-request send-spoe-group coraza coraza-req",
+            "http-request unset-var(txn.vpatch.action)",
+            "http-request send-spoe-group vpatch vpatch-req",
         ):
             with self.subTest(line):
                 self.assertEqual(fate(line), REFUSED_FATE)
@@ -997,7 +999,7 @@ class TheGeneratorSVariablesAreReadNotWritten(unittest.TestCase):
         from haprion import generate
 
         named = set(re.findall(r"txn\.[a-z_]+", Path(generate.__file__).read_text()))
-        self.assertEqual(named - {"txn.coraza"}, advanced.GENERATED_VARIABLES)
+        self.assertEqual(named - {"txn.coraza", "txn.vpatch"}, advanced.GENERATED_VARIABLES)
 
 
 class WhatShowsOrChangesOtherObjectsIsRefused(unittest.TestCase):

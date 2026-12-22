@@ -1528,13 +1528,18 @@ def _waf_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:
 
     Its SPOE engine, and the `txn.coraza.*` variables its verdict is read
     from: a line that set, cleared or sent them could make the engine's answer
-    say something it did not.
+    say something it did not. Virtual patching's the same (B628).
     """
 
-    if keyword == ("filter",) and tokens[1:2] == ["spoe"] and "coraza" in tokens:
-        return "the coraza SPOE engine is the WAF engine's, set on the object's form"
+    if keyword == ("filter",) and tokens[1:2] == ["spoe"]:
+        if "coraza" in tokens:
+            return "the coraza SPOE engine is the WAF engine's, set on the object's form"
+        if "vpatch" in tokens:
+            return "the vpatch SPOE engine is virtual patching's, set on the object's form"
     if any("txn.coraza." in word or word == "coraza-req" for word in tokens):
         return "the txn.coraza variables are the WAF engine's answer, set by the generator"
+    if any("txn.vpatch." in word or word == "vpatch-req" for word in tokens):
+        return "the txn.vpatch variables are virtual patching's answer, set by the generator"
     return ""
 
 

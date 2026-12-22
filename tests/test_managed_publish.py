@@ -451,6 +451,26 @@ class TheWafLayerTravelsWithTheRelease(unittest.TestCase):
         self.assertIn("waf/coraza.yaml", artifact)
         self.assertIn("waf/crs/rules/REQUEST-901-INITIALIZATION.conf", artifact)
 
+    def test_virtual_patching_alone_needs_no_rule_set(self) -> None:
+        """B628: its two files go out, and nothing asks for the package it does not use."""
+
+        def unread() -> crs.RuleSet:
+            raise AssertionError("read the rule set for a cluster that does not use it")
+
+        files = self.publish(
+            PROXY.replace(b"routes:", b"waf: {mode: 'off', virtual_patching: block}\nroutes:"),
+            rule_set=unread,
+        )
+
+        self.assertEqual(
+            sorted(name for name in files if name.startswith("managed/waf/")),
+            ["managed/waf/vpatch-spoe.conf", "managed/waf/vpatch.yaml"],
+        )
+        artifact = build_node_artifact(
+            {**files, "core/haproxy.cfg": b"global\n", "manual/reservations.yaml": b"{}\n"}
+        )
+        self.assertIn("waf/vpatch.yaml", artifact)
+
     def test_an_exception_s_counter_is_the_installed_rule_s_text(self) -> None:
         """B273: read before generating, so the counter copies the rule as installed."""
 

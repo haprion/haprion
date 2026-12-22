@@ -115,12 +115,14 @@ KEEPALIVED_ALLOWED_SUFFIX = ".conf"
 # The WAF engine's layer (B229, B233), for the same reason again: nothing in it
 # is HAProxy configuration `-f` may load - the SPOE file is named by the
 # frontends' filter line, the rest is the engine's. One writer, generated whole
-# on every publish; held to its shapes like every managed layer.
+# on every publish; held to its shapes like every managed layer. Virtual
+# patching's two files lie beside them (B628); its rules are not part of a
+# release.
 #
 WAF_LAYER = "managed/waf"
 WAF_TARGET = "waf"
 WAF_NAME = re.compile(
-    r"^(coraza\.yaml|spoe\.conf|crs/crs-setup\.conf|crs/VERSION"
+    r"^(coraza\.yaml|spoe\.conf|vpatch\.yaml|vpatch-spoe\.conf|crs/crs-setup\.conf|crs/VERSION"
     r"|crs/rules/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(conf|data)"
     r"|crs/plugins/[a-z0-9]{1,32}-rule-exclusions-(config|before|after)\.conf)$"
 )

@@ -1185,6 +1185,7 @@ RULE_GROUPS: Mapping[str, str] = {
     "body-limit": "limits",
     "body-unbounded": "limits",
     "crs": "waf",
+    "vpatch": "waf",
     "waf-body": "waf",
     "waf-engine": "waf",
     "dynamic-block": "blocked",

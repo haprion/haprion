@@ -83,6 +83,7 @@ from haprion.proxy_model import (
     DynamicBlock,
     Health,
     Hsts,
+    PatchException,
     PathLimit,
     Proxy,
     Route,
@@ -223,6 +224,12 @@ WAF_IDENTITY = "cluster-waf"
 WAF_SPOE_ENGINE = "coraza"
 WAF_SPOE_GROUP = "coraza-req"
 #
+# The one name the engine takes a request under. A message called anything else
+# it passes over without an error or an answer, and the request with it
+# (measured 26-12-22), so both engines' files use it.
+#
+SPOE_MESSAGE = "coraza-req"
+#
 # The engine's answer to a name it does not know. An object's application is
 # named after the object, which cannot begin with `_`; a HAProxy process still
 # finishing connections after a reload may name an object that has just been
@@ -230,6 +237,31 @@ WAF_SPOE_GROUP = "coraza-req"
 # The default inspects nothing - the object it would have inspected is gone.
 #
 WAF_UNKNOWN_APPLICATION = "_unknown"
+#
+# Virtual patching (B618, B628): the same kind of engine in a process of its
+# own, so that its rules can be replaced several times a day without the rule
+# set being compiled again, and so that one of the two going down leaves the
+# other. Its names are its own throughout - the SPOE engine, and with it the
+# `txn.vpatch.*` variables; the backend; the port. The rules are not part of
+# the release: the node fetches them beside its blocklists, and a pattern that
+# matches nothing is a warning in the engine, not an error.
+#
+VPATCH_RULES = "/etc/haproxy/vpatch"
+VPATCH_ENGINE_PORT = 9522
+VPATCH_BACKEND = f"{PREFIX}-vpatch-engine"
+VPATCH_SPOE_ENGINE = "vpatch"
+VPATCH_SPOE_GROUP = "vpatch-req"
+#
+# On a record virtual patching gave no answer for. Under `waf-engine`, which
+# is the prefix every reader matches an unanswered inspection on.
+#
+VPATCH_UNANSWERED = "waf-engine/virtual-patching"
+#
+# What the published rules are tagged with, before their own name: the tag is
+# the only thing that stays when a rule is changed, since its numbers are made
+# from its content.
+#
+VPATCH_TAG = "crowdsec-crowdsecurity/"
 
 #
 # Where a node keeps the certificates it may serve. Part of the node-side
@@ -453,7 +485,15 @@ HTTP_TRAFFIC_LOG_FORMAT = (
     # its own log puts on every rule it matched, so the WAF page can tell what
     # was found in this request (migration 0052, B234).
     #
-    '%(waf_id)[var(txn.coraza.id),bytes(0,96)]"'
+    "%(waf_id)[var(txn.coraza.id),bytes(0,96)] "
+    #
+    # The same from virtual patching (B628): the rule that met the request -
+    # one, since the engine stops at the first - its error code, and its
+    # transaction ID.
+    #
+    "%(vpatch_rule)[var(txn.vpatch.ruleid)] "
+    "%(vpatch_error)[var(txn.vpatch.error),lower,add(0)] "
+    '%(vpatch_id)[var(txn.vpatch.id),bytes(0,96)]"'
 )
 #
 # Which node wrote the record, in the record (B287). One line per request now
@@ -778,9 +818,13 @@ def generate(
     if settings.metrics is not None or peers or globals_:
         files[CLUSTER_FILE] = _cluster_file(settings, peers, node_addresses, globals_)
     guarded = [proxy for proxy in ordered if proxy.inspected is not None]
+    patched = [proxy for proxy in ordered if proxy.patched is not None]
     if guarded:
         _refuse_loopback_port(WAF_ENGINE_PORT, "the WAF engine", settings, reservations)
-        files[WAF_FILE] = _waf_backend_file()
+    if patched:
+        _refuse_loopback_port(VPATCH_ENGINE_PORT, "virtual patching", settings, reservations)
+    if guarded or patched:
+        files[WAF_FILE] = _waf_backend_file(guarded=bool(guarded), patched=bool(patched))
     for vip, proxy in placed:
         files[f"{OBJECT_BAND}-{proxy.name}.cfg"] = _object_file(
             proxy,
@@ -810,7 +854,10 @@ def generate(
             **_country_files(ordered, countries),
             **_path_list_files(ordered, path_lists or {}),
         },
-        waf_files=_waf_files(guarded, rule_definitions or {}, waf_plugins or {}),
+        waf_files={
+            **_waf_files(guarded, rule_definitions or {}, waf_plugins or {}),
+            **_vpatch_files(patched),
+        },
         tls_files={tls_policy.DH_PARAMS_FILE: tls_policy.FFDHE2048} if serves_tls else {},
         dns_files=dns.files,
         rsyslog_files=rsyslog_forward.render(settings.log_targets, traffic_logging=traffic_logging),
@@ -838,8 +885,8 @@ def _refuse_loopback_port(
         )
 
 
-def _waf_backend_file() -> str:
-    """Where HAProxy reaches the engine: one SPOP server on loopback.
+def _waf_backend_file(*, guarded: bool, patched: bool) -> str:
+    """Where HAProxy reaches each engine in use: one SPOP server on loopback.
 
     Not health-checked, on purpose. A check marks the engine down until it has
     answered twice - measured 2026-10-02: an engine started a moment after
@@ -855,19 +902,23 @@ def _waf_backend_file() -> str:
     0.6 ms down and the same verdicts up).
     """
 
-    engine = Server(host="127.0.0.1", port=WAF_ENGINE_PORT)
-    return _lines(
-        HEADER,
-        [
+    engines = []
+    if guarded:
+        engines.append((WAF_BACKEND, WAF_ENGINE_PORT, "engine"))
+    if patched:
+        engines.append((VPATCH_BACKEND, VPATCH_ENGINE_PORT, "vpatch"))
+    lines: list[str] = []
+    for backend, port, identity in engines:
+        engine = Server(host="127.0.0.1", port=port)
+        lines += [
             "",
-            f"backend {WAF_BACKEND}",
-            f"    guid {_own_backend_guid(WAF_BACKEND)}",
+            f"backend {backend}",
+            f"    guid {_own_backend_guid(backend)}",
             "    mode spop",
             "    retries 0",
-            f"    server engine 127.0.0.1:{WAF_ENGINE_PORT}"
-            f" guid {server_guid(WAF_IDENTITY, 'engine', engine)}",
-        ],
-    )
+            f"    server engine 127.0.0.1:{port} guid {server_guid(WAF_IDENTITY, identity, engine)}",
+        ]
+    return _lines(HEADER, lines)
 
 
 #
@@ -1488,40 +1539,105 @@ def _waf_files(
         ]
         applications.append(_waf_application(proxy.name, directives))
     applications.append(_waf_application(WAF_UNKNOWN_APPLICATION, ["SecRuleEngine Off"]))
-    configuration = "\n".join(
-        [
-            *HEADER,
-            f"bind: 127.0.0.1:{WAF_ENGINE_PORT}",
-            "log_level: info",
-            "log_file: /dev/stdout",
-            "log_format: json",
-            f"default_application: {WAF_UNKNOWN_APPLICATION}",
-            "applications:",
-            *applications,
-        ]
-    )
-    spoe = _lines(
+    return {
+        "coraza.yaml": _engine_file(WAF_ENGINE_PORT, applications),
+        "spoe.conf": _spoe_file(
+            WAF_SPOE_ENGINE, WAF_SPOE_GROUP, WAF_BACKEND, " exportRuleIDs=bool(true)"
+        ),
+    }
+
+
+def _vpatch_files(patched: Sequence[Proxy]) -> dict[str, str]:
+    """`vpatch.yaml` and its SPOE configuration: virtual patching, one application per object.
+
+    The base settings and the refusals of what could not be read are the rule
+    set's (WAF_BASE, WAF_PARSE): a request made unreadable would otherwise
+    carry an attack past these rules as it would past those. The exceptions
+    come before the rules, since each is a rule that takes the patch away for
+    the requests it covers. By the tag and not by the number, which changes
+    with the rule; the whole chain goes, and the tag is compared whole
+    (measured 26-12-22: letting `vpatch-A-1` through leaves `vpatch-A-10`).
+    """
+
+    if not patched:
+        return {}
+    applications = []
+    for proxy in patched:
+        assert proxy.waf is not None  # noqa: S101 - `patched` holds only these
+        applications.append(
+            _waf_application(
+                proxy.name,
+                [
+                    *WAF_BASE,
+                    *WAF_PARSE,
+                    *_patch_exception_directives(proxy.waf.patch_exceptions),
+                    f"Include {VPATCH_RULES}/*.conf",
+                ],
+            )
+        )
+    applications.append(_waf_application(WAF_UNKNOWN_APPLICATION, ["SecRuleEngine Off"]))
+    return {
+        "vpatch.yaml": _engine_file(VPATCH_ENGINE_PORT, applications),
+        "vpatch-spoe.conf": _spoe_file(VPATCH_SPOE_ENGINE, VPATCH_SPOE_GROUP, VPATCH_BACKEND),
+    }
+
+
+def _patch_exception_directives(exceptions: Sequence[PatchException]) -> list[str]:
+    lines: list[str] = []
+    for exception in exceptions:
+        action = f"ctl:ruleRemoveByTag={VPATCH_TAG}{exception.patch}"
+        if not exception.paths:
+            number = WAF_EXCEPTION_FIRST_ID + len(lines)
+            lines.append(f'SecAction "id:{number},phase:1,pass,nolog,t:none,{action}"')
+        for path in exception.paths:
+            number = WAF_EXCEPTION_FIRST_ID + len(lines)
+            lines.append(
+                f'SecRule REQUEST_FILENAME "{_waf_path_operator(path)}" "id:{number},phase:1,'
+                f'pass,nolog,t:none,t:urlDecodeUni,t:normalisePath,{action}"'
+            )
+    return lines
+
+
+def _engine_file(port: int, applications: Sequence[str]) -> str:
+    """One engine's own configuration, for its applications."""
+
+    lines = [
+        *HEADER,
+        f"bind: 127.0.0.1:{port}",
+        "log_level: info",
+        "log_file: /dev/stdout",
+        "log_format: json",
+        f"default_application: {WAF_UNKNOWN_APPLICATION}",
+        "applications:",
+        *applications,
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _spoe_file(engine: str, group: str, backend: str, more: str = "") -> str:
+    """What HAProxy sends one engine, and the prefix its answer's variables get."""
+
+    return _lines(
         HEADER,
         [
             "",
-            f"[{WAF_SPOE_ENGINE}]",
-            f"spoe-agent {WAF_SPOE_ENGINE}-agent",
-            f"    groups {WAF_SPOE_GROUP}",
-            f"    option var-prefix {WAF_SPOE_ENGINE}",
+            f"[{engine}]",
+            f"spoe-agent {engine}-agent",
+            f"    groups {group}",
+            f"    option var-prefix {engine}",
             "    option set-on-error error",
             "    timeout processing 500ms",
-            f"    use-backend {WAF_BACKEND}",
+            f"    use-backend {backend}",
             "",
-            f"spoe-message {WAF_SPOE_GROUP}",
-            "    args app=var(txn.coraza.app) id=var(txn.coraza.request) src-ip=src "
+            f"spoe-message {SPOE_MESSAGE}",
+            f"    args app=var(txn.{engine}.app) id=var(txn.{engine}.request) src-ip=src "
             "src-port=src_port dst-ip=dst dst-port=dst_port method=method path=path query=query version=req.ver "
-            "headers=req.hdrs body=req.body exportRuleIDs=bool(true)",
+            f"headers=req.hdrs body=req.body{more}",
             "",
-            f"spoe-group {WAF_SPOE_GROUP}",
-            f"    messages {WAF_SPOE_GROUP}",
+            f"spoe-group {group}",
+            f"    messages {SPOE_MESSAGE}",
         ],
     )
-    return {"coraza.yaml": configuration + "\n", "spoe.conf": spoe}
 
 
 def _waf_application(name: str, directives: Sequence[str]) -> str:
@@ -2781,6 +2897,14 @@ def _frontend_file(
                 if any(
                     proxy.inspected is not None and role == "serve" for _, proxy, role in members
                 )
+                else ()
+            ),
+            *(
+                (
+                    f"    filter spoe engine {VPATCH_SPOE_ENGINE} "
+                    f"config {WAF_DIRECTORY}/vpatch-spoe.conf",
+                )
+                if any(proxy.patched is not None and role == "serve" for _, proxy, role in members)
                 else ()
             ),
             f"    timeout client {TIMEOUT_CLIENT}",
@@ -4116,7 +4240,7 @@ def _waf_body_rules(waf: Waf, host: str, large: str | None) -> list[str]:
     )
     lines: list[str] = []
     for condition in conditions:
-        if waf.mode == "block":
+        if waf.refusing:
             lines += [
                 f"    http-request set-var(txn.rule) str(waf-body:deny) if {condition}",
                 f"    http-request deny deny_status 413 if {condition}",
@@ -4137,20 +4261,22 @@ WAF_BODY_SHORT = "{ req.body_size,sub(txn.waf_body) gt 0 }"
 
 
 def _waf_rules(proxy: Proxy, host: str) -> list[str]:
-    """Ask the engine about the request, then decide on its answer (B232).
+    """Ask each engine the object uses about the request, then decide on its answer (B232).
 
     After the access rules, so what they refuse never costs an inspection,
     and before routing. The body is waited for - up to a second, and up to
-    the buffer - so the engine reads a form as well as a query. The engine
-    always judges as if it blocked; whether its verdict refuses is `mode`,
-    here, so changing it changes HAProxy's configuration and nothing else.
+    the buffer - so the engine reads a form as well as a query. An engine
+    always judges as if it blocked; whether its verdict refuses is `mode` (or
+    `virtual_patching`), here, so changing it changes HAProxy's configuration
+    and nothing else.
+
+    Virtual patching first: it costs a fraction of what the rule set does, and
+    a request it refuses is named by the vulnerability it was for.
     """
 
-    waf = proxy.inspected
-    if waf is None:
+    waf = proxy.waf
+    if waf is None or not (waf.inspecting or waf.patching):
         return []
-    verdict = "{ var(txn.coraza.action) -m str deny }"
-    failed = "{ var(txn.coraza.error) -m found }"
     acl_lines, large = _waf_large_body(proxy, waf)
     lines = [
         f"    http-request wait-for-body time 1s if {host}",
@@ -4165,8 +4291,79 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
     if large is not None:
         marked = f"{host} {WAF_BODY_SHORT}" + (f" {large}" if large else "")
         lines.append(f"    http-request set-header {WAF_BODY_CUT} 1 if {marked}")
-    lines += [
-        f"    http-request set-var(txn.coraza.app) str({proxy.name}) if {host}",
+    if waf.patching:
+        lines += _vpatch_rules(proxy.name, waf, host)
+    observe: list[str] = []
+    if waf.inspecting:
+        found, observe = _crs_rules(proxy.name, waf, host)
+        lines += found
+    if large is not None:
+        lines.append(f"    http-request del-header {WAF_BODY_CUT} if {host}")
+    #
+    # After the engines' answers: a record whose engine did not answer says so
+    # first, a refused body names itself whatever was logged before, and what
+    # only the observed level found comes last.
+    #
+    return [*lines, *_waf_body_rules(waf, host, large), *observe]
+
+
+def _waf_client_left(engine: str) -> str:
+    """The client left before `engine` answered: HAProxy's own code, read as its number."""
+
+    return f"{{ var(txn.{engine}.error),lower,add(0) -m int {SPOE_INTERRUPT} }}"
+
+
+def _vpatch_rules(name: str, waf: Waf, host: str) -> list[str]:
+    """Virtual patching's part of `_waf_rules` (B628).
+
+    `on_engine_error` is one choice for both engines, and it is about a
+    request nothing judged. Where the rule set blocks as well, a request
+    virtual patching did not answer for is still judged by it, so it goes on:
+    logged as unanswered, and refused only if the rule set refuses it or does
+    not answer either.
+
+    A client that left is refused by closing the connection, as `_crs_rules`
+    explains.
+    """
+
+    blocks = waf.virtual_patching == "block"
+    failed = "{ var(txn.vpatch.error) -m found }"
+    left = _waf_client_left(VPATCH_SPOE_ENGINE)
+    lines = [
+        f"    http-request set-var(txn.vpatch.app) str({name}) if {host}",
+        #
+        # `v` where the rule set's has its level: the ID is all the engine's
+        # log says about whose request a match was, and which engine found it.
+        #
+        f'    http-request set-var-fmt(txn.vpatch.request) "{name}.v.%[uuid]" if {host}',
+        f"    http-request send-spoe-group {VPATCH_SPOE_ENGINE} {VPATCH_SPOE_GROUP} if {host}",
+        *_verdict(
+            f"{host} {{ var(txn.vpatch.action) -m str deny }}",
+            "vpatch",
+            "deny" if blocks else "log",
+        ),
+    ]
+    if blocks:
+        lines += [
+            f"    http-request set-var(txn.rule) str({WAF_INTERRUPTED}:deny) if {host} {left}",
+            f"    http-request reject if {host} {left}",
+        ]
+    else:
+        lines += _verdict(f"{host} {left}", WAF_INTERRUPTED, "log")
+    refuses = blocks and waf.on_engine_error == "deny" and waf.mode != "block"
+    lines += _verdict(
+        f"{host} {failed}", VPATCH_UNANSWERED, "deny" if refuses else "log", status=503
+    )
+    return lines
+
+
+def _crs_rules(name: str, waf: Waf, host: str) -> tuple[list[str], list[str]]:
+    """The rule set's part of `_waf_rules`, and what goes last of all: the observed level's name."""
+
+    verdict = "{ var(txn.coraza.action) -m str deny }"
+    failed = "{ var(txn.coraza.error) -m found }"
+    lines = [
+        f"    http-request set-var(txn.coraza.app) str({name}) if {host}",
         #
         # The engine takes this as its transaction ID, puts it on every rule it
         # logs and hands it back as txn.coraza.id - and its log names no
@@ -4175,12 +4372,10 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
         # of a rule above it was observed, not counted (B557), and stays so
         # after the level is raised.
         #
-        f'    http-request set-var-fmt(txn.coraza.request) "{proxy.name}.p{waf.paranoia}.%[uuid]"'
+        f'    http-request set-var-fmt(txn.coraza.request) "{name}.p{waf.paranoia}.%[uuid]"'
         f" if {host}",
         f"    http-request send-spoe-group {WAF_SPOE_ENGINE} {WAF_SPOE_GROUP} if {host}",
     ]
-    if large is not None:
-        lines.append(f"    http-request del-header {WAF_BODY_CUT} if {host}")
     lines += _verdict(f"{host} {verdict}", "crs", "deny" if waf.mode == "block" else "log")
     observe: list[str] = []
     if waf.observe is not None:
@@ -4211,7 +4406,7 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
     # sample is typed boolean (see the traffic log format), so it is turned
     # into its number before it is compared.
     #
-    left = f"{{ var(txn.coraza.error),lower,add(0) -m int {SPOE_INTERRUPT} }}"
+    left = _waf_client_left(WAF_SPOE_ENGINE)
     #
     # A client that left is refused by closing the connection, `reject`, and
     # not by the 503: nobody receives that, and it reads as an outage. Not
@@ -4261,12 +4456,7 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
         else:
             lines += _verdict(f"{host} {left}", WAF_INTERRUPTED, "log")
         lines += _verdict(f"{host} {failed}", "waf-engine", "log")
-    #
-    # After the engine's answer: a record whose engine did not answer says so
-    # first, a refused body names itself whatever was logged before, and what
-    # only the observed level found comes last.
-    #
-    return [*lines, *_waf_body_rules(waf, host, large), *observe]
+    return lines, observe
 
 
 def _message(proxy: Proxy, message: str) -> str:

@@ -71,6 +71,9 @@ LONGEST = {
     "waf_score": 20,
     "waf_error": 20,
     "waf_id": 96,
+    "vpatch_rule": 20,
+    "vpatch_error": 20,
+    "vpatch_id": 96,
 }
 
 

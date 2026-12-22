@@ -300,6 +300,53 @@ class TheWafLayerIsValidatedByTheEngine(unittest.TestCase):
         [command] = calls
         self.assertIn("MemoryMax=728M", command)
 
+    def test_virtual_patching_is_checked_by_its_own_engine_and_needs_it(self) -> None:
+        """B628: a unit of its own, over the candidate's file, whose rules are the node's."""
+
+        calls: list[list[str]] = []
+
+        def ran(command: list[str]) -> tuple[int, str]:
+            calls.append(command)
+            return 0, ""
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "waf").mkdir()
+            (root / "waf" / "vpatch.yaml").write_text("x")
+            engine = root / "vpatch-spoa"
+            with (
+                mock.patch.object(candidate_validation, "_run_unit", ran),
+                mock.patch.object(candidate_validation, "VPATCH_ENGINE", str(engine)),
+            ):
+                refused = candidate_validation.validate_in_sandbox(root, "1111")
+                engine.write_text("")
+                passed = candidate_validation.validate_in_sandbox(root, "1111")
+        self.assertFalse(refused.valid)
+        self.assertIn("haprion-vpatch-spoa", refused.diagnostics)
+        self.assertTrue(passed.valid)
+        self.assertEqual(calls[-1][-3:], ["-validate", "-config", "/candidate/waf/vpatch.yaml"])
+        self.assertIn("--unit=haprion-validation-1111-vpatch", calls[-1])
+
+    def test_the_node_s_rules_are_not_looked_for_on_the_manager(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw) / "candidate"
+            candidate_validation.materialize_candidate(
+                parse_candidate(
+                    {
+                        "files": {
+                            **self.FILES,
+                            "waf/vpatch.yaml": "      Include /etc/haproxy/vpatch/*.conf\n",
+                        }
+                    }
+                ),
+                root,
+                certificate_ids=(),
+                validation_certificate=b"",
+            )
+            self.assertIn(
+                b"Include /candidate/vpatch/*.conf", (root / "waf" / "vpatch.yaml").read_bytes()
+            )
+
     def test_rules_without_the_engine_on_the_manager_are_refused(self) -> None:
         calls: list[list[str]] = []
 

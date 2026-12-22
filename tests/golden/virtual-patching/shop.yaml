@@ -1,0 +1,24 @@
+schema: 1
+name: shop
+hostnames: [shop.example.com]
+listen:
+  protocol: http
+waf:
+  mode: block
+  virtual_patching: block
+  patch_exceptions:
+    - patch: vpatch-CVE-2000-0001
+      paths: [/search, "/files/*/raw"]
+    - patch: vpatch-CVE-2000-0002
+  large_bodies: [/upload]
+routes:
+  - path: /
+    backend: web
+backends:
+  web:
+    balance: roundrobin
+    health:
+      type: disabled
+    servers:
+      - host: 198.51.100.10
+        port: 8080

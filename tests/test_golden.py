@@ -136,7 +136,7 @@ class EveryBackendCarriesAGuid(unittest.TestCase):
                     self.assertEqual(_backends_without_guid(text), [])
 
     def test_the_waf_engine_backend_has_one(self) -> None:
-        text = generate_module._waf_backend_file()
+        text = generate_module._waf_backend_file(guarded=True, patched=False)
 
         self.assertEqual(len(_backend_guids(text)), 1)
         #

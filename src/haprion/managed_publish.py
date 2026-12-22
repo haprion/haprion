@@ -311,18 +311,22 @@ def managed_files(
             for name, content in generated.map_files.items()
         }
     )
-    if generated.waf_files:
+    result.update(
+        {
+            f"{WAF_PREFIX}{name}": content.encode("utf-8")
+            for name, content in generated.waf_files.items()
+        }
+    )
+    #
+    # The rule set goes with its engine's file: a release that only uses
+    # virtual patching has none, and does not need the package (B628).
+    #
+    if "coraza.yaml" in generated.waf_files:
         if rules is None:
             raise ConfigError(
                 "objects use the WAF engine and the rule set is not installed on the manager: "
                 "install the haprion-crs package"
             )
-        result.update(
-            {
-                f"{WAF_PREFIX}{name}": content.encode("utf-8")
-                for name, content in generated.waf_files.items()
-            }
-        )
         result.update({f"{WAF_PREFIX}crs/{name}": content for name, content in rules.files.items()})
     result.update(
         {

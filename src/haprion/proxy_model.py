@@ -1258,6 +1258,14 @@ class Waf:
     application's ordinary requests - on this object only. A body no parser
     claims is then read whole, as the plugin expects, rather than as form
     fields (B573).
+
+    `virtual_patching` is the second protection (B618, B628): published rules
+    for known vulnerabilities in named products, run in an engine process of
+    their own. Each of the two is chosen by itself, so either works without
+    the other; `mode`, `paranoia`, `observe`, `exceptions` and `application`
+    are the rule set's alone, `on_engine_error` and `large_bodies` are shared.
+    A virtual patch is let through by name (`patch_exceptions`), not by
+    number: the numbers change whenever the rule does.
     """
 
     mode: str = "log"
@@ -1267,11 +1275,23 @@ class Waf:
     large_bodies: tuple[str, ...] = ()
     observe: int | None = None
     application: str | None = None
+    virtual_patching: str = "off"
+    patch_exceptions: tuple[PatchException, ...] = ()
 
     @property
     def inspecting(self) -> bool:
-        """Whether the engine sees the object's requests: `off` keeps settings, not inspection."""
+        """Whether the rule set sees the object's requests: `off` keeps settings, not inspection."""
         return self.mode != "off"
+
+    @property
+    def patching(self) -> bool:
+        """Whether virtual patching sees the object's requests."""
+        return self.virtual_patching != "off"
+
+    @property
+    def refusing(self) -> bool:
+        """Whether either protection refuses what it finds, rather than logging it."""
+        return "block" in (self.mode, self.virtual_patching)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1292,6 +1312,25 @@ class WafException:
     at: str = ""
     reason: str = ""
     """Why the traffic is let through, as whoever let it through wrote it."""
+
+
+@dataclass(frozen=True, slots=True)
+class PatchException:
+    """One virtual patch let through on this object (B628).
+
+    `patch` is the rule's name in the collection it comes from
+    (`vpatch-CVE-2026-0001`), which stays through every update of the rule and
+    is matched whole. `paths`, `by`, `at` and `reason` are as a
+    `WafException`'s. There is no field: a virtual patch is a chain that reads
+    several parts of a request, and leaving one out would change what the rest
+    of it means.
+    """
+
+    patch: str
+    paths: tuple[str, ...] = ()
+    by: str = ""
+    at: str = ""
+    reason: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1434,6 +1473,11 @@ class Proxy:
     def inspected(self) -> Waf | None:
         """The settings the engine applies, or None where it does not see the object."""
         return self.waf if self.waf is not None and self.waf.inspecting else None
+
+    @property
+    def patched(self) -> Waf | None:
+        """The object's WAF settings when virtual patching sees its requests, else None."""
+        return self.waf if self.waf is not None and self.waf.patching else None
 
     max_path_length: int | None = None
     max_query_length: int | None = None
@@ -3236,6 +3280,7 @@ RESERVED_RULE_NAMES = (
     "body-limit",
     "body-unbounded",
     "crs",
+    "vpatch",
     "waf-engine",
     "path-dots",
     "path-chars",
@@ -3761,6 +3806,12 @@ WAF_RULE_IDS = range(900000, 1000000)
 # reports. Neither a finding to allow; the traffic record carries them.
 #
 WAF_DECIDING_RULES = (949, 959, 980)
+#
+# A virtual patch's name as its collection gives it (B628), less the
+# collection's own prefix. It goes into the engine's configuration as part of a
+# tag, where a quote, a comma or a space would change what the directive says.
+#
+PATCH_NAME = re.compile(r"^vpatch-[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 MAX_WAF_EXCEPTIONS = 200
 MAX_WAF_EXCEPTION_PATHS = 20
 #
@@ -3923,6 +3974,27 @@ def _waf_exception(value: Any, location: str) -> WafException:
         raise ModelError(f"{location}.field must be text such as ARGS:q")
     if field and (why := waf_field_refusal(field)):
         raise ModelError(f"{location}.field {why}")
+    paths, by, at, reason = _exception_scope(data, location)
+    return WafException(rule=rule, field=field, paths=paths, by=by, at=at, reason=reason)
+
+
+def _patch_exception(value: Any, location: str) -> PatchException:
+    data = _mapping(value, location)
+    _only_keys(data, {"patch", "paths", "by", "at", "reason"}, location)
+    patch = data.get("patch")
+    if not isinstance(patch, str) or PATCH_NAME.fullmatch(patch) is None:
+        raise ModelError(
+            f"{location}.patch must be a virtual patch's name such as vpatch-CVE-2026-0001"
+        )
+    paths, by, at, reason = _exception_scope(data, location)
+    return PatchException(patch=patch, paths=paths, by=by, at=at, reason=reason)
+
+
+def _exception_scope(
+    data: Mapping[str, Any], location: str
+) -> tuple[tuple[str, ...], str, str, str]:
+    """An exception's paths, and who made it, when and why: the same for both protections."""
+
     paths = data.get("paths", [])
     if not isinstance(paths, list) or len(paths) > MAX_WAF_EXCEPTION_PATHS:
         raise ModelError(f"{location}.paths must list at most {MAX_WAF_EXCEPTION_PATHS} paths")
@@ -3945,9 +4017,20 @@ def _waf_exception(value: Any, location: str) -> WafException:
     if not isinstance(at, str) or (at and WAF_EXCEPTION_TIME.fullmatch(at) is None):
         raise ModelError(f"{location}.at must be a UTC time such as 2026-10-03T09:10:00Z")
     reason = _note(data.get("reason", ""), f"{location}.reason")
-    return WafException(
-        rule=rule, field=field, paths=tuple(sorted(checked)), by=by, at=at, reason=reason
-    )
+    return tuple(sorted(checked)), by, at, reason
+
+
+def _waf_mode(data: Mapping[str, Any], key: str, default: str, location: str) -> str:
+    mode = data.get(key, default)
+    #
+    # YAML reads an unquoted `off` as false, and `mode: off` is how a person
+    # writes it. Only false: `true` names no mode.
+    #
+    if mode is False:
+        mode = "off"
+    if mode not in WAF_MODES:
+        raise ModelError(f"{location}.{key} must be one of: {', '.join(WAF_MODES)}")
+    return str(mode)
 
 
 def _waf(value: Any, location: str) -> Waf | None:
@@ -3969,18 +4052,13 @@ def _waf(value: Any, location: str) -> Waf | None:
             "application",
             "exceptions",
             "large_bodies",
+            "virtual_patching",
+            "patch_exceptions",
         },
         location,
     )
-    mode = data.get("mode", "log")
-    #
-    # YAML reads an unquoted `off` as false, and `mode: off` is how a person
-    # writes it. Only false: `true` names no mode.
-    #
-    if mode is False:
-        mode = "off"
-    if mode not in WAF_MODES:
-        raise ModelError(f"{location}.mode must be one of: {', '.join(WAF_MODES)}")
+    mode = _waf_mode(data, "mode", "log", location)
+    patching = _waf_mode(data, "virtual_patching", "off", location)
     on_error = data.get("on_engine_error", WAF_ENGINE_ERROR_DEFAULT)
     if on_error not in WAF_ENGINE_ERRORS:
         raise ModelError(
@@ -4013,6 +4091,19 @@ def _waf(value: Any, location: str) -> Waf | None:
         raise ModelError(
             f"{location}.exceptions lets the same rule through on the same scope twice"
         )
+    listed = data.get("patch_exceptions", [])
+    if not isinstance(listed, list) or len(listed) > MAX_WAF_EXCEPTIONS:
+        raise ModelError(
+            f"{location}.patch_exceptions must list at most {MAX_WAF_EXCEPTIONS} exceptions"
+        )
+    patches = tuple(
+        _patch_exception(item, f"{location}.patch_exceptions[{index}]")
+        for index, item in enumerate(listed)
+    )
+    if len({(e.patch, e.paths) for e in patches}) != len(patches):
+        raise ModelError(
+            f"{location}.patch_exceptions lets the same patch through on the same scope twice"
+        )
     large = data.get("large_bodies", [])
     if not isinstance(large, list) or len(large) > MAX_WAF_EXCEPTION_PATHS:
         raise ModelError(
@@ -4027,13 +4118,15 @@ def _waf(value: Any, location: str) -> Waf | None:
     if len(set(bodies)) != len(bodies):
         raise ModelError(f"{location}.large_bodies names the same path twice")
     return Waf(
-        mode=str(mode),
+        mode=mode,
         on_engine_error=str(on_error),
         paranoia=int(paranoia),
         exceptions=exceptions,
         large_bodies=tuple(sorted(bodies)),
         observe=None if observe is None else int(observe),
         application=None if application is None else str(application),
+        virtual_patching=patching,
+        patch_exceptions=patches,
     )
 
 

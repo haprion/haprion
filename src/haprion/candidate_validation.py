@@ -50,6 +50,12 @@ SHM_STATS_DIRECTORY = "/run/haproxy"
 #
 WAF_ENGINE = "/usr/sbin/coraza-spoa"
 #
+# Virtual patching's engine, from its own package (B628). Its rules are not in
+# the candidate - a node fetches them - so what is checked here is what the
+# candidate carries: the exceptions and the settings around the rules.
+#
+VPATCH_ENGINE = "/usr/sbin/vpatch-spoa"
+#
 # dnsdist, from PowerDNS's repository (B249), for the same one purpose: a dns
 # listener's file dnsdist would not load is refused here. Its check exits 0 on
 # a key it does not know and only warns (`Unknown key, ignored`, measured on
@@ -396,6 +402,8 @@ def materialize_candidate(
             content = content.replace(b"/etc/haproxy/waf/", b"/candidate/waf/")
         if relative == f"{WAF_TARGET}/coraza.yaml":
             content = content.replace(b"/etc/haproxy/waf/", b"/candidate/waf/")
+        if relative == f"{WAF_TARGET}/vpatch.yaml":
+            content = content.replace(b"/etc/haproxy/vpatch/", b"/candidate/vpatch/")
         descriptor = os.open(
             target,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -493,6 +501,9 @@ def _candidate_bytes(candidate_root: Path) -> int:
     )
 
 
+UNIT_SUFFIXES = {"dnsdist": "-dns", "coraza-spoa": "-waf", "vpatch-spoa": "-vpatch"}
+
+
 def sandbox_command(
     candidate_root: Path,
     request_id: str,
@@ -506,7 +517,7 @@ def sandbox_command(
     the same unreviewed candidate, and nothing about it needs more.
     """
 
-    suffix = "" if program is None else ("-dns" if program[0] == DNSDIST else "-waf")
+    suffix = "" if program is None else UNIT_SUFFIXES[Path(program[0]).name]
     unit = f"haprion-validation-{request_id.replace('-', '')}{suffix}"
     properties = (
         "NoNewPrivileges=yes",
@@ -624,7 +635,7 @@ def sandbox_command(
         # host - nine on eight cores. Two are plenty for a check of a tenth of
         # a second, and make the limit above the same on any manager.
         #
-        *((f"Environment=GOMAXPROCS={WAF_GOMAXPROCS}",) if suffix == "-waf" else ()),
+        *((f"Environment=GOMAXPROCS={WAF_GOMAXPROCS}",) if suffix in ("-waf", "-vpatch") else ()),
     )
     command = [
         "/usr/bin/systemd-run",
@@ -716,6 +727,8 @@ def validate_in_sandbox(
     result = _with_room_advice(result)
     if result.valid and file_state.exists(candidate_root / WAF_TARGET / "coraza.yaml"):
         result = _then(result, _waf_engine(candidate_root, request_id))
+    if result.valid and file_state.exists(candidate_root / WAF_TARGET / "vpatch.yaml"):
+        result = _then(result, _vpatch_engine(candidate_root, request_id))
     if result.valid and file_state.exists(candidate_root / DNS_TARGET / "dnsdist.conf"):
         result = _then(result, _dnsdist(candidate_root, request_id))
     return result
@@ -760,6 +773,22 @@ def _waf_engine(candidate_root: Path, request_id: str) -> ValidationResult:
             request_id,
             (WAF_ENGINE, "-validate", "-config", f"/candidate/{WAF_TARGET}/coraza.yaml"),
             memory_max=waf_memory_max(coraza),
+        )
+    )
+
+
+def _vpatch_engine(candidate_root: Path, request_id: str) -> ValidationResult:
+    if not file_state.is_file(Path(VPATCH_ENGINE)):
+        return ValidationResult(
+            valid=False,
+            diagnostics="the candidate uses virtual patching, and its engine is not installed "
+            "on the manager: install the haprion-vpatch-spoa package",
+        )
+    return _sandboxed(
+        sandbox_command(
+            candidate_root,
+            request_id,
+            (VPATCH_ENGINE, "-validate", "-config", f"/candidate/{WAF_TARGET}/vpatch.yaml"),
         )
     )
 

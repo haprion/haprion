@@ -75,7 +75,7 @@ def refresh(
         and (state.held_at is None or vpatch_store.held(state, directory) is not None)
     )
     if kept is not None and not told:
-        state = vpatch_store.describe(state, kept, stamp)
+        state = replace(vpatch_store.describe(state, kept, stamp), etag="")
     asked = replace(state, attempted_at=stamp, failed_at=None, failure="", error="")
     try:
         answer = vpatch_rules.fetch_index(fetch, state.etag if current else "")

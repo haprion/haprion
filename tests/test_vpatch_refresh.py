@@ -417,6 +417,21 @@ class WhatIsNotTaken(Pass):
         self.assertEqual((seen.version, seen.patches, seen.rules), ("17.9", 11, 11))
         self.assertEqual(seen.taken_at, (NOW + 8 * HOUR).isoformat())
 
+    def test_and_after_a_source_that_did_not_answer_in_between(self) -> None:
+        """The name of the index before goes with its rules, or its return is "unchanged"."""
+
+        before = vpatch_store.read_state(self.state)
+        self.refresh(now=NOW + 4 * HOUR)
+        vpatch_store.write_state(before, self.state)
+        del self.hub.patches["vpatch-011"]
+        self.hub.failure = http_answer.NotAnsweredError("unreachable", "the host took too long")
+        self.refresh(now=NOW + 8 * HOUR)
+        self.hub.failure = None
+
+        self.refresh(now=NOW + 9 * HOUR)
+
+        self.assertEqual((self.sent(), self.seen().patches), (self.before, 10))
+
     def test_so_is_a_version_with_the_same_rules_under_another_number(self) -> None:
         del self.hub.patches["vpatch-011"]
         self.hub.version = "17.9"

@@ -323,6 +323,82 @@ class RenewalInvocations(Fixture):
                 self.assertEqual(ran, [])
                 self.assertIn("--one-per-method needs --dry-run", errors.getvalue())
 
+    def renewed(self, answers: list[mock.Mock]) -> tuple[int, int, float, str]:
+        """The gate's dry run against these certbot answers: code, runs, seconds waited, words."""
+
+        waited = 0.0
+        runs = 0
+
+        def certbot(_arguments: tuple[str, ...], **_: object) -> mock.Mock:
+            nonlocal runs
+            runs += 1
+            return answers[min(runs, len(answers)) - 1]
+
+        def pause(seconds: float) -> None:
+            nonlocal waited
+            waited += seconds
+
+        errors = io.StringIO()
+        with (
+            mock.patch.object(
+                cert_renew,
+                "invocations",
+                functools.partial(cert_renew.invocations, require_secure=False),
+            ),
+            mock.patch("os.geteuid", return_value=0),
+            mock.patch.object(cert_renew, "load_policy", return_value=self.policy),
+            mock.patch.object(cert_renew, "load_runtime_config", return_value=self.runtime),
+            mock.patch.object(cert_renew, "RENEWAL_DIRECTORY", self.renewal),
+            mock.patch("subprocess.run", side_effect=certbot),
+            mock.patch("time.sleep", side_effect=pause),
+            mock.patch("time.monotonic", side_effect=lambda: waited),
+            mock.patch.object(cert_renew, "renew_ndes", return_value=False),
+            contextlib.redirect_stderr(errors),
+        ):
+            code = cert_renew.main(["--dry-run", "--one-per-method"])
+        return code, runs, waited, errors.getvalue()
+
+    def test_a_certbot_that_is_busy_is_waited_for(self) -> None:
+        """26-12-22: the timer's own pass ran, and an update took certbot's refusal for a failed proof."""
+
+        busy = mock.Mock(
+            returncode=1, stdout="", stderr="Another instance of Certbot is already running.\n"
+        )
+        done = mock.Mock(returncode=0, stdout="", stderr="")
+
+        code, runs, waited, said = self.renewed([busy, busy, done])
+
+        self.assertEqual(code, exit_codes.OK, said)
+        self.assertEqual(runs, 4)  # example.com three times, legacy.example once
+        self.assertGreater(waited, 0)
+        self.assertEqual(said.count("another certbot is running"), 1)
+
+    def test_a_certbot_that_stays_busy_is_a_failure_in_the_end(self) -> None:
+        busy = mock.Mock(
+            returncode=1, stdout="", stderr="Another instance of Certbot is already running.\n"
+        )
+
+        code, _runs, waited, said = self.renewed([busy])
+
+        self.assertEqual(code, exit_codes.FAILED)
+        # One wait for the whole pass, not one per lineage.
+        self.assertLessEqual(waited, cert_renew.BUSY_WAIT + cert_renew.BUSY_PAUSE)
+        self.assertIn("Another instance of Certbot is already running", said)
+
+    def test_any_other_failure_is_not_tried_again(self) -> None:
+        failed = mock.Mock(returncode=1, stdout="", stderr="the DNS record was not found\n")
+
+        code, runs, waited, _said = self.renewed([failed])
+
+        self.assertEqual((code, runs, waited), (exit_codes.FAILED, 2, 0.0))
+
+    def test_the_timer_keeps_its_time_when_systemd_is_reloaded(self) -> None:
+        """Each reload drew a new time in the twelve hours, and one already past ran at once:
+        in the middle of the update that reloaded (26-12-22)."""
+
+        timer = BASE / "install/platform/examples/haprion-certbot-renew.timer.example"
+        self.assertIn("FixedRandomDelay=true", timer.read_text(encoding="utf-8").splitlines())
+
     def test_the_upgrade_gate_asks_for_one_lineage_per_method(self) -> None:
         step = (BASE / "install/platform/14-platform-certbot").read_text(encoding="utf-8")
         self.assertIn("--dry-run --run-deploy-hooks --one-per-method", step)

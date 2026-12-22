@@ -2,10 +2,14 @@
 Description=Run Haprion certbot renewal twice daily
 
 # The distribution's schedule, kept: twice a day with up to twelve hours of
-# random delay, and a missed run made up after downtime.
+# random delay, and a missed run made up after downtime. The delay is this
+# machine's own and stays: systemd otherwise draws a new one at every
+# daemon-reload, and a time already past runs at once - in the middle of the
+# update that reloaded (26-12-22).
 [Timer]
 OnCalendar=*-*-* 00,12:00:00
 RandomizedDelaySec=43200
+FixedRandomDelay=true
 Persistent=true
 
 [Install]

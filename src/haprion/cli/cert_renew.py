@@ -15,6 +15,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -47,6 +48,15 @@ from haprion.helper_protocol import config_error_code, write_document
 from haprion.ndes_state import request_is_pending
 
 ANSWERS_AS = "cert_renew"
+#
+# Certbot takes one run at a time and refuses the next at once, in these words
+# (certbot 5.12.1, `_internal/lock.py`). Nobody is there to try again when the timer or
+# an update asks, so this waits: as long as one certbot run may take, once for
+# the whole pass.
+#
+BUSY = "Another instance of Certbot is already running"
+BUSY_WAIT = CERTBOT_TIMEOUT
+BUSY_PAUSE = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +227,38 @@ def invocations(
     if one_per_method:
         return representatives(renewals, runtime, renewal_directory)
     return renewals
+
+
+class CertbotRuns:
+    """The pass's certbot runs, each waiting while another certbot holds the lock."""
+
+    def __init__(self) -> None:
+        self._until: float | None = None
+
+    def run(self, invocation: RenewalInvocation) -> tuple[int, str]:
+        """Certbot's exit code and what it said, asked again while another one runs."""
+
+        while True:
+            completed = subprocess.run(  # noqa: S603 - fixed argv plus validated lineage/path
+                invocation.arguments,
+                capture_output=True,
+                text=True,
+                env=dict(invocation.environment),
+                timeout=invocation.timeout,
+                check=False,
+            )
+            output = certbot_output.said(completed.stdout, completed.stderr)
+            if completed.returncode == 0 or BUSY not in output:
+                return completed.returncode, output
+            if self._until is None:
+                self._until = time.monotonic() + BUSY_WAIT
+                print(
+                    f"certbot: another certbot is running; waiting up to {BUSY_WAIT // 60} minutes",
+                    file=sys.stderr,
+                )
+            if time.monotonic() >= self._until:
+                return completed.returncode, output
+            time.sleep(BUSY_PAUSE)
 
 
 def _scrub(text: str, values: Sequence[str]) -> str:
@@ -492,6 +534,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: renewal of {lineage!r} could not be prepared: {problem}", file=sys.stderr)
         where.append(f"certbot {lineage}")
     stood_for = dict(renewals.stands_for)
+    certbot = CertbotRuns()
     for invocation in renewals.commands:
         if invocation.lineage in stood_for:
             print(
@@ -500,19 +543,11 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
         try:
-            completed = subprocess.run(  # noqa: S603 - fixed argv plus validated lineage/path
-                invocation.arguments,
-                capture_output=True,
-                text=True,
-                env=dict(invocation.environment),
-                timeout=invocation.timeout,
-                check=False,
-            )
-            output = certbot_output.said(completed.stdout, completed.stderr)
+            returncode, output = certbot.run(invocation)
             if output:
                 print(_scrub(output, invocation.redactions), file=sys.stderr)
-            failed = failed or completed.returncode != 0
-            if completed.returncode != 0:
+            failed = failed or returncode != 0
+            if returncode != 0:
                 where.append(f"certbot {invocation.lineage}")
         except (OSError, subprocess.TimeoutExpired) as exc:
             print(f"ERROR: renewal of {invocation.lineage!r} could not run: {exc}", file=sys.stderr)

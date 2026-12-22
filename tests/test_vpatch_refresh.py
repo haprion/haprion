@@ -498,6 +498,23 @@ class AMuchSmallerVersion(Pass):
 
         self.assertEqual(self.sent().count("\n"), 3)
 
+    def test_one_held_after_a_pass_that_died_waits_as_any_other(self) -> None:
+        """The state of the rules in force is put right first, so nothing is worked through again."""
+
+        first = self.seen()
+        self.hub.fill(11)
+        self.refresh(now=NOW + 4 * HOUR)
+        vpatch_store.write_state(first, self.state)
+        self.hub.fill(4)
+        self.refresh(now=NOW + 8 * HOUR)
+        self.assertEqual((self.seen().patches, self.seen().held_patches), (11, 4))
+        runs = self.converter.runs
+
+        self.refresh(now=NOW + 12 * HOUR)
+
+        self.assertEqual(self.seen().held_at, (NOW + 8 * HOUR).isoformat())
+        self.assertEqual(self.converter.runs, runs)
+
     def test_the_patches_coming_back_end_the_wait(self) -> None:
         self.refresh(now=NOW + 4 * HOUR)
         self.hub.fill(10)

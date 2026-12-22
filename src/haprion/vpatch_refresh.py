@@ -68,12 +68,14 @@ def refresh(
     # The index is asked for whole unless it was worked through, by this
     # converter, and what came of it is still here and is what the state says.
     #
+    told = kept is not None and vpatch_store.described(state, kept)
     current = (
         state.prepared_by == by
-        and kept is not None
-        and vpatch_store.described(state, kept)
+        and told
         and (state.held_at is None or vpatch_store.held(state, directory) is not None)
     )
+    if kept is not None and not told:
+        state = vpatch_store.describe(state, kept, stamp)
     asked = replace(state, attempted_at=stamp, failed_at=None, failure="", error="")
     try:
         answer = vpatch_rules.fetch_index(fetch, state.etag if current else "")
@@ -86,7 +88,7 @@ def refresh(
     worked = replace(asked, etag=answer.etag, prepared_by=by)
     if vpatch_rules.shrank(kept, new):
         return vpatch_store.hold(new, worked, stamp, directory)
-    if kept is not None and kept == new and vpatch_store.described(state, kept):
+    if kept is not None and kept == new:
         vpatch_store.release_held(directory)
         return replace(vpatch_store.nothing_held(worked), fetched_at=stamp)
     return replace(vpatch_store.keep(new, worked, stamp, directory), fetched_at=stamp)

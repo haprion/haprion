@@ -264,6 +264,19 @@ def described(state: State, rules: Rules) -> bool:
     return state.taken_at is not None and state.digest == _whole(rules)
 
 
+def describe(state: State, rules: Rules, now: str) -> State:
+    """The state of these rules in force."""
+
+    return replace(
+        state,
+        version=rules.version,
+        taken_at=now,
+        digest=_whole(rules),
+        patches=len(rules.patches),
+        rules=sum(len(patch.ids) for patch in rules.patches),
+    )
+
+
 def keep(rules: Rules, state: State, now: str, directory: Path = STATE) -> State:
     """Put `rules` in force; the state that says so. Nothing is held after it.
 
@@ -288,14 +301,7 @@ def keep(rules: Rules, state: State, now: str, directory: Path = STATE) -> State
         )
     _write(rules, directory, "")
     release_held(directory)
-    return replace(
-        nothing_held(state),
-        version=rules.version,
-        taken_at=now,
-        digest=_whole(rules),
-        patches=len(rules.patches),
-        rules=sum(len(patch.ids) for patch in rules.patches),
-    )
+    return describe(nothing_held(state), rules, now)
 
 
 def kept(directory: Path = STATE) -> Rules | None:

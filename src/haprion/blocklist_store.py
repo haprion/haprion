@@ -461,10 +461,24 @@ def held_path(name: str, *, directory: Path = STATE) -> Path:
     return directory / f"{blocklists.checked_name(name)}{HELD_SUFFIX}"
 
 
-def hold(name: str, networks: tuple[blocklists.Network, ...], *, directory: Path = STATE) -> None:
+#
+# The first line of a held file, a comment to a list's reader: the time its
+# state names it by. A file of an earlier release has none.
+#
+HELD_LINE = "# held at "
+
+
+def hold(
+    name: str,
+    networks: tuple[blocklists.Network, ...],
+    held_at: str,
+    *,
+    directory: Path = STATE,
+) -> None:
     """Keep a version too far from the last good one beside it, until it is accepted (A3)."""
 
-    atomic_file.write(held_path(name, directory=directory), blocklists.render(networks), mode=0o600)
+    content = f"{HELD_LINE}{held_at}\n".encode("ascii") + blocklists.render(networks)
+    atomic_file.write(held_path(name, directory=directory), content, mode=0o600)
 
 
 def release_held(name: str, *, directory: Path = STATE) -> None:
@@ -532,10 +546,9 @@ def accept_held(name: str, *, directory: Path = STATE) -> int | None:
     The state says the list was fetched when the held version was, so the
     refresh that follows sends it on and the next fetch compares with it.
 
-    None also when the file is not the version the state describes: it is
-    written before the state, so a pass that died between the two left one
-    nobody was shown (review 2026-12-22, V03). A file already made the kept
-    list is this same step, stopped before its state was written.
+    None also when the file is not the version the state names: it is written
+    before the state, so a pass that died between the two left one nobody was
+    shown (review 2026-12-22, V03).
     """
 
     path = held_path(name, directory=directory)
@@ -551,11 +564,8 @@ def accept_held(name: str, *, directory: Path = STATE) -> int | None:
         raise StoreError(f"the held list of {name} is not a list: {exc}") from exc
     states = read_state(directory=directory)
     state = states.get(name, ListState())
-    before = kept(name, directory=directory)
-    shown = len(networks) == state.held_entries and (
-        before is None or blocklists.grew_too_far(before, networks) == state.held_reach
-    )
-    if not shown and before != networks:
+    first = body.split(b"\n", 1)[0].decode("ascii", "replace")
+    if first.startswith(HELD_LINE) and first.removeprefix(HELD_LINE) != state.held_at:
         return None
     keep(name, networks, directory=directory)
     states[name] = replace(

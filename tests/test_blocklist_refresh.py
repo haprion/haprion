@@ -360,22 +360,26 @@ class AVersionThatGrowsTooFarIsHeld(_PassCase):
 
         held_at = self.held().states["crowdsec"].held_at
         assert held_at is not None
-        two = self.BIG.splitlines(keepends=True)[:2]
-        for others in (
-            [b"203.0.113.0/26\n", b"203.0.113.128/26\n"],
-            [b"203.0.113.0/25\n"],  # as many entries, and another reach
-        ):
-            with self.subTest(others=others):
-                body = b"".join([*two, *others])
-                blocklist_store.hold(
-                    "crowdsec", blocklists.parse(body).networks, directory=self.state
-                )
-                blocklist_store.request_accept("crowdsec", held_at, directory=self.state)
+        # The time alone tells two versions apart: they can be as long, and reach as far.
+        other = blocklists.parse(self.BIG).networks
+        after = (self.later + dt.timedelta(hours=1)).isoformat()
+        blocklist_store.hold("crowdsec", other, after, directory=self.state)
+        blocklist_store.request_accept("crowdsec", held_at, directory=self.state)
 
-                state = self._run(_stored(every=1), now=self.later).states["crowdsec"]
+        state = self._run(_stored(every=1), now=self.later).states["crowdsec"]
 
-                self.assertEqual(self._file("beta"), self.SMALL)
-                self.assertEqual(state.held_at, held_at)
+        self.assertEqual(self._file("beta"), self.SMALL)
+        self.assertEqual(state.held_at, held_at)
+
+    def test_a_version_held_by_an_earlier_release_is_accepted(self) -> None:
+        held_at = self.held().states["crowdsec"].held_at
+        assert held_at is not None
+        blocklist_store.held_path("crowdsec", directory=self.state).write_bytes(self.BIG)
+        blocklist_store.request_accept("crowdsec", held_at, directory=self.state)
+
+        self._run(_stored(every=1), now=self.later)
+
+        self.assertEqual(self._file("beta"), self.BIG)
 
     def test_an_accept_stopped_before_its_state_is_finished(self) -> None:
         held_at = self.held().states["crowdsec"].held_at

@@ -136,7 +136,7 @@ def fetch_one(
     )
     grew = blocklists.grew_too_far(kept, parsed.networks) if kept is not None else ""
     if grew:
-        blocklist_store.hold(name, parsed.networks, directory=state_directory)
+        blocklist_store.hold(name, parsed.networks, stamp, directory=state_directory)
         return replace(
             previous,
             attempted_at=stamp,

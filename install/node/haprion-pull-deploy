@@ -106,11 +106,12 @@ log() {
 # One file put in force: written beside its destination and renamed over it, so
 # one that could not be written whole never replaces the one there. Each step is
 # asked about: a function called in a condition - `if !`, `||` - runs without
-# `set -e`, all the way down (review 2026-12-22, V01).
+# `set -e`, all the way down (review 2026-12-22, V01). `-T`: a directory in the
+# file's place is a failure, not somewhere to put it.
 #
 replace_file() {
     local source="$1" dest="$2"
-    install -o root -g root -m 644 "$source" "${dest}.new" && mv -f "${dest}.new" "$dest" && return 0
+    install -T -o root -g root -m 644 "$source" "${dest}.new" && mv -Tf "${dest}.new" "$dest" && return 0
     rm -f "${dest}.new"
     log "ERROR: ${dest} could not be written."
     return 1
@@ -313,7 +314,7 @@ stage_keepalived_conf() {
     if ! { install -d -o root -g root -m 755 "${KEEPALIVED_CONF%/*}" \
         && printf '%s\n' "$rendered" > "${KEEPALIVED_CONF}.new" \
         && chmod 644 "${KEEPALIVED_CONF}.new" \
-        && mv -f "${KEEPALIVED_CONF}.new" "$KEEPALIVED_CONF"; }; then
+        && mv -Tf "${KEEPALIVED_CONF}.new" "$KEEPALIVED_CONF"; }; then
         rm -f "${KEEPALIVED_CONF}.new" ${backup:+"$backup"}
         log "ERROR: ${KEEPALIVED_CONF} could not be written."
         return 1
@@ -1042,7 +1043,7 @@ if [[ -s "$PENDING" ]]; then
 fi
 
 mark_pending() {
-    printf '%s\n%s\n' "$RUNNING" "$1" > "${PENDING}.new" && mv -f "${PENDING}.new" "$PENDING"
+    printf '%s\n%s\n' "$RUNNING" "$1" > "${PENDING}.new" && mv -Tf "${PENDING}.new" "$PENDING"
 }
 
 #

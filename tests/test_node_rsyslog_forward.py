@@ -93,6 +93,17 @@ class TheForwardingStep(unittest.TestCase):
         self.assertEqual(self.record.read_text(), "")
         self.assertEqual(self.files(), ["forward.conf"])
 
+    def test_a_directory_in_the_file_s_place_is_a_failure(self) -> None:
+        self.installed.unlink()
+        self.installed.mkdir()
+
+        code, output = self.run_step("sync_rsyslog_forward")
+
+        self.assertEqual(code, 1)
+        self.assertIn("could not be written", output)
+        self.assertEqual(list(self.installed.iterdir()), [])
+        self.assertEqual(self.record.read_text(), "")
+
     def test_a_candidate_that_could_not_be_written_is_not_called_valid(self) -> None:
         call = f'validate_rsyslog_candidate "{self.root}/release"'
 

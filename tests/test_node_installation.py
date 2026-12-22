@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from haprion import node_package
+
 SCRIPT = Path(__file__).resolve().parents[1] / "install/node/haprion-node-status"
 INSTALLER = Path(__file__).resolve().parents[1] / "install/04-node-prepare"
 READING = re.compile(r"^def read_installation\(.*?(?=^def run\()", re.DOTALL | re.MULTILINE)
@@ -127,6 +129,9 @@ class NodeInstallationReadingTests(unittest.TestCase):
             for path in (INSTALLER.parent / "node").iterdir()
             if path.is_file() and path.name.startswith("haprion-")
         }
+        # The unit that starts the last of them: no script, and dpkg verifies it.
+        self.assertIn(node_package.PREPARE_UNIT, shipped)
+        shipped.remove(node_package.PREPARE_UNIT)
         left_out = shipped - set(NODE_SCRIPTS)
         self.assertEqual(
             left_out, {"haprion-node-key", "haprion-node-join", "haprion-node-prepare"}

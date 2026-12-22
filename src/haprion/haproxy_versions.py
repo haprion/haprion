@@ -335,10 +335,10 @@ def engine_behind(engine: object, known: object) -> str | None:
     """The version of a node's engine when it is older than `known`, else None.
 
     `engine` is the node status's `waf_engine` or `vpatch_engine`, `known` the
-    newest version of its package the manager knows: installed on it, or published in its apt lists.
-    Nothing is said for an engine that is the same or newer, for one the node
-    does not report (an older status script, or no engine installed), or when
-    the manager names no version.
+    newest version of its package the manager knows: installed on it, or
+    published in its apt lists. Nothing is said for an engine that is the same or
+    newer, for one the node does not report (an older status script, or no
+    engine installed), or when the manager names no version.
     """
 
     if not isinstance(known, str) or not known or not isinstance(engine, Mapping):

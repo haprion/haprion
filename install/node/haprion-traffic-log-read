@@ -104,8 +104,9 @@ MAX_RECORD = 16 * 1024
 RETENTION_DAYS = 14
 #
 # Both engines, the rule set's and virtual patching's (B628), log into a journal
-# namespace of their own (the packages' units) that this account may read and nothing else (04-node-prepare). A cursor is
-# journald's own position; journalctl validates it, this only bounds its form.
+# namespace of their own (the packages' units) that this account may read and
+# nothing else (04-node-prepare). A cursor is journald's own position;
+# journalctl validates it, this only bounds its form.
 #
 WAF_REQUEST = re.compile(r"^waf (-|[A-Za-z0-9=;_-]{1,512})$")
 WAF_NAMESPACE = "haprion-waf"

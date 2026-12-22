@@ -2,16 +2,17 @@
 
 The terminal's way to four things under *Settings*: who may ask `/status/`
 (*External monitoring*), the feature switches, how often the virtual patches
-are fetched, and sign-in through an OIDC provider. Each section is optional, and a section the file leaves out is left
-as it is. What is stored is read first and only what differs is written, so
-the same file twice changes nothing.
+are fetched, and sign-in through an OIDC provider. Each section is optional,
+and a section the file leaves out is left as it is. What is stored is read
+first and only what differs is written, so the same file twice changes nothing.
 
 Every write goes through the code the web's own pages use: the address list
 through `attention.access_list` and `db.set_status_access`, a switch through
 `feature_switch.switch` (with its refusals and its jobs), the virtual patches
-through `vpatch_form`, and the provider through `oidc_web.parse`, the OIDC helper's Verify and the
-row's own guards - sign-in through the provider turns on only at settings that
-passed Verify, and only with an active break-glass admin.
+through `vpatch_form`, and the provider through `oidc_web.parse`, the OIDC
+helper's Verify and the row's own guards - sign-in through the provider turns
+on only at settings that passed Verify, and only with an active break-glass
+admin.
 
 The client secret cannot be compared: the interface keeps it sealed against a
 key only the OIDC helper holds. It is therefore sealed and stored when none is

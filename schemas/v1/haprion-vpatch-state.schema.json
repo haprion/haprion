@@ -160,7 +160,8 @@
                   "name",
                   "label",
                   "description",
-                  "cves"
+                  "cves",
+                  "changed_at"
                 ],
                 "properties": {
                   "name": {
@@ -180,6 +181,10 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "changed_at": {
+                    "$ref": "#/$defs/time",
+                    "description": "When this manager got the patch, or got it changed; null for one of the first version it fetched."
                   }
                 },
                 "additionalProperties": false

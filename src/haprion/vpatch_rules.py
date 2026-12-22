@@ -26,7 +26,7 @@ import tempfile
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -486,7 +486,12 @@ def prepare(found: Listing, state_directory: Path, *, fetch: Fetch, convert: Con
     with tempfile.TemporaryDirectory(prefix=".source-", dir=state_directory) as name:
         directory = Path(name)
         _lay_out(found, cache, directory)
-        return read_document(convert(directory), found.version)
+        rules = read_document(convert(directory), found.version)
+    sums = {item.name.rpartition("/")[2]: item.sha256 for item in found.patches}
+    return replace(
+        rules,
+        patches=tuple(replace(patch, source=sums.get(patch.name, "")) for patch in rules.patches),
+    )
 
 
 def shrank(kept: Rules | None, new: Rules) -> bool:

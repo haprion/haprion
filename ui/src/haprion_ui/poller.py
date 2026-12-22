@@ -1303,6 +1303,7 @@ def record_vpatch_state(pool: Any, completed: Any, *, asked: str, at: datetime) 
                     label=entry["label"],
                     description=entry["description"],
                     cves=list(entry["cves"]),
+                    changed_at=when(entry["changed_at"]),
                 )
                 for entry in listed
             ]

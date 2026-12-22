@@ -190,6 +190,33 @@ class ANewVersion(Pass):
         self.assertEqual(self.seen().fetched_at, (NOW + 4 * HOUR).isoformat())
         self.assertEqual(self.seen().taken_at, NOW.isoformat())
 
+    def test_a_patch_says_when_it_came_or_changed_and_not_when_it_was_there_from_the_start(
+        self,
+    ) -> None:
+        def changed() -> dict[str, str]:
+            kept = vpatch_store.kept(self.state)
+            assert kept is not None
+            return {patch.name: patch.changed_at for patch in kept.patches if patch.changed_at}
+
+        self.refresh()
+        self.assertEqual(changed(), {})
+
+        first, second = NOW + 4 * HOUR, NOW + 8 * HOUR
+        self.hub.patches["vpatch-001"] = "rule 1, better\n"
+        self.hub.patches["vpatch-new"] = "rule new\n"
+        self.refresh(now=first)
+        self.hub.patches["vpatch-002"] = "rule 2, better\n"
+        self.refresh(now=second)
+
+        self.assertEqual(
+            changed(),
+            {
+                "vpatch-001": first.isoformat(),
+                "vpatch-new": first.isoformat(),
+                "vpatch-002": second.isoformat(),
+            },
+        )
+
     def test_a_field_of_a_later_release_does_not_stop_a_pass_after_a_rollback(self) -> None:
         self.refresh()
         path = self.state / vpatch_store.STATE_FILE

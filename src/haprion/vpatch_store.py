@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -62,6 +62,10 @@ class Patch:
     label: str
     cves: tuple[str, ...]
     ids: tuple[int, ...]
+    source: str = ""
+    """The SHA-256 of the source's file, by which a patch that was changed is told."""
+    changed_at: str | None = field(default=None, compare=False)
+    """When this manager got it, or got it changed; None for one it has had from the start."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +188,9 @@ def patches_of(index: object) -> tuple[Patch, ...]:
             or not all(type(number) is int and 0 < number < 2**32 for number in ids)
         ):
             raise StoreError(f"the index of the rules does not describe {name}")
+        source, changed_at = entry.get("source", ""), entry.get("changed_at")
+        if not isinstance(source, str) or not isinstance(changed_at, str | None):
+            raise StoreError(f"the index of the rules does not describe {name}")
         if seen & set(ids):
             raise StoreError(f"{name} has a rule number another patch has")
         seen.update(ids)
@@ -194,6 +201,8 @@ def patches_of(index: object) -> tuple[Patch, ...]:
                 label=str(entry.get("label") or ""),
                 cves=tuple(cves),
                 ids=tuple(ids),
+                source=source,
+                changed_at=changed_at,
             )
         )
     if len({patch.name for patch in patches}) != len(patches):
@@ -238,8 +247,27 @@ def _read(directory: Path, suffix: str) -> Rules | None:
 
 
 def keep(rules: Rules, state: State, now: str, directory: Path = STATE) -> State:
-    """Put `rules` in force; the state that says so. Nothing is held after it."""
+    """Put `rules` in force; the state that says so. Nothing is held after it.
 
+    The source gives no date for a patch, so the day it came or changed is the
+    day this manager saw it: none for the first version, which came whole.
+    """
+
+    before = kept(directory)
+    if before is not None:
+        had = {patch.name: patch for patch in before.patches}
+        rules = replace(
+            rules,
+            patches=tuple(
+                replace(
+                    patch,
+                    changed_at=had[patch.name].changed_at
+                    if patch.name in had and had[patch.name].source == patch.source
+                    else now,
+                )
+                for patch in rules.patches
+            ),
+        )
     _write(rules, directory, "")
     release_held(directory)
     return replace(

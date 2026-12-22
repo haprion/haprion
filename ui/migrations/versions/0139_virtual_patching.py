@@ -151,11 +151,12 @@ create table public.vpatch_rule (
     description text not null
         constraint vpatch_rule_description_check check (char_length(description) <= 500),
     cves text[] not null
-        constraint vpatch_rule_cves_check check (cardinality(cves) <= 64)
+        constraint vpatch_rule_cves_check check (cardinality(cves) <= 64),
+    changed_at timestamp with time zone
 );
-grant select (name, label, description, cves), insert (name, label, description, cves), delete
+grant select (name, label, description, cves, changed_at), insert (name, label, description, cves, changed_at), delete
    on public.vpatch_rule to app_poller;
-grant select (name, label, description, cves) on public.vpatch_rule to app_web;
+grant select (name, label, description, cves, changed_at) on public.vpatch_rule to app_web;
 """
 
 MATCHES = """

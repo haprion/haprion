@@ -159,8 +159,8 @@ app_poller	update_check	SELECT	attempted_at, checked_at, error, failing_since, l
 app_poller	update_check	UPDATE	attempted_at, checked_at, error, failing_since, latest_tag, latest_url
 app_poller	version_diff	INSERT	cluster, commit, diff
 app_poller	version_diff	SELECT	cluster, commit, diff, recorded_at
-app_poller	vpatch_rule	INSERT	cves, description, label, name
-app_poller	vpatch_rule	SELECT	cves, description, label, name
+app_poller	vpatch_rule	INSERT	changed_at, cves, description, label, name
+app_poller	vpatch_rule	SELECT	changed_at, cves, description, label, name
 app_poller	vpatch_state	INSERT	attempted_at, enabled, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, rules, seen_at, taken_at, version
 app_poller	vpatch_state	SELECT	attempted_at, enabled, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, rules, seen_at, singleton, taken_at, version
 app_poller	vpatch_state	UPDATE	attempted_at, enabled, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, rules, seen_at, taken_at, version
@@ -253,7 +253,7 @@ app_web	status_access	SELECT	added_at, added_by, network
 app_web	traffic_log_read	SELECT	backend, bytes, client, cluster, connect_time, event_id, frontend, host, http, inserted_at, method, node, occurred_at, path, queue_time, request_id, request_number, request_time, response_time, rule, server, server_address, status, termination, tls, total_time, waf_id, waf_rules, waf_score
 app_web	update_check	SELECT	attempted_at, checked_at, failing_since, latest_tag, latest_url
 app_web	version_diff	SELECT	cluster, commit, diff, recorded_at
-app_web	vpatch_rule	SELECT	cves, description, label, name
+app_web	vpatch_rule	SELECT	changed_at, cves, description, label, name
 app_web	vpatch_state	SELECT	attempted_at, enabled, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, rules, seen_at, taken_at, version
 app_web	waf_finding_client	SELECT	client, cluster, field, hour, object, observed, patch, path, rule_id
 app_web	waf_finding_path	SELECT	cluster, field, hour, last_seen, matched, object, observed, patch, path, requests, rule_id

@@ -5296,7 +5296,9 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
     def test_the_poller_s_reading_is_the_web_s_and_patches_left_out_stay(self) -> None:
         rules = [
             db.VpatchRule("vpatch-env-access", "Environment File - Exposure", "Access to .env", []),
-            db.VpatchRule("vpatch-CVE-2026-0001", "Shop - RCE", "One thing", ["CVE-2026-0001"]),
+            db.VpatchRule(
+                "vpatch-CVE-2026-0001", "Shop - RCE", "One thing", ["CVE-2026-0001"], self.now
+            ),
         ]
         later = self.state(attempted_at=self.now + timedelta(hours=4), failure="source", error="x")
         with (

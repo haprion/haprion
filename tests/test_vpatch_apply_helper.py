@@ -191,6 +191,7 @@ class Reading(Fixture):
                 "label": "Shop - RCE",
                 "description": "Detects one thing",
                 "cves": ["CVE-2026-0001"],
+                "changed_at": None,
             },
         )
         self.assertNotIn("SecRule", json.dumps(document))

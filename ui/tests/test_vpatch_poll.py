@@ -35,6 +35,7 @@ STATE: dict[str, Any] = {
             "label": "Shop - RCE",
             "description": "Detects one thing",
             "cves": ["CVE-2026-0001"],
+            "changed_at": "2026-12-22T06:00:02Z",
         }
     ],
 }
@@ -87,8 +88,8 @@ class ThePollerReading(unittest.TestCase):
         self.assertEqual((state.taken_at, state.failure), (TAKEN, "source"))
         self.assertEqual((state.held_version, state.held_patches), ("17.9", 1))
         self.assertEqual(state.held_at, datetime(2026, 12, 22, 10, 0, 2, tzinfo=UTC))
-        self.assertEqual([(rule.name, rule.cves) for rule in rules],
-                         [("vpatch-CVE-2026-0001", ["CVE-2026-0001"])])  # fmt: skip
+        self.assertEqual([(rule.name, rule.cves, rule.changed_at) for rule in rules],
+                         [("vpatch-CVE-2026-0001", ["CVE-2026-0001"], TAKEN)])  # fmt: skip
 
     def test_patches_it_has_are_not_asked_for_again(self) -> None:
         recorded, asked = self.poll(

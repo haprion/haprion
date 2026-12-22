@@ -76,6 +76,7 @@ def result(settings: Settings, state: State, patches: tuple[Patch, ...] | None) 
                 "label": patch.label[:MAX_LABEL],
                 "description": patch.description[:MAX_DESCRIPTION],
                 "cves": list(patch.cves),
+                "changed_at": _time(patch.changed_at),
             }
             for patch in patches
         ],

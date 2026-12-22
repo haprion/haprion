@@ -43,6 +43,8 @@ class VpatchRule:
     label: str
     description: str
     cves: list[str]
+    changed_at: datetime | None = None
+    """When the manager got it, or got it changed; None for one of the first version."""
 
 
 def vpatch_state(connection: Connection[Any]) -> VpatchState | None:
@@ -63,7 +65,7 @@ def vpatch_rules(connection: Connection[Any]) -> list[VpatchRule]:
 
     with connection.cursor(row_factory=class_row(VpatchRule)) as cursor:
         cursor.execute(
-            'select name, label, description, cves from vpatch_rule order by name collate "C"'
+            'select name, label, description, cves, changed_at from vpatch_rule order by name collate "C"'
         )
         return cursor.fetchall()
 
@@ -112,6 +114,10 @@ def record_vpatch(
             return
         cursor.execute("delete from vpatch_rule")
         cursor.executemany(
-            "insert into vpatch_rule (name, label, description, cves) values (%s, %s, %s, %s)",
-            [(rule.name, rule.label, rule.description, rule.cves) for rule in rules],
+            "insert into vpatch_rule (name, label, description, cves, changed_at) "
+            "values (%s, %s, %s, %s, %s)",
+            [
+                (rule.name, rule.label, rule.description, rule.cves, rule.changed_at)
+                for rule in rules
+            ],
         )

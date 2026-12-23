@@ -53,10 +53,13 @@
     try {
       const response = await reading.ask(asked, { limit: window.haproxyUi.BACKGROUND });
       if (!response.ok || response.redirected) throw new Error("no answer");
-      said = { asked, lines: response.json().lines };
-      show(said.lines);
+      const { lines } = response.json();
+      show(lines);
+      said = { asked, lines };
     } catch (error) {
-      if (!window.haproxyUi.superseded(error)) show(["What is left could not be read."]);
+      if (window.haproxyUi.superseded(error)) return;
+      said = { asked, lines: ["What is left could not be read."] };
+      show(said.lines);
     }
   };
   document.addEventListener("change", (event) => {

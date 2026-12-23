@@ -193,27 +193,32 @@ class TheCard(ServersCase):
         self.assertLessEqual(gaps[2], 46)
 
     def test_a_redraw_keeps_the_line_while_it_asks_again(self) -> None:
-        answered: list[str] = []
-
-        def once(route: Any) -> None:
-            if not answered:
-                answered.append(route.request.url)
-                route.fulfill(body=json.dumps({"lines": [LINE]}), content_type="application/json")
-
-        page = self.open(once)
-        self.tick(page, 0)
-        page.locator("#servers .server-left").wait_for(state="visible")
+        unread = "What is left could not be read."
+        answers = iter([json.dumps({"lines": [LINE]}), "{}", json.dumps({"lines": []})])
+        page = self.open(
+            lambda route: route.fulfill(body=next(answers), content_type="application/json")
+        )
         #
         # As live.js does it: the server's empty line, the reader's ticks, the event.
         #
-        kept = page.evaluate(
+        redrawn = (
             "() => { const line = document.querySelector('.server-left');"
             " line.replaceChildren(); line.hidden = true;"
             " document.dispatchEvent(new CustomEvent('haprion:redrawn'));"
             " return line.hidden ? '' : line.innerText; }"
         )
-        self.assertEqual(kept, LINE)
-        page.unroute_all(behavior="ignoreErrors")
+        line = page.locator("#servers .server-left")
+        self.tick(page, 0)
+        line.wait_for(state="visible")
+        self.assertEqual(page.evaluate(redrawn), LINE)
+        #
+        # An answer that is none is not remembered as one, nor is the one before it.
+        #
+        page.wait_for_function(
+            "text => document.querySelector('.server-left').innerText === text", arg=unread
+        )
+        self.assertEqual(page.evaluate(redrawn), unread)
+        line.wait_for(state="hidden")
 
     def test_no_answer_is_said_and_the_buttons_work(self) -> None:
         for answer in (

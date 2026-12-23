@@ -34,13 +34,12 @@
       answer.textContent = "Fetching…";
       try {
         // The attribute: the buttons are named `action`, and `form.action` is them.
-        const response = await fetch(form.getAttribute("action"), {
+        const response = await window.haproxyUi.ask(form.getAttribute("action"), {
           method: "POST",
           body,
           headers: { Accept: "application/json" },
-          credentials: "same-origin",
         });
-        const said = await response.json();
+        const said = response.json();
         if (said.page) {
           form.requestSubmit(test);
           return;

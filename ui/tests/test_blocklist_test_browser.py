@@ -33,7 +33,7 @@ PAGE = """<!doctype html>
   <button type="submit" name="action" value="test" formnovalidate data-blocklist-test>Test</button>
   <button type="submit" name="action" value="save">Save</button>
 </form>
-<script src="/blocklist-form.js"></script>"""
+<script src="/ask.js"></script><script src="/blocklist-form.js"></script>"""
 
 
 class PressingTest(unittest.TestCase):
@@ -64,10 +64,10 @@ class PressingTest(unittest.TestCase):
 
         page.route(f"{ORIGIN}/", lambda route: route.fulfill(content_type="text/html", body=PAGE))
         page.route(
-            f"{ORIGIN}/blocklist-form.js",
+            f"{ORIGIN}/*.js",
             lambda route: route.fulfill(
                 content_type="text/javascript",
-                body=(STATIC_DIRECTORY / "blocklist-form.js").read_text(),
+                body=(STATIC_DIRECTORY / route.request.url.rsplit("/", 1)[1]).read_text(),
             ),
         )
         page.route(f"{ORIGIN}/settings/blocklists/**", answer)

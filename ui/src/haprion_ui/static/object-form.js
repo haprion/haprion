@@ -447,14 +447,12 @@
       // went to "[object HTMLButtonElement]" until the browser test caught it.
       //
       const target = new URL(form.getAttribute("action") || "", document.baseURI);
-      fetch(target, { method: "POST", body, credentials: "same-origin" })
+      window.haproxyUi
+        .ask(target, { method: "POST", body })
         .then((response) => {
           if (!response.ok || response.redirected) throw new Error(String(response.status));
-          return response.text();
-        })
-        .then((text) => {
-          const fresh = new DOMParser()
-            .parseFromString(text, "text/html")
+          const fresh = response
+            .page()
             .querySelector(
               `form.preview-form [data-pool='${CSS.escape(pool.dataset.pool)}'] .node-health`,
             );

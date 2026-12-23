@@ -71,10 +71,15 @@
     update();
   };
 
+  //
+  // One navigation at a time: a row chosen while another is on its way takes
+  // over, and only the last one draws and writes the address.
+  //
+  const navigation = window.haproxyUi.channel();
   const swap = async (href, push) => {
-    const answer = await fetch(href, { credentials: "same-origin" });
+    const answer = await navigation.ask(href);
     if (!answer.ok) throw new Error(String(answer.status));
-    const parsed = new DOMParser().parseFromString(await answer.text(), "text/html");
+    const parsed = answer.page();
     const fresh = parsed.querySelector(REGION);
     const here = document.querySelector(REGION);
     //
@@ -93,7 +98,9 @@
     fresh.querySelectorAll("[data-delete-pick]").forEach((pick) => {
       if (ticked.has(pick.value)) pick.checked = true;
     });
+    const focused = window.haproxyUi.focusOf(here);
     here.replaceWith(fresh);
+    focused?.(fresh)?.focus({ preventScroll: true });
     wireDeletion();
     wireRefresh();
     const freshRanges = parsed.querySelector(".page-ranges-sticky");
@@ -103,7 +110,8 @@
   };
 
   const follow = (href) => {
-    swap(href, true).catch(() => {
+    swap(href, true).catch((error) => {
+      if (window.haproxyUi.superseded(error)) return;
       //
       // Anything unexpected - offline, a redirect to a login page, a shape
       // that no longer matches - falls back to the navigation this replaced.
@@ -140,7 +148,9 @@
   // still as going forward.
   //
   window.addEventListener("popstate", () => {
-    swap(window.location.href, false).catch(() => window.location.reload());
+    swap(window.location.href, false).catch((error) => {
+      if (!window.haproxyUi.superseded(error)) window.location.reload();
+    });
   });
 
   //

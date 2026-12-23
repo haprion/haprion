@@ -62,6 +62,7 @@ class TypedValuesStayWithTheirForm(unittest.TestCase):
             lambda route: route.fulfill(content_type="text/html", body=next(served)),
         )
         tab.goto(f"{ORIGIN}/backups")
+        tab.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         tab.add_script_tag(path=str(STATIC_DIRECTORY / "live.js"))
         for cluster, value in typing.items():
             field = tab.locator(
@@ -152,6 +153,7 @@ class AnOpenDialogHoldsTheRedraw(unittest.TestCase):
             lambda route: route.fulfill(content_type="text/html", body=next(served)),
         )
         tab.goto(f"{ORIGIN}/")
+        tab.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         tab.add_script_tag(path=str(STATIC_DIRECTORY / "live.js"))
         tab.add_script_tag(path=str(STATIC_DIRECTORY / "dialogs.js"))
 
@@ -192,6 +194,7 @@ class AnOpenDialogHoldsTheRedraw(unittest.TestCase):
 
         tab.route(f"{ORIGIN}/", answer)
         tab.goto(f"{ORIGIN}/")
+        tab.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         tab.add_script_tag(path=str(STATIC_DIRECTORY / "live.js"))
         tab.add_script_tag(path=str(STATIC_DIRECTORY / "dialogs.js"))
 
@@ -240,7 +243,7 @@ class APageThatAnswersAFormKeepsStill(unittest.TestCase):
         body = (
             f"<!doctype html><html{marker}><head><title>Receivers</title>"
             '<meta name="haproxy-live" content="1">'
-            '<script src="/static/live.js"></script></head>'
+            '<script src="/static/ask.js"></script><script src="/static/live.js"></script></head>'
             "<body><main><p>Password for 192.0.2.9</p></main></body></html>"
         )
         requests: list[str] = []
@@ -251,10 +254,10 @@ class APageThatAnswersAFormKeepsStill(unittest.TestCase):
 
         tab.route(f"{ORIGIN}/certificates/receivers/secret", answer)
         tab.route(
-            f"{ORIGIN}/static/live.js",
+            f"{ORIGIN}/static/*.js",
             lambda route: route.fulfill(
                 content_type="text/javascript",
-                body=(STATIC_DIRECTORY / "live.js").read_text(),
+                body=(STATIC_DIRECTORY / route.request.url.rsplit("/", 1)[1]).read_text(),
             ),
         )
         tab.goto(f"{ORIGIN}/certificates/receivers/secret")
@@ -308,7 +311,7 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
         return (
             f'<!doctype html><html data-asset="{asset}"><head><title>Dashboard</title>'
             '<link rel="stylesheet" href="/static/app.css">'
-            '<script src="/static/live.js"></script></head>'
+            '<script src="/static/ask.js"></script><script src="/static/live.js"></script></head>'
             f"<body>{cls.HEADER}<main><p id=reading>{text}</p></main></body></html>"
         )
 
@@ -316,7 +319,12 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
         """A tab on the dashboard; each later request for it is answered by the next of `answers`."""
 
         queue = [self.body("first reading"), *answers]
-        script = (STATIC_DIRECTORY / "live.js").read_bytes()
+        over = threading.Event()
+        self.addCleanup(over.set)
+        scripts = {
+            f"/static/{name}": (STATIC_DIRECTORY / name).read_bytes()
+            for name in ("ask.js", "live.js")
+        }
         sheet = (STATIC_DIRECTORY / "app.css").read_bytes()
 
         class Handler(BaseHTTPRequestHandler):
@@ -331,8 +339,8 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_GET(self) -> None:
-                if self.path.startswith("/static/live.js"):
-                    self.send(200, script, "text/javascript")
+                if self.path in scripts:
+                    self.send(200, scripts[self.path], "text/javascript")
                     return
                 if self.path.startswith("/static/app.css"):
                     self.send(200, sheet, "text/css")
@@ -357,6 +365,17 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
                     self.end_headers()
                     self.wfile.write(b"<!doctype html><title>Dash")
                     self.wfile.flush()
+                    self.close_connection = True
+                elif given == "hang":
+                    # The head and a part of the body, and then nothing: a manager
+                    # whose network went away with the connection open.
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", "5000")
+                    self.end_headers()
+                    self.wfile.write(b"<!doctype html><title>Dash")
+                    self.wfile.flush()
+                    over.wait(20)
                     self.close_connection = True
                 elif isinstance(given, int):
                     self.send(given, b"Bad gateway")
@@ -444,6 +463,18 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
         self.assertEqual(tab.locator("[data-live-stale]").count(), 0)
         self.assertTrue(tab.evaluate("window.keptSinceLoad === true"))
 
+    def test_an_answer_that_never_ends_is_an_unreachable_manager(self) -> None:
+        # Review 26-12-23, U3: the page waited for it as long as it was open, saying nothing.
+        tab = self.tab(["hang", self.body("second reading")])
+        tab.evaluate("() => { window.haproxyUi.BACKGROUND = 400; window.haproxyUi.redraw(); }")
+        tab.wait_for_selector("[data-live-stale] small", timeout=8000)
+        self.assertEqual(tab.text_content("#reading"), "first reading")
+        tab.wait_for_function(
+            "document.querySelector('#reading').textContent === 'second reading'", timeout=8000
+        )
+        self.assertEqual(tab.locator("[data-live-stale]").count(), 0)
+        self.assertTrue(tab.evaluate("window.keptSinceLoad === true"))
+
     def test_an_answer_from_another_release_reloads_the_page(self) -> None:
         # Review 26-12-03, U7: its markup would sit under this release's styles and scripts.
         tab = self.tab([self.body("new release", asset="two")])
@@ -465,6 +496,84 @@ class AnUnreachableManagerKeepsThePage(unittest.TestCase):
         tab.evaluate("() => { window.haproxyUi.redraw(); }")
         tab.wait_for_function("document.title === 'Sign in'", timeout=8000)
         self.assertFalse(tab.evaluate("window.keptSinceLoad === true"))
+
+
+def job_rows(*jobs: int, held: tuple[int, ...] = ()) -> str:
+    """The Jobs page as `jobs.html` draws it: a job's diagnostics, its cluster's link, its form."""
+
+    rows = "".join(
+        f'<tr><td><a href="/jobs/{job}">Job {job}</a> <a href="/history">alpha</a></td>'
+        f'<td><details data-keep="job-{job}"><summary>Diagnostics</summary><pre>x</pre></details>'
+        + (
+            f'<form method="post" action="/jobs/{job}/held"><input type="hidden" '
+            f'name="csrf_token" value="t{len(jobs)}"><button name="decision" value="run">Run'
+            "</button></form>"
+            if job in held
+            else ""
+        )
+        + "</td></tr>"
+        for job in jobs
+    )
+    return f"<!doctype html><title>Events</title><main><table>{rows}</table></main>"
+
+
+class TheKeyboardStaysWhereItWas(unittest.TestCase):
+    """Review 26-12-23, U2: every redraw of a page with a job at work put the focus at its top."""
+
+    playwright: ClassVar[Any]
+    browser: ClassVar[Any]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.playwright = sync_playwright().start()
+        cls.browser = cls.playwright.chromium.launch()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.browser.close()
+        cls.playwright.stop()
+
+    WHERE = (
+        "() => { const on = document.activeElement; const row = on.closest('tr');"
+        " return row ? [on.textContent, row.querySelector('a').textContent] : on.tagName; }"
+    )
+
+    def focused_after(self, before: str, after: str, on: str) -> Any:
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        tab = context.new_page()
+        served = iter((before, after))
+        tab.route(
+            f"{ORIGIN}/jobs",
+            lambda route: route.fulfill(content_type="text/html", body=next(served)),
+        )
+        tab.goto(f"{ORIGIN}/jobs")
+        tab.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
+        tab.add_script_tag(path=str(STATIC_DIRECTORY / "live.js"))
+        tab.focus(on)
+        tab.evaluate("() => window.haproxyUi.redraw().then(() => true)")
+        return tab.evaluate(self.WHERE)
+
+    def test_a_job_above_it_moves_the_row_and_not_the_focus(self) -> None:
+        before, after = job_rows(7, 6, held=(7, 6)), job_rows(8, 7, 6, held=(8, 7, 6))
+        for on, text in (
+            ('[data-keep="job-6"] > summary', "Diagnostics"),
+            ('a[href="/jobs/6"]', "Job 6"),
+            ('form[action="/jobs/6/held"] button', "Run"),
+        ):
+            with self.subTest(on=on):
+                self.assertEqual(self.focused_after(before, after, on), [text, "Job 6"])
+
+    def test_it_never_lands_on_another_job(self) -> None:
+        """Its own is gone, or what it was on is said by several rows alike."""
+
+        for name, before, after, on in (
+            ("gone", job_rows(7, 6), job_rows(8, 7), '[data-keep="job-6"] > summary'),
+            ("answered", job_rows(7, held=(7,)), job_rows(8, 7, held=(8,)), "form button"),
+            ("alike", job_rows(7, 6), job_rows(8, 7, 6), 'a[href="/history"]'),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.focused_after(before, after, on), "BODY")
 
 
 if __name__ == "__main__":

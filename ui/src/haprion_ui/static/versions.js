@@ -49,6 +49,7 @@
   // (the browser's own <dialog> behaviour), and so does a click outside it.
   //
   let dialog = null;
+  const reading = window.haproxyUi.channel();
   const ensureDialog = () => {
     if (dialog) return dialog;
     dialog = document.createElement("dialog");
@@ -65,6 +66,12 @@
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog) dialog.close();
     });
+    //
+    // Shut, by any way there is, it waits for nothing: an answer that came
+    // after had drawn one version's changes under the next one's button
+    // (review 26-12-23, F1).
+    //
+    dialog.addEventListener("close", () => reading.cancel());
     document.body.append(dialog);
     return dialog;
   };
@@ -78,14 +85,17 @@
     holder.append(waiting);
     shown.showModal();
     try {
-      const response = await fetch(link.href, { credentials: "same-origin" });
+      const response = await reading.ask(link.href);
       if (!response.ok) throw new Error(String(response.status));
-      const page = new DOMParser().parseFromString(await response.text(), "text/html");
-      const body = page.querySelector("[data-version-changes-body]");
+      const body = response.page().querySelector("[data-version-changes-body]");
       if (!body) throw new Error("no changes section");
       holder.replaceChildren(document.importNode(body, true));
-    } catch {
-      waiting.textContent = "Could not be read. Open the version's own page instead.";
+    } catch (error) {
+      if (window.haproxyUi.superseded(error)) return;
+      const own = document.createElement("a");
+      own.href = link.href;
+      own.textContent = "Open the version's own page";
+      waiting.replaceChildren("Could not be read. ", own, ".");
     }
   };
   document.addEventListener("click", (event) => {

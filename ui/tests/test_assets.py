@@ -107,6 +107,26 @@ class ShapesTheIconRuleReaches(unittest.TestCase):
         self.assertIn("padding: 6px 0", rule)
 
 
+class EveryScriptAsksOneWay(unittest.TestCase):
+    """Review 26-12-23, F1, U3: a `fetch` of a script's own had no end and no order."""
+
+    def test_only_ask_js_calls_fetch(self) -> None:
+        own = [
+            path.name
+            for path in sorted(STATIC_DIRECTORY.glob("*.js"))
+            if re.search(
+                r"\bfetch\s*\(|XMLHttpRequest|sendBeacon", path.read_text(encoding="utf-8")
+            )
+        ]
+        self.assertEqual(own, ["ask.js"])
+
+    def test_it_is_loaded_before_every_script_that_uses_it(self) -> None:
+        base = (STATIC_DIRECTORY.parent / "templates" / "base.html").read_text(encoding="utf-8")
+        loaded = re.findall(r"path='/([a-z-]+\.js)'", base)
+        self.assertEqual(loaded[:3], ["theme.js", "ask.js", "live.js"])
+        self.assertLess(base.index("/ask.js"), base.index("{% block head_extra %}"))
+
+
 class ASelectionIsNotAWarning(unittest.TestCase):
     """A row's checkbox chooses; the button says what happens (2026-10-31).
 

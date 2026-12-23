@@ -117,6 +117,7 @@ class TheAllowDialog(EditorTestCase):
         browser_policy.watch(self, page)
         self.addCleanup(page.close)
         page.goto(f"{self.origin}/waf")
+        page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         page.add_script_tag(path=str(STATIC_DIRECTORY / "waf.js"))
         return page
 

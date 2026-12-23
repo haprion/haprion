@@ -30,6 +30,7 @@ def dashboard(drawn: int, *, busy: bool) -> str:
     spinner = '<span data-busy="alpha">Deploying</span>' if busy else "<button>Deploy</button>"
     return (
         "<!doctype html><html><head><title>Dashboard</title>"
+        '<script defer src="/static/ask.js"></script>'
         '<script defer src="/static/live.js"></script>'
         '<script defer src="/static/waiting.js"></script></head>'
         f'<body><main><p id="drawn">{drawn}</p>{spinner}</main></body></html>'
@@ -74,7 +75,7 @@ class WaitingPage(unittest.TestCase):
         def script(name: str) -> Any:
             return lambda route: route.fulfill(path=str(STATIC_DIRECTORY / name))
 
-        for name in ("live.js", "waiting.js"):
+        for name in ("ask.js", "live.js", "waiting.js"):
             tab.route(f"{ORIGIN}/static/{name}", script(name))
         tab.route(f"{ORIGIN}/", page)
         tab.route(f"{ORIGIN}/clusters/busy", busy)

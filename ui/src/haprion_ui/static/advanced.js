@@ -41,14 +41,9 @@
         // a form's named controls shadow its properties - `form.action` is
         // then the buttons, and the post went to "[object RadioNodeList]".
         //
-        const response = await fetch(form.getAttribute("action"), {
-          method: "POST",
-          body,
-          credentials: "same-origin",
-        });
+        const response = await window.haproxyUi.ask(form.getAttribute("action"), { method: "POST", body });
         if (!response.ok) throw new Error(String(response.status));
-        const page = new DOMParser().parseFromString(await response.text(), "text/html");
-        const answer = page.querySelector("[data-advanced-answer-body]");
+        const answer = response.page().querySelector("[data-advanced-answer-body]");
         if (!answer) throw new Error("no answer");
         if (answer.dataset.advancedSaved) {
           window.location.assign(answer.dataset.advancedSaved);

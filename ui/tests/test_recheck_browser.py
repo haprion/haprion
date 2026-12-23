@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 
 ORIGIN = "https://manager.example.com"
 PAGE = """<!doctype html>
+<script src="/ask.js"></script>
 <script src="/object-form.js"></script>
 <form method="post" action="/proxies/alpha/shop/edit" class="preview-form">
   <input type="hidden" name="csrf_token" value="token">
@@ -50,10 +51,10 @@ class TheTestAnswersInPlace(unittest.TestCase):
         sent: list[str] = []
         page.route(f"{ORIGIN}/", lambda route: route.fulfill(content_type="text/html", body=PAGE))
         page.route(
-            f"{ORIGIN}/object-form.js",
+            f"{ORIGIN}/*.js",
             lambda route: route.fulfill(
                 content_type="text/javascript",
-                body=(STATIC_DIRECTORY / "object-form.js").read_text(),
+                body=(STATIC_DIRECTORY / route.request.url.rsplit("/", 1)[1]).read_text(),
             ),
         )
 

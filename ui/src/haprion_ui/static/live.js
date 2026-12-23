@@ -136,6 +136,50 @@
   };
 
   //
+  // Where the keyboard is, as a way to find the same thing in the new content;
+  // null when it is nowhere in the page's own (review 26-12-23, U2). Without
+  // it every redraw put the reader back at the top of the page. What it was on
+  // is known as `carry` knows it: a fold by the name the page gives it, a
+  // button by its form, a link by where it goes - and only when that names one
+  // thing before and after, never by a place in a list, which would put the
+  // keyboard on another job. Something no longer there takes the focus with it.
+  //
+  const focusOf = (here) => {
+    const active = document.activeElement;
+    if (!active || !here.contains(active)) return null;
+    if (active.matches("summary")) {
+      const { keep } = active.parentElement.dataset;
+      if (keep) return (root) => root.querySelector(`details[data-keep="${CSS.escape(keep)}"] > summary`);
+    }
+    if (active.id) return (root) => root.querySelector(`#${CSS.escape(active.id)}`);
+    const only = (selector, alike) => {
+      const find = (root) => {
+        const found = Array.from(root.querySelectorAll(selector)).filter(alike);
+        return found.length === 1 ? found[0] : null;
+      };
+      return find(here) ? find : null;
+    };
+    const text = active.textContent.trim();
+    if (active.matches("button") && active.form) {
+      const id = identity(active.form);
+      return only(
+        "button",
+        (button) =>
+          button.form &&
+          identity(button.form) === id &&
+          button.name === active.name &&
+          button.value === active.value &&
+          button.textContent.trim() === text,
+      );
+    }
+    if (active.matches("a[href]")) {
+      const href = active.getAttribute("href");
+      return only("a[href]", (link) => link.getAttribute("href") === href && link.textContent.trim() === text);
+    }
+    return null;
+  };
+
+  //
   // An open dialog is a decision being made - the dashboard's Publish & deploy
   // lists what goes out and takes a comment (B257). Swapping the page would
   // close it under the reader, so the swap waits for it as it waits for a
@@ -199,25 +243,20 @@
   const attempt = () =>
     settled()
       .then(() =>
-        fetch(window.location.href, { credentials: "same-origin", headers: { Accept: "text/html" } }).catch(
-          () => {
+        //
+        // No answer, one that breaks while it is read - the web restarting in
+        // the middle of it (review 26-12-03, U7) - and one that does not end
+        // are all the manager out of reach.
+        //
+        window.haproxyUi
+          .ask(window.location.href, { headers: { Accept: "text/html" }, limit: window.haproxyUi.BACKGROUND })
+          .catch(() => {
             throw new Unreachable("no answer");
-          },
-        ),
+          }),
       )
       .then((response) => {
         if (UNREACHABLE.has(response.status)) throw new Unreachable(String(response.status));
         if (!response.ok || response.redirected) throw new Error(String(response.status));
-        //
-        // A body that breaks while it is read - the web restarting in the
-        // middle of an answer - is the manager out of reach, as a missing
-        // answer is (review 26-12-03, U7).
-        //
-        return response.text().catch(() => {
-          throw new Unreachable("body");
-        });
-      })
-      .then((text) => {
         //
         // Asked again when the answer is in (review 2026-10-20, U1): the
         // reader may have gone into a field or opened a dialog while it was on
@@ -225,7 +264,7 @@
         // is dropped and the page asked again once they are done.
         //
         if (typing() || deciding() || busy()) return attempt();
-        const parsed = new DOMParser().parseFromString(text, "text/html");
+        const parsed = response.page();
         const fresh = parsed.querySelector("main");
         const here = document.querySelector("main");
         if (!fresh || !here || parsed.title !== document.title) throw new Error("shape");
@@ -239,6 +278,7 @@
         fresh.querySelectorAll("script").forEach((script) => script.remove());
         carry(here, fresh);
         const files = held(here, fresh);
+        const focused = focusOf(here);
         const scrolled = window.scrollY;
         here.replaceWith(fresh);
         files.forEach(([field, twin]) => {
@@ -246,6 +286,7 @@
           twin.replaceWith(field);
         });
         if (window.scrollY !== scrolled) window.scrollTo(0, scrolled);
+        focused?.(fresh)?.focus({ preventScroll: true });
         //
         // The head is not swapped, but its marker says whether the page is
         // still moving, and it should say what the new content says.
@@ -280,7 +321,7 @@
         });
       });
 
-  window.haproxyUi = Object.assign(window.haproxyUi || {}, { redraw, REDRAWN });
+  window.haproxyUi = Object.assign(window.haproxyUi || {}, { redraw, REDRAWN, focusOf });
 
   //
   // A page that should keep itself current says how often in its head, as

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import unittest
 from dataclasses import replace
@@ -18,8 +19,10 @@ if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
         "set PLAYWRIGHT_BROWSERS_PATH to the directory holding the Playwright browsers"
     )
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
+ORIGIN = "https://manager.example.com"
 VERSIONS: list[dict[str, object]] = [
     {
         "version": number,
@@ -185,7 +188,7 @@ class TheDialog(LoginTestCase):
 
         page = self.browser.new_page()
         self.addCleanup(page.close)
-        origin = "https://manager.example.com"
+        origin = ORIGIN
         page.route(
             f"{origin}/history",
             lambda route: route.fulfill(body=versions, content_type="text/html"),
@@ -196,6 +199,7 @@ class TheDialog(LoginTestCase):
         )
         page.route(f"{origin}/static/**", lambda route: route.fulfill(body=""))
         page.goto(f"{origin}/history")
+        page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         page.add_script_tag(path=str(STATIC_DIRECTORY / "versions.js"))
 
         page.click(f'a[href="/history/alpha/versions/{2:040d}"]')
@@ -206,6 +210,75 @@ class TheDialog(LoginTestCase):
         page.keyboard.press("Escape")
         page.wait_for_selector("dialog[open]", state="detached")
         self.assertFalse(page.evaluate("document.querySelector('dialog').open"))
+
+    def open(self, answer: Any) -> Any:
+        """The list of versions, where every version's page is answered by `answer`."""
+
+        with mock.patch(
+            "haprion_ui.db.cluster_histories",
+            return_value=[reading(versions=VERSIONS, published=2)],
+        ):
+            client = self.client(replace(configuration(), clusters=("alpha",)))
+            self.sign_in(client)
+            versions = client.get("/history").text
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route(
+            f"{ORIGIN}/history",
+            lambda route: route.fulfill(body=versions, content_type="text/html"),
+        )
+        page.route(f"{ORIGIN}/history/alpha/versions/*", answer)
+        page.route(f"{ORIGIN}/static/**", lambda route: route.fulfill(body=""))
+        page.goto(f"{ORIGIN}/history")
+        page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
+        page.add_script_tag(path=str(STATIC_DIRECTORY / "versions.js"))
+        return page
+
+    @staticmethod
+    def changes(route: Any, text: str) -> None:
+        route.fulfill(
+            body=f"<section data-version-changes-body>{text}</section>", content_type="text/html"
+        )
+
+    @staticmethod
+    def button(number: int) -> str:
+        return f'a[href="/history/alpha/versions/{number:040d}"]'
+
+    def test_a_late_answer_is_not_drawn_under_another_version(self) -> None:
+        """Review 26-12-23, F1: version 2's changes were read as version 1's."""
+
+        held: list[Any] = []
+        page = self.open(lambda route: held.append(route))
+        page.click(self.button(2))
+        page.wait_for_selector("dialog[open]")
+        while len(held) < 1:
+            page.wait_for_timeout(20)
+        page.keyboard.press("Escape")
+        page.click(self.button(1))
+        while len(held) < 2:
+            page.wait_for_timeout(20)
+        self.changes(held[1], "of version 1")
+        page.wait_for_selector("dialog[open] [data-version-changes-body]")
+        with contextlib.suppress(PlaywrightError):
+            # Given up on by the page, so there may be nobody left to answer.
+            self.changes(held[0], "of version 2")
+        page.wait_for_timeout(300)
+
+        self.assertEqual(page.inner_text("dialog [data-version-changes-body]"), "of version 1")
+
+    def test_changes_that_cannot_be_read_link_to_the_version_s_own_page(self) -> None:
+        page = self.open(lambda route: route.fulfill(status=503, body=""))
+        page.click(self.button(1))
+        page.wait_for_selector("dialog[open] a")
+
+        self.assertEqual(
+            page.inner_text("dialog [data-version-changes-holder]"),
+            "Could not be read. Open the version's own page.",
+        )
+        self.assertEqual(
+            page.get_attribute("dialog a", "href"),
+            f"{ORIGIN}/history/alpha/versions/{1:040d}",
+        )
 
 
 if __name__ == "__main__":

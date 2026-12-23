@@ -20,6 +20,8 @@ TEMPLATES = Path(__file__).parent.parent / "src" / "haprion_ui" / "templates"
 
 # Scripts that need no listener on a live page, and why.
 NEED_NO_LISTENER = {
+    # Asks for the scripts, and touches no element.
+    "ask.js": "wires nothing",
     # The redraw itself.
     "live.js": "is the redraw",
     # Run once for the document, before the page is drawn; touch nothing in <main>.

@@ -48,6 +48,7 @@ class LogControlsInABrowser(unittest.TestCase):
 
     def load(self, markup: str, script: str = "logs.js") -> None:
         self.page.set_content(markup)
+        self.page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         self.page.add_script_tag(path=str(STATIC_DIRECTORY / script))
 
     PICKER = """
@@ -229,6 +230,7 @@ class LogControlsInABrowser(unittest.TestCase):
         self.page.route("https://example.test/**", answer)
         self.page.goto("https://example.test/logs")
         self.page.locator("[data-site-navigation]").evaluate("node => { node.heldByTest = true; }")
+        self.page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         self.page.add_script_tag(path=str(STATIC_DIRECTORY / "logs.js"))
 
         self.page.fill("input[name=q]", "needle")
@@ -275,6 +277,7 @@ class LogControlsInABrowser(unittest.TestCase):
 
         self.page.route("https://example.test/**", answer)
         self.page.goto("https://example.test/logs")
+        self.page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         self.page.add_script_tag(path=str(STATIC_DIRECTORY / "logs.js"))
         entries = self.page.evaluate("history.length")
 
@@ -320,6 +323,7 @@ class LogControlsInABrowser(unittest.TestCase):
 
         self.page.route("https://example.test/**", answer)
         self.page.goto("https://example.test/start")
+        self.page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         self.page.add_script_tag(path=str(STATIC_DIRECTORY / "logs.js"))
 
         self.page.focus(".sort-link >> nth=1")
@@ -362,6 +366,7 @@ class LogControlsInABrowser(unittest.TestCase):
 
         self.page.route("https://example.test/**", answer)
         self.page.goto("https://example.test/waf?view=requests")
+        self.page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         self.page.add_script_tag(path=str(STATIC_DIRECTORY / "logs.js"))
         self.page.select_option("select[name=cluster]", "alpha")
         self.page.wait_for_function(
@@ -395,6 +400,7 @@ class LogControlsInABrowser(unittest.TestCase):
         self.page.clock.install()
         self.page.route("https://example.test/**", answer)
         self.page.goto("https://example.test/logs")
+        self.page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         self.page.add_script_tag(path=str(STATIC_DIRECTORY / "logs.js"))
         self.page.locator("[data-row]").evaluate("node => { node.heldByTest = true; }")
         self.page.click(".log-warning summary")
@@ -433,6 +439,7 @@ class LogControlsInABrowser(unittest.TestCase):
         self.page.route("https://example.test/**", answer)
         self.page.goto("https://example.test/logs?status=2xx")
         self.page.locator("[data-site-navigation]").evaluate("node => { node.heldByTest = true; }")
+        self.page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         self.page.add_script_tag(path=str(STATIC_DIRECTORY / "logs.js"))
 
         self.page.click(".sort-link")

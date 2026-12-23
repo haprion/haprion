@@ -208,20 +208,12 @@
   // anyway is dropped - so the page, the address and the history all say what
   // the reader chose last.
   //
-  let latest = 0;
-  let pending = null;
+  const choice = window.haproxyUi.channel();
 
   const swap = async (href, push) => {
-    const mine = ++latest;
-    if (pending) pending.abort();
-    const controller = new AbortController();
-    pending = controller;
-    const answer = await fetch(href, { credentials: "same-origin", signal: controller.signal });
-    if (mine !== latest) return;
+    const answer = await choice.ask(href);
     if (!answer.ok) throw new Error(String(answer.status));
-    const text = await answer.text();
-    if (mine !== latest) return;
-    const parsed = new DOMParser().parseFromString(text, "text/html");
+    const parsed = answer.page();
     const fresh = parsed.querySelectorAll(REGION);
     const here = document.querySelectorAll(REGION);
     //
@@ -281,7 +273,7 @@
 
   const follow = (href) => {
     swap(href, true).catch((error) => {
-      if (error && error.name === "AbortError") return; // a later choice took over
+      if (window.haproxyUi.superseded(error)) return; // a later choice took over
       //
       // Anything unexpected - offline, a redirect to a login page, a shape
       // that no longer matches - falls back to the navigation this replaced.
@@ -326,7 +318,7 @@
   //
   window.addEventListener("popstate", () => {
     swap(window.location.href, false).catch((error) => {
-      if (!error || error.name !== "AbortError") window.location.reload();
+      if (!window.haproxyUi.superseded(error)) window.location.reload();
     });
   });
 

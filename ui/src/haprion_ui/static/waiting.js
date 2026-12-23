@@ -101,7 +101,10 @@
       // configuration and need not be a valid identifier.
       //
       const body = document.querySelector(`tbody[data-cluster="${CSS.escape(cluster)}"]`);
-      if (body && body.innerHTML !== clusters[cluster]) body.innerHTML = clusters[cluster];
+      if (!body || body.innerHTML === clusters[cluster]) return;
+      const focused = window.haproxyUi.focusOf(body);
+      body.innerHTML = clusters[cluster];
+      focused?.(body)?.focus({ preventScroll: true });
     });
     const counts = payload && payload.counts ? payload.counts : {};
     Object.keys(counts).forEach((name) => {
@@ -117,14 +120,16 @@
   // and closed everything the reader had opened.
   //
   const redraw = () => {
-    if (!window.haproxyUi) {
-      window.location.reload();
-      return;
-    }
     window.haproxyUi.redraw().then(() => {
       asked = 0;
     });
   };
+
+  const question = (address) =>
+    window.haproxyUi.ask(address, {
+      headers: { Accept: "application/json" },
+      limit: window.haproxyUi.BACKGROUND,
+    });
 
   let asked = 0;
   let timer = null;
@@ -149,10 +154,7 @@
     if (document.hidden) return;
     asked += 1;
     asking = true;
-    fetch(rows() ? ROWS + pages() : BUSY, {
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
-    })
+    question(rows() ? ROWS + pages() : BUSY)
       .then((response) => (response.ok ? response.json() : null))
       .then((payload) => {
         if (!payload) return;
@@ -210,7 +212,7 @@
   // and if the server says so it waits for the reading like any other.
   //
   const settle = () => {
-    fetch(BUSY, { credentials: "same-origin", headers: { Accept: "application/json" } })
+    question(BUSY)
       .then((response) => (response.ok ? response.json() : null))
       .then((payload) => {
         const catching = payload && payload.catching_up ? payload.catching_up : [];

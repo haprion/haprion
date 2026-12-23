@@ -69,6 +69,7 @@ class VersionPagesInABrowser(LoginTestCase):
         page = self.browser.new_page()
         self.addCleanup(page.close)
         page.set_content(html)
+        page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         page.add_script_tag(path=str(STATIC_DIRECTORY / "versions.js"))
         page.evaluate("document.dispatchEvent(new Event('haprion:redrawn'))")
         for button in clicks:
@@ -115,6 +116,7 @@ class VersionPagesInABrowser(LoginTestCase):
         self.addCleanup(page.close)
         page.set_content(html)
         page.add_style_tag(path=str(STATIC_DIRECTORY / "app.css"))
+        page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         page.add_script_tag(path=str(STATIC_DIRECTORY / "versions.js"))
         page.evaluate("document.dispatchEvent(new Event('haprion:redrawn'))")
 
@@ -161,6 +163,7 @@ class PublishingAnEarlierVersionAsksFirst(LoginTestCase):
         page = self.browser.new_page()
         self.addCleanup(page.close)
         page.set_content(html)
+        page.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
         page.add_script_tag(path=str(STATIC_DIRECTORY / "versions.js"))
         page.evaluate("document.dispatchEvent(new Event('haprion:redrawn'))")
         #

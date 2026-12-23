@@ -25,7 +25,10 @@
       return;
     }
     if (row.closest(AUDIT)) {
-      unfold(row.dataset.href, true).catch(() => window.location.assign(row.dataset.href));
+      const href = row.dataset.href;
+      unfold(href, true).catch((error) => {
+        if (!window.haproxyUi.superseded(error)) window.location.assign(href);
+      });
       return;
     }
     window.location.assign(row.dataset.href);
@@ -40,18 +43,22 @@
   // session that expired into the login form - falls back to the navigation.
   //
   const AUDIT = ".audit-table";
+  const unfolding = window.haproxyUi.channel();
   const unfold = async (href, push) => {
-    const answer = await fetch(href, { credentials: "same-origin", headers: { Accept: "text/html" } });
+    const answer = await unfolding.ask(href, { headers: { Accept: "text/html" } });
     if (!answer.ok || answer.redirected) throw new Error(String(answer.status));
-    const parsed = new DOMParser().parseFromString(await answer.text(), "text/html");
-    const fresh = parsed.querySelector(AUDIT);
+    const fresh = answer.page().querySelector(AUDIT);
     const here = document.querySelector(AUDIT);
     if (!fresh || !here) throw new Error("shape");
+    const focused = window.haproxyUi.focusOf(here);
     here.replaceWith(fresh);
+    focused?.(fresh)?.focus({ preventScroll: true });
     if (push) history.pushState({ audit: true }, "", href);
   };
   window.addEventListener("popstate", () => {
     if (!document.querySelector(AUDIT)) return;
-    unfold(window.location.href, false).catch(() => window.location.reload());
+    unfold(window.location.href, false).catch((error) => {
+      if (!window.haproxyUi.superseded(error)) window.location.reload();
+    });
   });
 })();

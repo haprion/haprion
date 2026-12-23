@@ -203,19 +203,14 @@
   // An older answer arriving last had shown the newest one's rows under its
   // own address.
   //
-  let navigation = null;
+  const navigation = window.haproxyUi.channel();
 
   const swap = async (href, push) => {
-    navigation?.abort();
-    const mine = new AbortController();
-    navigation = mine;
     try {
       document.querySelector(REGION)?.setAttribute("aria-busy", "true");
-      const answer = await fetch(href, { credentials: "same-origin", signal: mine.signal });
+      const answer = await navigation.ask(href);
       if (!answer.ok) throw new Error(String(answer.status));
-      const text = await answer.text();
-      if (navigation !== mine) return;
-      const fresh = new DOMParser().parseFromString(text, "text/html").querySelector(REGION);
+      const fresh = answer.page().querySelector(REGION);
       if (!fresh) throw new Error("unexpected response");
       const here = document.querySelector(REGION);
       if (!here) throw new Error("missing log region");
@@ -226,12 +221,9 @@
       refocus(key, fresh);
     } catch (error) {
       //
-      // Cancelled by a newer one, or answered after it: that one decides.
+      // Cancelled by a newer one: that one decides.
       //
-      if (navigation !== mine) return;
-      throw error;
-    } finally {
-      if (navigation === mine) navigation = null;
+      if (!window.haproxyUi.superseded(error)) throw error;
     }
   };
 
@@ -252,13 +244,12 @@
   const refreshWarning = async () => {
     const here = document.querySelector(WARNING);
     if (!here || document.hidden) return;
-    const answer = await fetch(here.dataset.logWarning, {
-      credentials: "same-origin",
+    const answer = await window.haproxyUi.ask(here.dataset.logWarning, {
       headers: { Accept: "text/html" },
+      limit: window.haproxyUi.BACKGROUND,
     });
     if (!answer.ok || answer.redirected) return;
-    const parsed = new DOMParser().parseFromString(await answer.text(), "text/html");
-    const fresh = parsed.querySelector(WARNING);
+    const fresh = answer.page().querySelector(WARNING);
     //
     // A filter swapped the region in the meantime: that region's warning is
     // newer than this answer, which was for the old one.

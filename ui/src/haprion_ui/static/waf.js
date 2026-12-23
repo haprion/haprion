@@ -39,17 +39,16 @@
       event.preventDefault();
       const target = event.currentTarget;
       try {
-        const response = await fetch(target.getAttribute("action"), {
+        const response = await window.haproxyUi.ask(target.getAttribute("action"), {
           method: "POST",
           // Encoded as the form itself posts, not as multipart.
           body: new URLSearchParams(new FormData(target)),
-          credentials: "same-origin",
         });
         if (response.redirected) {
           window.location.href = response.url;
           return;
         }
-        show(await response.text(), fallback);
+        show(response.text, fallback);
       } catch {
         target.submit();
       }
@@ -57,17 +56,18 @@
     if (!shown.open) shown.showModal();
   };
 
+  const opening = window.haproxyUi.channel();
   document.addEventListener("click", async (event) => {
     const link = event.target instanceof Element ? event.target.closest("[data-waf-allow]") : null;
     if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (typeof HTMLDialogElement === "undefined") return;
     event.preventDefault();
     try {
-      const response = await fetch(link.href, { credentials: "same-origin" });
+      const response = await opening.ask(link.href);
       if (!response.ok) throw new Error(String(response.status));
-      show(await response.text(), link.href);
-    } catch {
-      window.location.href = link.href;
+      show(response.text, link.href);
+    } catch (error) {
+      if (!window.haproxyUi.superseded(error)) window.location.href = link.href;
     }
   });
 })();

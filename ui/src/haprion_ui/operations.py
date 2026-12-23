@@ -784,21 +784,21 @@ def _certificate_operation(
     if operation == "vpatch_apply":
         #
         # The settings whole, or the time of a version the refresh held
-        # (*Accept*), alone. Nothing else decides what is fetched: the source is
-        # fixed in the engine.
+        # (*Accept*) with its source, alone. A source is of a kind the engine
+        # knows; the check holds it and its address to that.
         #
-        _only(payload, "enabled", "every_hours", "accept")
-        accept = payload.get("accept")
+        _only(payload, "enabled", "every_hours", "sources", "accept", "source")
+        accept, source = "", ""
+        settings = None
         try:
             if "accept" in payload:
-                if not isinstance(accept, str) or len(payload) != 1:
-                    raise BadPayload("vpatch_apply's accept is the time a version was held, alone")
-                vpatch_store.check_time(accept)
-                settings = None
+                accept, source = vpatch_store.checked_accept(payload)
             else:
                 settings = vpatch_store.checked_settings(
-                    payload.get("enabled"), payload.get("every_hours")
+                    payload.get("enabled"), payload.get("every_hours"), payload.get("sources")
                 )
+                if "source" in payload:
+                    raise BadPayload("vpatch_apply's source goes with accept")
         except vpatch_store.StoreError as exc:
             raise BadPayload(f"vpatch_apply: {exc}") from exc
         return Prepared(
@@ -806,7 +806,8 @@ def _certificate_operation(
             request=vpatch_apply_helper.build_request(
                 str(request_id),
                 settings=settings,
-                accept=accept if isinstance(accept, str) else None,
+                accept=accept or None,
+                source=source,
             ),
         )
 

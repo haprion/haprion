@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
-from haprion import address_ranges, log_forwarding
+from haprion import address_ranges, log_forwarding, vpatch_store
 from haprion.cluster_status import traffic_stream_problem, traffic_stream_unguarded
 from haprion.node_package import short_version
 
@@ -39,6 +39,7 @@ from haprion_ui.db import (
     ClaimPause,
     Job,
     PackageWaiting,
+    VpatchSource,
     VpatchState,
 )
 
@@ -1525,61 +1526,82 @@ def _behind_the_manager(
 def from_virtual_patching(state: VpatchState | None, *, now: datetime) -> list[Item]:
     """A source of virtual patches that does not answer, and a refresh that stands still (B628).
 
-    Judged as a blocklist is: the patches in force stay, so a failure is said
-    once they are older than two intervals and at least a day, and patches
-    never fetched at the first failure. A version held for being much smaller
-    waits for *Accept*, and is said at once (B632). The reading is the poller's last one,
-    so an old one says nothing here. With the feature off nothing is fetched,
-    and nothing is wrong.
+    Judged a source at a time, as a blocklist is: its patches in force stay,
+    so a failure is said once they are older than two intervals and at least a
+    day, and patches never fetched at the first failure. A version held for
+    being much smaller waits for *Accept*, and is said at once (B632), as is
+    that the sources could not be put together (B633): no new patch reaches a
+    node until they are. The reading is the poller's last one, so an old one
+    says nothing here. With the feature off nothing is fetched, and nothing is
+    wrong.
     """
 
     if state is None or not state.enabled or now - state.seen_at > BLOCKLIST_LATE:
         return []
-    every = timedelta(hours=state.every_hours)
-    failed = state.failed_at is not None and state.failed_at == state.attempted_at
+    found = [item for source in state.sources if (item := _from_patch_source(source, now=now))]
+    if state.failed_at is not None:
+        reason = state.error.rstrip(".") or "no reason was given"
+        kept = f"; those of {moments.moment(state.taken_at)} are kept" if state.taken_at else ""
+        found.append(
+            _patching_item(
+                "Virtual patching",
+                f"the sources' patches could not be put together: {reason}{kept}",
+                state.failed_at,
+                "not together",
+            )
+        )
+    return found
+
+
+def _patching_item(subject: str, message: str, since: datetime, variant: str) -> Item:
+    return Item(
+        kind="virtual_patching",
+        severity="warning",
+        cluster=None,
+        subject=subject,
+        message=message,
+        since=since,
+        link="/settings#virtual-patching",
+        variant=variant,
+    )
+
+
+def _from_patch_source(source: VpatchSource, *, now: datetime) -> Item | None:
+    every = timedelta(hours=source.every_hours)
+    failed = source.failed_at is not None and source.failed_at == source.attempted_at
     wait = min(every, timedelta(hours=1)) if failed else every
-    if state.attempted_at is not None and now - state.attempted_at > wait + BLOCKLIST_LATE:
-        since = state.attempted_at
+    if source.attempted_at is not None and now - source.attempted_at > wait + BLOCKLIST_LATE:
+        since = source.attempted_at
         message = (
             f"the manager has not asked for new patches since {moments.moment(since)}; "
             "its refresh timer may have stopped"
         )
         variant = "late"
-    elif state.held_at is not None:
-        since = state.held_at
+    elif source.held_at is not None:
+        since = source.held_at
         message = (
             "a new version is held until somebody accepts it: "
-            f"{state.held_patches} patches, against {state.patches} in force"
+            f"{source.held_patches} patches, against {source.patches} in force"
         )
-        variant = f"held {state.held_version}"
+        variant = f"held {source.held_version}"
     elif failed and (
-        state.fetched_at is None
-        or now - state.fetched_at > max(BLOCKLIST_INTERVALS * every, BLOCKLIST_STALE)
+        source.fetched_at is None
+        or now - source.fetched_at > max(BLOCKLIST_INTERVALS * every, BLOCKLIST_STALE)
     ):
-        since = state.failed_at or now
-        reason = state.error.rstrip(".") or "no reason was given"
-        if state.fetched_at is None:
+        since = source.failed_at or now
+        reason = source.error.rstrip(".") or "no reason was given"
+        if source.fetched_at is None:
             message, variant = f"the patches have never been fetched: {reason}", "never"
         else:
             message = (
                 f"the patches could not be updated: {reason}; "
-                f"those fetched {moments.moment(state.fetched_at)} are kept"
+                f"those fetched {moments.moment(source.fetched_at)} are kept"
             )
-            variant = state.fetched_at.astimezone(UTC).isoformat()
+            variant = source.fetched_at.astimezone(UTC).isoformat()
     else:
-        return []
-    return [
-        Item(
-            kind="virtual_patching",
-            severity="warning",
-            cluster=None,
-            subject="Virtual patching",
-            message=message,
-            since=since,
-            link="/settings#virtual-patching",
-            variant=variant,
-        )
-    ]
+        return None
+    kind = vpatch_store.KIND.get(source.source)
+    return _patching_item(kind.name if kind else source.source, message, since, variant)
 
 
 def from_manager(

@@ -62,7 +62,7 @@
               "required": ["every_hours", "sources", "applied_again", "accepted"],
               "properties": {
                 "sources": {
-                  "description": "The sources as they were set; null where they were not changed.",
+                  "description": "The sources as they were saved; null for a version accepted.",
                   "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/virtual_patching_sources" }]
                 },
                 "every_hours": { "enum": [1, 2, 4, 8, 12, 24, null] },

@@ -16,19 +16,40 @@ from haprion_ui import poller
 from tests.test_poller import document
 
 TAKEN = datetime(2026, 12, 22, 6, 0, 2, tzinfo=UTC)
-STATE: dict[str, Any] = {
-    "enabled": True,
+CVES: dict[str, Any] = {
+    "source": "cves",
+    "url": "https://cdn-hub.crowdsec.net/crowdsecurity/master/",
     "every_hours": 8,
     "attempted_at": "2026-12-22T14:00:02Z",
     "fetched_at": "2026-12-22T06:00:02Z",
     "failed_at": "2026-12-22T14:00:02Z",
     "failure": "source",
     "error": "the source answered 503",
+    "held": {"at": "2026-12-22T10:00:02Z", "version": "17.9", "patches": 1},
     "version": "17.8",
     "taken_at": "2026-12-22T06:00:02Z",
+    "patches": 3,
+    "alone": 2,
+}
+WORDPRESS: dict[str, Any] = {
+    **CVES,
+    "source": "wordpress",
+    "url": "https://hub.example.com/",
+    "every_hours": 12,
+    "failed_at": None,
+    "failure": "",
+    "error": "",
+    "held": None,
+    "patches": 1,
+    "alone": 0,
+}
+STATE: dict[str, Any] = {
+    "enabled": True,
+    **{key: value for key, value in CVES.items() if key not in ("source", "url", "alone")},
     "patches": 1,
     "rules": 2,
-    "held": {"at": "2026-12-22T10:00:02Z", "version": "17.9", "patches": 1},
+    "sources": [CVES, WORDPRESS],
+    "unmerged": {"at": "2026-12-22T14:00:02Z", "error": "duplicated rule id 7"},
     "listed": [
         {
             "name": "vpatch-CVE-2026-0001",
@@ -84,22 +105,28 @@ class ThePollerReading(unittest.TestCase):
 
         self.assertEqual(asked["vpatch_state"], {})
         _, state, rules = recorded.call_args.args
-        self.assertEqual((state.enabled, state.every_hours, state.version), (True, 8, "17.8"))
-        self.assertEqual((state.taken_at, state.failure), (TAKEN, "source"))
-        self.assertEqual((state.held_version, state.held_patches), ("17.9", 1))
-        self.assertEqual(state.held_at, datetime(2026, 12, 22, 10, 0, 2, tzinfo=UTC))
+        self.assertEqual((state.enabled, state.version, state.patches), (True, "17.8", 1))
+        self.assertEqual((state.taken_at, state.error), (TAKEN, "duplicated rule id 7"))
+        self.assertEqual(state.failed_at, datetime(2026, 12, 22, 14, 0, 2, tzinfo=UTC))
+        first, second = state.sources
+        self.assertEqual((first.source, first.every_hours, first.alone), ("cves", 8, 2))
+        self.assertEqual((first.failure, first.error), ("source", "the source answered 503"))
+        self.assertEqual((first.held_version, first.held_patches), ("17.9", 1))
+        self.assertEqual(first.held_at, datetime(2026, 12, 22, 10, 0, 2, tzinfo=UTC))
+        self.assertEqual((second.source, second.url), ("wordpress", "https://hub.example.com/"))
+        self.assertEqual((second.failed_at, second.held_at, second.held_patches), (None, None, 0))
         self.assertEqual([(rule.name, rule.cves, rule.changed_at) for rule in rules],
                          [("vpatch-CVE-2026-0001", ["CVE-2026-0001"], TAKEN)])  # fmt: skip
 
     def test_patches_it_has_are_not_asked_for_again(self) -> None:
         recorded, asked = self.poll(
-            {**STATE, "held": None, "listed": None}, known=SimpleNamespace(taken_at=TAKEN)
+            {**STATE, "unmerged": None, "listed": None}, known=SimpleNamespace(taken_at=TAKEN)
         )
 
         self.assertEqual(asked["vpatch_state"], {"known_taken_at": "2026-12-22T06:00:02+00:00"})
         _, state, rules = recorded.call_args.args
         self.assertIsNone(rules)
-        self.assertEqual((state.held_at, state.held_version, state.held_patches), (None, "", 0))
+        self.assertEqual((state.failed_at, state.error), (None, ""))
 
     def test_a_reading_that_did_not_answer_writes_nothing(self) -> None:
         recorded, _ = self.poll(None)

@@ -1,7 +1,7 @@
 """haprion-settings - the interface's own settings, from a root shell (Fas 23, B293).
 
 What *Settings* sets for the interface itself - *External monitoring*, the
-feature switches, how often the virtual patches are fetched and sign-in
+feature switches, where the virtual patches come from and how often, and sign-in
 through an OIDC provider - for automation: `show` reads them and `apply`
 writes a file's worth of them where they differ (see `settings_apply`).
 `accept-patches` sends a version of the virtual patches that was held, as the
@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from haprion import exit_codes
+from haprion import exit_codes, vpatch_store
 from haprion.cli import arguments
 
 from haprion_ui import (
@@ -94,10 +94,10 @@ def command_apply(args: argparse.Namespace, *, sleep: Callable[[float], None] = 
                 outcome.status_access = settings_apply.apply_status_access(
                     connection, wanted.status_access, actor=actor
                 )
-            if wanted.every_hours is not None:
+            if wanted.patching is not None:
                 outcome.virtual_patching = settings_apply.apply_patching(
                     connection,
-                    wanted.every_hours,
+                    wanted.patching,
                     actor=actor,
                     wanted=wanted.features.get(features.VIRTUAL_PATCHING),
                     queued=queued,
@@ -199,9 +199,12 @@ def command_apply(args: argparse.Namespace, *, sleep: Callable[[float], None] = 
     for name, enabled in outcome.features.items():
         print(f"{lead} turn {name} {'on' if enabled else 'off'}")
     if outcome.virtual_patching:
-        hours = outcome.virtual_patching["every_hours"]
         again = " again" if outcome.virtual_patching["applied_again"] else ""
-        print(f"{lead} set the virtual patches to be fetched every {hours} h{again}")
+        for name, source in outcome.virtual_patching["sources"].items():
+            print(
+                f"{lead} set the virtual patches of {name} to be fetched from {source['url']} "
+                f"every {source['every_hours']} h{again}"
+            )
     if outcome.oidc:
         if outcome.oidc["fields"]:
             print(f"{lead} change the OIDC provider: {', '.join(outcome.oidc['fields'])}")
@@ -235,7 +238,9 @@ def command_accept(args: argparse.Namespace, *, sleep: Callable[[float], None] =
 
     try:
         with connect(load_environment()) as connection:
-            job, answer = settings_apply.accept_patches(connection, actor=actor_name())
+            job, answer = settings_apply.accept_patches(
+                connection, actor=actor_name(), source=args.source
+            )
             connection.commit()
             _state, problem = job_wait.finished(connection, job.id, wait=args.wait, sleep=sleep)
     except settings_apply.ApplyError as exc:
@@ -252,7 +257,10 @@ def command_accept(args: argparse.Namespace, *, sleep: Callable[[float], None] =
     if args.json:
         return tool_answer.done(settings_apply.OPERATION, result)
     accepted = answer["accepted"]
-    print(f"accepted version {accepted['version']}, {accepted['patches']} rules; it is being sent")
+    print(
+        f"accepted version {accepted['version']} of {accepted['source']}, "
+        f"{accepted['patches']} rules; it is being sent"
+    )
     return 0
 
 
@@ -265,7 +273,7 @@ def command_show(args: argparse.Namespace) -> int:
         provider = db.oidc_provider(connection)
     access: list[str] = shown["status_access"]
     switches: dict[str, bool] = shown["features"]
-    patching: dict[str, int] | None = shown.get("virtual_patching")
+    patching: dict[str, Any] | None = shown.get("virtual_patching")
     shown["oidc"] = None
     if provider is not None:
         shown["oidc"] = {
@@ -279,7 +287,8 @@ def command_show(args: argparse.Namespace) -> int:
     for name, enabled in switches.items():
         print(f"feature {name}: {'on' if enabled else 'off'}")
     if patching is not None:
-        print(f"virtual_patching: fetched every {patching['every_hours']} h")
+        for name, source in patching["sources"].items():
+            print(f"virtual_patching {name}: {source['url']}, every {source['every_hours']} h")
     if shown["oidc"] is not None:
         oidc = shown["oidc"]
         state = "on" if oidc["enabled"] else "off"
@@ -320,6 +329,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="send the version of the virtual patches held for being much smaller",
     )
     accept.add_argument("--json", action="store_true")
+    accept.add_argument(
+        "--source",
+        choices=tuple(vpatch_store.KIND),
+        help="whose version, when more than one source has one held",
+    )
     accept.add_argument(
         "--wait",
         type=job_wait.seconds,

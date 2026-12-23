@@ -103,7 +103,7 @@ def switch(
 
     #
     # What is kept with the switch: node backups' own is what off stopped, and
-    # on forgets it; virtual patching's is how often, whichever way it stands.
+    # on forgets it; virtual patching's is its sources, whichever way it stands.
     #
     remembered: dict[str, Any] = (
         dict(current.remembered) if name == features.VIRTUAL_PATCHING else {}
@@ -176,7 +176,7 @@ def switch(
                 vpatch_form.queue_settings(
                     connection,
                     enabled=want,
-                    hours=vpatch_form.every_hours(current),
+                    sources=vpatch_form.sources(current),
                     actor=actor,
                     via=via,
                     key=uuid4(),

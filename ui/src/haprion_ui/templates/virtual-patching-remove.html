@@ -1,0 +1,23 @@
+{% extends "layout.html" %}
+{# The page follows a certificate job while one runs; base.html draws the marker for it. #}
+{% set follows_certificate_job = true %}
+{% from "_certificate_job.html" import certificate_job_notice %}
+{% from "_back.html" import back_button %}
+{% block title %}Remove source — Haprion{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div class="heading-title">{{ back_button('/settings/virtual-patching/' ~ source.source ~ '/edit', source.kind.name) }}<h1>Remove source</h1><p class="page-lede">Nothing is removed until you confirm.</p></div>
+</section>
+
+<div class="refusal-card">
+  <p class="refusal-message"><span class="status-orb status-critical" aria-hidden="true"></span>Remove <strong>{{ source.kind.name }}</strong>?</p>
+  {% if problem %}<p class="refusal-hint warning-text">{{ problem }}</p>{% endif %}
+  <ul class="removal-consequences"><li>{{ consequence }}</li></ul>
+  {% if certificate_job %}{% call certificate_job_notice(certificate_job) %}Wait for it to finish before removing this source.{% endcall %}{% endif %}
+  <form method="post" action="/settings/virtual-patching/{{ source.source }}/remove" class="editor-actions editor-submit">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
+    <div class="form-buttons"><a class="secondary-button" href="/settings#virtual-patching">Keep it</a><button class="danger-button" type="submit"{% if certificate_job %} disabled{% endif %}>Remove source</button></div>
+  </form>
+</div>
+{% endblock %}

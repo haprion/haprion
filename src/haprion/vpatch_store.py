@@ -99,7 +99,7 @@ class Source:
         return KIND[self.source]
 
 
-ONLY_MAIN = (Source(MAIN, CROWDSEC),)
+ONLY_MAIN: tuple[Source, ...] = (Source(MAIN, CROWDSEC),)
 
 
 @dataclass(frozen=True, slots=True)

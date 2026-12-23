@@ -3,11 +3,16 @@
 {% set follows_certificate_job = true %}
 {% from "_back.html" import back_button %}
 {% from "_certificate_job.html" import certificate_job_notice %}
-{% block title %}Virtual patching — Haprion{% endblock %}
+{% set heading = existing.kind.name if existing else 'New source' %}
+{% block title %}{{ heading }} — Haprion{% endblock %}
 {% block content %}
-{# How often the patches are fetched (B628). Whether they are is the switch under Features. #}
+{#
+  One source of virtual patches (B633): which, from where and how often. The
+  sources are the ones the engine can read, so only the address is typed.
+#}
+{% set action = '/settings/virtual-patching/' ~ existing.source ~ '/edit' if existing else '/settings/virtual-patching/new' %}
 <section class="page-heading">
-  <div class="heading-title">{{ back_button('/settings#virtual-patching', 'Settings') }}<h1>Virtual patching</h1></div>
+  <div class="heading-title">{{ back_button('/settings#virtual-patching', 'Settings') }}<h1>{{ heading }}</h1></div>
 </section>
 
 {% if problem %}
@@ -15,16 +20,19 @@
 {% endif %}
 {% if certificate_job %}{% call certificate_job_notice(certificate_job) %}Saving waits for it to finish.{% endcall %}{% endif %}
 
-<form method="post" action="/settings/virtual-patching" class="preview-form" autocomplete="off">
+<form method="post" action="{{ action }}" class="preview-form" autocomplete="off">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
+  {% if existing %}<input type="hidden" name="expected" value="{{ expected }}">{% endif %}
   <section class="cluster-card">
-    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>{{ source }}</h3></div></div></header>
-    <div class="form-grid">
-      <label><span class="field-title">Fetch every</span><select name="every_hours">{% for hour in hours %}<option value="{{ hour }}"{% if hour == every_hours %} selected{% endif %}>{{ hour }} h</option>{% endfor %}</select></label>
+    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Source</h3></div></div></header>
+    <div class="form-grid blocklist-grid">
+      <label><span class="field-title">Source</span>{% if existing %}<input value="{{ existing.kind.name }}" readonly>{% else %}<select name="source">{% for kind in offered %}<option value="{{ kind.id }}"{% if kind.id == form.source %} selected{% endif %}>{{ kind.name }}</option>{% endfor %}</select>{% endif %}</label>
+      <label class="field-span2"><span class="field-title">URL</span><input name="url" value="{{ form.url }}" maxlength="2048" spellcheck="false" placeholder="{{ default_url }}"><small>Empty is CrowdSec's own address.</small></label>
+      <label><span class="field-title">Fetch every</span><select name="every_hours">{% for hour in hours %}<option value="{{ hour }}"{% if form.every_hours == hour|string %} selected{% endif %}>{{ hour }} h</option>{% endfor %}</select></label>
     </div>
     <div class="editor-actions editor-submit">
-      <div class="form-buttons"><a class="secondary-button" href="/settings#virtual-patching">Cancel</a><button type="submit" class="secondary-button deploy-button"{% if certificate_job %} disabled{% endif %}>Save</button></div>
+      <div class="form-buttons">{% if existing and only_one %}<button type="button" class="danger-button" disabled title="{{ only_one }}">Remove…</button>{% elif existing %}<a class="danger-button" href="/settings/virtual-patching/{{ existing.source }}/remove">Remove…</a>{% endif %}<a class="secondary-button" href="/settings#virtual-patching">Cancel</a><button type="submit" class="secondary-button deploy-button"{% if certificate_job %} disabled{% endif %}>Save</button></div>
     </div>
   </section>
 </form>

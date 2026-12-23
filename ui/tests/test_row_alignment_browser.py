@@ -22,7 +22,14 @@ from haprion_ui.templates import STATIC_DIRECTORY
 from tests.test_editor_page import SHOP, EditorTestCase
 from tests.test_login import LoginTestCase, configuration
 from tests.test_protection_review_page import AT, inventory
-from tests.test_virtual_patching_pages import NOW, job, patching_state, switch
+from tests.test_virtual_patching_pages import (
+    NOW,
+    job,
+    patch_source,
+    patching_state,
+    settings,
+    switch,
+)
 from tests.test_virtual_patching_pages import card as patching_card
 from tests.test_waf_page import finding, objects
 
@@ -199,7 +206,8 @@ CELLS = """() => Array.from(
         const style = getComputedStyle(cell);
         const [box, text] = [cell.getBoundingClientRect(), words.getBoundingClientRect()];
         const room = box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        return { left: box.left, over: text.width - room, says: cell.textContent.trim() };
+        return { left: box.left, over: text.width - room, says: cell.textContent.trim(),
+                 height: cell.parentElement.getBoundingClientRect().height };
     })"""
 
 
@@ -219,25 +227,36 @@ class TheVirtualPatchingCards(LoginTestCase):
     def test_no_cell_is_cut_off_and_no_column_moves_with_what_the_row_says(self) -> None:
         """*None yet* was cut to "None …", and *Apply again* had more buttons than room."""
 
-        held = patching_state(held_at=NOW, held_version="17.9", held_patches=1238, patches=1224)
-        failed = [job({"enabled": True, "every_hours": 4}, state="failed")]
+        held = patching_state(
+            patch_source(held_at=NOW, held_version="17.9", held_patches=1238, patches=1224)
+        )
+        failed = [job(settings(), state="failed")]
+        late = patch_source(attempted_at=NOW, failed_at=NOW, failure="rules", error="x")
+        two = switch(cves={}, wordpress={"url": f"https://{'long-' * 12}name.example.com/"})
         many = {"alpha": tuple(f"proxy-{number}" for number in range(128))}
-        starts = set()
+        starts, heights = set(), set()
         for name, row in (
             ("never fetched", patching_card(state=None)),
             ("in step", patching_card(used=many)),
             ("held", patching_card(state=held, used=many)),
             ("apply failed", patching_card(applied=failed, used=many)),
+            ("rules refused", patching_card(state=patching_state(late))),
+            ("one more, with a long host", patching_card(switch=two)),
         ):
             with mock.patch("haprion_ui.vpatch_form.card", return_value=row):
                 html = self.admin().get("/settings").text
             cells = measured(html, CELLS)
-            self.assertEqual(len(cells), 6)
-            starts.add(tuple(round(cell["left"]) for cell in cells))
+            self.assertEqual(len(cells), 6 * len(row.rows))
+            heights |= {round(cell["height"]) for cell in cells}
+            for at in range(0, len(cells), 6):
+                starts.add(tuple(round(cell["left"]) for cell in cells[at : at + 6]))
             for cell in cells:
+                if "long-" in cell["says"]:  # cut short, with the address as its title
+                    continue
                 with self.subTest(state=name, cell=cell["says"]):
                     self.assertLessEqual(cell["over"], 0.6)
         self.assertEqual(len(starts), 1, starts)
+        self.assertEqual(len(heights), 1, "a badge made its row taller")
 
     def test_the_waf_page_s_row_stays_inside_the_window_with_every_choice(self) -> None:
         """The row did not fold, so a phone got a page wider than itself (26-12-22)."""

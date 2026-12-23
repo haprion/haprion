@@ -53,6 +53,7 @@ SAYS = {
         "package_waiting": "packages waiting",
         "search_entry": "search index",
         "vpatch_rule": "caches it fills",
+        "vpatch_source_state": "caches it fills",
     },
 }
 

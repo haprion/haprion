@@ -448,9 +448,11 @@ class ApplyingVirtualPatching(unittest.TestCase):
         )
 
     def test_the_settings_and_accept_are_the_helper_s_requests(self) -> None:
+        cves = {"source": "cves", "url": "https://hub.example.com/", "every_hours": 8}
         payloads: tuple[dict[str, object], ...] = (
-            {"enabled": True, "every_hours": 8},
-            {"accept": "2026-12-22T06:00:02+00:00"},
+            {"enabled": True, "every_hours": 8, "sources": [cves]},
+            {"enabled": True, "every_hours": 8, "sources": [cves, {**cves, "source": "wordpress"}]},
+            {"accept": "2026-12-22T06:00:02+00:00", "source": "wordpress"},
         )
         for payload in payloads:
             with self.subTest(payload=payload):
@@ -458,10 +460,20 @@ class ApplyingVirtualPatching(unittest.TestCase):
                 self.assertEqual(prepared.argv[-1], vpatch_apply_helper.HELPER)
                 self.assertEqual(json.loads(prepared.request)["parameters"], payload)
 
+    def test_a_job_queued_before_there_were_several_sources_is_of_the_first(self) -> None:
+        asked = json.loads(self.prepare({"enabled": True, "every_hours": 8}).request)
+        (source,) = asked["parameters"]["sources"]
+        self.assertEqual((source["source"], source["every_hours"]), ("cves", 8))
+        asked = json.loads(self.prepare({"accept": "2026-12-22T06:00:02+00:00"}).request)
+        self.assertEqual(asked["parameters"]["source"], "cves")
+
     def test_anything_else_is_refused(self) -> None:
         payloads: tuple[dict[str, object], ...] = (
             {},
             {"enabled": True},
+            {"enabled": True, "every_hours": 4, "sources": []},
+            {"enabled": True, "every_hours": 4, "sources": [{"source": "cves"}]},
+            {"accept": "2026-12-22T06:00:02+00:00", "source": "joomla"},
             {"enabled": True, "every_hours": 6},
             {"enabled": "on", "every_hours": 4},
             {"accept": "yesterday"},

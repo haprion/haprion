@@ -1,8 +1,8 @@
 """``haprion-settings apply`` - the interface's own settings from a file (Fas 23, B293).
 
 The terminal's way to four things under *Settings*: who may ask `/status/`
-(*External monitoring*), the feature switches, how often the virtual patches
-are fetched, and sign-in through an OIDC provider. Each section is optional,
+(*External monitoring*), the feature switches, where the virtual patches
+come from and how often, and sign-in through an OIDC provider. Each section is optional,
 and a section the file leaves out is left as it is. What is stored is read
 first and only what differs is written, so the same file twice changes nothing.
 
@@ -28,6 +28,9 @@ owner may read it.
       virtual_patching: true
     virtual_patching:
       every_hours: 4                  # 1, 2, 4, 8, 12 or 24
+      sources:                        # the whole list; left out, only the interval is set
+        cves: {}
+        wordpress: {url: https://hub.example.com/master/, every_hours: 12}
     oidc:
       issuer: https://idp.example.com/realms/main
       client_id: haprion
@@ -58,6 +61,7 @@ from typing import Any
 from uuid import uuid4
 
 from haprion import exit_codes, oidc, vpatch_store
+from haprion.vpatch_store import Source
 
 from haprion_ui import (
     attention,
@@ -115,11 +119,25 @@ class SavedThenStopped(ApplyError):
 
 
 @dataclass(frozen=True, slots=True)
+class Patching:
+    """Where the virtual patches come from: the file's list, or one interval for those there are."""
+
+    every_hours: int | None
+    sources: tuple[Source, ...] | None
+
+    def over(self, current: tuple[Source, ...]) -> tuple[Source, ...]:
+        if self.sources is not None:
+            return self.sources
+        if self.every_hours is None:
+            return current
+        return tuple(replace(source, every_hours=self.every_hours) for source in current)
+
+
+@dataclass(frozen=True, slots=True)
 class Wanted:
     status_access: tuple[str, ...] | None = None
     features: dict[str, bool] = field(default_factory=dict)
-    every_hours: int | None = None
-    """How often the virtual patches are fetched."""
+    patching: Patching | None = None
     oidc: dict[str, Any] | None = field(default=None, repr=False)
 
 
@@ -128,7 +146,7 @@ class Outcome:
     status_access: dict[str, list[str]] | None = None
     features: dict[str, bool] = field(default_factory=dict)
     virtual_patching: dict[str, Any] | None = None
-    """`every_hours` as saved, `applied_again` for the same settings, or the version `accepted`."""
+    """The `sources` as saved, `applied_again` for the same ones, or the version `accepted`."""
     oidc: dict[str, Any] | None = None
 
     @property
@@ -179,13 +197,10 @@ def read_file(path: Path) -> Wanted:
                 raise ApplyError(f"{path}: features.{name} must be true or false")
             switches[str(name)] = value
 
-    hours: int | None = None
+    patching: Patching | None = None
     if "virtual_patching" in document:
-        given = document["virtual_patching"]
-        if not isinstance(given, Mapping) or set(given) != {"every_hours"}:
-            raise ApplyError(f"{path}: virtual_patching holds every_hours; the switch is a feature")
         try:
-            hours = vpatch_store.checked_settings(True, given["every_hours"]).every_hours
+            patching = _patching(document["virtual_patching"])
         except vpatch_store.StoreError as exc:
             raise ApplyError(f"{path}: virtual_patching: {exc}") from exc
 
@@ -216,7 +231,47 @@ def read_file(path: Path) -> Wanted:
                 f"{path} carries the client secret and may be read by others than its owner; "
                 "make it mode 0600"
             )
-    return Wanted(status_access=access, features=switches, every_hours=hours, oidc=provider)
+    return Wanted(status_access=access, features=switches, patching=patching, oidc=provider)
+
+
+def _patching(given: object) -> Patching:
+    """The section; `StoreError` with what is wrong with it."""
+
+    if not isinstance(given, Mapping) or not given or set(given) - {"every_hours", "sources"}:
+        raise vpatch_store.StoreError(
+            "it holds every_hours, sources or both; the switch is a feature"
+        )
+    hours = vpatch_store.checked_hours(given["every_hours"]) if "every_hours" in given else None
+    if "sources" not in given:
+        return Patching(hours, None)
+    listed = given["sources"]
+    if not isinstance(listed, Mapping):
+        raise vpatch_store.StoreError("sources maps a source to its url and every_hours")
+    sources = []
+    for name, entry in listed.items():
+        fields = {} if entry is None else entry
+        if not isinstance(fields, Mapping) or set(fields) - {"url", "every_hours"}:
+            raise vpatch_store.StoreError(f"sources.{name} holds url, every_hours or neither")
+        if "every_hours" not in fields and hours is None:
+            raise vpatch_store.StoreError(
+                f"sources.{name} has no every_hours, and there is none for them all"
+            )
+        sources.append(
+            vpatch_store.checked_source(name, fields.get("url"), fields.get("every_hours", hours))
+        )
+    return Patching(hours, vpatch_store.in_order(sources))
+
+
+def _shown(sources: tuple[Source, ...]) -> dict[str, Any]:
+    """The sources as the file and the answer have them."""
+
+    return {
+        "every_hours": sources[0].every_hours,
+        "sources": {
+            source.source: {"url": source.url, "every_hours": source.every_hours}
+            for source in sources
+        },
+    }
 
 
 def document(connection: Any) -> dict[str, Any]:
@@ -235,9 +290,7 @@ def document(connection: Any) -> dict[str, Any]:
         "features": {name: switch.enabled for name, switch in sorted(switches.items())},
     }
     if features.VIRTUAL_PATCHING in switches:
-        shown["virtual_patching"] = {
-            "every_hours": vpatch_form.every_hours(switches[features.VIRTUAL_PATCHING])
-        }
+        shown["virtual_patching"] = _shown(vpatch_form.sources(switches[features.VIRTUAL_PATCHING]))
     provider = db.oidc_provider(connection)
     if provider is not None and provider.issuer is not None:
         shown["oidc"] = provider_fields(provider)
@@ -316,70 +369,94 @@ def apply_features(
 
 def apply_patching(
     connection: Any,
-    hours: int,
+    asked: Patching,
     *,
     actor: str,
     wanted: bool | None,
     queued: list[db.Job] | None = None,
 ) -> dict[str, Any] | None:
-    """How often the patches are fetched; None where nothing differs.
+    """Where the patches come from and how often; None where nothing differs.
 
     Called before the switches. Where the file also flips the switch
-    (`wanted`), the interval is only kept here: the switch's own job carries
-    it, and one job at a time is what the queue takes. Otherwise it is applied
-    by a job of its own - also where the row is as asked but root's file, as
-    the poller last read it, is not: the page's *Apply again*.
+    (`wanted`), the sources are only kept here: the switch's own job carries
+    them, and one job at a time is what the queue takes. Otherwise they are
+    applied by a job of their own - also where the row is as asked but root's
+    file, as the poller last read it, is not: the page's *Apply again*.
     """
 
     switch = db.feature_switches(connection).get(features.VIRTUAL_PATCHING)
     if switch is None:
         raise ApplyError("this database has no virtual patching; is the schema current?")
-    same = vpatch_form.every_hours(switch) == hours
+    current = vpatch_form.sources(switch)
+    sources = asked.over(current)
+    same = sources == current
     flips = wanted is not None and wanted != switch.enabled
-    if flips and same:
-        return None
-    if same:
-        newest = next(
-            (
-                job
-                for job in db.operation_jobs(connection, vpatch_form.OPERATION, limit=20)
-                if "enabled" in job.payload
-            ),
-            None,
+    if same and (
+        flips
+        or not vpatch_form.out_of_step(
+            enabled=switch.enabled,
+            wanted=sources,
+            state=db.vpatch_state(connection),
+            job=vpatch_form.newest_apply(connection),
         )
-        if vpatch_form.in_step(
-            enabled=switch.enabled, hours=hours, state=db.vpatch_state(connection), job=newest
-        ):
-            return None
+    ):
+        return None
     try:
         if flips:
-            vpatch_form.keep_interval(connection, switch, hours, actor=actor)
+            vpatch_form.keep_sources(connection, switch, sources, actor=actor)
         else:
-            job = vpatch_form.save(connection, switch, hours, actor=actor, via="cli", key=uuid4())
+            job = vpatch_form.save(connection, switch, sources, actor=actor, via="cli", key=uuid4())
             if queued is not None:
                 queued.append(job)
     except FormProblem as problem:
         raise ApplyError(f"virtual_patching: {problem}", code=problem.code) from None
-    return {"every_hours": hours, "applied_again": same, "accepted": None}
+    return {**_shown(sources), "applied_again": same, "accepted": None}
 
 
-def accept_patches(connection: Any, *, actor: str) -> tuple[db.Job, dict[str, Any]]:
-    """*Accept*: the version held for being much smaller, as the poller last read it."""
+def accept_patches(
+    connection: Any, *, actor: str, source: str | None = None
+) -> tuple[db.Job, dict[str, Any]]:
+    """*Accept*: the version held for being much smaller, as the poller last read it.
+
+    `source` may be left out while only one has a version held.
+    """
 
     state = db.vpatch_state(connection)
-    held_at = vpatch_form.held_time(state)
-    if state is None or not held_at:
+    held = [
+        entry
+        for entry in (state.sources if state is not None else ())
+        if entry.held_at is not None and source in (None, entry.source)
+    ]
+    if not held:
         raise ApplyError(
             vpatch_form.NOTHING_HELD, code="nothing_held", exit_code=exit_codes.BLOCKED
         )
+    if len(held) > 1:
+        raise ApplyError(
+            f"{' and '.join(entry.source for entry in held)} each have a version held; "
+            "name one with --source"
+        )
+    (found,) = held
     try:
-        job = vpatch_form.accept(connection, held_at, actor=actor, via="cli", key=uuid4())
+        job = vpatch_form.accept(
+            connection,
+            found.source,
+            vpatch_form.held_time(found),
+            actor=actor,
+            via="cli",
+            key=uuid4(),
+        )
     except FormProblem as problem:
         raise ApplyError(str(problem), code=problem.code, exit_code=exit_codes.BLOCKED) from None
     return job, {
         "every_hours": None,
+        "sources": None,
         "applied_again": False,
-        "accepted": {"version": state.held_version, "patches": state.held_patches},
+        "accepted": {
+            "source": found.source,
+            "version": found.held_version,
+            "patches": found.held_patches,
+        },
     }
 
 

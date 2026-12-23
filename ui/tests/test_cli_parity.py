@@ -322,9 +322,15 @@ PARITY: dict[str, Command | Gap | NotASetting] = {
     "/settings/blocklists/{name}/add-to-proxies": Command(
         "haprion-objects apply", "haprion-objects-apply"
     ),
-    "/settings/virtual-patching": Command("haprion-settings apply", "haprion-settings-apply"),
+    "/settings/virtual-patching/new": Command("haprion-settings apply", "haprion-settings-apply"),
+    "/settings/virtual-patching/{source}/edit": Command(
+        "haprion-settings apply", "haprion-settings-apply"
+    ),
+    "/settings/virtual-patching/{source}/remove": Command(
+        "haprion-settings apply", "haprion-settings-apply"
+    ),
     "/settings/apply-virtual-patching": Command("haprion-settings apply", "haprion-settings-apply"),
-    "/settings/virtual-patching/accept": Command(
+    "/settings/virtual-patching/{source}/accept": Command(
         "haprion-settings accept-patches", "haprion-settings-apply"
     ),
     "/settings/virtual-patching/add-to-proxies": Command(

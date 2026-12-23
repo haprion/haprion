@@ -29,7 +29,14 @@ from uuid import uuid4
 
 import psycopg
 import psycopg.sql
-from haprion import blocklist_store, blocklists, exit_codes, path_lists, stored_documents
+from haprion import (
+    blocklist_store,
+    blocklists,
+    exit_codes,
+    path_lists,
+    stored_documents,
+    vpatch_store,
+)
 from haprion.config import CLUSTER_ID
 from haprion.traffic_collector import (
     RETENTION_DAYS,
@@ -5261,6 +5268,7 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
             for table in ("waf_match", "waf_finding_path", "waf_finding_client", "traffic_log"):
                 connection.execute(f"delete from {table} where cluster = 'service-demo'")  # noqa: S608 - fixed names
             connection.execute("delete from vpatch_state")
+            connection.execute("delete from vpatch_source_state")
             connection.execute("delete from vpatch_rule")
             connection.commit()
 
@@ -5274,9 +5282,10 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
             (os.urandom(32), self.now, f"shop.v.{uuid4()}", rule, client, patch),
         )
 
-    def state(self, **changed: Any) -> db.VpatchState:
+    def source(self, name: str = "cves", **changed: Any) -> db.VpatchSource:
         fields: dict[str, Any] = {
-            "enabled": True,
+            "source": name,
+            "url": "https://hub.example.com/",
             "every_hours": 4,
             "attempted_at": self.now,
             "fetched_at": self.now,
@@ -5286,11 +5295,24 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
             "version": "17.8",
             "taken_at": self.now,
             "patches": 2,
-            "rules": 3,
+            "alone": 1,
             "held_at": None,
             "held_version": "",
             "held_patches": 0,
+        }
+        return db.VpatchSource(**fields | changed)
+
+    def state(self, **changed: Any) -> db.VpatchState:
+        fields: dict[str, Any] = {
+            "enabled": True,
+            "failed_at": None,
+            "error": "",
+            "version": "17.8",
+            "taken_at": self.now,
+            "patches": 2,
+            "rules": 3,
             "seen_at": self.now,
+            "sources": (self.source(), self.source("wordpress", every_hours=12)),
         }
         return db.VpatchState(**fields | changed)
 
@@ -5301,7 +5323,8 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
                 "vpatch-CVE-2026-0001", "Shop - RCE", "One thing", ["CVE-2026-0001"], self.now
             ),
         ]
-        later = self.state(attempted_at=self.now + timedelta(hours=4), failure="source", error="x")
+        failed = self.source(failed_at=self.now, failure="source", error="x", held_at=self.now)
+        later = self.state(failed_at=self.now, error="not together", sources=(failed,))
         with (
             self.connect("HAPRION_UI_TEST_POLLER_ROLE") as poller_connection,
             self.connect("HAPRION_UI_TEST_WEB_ROLE") as web,
@@ -5309,6 +5332,9 @@ class VirtualPatchesInTheDatabase(unittest.TestCase):
             self.assertIsNone(db.vpatch_state(web))
             web.rollback()
             db.record_vpatch(poller_connection, self.state(), rules)
+            poller_connection.commit()
+            self.assertEqual(db.vpatch_state(web), self.state())
+            web.rollback()
             db.record_vpatch(poller_connection, later, None)
             poller_connection.commit()
             self.assertEqual(db.vpatch_state(poller_connection), later)
@@ -14670,9 +14696,61 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             connection.rollback()
         self.assertEqual(switch, (False, {"every_hours": 4}))
 
+    def test_a_dump_at_0140_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0141: a table for the sources of the virtual patches (B633).
+        self.restored_from("0140", grants_differ="0140 has one source of virtual patches (0141)")
+
+    def test_0141_gives_the_one_source_there_was_its_own_row(self) -> None:
+        self.alembic("upgrade", "0140")
+        at = datetime(2026, 12, 22, 6, 0, 2, tzinfo=UTC)
+        with self.scratch() as connection:
+            connection.execute(
+                "insert into vpatch_state (enabled, every_hours, attempted_at, fetched_at,"
+                " failed_at, failure, error, version, taken_at, patches, rules, held_at,"
+                " held_version, held_patches, seen_at) values (true, 8, %(at)s, %(at)s, %(at)s,"
+                " 'source', 'no answer', '17.8', %(at)s, 224, 228, %(at)s, '18.0', 40, %(at)s)",
+                {"at": at},
+            )
+            connection.commit()
+        self.alembic("upgrade", "head")
+        with self.scratch() as connection:
+            state = db.vpatch_state(connection)
+        self.assertEqual(
+            state,
+            db.VpatchState(
+                enabled=True,
+                failed_at=None,
+                error="",
+                version="17.8",
+                taken_at=at,
+                patches=224,
+                rules=228,
+                seen_at=at,
+                sources=(
+                    db.VpatchSource(
+                        source="cves",
+                        url=vpatch_store.CROWDSEC,
+                        every_hours=8,
+                        attempted_at=at,
+                        fetched_at=at,
+                        failed_at=at,
+                        failure="source",
+                        error="no answer",
+                        version="17.8",
+                        taken_at=at,
+                        patches=224,
+                        alone=224,
+                        held_at=at,
+                        held_version="18.0",
+                        held_patches=40,
+                    ),
+                ),
+            ),
+        )
+
     def test_a_dump_at_0139_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0140 validates the check 0139 adds `not valid`; it grants nothing.
-        self.restored_from("0139", grants_differ=None)
+        self.restored_from("0139", grants_differ="0139 has one source of virtual patches (0141)")
         with self.scratch() as connection:
             rows = connection.execute(
                 "select conrelid::regclass::text, convalidated from pg_constraint"

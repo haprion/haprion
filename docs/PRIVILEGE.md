@@ -118,7 +118,7 @@ to it.
 |---|---|
 | web | `api_token`, `app_user`, `attention_ack`, `cluster_change`, `getting_started`, `protection_review_ack`, `proxy_draft`, `status_access` |
 | worker | `blocklist`, `dns_provider_profile`, `ndes_provider_profile`, `path_list` |
-| poller | `blocklist_state`, `list_file`, `node_event_state`, `package_waiting`, `search_entry`, `vpatch_rule` |
+| poller | `blocklist_state`, `list_file`, `node_event_state`, `package_waiting`, `search_entry`, `vpatch_rule`, `vpatch_source_state` |
 | collector | nothing |
 
 No role may delete from the audit trail, the job queue, the sign-in attempts, metrics or traffic: those
@@ -165,7 +165,8 @@ never hold a transaction open across a CLI command.
 - The virtual patches are fetched by root's own timer, `haprion-vpatch-refresh`, as long as the feature is
   on in `/etc/haprion/virtual-patching/settings.json`, which the worker's helper writes. The rules are somebody else's text, so the timer
   does not read them itself: the converter and the engine that tries them run in a unit of their own, as a
-  dynamic user with no network and nothing it can write. What comes out is kept in
+  dynamic user with no network and nothing it can write. A source is of a kind the timer knows; only its
+  address is a setting, and it is https. What comes out is kept in
   `/var/lib/haprion/virtual-patching` and copied to each cluster's certificate tree, where the nodes
   fetch it.
 - A path list is root's alone: one file in `/etc/haprion/path-lists`, mode 0600 in a 0700 directory,

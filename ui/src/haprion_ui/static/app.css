@@ -2925,16 +2925,19 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .test-answer { margin: 4px 20px 0; color: var(--text-primary); font-size: 13px; }
 .blocklist-group td:nth-child(2) { color: var(--text-secondary); }
 .blocklist-table .inline-form, .path-list-table .inline-form, .patching-table .inline-form { display: inline-flex; margin: 0; vertical-align: middle; }
+/* A badge as tall as the text beside it, so no row grows while a job runs. */
+.blocklist-table .status-badge, .path-list-table .status-badge, .patching-table .status-badge { min-height: 0; padding: 1px 8px; }
 /* Settings -> Virtual patching, and its list of rules (B628). */
 @media (min-width: 1050px) {
-  /* The first four share the room as the window grows. The actions keep the width of the longest
-     row of buttons (Apply again), so no column moves when a button or a longer text comes. */
-  .patching-table th:nth-child(1), .patching-table td:nth-child(1) { width: clamp(142px, 12vw, 210px); }
-  .patching-table th:nth-child(2), .patching-table td:nth-child(2) { width: min(7.4vw, 112px); }
-  .patching-table th:nth-child(3), .patching-table td:nth-child(3) { width: min(8.6vw, 134px); }
-  .patching-table th:nth-child(4), .patching-table td:nth-child(4) { width: min(10.5vw, 164px); }
-  .patching-table th:nth-child(5), .patching-table td:nth-child(5) { width: auto; }
-  .patching-table th:nth-child(6), .patching-table td:nth-child(6) { width: 410px; text-align: right; }
+  /* The host takes the room that is left. The others keep the width of the longest they hold, and
+     the actions of Apply again beside Edit, so no column moves when a button or a longer text comes. */
+  .patching-table { table-layout: fixed; }
+  .patching-table th:nth-child(1), .patching-table td:nth-child(1) { width: 230px; }
+  .patching-table th:nth-child(2), .patching-table td:nth-child(2) { width: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .patching-table th:nth-child(3), .patching-table td:nth-child(3) { width: 80px; }
+  .patching-table th:nth-child(4), .patching-table td:nth-child(4) { width: 90px; }
+  .patching-table th:nth-child(5), .patching-table td:nth-child(5) { width: 330px; }
+  .patching-table th:nth-child(6), .patching-table td:nth-child(6) { width: 188px; text-align: right; }
   .patch-rules-table { table-layout: fixed; }
   .patch-rules-table th:nth-child(1), .patch-rules-table td:nth-child(1) { width: 170px; }
   .patch-rules-table th:nth-child(2), .patch-rules-table td:nth-child(2) { width: 260px; }

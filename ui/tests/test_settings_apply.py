@@ -34,9 +34,11 @@ from haprion_ui import (
     settings_apply,
     settings_tool,
     tool_answer,
+    vpatch_form,
 )
 from haprion_ui.settings_apply import ApplyError, Outcome
 from tests.contract_schema import assert_contract
+from tests.test_virtual_patching_pages import URL, patch_source, patching_state
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures/haprion-settings-apply/valid/done.json"
 
@@ -360,17 +362,34 @@ class TheColoursSwitch(unittest.TestCase):
         self.assertEqual(flipped, {"cluster_colours": True})
 
 
-class HowOftenThePatchesAreFetched(unittest.TestCase):
-    """B628: the interval is kept with the switch, and one job carries both."""
+class WhereThePatchesComeFrom(unittest.TestCase):
+    """B628, B633: the sources are kept with the switch, and one job carries both."""
 
     NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+    MIRROR = "https://hub.example.com/"
+
+    def asked(self, text: str) -> settings_apply.Patching:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "settings.yaml")
+            path.write_text(f"virtual_patching: {text}\n")
+            found = settings_apply.read_file(path).patching
+        if found is None:
+            self.fail("the section was not read")
+        return found
+
+    def listed(self, *sources: tuple[str, str, int]) -> list[dict[str, Any]]:
+        return [{"source": name, "url": url, "every_hours": hours} for name, url, hours in sources]
 
     def run_with(
-        self, hours: int, *, wanted: bool | None = None, enabled: bool = True, state: Any = None
+        self,
+        text: str,
+        *,
+        wanted: bool | None = None,
+        state: Any = None,
+        sources: list[dict[str, Any]] | None = None,
     ) -> tuple[Any, list[Any], list[Any]]:
-        row = db.FeatureSwitch(
-            "virtual_patching", enabled, {"every_hours": 4, "other": 1}, self.NOW, None
-        )
+        remembered = {"every_hours": 4, "other": 1, **({"sources": sources} if sources else {})}
+        row = db.FeatureSwitch("virtual_patching", True, remembered, self.NOW, None)
         queued: list[Any] = []
         with (
             mock.patch.object(db, "feature_switches", return_value={"virtual_patching": row}),
@@ -385,44 +404,120 @@ class HowOftenThePatchesAreFetched(unittest.TestCase):
             mock.patch.object(db, "record_audit_event"),
         ):
             answer = settings_apply.apply_patching(
-                object(), hours, actor="t", wanted=wanted, queued=queued
+                object(), self.asked(text), actor="t", wanted=wanted, queued=queued
             )
         return answer, queued, [call.kwargs["remembered"] for call in kept.call_args_list]
 
-    def test_another_interval_is_kept_and_applied(self) -> None:
-        answer, queued, kept = self.run_with(8)
+    def test_another_interval_is_every_source_s_and_applied(self) -> None:
+        both = self.listed(("cves", URL, 4), ("wordpress", self.MIRROR, 12))
+        answer, queued, kept = self.run_with("{every_hours: 8}", sources=both)
 
-        self.assertEqual(answer, {"every_hours": 8, "applied_again": False, "accepted": None})
-        self.assertEqual([job.payload for job in queued], [{"enabled": True, "every_hours": 8}])
-        self.assertEqual(kept, [{"every_hours": 8, "other": 1}])
+        wanted = self.listed(("cves", URL, 8), ("wordpress", self.MIRROR, 8))
+        self.assertEqual(
+            answer,
+            {
+                "every_hours": 8,
+                "sources": {
+                    "cves": {"url": URL, "every_hours": 8},
+                    "wordpress": {"url": self.MIRROR, "every_hours": 8},
+                },
+                "applied_again": False,
+                "accepted": None,
+            },
+        )
+        self.assertEqual(
+            [job.payload for job in queued],
+            [{"enabled": True, "every_hours": 8, "sources": wanted}],
+        )
+        self.assertEqual(kept, [{"every_hours": 8, "sources": wanted, "other": 1}])
 
-    def test_the_same_interval_changes_nothing_while_the_manager_agrees(self) -> None:
-        state = SimpleNamespace(enabled=True, every_hours=4, seen_at=self.NOW)
-        self.assertEqual(self.run_with(4, state=state), (None, [], []))
+    def test_the_sources_are_the_whole_list(self) -> None:
+        text = "{every_hours: 8, sources: {wordpress: {url: 'https://hub.example.com'}, cves: }}"
+        _answer, queued, _kept = self.run_with(text)
+        self.assertEqual(
+            queued[0].payload["sources"],
+            self.listed(("cves", URL, 8), ("wordpress", self.MIRROR, 8)),
+        )
+        both = self.listed(("cves", URL, 4), ("wordpress", URL, 4))
+        _answer, queued, _kept = self.run_with("{sources: {cves: {every_hours: 4}}}", sources=both)
+        self.assertEqual(queued[0].payload["sources"], both[:1])
 
-    def test_the_same_interval_is_applied_again_where_the_manager_differs(self) -> None:
-        state = SimpleNamespace(enabled=False, every_hours=4, seen_at=self.NOW)
-        answer, queued, _kept = self.run_with(4, state=state)
+    def test_what_is_not_a_list_of_sources_is_refused(self) -> None:
+        for text in (
+            "{}",
+            "{every_hours: 5}",
+            "{enabled: true}",
+            "{every_hours: 4, sources: {}}",
+            "{every_hours: 4, sources: [cves]}",
+            "{every_hours: 4, sources: {joomla: {}}}",
+            "{every_hours: 4, sources: {cves: {name: x}}}",
+            "{every_hours: 4, sources: {cves: {url: 'http://hub.example.com/'}}}",
+            "{sources: {cves: {}}}",
+        ):
+            with self.subTest(text=text), self.assertRaises(settings_apply.ApplyError):
+                self.asked(text)
 
-        self.assertIs(answer["applied_again"], True)
-        self.assertEqual(len(queued), 1)
+    def test_what_show_says_is_the_file_that_changes_nothing(self) -> None:
+        both = self.listed(("cves", URL, 4), ("wordpress", self.MIRROR, 12))
+        remembered = {"every_hours": 4, "sources": both}
+        row = db.FeatureSwitch("virtual_patching", True, remembered, self.NOW, None)
+        shown = settings_apply._shown(vpatch_form.sources(row))
+        self.assertEqual(self.run_with(json.dumps(shown), sources=both), (None, [], []))
 
-    def test_beside_a_flipped_switch_it_is_kept_for_the_switchs_own_job(self) -> None:
+    def test_the_same_sources_change_nothing_while_the_manager_agrees(self) -> None:
+        state = patching_state(seen_at=self.NOW)
+        self.assertEqual(self.run_with("{every_hours: 4}", state=state), (None, [], []))
+
+    def test_the_same_sources_are_applied_again_where_the_manager_differs(self) -> None:
+        for state in (
+            patching_state(enabled=False, seen_at=self.NOW),
+            patching_state(patch_source(url=self.MIRROR), seen_at=self.NOW),
+        ):
+            answer, queued, _kept = self.run_with("{every_hours: 4}", state=state)
+            self.assertIs(answer["applied_again"], True)
+            self.assertEqual(len(queued), 1)
+
+    def test_beside_a_flipped_switch_they_are_kept_for_the_switchs_own_job(self) -> None:
         """The queue takes one job at a time; the second one refused the whole file."""
 
-        answer, queued, kept = self.run_with(8, wanted=False)
+        answer, queued, kept = self.run_with("{every_hours: 8}", wanted=False)
 
         self.assertEqual(answer["every_hours"], 8)
         self.assertEqual(queued, [])
-        self.assertEqual(kept, [{"every_hours": 8, "other": 1}])
+        self.assertEqual([entry["every_hours"] for entry in kept], [8])
+
+    def accept(self, state: Any, source: str | None = None) -> tuple[Any, dict[str, Any]]:
+        with (
+            mock.patch.object(db, "vpatch_state", return_value=state),
+            mock.patch.object(
+                db,
+                "queue_job",
+                side_effect=lambda _c, **asked: SimpleNamespace(id=1, request_id=None, **asked),
+            ),
+            mock.patch.object(db, "record_audit_event"),
+        ):
+            return settings_apply.accept_patches(object(), actor="t", source=source)
 
     def test_nothing_held_is_nothing_to_accept(self) -> None:
-        with (
-            mock.patch.object(db, "vpatch_state", return_value=None),
-            self.assertRaises(settings_apply.ApplyError) as raised,
-        ):
-            settings_apply.accept_patches(object(), actor="t")
-        self.assertEqual(raised.exception.code, "nothing_held")
+        held = patch_source(held_at=self.NOW, held_version="18.0", held_patches=9)
+        for state, source in ((None, None), (patching_state(held), "wordpress")):
+            with self.assertRaises(settings_apply.ApplyError) as raised:
+                self.accept(state, source)
+            self.assertEqual(raised.exception.code, "nothing_held")
+
+    def test_the_one_held_is_accepted_and_with_two_the_source_is_named(self) -> None:
+        held: dict[str, Any] = {"held_at": self.NOW, "held_version": "18.0", "held_patches": 9}
+        job, answer = self.accept(patching_state(patch_source(), patch_source("wordpress", **held)))
+        self.assertEqual(job.payload, {"accept": self.NOW.isoformat(), "source": "wordpress"})
+        self.assertEqual(
+            answer["accepted"], {"source": "wordpress", "version": "18.0", "patches": 9}
+        )
+
+        two = patching_state(patch_source(**held), patch_source("wordpress", **held))
+        with self.assertRaises(settings_apply.ApplyError) as raised:
+            self.accept(two)
+        self.assertIn("name one with --source", str(raised.exception))
+        self.assertEqual(self.accept(two, "cves")[1]["accepted"]["source"], "cves")
 
 
 class TheRunThatSavedAndStopped(unittest.TestCase):
@@ -484,7 +579,15 @@ class TheAnswer(unittest.TestCase):
         outcome = Outcome(
             status_access={"added": ["192.0.2.10/32"], "removed": []},
             features={"waf_engine": True},
-            virtual_patching={"every_hours": 8, "applied_again": False, "accepted": None},
+            virtual_patching={
+                "every_hours": 8,
+                "sources": {
+                    "cves": {"url": URL, "every_hours": 8},
+                    "wordpress": {"url": "https://hub.example.com/crowdsec/", "every_hours": 12},
+                },
+                "applied_again": False,
+                "accepted": None,
+            },
             oidc={
                 "fields": ["button_text"],
                 "enabled": None,

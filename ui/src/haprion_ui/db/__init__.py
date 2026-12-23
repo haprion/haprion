@@ -390,6 +390,7 @@ from haprion_ui.db.traffic import (
 )
 from haprion_ui.db.vpatch import (
     VpatchRule,
+    VpatchSource,
     VpatchState,
     record_vpatch,
     vpatch_rules,
@@ -525,6 +526,7 @@ __all__ = [
     "TokenRevoked",
     "UpdateCheck",
     "VpatchRule",
+    "VpatchSource",
     "VpatchState",
     "WafCounted",
     "WafCountedPart",

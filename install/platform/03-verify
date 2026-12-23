@@ -45,7 +45,7 @@ failures=0
 fail() { echo "  FAIL     $*" >&2; failures=$((failures + 1)); }
 
 step "Tables"
-expected_tables=$'alembic_version\napi_token\napp_session\napp_user\nattention_ack\naudit_event\nblocklist\nblocklist_state\ncluster_backups\ncluster_certificates\ncluster_change\ncluster_handwritten\ncluster_history\ncluster_inventory\ncluster_list\ncluster_network\ncluster_objects\ncluster_pass\ncluster_regeneration\ncluster_settings\ncluster_status\nconnection_error\nconnection_error_minute\ndns_provider_profile\nfeature_switch\ngetting_started\njob\njob_claim_gate\nlist_file\nlist_file_read\nlogin_attempt\nlogin_unlock\nmanager_certificates\nmetric_backend_alias\nmetric_backend_hour_delta\nmetric_backend_member\nmetric_frontend\nmetric_frontend_hour_delta\nndes_provider_profile\nnode_event\nnode_event_state\noidc_login\noidc_provider\npackage_waiting\npath_list\nprotection_review_ack\nprotection_review_view\nproxy_draft\nreceiver_fetch\nreceiver_witness\nretention_run\nsearch_entry\nstatus_access\nthrottle_key\ntraffic_log\nupdate_check\nversion_diff\nvpatch_rule\nvpatch_state\nwaf_finding_client\nwaf_finding_path\nwaf_match'
+expected_tables=$'alembic_version\napi_token\napp_session\napp_user\nattention_ack\naudit_event\nblocklist\nblocklist_state\ncluster_backups\ncluster_certificates\ncluster_change\ncluster_handwritten\ncluster_history\ncluster_inventory\ncluster_list\ncluster_network\ncluster_objects\ncluster_pass\ncluster_regeneration\ncluster_settings\ncluster_status\nconnection_error\nconnection_error_minute\ndns_provider_profile\nfeature_switch\ngetting_started\njob\njob_claim_gate\nlist_file\nlist_file_read\nlogin_attempt\nlogin_unlock\nmanager_certificates\nmetric_backend_alias\nmetric_backend_hour_delta\nmetric_backend_member\nmetric_frontend\nmetric_frontend_hour_delta\nndes_provider_profile\nnode_event\nnode_event_state\noidc_login\noidc_provider\npackage_waiting\npath_list\nprotection_review_ack\nprotection_review_view\nproxy_draft\nreceiver_fetch\nreceiver_witness\nretention_run\nsearch_entry\nstatus_access\nthrottle_key\ntraffic_log\nupdate_check\nversion_diff\nvpatch_rule\nvpatch_source_state\nvpatch_state\nwaf_finding_client\nwaf_finding_path\nwaf_match'
 #
 # Partitions are excluded, and only partitions. They are tables in `pg_tables`
 # and there are dozens of them - one per day per metric table, made and dropped
@@ -161,6 +161,8 @@ app_poller	version_diff	INSERT	cluster, commit, diff
 app_poller	version_diff	SELECT	cluster, commit, diff, recorded_at
 app_poller	vpatch_rule	INSERT	changed_at, cves, description, label, name
 app_poller	vpatch_rule	SELECT	changed_at, cves, description, label, name
+app_poller	vpatch_source_state	INSERT	alone, attempted_at, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, source, taken_at, url, version
+app_poller	vpatch_source_state	SELECT	alone, attempted_at, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, source, taken_at, url, version
 app_poller	vpatch_state	INSERT	attempted_at, enabled, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, rules, seen_at, taken_at, version
 app_poller	vpatch_state	SELECT	attempted_at, enabled, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, rules, seen_at, singleton, taken_at, version
 app_poller	vpatch_state	UPDATE	attempted_at, enabled, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, rules, seen_at, taken_at, version
@@ -254,6 +256,7 @@ app_web	traffic_log_read	SELECT	backend, bytes, client, cluster, connect_time, e
 app_web	update_check	SELECT	attempted_at, checked_at, failing_since, latest_tag, latest_url
 app_web	version_diff	SELECT	cluster, commit, diff, recorded_at
 app_web	vpatch_rule	SELECT	changed_at, cves, description, label, name
+app_web	vpatch_source_state	SELECT	alone, attempted_at, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, source, taken_at, url, version
 app_web	vpatch_state	SELECT	attempted_at, enabled, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, rules, seen_at, taken_at, version
 app_web	waf_finding_client	SELECT	client, cluster, field, hour, object, observed, patch, path, rule_id
 app_web	waf_finding_path	SELECT	cluster, field, hour, last_seen, matched, object, observed, patch, path, requests, rule_id
@@ -302,6 +305,7 @@ app_poller	node_event_state	DELETE
 app_poller	package_waiting	DELETE
 app_poller	search_entry	DELETE
 app_poller	vpatch_rule	DELETE
+app_poller	vpatch_source_state	DELETE
 app_web	api_token	DELETE
 app_web	app_user	DELETE
 app_web	attention_ack	DELETE

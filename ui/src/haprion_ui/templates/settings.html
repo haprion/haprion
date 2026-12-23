@@ -225,23 +225,29 @@
 
 {% if virtual_patching %}
 {#
-  Virtual patching (B628): one row for the one source. Drawn while the feature
-  is on, and while the manager's file does not say what the switch does.
+  Virtual patching (B628, B633): a row for each source. Drawn while the
+  feature is on, and while the manager's file does not say what the switch
+  does. *Add source* stands first, so the two that are always there stay put
+  when nothing is left to add.
 #}
 {% set vp = virtual_patching %}
 <section class="cluster-card settings-card" id="virtual-patching">
-  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Virtual patching</h3></div></div></header>
+  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Virtual patching</h3><p>{{ vp.rules }}{% if vp.problem %} · <span class="warning-text" title="{{ vp.problem }}">new rules not taken</span>{% endif %} · used by {{ vp.used_by }}</p></div></div>
+    {% if feature_on('virtual_patching') %}<div class="cluster-state">{% if vp.can_add %}<a class="secondary-button" href="/settings/virtual-patching/new">Add source</a>{% endif %}<a class="secondary-button" href="/settings/virtual-patching/rules">Rules</a><a class="secondary-button" href="/settings/virtual-patching/add-to-proxies">Add to proxies…</a></div>{% endif %}
+  </header>
   <div class="table-scroll"><table class="node-table settings-cluster-table patching-table">
-    <thead><tr><th>Source</th><th>Every</th><th>Rules</th><th>Used by</th><th>Last fetched</th><th class="settings-actions"><span class="visually-hidden">Action</span></th></tr></thead>
+    <thead><tr><th>Name</th><th>Source</th><th>Every</th><th>Rules</th><th>Last fetched</th><th class="settings-actions"><span class="visually-hidden">Action</span></th></tr></thead>
     <tbody>
-      <tr>
-        <td data-label="Source"><strong>CrowdSec Hub</strong></td>
-        <td data-label="Every">{{ vp.every }}</td>
-        <td data-label="Rules"{% if not vp.rules %} class="table-empty"{% endif %}>{{ vp.rules or 'None yet' }}</td>
-        <td data-label="Used by"{% if not vp.used_by %} class="table-empty"{% endif %}>{{ vp.used_by or 'No proxy' }}</td>
-        <td data-label="Last fetched"{% if vp.fetched_title %} title="{{ vp.fetched_title }}"{% endif %}>{% if vp.status and vp.job_href %}<a class="status-badge status-badge-{{ vp.status_tone }}" href="{{ vp.job_href }}">{{ vp.status }}</a> {% elif vp.status %}<span class="status-badge status-badge-{{ vp.status_tone }}">{{ vp.status }}</span> {% endif %}{% if not vp.status or vp.button == 'accept' %}{% if vp.fetched_tone == 'warning' %}<span class="warning-text">{{ vp.fetched }}</span>{% elif vp.fetched_tone == 'muted' %}<span class="table-empty">{{ vp.fetched }}</span>{% else %}{{ vp.fetched }}{% endif %}{% endif %}</td>
-        <td data-label="" class="settings-actions">{% if vp.button == 'apply_again' %}<form class="inline-form" method="post" action="/settings/apply-virtual-patching"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Apply again</button></form> {% elif vp.button == 'accept' %}<form class="inline-form" method="post" action="/settings/virtual-patching/accept"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="held_at" value="{{ vp.held_at }}"><button class="secondary-button settings-edit" type="submit">Accept</button></form> {% endif %}{% if feature_on('virtual_patching') %}<a class="secondary-button settings-edit" href="/settings/virtual-patching/rules">Rules</a> <a class="secondary-button settings-edit" href="/settings/virtual-patching/add-to-proxies">Add to proxies…</a> <a class="secondary-button settings-edit" href="/settings/virtual-patching">Edit</a>{% endif %}</td>
+      {% for row in vp.rows %}
+      <tr{% if row.href %} data-href="{{ row.href }}"{% endif %}>
+        <td data-label="Name">{% if row.href %}<a class="proxy-link" href="{{ row.href }}"><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}</td>
+        <td data-label="Source" title="{{ row.url }}"><code>{{ row.host }}</code></td>
+        <td data-label="Every">{{ row.every }}</td>
+        <td data-label="Rules"{% if not row.rules %} class="table-empty"{% endif %}>{{ row.rules or 'None yet' }}</td>
+        <td data-label="Last fetched"{% if row.fetched_title %} title="{{ row.fetched_title }}"{% endif %}>{% if row.status and row.job_href %}<a class="status-badge status-badge-{{ row.status_tone }}" href="{{ row.job_href }}">{{ row.status }}</a> {% elif row.status %}<span class="status-badge status-badge-{{ row.status_tone }}">{{ row.status }}</span> {% endif %}{% if not row.status or row.button == 'accept' %}{% if row.fetched_tone == 'warning' %}<span class="warning-text">{{ row.fetched }}</span>{% elif row.fetched_tone == 'muted' %}<span class="table-empty">{{ row.fetched }}</span>{% else %}{{ row.fetched }}{% endif %}{% endif %}</td>
+        <td data-label="" class="settings-actions">{% if row.button == 'apply_again' %}<form class="inline-form" method="post" action="/settings/apply-virtual-patching"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Apply again</button></form> {% elif row.button == 'accept' %}<form class="inline-form" method="post" action="/settings/virtual-patching/{{ row.source }}/accept"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="held_at" value="{{ row.held_at }}"><button class="secondary-button settings-edit" type="submit">Accept</button></form> {% endif %}{% if row.href %}<a class="secondary-button settings-edit" href="{{ row.href }}">Edit</a>{% endif %}</td>
       </tr>
+      {% endfor %}
     </tbody>
   </table></div>
 </section>

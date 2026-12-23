@@ -1250,7 +1250,7 @@ def record_list_files(pool: Any, completed: Any, *, asked: str, at: datetime) ->
 
 
 def record_vpatch_state(pool: Any, completed: Any, *, asked: str, at: datetime) -> None:
-    """The virtual patches as the manager has them (B628), into `vpatch_state` and `vpatch_rule`.
+    """The virtual patches as the manager has them (B628, B633), into the `vpatch_` tables.
 
     Asked with the certificates, as the blocklist states are. The patches come
     only when they are others than the ones written before (`_known_patches`).
@@ -1275,23 +1275,37 @@ def record_vpatch_state(pool: Any, completed: Any, *, asked: str, at: datetime) 
 
     try:
         found = reading["result"]
-        held = found["held"] or {"at": None, "version": "", "patches": 0}
+        unmerged = found["unmerged"] or {"at": None, "error": ""}
         state = db.VpatchState(
             enabled=found["enabled"],
-            every_hours=found["every_hours"],
-            attempted_at=when(found["attempted_at"]),
-            fetched_at=when(found["fetched_at"]),
-            failed_at=when(found["failed_at"]),
-            failure=found["failure"],
-            error=found["error"],
+            failed_at=when(unmerged["at"]),
+            error=unmerged["error"],
             version=found["version"],
             taken_at=when(found["taken_at"]),
             patches=found["patches"],
             rules=found["rules"],
-            held_at=when(held["at"]),
-            held_version=held["version"],
-            held_patches=held["patches"],
             seen_at=at,
+            sources=tuple(
+                db.VpatchSource(
+                    source=entry["source"],
+                    url=entry["url"],
+                    every_hours=entry["every_hours"],
+                    attempted_at=when(entry["attempted_at"]),
+                    fetched_at=when(entry["fetched_at"]),
+                    failed_at=when(entry["failed_at"]),
+                    failure=entry["failure"],
+                    error=entry["error"],
+                    version=entry["version"],
+                    taken_at=when(entry["taken_at"]),
+                    patches=entry["patches"],
+                    alone=entry["alone"],
+                    held_at=when(held["at"]),
+                    held_version=held["version"],
+                    held_patches=held["patches"],
+                )
+                for entry in found["sources"]
+                for held in (entry["held"] or {"at": None, "version": "", "patches": 0},)
+            ),
         )
         listed = found["listed"]
         rules = (

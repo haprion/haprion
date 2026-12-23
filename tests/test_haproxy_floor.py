@@ -15,10 +15,14 @@ import unittest
 from pathlib import Path
 
 from haprion import candidate_validation, haproxy_versions
-from haprion.haproxy_versions import FLOOR
+from haprion.haproxy_versions import BRANCH, FLOOR
 
 BASE = Path(__file__).resolve().parents[1]
-BRANCH = FLOOR.rsplit(".", 1)[0]
+FLOOR_BRANCH = FLOOR.rsplit(".", 1)[0]
+#
+# Every branch the product runs on, by the name of its repository.
+#
+SUPPORTED = (FLOOR_BRANCH, BRANCH)
 DOCUMENTS = ("docs/install.md", "docs/user-manual.md")
 
 #
@@ -47,23 +51,31 @@ class TheFloorIsOneValue(unittest.TestCase):
         found = re.findall(r'^HAPROXY_FLOOR="([^"]*)"$', lib, re.MULTILINE)
         self.assertEqual(found, [FLOOR], "install/node-lib.sh must name HAPROXY_FLOOR once")
         #
-        # The branch is derived, never written: a second literal is a second
-        # place to forget.
+        # The branch a new installation gets is `haproxy_versions.BRANCH`, and
+        # never one older than the floor's.
         #
-        self.assertIn('HAPROXY_BRANCH="${HAPROXY_FLOOR%.*}"\n', lib)
-        self.assertNotRegex(lib, r'HAPROXY_BRANCH="\d')
+        self.assertEqual(re.findall(r'^HAPROXY_BRANCH="([^"]*)"$', lib, re.MULTILINE), [BRANCH])
+        self.assertGreaterEqual(haproxy_versions.compare(BRANCH, FLOOR_BRANCH), 0)
 
-    def test_ci_installs_the_floors_branch(self) -> None:
+    def test_a_removal_names_the_files_of_every_supported_branch(self) -> None:
+        for script in ("node-remove", "remove-manager"):
+            text = (BASE / "install" / script).read_text()
+            for branch in SUPPORTED:
+                with self.subTest(script=script, branch=branch):
+                    self.assertIn(f'"/etc/apt/sources.list.d/haproxy-{branch}.sources"', text)
+                    self.assertIn(f'"/etc/apt/preferences.d/haproxy-{branch}.pref"', text)
+
+    def test_ci_installs_the_branch_a_new_node_gets(self) -> None:
         #
         # CI read a literal HAPROXY_BRANCH line after it became derived, got an
         # empty branch and a PPA that answers 403 (26-12-09).
         #
         ci = (BASE / ".github" / "workflows" / "ci.yml").read_text()
         self.assertIn(
-            """floor=$(sed -n 's/^HAPROXY_FLOOR="\\([0-9.]*\\)"$/\\1/p' install/node-lib.sh)""", ci
+            """branch=$(sed -n 's/^HAPROXY_BRANCH="\\([0-9.]*\\)"$/\\1/p' install/node-lib.sh)""",
+            ci,
         )
-        self.assertIn('branch="${floor%.*}"', ci)
-        self.assertNotIn("HAPROXY_BRANCH=", ci)
+        self.assertNotRegex(ci, r"vbernat/haproxy-\d")
 
     def test_the_installation_compares_with_the_floor_not_the_branch(self) -> None:
         lib = (BASE / "install" / "node-lib.sh").read_text()
@@ -109,14 +121,15 @@ class TheDocumentsSayTheFloor(unittest.TestCase):
                 ]
                 self.assertEqual(bare, [])
 
-    def test_the_branch_they_name_is_the_floors(self) -> None:
+    def test_the_branches_they_name_are_supported(self) -> None:
         for document in DOCUMENTS:
             with self.subTest(document=document):
                 named = {
                     next(part for part in found if part)
                     for found in BRANCH_NAMED.findall((BASE / document).read_text())
                 }
-                self.assertLessEqual(named, {BRANCH})
+                self.assertIn(BRANCH, named)
+                self.assertLessEqual(named, set(SUPPORTED))
 
 
 def _another_program(text: str, version: str) -> bool:

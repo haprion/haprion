@@ -204,15 +204,14 @@ jobs:
           enable-cache: false
 
       # From the repository a node gets it from, with the key the product
-      # ships, at the branch the installation steps hold nodes to.
+      # ships, at the branch the installation steps give a new node.
       - name: Install the HAProxy the nodes run
         shell: bash
         run: |
           set -euo pipefail
-          # The branch is derived from the floor there, never written (26-12-09).
-          floor=$(sed -n 's/^HAPROXY_FLOOR="\([0-9.]*\)"$/\1/p' install/node-lib.sh)
-          branch="${floor%.*}"
-          [[ "${branch}" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "no HAProxy floor in install/node-lib.sh" >&2; exit 1; }
+          # The branch is read there, never written here (26-12-09).
+          branch=$(sed -n 's/^HAPROXY_BRANCH="\([0-9.]*\)"$/\1/p' install/node-lib.sh)
+          [[ "${branch}" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "no HAProxy branch in install/node-lib.sh" >&2; exit 1; }
           codename=$(. /etc/os-release && echo "${VERSION_CODENAME}")
           sudo install -m 0644 src/haprion/apt-keys/haproxy-ubuntu-ppa.asc /etc/apt/keyrings/haproxy.asc
           echo "deb [signed-by=/etc/apt/keyrings/haproxy.asc] https://ppa.launchpadcontent.net/vbernat/haproxy-${branch}/ubuntu ${codename} main" \

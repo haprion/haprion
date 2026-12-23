@@ -625,8 +625,8 @@ class Run:
     def haproxy_already_there(self) -> str:
         """HAProxy 3.4 on every machine before an older release is installed.
 
-        A machine an older release runs on already holds HAProxy, and its steps
-        leave a 3.4 as it is. An older release cannot install the newest by
+        Such a machine runs 3.4, the branch the older release's steps installed
+        and leave as it is. An older release cannot install the newest by
         itself when the maintainer has published a build the distribution cannot
         take (26-11-28), so this tree's own step installs it: the newest that
         can be.
@@ -649,7 +649,7 @@ class Run:
                 "export DEBIAN_FRONTEND=noninteractive; apt-get update -q >/dev/null"
                 " && apt-get install -y -q --no-install-recommends ca-certificates >/dev/null"
                 " && cd /root/install/haproxy-step"
-                " && bash -c 'source ./node-lib.sh; ensure_haproxy' 2>&1",
+                " && bash -c 'source ./node-lib.sh; HAPROXY_BRANCH=3.4; ensure_haproxy' 2>&1",
             )
             said += [
                 f"{role}: {line}" for line in output.splitlines() if HAPROXY_FALLBACK.match(line)
@@ -4512,6 +4512,7 @@ def failed_activation_then_failed_restore(
 HAPROXY_POOL = "https://ppa.launchpadcontent.net/vbernat/haproxy-3.4/ubuntu/pool/main/h/haproxy"
 HAPROXY_BEFORE = "3.4.9-1ppa1~resolute"
 HAPROXY_AFTER = "3.4.10-1ppa1~resolute"
+MOVE_HEADING = "#### Moving from HAProxy 3.4 to 3.5"
 #
 # The admin socket asked from a node: the answer to one command.
 #
@@ -4521,6 +4522,16 @@ ADMIN_ASK = (
     "s.sendall(sys.argv[1].encode() + b'\\n'); s.shutdown(socket.SHUT_WR)\n"
     "print(s.makefile().read())\n"
 )
+
+
+def manual_move() -> list[str]:
+    """The commands the manual gives for moving a machine to 3.5, without `sudo`."""
+
+    manual = (TREE / "docs/user-manual.md").read_text(encoding="utf-8")
+    chapter = manual[manual.index(MOVE_HEADING) :]
+    block = chapter[chapter.index("```bash\n") + len("```bash\n") :]
+    lines = (line.strip() for line in block[: block.index("```")].splitlines())
+    return [line.removeprefix("sudo ") for line in lines if line]
 
 
 def drain_steps(scenario: Scenario) -> None:
@@ -4648,6 +4659,54 @@ def drain_steps(scenario: Scenario) -> None:
             raise Failed(f"the status reports lost states after the upgrade: {unapplied()}")
 
     step("haproxy 3.4.9 -> 3.4.10 with apt: the worker is replaced, the drain is kept", upgraded)
+
+    def reading(role: str) -> dict[str, Any]:
+        nodes = run.status()["result"]["nodes"]
+        found: dict[str, Any] = next(node["status"] for node in nodes if node["name"] == role)
+        return found
+
+    def moved() -> None:
+        """The manual's own commands for the move to 3.5, on each node in turn (2026-12-23)."""
+
+        commands = " && ".join(manual_move())
+        for role in NODES:
+            #
+            # The node was installed with 3.5's files; they are made what a node
+            # on 3.4 has.
+            #
+            run.on(
+                role,
+                "cd /etc/apt && sed -i 's/3\\.5/3.4/g' sources.list.d/haproxy-3.5.sources"
+                " preferences.d/haproxy-3.5.pref"
+                " && mv sources.list.d/haproxy-3.5.sources sources.list.d/haproxy-3.4.sources"
+                " && mv preferences.d/haproxy-3.5.pref preferences.d/haproxy-3.4.pref"
+                " && echo 'APT::Get::Assume-Yes \"true\";' > apt.conf.d/99install-test",
+            )
+            before = worker(role)
+            run.on(
+                role,
+                f"export DEBIAN_FRONTEND=noninteractive; {commands}",
+            )
+            _, version = run.on(role, "haproxy -v | head -1")
+            if "version 3.5." not in version:
+                raise Failed(f"{role} runs {version.strip()}, not 3.5")
+            if worker(role) == before:
+                raise Failed(f"{role}: the move did not replace the worker ({before})")
+            if admin_flags(role) != 8:
+                raise Failed(f"{role}: the drain did not survive the move ({admin_flags(role)})")
+            if reading(role)["traffic_stream"]["found"] is not True:
+                raise Failed(f"{role}: HAProxy 3.5 does not find the traffic log's socket")
+            run.on(role, "test ! -e /run/haproxy/stats.shm && systemctl reload haproxy")
+            if reading(role)["runtime"]["shared_counters"] is not True:
+                raise Failed(f"{role}: the counters are not shared after the next reload")
+            print(f"({role}: {version.split()[2]})", end=" ")
+        if unapplied() != {role: {} for role in NODES}:
+            raise Failed(f"the status reports lost states after the move: {unapplied()}")
+        output = run.deploy()
+        if "RESULT: OK" not in output:
+            raise Failed(f"a deploy to nodes on 3.5 did not succeed:\n{output}")
+
+    step("haproxy 3.4.10 -> 3.5 with the manual's commands, one node at a time", moved)
 
     def lost() -> None:
         ask(NODES[1], f"set server web/{shop_server(NODES[1])[0]} state ready")
@@ -4973,6 +5032,25 @@ def run_upgrade(
         run.publish()
         run.deploy()
 
+    def the_chroot_line_is_asked_for() -> str:
+        """A core from before the line is refused with it, and publishes once it is there."""
+
+        core = f"{CONFIG_ROOT}/{CLUSTER}/core/haproxy.cfg"
+        publish = f"haprion-publish -c {CLUSTER} --regenerate -m 'install test: chroot'"
+        line = "chroot /var/lib/haproxy"
+        code, _ = run.on("mgr", f"grep -qE '^ *{line}$' {core}", check=False)
+        if code == 0:
+            return "the core had the line"
+        code, said = run.on("mgr", publish, check=False)
+        if code == 0 or line not in said:
+            raise Failed(f"a publish without the chroot line was not refused with it:\n{said}")
+        run.on("mgr", f"sed -i 's|^global$|global\\n    {line}|' {core}")
+        run.on("mgr", publish)
+        run.deploy()
+        run.wait_for_one_holder()
+        run.answers_on_the_vip()
+        return "refused with the line to add, then published and deployed"
+
     released: list[str] = []
 
     def rolled_back_and_forward() -> None:
@@ -5093,6 +5171,8 @@ def run_upgrade(
             )
             print(f"      {said}")
         step("the manager serves, deploys, and the object answers", the_manager_serves_after_it)
+        said = step("the core's chroot line", the_chroot_line_is_asked_for)
+        print(f"      {said}")
         step(f"haprion-rollback to {before}'s interface and forward again", rolled_back_and_forward)
         said = step(
             "the updated database's schema is a new installation's",

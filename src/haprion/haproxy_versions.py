@@ -45,8 +45,16 @@ UPSTREAM = re.compile(r"\d+(?:\.\d+)*")
 # held to it by a test, so raising it is this line and whatever the gate names.
 #
 FLOOR = "3.4.8"
+#
+# The branch an installation without HAProxy gets (2026-12-23), from the
+# maintainer's repository (`HAPROXY_BRANCH` in install/node-lib.sh, held to
+# this by the same test). The product runs on every branch from the floor's
+# to this one, and a cluster may have both while its nodes change one by one.
+#
+BRANCH = "3.5"
 
 __all__ = [
+    "BRANCH",
     "CONFIGURE_ON_THE_NODE",
     "FLOOR",
     "UPGRADE_ON_THE_NODE",

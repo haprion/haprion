@@ -20,7 +20,7 @@ anything else first. The packages and the setup bring the rest: Python, nginx, P
 and dnsdist.
 
 - **Internet access while installing and upgrading.** The machines fetch packages from Haprion's repository, from
-  HAProxy's (HAProxy 3.4.8 or newer, from its 3.4 branch; the distributions' are older), from PowerDNS's (dnsdist) and, on Debian 13, from the
+  HAProxy's (HAProxy 3.4.8 or newer, a new installation from its 3.5 branch; the distributions' are older), from PowerDNS's (dnsdist) and, on Debian 13, from the
   PostgreSQL project's. Which addresses that is, and what the manager reaches while it runs, is under
   [What the machines must reach](#what-the-machines-must-reach).
 - **The manager** needs a DNS name that points to it, and ports 80 and 443 free for nginx.

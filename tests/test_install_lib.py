@@ -11,6 +11,8 @@ import time
 import unittest
 from pathlib import Path
 
+from haprion.haproxy_versions import BRANCH
+
 BASE = Path(__file__).resolve().parents[1]
 LIB = BASE / "install" / "lib.sh"
 
@@ -388,10 +390,10 @@ class HaproxyFromItsMaintainer(unittest.TestCase):
         before: str,
         role: str = "",
         serving: bool = False,
-        candidate: str = "3.4.9-1",
+        candidate: str = "3.5.2-1",
         offered: str = "",
         uninstallable: str = "",
-        after: str = "3.4.9-1",
+        after: str = "3.5.2-1",
     ) -> tuple[int, str, dict[str, bytes]]:
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
@@ -448,20 +450,39 @@ class HaproxyFromItsMaintainer(unittest.TestCase):
                     written.path: written.data
                     for written in haproxy_repository.repository_files(
                         {"ID": os_id, "VERSION_ID": version, "VERSION_CODENAME": codename},
-                        "3.4",
+                        BRANCH,
                     )
                 }
                 self.assertEqual(files, expected)
-                self.assertIn("ok       haproxy 3.4.9-1", output)
+                self.assertIn("ok       haproxy 3.5.2-1", output)
+
+    def test_a_new_machine_gets_the_branch_new_installations_do(self) -> None:
+        for os_id, codename in (("debian", "trixie"), ("ubuntu", "resolute")):
+            with self.subTest(os_id=os_id):
+                code, output, files = self.run_step(os_id, codename, "")
+                self.assertEqual(code, 0, output)
+                self.assertIn(f"/etc/apt/sources.list.d/haproxy-{BRANCH}.sources", files)
+                self.assertIn(f"/etc/apt/preferences.d/haproxy-{BRANCH}.pref", files)
 
     def test_a_host_already_on_the_floor_is_left_as_it_is(self) -> None:
         code, output, files = self.run_step("ubuntu", "resolute", "3.4.8-1ppa1~resolute")
         self.assertEqual((code, files), (0, {}), output)
         self.assertIn("ok       haproxy 3.4.8-1ppa1~resolute", output)
 
-    def test_a_host_on_the_branch_below_the_floor_is_brought_up_to_it(self) -> None:
+    def test_a_host_on_a_newer_branch_is_left_as_it_is(self) -> None:
+        code, output, files = self.run_step("ubuntu", "resolute", "3.5.2-1ppa1~resolute")
+        self.assertEqual((code, files), (0, {}), output)
+
+    def test_a_host_on_the_floors_branch_below_it_is_brought_up_on_that_branch(self) -> None:
         # 3.4.0-3.4.7 cannot carry a backend's own counters (haproxy/haproxy#3527).
-        code, output, files = self.run_step("ubuntu", "resolute", "3.4.6-1ppa1~resolute")
+        # Not to 3.5: a manager would then check with a newer HAProxy than its nodes'.
+        code, output, files = self.run_step(
+            "ubuntu",
+            "resolute",
+            "3.4.6-1ppa1~resolute",
+            candidate="3.4.9-1",
+            after="3.4.9-1",
+        )
         self.assertEqual(code, 0, output)
         self.assertIn("/etc/apt/sources.list.d/haproxy-3.4.sources", files)
         self.assertIn("ok       haproxy 3.4.9-1", output)
@@ -486,7 +507,7 @@ class HaproxyFromItsMaintainer(unittest.TestCase):
     def test_a_new_node_is(self) -> None:
         code, output, files = self.run_step("debian", "trixie", "3.0.11-1", role="node")
         self.assertEqual(code, 0, output)
-        self.assertIn("/etc/apt/sources.list.d/haproxy-3.4.sources", files)
+        self.assertIn("/etc/apt/sources.list.d/haproxy-3.5.sources", files)
 
     def test_the_upgraded_haproxy_is_started_again_from_its_new_unit(self) -> None:
         # Debian's 3.0 master kept reloading 3.4 without conf.d (install test, 26-10-15).
@@ -507,7 +528,7 @@ class HaproxyFromItsMaintainer(unittest.TestCase):
         code, output, _ = self.run_step("ubuntu", "resolute", "", candidate="3.2.9-1ubuntu2.2")
         self.assertNotEqual(code, 0)
         self.assertIn(
-            "ppa.launchpadcontent.net/vbernat/haproxy-3.4/ubuntu offers no 3.4.8 or newer", output
+            "ppa.launchpadcontent.net/vbernat/haproxy-3.5/ubuntu offers no 3.4.8 or newer", output
         )
         self.assertIn("apt would install '3.2.9-1ubuntu2.2'", output)
         self.assertEqual(self.apt_calls.read_text(), "")
@@ -518,7 +539,7 @@ class HaproxyFromItsMaintainer(unittest.TestCase):
         self.assertEqual(code, 0, output)
         installs = [line for line in self.apt_calls.read_text().splitlines() if "-y" in line]
         self.assertEqual(len(installs), 1)
-        self.assertTrue(installs[0].endswith("install -y -q haproxy=3.4.9-1"), installs[0])
+        self.assertTrue(installs[0].endswith("install -y -q haproxy=3.5.2-1"), installs[0])
         self.assertNotIn("WARNING", output)
 
     def test_a_build_the_distribution_cannot_take_falls_back_to_the_newest_that_it_can(

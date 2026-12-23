@@ -248,6 +248,8 @@ SHARED_PACKAGES = ("haproxy", "keepalived", "dnsdist", "ipvsadm")
 SHARED_SOURCES = (
     "/etc/apt/sources.list.d/haproxy-3.4.sources",
     "/etc/apt/preferences.d/haproxy-3.4.pref",
+    "/etc/apt/sources.list.d/haproxy-3.5.sources",
+    "/etc/apt/preferences.d/haproxy-3.5.pref",
     "/etc/apt/keyrings/haproxy-ubuntu-ppa.asc",
     "/etc/apt/keyrings/haproxy-debian-net.asc",
     "/etc/apt/sources.list.d/pdns.list",

@@ -446,11 +446,15 @@ ensure_dnsdist() {
 # patch level included: 3.4.8 is the first that carries a backend's own
 # counters across a reload (haproxy/haproxy#3527), and every backend has a
 # GUID again (26-12-04). `haproxy_versions.FLOOR` is the one source; a test
-# holds this line, the manager's validator and the documents to it. The
-# branch - the repository's name for it - is the floor's first two parts.
+# holds this line, the manager's validator and the documents to it.
+#
+# The branch - the repository's name for it - is what a machine without a
+# HAProxy of a supported branch gets, `haproxy_versions.BRANCH`. A machine on
+# the floor's branch and below the floor stays on that branch: a manager is
+# never moved past its nodes by a step (`haproxy_branch`).
 #
 HAPROXY_FLOOR="3.4.8"
-HAPROXY_BRANCH="${HAPROXY_FLOOR%.*}"
+HAPROXY_BRANCH="3.5"
 OS_RELEASE="${OS_RELEASE:-/etc/os-release}"
 HAPROXY_CURRENT="${HAPROXY_CURRENT:-/etc/haproxy/current}"
 
@@ -514,31 +518,53 @@ haproxy_refusal() {
 }
 
 #
-# The maintainer's repository for this distribution, in four globals ensure_haproxy
+# The branch this machine's HAProxy comes from: the floor's when it runs that
+# branch already, otherwise the one new installations get. The installed version
+# when the caller has read it, as for haproxy_wanted.
+#
+haproxy_branch() {
+    local installed
+    if (( $# )); then
+        installed="$1"
+    else
+        installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
+    fi
+    if [[ "$installed" == "${HAPROXY_FLOOR%.*}."* ]]; then
+        echo "${HAPROXY_FLOOR%.*}"
+    else
+        echo "$HAPROXY_BRANCH"
+    fi
+}
+
+#
+# The maintainer's repository for this distribution, in five globals ensure_haproxy
 # writes and probe_sources asks: HAPROXY_KEY (the file beside the steps),
-# HAPROXY_URI, HAPROXY_SUITE and HAPROXY_PIN. Non-zero for a distribution that
+# HAPROXY_URI, HAPROXY_SUITE, HAPROXY_PIN and HAPROXY_FROM, the branch,
+# which names the source and pin files. Non-zero for a distribution that
 # has none, with only HAPROXY_DISTRIBUTION set, to name it.
 #
 haproxy_source() {
-    local id codename
+    local id codename branch
+    branch="$(haproxy_branch "$@")"
+    HAPROXY_FROM="$branch"
     id="$(sed -n 's/^ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
     codename="$(sed -n 's/^VERSION_CODENAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
     HAPROXY_DISTRIBUTION="${id} ${codename}"
     case "${id}/${codename}" in
         ubuntu/resolute)
             HAPROXY_KEY="haproxy-ubuntu-ppa.asc"
-            HAPROXY_URI="https://ppa.launchpadcontent.net/vbernat/haproxy-${HAPROXY_BRANCH}/ubuntu"
+            HAPROXY_URI="https://ppa.launchpadcontent.net/vbernat/haproxy-${branch}/ubuntu"
             HAPROXY_SUITE="${codename}"
             #
             # HAProxy from the PPA, and nothing else from it (5-15). The
-            # origin is the PPA's Release file's own (`LP-PPA-vbernat-haproxy-3.4`).
+            # origin is the PPA's Release file's own (`LP-PPA-vbernat-haproxy-3.5`).
             #
             HAPROXY_PIN="$(printf 'Package: haproxy*\nPin: release o=LP-PPA-vbernat-haproxy-%s\nPin-Priority: 600\n\nPackage: *\nPin: release o=LP-PPA-vbernat-haproxy-%s\nPin-Priority: 100' \
-                "$HAPROXY_BRANCH" "$HAPROXY_BRANCH")" ;;
+                "$branch" "$branch")" ;;
         debian/trixie)
             HAPROXY_KEY="haproxy-debian-net.asc"
             HAPROXY_URI="https://haproxy.debian.net"
-            HAPROXY_SUITE="${codename}-backports-${HAPROXY_BRANCH}"
+            HAPROXY_SUITE="${codename}-backports-${branch}"
             #
             # haproxy.debian.net marks its suites NotAutomatic; without the pin
             # APT keeps Debian's own older HAProxy.
@@ -563,17 +589,17 @@ ensure_haproxy() {
                  "upgrade HAProxy to ${HAPROXY_FLOOR} or newer in a maintenance window, then run this step again"
         fi
     fi
-    haproxy_source \
+    haproxy_source "$installed" \
         || die "HAProxy: ${HAPROXY_DISTRIBUTION} is not a supported distribution (Ubuntu 26.04, Debian 13)"
     key="$HAPROXY_KEY" uri="$HAPROXY_URI" suite="$HAPROXY_SUITE" pin="$HAPROXY_PIN"
     keyring="/etc/apt/keyrings/${key}"
     install -d -o root -g root -m 755 /etc/apt/keyrings
     install_file "$keyring" root:root 644 "$(cat "$(haproxy_key "$key")")"
-    install_file "/etc/apt/sources.list.d/haproxy-${HAPROXY_BRANCH}.sources" root:root 644 \
+    install_file "/etc/apt/sources.list.d/haproxy-${HAPROXY_FROM}.sources" root:root 644 \
         "$(printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nSigned-By: %s' \
             "$uri" "$suite" "$keyring")"
     [[ -z "$pin" ]] \
-        || install_file "/etc/apt/preferences.d/haproxy-${HAPROXY_BRANCH}.pref" root:root 644 "$pin"
+        || install_file "/etc/apt/preferences.d/haproxy-${HAPROXY_FROM}.pref" root:root 644 "$pin"
     apt_update || die "HAProxy: apt-get update failed"
     candidate="$(apt_candidate haproxy)"
     if [[ -z "$candidate" || "$candidate" == "(none)" ]] \

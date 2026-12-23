@@ -7007,9 +7007,11 @@ Ubuntu 26.04 ships 3.2. 3.4.8 is the first release that keeps a pool's own count
 ([Counters across a reload](#counters-across-a-reload)).
 
 Where a host has an older HAProxy, the installation steps (step 1 on the management host, step 4 on a
-node) add the HAProxy maintainer's repository and install the 3.4 branch from it: Vincent Bernat's PPA on Ubuntu, or
-`haproxy.debian.net` on Debian, with a pin. These are the same key, source and pin a restored node gets.
-They install the newest 3.4 the repository offers. If apt cannot install that one, because the repository
+node) add the HAProxy maintainer's repository and install the 3.5 branch from it: Vincent Bernat's PPA on Ubuntu, or
+`haproxy.debian.net` on Debian, with a pin. A restored node gets the same key, source and pin, for the branch
+its backup was made on. A host that already runs 3.4, older than 3.4.8, gets the newest 3.4 instead: a step never
+moves a host to another branch.
+They install the newest release of the branch that the repository offers. If apt cannot install that one, because the repository
 has published a build whose dependencies the distribution does not have, they install the newest older one
 that apt can install, and say so in a warning. They never install one older than 3.4.8. Nothing is held: `apt upgrade` takes the newer one as soon as
 the repository mends it. The steps leave alone a host already on HAProxy 3.4.8 or newer, whatever source it came from, and never upgrade a
@@ -7071,6 +7073,47 @@ A package one node does not have is not compared, and neither is the kernel.
 
 Package sources and pinning are described under
 [Where the package comes from](#where-the-package-comes-from).
+
+#### Moving from HAProxy 3.4 to 3.5
+
+Haprion runs on both branches, and nothing forces the move: 3.4 gets fixes until 2031, 3.5 until early 2028.
+Moving is `apt` on each machine, in this order.
+
+1. **Check that every cluster has the `chroot` line.** Under `global` in `core/haproxy.cfg`:
+   `chroot /var/lib/haproxy`. If you add it, publish and deploy the cluster before you go on. HAProxy 3.5 loses
+   the traffic log without it ([HAProxy and keepalived baseline](#haproxy-and-keepalived-baseline)).
+2. **Move the nodes, one at a time,** the one without the virtual address first. On the node:
+
+   ```bash
+   cd /etc/apt
+   sudo sed -i 's/3\.4/3.5/g' sources.list.d/haproxy-3.4.sources preferences.d/haproxy-3.4.pref
+   sudo mv sources.list.d/haproxy-3.4.sources sources.list.d/haproxy-3.5.sources
+   sudo mv preferences.d/haproxy-3.4.pref preferences.d/haproxy-3.5.pref
+   sudo apt update
+   apt-cache policy haproxy
+   sudo apt install haproxy
+   ```
+
+   `apt-cache policy` must show 3.5 as the candidate. If your files have other names, or a pin of your own,
+   change `3.4` to `3.5` in those.
+3. **Look at the node before you take the next one.** The dashboard's *Runtime* cell shows 3.5, *Needs
+   attention* says nothing about the traffic log, and *Traffic logs* has new lines from the node once it
+   carries the address.
+4. **Move the manager last,** with the same commands.
+
+The package reloads HAProxy, so open connections finish on the old process. Drain and maintenance stay.
+**The counters start over once on each node:** the two branches keep them in different formats. The node removes
+the old file, the interface shows the counters as not kept across a reload, and the next reload makes a new
+file.
+
+To go back, change `3.5` to `3.4` the same way and run `sudo apt install --allow-downgrades haproxy=<version>`,
+with the version `apt-cache policy haproxy` shows for 3.4.
+
+While a cluster has both, its nodes run the same configuration. That is why advanced configuration takes only
+what both branches have: a line only 3.5 understands is refused, with that said.
+
+A new node in a cluster that runs 3.4 gets 3.5. To give it 3.4 instead, install HAProxy 3.4 on it before you
+prepare it; the step leaves it as it is.
 
 ### Updating Haprion
 
@@ -7619,27 +7662,27 @@ For the branch's repository, the step writes three files:
 
 - the repository's signing key, shipped beside the steps, as
   `/etc/apt/keyrings/haproxy-ubuntu-ppa.asc` or `/etc/apt/keyrings/haproxy-debian-net.asc`
-- the source, `/etc/apt/sources.list.d/haproxy-3.4.sources`
-- an apt pin, `/etc/apt/preferences.d/haproxy-3.4.pref`
+- the source, `/etc/apt/sources.list.d/haproxy-3.5.sources`
+- an apt pin, `/etc/apt/preferences.d/haproxy-3.5.pref`
 
 The pin makes apt prefer the repository's HAProxy over the distribution's. On Ubuntu it also stops the PPA
 from upgrading anything else:
 
 ```text
-# /etc/apt/preferences.d/haproxy-3.4.pref on Ubuntu 26.04
+# /etc/apt/preferences.d/haproxy-3.5.pref on Ubuntu 26.04
 Package: haproxy*
-Pin: release o=LP-PPA-vbernat-haproxy-3.4
+Pin: release o=LP-PPA-vbernat-haproxy-3.5
 Pin-Priority: 600
 
 Package: *
-Pin: release o=LP-PPA-vbernat-haproxy-3.4
+Pin: release o=LP-PPA-vbernat-haproxy-3.5
 Pin-Priority: 100
 ```
 
 ```text
-# /etc/apt/preferences.d/haproxy-3.4.pref on Debian 13
+# /etc/apt/preferences.d/haproxy-3.5.pref on Debian 13
 Package: haproxy*
-Pin: release o=PPA-haproxy,n=trixie-backports-3.4
+Pin: release o=PPA-haproxy,n=trixie-backports-3.5
 Pin-Priority: 600
 ```
 
@@ -7659,7 +7702,7 @@ does nothing.
 
 **A node that already serves a release is not upgraded by the step.** Upgrading HAProxy restarts it, and
 `04-node-prepare` does not do that to a node that may carry traffic. On such a node with an older HAProxy
-the step stops and tells you to upgrade HAProxy to 3.4 in a maintenance window, then run the step again.
+the step stops and tells you to upgrade to HAProxy 3.4.8 or newer in a maintenance window, then run the step again.
 
 The dashboard's *Runtime* column shows the version each node's HAProxy process is running, read from its
 runtime socket. After an upgrade, the new version appears there once the service has restarted.

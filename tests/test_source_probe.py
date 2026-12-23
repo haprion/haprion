@@ -19,7 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from haprion.haproxy_versions import FLOOR
+from haprion.haproxy_versions import BRANCH, FLOOR
 
 BASE = Path(__file__).resolve().parents[1]
 INSTALL = BASE / "install"
@@ -55,7 +55,7 @@ STUBS = (
     "chown() { :; }; "
 )
 
-PPA = "https://ppa.launchpadcontent.net/vbernat/haproxy-3.4/ubuntu"
+PPA = f"https://ppa.launchpadcontent.net/vbernat/haproxy-{BRANCH}/ubuntu"
 PDNS = "https://repo.powerdns.com/ubuntu resolute-dnsdist-21/main amd64"
 HAPRION = "https://haprion.example/haprion"
 MIRROR = "https://mirror.example/haprion"
@@ -186,6 +186,14 @@ class WhatIsAsked(unittest.TestCase):
             installed="haproxy=3.4.6-1ppa1~resolute dnsdist=2.1.4-1",
             offered=EVERYTHING,
         )
+
+        self.assertEqual(probe.asked(done), 1)
+        # On the branch it runs, as ensure_haproxy does.
+        self.assertIn("vbernat/haproxy-3.4/ubuntu\n", probe.sources())
+
+    def test_haproxy_on_a_new_machine_is_asked_for_from_the_newer_branch(self) -> None:
+        probe = Probe(self)
+        done = probe.run("probe_sources", "node", installed="dnsdist=2.1.4-1", offered=EVERYTHING)
 
         self.assertEqual(probe.asked(done), 1)
         self.assertIn(f"URIs: {PPA}\n", probe.sources())

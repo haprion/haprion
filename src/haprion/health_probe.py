@@ -370,18 +370,21 @@ def read_answer(node: str, completed: subprocess.CompletedProcess[str]) -> NodeA
 def _held_to(answer: NodeAnswer, targets: Sequence[Target]) -> NodeAnswer:
     """The node's answer with the verdicts only the manager knows to give."""
 
-    strict = {(target.host, target.port) for target in targets if target.must_resolve}
-    if not strict:
-        return answer
-    return replace(
-        answer,
-        results=tuple(
-            replace(entry, ok=False, error=f"answered {UNRESOLVED_RCODES[entry.status]}")
-            if entry.ok and entry.status in UNRESOLVED_RCODES and (entry.host, entry.port) in strict
-            else entry
-            for entry in answer.results
-        ),
-    )
+    #
+    # A node answers in the order it was asked, so one server asked twice is
+    # judged by each question's own target.
+    #
+    asked = list(targets)
+    results = []
+    for entry in answer.results:
+        target = next((t for t in asked if (t.host, t.port) == (entry.host, entry.port)), None)
+        if target is not None:
+            asked.remove(target)
+            if target.must_resolve and entry.ok and entry.status in UNRESOLVED_RCODES:
+                said = f"answered {UNRESOLVED_RCODES[entry.status]}"
+                entry = replace(entry, ok=False, error=said)
+        results.append(entry)
+    return replace(answer, results=tuple(results))
 
 
 def probe(

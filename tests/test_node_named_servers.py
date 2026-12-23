@@ -80,6 +80,7 @@ class ANameThatMovesAndGoesAway(unittest.TestCase):
         config = self.root / "haproxy.cfg"
         config.write_text(
             f"""global
+    noreuseport
     stats socket {self.root}/admin.sock mode 600 level admin
 resolvers cluster-dns
     nameserver ns1 127.0.0.1:{self.dns.port}

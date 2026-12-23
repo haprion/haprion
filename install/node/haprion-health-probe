@@ -856,7 +856,8 @@ def dns_ask(target: dict[str, Any], timeout: float, source: str | None) -> tuple
     over UDP, class IN; the answer counts when its ID matches, QR is set, the
     question comes back unchanged and the code is not SERVFAIL. NXDOMAIN and
     REFUSED count here; the manager fails them for an object that asks
-    `mustResolve`, from the code this returns. Anything else is a sentence. The answer's records are never read or returned.
+    `mustResolve`, from the code this returns. Anything else is a sentence.
+    The answer's records are never read or returned.
     """
 
     query_id = int.from_bytes(os.urandom(2), "big")

@@ -159,7 +159,17 @@ def cell(member: ServerHealth | None, *, standby: bool = False, named: bool = Fa
         return Cell(DNS_FAILED, "critical", UNRESOLVED_TITLE, "unknown", unresolved=True)
     found = _state(member, standby=standby)
     if member.unresolved:
-        return replace(found, title=UNRESOLVED_TITLE, unresolved=True)
+        found = replace(found, title=UNRESOLVED_TITLE)
+    return _with_address(found, member, named=named)
+
+
+def _with_address(found: Cell, member: ServerHealth | None, *, named: bool) -> Cell:
+    """`found` with what the node said of the server's name, whatever its state is."""
+
+    if member is None:
+        return found
+    if member.unresolved:
+        return replace(found, unresolved=True)
     return replace(found, address=member.address or "") if named else found
 
 
@@ -258,7 +268,9 @@ def build(
                     backup=server.backup,
                     weight=server.weight if server.weight is not None else DEFAULT_WEIGHT,
                     cells=tuple(
-                        lost(str(kept[guid]))
+                        _with_address(
+                            lost(str(kept[guid])), member if current else None, named=named
+                        )
                         if kept.get(guid) in ("drain", "maint")
                         else cell(member, standby=aside, named=named)
                         if current

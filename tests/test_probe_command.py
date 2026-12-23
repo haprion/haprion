@@ -542,6 +542,19 @@ class ADnsTarget(HelperFixture):
         self.assertEqual(judged(0, True, must_resolve=True), (True, None))
         self.assertFalse(judged(2, False, must_resolve=True)[0])
 
+    def test_one_server_asked_twice_is_judged_by_each_question(self) -> None:
+        targets = [
+            self.target(type="dns", port=53, query_name=name, must_resolve=strict)
+            for name, strict in (("a.example.com", False), ("b.example.com", True))
+        ]
+        entry = {"host": "198.51.100.10", "port": 53, "ok": True, "status": 3}
+        code, out, err = self.run_helper(
+            {"targets": targets}, ask=lambda node, identity, body: answer([entry, entry])
+        )
+        self.assertEqual(code, 0, err)
+        results = json.loads(out)["result"]["nodes"][0]["results"]
+        self.assertEqual([row["ok"] for row in results], [True, False])
+
     def test_a_name_that_does_not_resolve_says_so(self) -> None:
         with mock.patch.object(
             dnsdist_config,

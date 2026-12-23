@@ -249,6 +249,28 @@ class TheCard(unittest.TestCase):
             self.assertEqual((row.cells[0].label, row.cells[0].tone), ("DRAIN LOST", "critical"))
             self.assertNotEqual(row.cells[1].label, "DRAIN LOST")
 
+    def test_a_lost_state_keeps_what_the_node_said_of_the_name(self) -> None:
+        from haprion.guid import server_guid
+
+        proxy = load_proxy("shop", DOCUMENT.replace("192.0.2.12", "app-1.example.com").encode())
+        server = next(s for s in proxy.backends["web"].servers if s.host == "app-1.example.com")
+        guid = server_guid("shop", "web", server)
+        for said, beside in (
+            ({"address": "192.0.2.11"}, "192.0.2.11"),
+            ({"address": None, "resolution_failed": True}, "DNS failed"),
+        ):
+            status = reading(("node-a", [{**member("s1", "UP", "ready"), **said}]))
+            status.result["nodes"][0]["status"]["server_state_unapplied"] = {guid: "drain"}
+            for current, expected in ((True, beside), (False, "")):
+                with self.subTest(said=said, current=current):
+                    card = server_card.build(proxy, [status], cluster="alpha", current=current)
+                    if card is None:
+                        self.fail("an https object with servers has a card")
+                    row = next(row for row in card.rows if row.shown == "app-1.example.com:8080")
+                    self.assertEqual(
+                        (row.cells[0].label, row.cells[0].beside), ("DRAIN LOST", expected)
+                    )
+
     def test_two_pools_name_the_pool_on_each_row(self) -> None:
         proxy = load_proxy(
             "shop",

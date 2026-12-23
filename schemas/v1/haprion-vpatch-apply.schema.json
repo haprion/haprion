@@ -71,7 +71,45 @@
             8,
             12,
             24
-          ]
+          ],
+          "description": "The first source's."
+        },
+        "sources": {
+          "description": "The sources as written, in the order they win in.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "source",
+              "url",
+              "every_hours"
+            ],
+            "properties": {
+              "source": {
+                "enum": [
+                  "cves",
+                  "wordpress"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^https://[!-~]+/$",
+                "maxLength": 2048
+              },
+              "every_hours": {
+                "enum": [
+                  1,
+                  2,
+                  4,
+                  8,
+                  12,
+                  24
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
         },
         "accepted": {
           "const": true,

@@ -46,10 +46,10 @@
     "version": {
       "type": "string",
       "maxLength": 64,
-      "description": "The source's version of its collection; empty while no rules have been taken."
+      "description": "The source's version of its collection, with a + between the sources' where the rules in force are of more than one; empty while no rules have been taken."
     },
     "state": {
-      "description": "The virtual patches as the manager keeps them (B628): the settings, what the refresh timer last did, and what each patch in force is. Nothing of the rules themselves.",
+      "description": "The virtual patches as the manager keeps them (B628, B633): the settings, what the refresh timer last did with each source, and what each patch in force is. Nothing of the rules themselves. `every_hours`, the attempts, `failure`, `error` and `held` beside `sources` are the first source's, for an interface from before there were several; `version`, `taken_at`, `patches` and `rules` are the rules' in force.",
       "type": "object",
       "required": [
         "enabled",
@@ -64,7 +64,9 @@
         "patches",
         "rules",
         "held",
-        "listed"
+        "listed",
+        "sources",
+        "unmerged"
       ],
       "properties": {
         "enabled": {
@@ -91,12 +93,7 @@
           "description": "Equal to `attempted_at` while the last attempt failed; the rules in force stay."
         },
         "failure": {
-          "enum": [
-            "",
-            "source",
-            "rules"
-          ],
-          "description": "Which half the error is about: the source did not answer as it should, or its rules were not taken."
+          "$ref": "#/$defs/failure"
         },
         "error": {
           "type": "string",
@@ -117,7 +114,19 @@
           "minimum": 0
         },
         "held": {
-          "description": "A version with less than half the patches, waiting to be accepted; null where none is.",
+          "$ref": "#/$defs/held",
+          "description": "The first source's."
+        },
+        "sources": {
+          "description": "In the order they win in: a patch two of them have differently is the first one's.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        },
+        "unmerged": {
+          "description": "Why what the sources have now could not be put together, and since when; the rules in force stay. Null while they are.",
           "oneOf": [
             {
               "type": "null"
@@ -126,19 +135,17 @@
               "type": "object",
               "required": [
                 "at",
-                "version",
-                "patches"
+                "error"
               ],
               "properties": {
                 "at": {
-                  "$ref": "#/$defs/time"
+                  "type": "string",
+                  "format": "date-time"
                 },
-                "version": {
-                  "$ref": "#/$defs/version"
-                },
-                "patches": {
-                  "type": "integer",
-                  "minimum": 1
+                "error": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
                 }
               },
               "additionalProperties": false
@@ -191,6 +198,121 @@
               }
             }
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "held": {
+      "description": "A version with less than half the patches, waiting to be accepted; null where none is.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "at",
+            "version",
+            "patches"
+          ],
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/time"
+            },
+            "version": {
+              "$ref": "#/$defs/version"
+            },
+            "patches": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "failure": {
+      "enum": [
+        "",
+        "source",
+        "rules"
+      ],
+      "description": "Which half the error is about: the source did not answer as it should, or its rules were not taken."
+    },
+    "source": {
+      "description": "One source, and what came of asking it.",
+      "type": "object",
+      "required": [
+        "source",
+        "url",
+        "every_hours",
+        "attempted_at",
+        "fetched_at",
+        "failed_at",
+        "failure",
+        "error",
+        "held",
+        "version",
+        "taken_at",
+        "patches",
+        "alone"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "cves",
+            "wordpress"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://[!-~]+/$",
+          "maxLength": 2048
+        },
+        "every_hours": {
+          "enum": [
+            1,
+            2,
+            4,
+            8,
+            12,
+            24
+          ]
+        },
+        "attempted_at": {
+          "$ref": "#/$defs/time"
+        },
+        "fetched_at": {
+          "$ref": "#/$defs/time"
+        },
+        "failed_at": {
+          "$ref": "#/$defs/time",
+          "description": "Equal to `attempted_at` while the last attempt failed; the source's rules stay."
+        },
+        "failure": {
+          "$ref": "#/$defs/failure"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "held": {
+          "$ref": "#/$defs/held"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "taken_at": {
+          "$ref": "#/$defs/time"
+        },
+        "patches": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "alone": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of its patches no other source has: what goes if it is removed."
         }
       },
       "additionalProperties": false

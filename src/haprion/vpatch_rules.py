@@ -4,7 +4,7 @@ The Hub is served as CrowdSec's own client reads it: an index with the version
 and the SHA-256 of every file, and the files. So a pass asks for the index, with
 the name the server gave the one it last worked through, and fetches only the
 files whose sum it does not have. A file whose sum is not the index's is not used.
-Nothing in the Hub is signed: its origin is the TLS certificate of that one host.
+Nothing in the Hub is signed: its origin is the TLS certificate of the host.
 
 The text is somebody else's, so nothing here reads it as rules. CrowdSec's own
 converter does, in a sandbox without network, root or anything it can write
@@ -12,7 +12,12 @@ converter does, in a sandbox without network, root or anything it can write
 cannot be converted refuses the version whole. The same program then loads the
 result in the engine the nodes run, behind the directives the generator puts
 before it, and tries requests on it: ordinary ones, which no patch may stop, and
-two attacks, which their patches must.
+attacks, which their patches must.
+
+There can be more than one source (B633), and a node has one file. So the
+patches in force of all of them go through the converter and the engine once
+more together (`together`): what reaches a node has always been loaded and
+tried as the whole it is, and a patch two sources have is in it once.
 """
 
 from __future__ import annotations
@@ -24,20 +29,18 @@ import shutil
 import subprocess
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from haprion import atomic_file, file_state, generate, http_answer, vpatch_store
-from haprion.vpatch_store import Rules
+from haprion.vpatch_store import CACHE, Patch, Rules
 
-SOURCE = "https://cdn-hub.crowdsec.net/crowdsecurity/master/"
 INDEX = ".index.json"
-COLLECTION = "crowdsecurity/appsec-virtual-patching"
+AUTHOR = "crowdsecurity"
 CONVERTER = Path("/usr/lib/haprion-vpatch-spoa/convert")
-CACHE = "hub"
 #
 # The index was 0.75 MB and a patch 1 KB in December 2026; the converter refuses
 # a patch over 256 KiB and a collection over 2 000 itself.
@@ -62,6 +65,7 @@ _PATH = re.compile(r"[a-z-]+/crowdsecurity/[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.yam
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 Fetch = Callable[[str, int, str], http_answer.Answer]
+"""An address, the most it may answer with, and the name the caller has of what is there."""
 Convert = Callable[[Path], bytes]
 
 
@@ -73,8 +77,8 @@ class RulesError(Exception):
         self.failure = failure
 
 
-def fetch(path: str, limit: int, etag: str = "") -> http_answer.Answer:
-    return http_answer.get(SOURCE + path, limit=limit, timeout=TIMEOUT_SECONDS, etag=etag)
+def fetch(url: str, limit: int, etag: str = "") -> http_answer.Answer:
+    return http_answer.get(url, limit=limit, timeout=TIMEOUT_SECONDS, etag=etag)
 
 
 # - what the index says ------------------------------------------------------
@@ -119,8 +123,8 @@ def _hub_file(items: object, name: str) -> tuple[HubFile, str]:
     return HubFile(name=name, path=path, sha256=sha256), version
 
 
-def listing(body: bytes) -> Listing:
-    """The collection the index names, and the patches in it.
+def listing(body: bytes, wanted_collection: str) -> Listing:
+    """The collection as the index names it, and the patches in it.
 
     The collection also names CrowdSec's own base settings, which this engine
     has from the generator; the converter passes over the same names.
@@ -132,13 +136,13 @@ def listing(body: bytes) -> Listing:
         raise RulesError("source", "the Hub's index is not JSON") from exc
     if not isinstance(document, Mapping):
         raise RulesError("source", "the Hub's index does not have its shape")
-    collection, version = _hub_file(document.get("collections"), COLLECTION)
-    names = document["collections"][COLLECTION].get("appsec-rules")
+    collection, version = _hub_file(document.get("collections"), wanted_collection)
+    names = document["collections"][wanted_collection].get("appsec-rules")
     if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
-        raise RulesError("source", f"the Hub's index does not say what {COLLECTION} holds")
+        raise RulesError("source", f"the Hub's index does not say what {wanted_collection} holds")
     wanted = [name for name in names if _PATCH.fullmatch(name)]
     if not wanted or len(wanted) > MAX_PATCHES:
-        raise RulesError("rules", f"{COLLECTION} holds {len(wanted)} patches")
+        raise RulesError("rules", f"{wanted_collection} holds {len(wanted)} patches")
     return Listing(
         version=version,
         collection=collection,
@@ -149,27 +153,39 @@ def listing(body: bytes) -> Listing:
 # - fetching -----------------------------------------------------------------
 
 
-def _have(cache: Path, item: HubFile) -> bool:
+def _have(cache: Path, sha256: str) -> bool:
     try:
-        content = (cache / item.sha256).read_bytes()
+        content = (cache / sha256).read_bytes()
     except FileNotFoundError:
         return False
-    return hashlib.sha256(content).hexdigest() == item.sha256
+    return hashlib.sha256(content).hexdigest() == sha256
 
 
-def fetch_files(found: Listing, cache: Path, fetch: Fetch) -> None:
-    """Every file of the listing in `cache`, by its sum, and no other: only the missing are fetched."""
+def has_files_of(rules: Rules, cache: Path) -> bool:
+    """Whether every patch's own file is still here, for the rules to be put together with others'."""
+
+    return all(patch.source and _have(cache, patch.source) for patch in rules.patches)
+
+
+def fetch_files(
+    found: Listing, cache: Path, fetch: Fetch, url: str, *, keep: Collection[str] = ()
+) -> None:
+    """Every file of the listing in `cache`, by its sum: only the missing are fetched.
+
+    What the listing does not name goes, but for the sums in `keep`: the files
+    of a version in force or held, when this one may not be taken.
+    """
 
     cache.mkdir(mode=0o755, exist_ok=True)
     wanted = {item.sha256: item for item in (found.collection, *found.patches)}
 
     def one(item: HubFile) -> None:
-        body = _asked(fetch, item.path, MAX_FILE).body
+        body = _asked(fetch, url, item.path, MAX_FILE).body
         if hashlib.sha256(body).hexdigest() != item.sha256:
             raise RulesError("source", f"{item.path} is not the file the Hub's index names")
         atomic_file.write(cache / item.sha256, body, mode=0o644)
 
-    missing = [item for item in wanted.values() if not _have(cache, item)]
+    missing = [item for item in wanted.values() if not _have(cache, item.sha256)]
     with ThreadPoolExecutor(max_workers=FETCHERS) as pool:
         waiting = [pool.submit(one, item) for item in missing]
         try:
@@ -179,13 +195,13 @@ def fetch_files(found: Listing, cache: Path, fetch: Fetch) -> None:
             pool.shutdown(cancel_futures=True)
             raise
     for path in cache.iterdir():
-        if path.name not in wanted:
+        if path.name not in wanted and path.name not in keep:
             path.unlink()
 
 
-def _asked(fetch: Fetch, path: str, limit: int, etag: str = "") -> http_answer.Answer:
+def _asked(fetch: Fetch, url: str, path: str, limit: int, etag: str = "") -> http_answer.Answer:
     try:
-        answer = fetch(path, limit, etag)
+        answer = fetch(url + path, limit, etag)
     except http_answer.NotAnsweredError as exc:
         raise RulesError("source", str(exc)) from exc
     if len(answer.body) > limit:
@@ -193,8 +209,8 @@ def _asked(fetch: Fetch, path: str, limit: int, etag: str = "") -> http_answer.A
     return answer
 
 
-def fetch_index(fetch: Fetch, etag: str) -> http_answer.Answer:
-    return _asked(fetch, INDEX, MAX_INDEX, etag)
+def fetch_index(fetch: Fetch, url: str, etag: str) -> http_answer.Answer:
+    return _asked(fetch, url, INDEX, MAX_INDEX, etag)
 
 
 # - the requests the rules are tried on --------------------------------------
@@ -319,8 +335,9 @@ PROBES: tuple[dict[str, Any], ...] = (
     ),
     _probe("webmail", "GET", "/owa/?realm=example.com&path=/mail/inbox"),
     #
-    # Two attacks, the first on any server and the second in a body, so a version
-    # that converts and loads and stops nothing is not taken.
+    # Attacks, the first on any server and the second in a body, so a version
+    # that converts and loads and stops nothing is not taken. The third is the
+    # WordPress collection's. One is asked only of rules that have its patch.
     #
     _probe("environment file", "GET", "/.env", patch="vpatch-env-access"),
     _probe(
@@ -330,6 +347,14 @@ PROBES: tuple[dict[str, Any], ...] = (
         "label=freemarker.template.utility.Execute()).exec",
         _FORM,
         patch="vpatch-CVE-2023-22527",
+    ),
+    _probe(
+        "SQL injection in a WordPress plugin",
+        "POST",
+        "/wp-admin/admin-ajax.php?action=um_get_members",
+        "sorting=1%27+OR+%271%27%3D%271",
+        _FORM,
+        patch="vpatch-CVE-2024-1071",
     ),
 )
 
@@ -437,17 +462,17 @@ def convert(directory: Path) -> bytes:
     return finished.stdout
 
 
-def _lay_out(found: Listing, cache: Path, directory: Path) -> None:
-    """The tree the converter reads, readable to its own account."""
+def _lay_out(collection: bytes, patches: Mapping[str, Path], directory: Path) -> None:
+    """The tree the converter reads, readable to its own account: `patches` by the Hub's names."""
 
     directory.chmod(0o755)
-    rules = directory / "appsec-rules" / "crowdsecurity"
+    rules = directory / "appsec-rules" / AUTHOR
     rules.mkdir(parents=True)
     for parent in (rules, rules.parent):
         parent.chmod(0o755)
-    shutil.copyfile(cache / found.collection.sha256, directory / "collection.yaml")
-    for item in found.patches:
-        shutil.copyfile(cache / item.sha256, rules.parent / f"{item.name}.yaml")
+    (directory / "collection.yaml").write_bytes(collection)
+    for name, file in patches.items():
+        shutil.copyfile(file, rules.parent / f"{name}.yaml")
     (directory / "base.conf").write_text(_base(), encoding="utf-8")
     (directory / "probes.json").write_text(json.dumps(PROBES), encoding="utf-8")
     for path in file_state.rglob(directory):
@@ -480,22 +505,92 @@ def read_document(body: bytes, version: str) -> Rules:
     return Rules(version=version, conf=conf, patches=patches)
 
 
-def prepare(found: Listing, state_directory: Path, *, fetch: Fetch, convert: Convert) -> Rules:
-    """The listing's rules, fetched, converted, loaded and tried."""
+def _worked_through(
+    collection: bytes,
+    patches: Mapping[str, Path],
+    version: str,
+    state_directory: Path,
+    convert: Convert,
+) -> Rules:
+    """The patches converted, loaded and tried; each named by the sum its file is kept under."""
 
-    cache = state_directory / CACHE
-    fetch_files(found, cache, fetch)
     for left in file_state.glob(state_directory, ".source-*"):  # a pass that was killed
         shutil.rmtree(left)
     with tempfile.TemporaryDirectory(prefix=".source-", dir=state_directory) as name:
         directory = Path(name)
-        _lay_out(found, cache, directory)
-        rules = read_document(convert(directory), found.version)
-    sums = {item.name.rpartition("/")[2]: item.sha256 for item in found.patches}
+        _lay_out(collection, patches, directory)
+        rules = read_document(convert(directory), version)
     return replace(
         rules,
-        patches=tuple(replace(patch, source=sums.get(patch.name, "")) for patch in rules.patches),
+        patches=tuple(
+            replace(patch, source=file.name)
+            if (file := patches.get(f"{AUTHOR}/{patch.name}")) is not None
+            else patch
+            for patch in rules.patches
+        ),
     )
+
+
+def prepare(
+    found: Listing,
+    state_directory: Path,
+    *,
+    url: str,
+    fetch: Fetch,
+    convert: Convert,
+    keep: Collection[str] = (),
+) -> Rules:
+    """The listing's rules, fetched, converted, loaded and tried."""
+
+    cache = state_directory / CACHE
+    fetch_files(found, cache, fetch, url, keep=keep)
+    return _worked_through(
+        (cache / found.collection.sha256).read_bytes(),
+        {item.name: cache / item.sha256 for item in found.patches},
+        found.version,
+        state_directory,
+        convert,
+    )
+
+
+# - more than one source -----------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Part:
+    """One source's rules in force, and where their files are."""
+
+    rules: Rules
+    cache: Path
+
+
+def union(parts: Sequence[Part]) -> dict[str, tuple[Patch, Path]]:
+    """Each patch once, with its file: the first part that has the name wins."""
+
+    found: dict[str, tuple[Patch, Path]] = {}
+    for part in parts:
+        for patch in part.rules.patches:
+            found.setdefault(patch.name, (patch, part.cache / patch.source))
+    return found
+
+
+def version_of(parts: Sequence[Part]) -> str:
+    return "+".join(part.rules.version for part in parts)[:64]
+
+
+def together(parts: Sequence[Part], state_directory: Path, *, convert: Convert) -> Rules:
+    """The parts' patches as one version, converted, loaded and tried as a whole."""
+
+    patches = {f"{AUTHOR}/{name}": file for name, (_, file) in union(parts).items()}
+    if len(patches) > MAX_PATCHES:
+        raise RulesError("rules", f"the sources hold {len(patches)} patches together")
+    collection = "appsec-rules:\n" + "".join(f"  - {name}\n" for name in patches)
+    try:
+        return _worked_through(
+            collection.encode("ascii"), patches, version_of(parts), state_directory, convert
+        )
+    except FileNotFoundError as exc:
+        raise RulesError("rules", "a source's own files are gone; they are fetched again") from exc
 
 
 def shrank(kept: Rules | None, new: Rules) -> bool:

@@ -17,6 +17,21 @@
   "additionalProperties": true,
   "$defs": {
     "networks": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+    "virtual_patching_sources": {
+      "description": "Each source by its name, with the address it is fetched from.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "enum": ["cves", "wordpress"] },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["url", "every_hours"],
+        "properties": {
+          "url": { "type": "string", "pattern": "^https://[!-~]+/$", "maxLength": 2048 },
+          "every_hours": { "enum": [1, 2, 4, 8, 12, 24] }
+        },
+        "additionalProperties": false
+      }
+    },
     "settings_apply_result": {
       "type": "object",
       "required": ["changed", "check", "status_access", "features", "virtual_patching", "oidc"],
@@ -44,8 +59,12 @@
             { "type": "null" },
             {
               "type": "object",
-              "required": ["every_hours", "applied_again", "accepted"],
+              "required": ["every_hours", "sources", "applied_again", "accepted"],
               "properties": {
+                "sources": {
+                  "description": "The sources as they were set; null where they were not changed.",
+                  "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/virtual_patching_sources" }]
+                },
                 "every_hours": { "enum": [1, 2, 4, 8, 12, 24, null] },
                 "applied_again": { "type": "boolean" },
                 "accepted": {
@@ -53,8 +72,8 @@
                     { "type": "null" },
                     {
                       "type": "object",
-                      "required": ["version", "patches"],
-                      "properties": { "version": { "type": "string", "maxLength": 128 }, "patches": { "type": "integer", "minimum": 0 } },
+                      "required": ["source", "version", "patches"],
+                      "properties": { "source": { "enum": ["cves", "wordpress"] }, "version": { "type": "string", "maxLength": 128 }, "patches": { "type": "integer", "minimum": 0 } },
                       "additionalProperties": false
                     }
                   ]

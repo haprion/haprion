@@ -557,6 +557,7 @@ def check_settings_apply_semantics(document: dict[str, object], path: Path) -> N
     wrote = bool(
         access
         or result["features"]
+        or result["virtual_patching"]
         or (provider and (provider["fields"] or provider["enabled"] is not None))
     )
     if result["changed"] != wrote:
@@ -873,10 +874,22 @@ def check_vpatch_apply_semantics(document: dict[str, object], path: Path) -> Non
         return
     if not isinstance(result, dict):
         raise AssertionError(f"{path}: a done vpatch_apply carries a result")
-    if ("enabled" in result) != ("every_hours" in result) or ("enabled" in result) == (
-        "accepted" in result
-    ):
+    settings = {"enabled", "every_hours", "sources"}
+    if result.keys() & {*settings, "accepted"} not in (settings, {"accepted"}):
         raise AssertionError(f"{path}: a done vpatch_apply is the settings whole, or an accept")
+    if "sources" in result:
+        check_vpatch_sources(result, path)
+
+
+def check_vpatch_sources(result: dict[str, object], path: Path) -> None:
+    """Each source once, and the interval beside them the first one's."""
+
+    sources = result["sources"]
+    names = [source["source"] for source in sources]
+    if len(set(names)) != len(names):
+        raise AssertionError(f"{path}: a source is listed once")
+    if result["every_hours"] != sources[0]["every_hours"]:
+        raise AssertionError(f"{path}: every_hours is the first source's")
 
 
 def check_vpatch_state_semantics(document: dict[str, object], path: Path) -> None:
@@ -887,25 +900,40 @@ def check_vpatch_state_semantics(document: dict[str, object], path: Path) -> Non
         raise AssertionError(f"{path}: a vpatch_state carries a result exactly when it is done")
     if not isinstance(result, dict):
         return
-    failed = result["failed_at"] is not None
-    if failed != bool(result["failure"]) or failed != bool(result["error"]):
-        raise AssertionError(f"{path}: a failure is a time, a kind and a reason, or none of them")
-    # Not `taken_at`: a held version is taken when it is accepted, between two attempts.
-    for name in ("fetched_at", "failed_at"):
-        if result[name] is not None and (
-            result["attempted_at"] is None
-            or datetime.fromisoformat(result[name]) > datetime.fromisoformat(result["attempted_at"])
-        ):
-            raise AssertionError(f"{path}: {name} is after the last attempt")
+    check_vpatch_sources(result, path)
+    for source in result["sources"]:
+        check_vpatch_source(source, path)
+    first = result["sources"][0]
+    told = ("attempted_at", "fetched_at", "failed_at", "failure", "error", "held")
+    if any(result[name] != first[name] for name in told):
+        raise AssertionError(f"{path}: what is said beside the sources is the first one's")
     if (result["taken_at"] is None) != (result["patches"] == 0):
         raise AssertionError(f"{path}: patches are counted exactly when a version was taken")
-    held, listed = result["held"], result["listed"]
-    if held is not None and held["patches"] * 2 >= result["patches"]:
-        raise AssertionError(f"{path}: a version is held for having less than half the patches")
+    listed = result["listed"]
     if listed is not None:
         names = [patch["name"] for patch in listed]
         if len(set(names)) != len(names) or len(names) != result["patches"]:
             raise AssertionError(f"{path}: every patch in force is listed once")
+
+
+def check_vpatch_source(source: dict[str, object], path: Path) -> None:
+    failed = source["failed_at"] is not None
+    if failed != bool(source["failure"]) or failed != bool(source["error"]):
+        raise AssertionError(f"{path}: a failure is a time, a kind and a reason, or none of them")
+    # Not `taken_at`: a held version is taken when it is accepted, between two attempts.
+    for name in ("fetched_at", "failed_at"):
+        if source[name] is not None and (
+            source["attempted_at"] is None
+            or datetime.fromisoformat(source[name]) > datetime.fromisoformat(source["attempted_at"])
+        ):
+            raise AssertionError(f"{path}: {name} is after the last attempt")
+    if (source["taken_at"] is None) != (source["patches"] == 0):
+        raise AssertionError(f"{path}: patches are counted exactly when a version was taken")
+    if source["alone"] > source["patches"]:
+        raise AssertionError(f"{path}: the patches no other source has are among its own")
+    held = source["held"]
+    if held is not None and held["patches"] * 2 >= source["patches"]:
+        raise AssertionError(f"{path}: a version is held for having less than half the patches")
 
 
 def check_blocklist_check_semantics(document: dict[str, object], path: Path) -> None:
@@ -1924,9 +1952,13 @@ def make_semantically_invalid(document: dict[str, object]) -> dict[str, object]:
         if result["listed"]:
             result["listed"].append(dict(result["listed"][0]))
         elif result["held"] is not None:
-            result["held"]["patches"] = result["patches"]
+            for said in (result, result["sources"][0]):
+                said["held"] = {**said["held"], "patches": said["patches"]}
         elif result["failed_at"] is not None:
-            result["error"] = ""
+            for said in (result, result["sources"][0]):
+                said["error"] = ""
+        elif len(result["sources"]) > 1:
+            result["sources"][1]["alone"] = result["sources"][1]["patches"] + 1
         else:
             result["patches"] = 1 if result["taken_at"] is None else 0
     elif operation == "blocklist_check":

@@ -16,6 +16,21 @@
   ],
   "additionalProperties": true,
   "$defs": {
+    "virtual_patching_sources": {
+      "description": "Each source by its name, with the address it is fetched from.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "enum": ["cves", "wordpress"] },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["url", "every_hours"],
+        "properties": {
+          "url": { "type": "string", "pattern": "^https://[!-~]+/$", "maxLength": 2048 },
+          "every_hours": { "enum": [1, 2, 4, 8, 12, 24] }
+        },
+        "additionalProperties": false
+      }
+    },
     "settings_show_result": {
       "type": "object",
       "required": ["status_access", "features", "oidc"],
@@ -28,8 +43,11 @@
         },
         "virtual_patching": {
           "type": "object",
-          "required": ["every_hours"],
-          "properties": { "every_hours": { "enum": [1, 2, 4, 8, 12, 24] } },
+          "required": ["every_hours", "sources"],
+          "properties": {
+            "every_hours": { "description": "The first source's.", "enum": [1, 2, 4, 8, 12, 24] },
+            "sources": { "$ref": "#/$defs/virtual_patching_sources" }
+          },
           "additionalProperties": false
         },
         "oidc": {

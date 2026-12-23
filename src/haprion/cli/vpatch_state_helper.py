@@ -2,11 +2,14 @@
 
 Run by `haprion-readings-helper` for the poller, as root, with a null cluster:
 the patches are the manager's, fetched once and sent to every cluster. The
-answer is the settings root keeps, what the refresh timer last did, and what
-each patch in force is: its name, what it stops and its CVEs, never the rules
-themselves. The names are left out while the rules are the ones the caller
-says it has, by when they were taken (`known_taken_at`), so an ordinary pass is
-a few hundred bytes.
+answer is the settings root keeps, what the refresh timer last did with each
+source, and what each patch in force is: its name, what it stops and its CVEs,
+never the rules themselves. What stands beside `sources` is what an interface
+from before there were several reads (1.4.1, after a rollback): the first
+source's times and errors, with the version and the counts of the rules in
+force. The names are left out while the rules are the ones the caller says it
+has, by when they were taken (`known_taken_at`), so an ordinary pass is a few
+hundred bytes.
 
 A file that cannot be read fails the reading; the poller keeps what it read
 before. No file is the feature never turned on.
@@ -16,6 +19,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
 
@@ -46,21 +50,15 @@ def _time(value: str | None) -> str | None:
     return None if value is None else value.replace("+00:00", "Z")
 
 
-def result(settings: Settings, state: State, patches: tuple[Patch, ...] | None) -> dict[str, Any]:
-    """The reading's result; `patches` is None when the caller has them."""
+def _attempts(state: State) -> dict[str, Any]:
+    """What came of asking one source."""
 
     return {
-        "enabled": settings.enabled,
-        "every_hours": settings.every_hours,
         "attempted_at": _time(state.attempted_at),
         "fetched_at": _time(state.fetched_at),
         "failed_at": _time(state.failed_at),
         "failure": state.failure,
         "error": state.error[:MAX_ERROR],
-        "version": state.version,
-        "taken_at": _time(state.taken_at),
-        "patches": state.patches,
-        "rules": state.rules,
         "held": None
         if state.held_at is None
         else {
@@ -68,6 +66,43 @@ def result(settings: Settings, state: State, patches: tuple[Patch, ...] | None) 
             "version": state.held_version,
             "patches": state.held_patches,
         },
+    }
+
+
+def result(
+    settings: Settings,
+    states: Mapping[str, State],
+    in_force: State,
+    patches: tuple[Patch, ...] | None,
+) -> dict[str, Any]:
+    """The reading's result; `patches` is None when the caller has them."""
+
+    first = settings.sources[0]
+    return {
+        "enabled": settings.enabled,
+        "every_hours": first.every_hours,
+        **_attempts(states[first.source]),
+        "version": in_force.version,
+        "taken_at": _time(in_force.taken_at),
+        "patches": in_force.patches,
+        "rules": in_force.rules,
+        "sources": [
+            {
+                "source": source.source,
+                "url": source.url,
+                "every_hours": source.every_hours,
+                **_attempts(state),
+                "version": state.version,
+                "taken_at": _time(state.taken_at),
+                "patches": state.patches,
+                "alone": state.alone,
+            }
+            for source in settings.sources
+            for state in (states[source.source],)
+        ],
+        "unmerged": None
+        if in_force.failed_at is None or not in_force.sources
+        else {"at": _time(in_force.failed_at), "error": in_force.error[:MAX_ERROR]},
         "listed": None
         if patches is None
         else [
@@ -131,6 +166,10 @@ def main(
     try:
         settings = vpatch_store.read_settings(settings_path)
         state = vpatch_store.read_state(state_directory)
+        states = {
+            source.source: vpatch_store.source_state(source.source, state_directory)
+            for source in settings.sources
+        }
         patches: tuple[Patch, ...] | None = None
         if state.taken_at is None:
             patches = ()
@@ -141,7 +180,7 @@ def main(
             # next reading has both.
             #
             kept = vpatch_store.kept(state_directory)
-            if kept is None or kept.version != state.version:
+            if kept is None or not vpatch_store.described(state, kept):
                 raise vpatch_store.StoreError(
                     f"the virtual patches kept are not version {state.version}"
                 )
@@ -164,7 +203,7 @@ def main(
             outcome="done",
             cluster=None,
             request_id=request.request_id,
-            result=result(settings, state, patches),
+            result=result(settings, states, state, patches),
         ),
         0,
     )

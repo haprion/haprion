@@ -1,12 +1,16 @@
 """Write what Settings says of the virtual patches across the root boundary (B628).
 
-The worker's `vpatch_apply` job sends whether CrowdSec's virtual patches are
-fetched and how often. This writes it root-only under
+The worker's `vpatch_apply` job sends whether the virtual patches are fetched,
+from which sources and how often. This writes it root-only under
 /etc/haprion/virtual-patching and starts the refresh service without waiting
 for it: turned on, the first version is fetched by that pass and not by the
 next timer. `accept` names a version the refresh held for being much smaller,
-by the time it was held: the pass that starts sends it, if it is still the one
-held, and the settings are left as they are.
+by its `source` and the time it was held: the pass that starts sends it, if it
+is still the one held, and the settings are left as they are.
+
+An interface from before there were several sources (1.4.1, after a rollback)
+sends one interval and no sources: it is the first source's, as that interface
+shows it, and the sources stay as they are.
 
 No proxy is changed by any of it. Which proxies the patches protect is in the
 stored objects, and changed by a publish.
@@ -17,7 +21,8 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
@@ -30,7 +35,7 @@ from haprion.vpatch_store import Settings, StoreError
 OPERATION = "vpatch_apply"
 HELPER = "/opt/haprion/current/bin/haprion-vpatch-apply-helper"
 SUDO = "/usr/bin/sudo"
-PARAMETERS = frozenset({"enabled", "every_hours", "accept"})
+PARAMETERS = frozenset({"enabled", "every_hours", "sources", "accept", "source"})
 SYSTEMCTL = "/usr/bin/systemctl"
 REFRESH_UNIT = "haprion-vpatch-refresh.service"
 
@@ -38,16 +43,20 @@ Starter = Callable[[], bool]
 
 
 def build_request(
-    request_id: str, *, settings: Settings | None = None, accept: str | None = None
+    request_id: str,
+    *,
+    settings: Settings | None = None,
+    accept: str | None = None,
+    source: str = vpatch_store.MAIN,
 ) -> str:
-    """The worker's request: the settings whole, or the time of the version to accept."""
+    """The worker's request: the settings whole, or a source and the time of its version to accept."""
 
     if (settings is None) == (accept is None):
         raise ValueError("the settings or a version to accept, not both")
     parameters: dict[str, object] = (
-        {"accept": accept}
+        {"accept": accept, "source": source}
         if settings is None
-        else {"enabled": settings.enabled, "every_hours": settings.every_hours}
+        else vpatch_store.settings_document(settings)
     )
     return json.dumps(
         {
@@ -70,6 +79,19 @@ def start_refresh() -> bool:
         check=False,
     )
     return done.returncode == 0
+
+
+def asked_settings(parameters: Mapping[str, object], path: Path) -> Settings:
+    """The settings a request asks for; without sources, 1.4.1's one interval over those there are."""
+
+    settings = vpatch_store.checked_settings(
+        parameters.get("enabled"), parameters.get("every_hours"), parameters.get("sources")
+    )
+    if "sources" in parameters:
+        return settings
+    first, *others = vpatch_store.read_settings(path).sources
+    every_hours = settings.sources[0].every_hours
+    return Settings(settings.enabled, (replace(first, every_hours=every_hours), *others))
 
 
 def main(
@@ -101,29 +123,23 @@ def main(
     refuse = cert_job.Refuse(OPERATION, request, writer, errors)
     parameters = request.parameters
     result: dict[str, object]
-    accept = ""
+    accept, source = "", ""
     settings = None
     try:
         if "accept" in parameters:
-            asked = parameters["accept"]
-            if not isinstance(asked, str) or not asked or len(parameters) != 1:
-                raise StoreError("accept is the time a version was held, alone")
-            vpatch_store.check_time(asked)
-            accept = asked
+            accept, source = vpatch_store.checked_accept(parameters)
             result = {"accepted": True}
         else:
-            settings = vpatch_store.checked_settings(
-                parameters.get("enabled"), parameters.get("every_hours")
-            )
-            result = {"enabled": settings.enabled, "every_hours": settings.every_hours}
+            settings = asked_settings(parameters, settings_path)
+            result = vpatch_store.settings_document(settings)
     except StoreError as exc:
         return refuse("bad_input", str(exc), exit_codes.REFUSED)
     try:
         if settings is None:
-            vpatch_store.request_accept(accept, state)
+            vpatch_store.request_accept(accept, vpatch_store.home(source, state))
         else:
             vpatch_store.write_settings(settings, settings_path)
-    except OSError as exc:
+    except (OSError, StoreError) as exc:
         return refuse("dependency_unavailable", str(exc), exit_codes.CONFIG)
 
     started = starter()

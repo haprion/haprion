@@ -15,7 +15,13 @@
       "waf_engine": false
     },
     "virtual_patching": {
-      "every_hours": 4
+      "every_hours": 4,
+      "sources": {
+        "cves": {
+          "url": "https://cdn-hub.crowdsec.net/crowdsecurity/master/",
+          "every_hours": 4
+        }
+      }
     },
     "oidc": {
       "enabled": true,

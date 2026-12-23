@@ -19,9 +19,12 @@ from typing import Any
 
 from haprion import exit_codes, vpatch_store
 from haprion.cli import readings_helper, vpatch_apply_helper, vpatch_state_helper
-from haprion.vpatch_store import Patch, Rules, Settings, State
+from haprion.vpatch_store import MAIN, Patch, Rules, Settings, Source, State
 from tests.contract_schema import assert_contract
 
+URL = vpatch_store.CROWDSEC
+MIRROR = "https://hub.example.com/files/"
+BOTH = Settings(True, (Source(MAIN, URL, 8), Source("wordpress", MIRROR, 12)))
 REQUEST_ID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 TAKEN = "2026-12-22T06:00:02+00:00"
 RULES = Rules(
@@ -87,8 +90,14 @@ class Fixture(unittest.TestCase):
         return code, json.loads(output.getvalue())
 
     def taken(self, **state: Any) -> None:
-        kept = vpatch_store.keep(RULES, State(attempted_at=TAKEN), TAKEN, self.directory)
-        vpatch_store.write_state(replace(kept, fetched_at=TAKEN, **state), self.directory)
+        """What a pass with only the first source leaves; `state` is the source's."""
+
+        own = vpatch_store.home(MAIN, self.directory)
+        own.mkdir(parents=True)
+        kept = vpatch_store.keep(RULES, State(attempted_at=TAKEN, url=URL), TAKEN, own)
+        vpatch_store.write_state(replace(kept, fetched_at=TAKEN, alone=2, **state), own)
+        in_force = vpatch_store.keep(RULES, State(sources=MAIN), TAKEN, self.directory)
+        vpatch_store.write_state(in_force, self.directory)
 
 
 class Applying(Fixture):
@@ -104,15 +113,35 @@ class Applying(Fixture):
         )
 
     def test_the_settings_are_what_the_timer_reads_and_a_pass_starts(self) -> None:
-        wanted = Settings(enabled=True, every_hours=8)
-
-        code, document = self.apply(vpatch_apply_helper.build_request(REQUEST_ID, settings=wanted))
+        code, document = self.apply(vpatch_apply_helper.build_request(REQUEST_ID, settings=BOTH))
 
         self.assertEqual((code, self.started), (0, 1))
-        self.assertEqual(vpatch_store.read_settings(self.settings), wanted)
+        self.assertEqual(vpatch_store.read_settings(self.settings), BOTH)
         self.assertEqual(self.settings.stat().st_mode & 0o777, 0o600)
         self.assertEqual(
-            document["result"], {"enabled": True, "every_hours": 8, "refresh_started": True}
+            document["result"],
+            {
+                "enabled": True,
+                "every_hours": 8,
+                "sources": [
+                    {"source": MAIN, "url": URL, "every_hours": 8},
+                    {"source": "wordpress", "url": MIRROR, "every_hours": 12},
+                ],
+                "refresh_started": True,
+            },
+        )
+
+    def test_an_interface_that_knows_one_source_changes_its_interval_and_no_other(self) -> None:
+        """1.4.1 after a rollback: the engine stays at its release."""
+
+        self.apply(vpatch_apply_helper.build_request(REQUEST_ID, settings=BOTH))
+
+        code, _ = self.apply(self.raw(enabled=False, every_hours=24))
+
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            vpatch_store.read_settings(self.settings),
+            Settings(False, (Source(MAIN, URL, 24), Source("wordpress", MIRROR, 12))),
         )
 
     def test_a_pass_that_did_not_start_is_a_warning(self) -> None:
@@ -125,12 +154,34 @@ class Applying(Fixture):
         self.assertEqual([entry["code"] for entry in document["warnings"]], ["refresh_not_started"])
 
     def test_accept_leaves_its_request_and_the_settings_as_they_are(self) -> None:
+        vpatch_store.home(MAIN, self.directory).mkdir(parents=True)
         code, document = self.apply(vpatch_apply_helper.build_request(REQUEST_ID, accept=TAKEN))
 
         self.assertEqual((code, self.started), (0, 1))
         self.assertEqual(document["result"], {"accepted": True, "refresh_started": True})
-        self.assertEqual((self.directory / vpatch_store.ACCEPT_FILE).read_text(), TAKEN)
+        own = vpatch_store.home(MAIN, self.directory)
+        self.assertEqual((own / vpatch_store.ACCEPT_FILE).read_text(), TAKEN)
         self.assertFalse(self.settings.exists())
+
+    def test_accept_is_the_source_s_it_names_and_the_first_one_s_without(self) -> None:
+        for source in vpatch_store.KIND:
+            vpatch_store.home(source, self.directory).mkdir(parents=True)
+
+        self.apply(vpatch_apply_helper.build_request(REQUEST_ID, accept=TAKEN, source="wordpress"))
+        wordpress = vpatch_store.home("wordpress", self.directory) / vpatch_store.ACCEPT_FILE
+        self.assertTrue(wordpress.exists())
+        wordpress.unlink()
+
+        self.apply(self.raw(accept=TAKEN))
+        self.assertFalse(wordpress.exists())
+        own = vpatch_store.home(MAIN, self.directory)
+        self.assertTrue((own / vpatch_store.ACCEPT_FILE).exists())
+
+    def test_a_source_that_is_gone_has_nothing_to_accept(self) -> None:
+        code, document = self.apply(self.raw(accept=TAKEN, source="wordpress"))
+
+        self.assertEqual((code, self.started), (exit_codes.CONFIG, 0))
+        self.assertEqual(document["error"]["message"], "the source has no version held")
 
     def test_what_is_not_a_setting_is_refused_and_nothing_is_written(self) -> None:
         for parameters in (
@@ -143,6 +194,10 @@ class Applying(Fixture):
             {"accept": ""},
             {"accept": None},
             {"accept": TAKEN, "enabled": True, "every_hours": 4},
+            {"accept": TAKEN, "source": "joomla"},
+            {"accept": TAKEN, "source": None},
+            {"enabled": True, "every_hours": 4, "sources": []},
+            {"enabled": True, "every_hours": 4, "sources": [{"source": "joomla"}]},
         ):
             with self.subTest(parameters=parameters):
                 code, document = self.apply(self.raw(**parameters))
@@ -176,13 +231,20 @@ class Reading(Fixture):
         self.assertEqual((result["version"], result["taken_at"], result["listed"]), ("", None, []))
 
     def test_it_says_the_settings_the_state_and_every_patch(self) -> None:
-        self.apply(vpatch_apply_helper.build_request(REQUEST_ID, settings=Settings(True, 12)))
+        self.apply(vpatch_apply_helper.build_request(REQUEST_ID, settings=BOTH))
         self.taken(failed_at=TAKEN, failure="source", error="x" * 600)
 
         _, document = self.read()
 
         result = document["result"]
-        self.assertEqual((result["enabled"], result["every_hours"]), (True, 12))
+        self.assertEqual((result["enabled"], result["every_hours"]), (True, 8))
+        first, second = result["sources"]
+        self.assertEqual((first["source"], first["patches"], first["alone"]), (MAIN, 2, 2))
+        self.assertEqual((first["failure"], len(first["error"])), ("source", 500))
+        self.assertEqual(
+            (second["source"], second["url"], second["every_hours"], second["attempted_at"]),
+            ("wordpress", MIRROR, 12, None),
+        )
         self.assertEqual((result["version"], result["patches"], result["rules"]), ("17.8", 2, 2))
         self.assertEqual((result["failure"], len(result["error"])), ("source", 500))
         self.assertEqual(
@@ -210,10 +272,36 @@ class Reading(Fixture):
 
         _, document = self.read()
 
-        self.assertEqual(
-            document["result"]["held"],
-            {"at": "2026-12-22T06:00:02Z", "version": "17.9", "patches": 1},
+        held = {"at": "2026-12-22T06:00:02Z", "version": "17.9", "patches": 1}
+        self.assertEqual(document["result"]["held"], held)
+        self.assertEqual(document["result"]["sources"][0]["held"], held)
+
+    def test_sources_that_could_not_be_put_together_are_said(self) -> None:
+        self.taken()
+        state = vpatch_store.read_state(self.directory)
+        self.assertIsNone(self.read()[1]["result"]["unmerged"])
+        vpatch_store.write_state(
+            replace(state, failed_at=TAKEN, failure="rules", error="duplicated rule id 7"),
+            self.directory,
         )
+
+        _, document = self.read()
+
+        self.assertEqual(
+            document["result"]["unmerged"],
+            {"at": "2026-12-22T06:00:02Z", "error": "duplicated rule id 7"},
+        )
+
+    def test_1_4_1_s_files_are_read_as_the_first_source_s(self) -> None:
+        state = vpatch_store.keep(RULES, State(attempted_at=TAKEN), TAKEN, self.directory)
+        vpatch_store.write_state(state, self.directory)
+
+        _, document = self.read()
+
+        (source,) = document["result"]["sources"]
+        self.assertEqual((source["version"], source["patches"], source["alone"]), ("17.8", 2, 2))
+        self.assertEqual(source["attempted_at"], "2026-12-22T06:00:02Z")
+        self.assertIsNone(document["result"]["unmerged"])
 
     def test_rules_of_another_version_than_the_state_s_fail_the_reading(self) -> None:
         # Read between the two files of a pass that is writing.

@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "outcome": "done",
+  "operation": "vpatch_state",
+  "cluster": null,
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "result": {
+    "enabled": true,
+    "every_hours": 4,
+    "attempted_at": "2026-12-22T06:00:02Z",
+    "fetched_at": "2026-12-22T06:00:02Z",
+    "failed_at": null,
+    "failure": "",
+    "error": "",
+    "version": "17.8+1.1",
+    "taken_at": "2026-12-23T06:00:02Z",
+    "patches": 237,
+    "rules": 241,
+    "held": null,
+    "sources": [
+      {
+        "source": "cves",
+        "url": "https://cdn-hub.crowdsec.net/crowdsecurity/master/",
+        "every_hours": 4,
+        "attempted_at": "2026-12-22T06:00:02Z",
+        "fetched_at": "2026-12-22T06:00:02Z",
+        "failed_at": null,
+        "failure": "",
+        "error": "",
+        "held": null,
+        "version": "17.8",
+        "taken_at": "2026-12-22T06:00:02Z",
+        "patches": 224,
+        "alone": 221
+      },
+      {
+        "source": "wordpress",
+        "url": "http://hub.example.com/",
+        "every_hours": 12,
+        "attempted_at": "2026-12-23T06:00:02Z",
+        "fetched_at": "2026-12-23T06:00:02Z",
+        "failed_at": null,
+        "failure": "",
+        "error": "",
+        "held": null,
+        "version": "1.1",
+        "taken_at": "2026-12-23T06:00:02Z",
+        "patches": 16,
+        "alone": 13
+      }
+    ],
+    "unmerged": null,
+    "listed": null
+  },
+  "warnings": [],
+  "error": null
+}

@@ -8,6 +8,18 @@
   "result": {
     "enabled": true,
     "every_hours": 4,
+    "sources": [
+      {
+        "source": "cves",
+        "url": "https://cdn-hub.crowdsec.net/crowdsecurity/master/",
+        "every_hours": 4
+      },
+      {
+        "source": "wordpress",
+        "url": "https://hub.example.com/crowdsec/",
+        "every_hours": 12
+      }
+    ],
     "refresh_started": true
   },
   "warnings": [],

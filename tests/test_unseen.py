@@ -146,6 +146,10 @@ class TestUnseen(unittest.TestCase):
 
 
 EXEMPT = {
+    (
+        "src/haprion/vpatch_store.py",
+        "value.isprintable()",
+    ): "The answer says which characters a URL may hold.",
     ("src/haprion/cert_export.py", "password.isprintable()"): "Export passwords are secret.",
     ("src/haprion/bmc_targets.py", "password.isprintable()"): "BMC passwords are secret.",
     (

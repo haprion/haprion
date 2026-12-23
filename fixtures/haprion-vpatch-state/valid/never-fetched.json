@@ -18,6 +18,24 @@
     "patches": 0,
     "rules": 0,
     "held": null,
+    "sources": [
+      {
+        "source": "cves",
+        "url": "https://cdn-hub.crowdsec.net/crowdsecurity/master/",
+        "every_hours": 4,
+        "attempted_at": null,
+        "fetched_at": null,
+        "failed_at": null,
+        "failure": "",
+        "error": "",
+        "held": null,
+        "version": "",
+        "taken_at": null,
+        "patches": 0,
+        "alone": 0
+      }
+    ],
+    "unmerged": null,
     "listed": []
   },
   "warnings": [],

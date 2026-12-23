@@ -7790,12 +7790,15 @@ has changed since it was confirmed.
 ##### The cluster's `core/haproxy.cfg`
 
 `core/haproxy.cfg` is the cluster's handwritten `global` and `defaults` section: the file every generated
-fragment is assembled behind. It must contain two things - the `default-path config` line and the TLS
-defaults that every listener without a TLS policy of its own falls back to:
+fragment is assembled behind. It must contain three things - the `chroot` line that HAProxy finds the
+traffic log's socket by, the `default-path config` line, and the TLS defaults that every listener without a
+TLS policy of its own falls back to:
 
 ```haproxy
 global
-    # ... your own log, chroot, socket and user lines ...
+    # ... your own log, socket and user lines ...
+
+    chroot /var/lib/haproxy
 
     # Relative paths in the configuration resolve against the directory of the
     # file they are written in. A generated bind line reaches its certificate
@@ -7808,12 +7811,14 @@ global
     ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
 ```
 
-**A publish is refused while either is missing or wrong**, and the refusal prints the exact line to write
+**A publish is refused while one of them is missing or wrong**, and the refusal prints the exact line to write
 and the `sudoedit` command for the file. A **revert** is not refused for this: going back to a release
 that was good before must not depend on a file being current. It makes the same checks on the release it
 restores, and says each problem as a warning in its answer, so a stale core is not discovered on a node. The
-same holds for the stick counters and the traffic log's chroot and user, which a publish also refuses for.
+same holds for the stick counters and the account HAProxy runs as, which a publish also refuses for.
 
+- **`chroot /var/lib/haproxy`.** Needed as soon as a cluster logs its traffic
+  ([HAProxy and keepalived baseline](#haproxy-and-keepalived-baseline)).
 - **`default-path config`.** Without it, HAProxy resolves the relative path to a certificate list against
   whatever directory it was started from. The manager's own validation would still pass, and the node
   would refuse to start - the worst place to find out. **Read your handwritten layers before adding the
@@ -9415,11 +9420,25 @@ publish and deploy each cluster.
 
 The generated configuration names the socket by its full path, `/var/lib/haproxy/dev/haprion-traffic`.
 A HAProxy chrooted in `/var/lib/haproxy` looks that path up inside its chroot, so step 4 puts a link
-there, `/var/lib/haproxy/var/lib/haproxy/dev/haprion-traffic`, that leads to the same socket. The
-same line therefore works with Ubuntu's chroot and without one. Two kinds of core would still miss
-the socket, and a publish that logs the traffic stream refuses them with the line to change: a core
-that chroots HAProxy anywhere else, and a core that runs HAProxy as an account that may not write
-the socket (`user` other than `haproxy`, unless `group` is `haproxy`).
+there, `/var/lib/haproxy/var/lib/haproxy/dev/haprion-traffic`, that leads to the same socket.
+
+The cluster's `core/haproxy.cfg` must say so in `global`:
+
+```haproxy
+    chroot /var/lib/haproxy
+```
+
+Without that line HAProxy 3.5 runs in an empty chroot of its own, where it finds no log socket. Traffic
+flows, and every traffic record is lost. HAProxy 3.4 without the line uses no chroot, so the loss would
+show only after the node is moved to 3.5. A cluster made with `haprion-cluster` or step 1 has the line
+from the start.
+
+A publish that logs the traffic stream refuses three kinds of core, each with the line to write:
+
+- one with no `chroot` line
+- one that chroots HAProxy anywhere else
+- one that runs HAProxy as an account that may not write the socket (`user` other than `haproxy`,
+  unless `group` is `haproxy`)
 
 **The HAProxy unit must load `conf.d`, and load it exactly once.**
 

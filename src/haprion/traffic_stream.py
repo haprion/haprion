@@ -7,12 +7,17 @@ on the system's /dev/log is neither forwarded nor written to the day file.
 
 The generated `log` line names the socket by its path on the host. A HAProxy
 chrooted in /var/lib/haproxy looks that path up inside its chroot, where step 4
-has put a link to the same socket (TRAFFIC_LOG_LINK), so the line is right
-with Ubuntu's chroot and without one, and does not change when a core gains or
-loses the chroot. What a core can still do is chroot somewhere else, or run
-HAProxy as an account that may not write the socket; every traffic line would
-then be dropped on every node with nothing said, so a publish that logs the
-stream refuses such a core instead (review 2026-10-30-igen, R2).
+has put a link to the same socket (TRAFFIC_LOG_LINK), so the line is the same
+for a HAProxy with that chroot and for one without a chroot.
+
+A core has to write the chroot out. HAProxy 3.5 without a `chroot` line uses
+an anonymous one, where nothing is found by its path (`chroot auto`; measured
+2026-12-23 on 3.5.2: no line reached the socket), and 3.4 uses none. A core
+without the line, one that chroots somewhere else, and one that runs HAProxy
+as an account that may not write the socket would have every traffic line
+dropped on every node with nothing said, so a publish that logs the stream
+refuses such a core instead (review 2026-10-30-igen, R2). `chroot
+/var/lib/haproxy` does the same in both branches.
 """
 
 from __future__ import annotations
@@ -49,9 +54,11 @@ SECTIONS = frozenset(
         "frontend",
         "global",
         "http-errors",
+        "http-hardening",
         "listen",
         "log-forward",
         "log-profile",
+        "loggers",
         "mailers",
         "peers",
         "program",
@@ -132,10 +139,13 @@ def reached(target: str, chroot: str | None) -> str:
 
 
 def chroot_reaches_socket(chroot: str | None) -> bool:
-    """Whether a HAProxy with this chroot finds TRAFFIC_LOG_SOCKET by its host path."""
+    """Whether every supported HAProxy with this chroot finds TRAFFIC_LOG_SOCKET.
 
-    root = (chroot or "").rstrip("/")
-    return root in ("", HAPROXY_CHROOT)
+    None, no line at all, is not one: 3.5 then chroots itself in an anonymous
+    directory. An explicit `/` is no chroot in either branch.
+    """
+
+    return chroot is not None and chroot.rstrip("/") in ("", HAPROXY_CHROOT)
 
 
 def may_write_socket(settings: Mapping[str, str]) -> bool:
@@ -170,19 +180,31 @@ def problem(files: Mapping[str, bytes], *, cluster: str, config_path: str) -> st
     settings = global_settings(node_order(files))
     chroot = settings.get("chroot")
     if not chroot_reaches_socket(chroot):
-        where = "an anonymous chroot (`auto`)" if chroot == "auto" else chroot
+        if chroot is None:
+            wrong = "has no `chroot` line"
+            change = "add"
+            why = (
+                "  Why this stops a publish: without the line HAProxy 3.5 runs in an empty chroot of\n"
+                "  its own, where the socket is not found."
+            )
+        else:
+            where = "an anonymous chroot (`auto`)" if chroot == "auto" else chroot
+            wrong = f"chroots HAProxy in {where}"
+            change = "change the chroot line to"
+            why = (
+                "  Why this stops a publish: HAProxy looks the socket up inside its chroot, and\n"
+                f"  only {HAPROXY_CHROOT} has it."
+            )
         return (
-            f"{cluster}: core/haproxy.cfg chroots HAProxy in {where}, and the traffic log's socket "
+            f"{cluster}: core/haproxy.cfg {wrong}, and the traffic log's socket "
             f"is {TRAFFIC_LOG_SOCKET}.\n"
             f"\n"
             f"  Fix it, then publish again:\n"
             f"    sudoedit {config_path}/core/haproxy.cfg\n"
-            f"    in the `global` section, change the chroot line to:\n"
+            f"    in the `global` section, {change}:\n"
             f"      chroot {HAPROXY_CHROOT}\n"
-            f"    or remove it.\n"
             f"\n"
-            f"  Why this stops a publish: HAProxy looks the socket up inside its chroot, and\n"
-            f"  only {HAPROXY_CHROOT} has it. Every traffic record would be dropped on every\n"
+            f"{why} Every traffic record would be dropped on every\n"
             f"  node, for the node's own log and for every log receiver, and nothing would say so."
         )
     if not may_write_socket(settings):

@@ -36,6 +36,7 @@ UBUNTU_GLOBAL = (
     b"    group haproxy\n"
     b"    daemon\n"
 )
+CHROOTED = b"global\n    chroot /var/lib/haproxy\n"
 
 
 def tree(core: bytes, generated: bytes = LOGGED, **more: bytes) -> dict[str, bytes]:
@@ -96,6 +97,15 @@ class ACoreThatMissesTheSocketIsRefused(unittest.TestCase):
         self.assertIn("chroot /var/lib/haproxy", said)
         self.assertIn("sudoedit /srv/config/alpha/core/haproxy.cfg", said)
 
+    def test_no_chroot_line_is_refused_with_the_line_to_add(self) -> None:
+        """3.5 then runs in an anonymous chroot; 3.4 in none. `/` says none in both."""
+
+        said = problem(tree(UBUNTU_GLOBAL.replace(b"    chroot /var/lib/haproxy\n", b"")))
+        assert said is not None
+        self.assertIn("has no `chroot` line", said)
+        self.assertIn("add:\n      chroot /var/lib/haproxy\n", said)
+        self.assertIsNone(problem(tree(UBUNTU_GLOBAL.replace(b"/var/lib/haproxy", b"/"))))
+
     def test_an_anonymous_chroot_is_named_as_one(self) -> None:
         said = problem(tree(UBUNTU_GLOBAL.replace(b"/var/lib/haproxy", b"auto")))
         assert said is not None
@@ -103,7 +113,7 @@ class ACoreThatMissesTheSocketIsRefused(unittest.TestCase):
         self.assertNotIn("in auto", said)
 
     def test_an_explicit_root_may_write_the_socket(self) -> None:
-        self.assertIsNone(problem(tree(b"global\n    user root\n")))
+        self.assertIsNone(problem(tree(CHROOTED + b"    user root\n")))
 
     def test_a_chroot_in_a_core_fragment_counts_when_the_core_has_none(self) -> None:
         files = tree(
@@ -122,19 +132,19 @@ class ACoreThatMissesTheSocketIsRefused(unittest.TestCase):
         )
 
     def test_the_first_account_wins_and_user_and_uid_are_one_setting(self) -> None:
-        late = b"global\n    user haproxy\n    group haproxy\n"
+        late = CHROOTED + b"    user haproxy\n    group haproxy\n"
         files = tree(
-            b"global\n    user nobody\n    group nogroup\n", **{"manual/conf.d/9000-x.cfg": late}
+            CHROOTED + b"    user nobody\n    group nogroup\n", **{"manual/conf.d/9000-x.cfg": late}
         )
         self.assertIsNotNone(problem(files))
         self.assertIsNone(
             problem(tree(late, **{"manual/conf.d/9000-x.cfg": b"global\n    user nobody\n"}))
         )
-        uid_first = b"global\n    uid 65534\n    user haproxy\n    group haproxy\n"
+        uid_first = CHROOTED + b"    uid 65534\n    user haproxy\n    group haproxy\n"
         user_late = {"manual/conf.d/9000-x.cfg": b"global\n    user haproxy\n"}
-        self.assertIsNotNone(problem(tree(b"global\n    uid 65534\n", **user_late)))
+        self.assertIsNotNone(problem(tree(CHROOTED + b"    uid 65534\n", **user_late)))
         self.assertIsNotNone(problem(tree(uid_first.replace(b"    group haproxy\n", b""))))
-        gid_first = b"global\n    user www-data\n    gid 33\n    group haproxy\n"
+        gid_first = CHROOTED + b"    user www-data\n    gid 33\n    group haproxy\n"
         self.assertIsNotNone(problem(tree(gid_first)))
 
     def test_another_account_is_refused_unless_its_group_is_haproxys(self) -> None:
@@ -144,8 +154,8 @@ class ACoreThatMissesTheSocketIsRefused(unittest.TestCase):
         assert said is not None
         self.assertIn("runs HAProxy as www-data", said)
         self.assertIn("user haproxy", said)
-        self.assertIsNotNone(problem(tree(b"global\n    uid 33\n")))
-        self.assertIsNone(problem(tree(b"global\n    uid 0\n")))
+        self.assertIsNotNone(problem(tree(CHROOTED + b"    uid 33\n")))
+        self.assertIsNone(problem(tree(CHROOTED + b"    uid 0\n")))
 
     def test_a_userlist_is_not_the_account_haproxy_runs_as(self) -> None:
         files = tree(

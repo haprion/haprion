@@ -150,7 +150,7 @@ CORE_TEMPLATE = """#
 # configuration is assembled behind this file and never edits it.
 #
 global
-    # Your own log, chroot, stats socket, user and group lines go here. End a
+    # Your own log, stats socket, user and group lines go here. End a
     # `log /dev/log` line in `alert` (`log /dev/log local0 info alert`): a
     # backend without a server is logged as `emerg`, which journald writes to
     # every terminal (docs/user-manual.md, 'Directory layout').
@@ -159,6 +159,11 @@ global
     # relative to the file it is written in, and a node validates a release
     # at one path before installing it at another.
     default-path config
+
+    # Where HAProxy finds its log sockets. Left out, HAProxy 3.5 runs in an
+    # empty chroot of its own and the traffic log is lost
+    # (docs/user-manual.md, 'HAProxy and keepalived baseline').
+    chroot /var/lib/haproxy
 
     # Counters that carry over a reload: HAProxy keeps them in this file and
     # finds each object again by its GUID. Opened as root before the chroot,

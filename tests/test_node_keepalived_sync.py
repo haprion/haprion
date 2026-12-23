@@ -104,6 +104,7 @@ class Step(unittest.TestCase):
             f'KEEPALIVED_CONF="{self.conf}"\n'
             f'KEEPALIVED_ADDRESSES="{self.root / "etc" / "addresses.conf"}"\n'
             f'KEEPALIVED_IPVS="{self.root / "etc" / "ipvs.conf"}"\n'
+            'HAD_INCOMPLETE="${HAD_INCOMPLETE:-0}"\n'
             f"{self.function}\n"
             f"{step}\n"
         )
@@ -486,6 +487,45 @@ class TheProductsKeepalivedConf(Step):
         self.assertEqual(self.calls().count("--config-test"), 1)
         self.assertIn("systemctl start keepalived", self.calls())
         self.assertNotIn("reload", self.calls())
+
+    def test_a_new_node_takes_a_release_with_syslog_objects(self) -> None:
+        """Review 26-12-23, R01: the include was looked for in the file this deploy writes."""
+
+        release = self.root / "release"
+        (release / "keepalived" / "ipvs.conf").write_text("virtual_server 192.0.2.20 514 {\n}\n")
+
+        code, output = self.run_step(f'validate_ipvs_candidate "{release}"')
+        self.assertEqual(code, 0, output)
+        code, output = self.run_step("sync_keepalived", ACTIVE_EXIT="3")
+        self.assertEqual(code, 0, output)
+        self.assertIn("virtual_server", (self.root / "etc" / "ipvs.conf").read_text())
+        self.assertIn("systemctl start keepalived", self.calls())
+
+    def test_a_file_a_person_wrote_without_the_include_still_refuses_them(self) -> None:
+        release = self.root / "release"
+        (release / "keepalived" / "ipvs.conf").write_text("virtual_server 192.0.2.20 514 {\n}\n")
+        self.conf.write_text("vrrp_instance own {\n}\n")
+
+        code, output = self.run_step(f'validate_ipvs_candidate "{release}"')
+
+        self.assertEqual(code, 1)
+        self.assertIn("does not include", output)
+
+    def test_after_a_run_that_did_not_finish_unchanged_files_are_read_again(self) -> None:
+        """Review 26-12-23, R03: stopped after the files were written, before the reload."""
+
+        self.run_step("sync_keepalived")
+        self.record.write_text("")
+
+        self.assertEqual(self.run_step("sync_keepalived")[0], 0)
+        self.assertEqual(self.calls(), "")
+        self.assertEqual(self.run_step("sync_keepalived", HAD_INCOMPLETE="1")[0], 0)
+        self.assertEqual(self.calls().count("--config-test"), 1)
+        self.assertIn("systemctl reload keepalived", self.calls())
+
+        self.record.write_text("")
+        self.run_step("sync_keepalived", HAD_INCOMPLETE="1", ACTIVE_EXIT="3")
+        self.assertIn("systemctl start keepalived", self.calls())
 
     def test_a_file_that_cannot_be_read_is_not_an_empty_configuration(self) -> None:
         (self.root / "bin" / "cat").write_text("#!/bin/sh\nexit 1\n")

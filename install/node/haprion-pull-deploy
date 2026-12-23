@@ -90,7 +90,9 @@ mark_incomplete() {
 # Whether the marker was there before this run wrote it. A run that puts the old
 # release back whole has nothing more to remember than it did when it began: the
 # marker is taken away if this run laid it down, and stays if an earlier run's
-# failure had.
+# failure had. While it stands, what keepalived and rsyslog have read is not
+# known from their files: the run that failed may have written them and been
+# stopped before the reload, so an unchanged file is read again (review 26-12-23).
 #
 HAD_INCOMPLETE=0
 
@@ -132,6 +134,7 @@ if ! flock -w "$LOCK_WAIT" 9; then
     log "ERROR: Another HAProxy deploy is already running."
     exit 1
 fi
+[[ ! -e "$INCOMPLETE" ]] || HAD_INCOMPLETE=1
 
 #
 # HAProxy reads the release only through the links 04-node-prepare makes. A
@@ -211,13 +214,14 @@ keepalived_includes_anywhere() {
 }
 
 keepalived_includes_at_top() {
-    [[ -f "$KEEPALIVED_CONF" ]] || return 1
+    local conf="${2:-$KEEPALIVED_CONF}"
+    [[ -f "$conf" ]] || return 1
     awk -v wanted="$1" '
         { sub(/[#!].*/, ""); words = split($0, word, " ") }
         depth == 0 && words == 2 && word[1] == "include" && word[2] == wanted { found = 1 }
         { depth += gsub(/\{/, "{") - gsub(/\}/, "}") }
         END { exit !found }
-    ' "$KEEPALIVED_CONF"
+    ' "$conf"
 }
 
 #
@@ -386,7 +390,13 @@ activate_keepalived() {
     local index what
 
     if (( ! STAGED_READ )); then
-        return 0
+        (( HAD_INCOMPLETE )) && [[ -f "$KEEPALIVED_CONF" ]] || return 0
+        log "keepalived: an earlier run did not finish. Reading its files again."
+        STAGED_WHAT=("configuration")
+        #
+        # That run may have written the product's file and never started it.
+        #
+        [[ "$(head -n 1 "$KEEPALIVED_CONF")" != "$KEEPALIVED_MARK" ]] || STAGED_CONF=1
     fi
     what="$(IFS=,; echo "${STAGED_WHAT[*]}")"
     what="${what//,/ and }"
@@ -477,11 +487,22 @@ sync_keepalived_addresses() {
 # cluster's - one with no syslog object - and is installed inert as before,
 # which is how the file arrives before a person adds the include.
 #
+# $1 is the release, and the file asked is the one keepalived will read with it:
+# the release's own for this node where the deploy writes it, as on a new node
+# that has none yet (review 26-12-23), otherwise the one installed.
+#
 ipvs_unreadable() {
-    local file="$1"
+    local file="${1}/keepalived/ipvs.conf" conf="$KEEPALIVED_CONF"
+    local published
+    published="${1}/keepalived/node-$(node_name).conf"
     [[ -f "$file" ]] || return 1
     grep -q '^virtual_server ' "$file" || return 1
-    ! keepalived_includes_at_top "$KEEPALIVED_IPVS"
+    if [[ -f "$published" ]] \
+        && { [[ ! -f "$KEEPALIVED_CONF" ]] \
+             || [[ "$(head -n 1 "$KEEPALIVED_CONF")" == "$KEEPALIVED_MARK" ]]; }; then
+        conf="$published"
+    fi
+    ! keepalived_includes_at_top "$KEEPALIVED_IPVS" "$conf"
 }
 
 refuse_unread_ipvs() {
@@ -492,14 +513,14 @@ refuse_unread_ipvs() {
 
 validate_ipvs_candidate() {
     test_restore && return 0
-    if ipvs_unreadable "${1}/keepalived/ipvs.conf"; then
+    if ipvs_unreadable "$1"; then
         refuse_unread_ipvs
         return 1
     fi
 }
 
 stage_keepalived_ipvs() {
-    if ipvs_unreadable "${CURRENT}/keepalived/ipvs.conf"; then
+    if ipvs_unreadable "$CURRENT"; then
         refuse_unread_ipvs
         return 1
     fi
@@ -519,7 +540,7 @@ sync_keepalived_ipvs() {
 #
 sync_keepalived() {
     test_restore && return 0
-    if ipvs_unreadable "${CURRENT}/keepalived/ipvs.conf"; then
+    if ipvs_unreadable "$CURRENT"; then
         refuse_unread_ipvs
         return 1
     fi
@@ -830,7 +851,9 @@ take_vpatch_rules() {
 # release with `dns/` turns it on and one without turns it off, as `waf/` does
 # the WAF engine. dnsdist reads its file only when it starts, so a changed
 # file is a restart - and only a changed file: the restart drops the queries
-# in flight, which their clients ask again.
+# in flight, which their clients ask again. After a run that was stopped half-way
+# it is always one: which of the files dnsdist read is then not known, as for the
+# WAF engine (review 26-12-23).
 #
 DNSDIST="/usr/bin/dnsdist"
 DNS_UNIT="dnsdist.service"
@@ -893,7 +916,7 @@ sync_dns_listener() {
     if ! systemctl is-active --quiet "$DNS_UNIT"; then
         log "DNS: starting dnsdist."
         systemctl enable --quiet --now "$DNS_UNIT" || { log "ERROR: dnsdist could not be started."; return 1; }
-    elif ! cmp -s "${other}/dns/dnsdist.conf" "${CURRENT}/dns/dnsdist.conf"; then
+    elif (( WAS_PENDING )) || ! cmp -s "${other}/dns/dnsdist.conf" "${CURRENT}/dns/dnsdist.conf"; then
         log "DNS: restarting dnsdist with the new listener."
         systemctl restart "$DNS_UNIT" || { log "ERROR: dnsdist could not be restarted."; return 1; }
     else
@@ -990,14 +1013,36 @@ validate_rsyslog_candidate() {
     log "Candidate log forwarding OK."
 }
 
+#
+# The file is the release's, but an earlier run did not finish: rsyslog may
+# still run on what was there before it.
+#
+reread_rsyslog() {
+    local output
+    log "Log forwarding: an earlier run did not finish. Restarting rsyslog."
+    if ! output="$("$RSYSLOGD" -N1 2>&1)" || ! systemctl restart "$RSYSLOG_UNIT"; then
+        printf '%s\n' "$output"
+        log "ERROR: rsyslog did not restart with the log forwarding."
+        return 1
+    fi
+}
+
 sync_rsyslog_forward() {
     local wanted="${CURRENT}/rsyslog/forward.conf" kept="${RSYSLOG_FORWARD}.rollback" output
 
     if [[ -f "$wanted" ]]; then
-        cmp -s "$wanted" "$RSYSLOG_FORWARD" 2>/dev/null && return 0
+        if cmp -s "$wanted" "$RSYSLOG_FORWARD" 2>/dev/null; then
+            (( HAD_INCOMPLETE )) || return 0
+            reread_rsyslog
+            return
+        fi
         log "Log forwarding: installing the receivers of this release."
     else
-        [[ -e "$RSYSLOG_FORWARD" ]] || return 0
+        if [[ ! -e "$RSYSLOG_FORWARD" ]]; then
+            (( HAD_INCOMPLETE )) && [[ -d "$RSYSLOG_FORWARD_DIR" ]] || return 0
+            reread_rsyslog
+            return
+        fi
         log "Log forwarding: the release sends the traffic log nowhere. Removing it."
     fi
     rm -f "$kept"
@@ -1274,7 +1319,6 @@ NEW_LINK="${HAPROXY_DIR}/current.new"
 # before the reload loses it, and HAProxy then starts from the new release with
 # the keepalived step never run.
 #
-if [[ -e "$INCOMPLETE" ]]; then HAD_INCOMPLETE=1; fi
 mark_incomplete
 mark_pending "$RELEASE"
 rm -f "$NEW_LINK"

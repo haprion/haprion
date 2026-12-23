@@ -15,7 +15,12 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install" / "node" / "haprion-pull-deploy"
-FUNCTIONS = ("replace_file", "validate_rsyslog_candidate", "sync_rsyslog_forward")
+FUNCTIONS = (
+    "replace_file",
+    "validate_rsyslog_candidate",
+    "reread_rsyslog",
+    "sync_rsyslog_forward",
+)
 STUB = '#!/bin/sh\necho "$(basename "$0") $*" >> "$RECORD"\n'
 INSTALL = """install() {
     if [[ -n "${INSTALL_FAILS:-}" ]]; then echo half > "${@: -1}"; return 1; fi
@@ -39,7 +44,8 @@ class TheForwardingStep(unittest.TestCase):
             (self.root / "bin" / name).write_text(STUB)
             (self.root / "bin" / name).chmod(0o755)
         (self.root / "rule.conf").touch()
-        (self.root / "release/rsyslog/forward.conf").write_text("new\n")
+        self.published = self.root / "release/rsyslog/forward.conf"
+        self.published.write_text("new\n")
         self.installed = self.root / "etc" / "forward.conf"
         self.installed.write_text("old\n")
         self.record = self.root / "record"
@@ -59,6 +65,7 @@ class TheForwardingStep(unittest.TestCase):
                 f'RSYSLOG_FORWARD_RULE="{root}/rule.conf"\n'
                 f'RSYSLOG_FORWARD_DIR="{root}/etc"\n'
                 f'RSYSLOG_FORWARD="{root}/etc/forward.conf"\n'
+                'HAD_INCOMPLETE="${HAD_INCOMPLETE:-0}"\n'
                 f"{INSTALL}\n{self.functions}\n{call} || exit 1\n",
             ],
             capture_output=True,
@@ -115,6 +122,21 @@ class TheForwardingStep(unittest.TestCase):
         self.assertNotIn("OK", output)
         self.assertEqual(self.record.read_text(), "")
         self.assertEqual(self.files(), ["forward.conf"])
+
+    def test_after_a_run_that_did_not_finish_an_unchanged_file_is_read_again(self) -> None:
+        """Review 26-12-23, R05: stopped after the file was written, before the restart."""
+
+        for name in ("the release's file", "no file"):
+            with self.subTest(name):
+                self.installed.write_text("new\n")
+                if name == "no file":
+                    self.installed.unlink()
+                    self.published.unlink()
+                self.record.write_text("")
+                self.assertEqual(self.run_step("sync_rsyslog_forward")[0], 0)
+                self.assertEqual(self.record.read_text(), "")
+                self.assertEqual(self.run_step("sync_rsyslog_forward", HAD_INCOMPLETE="1")[0], 0)
+                self.assertIn("systemctl restart rsyslog.service", self.record.read_text())
 
 
 if __name__ == "__main__":

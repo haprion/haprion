@@ -90,6 +90,7 @@ class TheDnsListenerSteps(unittest.TestCase):
             'DNS_UNIT="dnsdist.service"\n'
             f'DNS_DROPIN="{self.dropin}"\n'
             "DNS_WAIT_SECONDS=1\n"
+            'WAS_PENDING="${WAS_PENDING:-0}"\n'
             f"{self.functions}\n"
             f"{call}\n"
         )
@@ -186,6 +187,23 @@ class TheDnsListenerSteps(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("systemctl restart dnsdist.service", self.calls())
         self.assertIn("dnsdist listening", output)
+
+    def test_after_a_run_stopped_half_way_an_unchanged_file_restarts(self) -> None:
+        """Review 26-12-23, R04: which file dnsdist read is then not known."""
+
+        self.listener(self.current)
+        self.listener(self.previous)
+
+        code, output = self.run_step(
+            f'sync_dns_listener "{self.previous}"',
+            ACTIVE="1",
+            ENABLED="1",
+            LISTEN="1",
+            WAS_PENDING="1",
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertIn("systemctl restart dnsdist.service", self.calls())
 
     def test_an_unchanged_file_does_not_restart(self) -> None:
         self.listener(self.current)

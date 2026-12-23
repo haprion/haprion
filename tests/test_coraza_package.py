@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import importlib.util
 import io
@@ -30,7 +31,12 @@ def tool() -> Any:
 
 
 def archive(path: Path, members: dict[str, bytes], *, mtime: int = 1_700_000_000) -> str:
-    with tarfile.open(path, "w:gz") as tar:
+    # The gzip header too: "w:gz" stamps the clock there, so the same archive made
+    # on either side of a second had two digests (2026-12-23).
+    with (
+        gzip.GzipFile(path, "wb", mtime=mtime) as packed,
+        tarfile.open(fileobj=packed, mode="w") as tar,
+    ):
         for name, data in members.items():
             info = tarfile.TarInfo(name)
             info.size = len(data)

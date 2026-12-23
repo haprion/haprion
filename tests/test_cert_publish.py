@@ -25,6 +25,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,7 +34,7 @@ from unittest import mock
 import yaml
 
 from haprion import cert_pending, cert_publish, exit_codes
-from haprion.cert_inventory import registry_result
+from haprion.cert_inventory import FULLCHAIN, registry_result
 from haprion.cert_publish import PublishError, publish
 from haprion.cli import cert_publish as command
 from haprion.config import (
@@ -220,6 +221,7 @@ class Fixture(unittest.TestCase):
         return publish(
             runtime,
             policy,
+            require_secure=False,
             live=self.live,
             store=self.store,
             lock_path=self.lock,
@@ -446,6 +448,24 @@ class NothingHalfWritten(Fixture):
         self.assertEqual(report.changed_clusters, ("alpha",))
         self.assertEqual(deployed, ["alpha"])
         self.assertEqual(self.held(), {"alpha": ["example.com.pem"]})
+
+    def test_a_receiver_taken_off_while_the_run_waited_gets_nothing(self) -> None:
+        """Review 26-12-23, R12: the registry from before the wait wrote the key back."""
+
+        issue(self.live / "example.com", "example.com")
+        both: dict[str, Any] = {"source": {"kind": "acme"}, "clusters": ["alpha"]}
+        policy = self.write_config({"example.com": both | {"receivers": ["lb-01"]}})
+
+        @contextlib.contextmanager
+        def waited(path: Path) -> Iterator[None]:
+            self.write_config({"example.com": both})
+            yield
+
+        with mock.patch.object(cert_publish, "publish_lock", waited):
+            report = self.run_publish(policy)
+
+        self.assertEqual(self.status(report, "example.com"), "published")
+        self.assertEqual(list(self.receiver_dir.iterdir()), [])
 
     def test_a_receiver_that_changes_format_loses_the_pair_of_the_old_one(self) -> None:
         #
@@ -1070,6 +1090,28 @@ class Pkcs12Bundles(Fixture):
         self.assertEqual(self.status(report, "certserver1.example"), "published")
         self.assertEqual(self.password_file.read_text(encoding="ascii"), password)
         self.assertIn("BEGIN CERTIFICATE", self.contents(password.strip()))
+
+    def test_a_chain_that_changed_under_the_same_certificate_makes_a_new_bundle(self) -> None:
+        """Review 26-12-23, R17: the receiver kept the intermediates of before."""
+
+        policy_path = self.configure()
+        for name in ("intermediate-a", "intermediate-b", "root"):
+            issue(self.root / name, name)
+        chain = self.live / "certserver1.example" / FULLCHAIN
+        leaf = chain.read_text(encoding="ascii")
+
+        def published(*above: str) -> str:
+            chain.write_text(
+                leaf + "".join((self.root / name / FULLCHAIN).read_text("ascii") for name in above),
+                encoding="ascii",
+            )
+            return self.status(self.run_publish(policy_path), "certserver1.example")
+
+        self.assertEqual(published("intermediate-a", "root"), "published")
+        self.assertEqual(published("intermediate-a", "root"), "unchanged")
+        self.assertEqual(published("intermediate-b", "root"), "published")
+        password = self.password_file.read_text(encoding="ascii").strip()
+        self.assertIn("intermediate-b", self.contents(password))
 
     def test_the_listing_says_the_form_and_does_not_guess_at_current(self) -> None:
         policy_path = self.configure()

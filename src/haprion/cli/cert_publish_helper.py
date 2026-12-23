@@ -123,6 +123,7 @@ def main(
             live=live,
             store=store,
             lock_path=lock_path,
+            require_secure=require_secure,
             deployer=(deployer if deployer is not None else default_deployer(errors))
             if deploy
             else None,

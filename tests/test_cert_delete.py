@@ -27,7 +27,7 @@ from haprion import cert_delete, exit_codes
 from haprion.cert_delete import Guards, delete, read_guards
 from haprion.cert_inventory import FULLCHAIN, PRIVKEY
 from haprion.cert_publish import publish_lock
-from haprion.certificates import read_reference
+from haprion.certificates import authority_path, read_reference
 from haprion.cli import cert_delete_helper
 from haprion.config import load_policy, load_runtime_config
 from tests.test_cert_publish import Fixture, issue
@@ -489,7 +489,7 @@ class WhatIsLeftAndSaid(DeleteFixture):
 
         self.lock_free_when_asked.clear()
         self.run_delete(policy_path, "example.com")  # by name: the registry no longer names it
-        self.assertEqual(self.lock_free_when_asked, [True] * 4)
+        self.assertEqual(set(self.lock_free_when_asked), {True})
 
     def test_a_certificate_imported_again_meanwhile_loses_no_copy(self) -> None:
         """26-11-05, XX04: the registry is looked at before each node is asked."""
@@ -640,6 +640,50 @@ class WhatIsLeftAndSaid(DeleteFixture):
                 ("beta", "node-b"): "removed",
             },
         )
+
+    def test_a_deleted_authority_s_leftover_copies_are_looked_for_too(self) -> None:
+        """Review 26-12-23, R16: only an ordinary certificate's copy was asked for."""
+
+        policy_path = self.prepared({})
+        stray = authority_path(self.dist / "beta", "office-ca")
+        stray.parent.mkdir(parents=True, exist_ok=True)
+        stray.write_text("pem\n", encoding="utf-8")
+
+        def node(identity: Any, host: str, verb: str, certificate_id: str) -> tuple[int, str]:
+            self.node_verbs.append(verb)
+            has = host == "node-b.example.com" and verb == "ca-remove"
+            return 0, f"[ts] Removed {certificate_id}." if has else "[ts] was not present."
+
+        with unittest.mock.patch.object(self, "node", node):
+            (outcome,) = self.run_delete(policy_path, "office-ca").outcomes
+
+        self.assertEqual(outcome.state, "removed")
+        self.assertFalse(stray.exists())
+        self.assertEqual(
+            {c.node: c.state for c in outcome.nodes}, {"node-a": "absent", "node-b": "removed"}
+        )
+        self.assertEqual(self.node_verbs[:2], ["cert-remove", "ca-remove"])
+
+    def test_the_lineage_another_certificate_is_renewed_from_is_not_a_leftover(self) -> None:
+        """Review 26-12-23, R11: the deletion of an unregistered ID took it."""
+
+        policy_path = self.prepared(
+            {
+                "wild": {
+                    "source": {"kind": "acme", "lineage": "example.com"},
+                    "clusters": ["alpha"],
+                }
+            }
+        )
+        conf = self.renewal / "example.com.conf"
+        conf.write_text("version = 5.8.0\n", encoding="utf-8")
+        self.nodes_have_nothing()
+
+        (outcome,) = self.run_delete(policy_path, "example.com").outcomes
+
+        self.assertEqual((outcome.state, outcome.code), ("refused", "not_registered"))
+        self.assertTrue(conf.exists())
+        self.assertEqual(self.certbot_calls, [])
 
     def test_a_copy_left_in_any_cluster_s_directory_is_removed_by_name(self) -> None:
         """Without the entry the search is by ID, in every cluster's directory (B358)."""

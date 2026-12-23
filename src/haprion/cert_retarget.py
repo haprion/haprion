@@ -520,6 +520,7 @@ def _add(
                 live=live,
                 store=store,
                 lock_path=lock_path,
+                require_secure=require_secure,
                 deployer=None,
                 now=now,
             )
@@ -671,7 +672,9 @@ def _remove(
         left_behind = tuple(
             c for c in change.clusters if c not in before_clusters and c in runtime.clusters
         )
-        if not dropped_clusters and not dropped_receivers and not left_behind:
+        # So can a receiver, whose files could not be taken away (review 26-12-23, R15).
+        left_files = tuple(r for r in change.receivers if r not in before_receivers)
+        if not dropped_clusters and not dropped_receivers and not left_behind and not left_files:
             outcomes.append(CertificateOutcome(certificate_id, "unchanged"))
             continue
         #
@@ -698,7 +701,7 @@ def _remove(
                 outcomes.append(CertificateOutcome(certificate_id, "refused", str(exc), exc.code))
                 continue
             abandoned = written.abandoned
-        layers = _clear_receivers(certificate_id, dropped_receivers, runtime)
+        layers = _clear_receivers(certificate_id, dropped_receivers + left_files, runtime)
         #
         # Each cluster has its own copy (B358): the one in a cluster it is
         # taken off is a key pair no entry gives that cluster, in a directory
@@ -760,7 +763,7 @@ def _remove(
             NodeQuestion(
                 certificate_id,
                 clusters,
-                AUTHORITY_NODE_VERB if authority else NODE_VERB,
+                (AUTHORITY_NODE_VERB if authority else NODE_VERB,),
                 finish,
             )
         )

@@ -71,7 +71,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -89,6 +89,7 @@ from haprion.config import (
     ConfigError,
     DeployIdentity,
     PathPolicy,
+    RegisteredCertificate,
     RuntimeConfig,
     load_runtime_config,
 )
@@ -311,6 +312,16 @@ def read_guards(runtime: RuntimeConfig, certificate_ids: Sequence[str]) -> Guard
     )
 
 
+def _renewed_from(lineage: str, entries: Iterable[RegisteredCertificate]) -> list[str]:
+    """The certificates among these that certbot renews from this lineage."""
+
+    return sorted(
+        entry.certificate_id
+        for entry in entries
+        if entry.source.kind == "acme" and (entry.source.lineage or entry.certificate_id) == lineage
+    )
+
+
 def refusal(certificate_id: str, runtime: RuntimeConfig, guards: Guards) -> tuple[str, str] | None:
     """Why this certificate must not be deleted, or None when it may be.
 
@@ -372,12 +383,7 @@ def refusal(certificate_id: str, runtime: RuntimeConfig, guards: Guards) -> tupl
     ]
     if entry.source.kind == "acme":
         lineage = entry.source.lineage or certificate_id
-        sharing = sorted(
-            other.certificate_id
-            for other in others
-            if other.source.kind == "acme"
-            and (other.source.lineage or other.certificate_id) == lineage
-        )
+        sharing = _renewed_from(lineage, others)
         if sharing:
             return (
                 "shared_source",
@@ -629,7 +635,7 @@ def remove_node_copies(
     identity: DeployIdentity | None,
     ask: NodeRemover,
     *,
-    verb: str = NODE_VERB,
+    verbs: Sequence[str] = (NODE_VERB,),
     unreachable: set[str] | None = None,
     named_again: NamedAgain | None = None,
 ) -> tuple[NodeCopy, ...]:
@@ -638,7 +644,8 @@ def remove_node_copies(
     `unreachable` is shared by a batch: a node that did not answer is not asked
     again by the certificates after it. Each question to a dead node costs its
     connect timeout. `named_again` is asked before each node: a copy the registry
-    wants again is kept.
+    wants again is kept. A node is asked each of `verbs`, up to the first it
+    does not answer 0.
     """
 
     gone = unreachable if unreachable is not None else set()
@@ -685,9 +692,14 @@ def remove_node_copies(
                         )
                     )
                     continue
-            code, output = ask(identity, node.mgmt_host, verb, certificate_id)
+            had_copy = False
+            for verb in verbs:
+                code, output = ask(identity, node.mgmt_host, verb, certificate_id)
+                if code != 0:
+                    break
+                removed = NODE_REMOVED_LINE.format(certificate_id=certificate_id)
+                had_copy = had_copy or removed in output
             if code == 0:
-                had_copy = NODE_REMOVED_LINE.format(certificate_id=certificate_id) in output
                 copies.append(
                     NodeCopy(cluster.cluster_id, node.name, "removed" if had_copy else "absent")
                 )
@@ -712,7 +724,7 @@ class NodeQuestion[Outcome]:
 
     certificate_id: str
     clusters: Sequence[Cluster]
-    verb: str
+    verbs: Sequence[str]
     finish: Callable[[tuple[NodeCopy, ...]], Outcome]
 
 
@@ -736,7 +748,7 @@ def ask_the_nodes[Outcome](
             item.certificate_id,
             identity,
             ask,
-            verb=item.verb,
+            verbs=item.verbs,
             unreachable=unreachable,
             named_again=named_again,
         )
@@ -963,7 +975,7 @@ def _delete_locked(
             NodeQuestion(
                 certificate_id,
                 clusters,
-                AUTHORITY_NODE_VERB if entry.source.kind == AUTHORITY else NODE_VERB,
+                (AUTHORITY_NODE_VERB if entry.source.kind == AUTHORITY else NODE_VERB,),
                 partial(_outcome, certificate_id, tuple(layers)),
             )
         )
@@ -1011,7 +1023,9 @@ def _sweep(
     The registry entry is the one layer that says where a certificate went,
     so without it the search is by ID - the PEM in each cluster's directory, a
     lineage of the same name, the import directory, and the copy on every
-    node of every cluster. A receiver's pair is not named by the ID and is
+    node of every cluster. Nor does anything say which kind it was, so an
+    authority's copies are looked for as well (review 26-12-23, R16: a CA
+    whose node did not answer was said to be gone from everywhere). A receiver's pair is not named by the ID and is
     not looked for; the registry layer runs last for exactly that reason, so
     a receiver's files never outlive the entry.
 
@@ -1026,18 +1040,26 @@ def _sweep(
         for cluster_id in runtime.clusters
         if (directory := policy.certificate_directory(cluster_id)) is not None
     )
-    layers.extend(_unlink(certificate_path(directory, certificate_id)) for directory in directories)
-    layers.append(
-        remove_source(
-            "acme",
-            certificate_id,
-            certificate_id,
-            certbot=certbot,
-            renewal_directory=renewal_directory,
-            store=store,
-            run=lineage_remover,
+    for path_of in (certificate_path, authority_path):
+        layers.extend(_unlink(path_of(directory, certificate_id)) for directory in directories)
+    #
+    # A lineage another entry is renewed from is that entry's, not a leftover
+    # of this ID (review 26-12-23, R11).
+    #
+    registry = runtime.registry
+    assert registry is not None  # noqa: S101 - `delete` refused before taking the lock
+    if not _renewed_from(certificate_id, registry.certificates.values()):
+        layers.append(
+            remove_source(
+                "acme",
+                certificate_id,
+                certificate_id,
+                certbot=certbot,
+                renewal_directory=renewal_directory,
+                store=store,
+                run=lineage_remover,
+            )
         )
-    )
     layers.append(
         remove_source(
             "import",
@@ -1069,6 +1091,6 @@ def _sweep(
     return NodeQuestion(
         certificate_id,
         [runtime.clusters[key] for key in sorted(runtime.clusters)],
-        NODE_VERB,
+        (NODE_VERB, AUTHORITY_NODE_VERB),
         finish,
     )

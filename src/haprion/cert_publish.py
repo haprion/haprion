@@ -84,6 +84,7 @@ from haprion.certificates import (
     MAX_CERTIFICATE_BYTES,
     CertificateError,
     authority_path,
+    bundle_fingerprint,
     certificate_path,
     leaf_block,
     leaf_fingerprint,
@@ -91,11 +92,13 @@ from haprion.certificates import (
 from haprion.config import (
     AUTHORITY,
     DEFAULT_RECEIVER_FORMAT,
+    ConfigError,
     PathPolicy,
     Receiver,
     RegisteredCertificate,
     RuntimeConfig,
     cluster_certificates,
+    load_runtime_config,
 )
 
 #
@@ -779,14 +782,16 @@ def bundle_bytes(material: Material, password_path: Path) -> bytes:
     return bundle
 
 
-def bundle_fingerprint(path: Path, password_path: Path) -> str | None:
-    """The leaf fingerprint inside a bundle already on disk, or None.
+def bundled_chain(path: Path, password_path: Path) -> str | None:
+    """The fingerprint of the whole chain inside a bundle already on disk, or None.
 
     This is what makes a PKCS#12 target idempotent. The bundle's own bytes
     cannot be compared: PKCS#12 is salted, so exporting the same certificate
     twice gives two different files, and a publisher that compared bytes would
     rewrite every receiver on every run - new mtime, new fetch, every minute
-    of every day. What is compared instead is the certificate inside it.
+    of every day. What is compared instead is the certificates inside it: all
+    of them, since a CA that changes its intermediate leaves the leaf as it was
+    (review 26-12-23, R17).
     """
 
     certificates = _openssl(
@@ -803,7 +808,7 @@ def bundle_fingerprint(path: Path, password_path: Path) -> str | None:
     if certificates is None:
         return None
     try:
-        return leaf_fingerprint(certificates.decode("ascii"))
+        return bundle_fingerprint(certificates.decode("ascii"))
     except (UnicodeDecodeError, CertificateError):
         return None
 
@@ -838,13 +843,12 @@ def _bundle_password(path: Path, *, uid: int, gid: int) -> bool:
 
 
 def publish_bundle(target: Target, material: Material) -> bool:
-    """Write this pair's bundle unless the one already there holds the same certificate."""
+    """Write this pair's bundle unless the one already there holds the same chain."""
 
     bundle_path, password_path = receiver_bundle_paths(target, material.certificate_id)
     password_written = _bundle_password(password_path, uid=target.uid, gid=target.gid)
-    if (
-        not password_written
-        and bundle_fingerprint(bundle_path, password_path) == material.fingerprint
+    if not password_written and bundled_chain(bundle_path, password_path) == bundle_fingerprint(
+        material.fullchain.decode("ascii")
     ):
         return False
     try:
@@ -1050,11 +1054,15 @@ def publish(
     live: Path = LETSENCRYPT_LIVE,
     store: Path = IMPORT_STORE,
     lock_path: Path = DEFAULT_LOCK_PATH,
+    require_secure: bool = True,
     deployer: Deployer | None = None,
     installer: Installer | None = None,
     now: datetime | None = None,
 ) -> Report:
     """Publish every selected certificate to every target it names.
+
+    `runtime` is what the caller read, and says at once that a certificate is
+    unknown; what is published, and where, is read again once the lock is held.
 
     Per certificate, all of its targets are resolved and its material checked
     before its first file is written, so a certificate that cannot be
@@ -1069,7 +1077,7 @@ def publish(
     than finding the files in place and answering `done`.
     """
 
-    entries = _select(runtime, only)
+    _select(runtime, only)
     results: list[CertificateResult] = []
     changed_clusters: list[str] = []
     warnings: list[tuple[str, str]] = []
@@ -1078,6 +1086,16 @@ def publish(
     pending_path = cert_pending.pending_path(registry_path)
 
     with publish_lock(lock_path):
+        #
+        # Read again under the lock: a receiver or cluster taken off while this
+        # run waited had its copy removed, and the registry from before the
+        # wait would write the key back there (review 26-12-23, R12).
+        #
+        try:
+            runtime = load_runtime_config(policy, require_secure=require_secure)
+        except ConfigError as exc:
+            raise PublishError("dependency_unavailable", str(exc)) from exc
+        entries = _select(runtime, only)
         try:
             ledger = cert_pending.Ledger(pending_path, like=registry_path, known=runtime.clusters)
             ledger.mark(cluster for entry in entries for cluster in entry.clusters)

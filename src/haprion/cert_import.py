@@ -909,7 +909,16 @@ def import_certificate(
     kept_clusters, kept_receivers, kept_formats = cert_request_state.request_targets(
         store, certificate_id
     )
-    interface = interface or cert_request_state.request_is_interface(store, certificate_id)
+    #
+    # A renewed interface certificate is still the interface's, so its entry's
+    # own mark counts in the checks below: found only by the registry, a target
+    # was refused after the store had taken the new material (review 26-12-23, R14).
+    #
+    interface = (
+        interface
+        or cert_request_state.request_is_interface(store, certificate_id)
+        or (existing is not None and existing.interface)
+    )
     #
     # A target that has gone since the request was made is simply not one
     # any more; the request may have waited months for its signature. Merged
@@ -944,6 +953,12 @@ def import_certificate(
     # An entry that already carries the mark keeps it; one that does not
     # never gains it here.
     #
+    if exportable and existing is not None and not existing.exportable:
+        raise ImportError_(
+            "bad_input",
+            f"{certificate_id!r} is not exportable, and an import does not make it so; "
+            "import it under another ID",
+        )
     exportable = exportable or bool(existing is not None and existing.exportable)
     #
     # A BMC among them goes alone and only with an exportable certificate
@@ -1058,6 +1073,7 @@ def import_certificate(
             live=live,
             store=store,
             lock_path=lock_path,
+            require_secure=require_secure,
             deployer=deployer,
             installer=installer,
             now=now,
@@ -1363,6 +1379,7 @@ def import_authority(
             live=live,
             store=store,
             lock_path=lock_path,
+            require_secure=require_secure,
             deployer=deployer,
             now=now,
         )

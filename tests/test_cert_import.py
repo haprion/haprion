@@ -242,6 +242,43 @@ class ImportedForABmc(ImportFixture):
         self.assertFalse((self.store / "bmc-a.example.net").exists())
 
 
+class WhatTheEntryAlreadyIs(ImportFixture):
+    """Refused by the checks, before the store has taken the new material (review 26-12-23)."""
+
+    def refused(self, said: str, **targets: Any) -> None:
+        held = {path: path.read_bytes() for path in self.store.rglob("*.pem")}
+        entry = self.registered()["shop.example"]
+        (self.root / "other").mkdir()
+        self.pki = Pki(self.root / "other")
+        with self.assertRaisesRegex(ImportError_, said):
+            self.run_import("shop.example", self.material(), **targets)
+        self.assertEqual({path: path.read_bytes() for path in self.store.rglob("*.pem")}, held)
+        self.assertEqual(self.registered()["shop.example"], entry)
+
+    def test_the_interface_s_certificate_takes_no_target(self) -> None:
+        """R14: the registry refused it, after the material was replaced."""
+
+        self.run_import("shop.example", self.material(), clusters=("alpha",))
+        path = self.root / "certificates.yaml"
+        document = yaml.safe_load(path.read_text())
+        document["certificates"]["shop.example"] = {
+            "source": {"kind": "import"},
+            "interface": True,
+        }
+        path.write_text(yaml.safe_dump(document), encoding="utf-8")
+        self.refused("the interface certificate has no targets", clusters=("alpha",))
+
+    def test_an_import_does_not_make_an_entry_exportable(self) -> None:
+        """R13: one without a target took the mark, which is decided once."""
+
+        self.run_import("shop.example", self.material(), clusters=("alpha",))
+        path = self.root / "certificates.yaml"
+        document = yaml.safe_load(path.read_text())
+        document["certificates"]["shop.example"] = {"source": {"kind": "import"}}
+        path.write_text(yaml.safe_dump(document), encoding="utf-8")
+        self.refused("is not exportable", exportable=True)
+
+
 class ReadingTheMaterial(ImportFixture):
     def test_blocks_are_found_and_bag_attributes_dropped(self) -> None:
         text = "Bag Attributes\n    friendlyName: x\n" + self.pki.leaf.read_text()

@@ -297,6 +297,7 @@ def main(
             live=live,
             store=store,
             lock_path=lock_path,
+            require_secure=require_secure,
             deployer=deployer if deploy else None,
             #
             # Always, not only with --deploy: this command runs as root outside

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -371,6 +372,24 @@ class RemovingFromATarget(RetargetFixture):
         self.assertFalse((self.receiver_dir / "shop.example" / FULLCHAIN).exists())
         self.assertFalse((self.receiver_dir / "shop.example" / PRIVKEY).exists())
         self.assertEqual(self.node_calls, [])
+
+    def test_a_receiver_s_files_that_stayed_are_tried_again(self) -> None:
+        """Review 26-12-23, R15: the second run answered *unchanged* and tried nothing."""
+
+        held = self.receiver_dir / "shop.example"
+        held.chmod(0o500)
+        self.addCleanup(subprocess.run, ["/usr/bin/chmod", "-Rf", "0700", str(held)], check=False)
+        first = self.retarget(self.policy_path, "remove", "shop.example", receivers=("lb-01",))
+        self.assertEqual(first.incomplete, ("shop.example",))
+        self.assertTrue((held / PRIVKEY).exists())
+
+        held.chmod(0o700)
+        again = self.retarget(self.policy_path, "remove", "shop.example", receivers=("lb-01",))
+
+        self.assertEqual(again.changed, ("shop.example",))
+        self.assertFalse(held.exists())
+        last = self.retarget(self.policy_path, "remove", "shop.example", receivers=("lb-01",))
+        self.assertEqual(last.unchanged, ("shop.example",))
 
     def test_both_formats_pairs_go_whichever_the_registry_names_now(self) -> None:
         """A receiver moved to PKCS#12 still has its old PEM pair (E06)."""

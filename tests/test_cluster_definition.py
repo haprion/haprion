@@ -642,6 +642,15 @@ class CreatingACluster(unittest.TestCase):
         self.assertEqual(plain, {"vips": {"main": {"address": "192.0.2.1"}}, "default_vip": "main"})
         self.assertNotIn("managed/network.yaml", cluster_definition.seed_files(None))
 
+    def test_a_new_cluster_does_not_take_traffic_as_root(self) -> None:
+        """A chroot does not hold root; HTTP/3 opens its port again per connection."""
+
+        ours = cluster_definition.seed_files("192.0.2.1")["core/haproxy.cfg"].decode()
+        section = [line.strip() for line in ours.partition("\ndefaults\n")[0].splitlines()]
+
+        for line in ("user haproxy", "group haproxy", "setcap cap_net_bind_service"):
+            self.assertIn(line, section)
+
     def test_a_new_cluster_keeps_its_counters_where_the_check_can_open_them(self) -> None:
         """The core names the file; the validation sandbox makes its directory (N3)."""
 

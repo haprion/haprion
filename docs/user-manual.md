@@ -7081,7 +7081,9 @@ Moving is `apt` on each machine, in this order.
 
 1. **Check that every cluster has the `chroot` line.** Under `global` in `core/haproxy.cfg`:
    `chroot /var/lib/haproxy`. If you add it, publish and deploy the cluster before you go on. HAProxy 3.5 loses
-   the traffic log without it ([HAProxy and keepalived baseline](#haproxy-and-keepalived-baseline)).
+   the traffic log without it ([HAProxy and keepalived baseline](#haproxy-and-keepalived-baseline)). If the file
+   has no `user` line either, add the three lines that keep the traffic process from running as root in the same
+   publish ([The cluster's `core/haproxy.cfg`](#the-clusters-corehaproxycfg)).
 2. **Move the nodes, one at a time,** the one without the virtual address first. On the node:
 
    ```bash
@@ -7856,9 +7858,13 @@ TLS policy of its own falls back to:
 
 ```haproxy
 global
-    # ... your own log, socket and user lines ...
+    # ... your own log and socket lines ...
 
     chroot /var/lib/haproxy
+
+    user haproxy
+    group haproxy
+    setcap cap_net_bind_service
 
     # Relative paths in the configuration resolve against the directory of the
     # file they are written in. A generated bind line reaches its certificate
@@ -7879,6 +7885,13 @@ same holds for the stick counters and the account HAProxy runs as, which a publi
 
 - **`chroot /var/lib/haproxy`.** Needed as soon as a cluster logs its traffic
   ([HAProxy and keepalived baseline](#haproxy-and-keepalived-baseline)).
+- **`user haproxy`, `group haproxy` and `setcap cap_net_bind_service`.** Not required, but recommended: without
+  `user` and `group`, the process that takes the traffic runs as root, and a chroot does not hold root. HAProxy
+  still starts as root, reads the certificates and opens the ports, and then hands the traffic to a process that
+  runs as `haproxy`. `setcap` leaves that process one right, to open ports below 1024: HTTP/3 opens a socket on
+  the listener's port for each connection. A cluster made with `haprion-cluster` has the lines from the start. If
+  advanced configuration marks packets (`set-fc-mark`, `set-bc-mark` or `set-mark`), write
+  `setcap cap_net_bind_service,cap_net_admin`, or the marks are not set.
 - **`default-path config`.** Without it, HAProxy resolves the relative path to a certificate list against
   whatever directory it was started from. The manager's own validation would still pass, and the node
   would refuse to start - the worst place to find out. **Read your handwritten layers before adding the

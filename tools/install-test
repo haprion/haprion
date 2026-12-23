@@ -668,6 +668,18 @@ class Run:
         if "Published as version 1;" not in output:
             raise Failed(f"the new cluster's first version was not published:\n{output}")
 
+    def traffic_is_not_taken_by_root(self) -> None:
+        """The newest worker runs as `haproxy`; one from before a reload may still be finishing."""
+
+        for role in NODES:
+            _, user = self.on(
+                role,
+                "main=$(systemctl show haproxy -p MainPID --value)"
+                ' && ps -o user:32= -p "$(pgrep -n -P "$main" -x haproxy)"',
+            )
+            if user.strip() != "haproxy":
+                raise Failed(f"{role}: the traffic is taken by {user.strip()}, not haproxy")
+
     def first_deploy_is_version_one(self) -> None:
         self.deploy()
         target = (self.status().get("result") or {}).get("summary", {}).get("target") or {}
@@ -2012,6 +2024,7 @@ def run_one(
             "the traffic log reaches the manager",
             lambda: run.traffic_log_reaches_the_manager(holder),
         )
+        step("HAProxy takes the traffic as its own account", run.traffic_is_not_taken_by_root)
         step(
             "a blocklist fetched with its token, refusing on the virtual address, excepted in place",
             run.blocklist_chain,
@@ -5038,18 +5051,22 @@ def run_upgrade(
         core = f"{CONFIG_ROOT}/{CLUSTER}/core/haproxy.cfg"
         publish = f"haprion-publish -c {CLUSTER} --regenerate -m 'install test: chroot'"
         line = "chroot /var/lib/haproxy"
+        account = ("user haproxy", "group haproxy", "setcap cap_net_bind_service")
         code, _ = run.on("mgr", f"grep -qE '^ *{line}$' {core}", check=False)
         if code == 0:
             return "the core had the line"
         code, said = run.on("mgr", publish, check=False)
         if code == 0 or line not in said:
             raise Failed(f"a publish without the chroot line was not refused with it:\n{said}")
-        run.on("mgr", f"sed -i 's|^global$|global\\n    {line}|' {core}")
-        run.on("mgr", publish)
+        added = "\\n    ".join(("global", line, *account))
+        run.on("mgr", f"sed -i 's|^global$|{added}|' {core}")
+        # A core changed by hand is published as such, not with --regenerate.
+        run.on("mgr", f"haprion-publish -c {CLUSTER} 'install test: chroot'")
         run.deploy()
         run.wait_for_one_holder()
         run.answers_on_the_vip()
-        return "refused with the line to add, then published and deployed"
+        run.traffic_is_not_taken_by_root()
+        return "refused with the line to add, then published with it and the account's lines"
 
     released: list[str] = []
 

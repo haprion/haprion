@@ -150,7 +150,7 @@ CORE_TEMPLATE = """#
 # configuration is assembled behind this file and never edits it.
 #
 global
-    # Your own log, stats socket, user and group lines go here. End a
+    # Your own log and stats socket lines go here. End a
     # `log /dev/log` line in `alert` (`log /dev/log local0 info alert`): a
     # backend without a server is logged as `emerg`, which journald writes to
     # every terminal (docs/user-manual.md, 'Directory layout').
@@ -164,6 +164,13 @@ global
     # empty chroot of its own and the traffic log is lost
     # (docs/user-manual.md, 'HAProxy and keepalived baseline').
     chroot /var/lib/haproxy
+
+    # The process that takes the traffic runs as this account; left out, it
+    # runs as root. The one right it keeps is to open ports below 1024, as
+    # HTTP/3 does for each connection (docs/user-manual.md, 'Directory layout').
+    user haproxy
+    group haproxy
+    setcap cap_net_bind_service
 
     # Counters that carry over a reload: HAProxy keeps them in this file and
     # finds each object again by its GUID. Opened as root before the chroot,

@@ -87,6 +87,19 @@ class HistoryClusterView:
     #
     head_commit: str = ""
 
+    @property
+    def base_version(self) -> VersionView | None:
+        """What an earlier version is compared with before it is published again (B635).
+
+        The published one, which the page calls the current; the newest where
+        nothing is published. None when the published one is not listed.
+        """
+
+        published = next((version for version in self.versions if version.published), None)
+        if published is None and self.target_version is None and self.versions:
+            return self.versions[0]
+        return published
+
 
 @dataclass(frozen=True, slots=True)
 class HistoryOverview:

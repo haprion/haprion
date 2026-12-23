@@ -934,6 +934,34 @@ def check_vpatch_source(source: dict[str, object], path: Path) -> None:
         raise AssertionError(f"{path}: a version is held for having less than half the patches")
 
 
+def check_version_compare_semantics(document: dict[str, object], path: Path) -> None:
+    """A result only when done, of two versions; only a proxy or a handwritten file has a name
+    or comes and goes, and nothing was last touched after the newer of the two."""
+
+    result = document["result"]
+    if document["outcome"] == "done" and not isinstance(result, dict):
+        raise AssertionError(f"{path}: a done version_compare carries no result")
+    if document["outcome"] != "done" and result is not None:
+        raise AssertionError(f"{path}: a {document['outcome']} version_compare carries a result")
+    if not isinstance(result, dict):
+        return
+    versions = (result["from"]["version"], result["to"]["version"])
+    seen: set[tuple[str, str]] = set()
+    for item in result["changes"]:
+        if (item["kind"], item["name"]) in seen:
+            raise AssertionError(f"{path}: {item['kind']} {item['name']} is listed twice")
+        seen.add((item["kind"], item["name"]))
+        own = item["kind"] in ("proxy", "handwritten")
+        if own != bool(item["name"]) or (not own and item["change"] != "changed"):
+            raise AssertionError(f"{path}: a {item['kind']} with the wrong name or change")
+        if item["detail"] and item["kind"] != "rule_set":
+            raise AssertionError(f"{path}: a {item['kind']} with a rule set's detail")
+        if not min(versions) < item["version"] <= max(versions):
+            raise AssertionError(f"{path}: a change last touched outside the two versions")
+    if result["files"] and not result["changes"]:
+        raise AssertionError(f"{path}: files differ and nothing is said to")
+
+
 def check_blocklist_check_semantics(document: dict[str, object], path: Path) -> None:
     """A result only when done; a test says why exactly when it failed, and an
     address is excepted only on clusters its list goes to."""
@@ -1790,6 +1818,7 @@ SEMANTIC_CHECKS = {
     "vpatch_apply": check_vpatch_apply_semantics,
     "vpatch_state": check_vpatch_state_semantics,
     "blocklist_check": check_blocklist_check_semantics,
+    "version_compare": check_version_compare_semantics,
     "ndes_profile_apply": check_dns_profile_apply_semantics,
     "cert_publish": check_cert_publish_semantics,
     "cert_target": check_cert_target_semantics,
@@ -1959,6 +1988,13 @@ def make_semantically_invalid(document: dict[str, object]) -> dict[str, object]:
             result["sources"][1]["patches"] = 0
         else:
             result["patches"] = 1 if result["taken_at"] is None else 0
+    elif operation == "version_compare":
+        if result is None:
+            invalid["outcome"] = "done"
+        elif result["changes"]:
+            result["changes"].append(dict(result["changes"][0]))
+        else:
+            invalid["outcome"] = "failed"
     elif operation == "blocklist_check":
         if result is None:
             invalid["outcome"] = "done"

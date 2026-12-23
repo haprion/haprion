@@ -1,0 +1,61 @@
+# Says what publishing an earlier version again would change, then exits (B635).
+#
+# Started by haprion-version-compare-helper.socket, one instance per connection.
+# The connection is this process's stdin and stdout.
+#
+# What it may do with root
+# ------------------------
+# Read: the runtime policy, the cluster file and the named cluster's
+# configuration repository, two of whose versions git compares. Write:
+# nothing, and no path is opened for writing.
+#
+# Why it has CAP_DAC_READ_SEARCH: the repositories are readable by the
+# configuration group, whoever owns them. Why it sees /root, read only: git
+# takes a repository another account owns only when root's own configuration
+# names it (safe.directory), and that is /root/.gitconfig - the same trust the
+# helpers sudo starts have. It has no network.
+#
+# Installed as /etc/systemd/system/haprion-version-compare-helper@.service.
+
+[Unit]
+Description=Compare two versions for the Haprion interface
+Documentation=file:///opt/haprion/current
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+ExecStart=/opt/haprion/current/bin/haprion-version-compare-helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+MemoryMax=256M
+MemorySwapMax=0
+# With Type=exec the start timeout ends once the helper runs; RuntimeMaxSec
+# bounds the rest, under the web's 25 s (version_compare_socket).
+TimeoutStartSec=20
+RuntimeMaxSec=20
+TimeoutStopSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+Environment=HOME=/root
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@obsolete
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH

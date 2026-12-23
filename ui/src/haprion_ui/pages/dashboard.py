@@ -16,6 +16,8 @@ from fastapi.responses import (
     RedirectResponse,
 )
 from haprion.digits import is_digits
+from haprion.version_compare_socket import CompareError
+from haprion.version_compare_socket import ask as ask_comparison
 from haprion.version_history import comment_problem
 
 from haprion_ui import (
@@ -549,6 +551,56 @@ def build_router(config: Config) -> APIRouter:
                 "cluster": shown[0],
                 "version": shown[1],
                 "changes": version_changes_view.build(found),
+                "demo_fixture": config.demo_fixture,
+            },
+        )
+
+    @router.get("/history/{cluster}/versions/{commit}/compare", response_class=HTMLResponse)
+    def version_compare(request: Request, cluster: str, commit: str) -> Response:
+        """What publishing this version again changes, asked for as it is read (B635).
+
+        Not kept by the poller, as a version's own changes are: every publish
+        gives every older version another answer. A comparison that cannot be
+        had is said and stops nothing: *Publish this version* works without it.
+        """
+
+        session = current_session(request)
+        if session is None:
+            return RedirectResponse("/login", status_code=303)
+        clusters, history_rows = read_source(request, config, HISTORY_SOURCE)
+        if cluster not in clusters:
+            return HTMLResponse("Not found", status_code=404)
+        overview = history.build_history_overview(
+            clusters, history_rows, stale_after=config.poller.stale_after
+        )
+        view = next(view for view in overview.clusters if view.cluster == cluster)
+        version = next((item for item in view.versions if item.expected_commit == commit), None)
+        base = view.base_version
+        if version is None or base is None:
+            return HTMLResponse("Not found", status_code=404)
+        comparison, problem = None, ""
+        try:
+            comparison = version_changes_view.compared(
+                ask_comparison(cluster, base.expected_commit, commit),
+                back=version.number < base.number,
+                comments={item.number: item.comment for item in view.versions},
+            )
+        except CompareError as error:
+            problem = str(error)
+        return TEMPLATES.TemplateResponse(
+            request,
+            "version-compare.html",
+            {
+                "username": session.username,
+                "role": session.role,
+                "management_writes": config.management_writes,
+                "csrf_token": auth.csrf_token(request.cookies.get(auth.SESSION_COOKIE, "")),
+                "section": "history",
+                "cluster": view,
+                "version": version,
+                "base": base,
+                "comparison": comparison,
+                "problem": problem,
                 "demo_fixture": config.demo_fixture,
             },
         )

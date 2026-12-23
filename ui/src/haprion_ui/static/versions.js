@@ -123,7 +123,35 @@
   // every row, and one wrong click published an old version. The form says
   // what to ask; without script it posts as it always did.
   //
+  // And it says what publishing it changes (B635), read as the question is
+  // asked. The answer is never waited for: going back is what somebody does
+  // when something is broken, and *Publish* works before it and without it.
+  //
   let pending = null;
+  const reading = window.haproxyUi.channel();
+  const wired = new WeakSet();
+  const compare = async (form, dialog) => {
+    const holder = dialog.querySelector("[data-confirm-changes]");
+    const href = form.dataset.confirmCompare;
+    holder.hidden = !href;
+    holder.replaceChildren();
+    reading.cancel();
+    if (!href) return;
+    const note = document.createElement("p");
+    note.textContent = "Reading what it changes…";
+    holder.append(note);
+    try {
+      const response = await reading.ask(href);
+      const body = response.ok && response.page().querySelector("[data-version-compare-body]");
+      if (!body) throw new Error("no comparison");
+      const shown = document.importNode(body, true);
+      shown.querySelector(".version-changes-head")?.remove();
+      holder.replaceChildren(shown);
+    } catch (error) {
+      if (window.haproxyUi.superseded(error)) return;
+      note.textContent = "The comparison could not be read.";
+    }
+  };
   document.addEventListener("submit", (event) => {
     const form = event.target.closest("form[data-confirm-version]");
     const dialog = document.getElementById("version-confirm");
@@ -132,8 +160,22 @@
     event.preventDefault();
     pending = form;
     dialog.querySelector("[data-confirm-title]").textContent = form.dataset.confirmVersion;
-    dialog.querySelector("[data-confirm-text]").textContent = form.dataset.confirmDetail;
+    dialog.querySelector("[data-confirm-text]").textContent = [
+      form.dataset.confirmDetail,
+      form.dataset.confirmBetween,
+    ].filter(Boolean).join(" ");
     dialog.querySelector("[data-confirm-go]").textContent = form.dataset.confirmButton;
+    //
+    // Shut, by any way there is, it waits for nothing. The browser says
+    // `close` a moment later, when it may be open again for another version.
+    //
+    if (!wired.has(dialog)) {
+      wired.add(dialog);
+      dialog.addEventListener("close", () => {
+        if (!dialog.open) reading.cancel();
+      });
+    }
+    compare(form, dialog);
     dialog.showModal();
     dialog.querySelector("[data-confirm-cancel]").focus();
   });

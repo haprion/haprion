@@ -1954,6 +1954,23 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .publish-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .publish-dialog-body { display: grid; gap: 12px; padding: 16px 20px 20px; }
 .publish-dialog-body h3 { margin: 0; overflow-wrap: anywhere; }
+/* The body's gap is the space between its lines; a paragraph's own came on top of it (26-12-23). */
+.publish-dialog-body p { margin: 0; }
+/* What publishing an earlier version again changes (B635). It scrolls in its
+   own box, so Cancel and Publish stay in view. */
+.publish-dialog.version-confirm { width: min(860px, calc(100vw - 32px)); }
+.version-confirm-changes { min-width: 0; max-height: min(52vh, 560px); overflow-y: auto; }
+.version-confirm-changes[hidden] { display: none; }
+.version-confirm-changes .version-changes { gap: 10px; }
+.compare-table th:nth-child(1), .compare-table td:nth-child(1) { width: 32%; }
+.compare-table th:nth-child(2), .compare-table td:nth-child(2) { width: 132px; }
+.compare-table th:nth-child(3), .compare-table td:nth-child(3) { width: auto; }
+.compare-table th { padding-top: 7px; padding-bottom: 7px; }
+.compare-table td { padding-top: 6px; padding-bottom: 6px; overflow: hidden; text-overflow: ellipsis; }
+.compare-table .status-badge { min-height: 0; padding: 1px 8px; }
+.compare-files > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; color: var(--text-strong); font-size: 13px; font-weight: 600; }
+.compare-files > summary::-webkit-details-marker { display: none; }
+.compare-files > .version-changes { margin-top: 10px; }
 .publish-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
 .publish-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 8px 4px; border-bottom: 1px solid var(--line); }
 .publish-list li > a { min-width: 0; overflow-wrap: anywhere; }

@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/haprion/schemas/v1/haprion-version-compare.schema.json",
+  "title": "haprion-version-compare-helper JSON result",
+  "allOf": [
+    {
+      "$ref": "common.schema.json#/$defs/envelope"
+    },
+    {
+      "properties": {
+        "operation": {
+          "const": "version_compare"
+        },
+        "outcome": {
+          "enum": [
+            "done",
+            "failed"
+          ]
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/comparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "side": {
+      "type": "object",
+      "required": [
+        "version",
+        "hash"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "common.schema.json#/$defs/version"
+        },
+        "hash": {
+          "$ref": "common.schema.json#/$defs/hash"
+        }
+      },
+      "additionalProperties": false
+    },
+    "comparison": {
+      "description": "What going from one version to another changes, of what a revert takes from the version (B635).",
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "changes",
+        "files",
+        "truncated"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/side"
+        },
+        "to": {
+          "$ref": "#/$defs/side"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/change"
+          }
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "haprion-list.schema.json#/$defs/file_change"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "change": {
+      "type": "object",
+      "required": [
+        "kind",
+        "name",
+        "change",
+        "version",
+        "detail"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "proxy",
+            "network",
+            "settings",
+            "path_lists",
+            "rule_set",
+            "countries",
+            "handwritten"
+          ]
+        },
+        "name": {
+          "description": "The proxy's name or the handwritten file's path; empty for the others, which the kind names.",
+          "type": "string",
+          "maxLength": 4096
+        },
+        "change": {
+          "enum": [
+            "removed",
+            "changed",
+            "added"
+          ]
+        },
+        "version": {
+          "description": "The newest of the versions between the two that touched it.",
+          "$ref": "common.schema.json#/$defs/version"
+        },
+        "detail": {
+          "description": "The rule set's versions, from and to, where they differ.",
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

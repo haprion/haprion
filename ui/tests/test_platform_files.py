@@ -452,6 +452,7 @@ class TheListsAreTheSteps(unittest.TestCase):
             "ndes-server",
             "http01-check",
             "blocklist-check",
+            "version-compare",
             "bmc",
             "bmc-install",
         )

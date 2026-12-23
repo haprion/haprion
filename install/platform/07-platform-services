@@ -184,6 +184,24 @@ systemctl is-active --quiet haprion-blocklist-check-helper.socket \
     || die "haprion-blocklist-check-helper.socket did not start"
 log "  listening on /run/haprion/blocklist-check.sock  (group ${WEB_USER})"
 
+step "The web service's way to compare two versions"
+#
+# Publish this version on Versions says what it changes before it is confirmed
+# (B635). The configuration repositories are not the web's to read, so it asks
+# over a socket, group this account, and a root helper compares two versions of
+# one cluster and writes nothing.
+#
+install_file "/etc/systemd/system/haprion-version-compare-helper@.service" root:root 644 \
+    "$(cat 'examples/haprion-version-compare-helper@.service.example')"
+install_file "/etc/systemd/system/haprion-version-compare-helper.socket" root:root 644 \
+    "$(sed "s|WEB_USER|${WEB_USER}|g" examples/haprion-version-compare-helper.socket.example)"
+systemctl daemon-reload
+systemctl enable --quiet haprion-version-compare-helper.socket
+systemctl restart haprion-version-compare-helper.socket
+systemctl is-active --quiet haprion-version-compare-helper.socket \
+    || die "haprion-version-compare-helper.socket did not start"
+log "  listening on /run/haprion/version-compare.sock  (group ${WEB_USER})"
+
 step "The web service's way to an exportable certificate's key"
 #
 # A certificate made exportable (B255) is downloaded with its key from the

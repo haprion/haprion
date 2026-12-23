@@ -25,7 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
-from haprion import exit_codes
+from haprion import exit_codes, version_compare
 from haprion.cli.caller import CallerError, looked_up, usage
 from haprion.cli.caller import config_path as _config_path
 from haprion.cli.caller import field as _field
@@ -37,12 +37,13 @@ from haprion.history import history_result
 from haprion.repo_health import describe_problem, is_repo_root
 from haprion.status_collect import read_target
 from haprion.version_diff import render, version_diff
-from haprion.version_history import recent_versions, version_commit
+from haprion.version_history import current_version, recent_versions, version_commit
 
 USAGE = (
     "Usage:\n"
     "  haprion-list -c <cluster> [--json]\n"
-    "  haprion-list -c <cluster> --diff <version>   what one version changed\n"
+    "  haprion-list -c <cluster> --diff <version>      what one version changed\n"
+    "  haprion-list -c <cluster> --compare <version>   what publishing it again would change\n"
 )
 OPERATION = "list"
 
@@ -59,21 +60,31 @@ type ConfigPath = Callable[[str], Path]
 type Field = Callable[[str, str], str]
 
 
-def _parse(argv: list[str]) -> tuple[str, bool, int | None]:
+def _parse(argv: list[str]) -> tuple[str, bool, tuple[str, int] | None]:
     if len(argv) not in (2, 3, 4) or argv[0] not in ("-c", "--cluster"):
         usage(USAGE)
     if len(argv) == 4:
-        if argv[2] != "--diff" or not is_digits(argv[3]):
+        if argv[2] not in ("--diff", "--compare") or not is_digits(argv[3]):
             usage(USAGE)
-        return argv[1], False, int(argv[3])
+        return argv[1], False, (argv[2], int(argv[3]))
     if len(argv) == 3 and argv[2] != "--json":
         usage(USAGE)
     return argv[1], len(argv) == 3, None
 
 
-def _diff(writer: TextIO, cluster_id: str, version: int, config_path: ConfigPath) -> int:
-    """One version's changes, read from the repository as the person running this."""
+def _one_version(
+    writer: TextIO,
+    cluster_id: str,
+    asked: tuple[str, int],
+    config_path: ConfigPath,
+    field: Field,
+) -> int:
+    """One version's own changes, or what going to it from the published one changes.
 
+    Read from the repository as the person running this, as the table is.
+    """
+
+    option, version = asked
     try:
         repo = config_path(cluster_id)
         if not is_repo_root(repo):
@@ -83,12 +94,30 @@ def _diff(writer: TextIO, cluster_id: str, version: int, config_path: ConfigPath
             raise CallerError(
                 f"cluster '{cluster_id}' has no version {version}.", exit_code=exit_codes.REFUSED
             )
+        if option == "--compare":
+            return _compared(writer, cluster_id, repo, commit, field)
         found = version_diff(repo, commit)
     except (CallerError, GitError) as exc:
         writer.write(f"ERROR: {exc}\n")
         return exc.exit_code
     writer.write(f"\n{cluster_id} v{version} ({commit[:12]})\n\n")
     writer.write(render(found))
+    return 0
+
+
+def _compared(writer: TextIO, cluster_id: str, repo: Path, commit: str, field: Field) -> int:
+    """From the published version, or from the newest where none is published."""
+
+    target = read_target(Path(field(cluster_id, "publish_path")), field(cluster_id, "node_path"))
+    base = current_version(repo).commit if target is None else target.hash
+    try:
+        found = version_compare.compare(repo, base, commit)
+    except version_compare.NotAVersion as exc:
+        raise CallerError(
+            f"the published version cannot be compared with: {exc}.", exit_code=exit_codes.REFUSED
+        ) from exc
+    writer.write(f"\n{cluster_id} v{found.from_version} → v{found.to_version}\n\n")
+    writer.write(version_compare.render(found))
     return 0
 
 
@@ -101,9 +130,9 @@ def main(
 ) -> int:
     argv = sys.argv[1:] if argv is None else argv
     writer: TextIO = stream_out or sys.stdout
-    cluster_id, json_mode, diff_version = _parse(argv)
-    if diff_version is not None:
-        return _diff(writer, cluster_id, diff_version, config_path)
+    cluster_id, json_mode, asked = _parse(argv)
+    if asked is not None:
+        return _one_version(writer, cluster_id, asked, config_path, field)
 
     try:
         repo = looked_up(

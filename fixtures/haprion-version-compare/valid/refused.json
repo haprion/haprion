@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "operation": "version_compare",
+  "cluster": "alpha",
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "warnings": [],
+  "ok": false,
+  "outcome": "failed",
+  "error": {
+    "code": "no_such_version",
+    "message": "bbbbbbbbbbbb is not a version of this cluster",
+    "details": {}
+  },
+  "result": null
+}

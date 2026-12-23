@@ -117,7 +117,7 @@ class ThePage(LoginTestCase):
             '<span class="diff-del">-port: 80</span><span class="diff-add">+port: 8080</span>', text
         )
         self.assertIn('<span class="version-comment">Change 2</span>', text)
-        self.assertIn("Too large to keep with the version", text)
+        self.assertIn("Too large to show", text)
 
     def test_a_diff_not_fetched_yet_says_so(self) -> None:
         response, _ = self.page(f"/history/alpha/versions/{2:040d}", kept=None)

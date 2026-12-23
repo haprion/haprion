@@ -55,6 +55,7 @@ LIMITED = {
             "probe",
             "resolve",
             "tls",
+            "version-compare",
         )
     },
 }

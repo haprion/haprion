@@ -587,6 +587,7 @@ HELPER_ENDS = frozenset(
         "haprion-status-helper",
         "haprion-tls-helper",
         "haprion-validate-candidate-helper",
+        "haprion-version-compare-helper",
         "haprion-vpatch-apply-helper",
     }
 )

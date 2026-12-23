@@ -1,0 +1,30 @@
+{% extends "layout.html" %}
+{% from "_back.html" import back_button %}
+{% block title %}{{ cluster.cluster }} {{ version.version }} — Haprion{% endblock %}
+{% block content %}
+{#
+  What publishing this version again changes (B635). Its own page, as a
+  version's changes are; the Versions page lifts the section below into the
+  question it asks before it publishes.
+#}
+<div class="heading-title">{{ back_button('/history', 'Versions') }}</div>
+
+<section class="version-changes" data-version-compare-body aria-label="{{ cluster.cluster }}, from {{ base.version }} to {{ version.version }}">
+  <header class="version-changes-head"><h2>{{ cluster.cluster }} · {{ base.version }} → {{ version.version }}</h2></header>
+  {% if problem %}
+  <p class="preview-notice">The comparison could not be read. {{ problem }}</p>
+  {% elif not comparison.differences %}
+  <p>The same configuration as {{ base.version }}.</p>
+  {% else %}
+  <div class="table-scroll"><table class="node-table compare-table"><thead><tr><th>Name</th><th>What happens</th><th>Last changed in</th></tr></thead><tbody>
+    {% for row in comparison.differences %}
+    <tr><td data-label="Name" title="{{ row.name }}"><strong>{{ row.name }}</strong></td><td data-label="What happens"><span class="status-badge status-badge-{{ row.tone }}">{{ row.what }}</span></td><td data-label="Last changed in" title="{{ row.comment }}">{{ row.version }}{% if row.comment %} · {{ row.comment }}{% endif %}</td></tr>
+    {% endfor %}
+  </tbody></table></div>
+  {% set changes = comparison.changes %}
+  {% if changes.files %}
+  <details class="compare-files"><summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span>Files · {{ changes.files | length }} changed</summary><div class="version-changes">{% include "_diff-files.html" %}</div></details>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

@@ -48,7 +48,7 @@ ACME_SNIPPET="${ACME_SNIPPET:-/etc/nginx/snippets/haprion-acme.conf}"
 # the steps and to the examples.
 #
 SOCKETS=(resolve cert-export block-api cert-receiver node tls backup-job node-restore ndes-server http01-check blocklist-check
-         bmc bmc-install)
+         version-compare bmc bmc-install)
 OPTIONAL_SOCKETS=(probe oidc)
 TIMERS=(haprion-backup haprion-restore-check haprion-retention haprion-retention-budget
         haprion-traffic-collector haprion-certbot-renew)

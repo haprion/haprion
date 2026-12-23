@@ -23,6 +23,7 @@ while it can still fit, and no patch is asked for once the budget is spent.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,8 @@ COMMIT = re.compile(r"^[0-9a-f]{40}$")
 # Plain unified text: no colour, no external diff driver or text conversion a
 # repository's own configuration could name, and renames recognised.
 #
-DIFF_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "-U3")
+DIFF_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "-U3")
+RENAMES = "--find-renames"
 STATUS = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed", "T": "modified"}
 
 
@@ -95,10 +97,12 @@ def _parent(repo: Path, commit: str) -> str | None:
     return text or None
 
 
-def _changes(repo: Path, base: str, commit: str) -> list[tuple[str, str, str | None]]:
+def changed_paths(
+    repo: Path, base: str, commit: str, *, renames: str = RENAMES, paths: Sequence[str] = ()
+) -> list[tuple[str, str, str | None]]:
     """(status, path, old path) per file, from NUL-separated name-status."""
 
-    raw = _git(repo, "diff", "--name-status", "-z", "--find-renames", base, commit, "--")
+    raw = _git(repo, "diff", "--name-status", "-z", renames, base, commit, "--", *paths)
     fields = raw.decode("utf-8", "replace").split("\0")
     found: list[tuple[str, str, str | None]] = []
     index = 0
@@ -113,7 +117,9 @@ def _changes(repo: Path, base: str, commit: str) -> list[tuple[str, str, str | N
     return found
 
 
-def _counts(repo: Path, base: str, commit: str) -> dict[str, tuple[int, int, bool]]:
+def _counts(
+    repo: Path, base: str, commit: str, *, renames: str, paths: Sequence[str]
+) -> dict[str, tuple[int, int, bool]]:
     """(added, removed, binary) per path, from one NUL-separated numstat.
 
     A rename is `<added>\t<removed>\t` followed by the old and the new path as
@@ -121,7 +127,7 @@ def _counts(repo: Path, base: str, commit: str) -> dict[str, tuple[int, int, boo
     binary file counts `-` for both.
     """
 
-    raw = _git(repo, "diff", "--numstat", "-z", "--find-renames", base, commit, "--")
+    raw = _git(repo, "diff", "--numstat", "-z", renames, base, commit, "--", *paths)
     fields = raw.decode("utf-8", "replace").split("\0")
     found: dict[str, tuple[int, int, bool]] = {}
     index = 0
@@ -151,15 +157,27 @@ def version_diff(repo: Path, commit: str) -> VersionDiff:
     if not COMMIT.fullmatch(commit):
         raise ValueError("a version is named by its full commit hash")
     parent = _parent(repo, commit)
-    base = parent or EMPTY_TREE
+    files, truncated = between(repo, parent or EMPTY_TREE, commit)
+    return VersionDiff(commit=commit, parent=parent, files=files, truncated=truncated)
+
+
+def between(
+    repo: Path, base: str, commit: str, *, renames: str = RENAMES, paths: Sequence[str] = ()
+) -> tuple[tuple[FileChange, ...], bool]:
+    """The files that differ from `base` to `commit`, and whether the bounds cut them.
+
+    `paths` narrows it to those, as git's pathspec reads them; `renames` is
+    git's own option for it.
+    """
+
     files: list[FileChange] = []
     budget = MAX_DIFF_BYTES
     truncated = False
-    changes = _changes(repo, base, commit)
+    changes = changed_paths(repo, base, commit, renames=renames, paths=paths)
     if len(changes) > MAX_FILES:
         changes = changes[:MAX_FILES]
         truncated = True
-    counts = _counts(repo, base, commit)
+    counts = _counts(repo, base, commit, renames=renames, paths=paths)
     for status, path, old_path in changes:
         added, removed, binary = counts.get(path, (0, 0, False))
         lines: list[str] = []
@@ -169,10 +187,18 @@ def version_diff(repo: Path, commit: str) -> VersionDiff:
             # allows for them beyond what the hunks may take; whether the
             # hunks fit is decided on the hunks alone, as before.
             #
-            paths = (old_path, path) if old_path else (path,)
+            named = (old_path, path) if old_path else (path,)
             raw = (
                 git_bounded(
-                    repo, "diff", *DIFF_OPTIONS, base, commit, "--", *paths, limit=budget + 4096
+                    repo,
+                    "diff",
+                    *DIFF_OPTIONS,
+                    renames,
+                    base,
+                    commit,
+                    "--",
+                    *named,
+                    limit=budget + 4096,
                 )
                 if budget > 0
                 else None
@@ -201,14 +227,25 @@ def version_diff(repo: Path, commit: str) -> VersionDiff:
                 lines=tuple(lines),
             )
         )
-    return VersionDiff(commit=commit, parent=parent, files=tuple(files), truncated=truncated)
+    return tuple(files), truncated
 
 
 def render(diff: VersionDiff) -> str:
     """The diff as a terminal reads it: one header per file, then its hunks."""
 
+    out = _file_lines(diff.files, truncated=diff.truncated)
+    if not diff.files:
+        out.append("(this version changed no file)")
+    return "\n".join(out) + "\n"
+
+
+def render_files(files: Sequence[FileChange], *, truncated: bool) -> str:
+    return "\n".join(_file_lines(files, truncated=truncated)) + "\n"
+
+
+def _file_lines(files: Sequence[FileChange], *, truncated: bool) -> list[str]:
     out: list[str] = []
-    for change in diff.files:
+    for change in files:
         name = f"{change.old_path} -> {change.path}" if change.old_path else change.path
         out.append(f"=== {name} ({change.status}, +{change.added} -{change.removed})")
         if change.binary:
@@ -217,8 +254,6 @@ def render(diff: VersionDiff) -> str:
             out.append("(left out: the diff is larger than this command shows)")
         out.extend(change.lines)
         out.append("")
-    if diff.truncated:
+    if truncated:
         out.append(f"(cut: at most {MAX_FILES} files and {MAX_DIFF_BYTES // 1024} KiB are shown)")
-    if not diff.files:
-        out.append("(this version changed no file)")
-    return "\n".join(out) + "\n"
+    return out

@@ -1245,6 +1245,49 @@ class Run:
         if said.strip() != "192.0.2.77 is on no blocklist.":
             raise Failed(f"haprion-blocklist-check did not say the address is on no list:\n{said}")
 
+    def versions_compared(self) -> None:
+        """What going back to a version changes, over the web's socket and from the command (B635).
+
+        The first cluster's published version against its first one. What this
+        proves is the way there: the socket the web may connect to, and git
+        reading root's repository inside the unit's sandbox.
+        """
+
+        _, listed = self.on("mgr", f"haprion-list -c {CLUSTER} --json")
+        versions = json.loads(listed)["result"]["versions"]
+        newest, oldest = versions[0], versions[-1]
+        request = json.dumps(
+            {
+                "schema_version": 1,
+                "operation": "version_compare",
+                "cluster": CLUSTER,
+                "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+                "parameters": {"from": newest["hash"], "to": oldest["hash"]},
+            }
+        )
+        ask = (
+            "import socket, sys; s = socket.socket(socket.AF_UNIX); "
+            "s.connect('/run/haprion/version-compare.sock'); "
+            "s.sendall(sys.stdin.buffer.read()); s.shutdown(socket.SHUT_WR); "
+            "print(s.makefile().read())"
+        )
+        _, answer = self.on(
+            "mgr",
+            f"runuser -u _haprion-web -- python3 -c {shlex.quote(ask)}",
+            stdin=request + "\n",
+        )
+        try:
+            document = json.loads(answer)
+        except ValueError as exc:
+            raise Failed(f"the web's socket did not answer with JSON:\n{answer}") from exc
+        if document.get("outcome") != "done" or (
+            document["result"]["to"]["version"] != oldest["version"]
+        ):
+            raise Failed(f"the web's socket did not compare the two versions:\n{answer}")
+        _, said = self.on("mgr", f"haprion-list -c {CLUSTER} --compare {oldest['version']}")
+        if f"→ v{oldest['version']}" not in said:
+            raise Failed(f"haprion-list --compare did not name the version:\n{said}")
+
     def blocklist_journals(self) -> None:
         """What the timer and the nodes' certificate pull logged, printed when a step failed.
 
@@ -1928,6 +1971,10 @@ def run_one(
             run.blocklist_checked,
         )
         step("an object published", run.publish)
+        step(
+            "a version compared with the first, as the web and the command do",
+            run.versions_compared,
+        )
 
         def added_node_starts_as_standby() -> None:
             """B320, Fas 18 finding 75: the added node deploys after the owner and never leads.

@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from haprion import version_compare
 from haprion.object_manifest import REPOSITORY_PATH as MANIFEST_PATH
 
 type LineKind = Literal["hunk", "add", "del", "ctx"]
@@ -98,3 +99,59 @@ def build(diff: Mapping[str, Any] | None) -> ChangesView | None:
         removed=sum(item.removed for item in files),
         truncated=diff.get("truncated") is True,
     )
+
+
+type Tone = Literal["critical", "warning", "healthy"]
+TONES: dict[str, Tone] = {
+    version_compare.REMOVED: "critical",
+    version_compare.CHANGED: "warning",
+    version_compare.ADDED: "healthy",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class DifferenceView:
+    """One row of what publishing a version again changes (B635)."""
+
+    name: str
+    what: str
+    tone: Tone
+    version: str
+    comment: str
+
+
+@dataclass(frozen=True, slots=True)
+class ComparisonView:
+    differences: tuple[DifferenceView, ...]
+    changes: ChangesView
+
+
+def compared(
+    result: Mapping[str, Any], *, back: bool, comments: Mapping[int, str]
+) -> ComparisonView:
+    """The engine's comparison (`haprion.version_compare`) in the page's words.
+
+    `comments` are the listed versions', by number: the engine names the
+    version, and the page already knows what it was called.
+    """
+
+    rows: list[DifferenceView] = []
+    for raw in result.get("changes") or ():
+        if not isinstance(raw, Mapping) or raw.get("change") not in TONES:
+            continue
+        version = _count(raw.get("version"))
+        rows.append(
+            DifferenceView(
+                name=version_compare.named(
+                    str(raw.get("kind")), str(raw.get("name")), str(raw.get("detail") or "")
+                ),
+                what=version_compare.said(raw["change"], back=back),
+                tone=TONES[raw["change"]],
+                version=f"v{version}",
+                comment=comments.get(version, ""),
+            )
+        )
+    changes = build(result)
+    if changes is None:
+        raise ValueError("a comparison holds its files")
+    return ComparisonView(differences=tuple(rows), changes=changes)

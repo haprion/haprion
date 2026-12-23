@@ -493,6 +493,12 @@ the network. It fetches a list as the form holds it and keeps nothing, or says w
 the lists the timer keeps hold an address. It reads the saved secrets and the kept lists
 and writes nothing. The CLI release must carry `haprion-blocklist-check-helper`.
 
+And the web's way to say what publishing an earlier version again changes:
+`haprion-version-compare-helper.socket` (`/run/haprion/version-compare.sock`, group
+`_haprion-web`) and the per-request `haprion-version-compare-helper@.service`, root
+without the network. It compares two versions in one cluster's configuration repository
+and writes nothing. The CLI release must carry `haprion-version-compare-helper`.
+
 And the web's way to check and save a certificate's BMC:
 `haprion-bmc-helper.socket` (`/run/haprion/bmc.sock`, group `_haprion-web`) and the
 per-request `haprion-bmc-helper@.service`, root with the network. It opens the account

@@ -171,6 +171,12 @@ the nodes it has now. Their keepalived settings, shared counters and exporter ad
 for today's nodes, so a node added since stays in service. The version's WAF rule set and country
 networks come back as it ran them, not as installed today.
 
+The question before it publishes says what that changes, compared with the published version: each proxy that
+is *Removed*, *Changed* or *Comes back*, and the network description, path lists, WAF rule set and country
+networks where they differ, with the version that last changed them. *Files* holds the lines. Files made for
+the nodes are left out, since they are made again. You can publish before the comparison has been read, and
+also when it cannot be read. At a terminal, `haprion-list -c <cluster> --compare <version>` prints the same.
+
 **After an upgrade of Haprion.** A newer release can generate other configuration from the same objects, and
 so can a newer WAF rule set. The nodes keep running what was published until the cluster is published
 again. The manager makes each cluster's published version again with the installed release, without
@@ -6665,6 +6671,7 @@ are audited and versioned the same way.
 | A cluster's *Logs & metrics* | `haprion-cluster-settings apply` |
 | *Settings → TLS profiles* | `haprion-cluster-settings apply` |
 | *Versions*: deploy, revert | `haprion-deploy`, `haprion-revert` |
+| *Versions*: what publishing an earlier version changes | `haprion-list --compare` |
 | *Versions*: publish again with the installed release | `haprion-publish --regenerate` |
 | Drain, maintenance, unblock | `haprion-server-state` |
 | *Settings → Nodes & clusters*: nodes and clusters | `haprion-node`, `haprion-cluster` |
@@ -10929,6 +10936,7 @@ reaches a helper over a local socket instead:
 | `/run/haprion/http01-check.sock` | root | *Check HTTP-01*: a test file written in the webroot, fetched over the name, removed again |
 | `/run/haprion/bmc.sock` | root | a certificate's BMC: *Check*, and saving or removing it with its sealed account |
 | `/run/haprion/blocklist-check.sock` | root | *Test* and *Check address* on *Blocklists*: a list fetched once and kept nowhere, or an address looked up in the kept lists |
+| `/run/haprion/version-compare.sock` | root, read-only | what publishing an earlier version again changes, read from the cluster's repository |
 
 The probe shows why it works this way. A health check needs root, because the probe identity's key
 is owned by root - no application account may hold a key that reaches a node. The obvious way to

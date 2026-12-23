@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "operation": "version_compare",
+  "cluster": "alpha",
+  "request_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "warnings": [],
+  "ok": true,
+  "outcome": "done",
+  "error": null,
+  "result": {
+    "from": {
+      "version": 24,
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "to": {
+      "version": 23,
+      "hash": "cccccccccccccccccccccccccccccccccccccccc"
+    },
+    "changes": [],
+    "files": [],
+    "truncated": false
+  }
+}

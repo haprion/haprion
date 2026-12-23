@@ -1,6 +1,6 @@
 {#
-  The files of a diff, as the Versions page's Changes and the regenerated page
-  draw them: one block, so the two cannot come to look different.
+  The files of a diff, as the Versions page's Changes, what publishing a version
+  again changes and the regenerated page draw them: one block, so the two cannot come to look different.
 #}
 {% if changes is none %}
 <p class="table-note">Not fetched yet. The poller reads it within a minute or two; open it again then.</p>
@@ -11,9 +11,9 @@
 <article class="diff-file">
   <h3><span class="diff-path">{% if file.old_path %}{{ file.old_path }} → {% endif %}{{ file.path }}</span><span class="diff-status">{{ file.status }}</span><span class="diff-added">+{{ file.added }}</span><span class="diff-removed">−{{ file.removed }}</span></h3>
   {% if file.binary %}<p class="table-note">Binary file.</p>
-  {% elif file.left_out %}<p class="table-note">Too large to keep with the version.</p>
+  {% elif file.left_out %}<p class="table-note">Too large to show.</p>
   {% else %}<pre class="diff-lines">{% for kind, line in file.lines %}<span class="diff-{{ kind }}">{{ line }}</span>{% endfor %}</pre>{% endif %}
 </article>
 {% endfor %}
-{% if changes.truncated %}<p class="table-note">Cut: at most 200 files and 256 KiB are kept for a version.</p>{% endif %}
+{% if changes.truncated %}<p class="table-note">Cut: at most 200 files and 256 KiB are shown.</p>{% endif %}
 {% endif %}

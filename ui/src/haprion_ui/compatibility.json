@@ -7,7 +7,7 @@
     "database_revisions": [
       "0142"
     ],
-    "engine_api": 57,
+    "engine_api": 58,
     "node_api": 1,
     "poller_helpers": [
       "haprion-status-helper",
@@ -46,6 +46,7 @@
       "haprion-ndes-server-helper": "/run/haprion/ndes-server.sock",
       "haprion-http01-check-helper": "/run/haprion/http01-check.sock",
       "haprion-blocklist-check-helper": "/run/haprion/blocklist-check.sock",
+      "haprion-version-compare-helper": "/run/haprion/version-compare.sock",
       "haprion-bmc-helper": "/run/haprion/bmc.sock",
       "haprion-bmc-install-helper": "/run/haprion/bmc-install.sock"
     }

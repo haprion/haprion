@@ -1,0 +1,30 @@
+# The socket the interface asks what going back to a version changes through
+# (B635).
+#
+# Owned by root, connectable by the web's account. Each connection starts one
+# instance of haprion-version-compare-helper@.service, which reads one request -
+# a cluster and two of its versions - and writes one answer.
+#
+# Installed as /etc/systemd/system/haprion-version-compare-helper.socket, with
+# WEB_USER rendered by 07-platform-services.
+
+[Unit]
+Description=Socket the Haprion interface compares two versions through
+Documentation=file:///opt/haprion/current
+
+[Socket]
+ListenStream=/run/haprion/version-compare.sock
+SocketUser=root
+SocketGroup=WEB_USER
+SocketMode=0660
+
+Accept=yes
+
+# One person pressing Publish this version now and then; a few at once is
+# plenty, and each reads one repository for a moment.
+MaxConnections=8
+
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

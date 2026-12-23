@@ -21,9 +21,11 @@ your own answer.
 
 What a node archive holds: hostname and hosts, Netplan, keepalived and its address list,
 `node.conf`, the node's SSH host keys and fetch keys, its accounts and password hashes, the service
-accounts' `authorized_keys`, package and service state, and any path you list in
-`EXTRA_BACKUP_PATHS`. What it does not hold: the HAProxy configuration and the certificates - a
-restored node fetches both from the management host, exactly as a deploy does.
+accounts' `authorized_keys`, package and service state, which servers are drained or in
+maintenance, and any path you list in `EXTRA_BACKUP_PATHS`. What it does not hold: the HAProxy
+configuration, the certificates, the blocklists and the virtual patches - a restored node gets
+them from the management host - and the node's own traffic log files. The requests in those are
+in the interface's database, up to the last collection.
 
 What the product does **not** do: create virtual machines, back up the management host, copy
 archives off it, decide when to fail over, or configure what is yours on a node (configuration
@@ -192,6 +194,9 @@ These exist only on the management host. Losing them is not recoverable from the
 | ACME account key | `/etc/letsencrypt/accounts` | certificates can be issued again, as new certificates, under a new account |
 | The DNS profile private key | `/etc/haprion/ui-secrets/dns-profile-keys/` ([The DNS profile key pair](user-manual.md#the-dns-profile-key-pair)) | every stored DNS and NDES profile is unreadable and must be registered again |
 | The sign-in helper's private key | `/etc/haprion/oidc/` | the stored OIDC client secret is unreadable and must be entered again |
+| BMC accounts | `/etc/haprion/bmc-accounts/` | they must be entered again before the interface can reach a BMC |
+| Blocklists and path lists: their addresses, exceptions and passwords or tokens | `/etc/haprion/blocklists/`, `/etc/haprion/path-lists/` and the interface's database | they must be entered again; the nodes keep the last lists they were sent |
+| Which virtual patching sources are used, and from where | `/etc/haprion/virtual-patching/` and the interface's database | they must be chosen again |
 | Imported and NDES-enrolled keys | `/etc/haprion/certificates/<id>/` | those certificates must be replaced, and every receiver fetches the new ones |
 | The management host's SSH identities | the root-owned keys the runtime policy names ([SSH identities](user-manual.md#ssh-identities)) | every node's `authorized_keys` must be rewritten by hand |
 | The interface's database dumps | `/var/lib/haprion-ui/dumps/` ([Platform backup installation](user-manual.md#platform-backup-installation)) | accounts, API tokens, unpublished work, history and job records are gone |

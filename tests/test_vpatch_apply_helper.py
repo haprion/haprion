@@ -196,6 +196,7 @@ class Applying(Fixture):
             {"accept": TAKEN, "enabled": True, "every_hours": 4},
             {"accept": TAKEN, "source": "joomla"},
             {"accept": TAKEN, "source": None},
+            {"enabled": True, "every_hours": 4, "source": MAIN},
             {"enabled": True, "every_hours": 4, "sources": []},
             {"enabled": True, "every_hours": 4, "sources": [{"source": "joomla"}]},
         ):

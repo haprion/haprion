@@ -794,11 +794,7 @@ def _certificate_operation(
             if "accept" in payload:
                 accept, source = vpatch_store.checked_accept(payload)
             else:
-                settings = vpatch_store.checked_settings(
-                    payload.get("enabled"), payload.get("every_hours"), payload.get("sources")
-                )
-                if "source" in payload:
-                    raise BadPayload("vpatch_apply's source goes with accept")
+                settings = vpatch_store.asked_settings(payload)
         except vpatch_store.StoreError as exc:
             raise BadPayload(f"vpatch_apply: {exc}") from exc
         return Prepared(

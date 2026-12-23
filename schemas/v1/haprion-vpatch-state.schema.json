@@ -312,7 +312,7 @@
         "alone": {
           "type": "integer",
           "minimum": 0,
-          "description": "How many of its patches no other source has: what goes if it is removed."
+          "description": "How many of the patches in force no other source has: what goes if it is removed."
         }
       },
       "additionalProperties": false

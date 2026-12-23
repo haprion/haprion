@@ -212,13 +212,14 @@ def put_in_force(
 
     stamp = now.isoformat()
     state = vpatch_store.read_state(directory)
+    had = state.sources.split() if state.taken_at is not None else []
     parts: dict[str, Part] = {}
     for source in settings.sources:
         home = vpatch_store.home(source.source, directory)
         rules = vpatch_store.kept(home)
         if rules is not None:
             parts[source.source] = Part(rules, home / CACHE)
-        elif states[source.source].taken_at is not None:
+        elif states[source.source].taken_at is not None or source.source in had:
             return state  # its files are fetched again; without them its patches would go
     if not parts:
         return state
@@ -256,18 +257,25 @@ def put_in_force(
             state = vpatch_store.describe(state, in_force, stamp)
     if state != before:
         vpatch_store.write_state(state, directory)
-    _count_alone(parts, states, directory)
+    _count_alone(vpatch_store.kept(directory), parts, states, directory)
     return state
 
 
-def _count_alone(parts: dict[str, Part], states: dict[str, State], directory: Path) -> None:
-    """How many of each source's patches go if it is removed, in its state."""
+def _count_alone(
+    in_force: Rules | None, parts: dict[str, Part], states: dict[str, State], directory: Path
+) -> None:
+    """How many of the patches in force go if a source is removed, in its state.
 
+    Of those in force, and not of its own: they are not the same while the
+    sources cannot be put together.
+    """
+
+    sent = {patch.name for patch in in_force.patches} if in_force is not None else set()
     names = {source: {patch.name for patch in part.rules.patches} for source, part in parts.items()}
-    for source, own in names.items():
-        others = set().union(*(held for other, held in names.items() if other != source))
-        if states[source].alone != len(own - others):
-            states[source] = replace(states[source], alone=len(own - others))
+    for source in names:
+        alone = len(sent.difference(*(own for other, own in names.items() if other != source)))
+        if states[source].alone != alone:
+            states[source] = replace(states[source], alone=alone)
             vpatch_store.write_state(states[source], vpatch_store.home(source, directory))
 
 
@@ -295,6 +303,8 @@ def run(
         home = vpatch_store.home(source.source, state_directory)
         home.mkdir(mode=0o755, parents=True, exist_ok=True)
         state = vpatch_store.read_state(home)
+        if state.url != source.url:
+            state = vpatch_store.drop_held(state, home)
         state = vpatch_store.accept_requested(state, now.isoformat(), home)
         if force or due(settings, source, state, home, now):
             state = _ask(

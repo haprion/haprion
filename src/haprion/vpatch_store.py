@@ -174,8 +174,8 @@ class State:
     held_patches: int = 0
     held_digest: str = ""
     #
-    # A source's: the address it was last asked at, and how many of its patches
-    # no other source has.
+    # A source's: the address it was last asked at, and how many of the patches
+    # in force no other source has.
     #
     url: str = ""
     alone: int = 0
@@ -223,7 +223,15 @@ def checked_url(value: object, kind: Kind) -> str:
 
     if value is None or value == "":
         return kind.url
-    if not isinstance(value, str) or len(value) >= blocklists.URL_MAX:
+    if not isinstance(value, str):
+        raise StoreError("the URL is not text")
+    #
+    # As it is kept, and what is kept passes here again: by the worker, the
+    # helper and the timer.
+    #
+    value = blocklists.lower_scheme(value)
+    value = value if value.endswith("/") else f"{value}/"
+    if len(value) > blocklists.URL_MAX:
         raise StoreError("the URL is too long")
     if not value.isascii() or not value.isprintable() or " " in value:
         raise StoreError("the URL may hold only printable ASCII characters and no spaces")
@@ -239,7 +247,7 @@ def checked_url(value: object, kind: Kind) -> str:
         raise StoreError("the URL may not carry a username or password")
     if "?" in value or "#" in value:
         raise StoreError("the URL is of a directory: it may not have a ? or a #")
-    return value if value.endswith("/") else f"{value}/"
+    return value
 
 
 def checked_source(source: object, url: object, every_hours: object) -> Source:
@@ -280,6 +288,16 @@ def checked_settings(enabled: object, every_hours: object, sources: object = Non
         in_order(
             checked_source(entry["source"], entry["url"], entry["every_hours"]) for entry in sources
         ),
+    )
+
+
+def asked_settings(parameters: Mapping[str, object]) -> Settings:
+    """The settings of a request that is not to accept a version."""
+
+    if "source" in parameters:
+        raise StoreError("source goes with accept")
+    return checked_settings(
+        parameters.get("enabled"), parameters.get("every_hours"), parameters.get("sources")
     )
 
 
@@ -575,6 +593,20 @@ def nothing_held(state: State) -> State:
 def release_held(directory: Path = STATE) -> None:
     for name in (RULES_FILE, INDEX_FILE):
         (directory / f"{name}{HELD_SUFFIX}").unlink(missing_ok=True)
+
+
+def drop_held(state: State, directory: Path = STATE) -> State:
+    """The state with nothing held: the version came from an address the source no longer has.
+
+    *Accept* is of what its row shows, and the row shows the new address.
+    """
+
+    if state.held_at is None:
+        return state
+    state = nothing_held(state)
+    write_state(state, directory)
+    release_held(directory)
+    return state
 
 
 def check_time(held_at: str) -> None:

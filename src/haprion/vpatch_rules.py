@@ -579,18 +579,23 @@ def version_of(parts: Sequence[Part]) -> str:
 
 
 def together(parts: Sequence[Part], state_directory: Path, *, convert: Convert) -> Rules:
-    """The parts' patches as one version, converted, loaded and tried as a whole."""
+    """The parts' patches as one version, converted, loaded and tried as a whole.
 
+    From the files each part was taken with, or not at all: one that was
+    changed on the disk since would be sent under the sum of the one it was.
+    """
+
+    if not all(has_files_of(part.rules, part.cache) for part in parts):
+        raise RulesError(
+            "rules", "a source's files are not the ones it was taken with; they are fetched again"
+        )
     patches = {f"{AUTHOR}/{name}": file for name, (_, file) in union(parts).items()}
     if len(patches) > MAX_PATCHES:
         raise RulesError("rules", f"the sources hold {len(patches)} patches together")
     collection = "appsec-rules:\n" + "".join(f"  - {name}\n" for name in patches)
-    try:
-        return _worked_through(
-            collection.encode("ascii"), patches, version_of(parts), state_directory, convert
-        )
-    except FileNotFoundError as exc:
-        raise RulesError("rules", "a source's own files are gone; they are fetched again") from exc
+    return _worked_through(
+        collection.encode("ascii"), patches, version_of(parts), state_directory, convert
+    )
 
 
 def shrank(kept: Rules | None, new: Rules) -> bool:

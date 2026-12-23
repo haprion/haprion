@@ -195,9 +195,7 @@ class ADatabaseErrorIsToldApart(unittest.TestCase):
         self.assertEqual(answer["warnings"][0]["code"], "dependency_unavailable")
 
     def test_settings_lost_after_they_were_saved_is_partial(self) -> None:
-        wanted = SimpleNamespace(
-            status_access=None, every_hours=None, features={"node_backups": True}, oidc=None
-        )
+        wanted = settings_apply.Wanted(features={"node_backups": True})
 
         def apply_features(*_args: Any, queued: list[Any], **_kwargs: Any) -> dict[str, bool]:
             queued.append(SimpleNamespace(id=42, cluster="alpha"))

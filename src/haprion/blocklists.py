@@ -181,6 +181,12 @@ def checked_name(value: object) -> str:
     return value
 
 
+def lower_scheme(url: str) -> str:
+    """An https URL with its scheme as the database and the contracts have it: `HTTPS://` is one too."""
+
+    return f"https://{url[8:]}" if url[:8].lower() == "https://" else url
+
+
 def checked_url(value: object) -> str:
     """An absolute https URL with a host and no credentials in it."""
 
@@ -195,7 +201,7 @@ def checked_url(value: object) -> str:
         raise ValueError("the URL may not carry a username or password; use Authorization")
     if parsed.fragment:
         raise ValueError("the URL may not have a fragment")
-    return value
+    return lower_scheme(value)
 
 
 def checked_except(entries: Iterable[str]) -> tuple[str, ...]:

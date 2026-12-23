@@ -84,9 +84,7 @@ def start_refresh() -> bool:
 def asked_settings(parameters: Mapping[str, object], path: Path) -> Settings:
     """The settings a request asks for; without sources, 1.4.1's one interval over those there are."""
 
-    settings = vpatch_store.checked_settings(
-        parameters.get("enabled"), parameters.get("every_hours"), parameters.get("sources")
-    )
+    settings = vpatch_store.asked_settings(parameters)
     if "sources" in parameters:
         return settings
     first, *others = vpatch_store.read_settings(path).sources

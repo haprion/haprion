@@ -332,7 +332,12 @@ class Discovery(ProviderTestCase):
             )
 
     def test_an_issuer_with_a_query_or_without_https_is_refused(self) -> None:
-        for issuer in ("http://localhost/", "https://localhost/?a=b", "https:///x"):
+        for issuer in (
+            "http://localhost/",
+            "https://localhost/?a=b",
+            "https:///x",
+            "HTTPS://localhost/",
+        ):
             with self.subTest(issuer=issuer), self.assertRaises(oidc.OidcError):
                 oidc.issuer_url(issuer)
 

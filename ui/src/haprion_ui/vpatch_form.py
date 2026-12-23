@@ -522,7 +522,7 @@ def removal(source: str, state: db.VpatchState | None, used: Mapping[str, Iterab
     if seen is None or seen.taken_at is None:
         return "It has no rules in force."
     if not seen.alone:
-        return "Another source has every one of its rules, so they all stay in force."
+        return "Every rule in force stays."
     rules = f"{figure(seen.alone)} rule{'' if seen.alone == 1 else 's'}"
     proxies = proxies_text(used)
     if not proxies:

@@ -389,6 +389,7 @@ from haprion_ui.db.traffic import (
     record_metric_samples,
 )
 from haprion_ui.db.vpatch import (
+    _VPATCH_SOURCE,
     VpatchRule,
     VpatchSource,
     VpatchState,
@@ -462,6 +463,7 @@ __all__ = [
     "_OIDC_COLUMNS",
     "_QUEUED_BY_SQL",
     "_SOURCE_PREFIX",
+    "_VPATCH_SOURCE",
     "AbandonedJob",
     "Account",
     "AccountRow",

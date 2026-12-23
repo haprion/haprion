@@ -769,6 +769,63 @@ class MoreThanOneSource(Pass):
         self.assertEqual(self.refresh(now=NOW + HOUR)[0], exit_codes.OK)
         self.assertEqual((self.in_force().patches, self.in_force().failed_at), (11, None))
 
+    def test_until_they_are_what_removing_one_takes_is_counted_from_the_rules_in_force(
+        self,
+    ) -> None:
+        real = self.converter.__call__
+
+        def convert(directory: Path) -> bytes:
+            if (directory / "collection.yaml").read_text().startswith("appsec-rules:"):
+                raise vpatch_rules.RulesError("rules", "duplicated rule id 7")
+            return real(directory)
+
+        with mock.patch.object(self, "converter", convert):
+            self.refresh(now=NOW + HOUR / 4)
+        self.assertEqual((self.seen().alone, self.seen(WORDPRESS).alone), (9, 0))
+
+        self.refresh(now=NOW + HOUR / 2)
+        self.assertEqual((self.seen().alone, self.seen(WORDPRESS).alone), (9, 1))
+        del self.hub.patches["vpatch-001"]
+        with mock.patch.object(self, "converter", convert):
+            self.refresh(now=NOW + 5 * HOUR)
+        self.assertEqual((self.seen().alone, self.seen(WORDPRESS).alone), (9, 2))
+
+    def test_a_source_that_lost_everything_keeps_its_patches_on_the_nodes(self) -> None:
+        self.refresh(now=NOW + HOUR / 4)
+        before = self.sent()
+        shutil.rmtree(self.own)
+        self.hub.failure = http_answer.NotAnsweredError("unreachable", "no answer")
+
+        self.refresh(now=NOW + HOUR / 2)
+        self.assertEqual(self.sent(), before)
+
+        self.hub.failure = None
+        self.refresh(now=NOW + 2 * HOUR)
+        self.assertEqual((self.sent(), self.seen().patches), (before, 10))
+
+    def test_a_file_changed_on_the_disk_is_never_sent(self) -> None:
+        self.refresh(now=NOW + HOUR / 4)
+        before = self.sent()
+        name = hashlib.sha256(b"rule 1\n").hexdigest()
+        (self.own / vpatch_store.CACHE / name).write_text("not rule 1\n")
+        self.hub.plugins["vpatch-other"] = "other\n"
+        real = self.hub.fetch
+
+        def fetch(url: str, limit: int, etag: str = "") -> http_answer.Answer:
+            if url.endswith("vpatch-001.yaml"):
+                raise http_answer.NotAnsweredError("unreachable", "no answer")
+            return real(url, limit, etag)
+
+        with mock.patch.object(self.hub, "fetch", fetch):
+            _, out, _ = self.refresh("--force", now=NOW + HOUR / 2)
+        self.assertEqual(self.seen(WORDPRESS).patches, 3)
+        self.assertIn("not put together: a source's files are not the ones", out)
+        self.assertEqual(self.sent(), before)
+
+        self.refresh(now=NOW + 2 * HOUR)
+        self.assertIn("vpatch-other", self.sent())
+        self.assertNotIn("not rule 1", self.sent())
+
     def test_a_source_whose_files_are_half_written_is_fetched_before_anything_is_sent(self) -> None:
         self.refresh(now=NOW + HOUR / 4)
         before = self.sent()
@@ -853,6 +910,23 @@ class AnotherAddress(Pass):
         self.hub.patches["vpatch-011"] = "new\n"
         self.refresh(now=NOW + 2 * HOUR)
         self.assertEqual(self.seen().patches, 11)
+
+    def test_what_the_first_one_s_held_is_nobody_s_to_accept(self) -> None:
+        vpatch_store.write_settings(wants(MAIN), self.settings)
+        self.hub.fill(3)
+        self.refresh(now=NOW + 4 * HOUR)
+        held_at = self.seen().held_at
+        assert held_at is not None
+        vpatch_store.request_accept(held_at, self.own)
+        vpatch_store.write_settings(wants(MAIN, url=MIRROR), self.settings)
+        self.hub.failure = http_answer.NotAnsweredError("unreachable", "no answer")
+
+        self.refresh(now=NOW + 5 * HOUR)
+
+        self.assertEqual((self.seen().held_at, self.seen().patches), (None, 10))
+        self.assertEqual(self.sent().count("\n"), 10)
+        self.assertEqual(list(self.own.glob("*.held")), [])
+        self.assertEqual(self.refresh("--accept", now=NOW + 5 * HOUR)[0], exit_codes.BLOCKED)
 
 
 class FromOneFourOne(Pass):
@@ -944,13 +1018,18 @@ class FromOneFourOne(Pass):
 class TheSettings(unittest.TestCase):
     def test_an_address_is_an_https_directory(self) -> None:
         kind = vpatch_store.KIND[MAIN]
+        longest = "https://hub.example.com/".ljust(2047, "a") + "/"
         for given, wanted in (
             (None, URL),
             ("", URL),
             ("https://hub.example.com", "https://hub.example.com/"),
             ("https://hub.example.com:8443/a/", "https://hub.example.com:8443/a/"),
+            ("HTTPS://hub.example.com/A/", "https://hub.example.com/A/"),
+            (longest[:-1], longest),
         ):
-            self.assertEqual(vpatch_store.checked_url(given, kind), wanted)
+            with self.subTest(given=given):
+                self.assertEqual(vpatch_store.checked_url(given, kind), wanted)
+                self.assertEqual(vpatch_store.checked_url(wanted, kind), wanted, "kept as it is")
         for wrong in (
             7,
             "http://hub.example.com/",
@@ -964,7 +1043,7 @@ class TheSettings(unittest.TestCase):
             "https://hüb.example.com/",
             "https://hub.example.com:port/",
             "https://[::1/",
-            "https://hub.example.com/" + "a" * 2048,
+            f"{longest[:-1]}a",
         ):
             with self.subTest(wrong=wrong), self.assertRaises(vpatch_store.StoreError):
                 vpatch_store.checked_url(wrong, kind)

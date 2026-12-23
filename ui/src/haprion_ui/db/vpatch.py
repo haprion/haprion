@@ -30,7 +30,7 @@ class VpatchSource:
     taken_at: datetime | None
     patches: int
     alone: int
-    """How many of its patches no other source has: what goes if it is removed."""
+    """How many of the patches in force no other source has: what goes if it is removed."""
     held_at: datetime | None
     """When a version with less than half the patches was held; None while none is."""
     held_version: str
@@ -70,7 +70,7 @@ class VpatchRule:
     """When the manager got it, or got it changed; None for one of the first version."""
 
 
-_SOURCE = (
+_VPATCH_SOURCE = (
     "source, url, every_hours, attempted_at, fetched_at, failed_at, failure, error, version, "
     "taken_at, patches, alone, held_at, held_version, held_patches"
 )
@@ -81,7 +81,7 @@ def vpatch_state(connection: Connection[Any]) -> VpatchState | None:
 
     order = {kind: place for place, kind in enumerate(vpatch_store.KIND)}
     with connection.cursor(row_factory=class_row(VpatchSource)) as cursor:
-        cursor.execute(f"select {_SOURCE} from vpatch_source_state order by source")  # noqa: S608 - fixed names
+        cursor.execute(f"select {_VPATCH_SOURCE} from vpatch_source_state order by source")  # noqa: S608 - fixed names
         sources = tuple(
             sorted(cursor.fetchall(), key=lambda entry: order.get(entry.source, len(order)))
         )
@@ -141,7 +141,7 @@ def record_vpatch(
         )
         cursor.execute("delete from vpatch_source_state")
         cursor.executemany(
-            f"insert into vpatch_source_state ({_SOURCE}) "  # noqa: S608 - fixed names
+            f"insert into vpatch_source_state ({_VPATCH_SOURCE}) "  # noqa: S608 - fixed names
             "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             [
                 (

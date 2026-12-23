@@ -929,8 +929,6 @@ def check_vpatch_source(source: dict[str, object], path: Path) -> None:
             raise AssertionError(f"{path}: {name} is after the last attempt")
     if (source["taken_at"] is None) != (source["patches"] == 0):
         raise AssertionError(f"{path}: patches are counted exactly when a version was taken")
-    if source["alone"] > source["patches"]:
-        raise AssertionError(f"{path}: the patches no other source has are among its own")
     held = source["held"]
     if held is not None and held["patches"] * 2 >= source["patches"]:
         raise AssertionError(f"{path}: a version is held for having less than half the patches")
@@ -1958,7 +1956,7 @@ def make_semantically_invalid(document: dict[str, object]) -> dict[str, object]:
             for said in (result, result["sources"][0]):
                 said["error"] = ""
         elif len(result["sources"]) > 1:
-            result["sources"][1]["alone"] = result["sources"][1]["patches"] + 1
+            result["sources"][1]["patches"] = 0
         else:
             result["patches"] = 1 if result["taken_at"] is None else 0
     elif operation == "blocklist_check":

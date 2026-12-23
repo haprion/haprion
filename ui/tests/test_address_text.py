@@ -20,7 +20,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from haprion_ui import auth
+from haprion_ui import auth, db, features
 from haprion_ui.app import create_app
 from haprion_ui.db import AuditEvent
 from tests.test_bmc_page import BmcPageTestCase
@@ -235,6 +235,11 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
     def walking_client(self) -> ForwardedClient:
         # An unmocked corner of the fixture answers 500 and says nothing: the walk goes on.
         self.writing_client()
+        self.switches = {
+            features.VIRTUAL_PATCHING: db.FeatureSwitch(
+                features.VIRTUAL_PATCHING, True, {}, datetime.now(UTC), None
+            )
+        }
         config = replace(
             configuration(),
             management_writes=True,

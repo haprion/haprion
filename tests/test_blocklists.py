@@ -386,6 +386,9 @@ class TheDefinitionIsChecked(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 self._definition(url=url)
 
+    def test_the_scheme_is_kept_as_the_database_and_the_nodes_have_it(self) -> None:
+        self.assertEqual(self._definition(url="HTTPS://example.com/X").url, "https://example.com/X")
+
     def test_fetch_every_is_one_of_the_list(self) -> None:
         for every in (0, 6, True, "24", 48):
             with (

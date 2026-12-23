@@ -387,7 +387,7 @@ class WhatRemovingDoes(unittest.TestCase):
             (13, used, "Its 13 rules that no other source has stop protecting 3 proxies."),
             (1, used, "Its 1 rule that no other source has stops protecting 3 proxies."),
             (13, {}, "Its 13 rules that no other source has go with it."),
-            (0, used, "Another source has every one of its rules, so they all stay in force."),
+            (0, used, "Every rule in force stays."),
         ):
             with self.subTest(said=said):
                 state = patching_state(*both(alone=alone))

@@ -1,8 +1,8 @@
 """Virtual patching from more than one source: what came of each (B633).
 
 `vpatch_source_state` has a row for each source root's file has: its settings,
-what the refresh timer last did with it, and how many of its patches no other
-source has. The poller writes the rows whole from the manager's reading, and
+what the refresh timer last did with it, and how many of the patches in force
+no other source has. The poller writes the rows whole from the manager's reading, and
 the web reads them.
 
 `vpatch_state` is of the rules in force. `failed_at` and `error` there are of
@@ -52,7 +52,7 @@ create table public.vpatch_source_state (
     patches integer not null
         constraint vpatch_source_state_patches_check check (patches >= 0),
     alone integer not null
-        constraint vpatch_source_state_alone_check check (alone between 0 and patches),
+        constraint vpatch_source_state_alone_check check (alone >= 0),
     held_at timestamp with time zone,
     held_version text not null
         constraint vpatch_source_state_held_version_check check (char_length(held_version) <= 64),

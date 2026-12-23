@@ -109,6 +109,8 @@ def issuer_url(value: object) -> str:
     issuer = https_url(value, "the issuer")
     if urllib.parse.urlsplit(issuer).query:
         raise OidcError("bad_issuer", "the issuer has a query")
+    if not issuer.startswith("https://"):  # compared letter for letter, so not changed here
+        raise OidcError("bad_issuer", "the issuer must start with https:// in lower case")
     return issuer
 
 

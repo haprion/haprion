@@ -395,15 +395,19 @@ class ADumpBeforeAMigration(unittest.TestCase):
         )
 
     def before_restore(
-        self, exists: bool, chosen: str = "", inside_if: bool = False
+        self, exists: bool | None, chosen: str = "", inside_if: bool = False
     ) -> subprocess.CompletedProcess[str]:
         source = SCRIPT.read_text()
         program = (
             "set -Eeuo pipefail\n"
             'log() { echo "$*"; }\nwarn() { echo "$*" >&2; }\n'
             'die() { echo "ERROR: $*" >&2; exit 1; }\nstep_log() { :; }\n'
-            f"psql_scratch() {{ echo {1 if exists else 0}; }}\n"
-            f"DUMP_DIR={self.dumps}\nDB_NAME=haprion\nDB_ROLE=r\nDISK_WARN_PERCENT=101\n"
+            + (
+                "psql_scratch() { return 1; }\n"
+                if exists is None
+                else f"psql_scratch() {{ echo {1 if exists else 0}; }}\n"
+            )
+            + f"DUMP_DIR={self.dumps}\nDB_NAME=haprion\nDB_ROLE=r\nDISK_WARN_PERCENT=101\n"
             "BEFORE_RESTORE_KEPT=3\n"
             f"RESTORE_STATE={self.root}/state\n"
             'RESTORE_REPLACED="${RESTORE_STATE}/replaced"\n'
@@ -425,6 +429,14 @@ class ADumpBeforeAMigration(unittest.TestCase):
             env={"PATH": self.path},
             cwd=self.root,
         )
+
+    def test_a_question_that_fails_is_not_a_database_that_is_missing(self) -> None:
+        """Review 26-12-23, R60: the restore went on without the dump."""
+
+        done = self.before_restore(None, inside_if=True)
+
+        self.assertIn("FAILED", done.stdout)
+        self.assertNotIn("does not exist", done.stdout)
 
     def test_the_database_a_restore_replaces_is_dumped_and_three_kept(self) -> None:
         self.dumps.mkdir()
@@ -679,6 +691,7 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
         drain: int = 0,
         stop_fails: str = "",
         enabled: str = "",
+        named: str = "haprion",
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         """One run; `remembered` and `state` are what the runs before it left.
 
@@ -745,7 +758,8 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
                 )
                 + f'sudo() {{ record "$* <$(cat)"; {"true" if restored else "false"}; }}\n'
                 # The dump's alembic_version, as `pg_restore --data-only` writes it.
-                'pg_restore() { [[ " $* " != *" --table=alembic_version "* ]]'
+                'pg_restore() { [[ "$1" != --list ]] || echo ";     dbname: ${DUMPED}";'
+                ' [[ " $* " != *" --table=alembic_version "* ]]'
                 " || printf 'COPY public.alembic_version (version_num) FROM stdin;\\n0101\\n\\\\.\\n'; }\n"
                 + (
                     f'schema_plan() {{ record "plan $1"; echo "{plan}"; }}\n'
@@ -808,7 +822,7 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=False,
-                env={**os.environ, "CALLS": str(calls), "STOP_FAILS": stop_fails},
+                env={**os.environ, "CALLS": str(calls), "STOP_FAILS": stop_fails, "DUMPED": named},
             )
             chosen = Path(f"{calls}.chosen")
             self.chosen = chosen.read_text().strip() if chosen.exists() else None
@@ -836,6 +850,7 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
                 "-u postgres pg_restore -d postgres --clean --create --if-exists --exit-on-error"
                 " <dump",
                 "revoke-early aa,bb",
+                "retention horizon",
                 "03-verify",
                 "after-restore",
                 "systemctl start haprion-worker.service",
@@ -1268,6 +1283,16 @@ class TheDumpIsReadBackTheWholeWay(unittest.TestCase):
             ],
         )
         self.assertIn("the dump is at 0101; migrated to 0102", done.stdout)
+
+    def test_a_dump_of_another_database_stops_nothing(self) -> None:
+        """Review 26-12-23, R59: `--create` restores into the name the dump carries."""
+
+        for named in ("other", ""):
+            with self.subTest(named=named):
+                done, said = self.restore(active=self.ACTIVE, named=named)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("nothing was stopped or restored", done.stderr)
+                self.assertEqual(said, [])
 
     def test_a_dump_the_release_cannot_take_stops_nothing(self) -> None:
         done, said = self.restore(active=self.ACTIVE, plan=None)

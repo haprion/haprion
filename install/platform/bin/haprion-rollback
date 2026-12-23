@@ -398,8 +398,15 @@ log "  current -> ${target}"
 # refused, and the target would never answer. `reset-failed` sets the count
 # back to zero (review 26-10-29, AA02).
 #
-systemctl reset-failed "${SERVICES[@]}" 2>/dev/null || true
-systemctl restart "${SERVICES[@]}" || true
+# The web's socket with it, as an activation does: the listener is the one its
+# unit described when the socket started (review 26-12-23).
+#
+units=("${SERVICES[@]}")
+if systemctl is-enabled --quiet haprion-web.socket 2>/dev/null; then
+    units=(haprion-web.socket "${units[@]}")
+fi
+systemctl reset-failed "${units[@]}" 2>/dev/null || true
+systemctl restart "${units[@]}" || true
 
 step "Proving the interface answers"
 answered=""
@@ -426,18 +433,20 @@ if [[ -z "$answered" ]]; then
     warn "the interface did not answer on ${target}; switching back to ${current}"
     ln -sfn "${releases}/${current}" "${link}.new"
     mv -T "${link}.new" "$link"
-    systemctl reset-failed "${SERVICES[@]}" 2>/dev/null || true
-    systemctl restart "${SERVICES[@]}" || true
+    systemctl reset-failed "${units[@]}" 2>/dev/null || true
+    systemctl restart "${units[@]}" || true
     journalctl -u haprion-web.service --no-pager --lines=15 || true
     die "back on ${current}; ${target} did not answer"
 fi
 
 log "  ok       ${answered}"
+down=()
 for service in "${SERVICES[@]}"; do
     if systemctl is-active --quiet "${service}.service"; then
         log "  ok       ${service}.service"
     else
         warn "  ${service}.service is not active"
+        down+=("${service}.service")
     fi
 done
 
@@ -445,3 +454,10 @@ echo
 # The same words either way: --to may name a newer release as well as an older one (R2, F13).
 log "switched to ${target}"
 log "To go back: haprion-rollback --to ${current}"
+#
+# The interface answers, so the switch stands; without the worker no job runs,
+# and without the poller nothing is read (review 26-12-23).
+#
+if (( ${#down[@]} > 0 )); then
+    die "switched to ${target}, but not running: ${down[*]}"
+fi

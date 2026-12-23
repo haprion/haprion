@@ -265,11 +265,30 @@ class ThePlatformFilesFollowAnUpdate(unittest.TestCase):
     def test_a_second_run_changes_nothing(self) -> None:
         self.assertEqual(self.refresh().returncode, 0)
         self.record.unlink()
+        # The update finished, and the next one's copy begins empty.
+        (self.keep / "manifest").unlink()
         again = self.run_script("r2", str(self.keep))
 
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(self.recorded(), [])
         self.assertIn("every platform file is this package's already", again.stdout)
+
+    def test_a_run_stopped_before_systemd_read_the_files_is_finished_by_the_next(self) -> None:
+        """Review 26-12-23, R61: the files were the same, so nothing was reloaded or enabled."""
+
+        self.assertEqual(self.refresh().returncode, 0)
+        self.record.unlink()
+
+        self.assertEqual(self.refresh().returncode, 0)
+
+        recorded = self.recorded()
+        self.assertIn("systemctl daemon-reload", recorded)
+        self.assertTrue(
+            any(
+                line.startswith("systemctl enable ") and "haprion-bmc-sweep.timer" in line.split()
+                for line in recorded
+            )
+        )
 
     def test_a_restore_puts_back_what_the_previous_release_ran_with(self) -> None:
         self.assertEqual(self.refresh().returncode, 0)
@@ -330,6 +349,7 @@ class ThePlatformFilesFollowAnUpdate(unittest.TestCase):
         self.assertIn("Strict-Transport-Security", snippet.read_text())
         self.assertIn("include /etc/nginx/snippets/haprion-hsts.conf;", self.site.read_text())
         self.record.unlink()
+        (self.keep / "manifest").unlink()
         again = self.run_script("r2", str(self.keep))
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("Strict-Transport-Security", snippet.read_text())

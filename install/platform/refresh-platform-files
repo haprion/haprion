@@ -129,6 +129,14 @@ put() {
     local kind="$1" path="$2" mode="$3" content="$4" saved="" staging=""
     if [[ -f "$path" && "$(cat "$path")" == "$content" ]]; then
         log "  ok       ${path}"
+        #
+        # Written by a run of this update that did not finish: it may have been
+        # stopped before systemd read the file or the timer was enabled, so what
+        # follows a change is done again (review 26-12-23).
+        #
+        if awk -F '\t' -v path="$path" '$2 == path { found = 1 } END { exit !found }' "$(manifest)"; then
+            changed+=("${kind}:${path}")
+        fi
         return 0
     fi
     if [[ "$kind" == sudoers ]]; then

@@ -256,7 +256,7 @@ class CoordinatedUpdateTests(unittest.TestCase):
         """Review 26-10-30, U1: a slow node rolled back a release that worked."""
 
         self.assertIn(
-            "./check-compatibility --skip-nodes && return 0", self.functions("restore_previous")
+            "./check-compatibility --skip-nodes || back=2", self.functions("restore_previous")
         )
         self.assertIn("if ! check_compatibility --skip-nodes; then", self.update)
         before = re.findall(r"^check_compatibility --release .*$", self.update, re.M)
@@ -354,6 +354,17 @@ class CoordinatedUpdateTests(unittest.TestCase):
                     done.stderr,
                 )
                 self.assertNotIn("ERROR", done.stderr)
+
+    def test_a_rollback_whose_worker_did_not_start_still_put_the_release_back(self) -> None:
+        """Review 26-12-23, R64: it switched and says that a service is down."""
+
+        done, _ = self.restoring(
+            'restore_previous; echo "rc=$? settled=$files_settled"',
+            rollback=f"{self.RESTORED}; exit 1",
+        )
+
+        self.assertIn("rc=2 settled=yes", done.stdout)
+        self.assertNotIn("could not be restored", done.stderr)
 
     def test_an_update_to_the_release_last_proved_is_not_rolled_back_to_itself(self) -> None:
         """Review 26-10-29, a's cosmetics: "prev could not be restored; prev runs".

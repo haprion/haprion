@@ -337,9 +337,9 @@ def run(
                     f"a {recovered.operation} of cluster '{recovered.cluster}' did not finish "
                     f"and was put back: {', '.join(recovered.files)}"
                 )
-        held = set(runtime.clusters)
+        held = sorted(runtime.clusters)
         runtime = load()
-        if set(runtime.clusters) != held:
+        if sorted(runtime.clusters) != held:
             raise PullKeysError("the clusters changed while this waited; run it again")
         lay_out(policy, runtime, report)
         link_trees(policy, runtime, report, change_owner)

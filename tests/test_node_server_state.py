@@ -20,6 +20,7 @@ import re
 import shutil
 import signal
 import socket as socket_module
+import struct
 import subprocess
 import sys
 import tempfile
@@ -698,6 +699,74 @@ class ReloadsFromOutside(KeptStates):
         self.assertEqual(ran, 1)
         self.assertEqual(self.worker(), before)
         self.assertTrue(self.holds_every_kept_state())
+
+
+@unittest.skipUnless(HAPROXY, "haproxy is not installed where the tests run")
+class ACountersFileOfAnotherBranch(KeptStates):
+    """3.4 and 3.5 refuse each other's shared counters file, and leave it where it is."""
+
+    def write(self, servers: list[tuple[str, str, int]], *, socket: bool = True) -> None:
+        self.shm = self.root / "stats.shm"
+        text = configuration(self.root, servers, socket=socket)
+        own = f"global\n    expose-experimental-directives\n    shm-stats-file {self.shm}\n"
+        self.config.write_text(text.replace("global\n", own, 1))
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.helper.PROC = Path("/proc")
+
+    def make_foreign(self) -> None:
+        """The other branch's minor version in the head, and none of this one's workers."""
+
+        with self.shm.open("r+b") as handle:
+            head = bytearray(handle.read(self.helper.SHM_PLACES_END))
+            head[1] += 1
+            head[self.helper.SHM_PLACES_START :] = bytes(64 * 8)
+            handle.seek(0)
+            handle.write(head)
+
+    def places(self) -> set[int]:
+        head = self.shm.read_bytes()[self.helper.SHM_PLACES_START : self.helper.SHM_PLACES_END]
+        return {pid for pid, _heartbeat in struct.iter_unpack("=iI", head)}
+
+    def test_it_is_removed_and_the_next_reload_shares_again(self) -> None:
+        self.make_foreign()
+        self.signal_master()
+        self.assertNotIn(int(self.worker()), self.places(), "control: HAProxy refused the file")
+
+        code, out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 0, out)
+        self.assertFalse(self.shm.exists())
+        self.signal_master()
+        self.assertIn(int(self.worker()), self.places())
+
+    def test_each_command_that_follows_a_new_worker_removes_it(self) -> None:
+        for command in ("reload", "reapply"):
+            with self.subTest(command=command):
+                self.make_foreign()
+                self.signal_master()
+                code, out = self.run_helper(command)
+                self.assertEqual(code, 0, out)
+                self.assertFalse(self.shm.exists())
+                self.signal_master()
+
+    def test_a_file_in_use_stays(self) -> None:
+        self.signal_master()
+        for command in ("after-reload", "reload", "reapply"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_helper(command)[0], 0)
+                self.assertIn(int(self.worker()), self.places())
+
+    def test_what_cannot_be_read_removes_nothing_and_fails_nothing(self) -> None:
+        self.make_foreign()
+        self.signal_master()
+        self.helper.PROC = self.root / "proc"
+
+        code, _out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 0)
+        self.assertTrue(self.shm.exists())
 
 
 @unittest.skipUnless(HAPROXY, "haproxy is not installed where the tests run")

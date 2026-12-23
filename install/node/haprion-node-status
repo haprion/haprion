@@ -12,6 +12,7 @@ import os
 import re
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -1565,7 +1566,14 @@ def runtime_info() -> tuple[bool, dict[str, Any]]:
 # the host's; a relative one is the master's working directory, which systemd
 # makes `/`. None when either cannot be read - unknown, not no.
 #
+# Mapped is not in use: a file another branch of HAProxy made (3.4's and 3.5's
+# formats differ) is mapped, refused with a warning in the log, and stays
+# mapped (measured 2026-12-23, 3.4.11 and 3.5.2). A worker that took the file
+# has its pid in one of the 64 places in the file's head, the same in both.
+#
 SHM_STATS_FILE = re.compile(r"^\s*shm-stats-file\s+(\S+)\s*(?:#.*)?$")
+SHM_PLACES_START = 24
+SHM_PLACES_END = SHM_PLACES_START + 64 * 8
 
 
 #
@@ -1690,6 +1698,16 @@ def shm_stats_path(config_text: str) -> str | None:
     return None
 
 
+def counting_workers(path: Path) -> set[int]:
+    """The pids holding a place in a shared counters file (`struct shm_stats_file_hdr`)."""
+
+    with path.open("rb") as handle:
+        head = handle.read(SHM_PLACES_END)
+    if len(head) < SHM_PLACES_END:
+        raise ValueError("the shared counters file is shorter than its head")
+    return {pid for pid, _heartbeat in struct.iter_unpack("=iI", head[SHM_PLACES_START:])}
+
+
 def shared_counters(
     pid: int | None, release: Path | None, proc: Path = Path("/proc")
 ) -> bool | None:
@@ -1701,12 +1719,12 @@ def shared_counters(
         if path is None:
             return False
         maps = (proc / str(pid) / "maps").read_text(encoding="utf-8", errors="replace")
+        for line in maps.splitlines():
+            fields = line.split(maxsplit=5)
+            if len(fields) == 6 and fields[1] == "rw-s" and fields[5] == path:
+                return pid in counting_workers(Path(path))
     except Exception:
         return None
-    for line in maps.splitlines():
-        fields = line.split(maxsplit=5)
-        if len(fields) == 6 and fields[1] == "rw-s" and fields[5] == path:
-            return True
     return False
 
 

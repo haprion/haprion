@@ -108,6 +108,7 @@ import os
 import re
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -265,6 +266,14 @@ UNAPPLIED = Path("/run/haprion-server-state.unapplied")
 WORKER_FILE = Path("/run/haprion-server-state.worker")
 RELOADING = Path("/run/haprion-server-state.reloading")
 PROC = Path("/proc")
+#
+# `shm-stats-file` in `global`, and where the file's head keeps the pids of the
+# workers counting in it (`struct shm_stats_file_hdr`): 64 places of a pid and a
+# heartbeat, the same in 3.4 and 3.5. `haprion-node-status` reads both alike.
+#
+SHM_STATS_FILE = re.compile(r"^\s*shm-stats-file\s+(\S+)\s*(?:#.*)?$")
+SHM_PLACES_START = 24
+SHM_PLACES_END = SHM_PLACES_START + 64 * 8
 # How long `after-reload` waits when it has no pid to wait for: the worker's
 # start-up, which is about 30 ms (measured).
 NO_PID_WAIT_SECONDS = 1.0
@@ -721,6 +730,61 @@ def put_back(replacing: str | None, *, accept_old: bool = False) -> bool:
     return not unapplied
 
 
+def shm_stats_path(config_text: str) -> Path | None:
+    section = None
+    for line in config_text.splitlines():
+        if line[:1] and not line[:1].isspace() and not line.startswith("#"):
+            section = line.split()[0]
+            continue
+        if section == "global":
+            found = SHM_STATS_FILE.match(line)
+            if found:
+                return Path("/") / found.group(1)
+    return None
+
+
+def drop_refused_counters() -> None:
+    """Remove the shared counters file when the worker that answers has refused it.
+
+    3.4 and 3.5 write the file in different formats. After a change of branch,
+    either way, the new worker maps the old file, refuses it with a warning
+    and counts for itself, and so does every worker after it: nothing would
+    carry over a reload again until somebody removed the file (measured
+    2026-12-23, 3.4.11 and 3.5.2). Removed here, the next reload makes a new
+    one. No reload is made for it: until the next one the status says that the
+    counters are not shared, which is so.
+
+    Only a file this worker has mapped and holds no place in. An old worker
+    still finishing its connections keeps the file it has open.
+    """
+
+    try:
+        path = shm_stats_path(config_files(running_root())[0].read_text(encoding="utf-8"))
+        pid = worker_pid(ask(["show info"]))
+        if path is None or pid is None:
+            return
+        maps = (PROC / pid / "maps").read_text(encoding="utf-8", errors="replace")
+        mapped = [line.split(maxsplit=5) for line in maps.splitlines()]
+        if not any(
+            len(row) == 6 and row[1] == "rw-s" and row[5] == str(path) for row in mapped
+        ):
+            return
+        with path.open("rb") as handle:
+            head = handle.read(SHM_PLACES_END)
+        if len(head) < SHM_PLACES_END:
+            return
+        places = struct.iter_unpack("=iI", head[SHM_PLACES_START:])
+        if int(pid) in {holder for holder, _heartbeat in places}:
+            return
+        path.unlink()
+        log(
+            f"{path} was made by another branch of HAProxy and is removed; "
+            "the counters are shared again from the next reload"
+        )
+    except (OSError, ValueError, Unavailable) as error:
+        log(f"the shared counters file could not be checked: {error}")
+
+
 def new_worker(replacing: str) -> bool:
     """Whether a worker other than `replacing` answers before the deadline."""
 
@@ -801,6 +865,7 @@ def command_reload() -> int:
             log(f"ERROR: kept states could not be put back: {error}")
             record_unapplied(read_wanted())
             WORKER_FILE.unlink(missing_ok=True)
+        drop_refused_counters()
         return 0
     finally:
         RELOADING.unlink(missing_ok=True)
@@ -810,7 +875,9 @@ def command_reload() -> int:
 def command_reapply() -> int:
     held = lock()
     try:
-        return 0 if put_back(None) else 1
+        kept = put_back(None)
+        drop_refused_counters()
+        return 0 if kept else 1
     except (OSError, Unavailable) as error:
         log(f"ERROR: kept states could not be put back: {error}")
         record_unapplied(read_wanted())
@@ -854,7 +921,9 @@ def command_after_reload() -> int:
             replacing = None
         else:
             replacing = saved
-        return 0 if put_back(replacing, accept_old=True) else 1
+        kept = put_back(replacing, accept_old=True)
+        drop_refused_counters()
+        return 0 if kept else 1
     except (OSError, Unavailable) as error:
         log(f"ERROR: kept states could not be put back: {error}")
         record_unapplied(read_wanted())

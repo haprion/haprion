@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,6 +25,15 @@ SCRIPT = Path(__file__).resolve().parents[1] / "install" / "node" / "haprion-nod
 PART = re.compile(r"^SHM_STATS_FILE = .*?(?=^#\n# A pool's own row)", re.DOTALL | re.MULTILINE)
 
 SHM = "/run/haproxy/stats.shm"
+
+
+def head(*pids: int, minor: int = 2) -> bytes:
+    """The head of a shared counters file these workers count in, as 3.4.11 writes it."""
+
+    places = [*pids, *[0] * (64 - len(pids))]
+    return struct.pack("=BB22x", 1, minor) + b"".join(struct.pack("=iI", pid, 7) for pid in places)
+
+
 MAPPED = (
     "5d1c2a000000-5d1c2a0b2000 r--p 00000000 fd:00 1048601                    /usr/sbin/haproxy\n"
     "73fcbdc79000-73fcbdc89000 rw-s 00000000 00:01 6092                       "
@@ -47,14 +57,22 @@ class WhatTheNodeSaysAboutItsCounters(unittest.TestCase):
     def setUp(self) -> None:
         found = PART.search(SCRIPT.read_text())
         assert found, "the function is no longer where the test extracts it from"
-        namespace: dict[str, Any] = {"re": re, "Path": Path}
+        namespace: dict[str, Any] = {"re": re, "Path": Path, "struct": struct}
         exec(found.group(0), namespace)  # noqa: S102 - the file under test, read from disk
         self.path = namespace["shm_stats_path"]
         self.shared = namespace["shared_counters"]
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
 
-    def node(self, config: str | None, maps: str | None, pid: int = 4242) -> bool | None:
+    def node(
+        self, config: str | None, maps: str | None, pid: int = 4242, file: bytes | None = None
+    ) -> bool | None:
+        """What the node says, with `SHM` standing for a file that holds `file`."""
+
+        shm = self.root / "stats.shm"
+        shm.write_bytes(head(4242) if file is None else file)
+        config = config and config.replace(SHM, str(shm))
+        maps = maps and maps.replace(SHM, str(shm))
         root = Path(tempfile.mkdtemp(dir=self.root))
         release = root / "releases" / "20261009-080943"
         release.mkdir(parents=True, exist_ok=True)
@@ -68,6 +86,17 @@ class WhatTheNodeSaysAboutItsCounters(unittest.TestCase):
 
     def test_the_worker_holding_the_named_file_keeps_its_counters(self) -> None:
         self.assertIs(self.node(CORE.format(path=SHM), MAPPED), True)
+
+    def test_a_file_the_worker_mapped_and_refused_is_no(self) -> None:
+        """Another branch of HAProxy made it: mapped, and no place in it (3.4.11, 3.5.2)."""
+
+        config = CORE.format(path=SHM)
+
+        self.assertIs(self.node(config, MAPPED, file=head(17, 23, minor=3)), False)
+        self.assertIs(self.node(config, MAPPED, file=head(17, 4242, minor=3)), True)
+
+    def test_a_file_without_its_head_is_unknown(self) -> None:
+        self.assertIsNone(self.node(CORE.format(path=SHM), MAPPED, file=b"\x01\x02"))
 
     def test_no_directive_means_no(self) -> None:
         self.assertIs(self.node(CORE.replace("    shm-stats-file {path}\n", ""), MAPPED), False)

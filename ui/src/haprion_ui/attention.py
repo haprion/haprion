@@ -832,14 +832,22 @@ def from_traffic_logs(nodes: Iterable[Any], *, now: datetime) -> list[Item]:
         # traffic is current can still have no findings collected: an empty
         # *Findings* list reads as no attacks (review 2026-11-05, T03).
         #
-        if node.waf_failed():
+        # A burst that is read out within minutes is left to the pages, as the
+        # traffic log's is above.
+        #
+        waf_stale = node.waf_stale_seconds(now=now)
+        if node.waf_failed() and not (
+            node.waf_behind() and waf_stale is not None and waf_stale <= LOG_STALE_SECONDS
+        ):
             items.append(
                 Item(
                     kind="logs",
                     severity="warning",
                     cluster=node.cluster,
                     subject=node.node,
-                    message=f"WAF findings not collected ({node.waf_outcome})",
+                    message="WAF findings behind"
+                    if node.waf_behind()
+                    else f"WAF findings not collected ({node.waf_outcome})",
                     since=node.waf_last_success,
                     link="/waf",
                 )

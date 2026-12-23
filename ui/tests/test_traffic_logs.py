@@ -817,6 +817,9 @@ class TheTrafficLogPage(LoginTestCase):
         page = self.page(now=NOW)
         self.assertIn("WAF findings not collected (ssh)", page)
         self.assertIn("last collected 2.0 h ago", page)
+        meta = self.root / "alpha--node-a.meta.json"
+        meta.write_text(meta.read_text().replace('"ssh"', '"behind"'))
+        self.assertIn("WAF findings behind", self.page(now=NOW))
 
     def test_the_warning_is_drawn_alone_for_the_page_to_ask_again(self) -> None:
         #

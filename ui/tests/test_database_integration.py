@@ -4117,8 +4117,9 @@ class ARealDatabase(unittest.TestCase):
                 # The place in the file is lost, as after a stop between the two.
                 traffic_collector._database_checkpoint(config, part).unlink()
                 _ingest_part(config, connection, target, part, None, window)
+                # The new one twice in one part, which is one error (review 26-12-23, R50).
                 with part.open("a") as more:
-                    more.write(error(2))
+                    more.write(error(2) * 2)
                 _ingest_part(config, connection, target, part, None, window)
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection, connection.cursor() as cursor:
             cursor.execute(
@@ -10812,8 +10813,12 @@ class MetricsListsWhatTheNodesServeNow(unittest.TestCase):
                 ("mgd-shop-web", now - timedelta(hours=2)),
                 ("mgd-shop-web", now - timedelta(minutes=3)),
                 ("web", now - timedelta(seconds=40)),
+                #
+                # Two polls within the minute (review 26-12-23, R48).
+                #
+                ("gone", now - timedelta(seconds=40)),
                 ("web", now - timedelta(seconds=20)),
-                ("db", now - timedelta(seconds=21)),
+                ("db", now - timedelta(seconds=20)),
             ],
         )
 
@@ -10825,7 +10830,7 @@ class MetricsListsWhatTheNodesServeNow(unittest.TestCase):
             "stopped",
             [
                 ("old", now - timedelta(days=2)),
-                ("web", now - timedelta(hours=5, seconds=10)),
+                ("web", now - timedelta(hours=5)),
                 ("db", now - timedelta(hours=5)),
             ],
         )
@@ -10977,6 +10982,39 @@ class ARenamedBackendKeepsItsHistory(unittest.TestCase):
                     continue
                 total += value if up < up_before else value - before
         return total
+
+    def test_a_name_taken_again_within_the_hour_keeps_what_it_did_before(self) -> None:
+        """Review 26-12-23, R49: the whole hour of the rename was left out of the long windows."""
+
+        cluster = "aliased-soon"
+        hour = self.rename_hour
+        rows = [
+            *(("old", hour + timedelta(minutes=minute), 100 + minute * 60, 7 * minute)
+              for minute in range(5, 25, 5)),
+            *(("new", hour + timedelta(minutes=minute), minute * 60, 3 * minute)
+              for minute in range(25, 60, 5)),
+            *(("old", hour + timedelta(minutes=minute), minute, 1000 * minute)
+              for minute in range(40, 60, 5)),
+        ]  # fmt: skip
+        with self.connect() as connection, connection.cursor() as cursor:
+            for name, at, uptime, total in rows:
+                cursor.execute(
+                    "insert into metric_backend_member (cluster, node, backend, member, "
+                    "observed_at, uptime_sec, req_tot) values (%s, 'a', %s, 'BACKEND', %s, %s, %s)",
+                    (cluster, name, at, uptime, total),
+                )
+        read: dict[str, Any] = {
+            "cluster": cluster,
+            "backend": "new",
+            "since": self.now - timedelta(days=3),
+            "until": self.now,
+            "earlier": [db.EarlierName("old", hour + timedelta(minutes=35))],
+        }
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            total = db.read_backend_totals(connection, **read).totals[0].value
+            series = db.read_backend_series(connection, width=timedelta(hours=1), **read)
+        self.assertEqual(total, 7 * 15 + 3 * 30)
+        self.assertEqual(sum(one.counters.get("req_tot") or 0 for one in series), total)
 
     def test_the_new_name_reads_the_old_ones_history_and_counts_it_once(self) -> None:
         earlier = [db.EarlierName("old", self.reused_at)]

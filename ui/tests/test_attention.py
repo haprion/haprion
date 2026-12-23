@@ -719,6 +719,24 @@ class TheLogsComeOnlyWhenSomebodyIsWanted(unittest.TestCase):
             ],
         )
 
+    def test_a_journal_behind_is_listed_once_it_has_lasted(self) -> None:
+        """Review 26-12-23, R46."""
+
+        self.assertEqual(
+            self.messages(
+                self.freshness(
+                    waf_outcome="behind", waf_last_success=self.NOW - timedelta(minutes=2)
+                ),
+                self.freshness(
+                    node="node-b",
+                    waf_outcome="behind",
+                    waf_last_success=self.NOW - timedelta(minutes=9),
+                ),
+                self.freshness(node="node-c", waf_outcome="behind", waf_last_success=None),
+            ),
+            ["WAF findings behind", "WAF findings behind"],
+        )
+
     def test_a_node_whose_import_waits_for_the_database_budget_is_listed(self) -> None:
         """Review 2026-11-05, T05: today's logs stay in the manager's copy, not in the database."""
 

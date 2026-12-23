@@ -389,15 +389,6 @@ def read_frontend_series(
         return _changed_intervals(cursor.fetchall(), STORED_DELTAS)
 
 
-#
-# What counts as the cluster's newest poll: every row within this of the
-# newest one. A poll writes all of a cluster's rows within a few seconds
-# (measured at 2-3 s for a whole pass), so a minute holds one poll and never the
-# one before it at the shortest interval the poller allows (10 s plus the pass).
-#
-NEWEST_POLL = timedelta(minutes=1)
-
-
 def _active(table: str) -> sql.Composed:
     """The rows of the cluster's newest poll inside the window (2026-10-06).
 
@@ -406,6 +397,11 @@ def _active(table: str) -> sql.Composed:
     readings are the newest poll's rather than the last minute's by the clock,
     so a poller that has stopped leaves the page as it last was instead of
     empty - an outage is the moment this page is opened.
+
+    One poll is one instant: `record_metric_samples` writes all of a cluster's rows
+    in one transaction, whose time they carry. Everything within a minute of
+    the newest row was three polls, and a backend just taken away stood beside
+    the one that replaced it (review 26-12-23, R48).
     """
 
     #
@@ -414,7 +410,7 @@ def _active(table: str) -> sql.Composed:
     # finds nothing. `coalesce` evaluates its second argument only then.
     #
     return sql.SQL(
-        "{table}.observed_at >= coalesce("
+        "{table}.observed_at = coalesce("
         "    (select max(recent.observed_at) from {table} as recent "
         "      where recent.cluster = %(cluster)s "
         "        and recent.observed_at >= greatest(%(since)s, %(until)s - interval '10 minutes') "
@@ -422,7 +418,7 @@ def _active(table: str) -> sql.Composed:
         "    (select max(newest.observed_at) from {table} as newest "
         "      where newest.cluster = %(cluster)s "
         "        and newest.observed_at >= %(since)s and newest.observed_at <= %(until)s)"
-        ") - %(newest_poll)s"
+        ")"
     ).format(table=sql.Identifier(table))
 
 
@@ -462,7 +458,7 @@ def read_cluster_frontends(
                 "   and observed_at >= %(since)s and observed_at <= %(until)s and {active} "
                 " group by frontend order by frontend"
             ).format(active=_active("metric_frontend")),
-            {"cluster": cluster, "since": since, "until": until, "newest_poll": NEWEST_POLL},
+            {"cluster": cluster, "since": since, "until": until},
         )
         return [(row[0], bool(row[1])) for row in cursor.fetchall()]
 
@@ -500,7 +496,7 @@ def read_cluster_backends(
                 "   and observed_at >= %(since)s and observed_at <= %(until)s and {active} "
                 " order by backend"
             ).format(active=_active("metric_backend_member"), which=which),
-            {"cluster": cluster, "since": since, "until": until, "newest_poll": NEWEST_POLL},
+            {"cluster": cluster, "since": since, "until": until},
         )
         return [row[0] for row in cursor.fetchall()]
 
@@ -646,10 +642,21 @@ def _hour_pieces(
     reads a renamed backend's earlier names too (`metric_backend_alias`) has
     several series in one hour on one node, and an edge matched by node alone
     would read each of their raw rows once per series.
+
+    A backend's earlier name ends at its cutoff, and an hour row that goes past
+    it is an edge as the range's own are (review 26-12-23, R49): `raw_scope`
+    reads the part before.
     """
 
     key = sql.Identifier("backend" if hours == "metric_backend_hour_delta" else "frontend")
     names = _deltas(hours)
+    whole = "{at}first_previous_at >= %(after)s and {at}last_observed_at <= %(until)s"
+    if hours == "metric_backend_hour_delta":
+        whole += (
+            " and exists (select 1 from "
+            "unnest(%(backends)s::text[], %(cutoffs)s::timestamptz[]) as h(name, cutoff) "
+            "where h.name = {at}series and {at}last_observed_at < coalesce(h.cutoff, 'infinity'))"
+        )
 
     deltas = sql.SQL(", ").join(
         sql.SQL("{delta}, {span}").format(
@@ -666,7 +673,7 @@ def _hour_pieces(
         "       and hour <= %(until)s"
         "), pieces as ("
         "    select * from hours "
-        "     where first_previous_at >= %(after)s and last_observed_at <= %(until)s"
+        "     where {whole}"
         "    union all "
         "    select edge.node, part.observed_at, false, part.previous_at, part.observed_at, "
         "           part.restarted, 1, extract(epoch from part.observed_at - part.previous_at), "
@@ -683,9 +690,11 @@ def _hour_pieces(
         "             and observed_at > %(after)s and observed_at <= %(until)s"
         "      ) as part "
         "     where not edge.crossing "
-        "       and not (edge.first_previous_at >= %(after)s and edge.last_observed_at <= %(until)s)"
+        "       and not ({edge_whole})"
         ") "
     ).format(
+        whole=sql.SQL(whole.format(at="")),
+        edge_whole=sql.SQL(whole.format(at="edge.")),
         deltas=deltas,
         key=key,
         hours=sql.Identifier(hours),
@@ -772,9 +781,10 @@ FRONTEND_HELD = sql.SQL("cluster = %(cluster)s and frontend = %(frontend)s and o
 #
 # A backend and its earlier names (`metric_backend_alias`): each name in
 # `%(backends)s` counts only before its own cutoff in `%(cutoffs)s` - null for
-# the current name and for one nobody has taken again. An hour row counts only
-# when the whole hour lies before the cutoff, so a name taken again within the
-# hour is never drawn into the card that renamed it.
+# the current name and for one nobody has taken again. An hour row is read when
+# its hour begins before the cutoff, and counts whole only when all of it lies
+# there (`_hour_pieces`), so a name taken again within the hour is never drawn
+# into the card that renamed it.
 #
 # The names are also named outside the `exists` (26-11-14): inside it alone,
 # the planner could not reach the read index (cluster, backend, member,
@@ -793,7 +803,7 @@ _HISTORY = (
 BACKEND_SCOPE = sql.SQL(_HISTORY.format(before="observed_at <"))
 
 
-BACKEND_HOUR_SCOPE = sql.SQL(_HISTORY.format(before="hour + interval '1 hour' <="))
+BACKEND_HOUR_SCOPE = sql.SQL(_HISTORY.format(before="hour <"))
 
 
 def _frontend_totals(

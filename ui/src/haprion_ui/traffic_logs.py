@@ -396,6 +396,11 @@ class Freshness:
     def waf_failed(self) -> bool:
         return self.waf_outcome is not None and self.waf_outcome != "ok"
 
+    def waf_behind(self) -> bool:
+        """The journal is read, and holds more than has been stored yet (review 26-12-23, R46)."""
+
+        return self.waf_outcome == "behind"
+
     def waf_stale_seconds(self, *, now: datetime) -> float | None:
         if self.waf_last_success is None:
             return None

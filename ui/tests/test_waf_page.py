@@ -811,6 +811,11 @@ class ThePage(EditorTestCase):
         self.assertIn("WAF findings from node-a are not collected (ssh)", findings)
         self.assertIn("incomplete", findings)
         self.assertNotIn("not collected", exceptions)
+        behind = traffic_logs.Reading((), (replace(node, waf_outcome="behind"),), 0, False)
+        with mock.patch("haprion_ui.traffic_logs.read_freshness", return_value=behind):
+            findings = client.get("/waf").text
+        self.assertIn("WAF findings from node-a are still being collected.", findings)
+        self.assertNotIn("not collected", findings)
         clean = traffic_logs.Reading(
             (),
             (traffic_logs.Freshness("alpha", "node-a", SEEN, SEEN, "ok", waf_outcome="ok"),),

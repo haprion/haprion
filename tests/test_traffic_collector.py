@@ -2609,6 +2609,49 @@ class WafJournalCollectorTests(unittest.TestCase):
         self.assertEqual(meta["waf_outcome"], "ok")
         self.assertEqual(meta["waf_last_success"], NOW.isoformat())
 
+    def test_a_journal_with_more_to_read_is_behind_until_its_end(self) -> None:
+        """Review 26-12-23, R46: a page a minute was marked current with a backlog behind it."""
+
+        more = waf_response(engine_line(), eof=False)
+        reset = b'{"cursor":"","eof":true,"reset":true,"sent":0}\n'
+        for answer, outcome in ((more, "behind"), (reset, "behind"), (waf_response(), "ok")):
+            with self.subTest(outcome=outcome):
+                code, _errors, _ = self.collect_with(lambda _t, _c, said=answer: said)
+                self.assertEqual(code, 0)
+                meta = json.loads((self.mirror / "alpha--node-a.meta.json").read_text())
+                self.assertEqual(meta["waf_outcome"], outcome)
+                self.assertEqual(
+                    meta["waf_last_success"], NOW.isoformat() if outcome == "ok" else None
+                )
+
+    def test_a_position_that_cannot_be_written_is_its_own_node_s_failure(self) -> None:
+        """Review 26-12-23, R47: it ended the import for the nodes after it."""
+
+        node_b = NodeTarget("alpha", "node-b", "node-b.example.com")
+        configured = dataclasses.replace(self.config, nodes=(self.target, node_b))
+        pages = []
+        for target in configured.nodes:
+            row = _waf_row("alpha", target.node, WAF_AT, journal_cursor(1), engine_line())
+            assert row is not None
+            pages.append((target, WafPage(journal_cursor(1), False, (row,), 0)))
+        replaced = traffic_collector._replace
+
+        def full(path: Path, content: bytes, mode: int) -> None:
+            if "node-a" in path.name:
+                raise OSError(28, "No space left on device")
+            replaced(path, content, mode)
+
+        connection: Any = _Connection()
+        with (
+            patch("haprion.traffic_collector._database_days", return_value=frozenset()),
+            patch("haprion.traffic_collector._database_window", return_value=None),
+            patch("haprion.traffic_collector._replace", side_effect=full),
+        ):
+            _, _, failed = traffic_collector._ingest_waf_pages(configured, connection, pages)
+        self.assertEqual(list(failed), [self.target])
+        self.assertIn("No space left", failed[self.target])
+        self.assertTrue((self.staging / ".alpha--node-b.waf-cursor").exists())
+
     def test_a_later_traffic_run_keeps_the_last_word_on_the_journal(self) -> None:
         def broken(_target: NodeTarget, _cursor: str) -> bytes:
             raise SSHError("SSH request failed with exit 65")

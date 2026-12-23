@@ -1309,7 +1309,12 @@ def _store_errors(
             ([row[3] for row in rows], [row[0] for row in rows]),
         )
         stored = {(at, bytes(event)) for at, event in cursor.fetchall()}
-    rows = [row for row in rows if (row[3], bytes(row[0])) not in stored]
+    #
+    # And each once: the same record twice in one part was counted twice, and
+    # stored once (review 26-12-23, R50).
+    #
+    fresh = {(row[3], bytes(row[0])): row for row in rows}
+    rows = [row for key, row in fresh.items() if key not in stored]
     minutes: dict[datetime, list[tuple[Any, ...]]] = {}
     for row in rows:
         minutes.setdefault(row[3].replace(second=0, microsecond=0), []).append(row)
@@ -1887,6 +1892,15 @@ class WafPage:
     reset: bool
     rows: tuple[tuple[Any, ...], ...]
     skipped: int
+    #
+    # Whether the journal holds more after this page: the findings stored are
+    # then not all there are, whatever this run managed (review 26-12-23, R46).
+    #
+    eof: bool = True
+
+    @property
+    def outcome(self) -> str:
+        return "ok" if self.eof and not self.reset else "behind"
 
 
 WafFetch = Callable[[NodeTarget, str], bytes]
@@ -2376,7 +2390,13 @@ def _parse_waf_response(raw: bytes, target: NodeTarget) -> WafPage:
             continue
         if row is not None:
             rows.append(row)
-    return WafPage(cursor=cursor, reset=header["reset"], rows=tuple(rows), skipped=skipped)
+    return WafPage(
+        cursor=cursor,
+        reset=header["reset"],
+        rows=tuple(rows),
+        skipped=skipped,
+        eof=header["eof"],
+    )
 
 
 def fetch_waf(config: CollectorConfig, target: NodeTarget, fetch: WafFetch) -> WafPage:
@@ -2437,7 +2457,8 @@ def _ingest_waf_pages(
 ) -> tuple[int, int, dict[NodeTarget, str]]:
     """One transaction per node, as the traffic log has: a refusal for one node
     is that node's, and the nodes after it are stored and move their cursors
-    (review 2026-11-05, T03)."""
+    (review 2026-11-05, T03). So is a cursor that cannot be written; the rows
+    before it are stored, and are not stored twice when they are read again."""
 
     skipped = 0
     expired = 0
@@ -2452,6 +2473,8 @@ def _ingest_waf_pages(
             failed[target] = f"WAF import failed: {_database_reason(exc)}"
             with contextlib.suppress(psycopg.Error):
                 connection.rollback()
+        except (CollectorError, OSError) as exc:
+            failed[target] = f"WAF import failed: {exc}"
     return skipped, expired, failed
 
 
@@ -2609,7 +2632,8 @@ def collect(
             # journal cannot be read is still a node whose traffic is current.
             #
             try:
-                return _NodeRun(problem, waf=fetch_waf(config, target, selected_waf))
+                page = fetch_waf(config, target, selected_waf)
+                return _NodeRun(problem, waf=page, waf_outcome=page.outcome)
             except (CollectorError, OSError) as exc:
                 return _NodeRun(problem, waf_problem=str(exc), waf_outcome=_failure_outcome(exc))
 

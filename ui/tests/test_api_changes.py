@@ -568,9 +568,16 @@ class ATokenNameThatFillsTheField(ChangesTestCase):
 class RemovingAnObject(ChangesTestCase):
     def test_a_published_object_is_saved_for_removal_as_the_page_does(self) -> None:
         client = self.editor()
-        csrf = self.token(client)
+        shown = client.get("/proxies/alpha/shop/remove").text
+        form = shown[shown.index('action="/proxies/alpha/shop/remove"') :]
         page = client.post(
-            "/proxies/alpha/shop/remove", data={"csrf_token": csrf}, follow_redirects=False
+            "/proxies/alpha/shop/remove",
+            data=dict(
+                re.findall(
+                    r'type="hidden" name="(\w+)" value="([^"]*)"', form[: form.index("</form>")]
+                )
+            ),
+            follow_redirects=False,
         )
         self.assertEqual(page.status_code, 303)
         by_page = self.changes.pop()

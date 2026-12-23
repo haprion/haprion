@@ -282,7 +282,10 @@ class EditorTestCase(LoginTestCase):
         return client.post(path, data=data, follow_redirects=False)
 
     def shown(self, path: str) -> str:
-        """The fingerprint the page at `path` carries: the stored object as the cache holds it."""
+        """The fingerprint the page at `path` carries: the stored object as the cache holds it.
+
+        A saved rename's is the object it renames (review 26-12-23, R36).
+        """
 
         found = re.fullmatch(r"/proxies/alpha/([^/]+)/(?:edit|advanced)", path)
         if found is None:
@@ -292,7 +295,9 @@ class EditorTestCase(LoginTestCase):
             for row in db.cluster_objects(cast(Any, None))
             for entry in (row.result or {}).get("objects", ())
         }
-        return editor_module.fingerprint(documents.get(found[1]))
+        work = self.draft if self.draft and self.draft.object_id == found[1] else None
+        renames = work.replaces if work is not None and work.replaces in documents else None
+        return editor_module.fingerprint(documents.get(renames or found[1]))
 
 
 class ReachingTheEditor(EditorTestCase):
@@ -861,6 +866,30 @@ class SavingADraft(EditorTestCase):
 
         self.assertEqual(answer.status_code, 400)
         self.assertEqual(self.saved, [])
+
+    def test_a_new_object_may_not_take_the_name_of_somebody_s_draft(self) -> None:
+        """Review 26-12-23, R38: it was saved beside the draft, which then hid it."""
+
+        for stage in ("draft", "saved"):
+            for action in ("draft", "save"):
+                with self.subTest(stage=stage, action=action):
+                    self.draft = ProxyDraft(
+                        cluster="alpha",
+                        object_id="bazaar",
+                        yaml=SHOP.replace("name: shop", "name: bazaar"),
+                        base_version=12,
+                        base_hash=COMMIT,
+                        revision=1,
+                        updated_by="operator",
+                        updated_at=OBSERVED,
+                        deleted=False,
+                        stage=stage,
+                    )
+                    answer = self.submit(
+                        self.editor(), "/proxies/alpha/new", action=action, name="bazaar"
+                    )
+                    self.assertIn("bazaar is already taken in this cluster", answer.text)
+                    self.assertEqual(self.saved, [])
 
     def test_a_revision_somebody_else_moved_is_refused(self) -> None:
         self.conflict = True
@@ -1434,6 +1463,50 @@ class WhatThePageShowed(EditorTestCase):
 
         self.assertEqual(answer.status_code, 303)
         self.assertEqual(self.saved[0]["base_hash"], LATER)
+
+    def test_a_rename_reopened_is_held_to_the_object_it_renames(self) -> None:
+        """Review 26-12-23, R36: nothing is stored under the new name, so a publish of the
+        original in between was written over without a word."""
+
+        self.draft = ProxyDraft(
+            cluster="alpha",
+            object_id="bazaar",
+            yaml=SHOP.replace("name: shop", "name: bazaar"),
+            base_version=12,
+            base_hash=COMMIT,
+            revision=4,
+            updated_by="operator",
+            updated_at=OBSERVED,
+            deleted=False,
+            stage="saved",
+            replaces="shop",
+        )
+        client = self.editor()
+        shown = re.search(
+            r'name="object_fingerprint" value="([0-9a-f]*)"',
+            client.get("/proxies/alpha/bazaar/edit").text,
+        )
+        self.assertEqual(shown and shown[1], editor_module.fingerprint(SHOP))
+        fields = {"action": "save", "name": "bazaar", "saved_revision": "4"}
+        later = objects_at(LATER, shop=SHOP_9090)
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=[later]):
+            answer = self.submit(
+                client,
+                "/proxies/alpha/bazaar/edit",
+                object_fingerprint=shown[1] if shown else "",
+                **fields,
+            )
+        self.assertIn("shop was changed by a publish after this page was opened", answer.text)
+        self.assertEqual(self.saved, [])
+
+        saved = self.submit(
+            client,
+            "/proxies/alpha/bazaar/edit",
+            object_fingerprint=shown[1] if shown else "",
+            **fields,
+        )
+        self.assertEqual(saved.status_code, 303)
+        self.assertEqual(self.saved[0]["replaces"], "shop")
 
     def test_an_object_removed_meanwhile_is_not_written_back(self) -> None:
         client = self.editor()
@@ -2160,6 +2233,15 @@ class RemovingAnObject(EditorTestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def confirmed(self, client: Any) -> dict[str, str]:
+        """The removal page's own form, as the button sends it."""
+
+        page = client.get("/proxies/alpha/shop/remove").text
+        form = page[page.index('action="/proxies/alpha/shop/remove"') :]
+        return dict(
+            re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', form[: form.index("</form>")])
+        )
+
     def test_the_page_says_what_will_happen_and_writes_nothing(self) -> None:
         page = self.editor().get("/proxies/alpha/shop/remove")
 
@@ -2203,9 +2285,7 @@ class RemovingAnObject(EditorTestCase):
         client = self.editor()
 
         answer = client.post(
-            "/proxies/alpha/shop/remove",
-            data={auth.CSRF_FIELD: self.token(client)},
-            follow_redirects=False,
+            "/proxies/alpha/shop/remove", data=self.confirmed(client), follow_redirects=False
         )
 
         self.assertEqual(answer.status_code, 303)
@@ -2219,13 +2299,48 @@ class RemovingAnObject(EditorTestCase):
     def test_the_draft_it_writes_says_the_object_should_go(self) -> None:
         client = self.editor()
         client.post(
-            "/proxies/alpha/shop/remove",
-            data={auth.CSRF_FIELD: self.token(client)},
-            follow_redirects=False,
+            "/proxies/alpha/shop/remove", data=self.confirmed(client), follow_redirects=False
         )
 
         self.assertEqual(len(self.saved), 1)
         self.assertTrue(self.saved[0]["deleted"])
+
+    def test_work_the_page_did_not_show_is_not_thrown_away(self) -> None:
+        """Review 26-12-23, R37: a draft or a save made after it was opened went with the object."""
+
+        client = self.editor()
+        shown = self.confirmed(client)
+
+        def refused() -> None:
+            answer = client.post("/proxies/alpha/shop/remove", data=shown, follow_redirects=False)
+            self.assertEqual(answer.status_code, 409)
+            self.assertIn("changed after this page was opened", answer.text)
+            self.assertEqual(self.saved, [])
+
+        with mock.patch(
+            "haprion_ui.db.cluster_objects", return_value=[objects_at(LATER, shop=SHOP_9090)]
+        ):
+            refused()
+        for stage in ("draft", "saved"):
+            with self.subTest(stage=stage):
+                self.draft = ProxyDraft(
+                    cluster="alpha",
+                    object_id="shop",
+                    yaml=SHOP_9090,
+                    base_version=12,
+                    base_hash=COMMIT,
+                    revision=7,
+                    updated_by="somebody",
+                    updated_at=OBSERVED,
+                    deleted=False,
+                    stage=stage,
+                )
+                refused()
+
+        answer = client.post(
+            "/proxies/alpha/shop/remove", data=self.confirmed(client), follow_redirects=False
+        )
+        self.assertEqual(answer.status_code, 303)
 
     def test_a_form_without_its_token_writes_nothing(self) -> None:
         client = self.editor()

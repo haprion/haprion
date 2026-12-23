@@ -59,7 +59,9 @@ from haprion_ui.editor_flow import (
     editor_submit,
     lookup_again,
     moved_dns_servers,
+    removal_basis,
     removal_submit,
+    state_reading,
 )
 from haprion_ui.object_reading import read_object, served_as_written
 from haprion_ui.path_question import path_question
@@ -897,6 +899,8 @@ def build_router(config: Config) -> APIRouter:
                 back="/proxies",
             )
         token = request.cookies.get(auth.SESSION_COOKIE, "")
+        with request.app.state.pool.connection() as connection:
+            work = settled_work(connection, cluster, name, state_reading(state))
         takeovers = removal_takeovers(request, state, cluster, name)
         taken = {takeover.hostname for takeover in takeovers}
         return TEMPLATES.TemplateResponse(
@@ -908,6 +912,7 @@ def build_router(config: Config) -> APIRouter:
                 "csrf_token": auth.csrf_token(token),
                 "cluster": cluster,
                 "name": name,
+                "basis": removal_basis(state, work, name),
                 "takeovers": takeovers,
                 "stopped": [name for name in stored.hostnames if name not in taken],
                 "section": "proxies",
@@ -921,9 +926,17 @@ def build_router(config: Config) -> APIRouter:
         request: Request,
         cluster: str,
         name: str,
+        object_fingerprint: Annotated[str, Form(max_length=64)] = "",
+        saved_revision: Annotated[str, Form(max_length=16)] = "",
+        expected_revision: Annotated[str, Form(max_length=16)] = "",
         csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
     ) -> Response:
-        return removal_submit(request, config, cluster, name, csrf_token)
+        basis = {
+            "object_fingerprint": object_fingerprint,
+            "saved_revision": saved_revision,
+            "expected_revision": expected_revision,
+        }
+        return removal_submit(request, config, cluster, name, csrf_token, basis)
 
     #
     # The advanced config dialog's *Check* and *Save* (Fas 17, B223). Answered

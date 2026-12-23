@@ -29,6 +29,8 @@
   </ul>
   <form method="post" action="/proxies/{{ cluster }}/{{ name }}/remove" class="editor-actions editor-submit">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% for field, value in basis.items() %}<input type="hidden" name="{{ field }}" value="{{ value }}">
+    {% endfor %}
     <div class="form-buttons"><a class="secondary-button" href="/proxies/{{ cluster }}/{{ name }}">Keep it</a><button type="submit" class="danger-button">Save the removal</button></div>
   </form>
 </div>

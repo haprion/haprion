@@ -89,6 +89,7 @@ from haprion_ui.saved_work import (
     ObjectWork,
     earlier_document,
     reading_head,
+    renamed_from,
     saved_network_rows,
     settled_changes,
     settled_draft,
@@ -650,7 +651,7 @@ def editor_page(
             form = editor_module.ObjectForm(
                 **_form_defaults(fields),
                 saved_revision=str(work.saved.revision) if work.saved is not None else "",
-                object_fingerprint=editor_module.fingerprint(stored.document if stored else None),
+                object_fingerprint=stored_fingerprint(state, work, name)[1],
             )
         except ValidationError as exc:
             #
@@ -661,7 +662,7 @@ def editor_page(
             form = editor_module.ObjectForm(
                 **_form_defaults(dict(preview_module.DEFAULTS, name=name)),
                 saved_revision=str(work.saved.revision) if work.saved is not None else "",
-                object_fingerprint=editor_module.fingerprint(stored.document if stored else None),
+                object_fingerprint=stored_fingerprint(state, work, name)[1],
             )
             unexpressible = ".".join(str(part) for part in exc.errors()[0]["loc"])
         draft_revision = str(work.draft.revision) if work.draft is not None else ""
@@ -990,6 +991,19 @@ def published_document(state: Any, name: str | None) -> str:
     return stored.document if stored is not None else ""
 
 
+def stored_fingerprint(state: EditorState, work: ObjectWork, name: str) -> tuple[str, str]:
+    """The published object a page about `name` shows, and what tells whether it moved since.
+
+    A rename that is not published yet is the old object under a new name: it
+    is the old one a publish may change meanwhile, and nothing is stored under
+    the new (review 26-12-23, R36).
+    """
+
+    held = renamed_from(work, name, (view.name for view in state.stored)) or name
+    stored = next((view.document for view in state.stored if view.name == held), None)
+    return held, editor_module.fingerprint(stored)
+
+
 def object_moved(state: Any, row: db.ProxyDraft) -> bool:
     """Whether the object this row changes was published differently after the row was written.
 
@@ -1253,8 +1267,23 @@ def editor_submit(
     # Answered with the form as submitted, and with the object as it now is, so
     # pressing save again is a decision rather than the same accident.
     #
+    with request.app.state.pool.connection() as connection:
+        work = settled_work(connection, cluster, object_id, state_reading(state))
+    if not name:
+        #
+        # Whatever stage it is at: a draft hides the saved change under it, so
+        # saving beside one lost the new object's page (review 26-12-23, R38).
+        #
+        if work.top is not None:
+            return refusal_page(
+                request,
+                config,
+                f"{object_id} is already taken in this cluster, as a proxy or as a draft.",
+                back=proxy_path(cluster, "new"),
+            )
+        work = ObjectWork()
     shown = next((view for view in state.stored if view.name == name), None) if name else None
-    current = editor_module.fingerprint(shown.document if shown else None)
+    held, current = stored_fingerprint(state, work, name) if name else ("", "")
     if form.object_fingerprint != current:
         return editor_page(
             request,
@@ -1264,7 +1293,7 @@ def editor_submit(
             form,
             draft_revision=form.expected_revision,
             notice=(
-                f"{name} was changed by a publish after this page was opened, so nothing "
+                f"{held or object_id} was changed by a publish after this page was opened, so nothing "
                 "was saved. Saving this form now replaces that change; to keep it, open the "
                 "proxy again."
             ),
@@ -1272,10 +1301,6 @@ def editor_submit(
             object_fingerprint=current,
         )
 
-    with request.app.state.pool.connection() as connection:
-        work = (
-            settled_work(connection, cluster, name, state_reading(state)) if name else ObjectWork()
-        )
     #
     # A draft this page did not show (XX07). It was started on top of the saved
     # change after the page was opened, and a Save that moved the saved change
@@ -1661,8 +1686,23 @@ def removal_bookkeeping(
     return {"removed_backends": written} if written else {}
 
 
+def removal_basis(state: EditorState, work: ObjectWork, name: str) -> dict[str, str]:
+    """What the removal page showed: the object, its saved change and its draft, as it carries them."""
+
+    return {
+        "object_fingerprint": stored_fingerprint(state, work, name)[1],
+        "saved_revision": str(work.saved.revision) if work.saved is not None else "",
+        "expected_revision": str(work.draft.revision) if work.draft is not None else "",
+    }
+
+
 def removal_submit(
-    request: Request, config: Config, cluster: str, name: str, csrf_token: str
+    request: Request,
+    config: Config,
+    cluster: str,
+    name: str,
+    csrf_token: str,
+    basis: Mapping[str, str],
 ) -> Response:
     """Save the removal of one object, for the next publish (B257).
 
@@ -1671,6 +1711,10 @@ def removal_submit(
     generated from it leaves with it. `deleted` is what the row says: not
     that somebody abandoned an edit, but that they decided the object should
     go.
+
+    `basis` is what the page carried (`removal_basis`): work on the object
+    begun or saved by somebody since is not thrown away by a page that never
+    showed it (review 26-12-23, R37).
     """
 
     session = current_session(request)
@@ -1702,6 +1746,15 @@ def removal_submit(
 
     with request.app.state.pool.connection() as connection:
         existing = settled_work(connection, cluster, name, state_reading(state))
+    if basis != removal_basis(state, existing, name):
+        return refusal_page(
+            request,
+            config,
+            f"{name} was changed after this page was opened, so its removal was not saved.",
+            back=proxy_path(cluster, name, "remove"),
+            status_code=409,
+        )
+    with request.app.state.pool.connection() as connection:
         #
         # A removal is finished work, so it is a saved change (B257). A
         # draft over the object goes with it, as the removal replaced the

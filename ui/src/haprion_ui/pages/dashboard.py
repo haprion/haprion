@@ -562,6 +562,10 @@ def build_router(config: Config) -> APIRouter:
         Not kept by the poller, as a version's own changes are: every publish
         gives every older version another answer. A comparison that cannot be
         had is said and stops nothing: *Publish this version* works without it.
+
+        `base` is the version the question on the Versions page names. Where
+        another has been published since, its changes would be shown under the
+        wrong name, so that is said instead.
         """
 
         session = current_session(request)
@@ -579,7 +583,10 @@ def build_router(config: Config) -> APIRouter:
         if version is None or base is None:
             return HTMLResponse("Not found", status_code=404)
         comparison, problem = None, ""
+        asked_from = request.query_params.get("base", base.expected_commit)
         try:
+            if asked_from != base.expected_commit:
+                raise CompareError(f"{base.version} has been published since. Reload the page.")
             comparison = version_changes_view.compared(
                 ask_comparison(cluster, base.expected_commit, commit),
                 back=version.number < base.number,

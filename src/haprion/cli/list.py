@@ -112,7 +112,7 @@ def _compared(writer: TextIO, cluster_id: str, repo: Path, commit: str, field: F
     base = current_version(repo).commit if target is None else target.hash
     try:
         found = version_compare.compare(repo, base, commit)
-    except version_compare.NotAVersion as exc:
+    except (version_compare.NotAVersion, ValueError) as exc:
         raise CallerError(
             f"the published version cannot be compared with: {exc}.", exit_code=exit_codes.REFUSED
         ) from exc

@@ -15,6 +15,7 @@ from fastapi import Request
 
 from haprion_ui import dashboard, db, health, history, network, objects, proxies
 from haprion_ui.config import Config
+from haprion_ui.published import version as published_version
 from haprion_ui.reading import (
     HISTORY_SOURCE,
     INVENTORY_SOURCE,
@@ -39,10 +40,21 @@ class ObjectReading:
 
 
 def served_as_written(reading: ObjectReading) -> bool:
-    """Whether the nodes run the object as the page shows it, so a server's place names it."""
+    """Whether the nodes run the object as the page shows it, so a server's place names it.
 
-    publication = reading.detail.publication
-    return publication is not None and publication.tone == "healthy"
+    The objects, the versions and the nodes' status are read apart. Right after
+    a publish the first two may be of the new version while the status is still
+    the one from before it, on which the nodes were where they should be. So
+    the status has to be of the version the object is shown at.
+    """
+
+    detail = reading.detail
+    publication = detail.publication
+    if publication is None or publication.tone != "healthy":
+        return False
+    status = next((row for row in reading.status_rows if row.cluster == detail.cluster), None)
+    number = published_version(detail.cluster, status, ())
+    return number is not None and publication.version == f"v{number}"
 
 
 def read_object(

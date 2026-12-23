@@ -153,6 +153,17 @@ class ThePage(CompareCase):
             "The comparison could not be read. The helper is not running here.", response.text
         )
 
+    def test_the_changes_are_never_from_another_version_than_the_question_names(self) -> None:
+        response, asked = self.get(f"{address(1)}?base={3:040d}")
+        self.assertIn("v4 has been published since. Reload the page.", response.text)
+        asked.assert_not_called()
+
+        listed, _ = self.get("/history")
+        self.assertIn(f'data-confirm-compare="{address(1)}?base={4:040d}"', listed.text)
+        response, asked = self.get(f"{address(1)}?base={4:040d}")
+        asked.assert_called_once()
+        self.assertNotIn("could not be read", response.text)
+
     def test_only_a_listed_version_of_a_shown_cluster_reaches_the_helper(self) -> None:
         for path in (
             address(9),
@@ -214,7 +225,7 @@ class TheQuestion(CompareCase):
                     route.abort()
 
         self.addCleanup(let_go)
-        page.route(f"{ORIGIN}/history/alpha/versions/*/compare", compare)
+        page.route(f"{ORIGIN}/history/alpha/versions/*/compare?base=*", compare)
         page.route(f"{ORIGIN}/static/**", lambda route: route.fulfill(body=""))
         page.goto(f"{ORIGIN}/history")
         page.add_style_tag(path=str(STATIC_DIRECTORY / "app.css"))

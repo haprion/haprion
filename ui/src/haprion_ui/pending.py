@@ -106,12 +106,12 @@ class PendingRow:
     # name it had, and the revision its save was answered with.
     #
     change: str = "changed"
+    replaces: str | None = None
+    revision: int = 0
     #
     # Names it lets go of that a subdomain answers from then on (B635, 27).
     #
     takeovers: tuple[name_takeover.Takeover, ...] = ()
-    replaces: str | None = None
-    revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)

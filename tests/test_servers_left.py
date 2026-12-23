@@ -138,6 +138,17 @@ class WhatIsLeft(unittest.TestCase):
             ["What is left in web is not known on node-a and node-b."],
         )
 
+    def test_a_node_that_cannot_be_judged_is_not_known_with_every_server_named_either(self) -> None:
+        every = [*BOTH, "192.0.2.12:8080"]
+        self.assertEqual(
+            self.left(node("node-a"), node("node-b", ok=False), taken=every),
+            ["No healthy server is left in web on node-a. Not known on node-b."],
+        )
+        self.assertEqual(
+            self.left(node("node-a"), taken=every, current=False),
+            ["What is left in web is not known on node-a."],
+        )
+
     def test_no_reading_at_all_is_not_a_healthy_pool(self) -> None:
         self.assertEqual(self.left(), ["What is left in web is not known."])
 

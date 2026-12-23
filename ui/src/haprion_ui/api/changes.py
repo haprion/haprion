@@ -79,6 +79,12 @@ DEFAULT_COMMENT = "Published through the API."
 DEFAULT_REGENERATE_COMMENT = "Regenerated with the installed version."
 
 
+def _without_default(schema: dict[str, Any]) -> None:
+    """A field that is left out, never sent as its default."""
+
+    schema.pop("default", None)
+
+
 class PublishBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -98,7 +104,15 @@ class PublishBody(BaseModel):
     # value (B635): a publish takes everybody's changes, and neither `If-Match`
     # on an object nor the key says which ones the caller saw.
     #
-    package: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # Empty where none was sent, and never sent empty or as null: `change_list`
+    # answers null where nothing is saved, and a caller that hands that on
+    # would publish whatever somebody saved in between.
+    #
+    package: str = Field(
+        default="",
+        pattern=r"^[0-9a-f]{64}$",
+        json_schema_extra=_without_default,
+    )
 
     @model_serializer(mode="wrap")
     def _as_sent(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -109,7 +123,7 @@ class PublishBody(BaseModel):
         """
 
         fields: dict[str, Any] = handler(self)
-        if self.package is None:
+        if not self.package:
             del fields["package"]
         return fields
 
@@ -736,7 +750,7 @@ def cluster_publish(
     problem = comment_problem(comment)
     if problem:
         raise _bad(f"The comment {problem}.")
-    if asked.regenerate and asked.package is not None:
+    if asked.regenerate and asked.package:
         raise _bad("package names saved changes, and regenerate publishes none.")
     if asked.regenerate:
         #
@@ -784,7 +798,7 @@ def cluster_publish(
     #
     # Held against the package that is queued below, not a second reading of it.
     #
-    if asked.package is not None and asked.package != package.identity:
+    if asked.package and asked.package != package.identity:
         raise Refusal(
             409,
             "conflict",

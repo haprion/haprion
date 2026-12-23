@@ -396,9 +396,11 @@ class AtTheTerminal(Repository):
         self.version({PROXY.format("shop"): "port: 80\n"})
         code, said = self.run_list("--compare", "9")
         self.assertEqual((code, "has no version 9" in said), (exit_codes.REFUSED, True))
-        code, said = self.run_list("--compare", "1", published="0" * 40)
-        self.assertEqual(code, exit_codes.REFUSED)
-        self.assertIn("published version cannot be compared with", said)
+        for published in ("0" * 40, "abc1234"):
+            with self.subTest(published=published):
+                code, said = self.run_list("--compare", "1", published=published)
+                self.assertEqual(code, exit_codes.REFUSED)
+                self.assertIn("published version cannot be compared with", said)
 
 
 class TheUnit(unittest.TestCase):

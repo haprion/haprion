@@ -8,14 +8,18 @@ from __future__ import annotations
 
 import json
 import os
+import unittest
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 from haprion.proxy_model import load_proxy
 
 from haprion_ui import demo, server_card
+from haprion_ui.object_reading import ObjectReading, served_as_written
+from haprion_ui.objects import Publication
 from haprion_ui.templates import STATIC_DIRECTORY
 from tests.test_login import configuration
 from tests.test_server_card import DOCUMENT, OBSERVED, TheButtons, member, reading
@@ -90,6 +94,25 @@ class TheAnswer(ServersCase):
         self.assertEqual(
             lines(timedelta(minutes=6)), ("What is left in web is not known on node-a.",)
         )
+
+
+class TheVersionTheNodesRun(unittest.TestCase):
+    """Right after a publish the status is still the one from before it, and says all is well."""
+
+    def test_the_status_has_to_be_of_the_version_the_object_is_shown_at(self) -> None:
+        def served(target: int | None, tone: Any = "healthy") -> bool:
+            detail: Any = SimpleNamespace(
+                cluster="alpha", publication=Publication("Serving", "", tone, "v5")
+            )
+            status = SimpleNamespace(
+                cluster="alpha", result={"summary": {"target": {"version": target}}}
+            )
+            return served_as_written(ObjectReading(detail, None, None, (status,), ()))
+
+        self.assertTrue(served(5))
+        self.assertFalse(served(4))
+        self.assertFalse(served(None))
+        self.assertFalse(served(5, tone="warning"))
 
 
 class TheCard(ServersCase):
@@ -168,6 +191,29 @@ class TheCard(ServersCase):
         self.assertLessEqual(gaps[0], 1)
         self.assertLessEqual(gaps[1], 1)
         self.assertLessEqual(gaps[2], 46)
+
+    def test_a_redraw_keeps_the_line_while_it_asks_again(self) -> None:
+        answered: list[str] = []
+
+        def once(route: Any) -> None:
+            if not answered:
+                answered.append(route.request.url)
+                route.fulfill(body=json.dumps({"lines": [LINE]}), content_type="application/json")
+
+        page = self.open(once)
+        self.tick(page, 0)
+        page.locator("#servers .server-left").wait_for(state="visible")
+        #
+        # As live.js does it: the server's empty line, the reader's ticks, the event.
+        #
+        kept = page.evaluate(
+            "() => { const line = document.querySelector('.server-left');"
+            " line.replaceChildren(); line.hidden = true;"
+            " document.dispatchEvent(new CustomEvent('haprion:redrawn'));"
+            " return line.hidden ? '' : line.innerText; }"
+        )
+        self.assertEqual(kept, LINE)
+        page.unroute_all(behavior="ignoreErrors")
 
     def test_no_answer_is_said_and_the_buttons_work(self) -> None:
         for answer in (

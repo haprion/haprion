@@ -6577,8 +6577,9 @@ publish its own changes and nothing else does this:
 
 If something is saved, saved again or removed between steps 2 and 3, the publish is refused with 409 `conflict`,
 and everything stays saved. Do not skip the check in step 2: `package` says that the list is the one you read, not
-that it is the one you wanted. Without `package` a publish takes whatever is saved. `package` cannot be combined
-with `regenerate`, which publishes no saved changes.
+that it is the one you wanted. Without `package` a publish takes whatever is saved. Where nothing is saved the list answers
+`package: null`; sent with a publish, null is refused with 400 rather than taken as no condition. `package` cannot be
+combined with `regenerate`, which publishes no saved changes.
 
 ### Servers, deploying and the health check
 

@@ -910,7 +910,7 @@ class PublishingOnlyWhatIsExpected(ChangesTestCase):
 
     def test_a_value_that_is_no_package_is_a_400(self) -> None:
         self.rows = [saved_row()]
-        for package in ("", "abc", "A" * 64, "0" * 64 + "\n", 7):
+        for package in (None, "", "abc", "A" * 64, "0" * 64 + "\n", 7):
             with self.subTest(package=package):
                 self.refused(self.publish(package), 400, "bad_input")
         self.refused(self.publish("0" * 64, regenerate=True), 400, "bad_input")

@@ -162,7 +162,11 @@ def sentences(
                     continue
                 state = _server(member, standby=node.standby)
                 (backups if server.backup else ordinary).append(state)
-            verdicts.append((node.name, _pool(ordinary, backups)))
+            #
+            # Not even with every server named: another version may have more.
+            #
+            known = node.servers is not None
+            verdicts.append((node.name, _pool(ordinary, backups) if known else _Pool.UNKNOWN))
         if not changes or not any(name == pool for name, _guid in chosen):
             continue
         line = _sentence(pool, verdicts) if nodes else f"What is left in {pool} is not known."

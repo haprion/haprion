@@ -25,7 +25,11 @@
   // every tick, so the page and `haprion-server-state --check` have one rule.
   // Never waited for: the buttons work before the answer and without it.
   //
+  // A page that follows the blocks is redrawn every few seconds, and the line
+  // comes back empty: what was said of the same servers stands until the answer.
+  //
   const reading = window.haproxyUi.channel();
+  let said = { asked: "", lines: [] };
   const left = async (card) => {
     const holder = card?.querySelector("[data-servers-left]");
     if (!holder) return;
@@ -44,12 +48,13 @@
       show([]);
       return;
     }
+    const asked = `${holder.dataset.serversLeft}?${new URLSearchParams(chosen)}`;
+    if (asked === said.asked) show(said.lines);
     try {
-      const response = await reading.ask(
-        `${holder.dataset.serversLeft}?${new URLSearchParams(chosen)}`,
-      );
+      const response = await reading.ask(asked, { limit: window.haproxyUi.BACKGROUND });
       if (!response.ok || response.redirected) throw new Error("no answer");
-      show(response.json().lines);
+      said = { asked, lines: response.json().lines };
+      show(said.lines);
     } catch (error) {
       if (!window.haproxyUi.superseded(error)) show(["What is left could not be read."]);
     }

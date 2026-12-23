@@ -19,11 +19,12 @@ by GUID, and a node that does not have one yet says so.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from haprion.cluster_status import ServerHealth, node_statuses
+from haprion.dnsdist_config import is_address
 from haprion.generate import backend_name
 from haprion.guid import server_guid
 from haprion.proxy_model import Proxy, server_name
@@ -51,6 +52,21 @@ class Cell:
     # reworded. Not part of the cell's identity.
     #
     check: str = field(default="", compare=False)
+    #
+    # For a server written as a name (B635): the address this node sends to,
+    # and whether the node could not look the name up. Two nodes on different
+    # addresses is not a fault: a name may have several.
+    #
+    address: str = ""
+    unresolved: bool = False
+
+    @property
+    def beside(self) -> str:
+        """What stands muted after the state; a failed lookup only where the state is a drain."""
+
+        if self.unresolved:
+            return "" if self.label == DNS_FAILED else "DNS failed"
+        return self.address
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,8 +94,14 @@ class ServerCard:
     # otherwise (see the module's note).
     #
     current: bool
+    #
+    # Whether any server is written as a name, so a cell may hold an address too.
+    #
+    named: bool = False
 
 
+DNS_FAILED = "DNS FAILED"
+UNRESOLVED_TITLE = "This node has no address for the server's name, so it sends the server nothing"
 NOT_CURRENT = Cell("—", "unknown", "The nodes do not run this version of the proxy yet", "unknown")
 NOT_SAID = Cell("—", "unknown", "The node did not report this server", "unknown")
 #
@@ -121,11 +143,27 @@ def _check_code(check: str) -> str:
     return "unknown"
 
 
-def cell(member: ServerHealth | None, *, standby: bool = False) -> Cell:
-    """A server as one node reports it: drain or maintenance first, then the check."""
+def cell(member: ServerHealth | None, *, standby: bool = False, named: bool = False) -> Cell:
+    """A server as one node reports it: drain or maintenance first, then the name, then the check.
+
+    `named` is a server written as a name, whose address is worth showing.
+    """
 
     if member is None:
         return NOT_SAID
+    if member.unresolved and not member.held:
+        #
+        # On the standby node as well: the lookup is the node's own and fails
+        # there just as truly, whoever holds the VIP.
+        #
+        return Cell(DNS_FAILED, "critical", UNRESOLVED_TITLE, "unknown", unresolved=True)
+    found = _state(member, standby=standby)
+    if member.unresolved:
+        return replace(found, title=UNRESOLVED_TITLE, unresolved=True)
+    return replace(found, address=member.address or "") if named else found
+
+
+def _state(member: ServerHealth, *, standby: bool) -> Cell:
     check = (member.status or "").strip()
     if member.held:
         held = member.admin or check.lower()
@@ -212,6 +250,7 @@ def build(
             ]
             address = f"{server.host}:{server.port}"
             guid = server_guid(proxy.name, pool, server)
+            named = not is_address(server.host)
             listed.append(
                 ServerRow(
                     target=f"{pool}/{address}",
@@ -221,7 +260,7 @@ def build(
                     cells=tuple(
                         lost(str(kept[guid]))
                         if kept.get(guid) in ("drain", "maint")
-                        else cell(member, standby=aside)
+                        else cell(member, standby=aside, named=named)
                         if current
                         else NOT_CURRENT
                         for member, aside, kept in zip(found, standby, unapplied, strict=True)
@@ -237,6 +276,9 @@ def build(
         rows=tuple(sorted(listed, key=lambda row: row.shown)),
         observed_at=getattr(reading, "observed_at", None),
         current=current,
+        named=any(
+            not is_address(server.host) for pool in pools for server in proxy.backends[pool].servers
+        ),
     )
 
 

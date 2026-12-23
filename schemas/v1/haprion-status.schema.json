@@ -666,6 +666,15 @@
                 "description": "Drain or maintenance as set on the runtime (B263), from show servers state: maint and drain are the forced flags, ready neither; status says DOWN for a drained server whose check fails, so this is the only place the drain shows. Null when show servers state could not be read or did not name the member; absent from a node reporting before 26-10-09.",
                 "enum": ["ready", "drain", "maint", null]
               },
+              "address": {
+                "description": "The address the node's HAProxy sends to now, from show servers state (B635): for a server written as a name, what the node last looked it up to. Null while the name gives none and when it could not be read; absent from a node reporting before 26-12-23.",
+                "type": ["string", "null"],
+                "maxLength": 45
+              },
+              "resolution_failed": {
+                "description": "True while the server's name cannot be looked up on the node, also for a server in drain or maintenance. Null when show servers state could not be read or did not name the member; absent from a node reporting before 26-12-23.",
+                "type": ["boolean", "null"]
+              },
               "weight": {
                 "description": "Sent by node bundles of 26-10-09 (b6eb767) and read by nothing (review 26-10-09, F6: the Servers card shows the object's weight); allowed so such a node still validates.",
                 "type": ["integer", "null"],

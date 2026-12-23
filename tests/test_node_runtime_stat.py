@@ -36,6 +36,17 @@ def digits(text: str) -> dict[str, Any]:
     return {"_digits": namespace["_digits"]}
 
 
+def state_reader() -> Any:
+    """The script's own `parse_servers_state`."""
+
+    text = SCRIPT.read_text()
+    found = PARSING.search(text)
+    assert found, "the parsing is no longer where the test extracts it from"
+    namespace: dict[str, Any] = {"re": re, **digits(text)}
+    exec(found.group(0), namespace)  # noqa: S102 - the file under test, read from disk
+    return namespace["parse_servers_state"]
+
+
 #
 # A real header from HAProxy 3.4.4, cut to the columns this parser names plus
 # two it does not, in an order that is not the order the parser lists them in.
@@ -203,6 +214,18 @@ SERVERS_STATE = """1
 2 b 3 s3 127.0.0.1 2 8 1 1 1 1 0 0 0 0 0 0 - 3 - 0 0 - - 0
 4 c 2 x2 127.0.0.1 0 5 1 1 1 1 0 0 8 0 0 0 - 6 - 0 0 - - 0
 """  # HAProxy's own line
+#
+# As 3.4.10 writes servers named behind a resolvers section (measured
+# 26-12-23, with example names): one that resolves, three whose name stopped
+# doing so - as it was, drained and in maintenance - and one on IPv6.
+#
+NAMED_STATE = SERVERS_STATE.partition("2 b 1")[0] + (
+    "5 n 1 s1 192.0.2.11 2 0 1 1 9 6 3 4 6 0 0 0 app-1.example.com 8080 - 0 0 - - 0\n"
+    "5 n 2 s2 - 0 32 1 1 9 6 3 0 14 0 0 0 app-2.example.com 8080 - 0 0 - - 0\n"
+    "5 n 3 s3 - 0 40 1 1 9 6 3 0 14 0 0 0 app-3.example.com 8080 - 0 0 - - 0\n"
+    "5 n 4 s4 - 0 33 1 1 9 6 3 0 14 0 0 0 app-4.example.com 8080 - 0 0 - - 0\n"
+    "5 n 5 s5 2001:db8::11 2 0 1 1 9 6 3 4 6 0 0 0 app-5.example.com 8080 - 0 0 - - 0\n"
+)
 
 
 class ReadingAdminState(unittest.TestCase):
@@ -221,10 +244,32 @@ class ReadingAdminState(unittest.TestCase):
     def test_each_member_reads_its_admin_state(self) -> None:
         found = self.states(SERVERS_STATE)
 
-        self.assertEqual(found[("b", "s1")], {"admin": "maint"})
-        self.assertEqual(found[("b", "s2")], {"admin": "ready"})
-        self.assertEqual(found[("b", "s3")], {"admin": "drain"})
+        here = {"address": "127.0.0.1", "resolution_failed": False}
+        self.assertEqual(found[("b", "s1")], {"admin": "maint", **here})
+        self.assertEqual(found[("b", "s2")], {"admin": "ready", **here})
+        self.assertEqual(found[("b", "s3")], {"admin": "drain", **here})
         self.assertEqual(found[("c", "x2")]["admin"], "maint")
+
+    def test_a_name_says_the_address_in_use_or_that_it_gives_none(self) -> None:
+        """B635: the drain and the maintenance stay readable under a failed lookup."""
+
+        found = self.states(NAMED_STATE)
+        self.assertEqual(
+            [tuple(found[("n", f"s{place}")].values()) for place in range(1, 6)],
+            [
+                ("ready", "192.0.2.11", False),
+                ("ready", None, True),
+                ("drain", None, True),
+                ("maint", None, True),
+                ("ready", "2001:db8::11", False),
+            ],
+        )
+
+    def test_an_answer_without_the_address_column_still_reads_the_admin_state(self) -> None:
+        found = self.states("1\n# be_name srv_name srv_admin_state\nb s1 8\n")
+        self.assertEqual(
+            found[("b", "s1")], {"admin": "drain", "address": None, "resolution_failed": False}
+        )
 
     def test_a_drained_server_that_is_down_still_reads_drained(self) -> None:
         """The case `show stat` cannot answer: its status column says DOWN."""
@@ -240,7 +285,8 @@ class ReadingAdminState(unittest.TestCase):
 
         for states in (None, self.states(SERVERS_STATE)):
             merged = self.merge(stat, states)
-            self.assertIsNone(merged["servers"][0]["admin"])
+            for name in ("admin", "address", "resolution_failed"):
+                self.assertIsNone(merged["servers"][0][name], name)
 
     def test_output_without_the_columns_is_refused(self) -> None:
         self.assertIsNone(self.states(""))

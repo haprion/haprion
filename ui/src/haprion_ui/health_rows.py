@@ -163,7 +163,15 @@ def health_rows(backend: BackendHealth | None, probe: ProbeReport | None) -> lis
                     # (review 2026-10-22, 7-9).
                     #
                     tone="unknown" if unchecked else server_card.cell(member).tone,
-                    state=member.status or "unknown",
+                    #
+                    # HAProxy says `MAINT (resolution)` for a name that cannot be
+                    # looked up, drained or not; the server card's words for it (B635).
+                    #
+                    state=(
+                        server_card.cell(member).label
+                        if member.unresolved
+                        else member.status or "unknown"
+                    ),
                     last=phrase + _duration(member.check_duration_ms),
                     code=code,
                 )

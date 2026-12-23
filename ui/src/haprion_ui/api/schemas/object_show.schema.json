@@ -50,7 +50,7 @@
                     "description": "What each node says of the server.",
                     "items": {
                       "type": "object",
-                      "required": ["node", "state", "lost", "check", "label", "tone", "detail"],
+                      "required": ["node", "state", "lost", "check", "label", "tone", "detail", "resolved_address", "dns_failed"],
                       "properties": {
                         "node": { "type": "string", "description": "Value. The node's name." },
                         "state": { "enum": ["ready", "drain", "maintenance", "unknown"], "description": "Code. What the node does with the server: ready, drain, maintenance, or unknown where it did not say." },
@@ -58,7 +58,9 @@
                         "check": { "enum": ["up", "down", "no_check", "standby", "unknown"], "description": "Code. What the node's health check found." },
                         "label": { "type": "string", "description": "Text. The page's word for the server on this node, such as UP or DRAIN. Match on state and check instead." },
                         "tone": { "$ref": "definitions.schema.json#/$defs/tone", "description": "Code. healthy, warning, critical or unknown." },
-                        "detail": { "type": ["string", "null"], "description": "Text. The hover sentence under the word; null where there is none." }
+                        "detail": { "type": ["string", "null"], "description": "Text. The hover sentence under the word; null where there is none." },
+                        "resolved_address": { "type": ["string", "null"], "description": "Value. For a server written as a name, the address this node sends to now; null for a server written as an address, while the name gives none, and where the node did not say." },
+                        "dns_failed": { "type": "boolean", "description": "Value. True while this node cannot look up the server's name, and so sends it nothing." }
                       },
                       "additionalProperties": true
                     }

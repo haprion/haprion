@@ -470,6 +470,8 @@ deny_rules:
                     "label": "DRAIN",
                     "tone": "warning",
                     "detail": "Check: DRAIN",
+                    "resolved_address": None,
+                    "dns_failed": False,
                 }
                 for node in ("node-a", "node-b")
             ],
@@ -576,11 +578,14 @@ deny_rules:
         }
         for status, expected in cases.items():
             with self.subTest(status=status):
-                member = mock.Mock(status=status, held=False)
+                member = mock.Mock(status=status, held=False, unresolved=False)
                 self.assertEqual(server_card.cell(member).check, expected)
         self.assertEqual(server_card.cell(None).check, "unknown")
         self.assertEqual(
-            server_card.cell(mock.Mock(status="UP", held=False), standby=True).check, "standby"
+            server_card.cell(
+                mock.Mock(status="UP", held=False, unresolved=False), standby=True
+            ).check,
+            "standby",
         )
 
     def test_what_a_node_says_of_a_server_is_ready_drain_or_maintenance(self) -> None:
@@ -588,6 +593,8 @@ deny_rules:
             Cell("UP", "healthy"): ("ready", False),
             Cell("DOWN", "critical"): ("ready", False),
             Cell("STANDBY", "unknown"): ("ready", False),
+            Cell("DNS FAILED", "critical", unresolved=True): ("ready", False),
+            Cell("DRAIN", "warning", unresolved=True): ("drain", False),
             Cell("DRAIN", "warning"): ("drain", False),
             Cell("MAINT", "unknown"): ("maintenance", False),
             Cell("DRAIN LOST", "critical"): ("drain", True),

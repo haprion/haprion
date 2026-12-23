@@ -302,6 +302,9 @@ def _server_states(card: server_card.ServerCard | None) -> dict[str, Any] | None
                     "label": cell.label,
                     "tone": cell.tone,
                     "detail": cell.title or None,
+                    # For a server written as a name: what this node looked it up to.
+                    "resolved_address": cell.address or None,
+                    "dns_failed": cell.unresolved,
                 }
             )
         servers.append(

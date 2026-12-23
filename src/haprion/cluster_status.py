@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from haprion import exit_codes
+from haprion import address_ranges, exit_codes
 from haprion.deploy_plan import ClusterObservation, NodeObservation, VipState
 
 
@@ -64,6 +64,24 @@ class ServerHealth:
     # drained server whose check fails reads DOWN there.
     #
     admin: str | None = None
+    #
+    # The address the node sends to now (B635), which for a server written as a
+    # name is the node's own lookup. None while the name gives none, and from a
+    # node that did not say.
+    #
+    address: str | None = None
+    resolution_failed: bool = False
+
+    @property
+    def unresolved(self) -> bool:
+        """Whether the node could not look the server's name up, so it sends it nothing.
+
+        From the node's own flag, which is there under a drain or maintenance
+        too, and from an older node the status column's `MAINT (resolution)`.
+        """
+
+        said = (self.status or "").upper().startswith("MAINT (RESOLUTION)")
+        return self.resolution_failed or said
 
     @property
     def up(self) -> bool:
@@ -373,6 +391,8 @@ def _servers(status: Mapping[str, Any]) -> tuple[ServerHealth, ...] | None:
                 last_change_sec=_count(item.get("last_change_sec")),
                 counters=_counters(item.get("counters")),
                 admin=_admin(item.get("admin")),
+                address=server_address(item.get("address")),
+                resolution_failed=item.get("resolution_failed") is True,
             )
         )
     return tuple(members)
@@ -383,6 +403,17 @@ ADMIN_STATES = ("ready", "drain", "maint")
 
 def _admin(value: object) -> str | None:
     return value if isinstance(value, str) and value in ADMIN_STATES else None
+
+
+def server_address(value: object) -> str | None:
+    """An address a node reported for a server, or None for anything else."""
+
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(address_ranges.plain_address(value))
+    except ValueError:
+        return None
 
 
 def _counters(value: object) -> Mapping[str, int]:

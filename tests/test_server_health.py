@@ -167,6 +167,29 @@ class WhatTheNodeSaidAboutItsServers(unittest.TestCase):
         self.assertTrue(server(status="MAINT").held)
         self.assertFalse(server(status="MAINT (resolution)").held)
 
+    def test_the_address_in_use_and_a_failed_lookup_are_read(self) -> None:
+        """B635. An older node says the failed lookup only in `status`."""
+
+        def server(**row: object) -> ServerHealth:
+            return self.first_server(
+                servers=[{"backend": "web", "server": "s1", "status": "UP", **row}]
+            )
+
+        self.assertEqual(server(address="192.0.2.11").address, "192.0.2.11")
+        self.assertEqual(server(address="2001:db8::11").address, "2001:db8::11")
+        for unusable in (None, "", "-", "app-1.example.com", "192.0.2.11/24", 7, ["192.0.2.11"]):
+            with self.subTest(unusable=unusable):
+                self.assertIsNone(server(address=unusable).address)
+        self.assertIsNone(server().address)
+
+        self.assertFalse(server().unresolved)
+        self.assertFalse(server(resolution_failed=None).unresolved)
+        self.assertFalse(server(status="MAINT (via web/s1)", resolution_failed=False).unresolved)
+        self.assertTrue(server(resolution_failed=True).unresolved)
+        self.assertTrue(server(status="MAINT (resolution)").unresolved)
+        drained = server(status="MAINT (resolution)", admin="drain", resolution_failed=True)
+        self.assertEqual((drained.held, drained.unresolved), (True, True))
+
 
 class WhatTheNodeSaidAboutItsListeners(unittest.TestCase):
     """A frontend has no verdict, only what arrived.

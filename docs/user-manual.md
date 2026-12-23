@@ -823,6 +823,12 @@ otherwise `UP` or `DOWN` from the health check.
 
 - An object that leaves from a source address is checked only by the node holding the VIP, since only that
   node has the address. The other node reads `STANDBY`, as the dashboard calls it.
+- A server written as a name has the address that node sends to beside its state. Each node looks the name up
+  for itself, so the two may differ for a while after a move, and a name with several addresses may give each
+  node its own. A cluster with `resolvers` follows the name without a deploy; without it, a node keeps the
+  address it found when HAProxy last started or reloaded.
+- `DNS FAILED` in red is a name that node cannot look up. HAProxy sends the server nothing until the name
+  answers again. For a server in drain or maintenance, *DNS failed* stands beside that state instead.
 - While the nodes are not yet on the object's newest version, the states are not shown. A pool edited
   since the deploy may have its servers in another order.
 - A node may not hold a drain or maintenance it keeps - its HAProxy did not answer in time after a reload

@@ -131,8 +131,9 @@ class TheCard(unittest.TestCase):
         #
         # A failed name resolution is HAProxy's verdict, not anybody's choice.
         #
-        self.assertEqual(rows["192.0.2.10:8080"].cells[0].tone, "unknown")
-        self.assertNotEqual(rows["192.0.2.10:8080"].cells[0].label, "MAINT")
+        failed = rows["192.0.2.10:8080"].cells[0]
+        self.assertEqual((failed.label, failed.tone), ("DNS FAILED", "critical"))
+        self.assertEqual(failed.beside, "")
 
     def test_a_server_the_node_did_not_report_is_a_dash(self) -> None:
         card = self.build(("node-a", [member("s1", "UP")]))
@@ -176,6 +177,59 @@ class TheCard(unittest.TestCase):
         rows = {row.shown: row for row in card.rows}
 
         self.assertEqual([cell.label for cell in rows["192.0.2.12:8080"].cells], ["UP", "DOWN"])
+
+    def test_a_named_server_has_the_address_each_node_sends_to(self) -> None:
+        """B635: beside the state, on every node that said it, and only for a name."""
+
+        def on(address: str | None, status: str = "UP", **row: Any) -> dict[str, Any]:
+            return {**member("s1", status, "ready"), "address": address, **row}
+
+        def shown(*rows: dict[str, Any], sourced: bool = False, current: bool = True) -> list[Any]:
+            proxy = load_proxy("shop", DOCUMENT.replace("192.0.2.12", "app-1.example.com").encode())
+            nodes = tuple((f"node-{index}", [row]) for index, row in enumerate(rows))
+            card = server_card.build(
+                proxy, [reading(*nodes)], cluster="alpha", current=current, sourced=sourced
+            )
+            if card is None:
+                self.fail("an https object with servers has a card")
+            self.assertTrue(card.named)
+            row = next(row for row in card.rows if row.shown == "app-1.example.com:8080")
+            return [(cell.label, cell.tone, cell.beside) for cell in row.cells]
+
+        up = ("UP", "healthy", "192.0.2.11")
+
+        def failed(admin: str = "ready") -> dict[str, Any]:
+            return on(None, "MAINT (resolution)", admin=admin, resolution_failed=True)
+
+        self.assertEqual(
+            shown(on("192.0.2.11"), on("192.0.2.12")), [up, ("UP", "healthy", "192.0.2.12")]
+        )
+        self.assertEqual(
+            shown(on("192.0.2.11"), on("192.0.2.11", "DOWN"), sourced=True),
+            [up, ("STANDBY", "unknown", "192.0.2.11")],
+        )
+        self.assertEqual(
+            shown(on("192.0.2.11", admin="drain"), on("192.0.2.11", "DOWN")),
+            [("DRAIN", "warning", "192.0.2.11"), ("DOWN", "critical", "192.0.2.11")],
+        )
+        # An older node says neither, and the cell is what it was.
+        self.assertEqual(shown(member("s1", "UP")), [("UP", "healthy", "")])
+        # A lookup fails on the node that makes it, whoever holds the VIP.
+        self.assertEqual(
+            shown(failed(), failed(), sourced=True),
+            [("DNS FAILED", "critical", "")] * 2,
+        )
+        self.assertEqual(
+            shown(failed("drain"), failed("maint")),
+            [("DRAIN", "warning", "DNS failed"), ("MAINT", "unknown", "DNS failed")],
+        )
+        self.assertEqual(shown(on("192.0.2.11"), current=False), [("—", "unknown", "")])
+
+    def test_a_server_written_as_an_address_has_none_beside_it(self) -> None:
+        card = self.build(("node-a", [{**member("s1", "UP"), "address": "192.0.2.12"}]))
+
+        self.assertFalse(card.named)
+        self.assertEqual({cell.beside for row in card.rows for cell in row.cells}, {""})
 
     def test_a_kept_state_the_node_could_not_put_back_is_lost(self) -> None:
         """Review 26-10-09, F1: a reload said `done` and the server took traffic."""

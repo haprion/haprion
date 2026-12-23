@@ -1843,13 +1843,23 @@ def parse_stat(text: str) -> dict[str, Any] | None:
 #
 FORCED_MAINT = 0x01
 FORCED_DRAIN = 0x08
+#
+# The server's name could not be looked up (B635). HAProxy sets it on top of a
+# drain or a maintenance and then has no address to send to (measured on
+# 3.4.10, 26-12-23); `show stat` says `MAINT (resolution)` for all three.
+#
+UNRESOLVED = 0x20
+ADDRESS = re.compile(r"[0-9A-Fa-f:.]{2,45}")
 
 
-def parse_servers_state(text: str) -> dict[tuple[str, str], dict[str, str]] | None:
-    """`show servers state` as each member's admin state, or None.
+def parse_servers_state(text: str) -> dict[tuple[str, str], dict[str, Any]] | None:
+    """`show servers state` as each member's admin state and address, or None.
 
     Keyed by pool and member, as `show stat` names them. Unreadable output is
     None, which leaves every member's admin state unknown rather than ready.
+    The address is the one HAProxy sends to now: for a server written as a
+    name it is what the node last looked up, and None while the name gives
+    none.
     """
 
     lines = [line for line in text.splitlines() if line.strip()]
@@ -1864,7 +1874,9 @@ def parse_servers_state(text: str) -> dict[tuple[str, str], dict[str, str]] | No
     except ValueError:
         return None
 
-    found: dict[tuple[str, str], dict[str, str]] = {}
+    where = columns.index("srv_addr") if "srv_addr" in columns else None
+
+    found: dict[tuple[str, str], dict[str, Any]] = {}
     rows = [line.split() for line in lines if not line.startswith("#")]
     for row in rows[: MAX_STAT_ROWS + 1]:
         if len(row) != len(columns) or not _digits(row[admin]):
@@ -1874,14 +1886,18 @@ def parse_servers_state(text: str) -> dict[tuple[str, str], dict[str, str]] | No
             "admin": (
                 "maint" if flags & FORCED_MAINT else "drain" if flags & FORCED_DRAIN else "ready"
             ),
+            "address": (
+                row[where] if where is not None and ADDRESS.fullmatch(row[where]) else None
+            ),
+            "resolution_failed": bool(flags & UNRESOLVED),
         }
     return found
 
 
 def with_admin_state(
-    stat: dict[str, Any] | None, states: dict[tuple[str, str], dict[str, str]] | None
+    stat: dict[str, Any] | None, states: dict[tuple[str, str], dict[str, Any]] | None
 ) -> dict[str, Any] | None:
-    """Each member of a `show stat` reading with its admin state.
+    """Each member of a `show stat` reading with its admin state and address.
 
     Null where `show servers state` could not be read or did not name the
     member: unknown, which is not the same answer as ready.
@@ -1891,7 +1907,8 @@ def with_admin_state(
         return None
     for entry in stat["servers"]:
         known = (states or {}).get((entry["backend"], entry["server"]), {})
-        entry["admin"] = known.get("admin")
+        for name in ("admin", "address", "resolution_failed"):
+            entry[name] = known.get(name)
     return stat
 
 

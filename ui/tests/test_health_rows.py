@@ -110,6 +110,21 @@ class TheLamp(unittest.TestCase):
     def test_a_down_server_is_red(self) -> None:
         self.assertEqual(health_rows(reported(("s1", "DOWN")), None)[0].tone, "critical")
 
+    def test_a_name_that_cannot_be_looked_up_is_said_in_the_server_card_s_words(self) -> None:
+        """B635: HAProxy says `MAINT (resolution)`, over a drain too."""
+
+        backend = reported(("s1", "MAINT (resolution)"), ("s2", "MAINT (resolution)"))
+        node = backend.nodes[0]
+        held = replace(node.members[1], admin="drain", resolution_failed=True)
+        rows = health_rows(
+            replace(backend, nodes=(replace(node, members=(node.members[0], held)),)), None
+        )
+
+        self.assertEqual(
+            [(row.state, row.tone, row.up) for row in rows],
+            [("DNS FAILED", "critical", False), ("DRAIN", "warning", False)],
+        )
+
 
 class ATestWritesIntoTheSameRows(unittest.TestCase):
     def test_a_tested_server_replaces_its_row_rather_than_adding_one(self) -> None:

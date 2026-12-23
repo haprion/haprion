@@ -1169,8 +1169,18 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 /* `th.`/`td.` to match `.node-table th:nth-child(1)` (250px) and win by order. */
 .server-table th.select-column, .server-table td.select-column { width: 44px; padding-left: 18px; padding-right: 0; }
 .server-table th.server-column, .server-table td.server-column { width: auto; }
-.server-table.selectable-rows th.server-column, .server-table.selectable-rows td.server-column { padding-left: 8px; }
+/* Beside the box in the table; as cards the label stands where this would put the name. */
+@media (min-width: 1050px) {
+  .server-table.selectable-rows th.server-column, .server-table.selectable-rows td.server-column { padding-left: 8px; }
+}
 .server-table .node-column { width: 150px; }
+/* A state and the address the node sends to, on one line, where a server is
+   written as a name (B635). */
+@media (min-width: 1050px) {
+  .node-table.named-servers thead th.node-column, .node-table.named-servers tbody td.node-column { width: 210px; }
+  .named-servers td.node-column { overflow: hidden; text-overflow: ellipsis; }
+}
+.server-address { margin-left: 6px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .server-table .count-column { width: 110px; }
 .server-table.selectable-rows tbody tr { cursor: pointer; }
 /* As dense as the listings' rows (Proxies, Certificates: 6px), not the node
@@ -1182,7 +1192,9 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
    the address wide enough for IPv6, the time narrow and the nodes the rest. */
 .blocked-table th.select-column, .blocked-table td.select-column { width: 44px; padding-left: 18px; padding-right: 0; }
 .blocked-table th.address-column, .blocked-table td.address-column { width: 290px; }
-.blocked-table.selectable-rows th.address-column, .blocked-table.selectable-rows td.address-column { padding-left: 8px; }
+@media (min-width: 1050px) {
+  .blocked-table.selectable-rows th.address-column, .blocked-table.selectable-rows td.address-column { padding-left: 8px; }
+}
 .blocked-table .count-column { width: 130px; }
 /* Set by name, not by position as the node table does: with the select box
    first every position is one along, and the reason and the nodes ran out of

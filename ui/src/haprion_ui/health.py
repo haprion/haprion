@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from haprion.cluster_status import ADMIN_STATES, ServerHealth, ipvs_unread
+from haprion.cluster_status import ADMIN_STATES, ServerHealth, ipvs_unread, server_address
 from haprion.digits import is_digits
 
 #
@@ -394,6 +394,8 @@ def member_health(row: Mapping[str, Any]) -> ServerHealth:
         last_change_sec=_count(row.get("last_change_sec")),
         counters=_counters(row.get("counters")),
         admin=_admin(row.get("admin")),
+        address=server_address(row.get("address")),
+        resolution_failed=row.get("resolution_failed") is True,
     )
 
 

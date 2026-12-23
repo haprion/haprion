@@ -12,7 +12,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any
 from urllib.parse import quote
@@ -22,7 +22,7 @@ from fastapi import Request
 from haprion.cli import changes_publish
 from haprion.cluster_settings import ClusterSettings
 from haprion.cluster_settings import load_document as load_settings_document
-from haprion.config import ConfigError
+from haprion.config import ConfigError, Network
 from haprion.managed_network import load_document as load_network_document
 from haprion.managed_network import location as network_location
 from haprion.objects import objects_result
@@ -37,6 +37,7 @@ from haprion_ui import (
     health,
     held_servers,
     metrics,
+    name_takeover,
     network,
     objects,
 )
@@ -105,6 +106,10 @@ class PendingRow:
     # name it had, and the revision its save was answered with.
     #
     change: str = "changed"
+    #
+    # Names it lets go of that a subdomain answers from then on (B635, 27).
+    #
+    takeovers: tuple[name_takeover.Takeover, ...] = ()
     replaces: str | None = None
     revision: int = 0
 
@@ -301,6 +306,58 @@ def pending_count(request: Request, config: Config, cluster: str) -> int:
     return len(saved) + len(changes)
 
 
+def publish_network(state: EditorState) -> Network | None:
+    """The description the next publish is made with; None where the cluster's is not read."""
+
+    choices = state.choices
+    if not choices.vips:
+        return None
+    return Network(
+        vips=choices.vips,
+        default_vip=choices.default_vip,
+        sources=choices.sources,
+        networks=choices.networks,
+    )
+
+
+def removal_takeovers(
+    request: Request, state: EditorState, cluster: str, name: str
+) -> tuple[name_takeover.Takeover, ...]:
+    """Who answers for the names of `name` once it is removed, beside what is saved already.
+
+    A subdomain's proxy, or one that is saved with the name already.
+    """
+
+    with request.app.state.pool.connection() as connection:
+        layers = settled_drafts(connection, cluster, state_reading(state))
+    removal = db.ProxyDraft(
+        cluster=cluster,
+        object_id=name,
+        yaml="",
+        base_version=None,
+        base_hash="",
+        revision=1,
+        updated_by="",
+        updated_at=datetime.now(UTC),
+        deleted=True,
+        stage=db.SAVED,
+    )
+    saved = [
+        row for row in layers if row.stage == db.SAVED and name not in (row.object_id, row.replaces)
+    ]
+    found = name_takeover.takeovers(state.stored, [*saved, removal], publish_network(state))
+    moved = name_takeover.claimed(saved)
+    names = next((view.hostnames for view in state.stored if view.name == name), ())
+    return (
+        *(
+            name_takeover.Takeover(hostname, moved[hostname])
+            for hostname in names
+            if hostname in moved
+        ),
+        *found.get(name, ()),
+    )
+
+
 def pending_package(request: Request, config: Config, cluster: str) -> Package:
     """Everything saved for one cluster, as rows and as one `changes_publish` payload.
 
@@ -327,6 +384,7 @@ def pending_package(request: Request, config: Config, cluster: str) -> Package:
     # name that is not there is refused by the engine every time (XX06).
     #
     replaced = {row.id: row.replaces if row.replaces in published else None for row in saved}
+    taken_over = name_takeover.takeovers(state.stored, saved, publish_network(state))
     for row in saved:
         moved = object_moved(state, row)
         replaces = replaced[row.id]
@@ -363,6 +421,7 @@ def pending_package(request: Request, config: Config, cluster: str) -> Package:
                     else "new"
                 ),
                 replaces=None if row.deleted else replaces,
+                takeovers=taken_over.get(row.object_id, ()),
                 revision=row.revision,
             )
         )

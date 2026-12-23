@@ -1979,7 +1979,9 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .publish-list li.publish-detail { justify-content: flex-start; padding: 4px 4px 4px 20px; color: var(--text-secondary); }
 .publish-list li.publish-detail > span { flex: 0 1 auto; }
 .publish-detail-name { color: var(--text); }
-.pending-detail td { padding-left: 28px; color: var(--text-secondary); }
+/* What a saved change leads to belongs to its row: no line between them, and close to it. */
+.node-table.pending-table tr:has(+ .pending-detail) td { border-bottom: 0; padding-bottom: 2px; }
+.node-table.pending-table .pending-detail td { padding-top: 0; padding-left: 36px; color: var(--text-secondary); }
 .publish-dialog .form-grid { grid-template-columns: minmax(0, 1fr); padding: 0; }
 .publish-dialog .form-actions { flex-wrap: wrap; }
 .network-subhead {

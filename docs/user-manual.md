@@ -646,6 +646,10 @@ as a wildcard certificate does: `shop.apps.example.com`, but not `apps.example.c
 - Each object may have one such name, beside exact names if wanted. Two objects cannot claim the same one.
 - A name that another object claims exactly belongs wholly to that object. Its requests go there and meet
   only that object's rules. The subdomain object's page lists the name under *Answered elsewhere*.
+- When an object lets go of such a name - it is removed, or the name is taken out of it - the subdomain object
+  answers for it from then on, with its own servers and rules. The page that removes an object, the change
+  under *Versions* and the dashboard's *Publish & deploy* say so: *shop.apps.example.com will be answered by
+  apps*. Nothing is stopped by it.
 - A name reserved in `manual/reservations.yaml` under the subdomain is refused at publish.
 - Over https, the certificate must name the subdomain itself (`*.apps.example.com` in its SAN). ACME issues
   one over DNS-01; NDES and an import work as for any name.

@@ -6,6 +6,7 @@
 {#- The warnings on a cluster's Operations line, with links to the objects: the same for every role. -#}
 {% macro operations_warnings(cluster, held, out) %}{% if held %}<span class="warning-text"><span class="status-dot status-warning" aria-hidden="true"></span>{% set total = held.values() | sum %}{% set names = held | list %}{{ total }} {{ 'address' if total == 1 else 'addresses' }} blocked dynamically: {% for name in names[:3] %}<a href="/proxies/{{ cluster.cluster }}/{{ name }}#blocked" title="{{ held[name] }} blocked">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if names | length > 3 %} <span title="{{ names[3:] | join(', ') }}">+{{ names | length - 3 }} more</span>{% endif %}</span>{% endif %}{% if out %}<span class="warning-text"><span class="status-dot status-warning" aria-hidden="true"></span>{{ out.total }} {{ 'server' if out.total == 1 else 'servers' }} in drain/maintenance: {% for item in out.shown %}{% if item.owned %}<a href="/proxies/{{ cluster.cluster }}/{{ item.name }}#servers" title="{{ item.servers }} {{ 'server' if item.servers == 1 else 'servers' }}">{{ item.name }}</a>{% else %}<span title="A backend no object claims">{{ item.name }}</span>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% if out.rest %} <span title="{{ out.rest | map(attribute='name') | join(', ') }}">+{{ out.rest | length }} more</span>{% endif %}</span>{% endif %}{% endmacro %}
 {% from "_network-change.html" import network_change %}
+{% from "_name-takeover.html" import name_takeover %}
 <script defer src="{{ url_for('static', path='/waiting.js') }}?v={{ asset_token }}"></script>
 <script defer src="{{ url_for('static', path='/dialogs.js') }}?v={{ asset_token }}"></script>
 <section class="page-heading">
@@ -216,7 +217,7 @@
               changes; the list says so (review 26-10-24, 12-06).
             #}
             {% if cluster.release_state == 'Behind' and cluster.target_version %}<li><strong>{{ cluster.version }}</strong><span>Published, not deployed yet</span></li>{% endif %}
-            {% for row in package.rows %}<li><a class="proxy-link" href="{{ row.link }}"><strong>{{ row.name }}</strong></a><span>{{ row.what }}{% if row.newer_draft %} · newer draft not included{% endif %}</span></li>{% for change in row.details %}<li class="publish-detail">{{ network_change(change, cluster.cluster) }}</li>{% endfor %}{% endfor %}
+            {% for row in package.rows %}<li><a class="proxy-link" href="{{ row.link }}"><strong>{{ row.name }}</strong></a><span>{{ row.what }}{% if row.newer_draft %} · newer draft not included{% endif %}</span></li>{% for takeover in row.takeovers %}<li class="publish-detail"><span>{{ name_takeover(takeover, cluster.cluster) }}</span></li>{% endfor %}{% for change in row.details %}<li class="publish-detail">{{ network_change(change, cluster.cluster) }}</li>{% endfor %}{% endfor %}
           </ul>
           <form method="post" action="/history/{{ cluster.cluster }}/publish" class="form-grid" data-keep="publish-{{ cluster.cluster }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

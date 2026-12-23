@@ -63,6 +63,7 @@ from haprion_ui.editor_flow import (
 )
 from haprion_ui.object_reading import read_object
 from haprion_ui.path_question import path_question
+from haprion_ui.pending import removal_takeovers
 from haprion_ui.reading import (
     INVENTORY_SOURCE,
     OBJECTS_SOURCE,
@@ -896,6 +897,8 @@ def build_router(config: Config) -> APIRouter:
                 back="/proxies",
             )
         token = request.cookies.get(auth.SESSION_COOKIE, "")
+        takeovers = removal_takeovers(request, state, cluster, name)
+        taken = {takeover.hostname for takeover in takeovers}
         return TEMPLATES.TemplateResponse(
             request,
             "remove.html",
@@ -905,7 +908,8 @@ def build_router(config: Config) -> APIRouter:
                 "csrf_token": auth.csrf_token(token),
                 "cluster": cluster,
                 "name": name,
-                "hostnames": stored.hostnames,
+                "takeovers": takeovers,
+                "stopped": [name for name in stored.hostnames if name not in taken],
                 "section": "proxies",
                 "management_writes": config.management_writes,
                 "demo_fixture": config.demo_fixture,

@@ -132,7 +132,12 @@ class TheRowsOfThePackage(unittest.TestCase):
         self, *objects: SimpleNamespace, published: tuple[str, ...] = ()
     ) -> list[pending.PendingRow]:
         state = SimpleNamespace(
-            commit="head", stored=[SimpleNamespace(name=name) for name in published]
+            commit="head",
+            stored=[
+                SimpleNamespace(name=name, hostnames=(), document="", frontends=None)
+                for name in published
+            ],
+            choices=SimpleNamespace(vips={}),
         )
         request = mock.MagicMock()
         patches = {

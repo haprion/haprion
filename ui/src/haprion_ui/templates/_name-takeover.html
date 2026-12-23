@@ -1,0 +1,6 @@
+{#
+  A name let go of that another proxy's subdomain answers from then on (B635).
+#}
+{% macro name_takeover(takeover, cluster) -%}
+<span class="publish-detail-name">{{ takeover.hostname }}</span> <span class="warning-text">{{ 'will' if takeover.certain else 'may' }} be answered by <a href="/proxies/{{ cluster }}/{{ takeover.owner }}">{{ takeover.owner }}</a></span>
+{%- endmacro %}

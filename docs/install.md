@@ -75,7 +75,7 @@ and HTTP-01.
 | manager | each cluster's VIP, HTTP on port 80 | *Check HTTP-01*: the manager fetches its test file over the name, so passed as it is, with no web proxy answering in between |
 | manager | `location.ipfire.org` | once a day, for countries in access rules; without it the database ages but keeps working |
 | manager | `api.github.com` | once a day, only when *Update check* is on |
-| manager | `cdn-hub.crowdsec.net` | every few hours, only when *Virtual patching* is on: its rules |
+| manager | `cdn-hub.crowdsec.net`, or the address set for a source | every few hours, only when *Virtual patching* is on: its rules |
 | manager | the address of each blocklist | when you add one, then as often as it is set to |
 | manager | your NDES server, identity provider and certificate receivers | when you use them |
 | manager | each BMC it installs a certificate on, HTTPS (443 unless the BMC uses another port) | when you use it ([user manual](user-manual.md#installing-on-a-supermicro-bmc)) |
@@ -445,7 +445,7 @@ else in the journal.
 Virtual patching runs in a process of its own beside the WAF engine, `vpatch-spoa.service`, set up the same way:
 the same group, drop-in and journal, and started only when a published configuration uses it. The two do not depend on each other: a node can run either alone.
 
-Its rules are not in the release. The manager fetches CrowdSec's virtual patching collection from the Hub, tries
+Its rules are not in the release. The manager fetches CrowdSec's collections from the Hub, tries
 the rules on ordinary requests and on known attacks, and sends them to the nodes as one file,
 `/etc/haproxy/vpatch/rules.conf`. A node checks the file with its own engine before it puts it in force, and
 HAProxy is not reloaded. A release that uses virtual patching is refused on a node that has no rules yet.

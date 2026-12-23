@@ -1521,6 +1521,9 @@ features:
   virtual_patching: true
 virtual_patching:
   every_hours: 4                 # 1, 2, 4, 8, 12 or 24
+  sources:                       # the whole list
+    cves: {}
+    wordpress: {url: https://hub.example.com/master/, every_hours: 12}
 oidc:
   issuer: https://idp.example.com/realms/main
   client_id: haprion
@@ -1545,8 +1548,12 @@ sudo haprion-settings apply settings.yaml --json
 sudo haprion-settings show --json
 ```
 
+Under `virtual_patching`, `sources` is the whole list: a source the file leaves out is removed. A source without
+`url` is fetched from CrowdSec, and one without `every_hours` as often as the line above says. Without `sources`,
+`every_hours` is set on the sources there are.
+
 `sudo haprion-settings accept-patches` sends a version of the virtual patches that was held, as *Accept* does
-([Virtual patching](#virtual-patching)).
+([Virtual patching](#virtual-patching)). Name the source with `--source` when more than one has a version held.
 
 The `oidc` section holds what the configuration page saves. `enabled` is the page's *On* and *Off*.
 Turning it on runs Verify first, as the page does. The page takes the redirect URI from the browser; the
@@ -3025,8 +3032,8 @@ Virtual patches are the opposite: each knows one vulnerability in one product, m
 So they rarely stop ordinary traffic, and they say nothing about an attack nobody has written a rule for.
 The two run in an engine each, and an object chooses each by itself.
 
-The rules are CrowdSec's virtual patching collection, fetched from their public Hub. No CrowdSec account
-or agent is involved, and nothing about your traffic is sent anywhere.
+The rules are CrowdSec's, fetched from their public Hub. No CrowdSec account or agent is involved, and nothing
+about your traffic is sent anywhere.
 
 **Turning it on.**
 
@@ -3039,6 +3046,20 @@ or agent is involved, and nothing about your traffic is sent anywhere.
 3. Publish and deploy each cluster.
 
 [Protection review](#protection-review) lists the objects without it. A new object starts with it *off*.
+
+**The sources.** The card has a row for each source the rules come from:
+
+- *CrowdSec CVEs*, their general collection. It is there from the start.
+- *CrowdSec WordPress CVEs*, for WordPress and its plugins. *Add source* adds it.
+
+A source's name opens it. There you change its address and how often it is fetched, or remove it. An address is
+changed when CrowdSec moves its Hub, or to fetch from a mirror of your own. It must be https and hold the same
+files as the Hub. The nodes run what it serves, so use only one you trust.
+
+All the sources' rules go to the nodes together. Some patches are in both. Each is used once, and counted once in
+the number on the card. Where the two have different versions of a patch, the one in *CrowdSec CVEs* is used.
+Removing a source takes only the rules that no other source has, and the page says how many they are. The last source
+cannot be removed; the switch under *Features* turns virtual patching off.
 
 ```yaml
 waf:
@@ -3084,23 +3105,24 @@ exception that another one on the same patch includes is marked *Covered*.
 and when it last changed. The search takes a CVE number or a product. *Changed* is the day this manager
 got the patch or a change to it; the first ones fetched have no date.
 
-**How the rules are updated.** The manager asks the Hub every 4 hours; *Edit* on the card changes that to 1, 2,
+**How the rules are updated.** The manager asks each source every 4 hours, or as often as the source says: 1, 2,
 4, 8, 12 or 24. New rules reach the nodes without a publish and without reloading HAProxy, and they block at
 once on the objects set to *block*. Before that, the manager tries them:
 
 - the whole version must convert and load in the engine, or none of it is used;
 - a set of ordinary requests - pages, forms, sign-ins, uploads, API calls - must pass;
-- two known attacks must be stopped.
+- known attacks must be stopped.
 
-A version that fails is not sent, and there is nothing to accept: the last good one stays in force, and the card
-says why. These trials catch a rule that is plainly wrong. They cannot know your application, which
+With more than one source, the rules are tried once more together. A version that fails is not sent, and there is
+nothing to accept: the last good one stays in force, and the card says why. A source that fails does not hold up
+the others. These trials catch a rule that is plainly wrong. They cannot know your application, which
 is what *log* and exceptions are for.
 
-**When the source does not answer,** the rules in force stay. The manager tries again within the hour. *Needs
+**When a source does not answer,** its rules in force stay. The manager tries again within the hour. *Needs
 attention* says so when the rules were last confirmed more than two intervals ago, and at least 24 hours, or at
 once if they have never been fetched.
 
-**When a version is much smaller,** with less than half the patches of the one in force, it is held. The card says
+**When a version is much smaller,** with less than half the patches its source had, it is held. The source's row says
 *New rules held*, *Needs attention* lists it, and **Accept** sends it. The source may have dropped them on
 purpose, or something may be wrong there.
 
@@ -3108,18 +3130,19 @@ purpose, or something may be wrong there.
 15 minutes until the node has them. A deploy of a version that uses virtual patching is refused on a node that has no
 rules at all.
 
-**Not applied.** The switch and the interval are written to a file on the manager. Where that file says something
-else - a database restored from an older dump, a job that did not finish - the card says *Not applied*, and *Apply
-again* writes it.
+**Not applied.** The switch and the sources are written to a file on the manager. Where that file says something
+else - a database restored from an older dump, a job that did not finish - the source's row says *Not applied*, or
+*Only on the manager* for one that is only in the file. *Apply again* writes the file.
 
 **From the terminal,** on the manager:
 
 ```bash
-sudo haprion-vpatch-refresh --force    # fetch now, and say what is in force
-sudo haprion-vpatch-refresh --accept   # send a held version
+sudo haprion-vpatch-refresh --force            # fetch now, and say what is in force
+sudo haprion-vpatch-refresh --accept           # send a held version
+sudo haprion-vpatch-refresh --accept=wordpress # the same, when more than one source has one held
 ```
 
-`haprion-settings` sets the switch and the interval from a file (*Settings from a file*, under
+`haprion-settings` sets the switch and the sources from a file (*Settings from a file*, under
 [Signing in through an OpenID Connect provider](#signing-in-through-an-openid-connect-provider)), and
 `haprion-objects apply` takes `virtual_patching` and `patch_exceptions` as above. `haprion-status` has a *Virtual
 patching* line for each node.
@@ -5796,9 +5819,9 @@ box is not shown.
   release would refuse the published configuration. The row's **Versions** button opens the difference.
   Acknowledging it holds until the difference is another one.
 - **A WAF exception** marked *Not working*.
-- **A blocklist, or the virtual patches,** as a warning: a version is held until somebody accepts it, the source
+- **A blocklist, or a source of virtual patches,** as a warning: a version is held until somebody accepts it, the source
   has not answered for more than two intervals and at least 24 hours, nothing has ever been fetched, the manager
-  has stopped asking, or a node does not have the current ones ([Blocklists](#blocklists), [Virtual
+  has stopped asking, the sources' patches could not be put together, or a node does not have the current ones ([Blocklists](#blocklists), [Virtual
   patching](#virtual-patching)).
 - **A node backup** that is missing, old or failed.
 - **Traffic log collection** on a node that failed, has not succeeded for five minutes, or is still
@@ -7228,8 +7251,8 @@ in the section linked.
   932240 the part is the member that made the rule hit; for a rule whose steps name none, 920450 among them,
   *Allow* offers the rule or a path. The rules over the names of the headers give no part either
   ([The WAF engine](#the-waf-engine)).
-- **Virtual patching covers what its source has rules for.** A CVE without a patch in the collection is not
-  covered, and Haprion takes no other source and no rules of your own there. *Rules* on the card says what is
+- **Virtual patching covers what its sources have rules for.** A CVE without a patch in CrowdSec's collections is not
+  covered, and Haprion takes no other collection and no rules of your own there. *Rules* on the card says what is
   covered today ([Virtual patching](#virtual-patching)).
 - **A virtual patch cannot be let through for one parameter,** only on paths or on the whole object, and what
   its exceptions let through is not counted ([Virtual patching](#virtual-patching)).

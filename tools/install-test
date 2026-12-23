@@ -1451,8 +1451,10 @@ class Run:
         """B628: the published patches from their source to a refusal on the virtual address.
 
         The timer's own unit fetches, so the unit's sandbox and the converter's
-        (a systemd-run of its own) are the ones in use. The source is the
-        published one: its address is not a setting. The object has the rule
+        (a systemd-run of its own) are the ones in use. The sources are the
+        published ones, at their own address: the first alone, as an
+        installation starts, and then both, which the engine on each node has
+        to load as one file. The object has the rule
         set off, so a refusal is the patches' alone; with the patches in log
         only the same request goes through. Rules a node's engine cannot read
         are refused there, and what was matched reaches the manager. The object
@@ -1487,6 +1489,16 @@ class Run:
                 if time.monotonic() > deadline:
                     raise Failed(f"{what}: {path} answered {code}, not {wanted}")
                 time.sleep(2)
+
+        def on_every_node() -> str:
+            """The sum of the rules in force, which every node has to hold."""
+
+            _, kept = self.on("mgr", "sha256sum < /var/lib/haprion/virtual-patching/rules.conf")
+            for role in NODES:
+                _, held = self.on(role, "sha256sum < /etc/haproxy/vpatch/rules.conf")
+                if held != kept:
+                    raise Failed(f"{role} does not hold the rules the manager took")
+            return kept
 
         def refuses_broken_rules(role: str, kept: str) -> None:
             """Rules the node's own engine cannot read: refused, the ones in force and the engine kept."""
@@ -1532,11 +1544,23 @@ class Run:
             )
             self.on("mgr", f"systemctl start {unit}.service")
             self.on("mgr", "test -s /var/lib/haprion/virtual-patching/rules.conf")
-            _, kept = self.on("mgr", "sha256sum < /var/lib/haprion/virtual-patching/rules.conf")
-            for role in NODES:
-                _, held = self.on(role, "sha256sum < /etc/haproxy/vpatch/rules.conf")
-                if held != kept:
-                    raise Failed(f"{role} does not hold the rules the manager took")
+            alone = on_every_node()
+            hub = "https://cdn-hub.crowdsec.net/crowdsecurity/master/"
+            both = [
+                {"source": source, "url": hub, "every_hours": 24}
+                for source in ("cves", "wordpress")
+            ]
+            self.on(
+                "mgr",
+                f"umask 077 && cat > {settings}",
+                stdin=json.dumps(
+                    {"enabled": True, "every_hours": 24, "sources": both, "schema_version": 1}
+                ),
+            )
+            self.on("mgr", f"systemctl start {unit}.service")
+            kept = on_every_node()
+            if kept == alone:
+                raise Failed("the second source added nothing to the rules in force")
             #
             # Passed on, the attack is the server's to answer, and it has no
             # such file: 404 is the server's word, 403 the engine's.

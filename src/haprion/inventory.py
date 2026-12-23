@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from haprion.deploy_plan import ReleaseTarget
+from haprion.haproxy_sections import SECTIONS
 from haprion.reservations import (
     RESERVATIONS_PATH,
     ReservationError,
@@ -31,7 +32,7 @@ from haprion.reservations import (
 
 _SECTION = re.compile(r"^(?:frontend|listen)\s+(?P<name>\S+)(?:\s|$)")
 _OTHER_SECTION = re.compile(
-    r"^(?:global|defaults|backend|resolvers|mailers|userlist|peers|ring|cache|program|crt-store|fcgi-app)(?:\s|$)",
+    rf"^(?:{'|'.join(sorted(SECTIONS - {'frontend', 'listen'}))})(?:\s|$)",
     re.IGNORECASE,
 )
 _BIND_PORT = re.compile(r"(?::|^)(?P<port>[1-9][0-9]{0,4})(?:-[0-9]{1,5})?$")

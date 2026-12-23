@@ -7,6 +7,7 @@ from haprion import inventory
 from haprion.config import Vip
 from haprion.deploy_plan import ReleaseTarget
 from haprion.generate import generate
+from haprion.haproxy_sections import SECTIONS
 from haprion.inventory import InventoryError, inventory_result
 from haprion.proxy_model import load_proxy
 
@@ -76,6 +77,22 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(
             result["reservations"], {"hostnames": [], "tcp_ports": [], "tcp_listeners": []}
         )
+
+    def test_every_other_section_ends_a_frontend(self) -> None:
+        for section in sorted(SECTIONS - {"frontend", "listen"}):
+            with self.subTest(section):
+                text = f"frontend public\n  bind :80\n{section} x\n  bind :10514\n"
+                result = inventory_result(
+                    {
+                        "manual/conf.d/0070-x.cfg": text.encode(),
+                        "manual/reservations.yaml": b"{}\n",
+                    },
+                    TARGET,
+                    generated_at=TIME,
+                )
+                proxies = result["proxies"]
+                assert isinstance(proxies, list)
+                self.assertEqual(proxies[0]["bind_ports"], [80])
 
     def test_it_reports_what_the_reservations_file_actually_says(self) -> None:
         """The publishing path reads this file to refuse objects; so must this one.

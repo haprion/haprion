@@ -63,6 +63,7 @@ from dataclasses import dataclass, field
 
 from haprion.config import CERTIFICATE_ID
 from haprion.digits import is_digits
+from haprion.haproxy_sections import SECTIONS
 
 #
 # The two branches a cluster may run, together too: the nodes change branch one
@@ -70,38 +71,6 @@ from haprion.digits import is_digits
 # have, and what only the newer has is refused with that said.
 #
 ONLY_NEWER = "{word} is new in HAProxy 3.5; a node may run 3.4, so the text holds to what both have"
-
-#
-# Every section keyword HAProxy 3.4 and 3.5 know (configuration.txt chapters
-# 3-12, and the binary's own strings). A line starting with one of these opens a
-# section whatever its indentation - HAProxy does not read indentation.
-#
-SECTIONS = frozenset(
-    {
-        "global",
-        "defaults",
-        "frontend",
-        "listen",
-        "backend",
-        "peers",
-        "resolvers",
-        "mailers",
-        "userlist",
-        "program",
-        "http-errors",
-        "ring",
-        "cache",
-        "fcgi-app",
-        "log-forward",
-        "log-profile",
-        "crt-store",
-        "traces",
-        "acme",
-        "healthcheck",
-        "http-hardening",
-        "loggers",
-    }
-)
 
 #
 # Sections whose lines are the object's own rows: the header is read as "what

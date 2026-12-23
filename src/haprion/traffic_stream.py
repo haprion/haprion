@@ -25,6 +25,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 
+from haprion.haproxy_sections import SECTIONS
+
 HAPROXY_CHROOT = "/var/lib/haproxy"
 TRAFFIC_LOG_SOCKET = "/var/lib/haproxy/dev/haprion-traffic"
 #
@@ -38,36 +40,6 @@ TRAFFIC_LOG_LINK = HAPROXY_CHROOT + TRAFFIC_LOG_SOCKET
 #
 TRAFFIC_LOG_PROFILE = "mgd-traffic-json"
 ACCOUNT = "haproxy"
-#
-# The keywords that open a section. A `user` or `group` line means the
-# account HAProxy runs as only in `global`: a userlist has lines of the same
-# names.
-#
-SECTIONS = frozenset(
-    {
-        "acme",
-        "backend",
-        "cache",
-        "crt-store",
-        "defaults",
-        "fcgi-app",
-        "frontend",
-        "global",
-        "http-errors",
-        "http-hardening",
-        "listen",
-        "log-forward",
-        "log-profile",
-        "loggers",
-        "mailers",
-        "peers",
-        "program",
-        "resolvers",
-        "ring",
-        "traces",
-        "userlist",
-    }
-)
 #
 # `user` and `uid` name one setting, and so do `group` and `gid`: HAProxy keeps
 # the first line of either and warns of the rest.
@@ -104,7 +76,8 @@ def global_settings(texts: Iterable[str]) -> dict[str, str]:
 
     HAProxy keeps the first `chroot`, `user` or `uid`, and `group` or `gid`, it
     reads and warns of later ones (measured on 3.4.7), so the first is what runs.
-    The key is the keyword that line used.
+    The key is the keyword that line used. A `user` or `group` line means that
+    account only in `global`: a userlist has lines of the same names.
     """
 
     found: dict[str, str] = {}

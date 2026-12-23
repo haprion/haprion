@@ -110,7 +110,7 @@ class TheFormModule(unittest.TestCase):
         )
         with self.assertRaisesRegex(dns_profile_form.FormProblem, "already exists"):
             dns_profile_form.seal_submission(form, self.public_key, revision=1, taken=["cf-main"])
-        dns_profile_form.seal_submission(form, self.public_key, revision=2, taken=["cf-main"])
+        dns_profile_form.seal_submission(form, self.public_key, revision=2)
 
     def test_optional_fields_lists_and_choices_take_the_form_s_shapes(self) -> None:
         form = dns_profile_form.ProfileForm(
@@ -254,6 +254,10 @@ class ProfileRouteTestCase(LoginTestCase):
             mock.patch("haprion_ui.db.queue_job", side_effect=queue),
             mock.patch("haprion_ui.db.job_for_key", side_effect=for_key),
             mock.patch("haprion_ui.db.create_dns_profile", side_effect=create),
+            mock.patch(
+                "haprion_ui.db.next_definition_revision",
+                side_effect=lambda _c, *, after=0: after + 1,
+            ),
             mock.patch("haprion_ui.db.replace_dns_profile", side_effect=replace_profile),
             mock.patch("haprion_ui.db.dns_profiles", side_effect=lambda _c: list(self.rows)),
             mock.patch("haprion_ui.db.job_state", side_effect=job_state),
@@ -285,6 +289,7 @@ class ProfileRouteTestCase(LoginTestCase):
             "provider_id": "cloudflare",
             "field.api_token": GUARD,
             "idempotency_key": KEY,
+            "expected_revision": self.rows[0].revision if self.rows else "",
             auth.CSRF_FIELD: token,
         }
         data.update(fields)
@@ -574,7 +579,7 @@ class SavingAProfile(ProfileRouteTestCase):
         self.rows = [profile_row(revision=2)]
         client = self.writing_client()
         page = client.get("/dns-profiles/cf-main/replace").text
-        self.assertIn("revision 3", page)
+        self.assertIn('name="expected_revision" value="2"', page)
         self.assertNotIn('name="profile_id"', page)
         self.assertNotIn('<select name="provider"', page)
 
@@ -596,6 +601,22 @@ class SavingAProfile(ProfileRouteTestCase):
         self.assertEqual(opened.revision, 3)
         self.assertEqual(self.queued[0]["payload"], {"profile": "cf-main", "revision": 3})
         self.assertEqual(client.get("/dns-profiles/missing/replace").status_code, 404)
+
+    def test_a_page_from_before_another_save_replaces_and_removes_nothing(self) -> None:
+        """Review 26-12-23, D1: neither form said which revision it was opened on."""
+
+        self.rows = [profile_row(revision=41)]
+        client = self.writing_client()
+        for shown in ("7", ""):
+            with self.subTest(shown=shown):
+                form = self.post(client, "/dns-profiles/cf-main/replace", expected_revision=shown)
+                self.assertEqual(form.status_code, 409)
+                self.assertIn(dns_profile_form.CHANGED, form.text)
+                self.assertIn('name="expected_revision" value="41"', form.text)
+                removal = self.post(client, "/dns-profiles/cf-main/remove", expected_revision=shown)
+                self.assertEqual(removal.status_code, 409)
+                self.assertIn(dns_profile_form.CHANGED, removal.text)
+        self.assertEqual((self.replaced, self.queued), ([], []))
 
     def test_a_replace_of_a_removed_profile_draws_the_form_again_as_a_new_one(self) -> None:
         self.rows = []
@@ -651,7 +672,11 @@ class RemovingAProfile(ProfileRouteTestCase):
         token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
         response = client.post(
             "/dns-profiles/cf-main/remove",
-            data={auth.CSRF_FIELD: token, "idempotency_key": KEY},
+            data={
+                auth.CSRF_FIELD: token,
+                "idempotency_key": KEY,
+                "expected_revision": self.rows[0].revision if self.rows else "",
+            },
             follow_redirects=False,
         )
         self.assertEqual(response.status_code, 303)
@@ -694,7 +719,11 @@ class RemovingAProfile(ProfileRouteTestCase):
         token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
         return client.post(
             "/dns-profiles/cf-main/remove",
-            data={auth.CSRF_FIELD: token, "idempotency_key": KEY},
+            data={
+                auth.CSRF_FIELD: token,
+                "idempotency_key": KEY,
+                "expected_revision": self.rows[0].revision if self.rows else "",
+            },
             follow_redirects=False,
         )
 

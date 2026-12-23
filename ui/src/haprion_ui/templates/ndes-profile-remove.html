@@ -21,6 +21,7 @@
   <form method="post" action="/ndes-profiles/{{ profile.id }}/remove" class="editor-actions editor-submit">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
+    <input type="hidden" name="expected_revision" value="{{ profile.revision }}">
     <div class="form-buttons"><a class="secondary-button" href="/ndes-profiles">Keep it</a><button class="danger-button" type="submit"{% if certificate_job %} disabled{% endif %}>Remove profile</button></div>
   </form>
 </div>

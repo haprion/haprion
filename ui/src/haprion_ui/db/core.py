@@ -240,6 +240,24 @@ def holds_singleton_lock(connection: Connection[Any], key: int) -> bool:
     return bool(row and row[0])
 
 
+def next_definition_revision(connection: Connection[Any], *, after: int = 0) -> int:
+    """A number no save of a list or a certificate profile has had, above `after`.
+
+    Theirs is not the row's own counter: a list removed and made again under
+    the same name would start over, and a page opened before that would pass
+    for one that had seen the new list. Drawn before the save, because a sealed
+    secret is bound to it. Saves take their numbers one at a time, until the
+    caller's transaction ends.
+    """
+
+    with connection.cursor() as cursor:
+        cursor.execute("select public.next_definition_revision(%(after)s)", {"after": after})
+        row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError("the database gave no revision")
+    return int(row[0])
+
+
 @contextlib.contextmanager
 def savepoint(connection: Connection[Any]) -> Iterator[None]:
     """A part of the caller's transaction that may fail on its own, and is never committed here.

@@ -13,6 +13,7 @@
 
 <form method="post" action="/settings/api-tokens/{{ name }}/extend" class="preview-form certificate-form api-token-form" autocomplete="off">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="token_id" value="{{ token_id }}">
   <section class="cluster-card">
     <div class="form-grid">
       {% if until %}<div class="field"><span class="field-title">{% if ended %}Ended{% else %}Valid until{% endif %}</span><span>{{ until }}</span></div>{% endif %}

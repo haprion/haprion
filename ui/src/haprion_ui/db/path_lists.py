@@ -11,6 +11,8 @@ from haprion.path_lists import MAX_LISTS
 from psycopg import Connection
 from psycopg.rows import class_row
 
+from haprion_ui.db.core import next_definition_revision
+
 
 class PathListChanged(Exception):
     """The row is not at the revision the caller saw: another save came first."""
@@ -95,7 +97,10 @@ def save_path_list(
     actor: str,
     match: str = "prefix",
 ) -> PathList:
-    """Insert a new list (`previous` None) or the next revision of one, fenced on `previous`."""
+    """Insert a new list (`previous` None) or replace one, fenced on `previous`.
+
+    The save's number is drawn in the statement (`next_definition_revision`).
+    """
 
     values = {
         "name": name,
@@ -111,7 +116,8 @@ def save_path_list(
         if previous is None:
             cursor.execute(
                 "insert into path_list (name, description, paths, match, revision, updated_by) "
-                "values (%(name)s, %(description)s, %(paths)s, %(match)s, 1, %(actor)s) "
+                "values (%(name)s, %(description)s, %(paths)s, %(match)s, "
+                "        public.next_definition_revision(0), %(actor)s) "
                 "on conflict (name) do nothing "
                 "returning name, description, paths, match, revision, created_at, updated_at, updated_by",
                 values,
@@ -119,7 +125,8 @@ def save_path_list(
         else:
             cursor.execute(
                 "update path_list set description = %(description)s, paths = %(paths)s, match = %(match)s, "
-                "       revision = revision + 1, updated_at = statement_timestamp(), "
+                "       revision = public.next_definition_revision(revision), "
+                "       updated_at = statement_timestamp(), "
                 "       updated_by = %(actor)s "
                 " where name = %(name)s and revision = %(previous)s "
                 "returning name, description, paths, match, revision, created_at, updated_at, updated_by",
@@ -141,7 +148,10 @@ def take_in_path_list(
     actor: str,
     match: str = "prefix",
 ) -> PathList:
-    """Insert the row a file on the manager has no row for, at the file's own revision."""
+    """Insert the row a file on the manager has no row for, at the file's own revision.
+
+    The number is then drawn past, so no later save is given it again.
+    """
 
     _room_for_one_more_path_list(connection)
     with connection.cursor(row_factory=class_row(PathList)) as cursor:
@@ -162,6 +172,7 @@ def take_in_path_list(
         row = cursor.fetchone()
     if row is None:
         raise PathListChanged(name)
+    next_definition_revision(connection, after=revision)
     return row
 
 

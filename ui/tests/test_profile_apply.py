@@ -112,6 +112,7 @@ class AnNdesProfileNeedsAConfirmedServer(unittest.TestCase):
                 prune=False,
                 standing={},
                 servers=["https://ca2.example.com/certsrv/mscep/mscep.dll"],
+                next_revision=int,
             )
         with self.assertRaises(Exception) as sealed:
             profile_apply.plan(
@@ -122,6 +123,7 @@ class AnNdesProfileNeedsAConfirmedServer(unittest.TestCase):
                 prune=False,
                 standing={},
                 servers=["https://ca.example.com/certsrv/mscep/mscep.dll"],
+                next_revision=int,
             )
         self.assertNotIn("not an NDES server", str(sealed.exception))
 
@@ -164,6 +166,7 @@ class AProfileThatIsNotInEffectIsAppliedAgain(unittest.TestCase):
             prune=False,
             servers=[],
             standing=profile_apply.standing_of({"dns_profiles": rows}, {"dns": jobs}, writes=True),
+            next_revision=int,
         )
 
     def test_a_failed_apply_is_queued_again_for_the_stored_revision(self) -> None:
@@ -214,6 +217,7 @@ class AnIdIsTakenAsTheFileTakesIt(unittest.TestCase):
                 prune=False,
                 servers=[],
                 standing=profile_apply.standing_of({"dns_profiles": rows}, {}, writes=True),
+                next_revision=int,
             )
 
         # Past the check that the file lists it, to sealing the new box.

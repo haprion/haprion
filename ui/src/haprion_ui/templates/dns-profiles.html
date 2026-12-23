@@ -49,7 +49,7 @@
     {% endfor %}
     </tbody>
   </table></div>
-  {% if can_change %}<p class="table-note">Values are never shown again after saving. To change one, replace the profile - the new values are sealed as the next revision and applied by a job.<br>Removal is refused while the certificate registry or a Certbot renewal configuration still uses the profile.</p>{% endif %}
+  {% if can_change %}<p class="table-note">Values are never shown again after saving. To change one, replace the profile - the new values are sealed and applied by a job.<br>Removal is refused while the certificate registry or a Certbot renewal configuration still uses the profile.</p>{% endif %}
   <div class="editor-actions editor-submit list-actions"><div class="form-buttons"><a class="secondary-button" href="/certificates">Back to certificates</a></div></div>
 </section>
 {% endblock %}

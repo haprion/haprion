@@ -17,7 +17,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
-from haprion_ui import api_token_apply, api_tokens, auth, db, demo, moments
+from haprion_ui import api_token_apply, api_tokens, auth, db, demo, list_revision, moments
 from haprion_ui.access import admin_write_gate, forbidden_page, reading_gate
 from haprion_ui.config import Config
 from haprion_ui.db import AuthenticatedSession
@@ -37,6 +37,7 @@ TONES = {"active": "healthy", "revoked": "unknown", "expired": "critical"}
 
 @dataclass(frozen=True, slots=True)
 class TokenRow:
+    id: int
     name: str
     prefix: str
     level: str
@@ -59,6 +60,7 @@ def token_rows(rows: list[db.ApiToken], now: datetime) -> list[TokenRow]:
         ending = api_token_apply.ending(token, now)
         shown.append(
             TokenRow(
+                id=token.id,
                 name=token.name,
                 prefix=token.prefix,
                 level=token.level.capitalize(),
@@ -261,6 +263,11 @@ def build_router(config: Config) -> APIRouter:
 
         return NOT_THERE if refusal.code == "not_found" else str(refusal)
 
+    def shown(token_id: str) -> int:
+        """The token the page was drawn for; 0, which none has, when the form names none."""
+
+        return list_revision.seen(token_id) or 0
+
     def found(request: Request, name: str) -> db.ApiToken | None:
         return next((row for row in stored(request) if row.name == name), None)
 
@@ -277,7 +284,9 @@ def build_router(config: Config) -> APIRouter:
         if row.revoked_at is not None:
             return RedirectResponse(LIST, status_code=303)
         return TEMPLATES.TemplateResponse(
-            request, "settings-api-token-revoke.html", {**context(request, gate), "name": name}
+            request,
+            "settings-api-token-revoke.html",
+            {**context(request, gate), "name": name, "token_id": row.id},
         )
 
     def extend_form(
@@ -288,6 +297,7 @@ def build_router(config: Config) -> APIRouter:
         days: str | int = api_tokens.DEFAULT_DAYS,
         problem: str = "",
         status_code: int = 200,
+        token_id: str = "",
     ) -> Response:
         row = found(request, name)
         return TEMPLATES.TemplateResponse(
@@ -296,6 +306,8 @@ def build_router(config: Config) -> APIRouter:
             {
                 **context(request, gate),
                 "name": name,
+                # Drawn again, the form is still about the token it was opened for.
+                "token_id": token_id or (row.id if row is not None else ""),
                 "until": moments.day(row.expires_at) if row is not None else "",
                 "ended": row is not None and row.expires_at <= datetime.now(UTC),
                 "days": days,
@@ -324,6 +336,7 @@ def build_router(config: Config) -> APIRouter:
         request: Request,
         name: str,
         days: Annotated[str, Form(max_length=8)] = "",
+        token_id: Annotated[str, Form(max_length=16)] = "",
         csrf_token: Annotated[str, Form(alias=auth.CSRF_FIELD, max_length=128)] = "",
     ) -> Response:
         gate = admin_write_gate(config, request)
@@ -344,12 +357,18 @@ def build_router(config: Config) -> APIRouter:
                 days=days,
                 problem="The validity must be a number of days.",
                 status_code=400,
+                token_id=token_id,
             )
         refusal: api_token_apply.Refused | None = None
         with request.app.state.pool.connection() as connection:
             try:
                 api_token_apply.extend(
-                    connection, name, days=length, actor=gate.username, via="web"
+                    connection,
+                    name,
+                    days=length,
+                    actor=gate.username,
+                    via="web",
+                    token_id=shown(token_id),
                 )
             except api_token_apply.Refused as refused:
                 connection.rollback()
@@ -360,12 +379,22 @@ def build_router(config: Config) -> APIRouter:
         if refusal is not None:
             if refusal.code == "not_found":
                 return list_page(request, gate, problem=said(refusal), status_code=404)
+            if refusal.code == "expected_target_changed":
+                return list_page(request, gate, problem=said(refusal), status_code=409)
             return extend_form(
-                request, gate, name, days=days, problem=str(refusal), status_code=400
+                request,
+                gate,
+                name,
+                days=days,
+                problem=str(refusal),
+                status_code=400,
+                token_id=token_id,
             )
         return RedirectResponse(LIST, status_code=303)
 
-    def change(request: Request, name: str, csrf_token: str, action: str) -> Response:
+    def change(
+        request: Request, name: str, csrf_token: str, action: str, token_id: str
+    ) -> Response:
         gate = admin_write_gate(config, request)
         if not isinstance(gate, AuthenticatedSession):
             return gate
@@ -376,7 +405,7 @@ def build_router(config: Config) -> APIRouter:
         refusal: api_token_apply.Refused | None = None
         with request.app.state.pool.connection() as connection:
             try:
-                do(connection, name, actor=gate.username, via="web")
+                do(connection, name, actor=gate.username, via="web", token_id=shown(token_id))
             except api_token_apply.Refused as refused:
                 connection.rollback()
                 refusal = refused
@@ -394,16 +423,18 @@ def build_router(config: Config) -> APIRouter:
     def revoke_token(
         request: Request,
         name: str,
+        token_id: Annotated[str, Form(max_length=16)] = "",
         csrf_token: Annotated[str, Form(alias=auth.CSRF_FIELD, max_length=128)] = "",
     ) -> Response:
-        return change(request, name, csrf_token, "revoke")
+        return change(request, name, csrf_token, "revoke", token_id)
 
     @router.post(LIST + "/{name}/remove")
     def remove_token(
         request: Request,
         name: str,
+        token_id: Annotated[str, Form(max_length=16)] = "",
         csrf_token: Annotated[str, Form(alias=auth.CSRF_FIELD, max_length=128)] = "",
     ) -> Response:
-        return change(request, name, csrf_token, "remove")
+        return change(request, name, csrf_token, "remove", token_id)
 
     return router

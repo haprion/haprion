@@ -78,11 +78,12 @@ def create_dns_profile(
     profile_id: str,
     name: str,
     provider_id: str,
+    revision: int,
     key_id: str,
     ciphertext: bytes,
     actor: str,
 ) -> DnsProfile:
-    """Insert revision 1 of a new profile, or say that the ID is taken."""
+    """Insert a new profile at the revision its box was sealed under, or say that the ID is taken."""
 
     try:
         with (
@@ -93,7 +94,7 @@ def create_dns_profile(
                 "insert into dns_provider_profile "
                 "  (id, name, provider_id, schema_version, key_id, revision, ciphertext, "
                 "   created_by, updated_by) "
-                "values (%(id)s, %(name)s, %(provider)s, 1, %(key_id)s, 1, %(box)s, "
+                "values (%(id)s, %(name)s, %(provider)s, 1, %(key_id)s, %(revision)s, %(box)s, "
                 "        %(actor)s, %(actor)s) "
                 "returning id, name, provider_id, schema_version, key_id, revision, "
                 "          created_at, created_by, updated_at, updated_by",
@@ -101,6 +102,7 @@ def create_dns_profile(
                     "id": profile_id,
                     "name": name,
                     "provider": provider_id,
+                    "revision": revision,
                     "key_id": key_id,
                     "box": ciphertext,
                     "actor": actor,
@@ -118,6 +120,7 @@ def replace_dns_profile(
     connection: Connection[Any],
     *,
     profile_id: str,
+    previous: int,
     revision: int,
     key_id: str,
     ciphertext: bytes,
@@ -127,8 +130,8 @@ def replace_dns_profile(
     """Store a new box as the next revision. The provider never changes.
 
     `revision` is the one the caller sealed into the box, so the row and the
-    box agree; the update is fenced on the previous revision so two
-    replacements racing each other cannot both claim the same number.
+    box agree; the update is fenced on `previous`, the revision the caller
+    read, so of two replacements racing each other the second is refused.
     """
 
     with connection.cursor(row_factory=class_row(DnsProfile)) as cursor:
@@ -137,11 +140,12 @@ def replace_dns_profile(
             "   set revision = %(revision)s, key_id = %(key_id)s, ciphertext = %(box)s, "
             "       name = coalesce(%(name)s, name), "
             "       updated_at = statement_timestamp(), updated_by = %(actor)s "
-            " where id = %(id)s and revision = %(revision)s - 1 "
+            " where id = %(id)s and revision = %(previous)s "
             "returning id, name, provider_id, schema_version, key_id, revision, "
             "          created_at, created_by, updated_at, updated_by",
             {
                 "id": profile_id,
+                "previous": previous,
                 "revision": revision,
                 "key_id": key_id,
                 "box": ciphertext,
@@ -206,12 +210,13 @@ def create_ndes_profile(
     profile_id: str,
     name: str,
     provider_id: str,
+    revision: int,
     key_id: str,
     ciphertext: bytes,
     actor: str,
     endpoint: str,
 ) -> DnsProfile:
-    """Insert revision 1 of a new profile, or say that the ID is taken."""
+    """Insert a new profile at the revision its box was sealed under, or say that the ID is taken."""
 
     try:
         with (
@@ -222,7 +227,7 @@ def create_ndes_profile(
                 "insert into ndes_provider_profile "
                 "  (id, name, provider_id, schema_version, key_id, revision, ciphertext, "
                 "   created_by, updated_by, endpoint) "
-                "values (%(id)s, %(name)s, %(provider)s, 1, %(key_id)s, 1, %(box)s, "
+                "values (%(id)s, %(name)s, %(provider)s, 1, %(key_id)s, %(revision)s, %(box)s, "
                 "        %(actor)s, %(actor)s, %(endpoint)s) "
                 "returning id, name, provider_id, schema_version, key_id, revision, "
                 "          created_at, created_by, updated_at, updated_by, endpoint",
@@ -230,6 +235,7 @@ def create_ndes_profile(
                     "id": profile_id,
                     "name": name,
                     "provider": provider_id,
+                    "revision": revision,
                     "key_id": key_id,
                     "box": ciphertext,
                     "actor": actor,
@@ -248,6 +254,7 @@ def replace_ndes_profile(
     connection: Connection[Any],
     *,
     profile_id: str,
+    previous: int,
     revision: int,
     key_id: str,
     ciphertext: bytes,
@@ -258,8 +265,8 @@ def replace_ndes_profile(
     """Store a new box as the next revision. The provider never changes.
 
     `revision` is the one the caller sealed into the box, so the row and the
-    box agree; the update is fenced on the previous revision so two
-    replacements racing each other cannot both claim the same number.
+    box agree; the update is fenced on `previous`, the revision the caller
+    read, so of two replacements racing each other the second is refused.
     """
 
     with connection.cursor(row_factory=class_row(DnsProfile)) as cursor:
@@ -268,11 +275,12 @@ def replace_ndes_profile(
             "   set revision = %(revision)s, key_id = %(key_id)s, ciphertext = %(box)s, "
             "       name = coalesce(%(name)s, name), endpoint = %(endpoint)s, "
             "       updated_at = statement_timestamp(), updated_by = %(actor)s "
-            " where id = %(id)s and revision = %(revision)s - 1 "
+            " where id = %(id)s and revision = %(previous)s "
             "returning id, name, provider_id, schema_version, key_id, revision, "
             "          created_at, created_by, updated_at, updated_by, endpoint",
             {
                 "id": profile_id,
+                "previous": previous,
                 "revision": revision,
                 "key_id": key_id,
                 "box": ciphertext,

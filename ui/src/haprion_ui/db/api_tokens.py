@@ -41,6 +41,10 @@ class TokenRevoked(ValueError):
     """The token is revoked, and a revoked token is not extended."""
 
 
+class TokenRunsLonger(ValueError):
+    """The token is in use and already runs past the date it would be given."""
+
+
 class TokenInUse(ValueError):
     """The token is neither revoked nor expired, so it is not removed."""
 
@@ -149,24 +153,25 @@ def touch_api_token(connection: Connection[Any], token_id: int, source: str) -> 
         )
 
 
-def revoke_api_token(connection: Connection[Any], name: str, *, by: str) -> bool:
-    """Revoke a token. False when there is none by that name or it is already revoked."""
+def revoke_api_token(connection: Connection[Any], token_id: int, *, by: str) -> bool:
+    """Revoke a token. False when the row is gone or it is already revoked."""
 
     with connection.cursor() as cursor:
         cursor.execute(
             "update api_token set revoked_at = statement_timestamp(), revoked_by = %(by)s "
-            " where name = %(name)s and revoked_at is null",
-            {"name": name, "by": by},
+            " where id = %(id)s and revoked_at is null",
+            {"id": token_id, "by": by},
         )
         return cursor.rowcount == 1
 
 
-def extend_api_token(connection: Connection[Any], name: str, *, days: int) -> ApiToken | None:
+def extend_api_token(connection: Connection[Any], token_id: int, *, days: int) -> ApiToken | None:
     """Give a token a new end date, `days` from the database's own clock.
 
     The secret is the same. The table moves `valid_from` to this moment, so
     the two-year limit counts from the extension; a revoked token is refused
-    by the table itself (`TokenRevoked`). None when there is no such token.
+    by the table itself (`TokenRevoked`), and so is a date sooner than the one
+    it has (`TokenRunsLonger`). None when the row is gone.
     """
 
     try:
@@ -174,26 +179,28 @@ def extend_api_token(connection: Connection[Any], name: str, *, days: int) -> Ap
             cursor.execute(
                 "update api_token "  # noqa: S608 - constant
                 "   set expires_at = statement_timestamp() + make_interval(days => %(days)s) "
-                " where name = %(name)s "
+                " where id = %(id)s "
                 "returning" + _API_COLUMNS,
-                {"name": name, "days": days},
+                {"id": token_id, "days": days},
             )
             return cursor.fetchone()
     except psycopg.errors.CheckViolation as exc:
         if "revoked" in (exc.diag.message_primary or ""):
-            raise TokenRevoked(name) from exc
+            raise TokenRevoked(token_id) from exc
+        if "earlier" in (exc.diag.message_primary or ""):
+            raise TokenRunsLonger(token_id) from exc
         raise
 
 
-def delete_api_token(connection: Connection[Any], name: str) -> bool:
-    """Remove a revoked or expired token. False when there is none by that name.
+def delete_api_token(connection: Connection[Any], token_id: int) -> bool:
+    """Remove a revoked or expired token. False when the row is gone.
 
     One still in use is refused by the table itself (`TokenInUse`).
     """
 
     try:
         with connection.cursor() as cursor:
-            cursor.execute("delete from api_token where name = %(name)s", {"name": name})
+            cursor.execute("delete from api_token where id = %(id)s", {"id": token_id})
             return cursor.rowcount == 1
     except psycopg.errors.CheckViolation as exc:
-        raise TokenInUse(name) from exc
+        raise TokenInUse(token_id) from exc

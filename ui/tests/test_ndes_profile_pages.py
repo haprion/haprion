@@ -114,6 +114,7 @@ class NdesRoutes(ProfileRouteTestCase):
             "field.endpoint": ENDPOINT,
             "field.challenge": GUARD,
             "idempotency_key": KEY,
+            "expected_revision": str(self.rows[0].revision) if self.rows else "",
             auth.CSRF_FIELD: auth.csrf_token(client.cookies[auth.SESSION_COOKIE]),
         }
         data.update(fields)
@@ -196,6 +197,20 @@ class NdesPages(NdesRoutes):
         response = self.post_ndes(self.writing_client(), "/ndes-profiles/internal-ca/replace")
         self.assertEqual(response.status_code, 303)
         self.assertEqual(self.replaced[0]["revision"], 4)
+
+    def test_a_page_from_before_another_save_replaces_and_removes_nothing(self) -> None:
+        """Review 26-12-23, D1: neither form said which revision it was opened on."""
+
+        self.rows = [profile_row(id="internal-ca", provider_id="ndes", revision=41)]
+        client = self.writing_client()
+        for path in ("replace", "remove"):
+            with self.subTest(path=path):
+                response = self.post_ndes(
+                    client, f"/ndes-profiles/internal-ca/{path}", expected_revision="7"
+                )
+                self.assertEqual(response.status_code, 409)
+                self.assertIn(ndes_profile_form.CHANGED, response.text)
+        self.assertEqual((self.replaced, self.queued), ([], []))
 
     def test_a_replace_of_a_removed_profile_draws_the_form_again_as_a_new_one(self) -> None:
         self.rows = []
@@ -505,7 +520,11 @@ class RemovingAnNdesProfile(NdesPages):
         token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
         response = client.post(
             "/ndes-profiles/internal-ca/remove",
-            data={auth.CSRF_FIELD: token, "idempotency_key": KEY},
+            data={
+                auth.CSRF_FIELD: token,
+                "idempotency_key": KEY,
+                "expected_revision": self.rows[0].revision if self.rows else "",
+            },
             follow_redirects=False,
         )
         self.assertEqual(response.status_code, 303)
@@ -551,7 +570,11 @@ class RemovingAnNdesProfile(NdesPages):
         token = auth.csrf_token(client.cookies[auth.SESSION_COOKIE])
         return client.post(
             "/ndes-profiles/internal-ca/remove",
-            data={auth.CSRF_FIELD: token, "idempotency_key": KEY},
+            data={
+                auth.CSRF_FIELD: token,
+                "idempotency_key": KEY,
+                "expected_revision": self.rows[0].revision if self.rows else "",
+            },
             follow_redirects=False,
         )
 

@@ -439,7 +439,6 @@ class TheDraftOnTheObjectPage(DraftReading):
 
         self.assertIn("<h3>A draft</h3>", body)
         self.assertIn("operator", body)
-        self.assertIn("revision 3", body)
 
     def test_a_draft_that_removes_the_object_says_so(self) -> None:
         self.draft = self.drafted(deleted=True)

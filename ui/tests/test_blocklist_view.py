@@ -517,6 +517,10 @@ class BlocklistRouteTestCase(LoginTestCase):
 
         for patch in (
             mock.patch("haprion_ui.db.save_blocklist", side_effect=save),
+            mock.patch(
+                "haprion_ui.db.next_definition_revision",
+                side_effect=lambda _c, *, after=0: after + 1,
+            ),
             mock.patch("haprion_ui.db.queue_job", side_effect=queue),
             mock.patch("haprion_ui.db.job_for_key", return_value=None),
             mock.patch("haprion_ui.db.job_state", return_value="done"),

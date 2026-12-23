@@ -123,6 +123,9 @@ class Change:
     """`create`, `replace`, `apply` (the stored revision again) or `remove`."""
 
     revision: int
+    previous: int | None = None
+    """The stored revision a `replace` was planned from."""
+
     sealed: dns_profile_form.Sealed | None = field(default=None, repr=False)
 
 
@@ -296,6 +299,7 @@ def plan(
     prune: bool,
     servers: Collection[str],
     standing: Mapping[str, Mapping[str, dns_profile_form.ProfileStatus]],
+    next_revision: Callable[[int], int],
 ) -> Plan:
     """What would change, with every new box sealed: a bad entry is refused before any write.
 
@@ -305,6 +309,9 @@ def plan(
     A stored profile that is not in effect for its revision - its apply failed,
     never ran, or a later revision was not applied - is applied again as it is
     stored: the sealed box is in the row, so no credential is needed (K02).
+
+    `next_revision` gives a new box the number it is sealed under, above the
+    one it is asked about.
     """
 
     for wanted in found.get(NDES.section, ()):
@@ -322,8 +329,11 @@ def plan(
         for wanted in wanted_list:
             row = rows.get(wanted.profile_id)
             if row is None:
-                sealed = _seal(wanted, public_key, revision=1, taken=taken)
-                changes.append(Change(wanted.kind, wanted.profile_id, "create", 1, sealed))
+                revision = next_revision(0)
+                sealed = _seal(wanted, public_key, revision=revision, taken=taken)
+                changes.append(
+                    Change(wanted.kind, wanted.profile_id, "create", revision, sealed=sealed)
+                )
                 continue
             if wanted.kind is DNS and row.provider_id != wanted.provider_id:
                 raise ApplyError(
@@ -332,9 +342,17 @@ def plan(
                 )
             moved = wanted.kind is NDES and _endpoint(wanted.values["endpoint"]) != row.endpoint
             if moved or wanted.profile_id in asked:
-                sealed = _seal(wanted, public_key, revision=row.revision + 1, taken=taken)
+                revision = next_revision(row.revision)
+                sealed = _seal(wanted, public_key, revision=revision, taken=())
                 changes.append(
-                    Change(wanted.kind, wanted.profile_id, "replace", row.revision + 1, sealed)
+                    Change(
+                        wanted.kind,
+                        wanted.profile_id,
+                        "replace",
+                        revision,
+                        previous=row.revision,
+                        sealed=sealed,
+                    )
                 )
             elif not standing[section][wanted.profile_id].usable:
                 changes.append(Change(wanted.kind, wanted.profile_id, "apply", row.revision))
@@ -372,6 +390,7 @@ def _queue(connection: Any, change: Change, *, actor: str) -> db.Job:
                     profile_id=sealed.profile_id,
                     name=sealed.name,
                     provider_id=sealed.provider_id,
+                    revision=change.revision,
                     key_id=sealed.key_id,
                     ciphertext=sealed.ciphertext,
                     actor=actor,
@@ -381,6 +400,7 @@ def _queue(connection: Any, change: Change, *, actor: str) -> db.Job:
                 change.kind.replace(
                     connection,
                     profile_id=sealed.profile_id,
+                    previous=change.previous,
                     revision=change.revision,
                     key_id=sealed.key_id,
                     ciphertext=sealed.ciphertext,
@@ -504,7 +524,14 @@ def command_apply(args: argparse.Namespace, *, sleep: Callable[[float], None] = 
                 prune=args.prune,
                 servers=confirmed_servers(),
                 standing=standing,
+                next_revision=(
+                    (lambda after: after + 1)
+                    if args.check
+                    else (lambda after: db.next_definition_revision(connection, after=after))
+                ),
             )
+            # The numbers are drawn; other saves wait for theirs until this ends.
+            connection.commit()
             if not args.check:
                 refused = job_wait.in_turn(args.wait, len(the_plan.changes))
                 if refused:

@@ -25,6 +25,7 @@ from haprion_ui import (
     db,
     dns_profile_form,
     jobs,
+    list_revision,
     ndes_profile_form,
     refusals,
 )
@@ -229,6 +230,7 @@ def build_router(config: Config) -> APIRouter:
         profile_id: str,
         csrf_token: Annotated[str, Form(max_length=128)],
         idempotency_key: Annotated[str, Form(max_length=64)],
+        expected_revision: Annotated[str, Form(max_length=16)] = "",
     ) -> Response:
         gate = _dns_profiles_gate(request)
         if not isinstance(gate, AuthenticatedSession):
@@ -252,6 +254,10 @@ def build_router(config: Config) -> APIRouter:
         if existing is None:
             return refusals.refusal_page(
                 request, config, DNS_GONE, back="/dns-profiles", status_code=409
+            )
+        if list_revision.stale(expected_revision, existing.revision):
+            return refusals.refusal_page(
+                request, config, dns_profile_form.CHANGED, back="/dns-profiles", status_code=409
             )
         with request.app.state.pool.connection() as connection:
             job = db.queue_job(
@@ -318,7 +324,6 @@ def build_router(config: Config) -> APIRouter:
                 problem="This installation has no DNS profile key; "
                 "see The DNS profile key pair in the user manual.",
             )
-        revision = existing.revision + 1 if existing else 1
         with request.app.state.pool.connection() as connection:
             #
             # The secret is sealed again and the row written before the job,
@@ -326,9 +331,29 @@ def build_router(config: Config) -> APIRouter:
             # "already exists" (review 26-10-24, 02-06).
             #
             earlier = db.job_for_key(connection, key, operation="dns_profile_apply", cluster=None)
-            taken = [profile.id for profile in db.dns_profiles(connection)]
+            taken = [] if existing else [row.id for row in db.dns_profiles(connection)]
         if earlier is not None:
             return RedirectResponse("/dns-profiles", status_code=303)
+        #
+        # The page is for the profile as it showed it; one that changed since is
+        # drawn again as it is now.
+        #
+        if existing is not None and list_revision.stale(
+            text.get(list_revision.FIELD), existing.revision
+        ):
+            return _dns_profile_form_page(
+                request,
+                session,
+                form,
+                existing=existing,
+                problem=dns_profile_form.CHANGED,
+                status_code=409,
+            )
+        with request.app.state.pool.connection() as connection:
+            revision = db.next_definition_revision(
+                connection, after=existing.revision if existing else 0
+            )
+            connection.commit()
         try:
             sealed = dns_profile_form.seal_submission(
                 form, public_key, revision=revision, taken=taken
@@ -348,6 +373,7 @@ def build_router(config: Config) -> APIRouter:
                         profile_id=sealed.profile_id,
                         name=sealed.name,
                         provider_id=sealed.provider_id,
+                        revision=revision,
                         key_id=sealed.key_id,
                         ciphertext=sealed.ciphertext,
                         actor=session.username,
@@ -356,6 +382,7 @@ def build_router(config: Config) -> APIRouter:
                     stored = db.replace_dns_profile(
                         connection,
                         profile_id=sealed.profile_id,
+                        previous=existing.revision,
                         revision=revision,
                         key_id=sealed.key_id,
                         ciphertext=sealed.ciphertext,
@@ -849,13 +876,32 @@ def build_router(config: Config) -> APIRouter:
                 problem=servers_problem
                 or "NDES server — choose one of the servers confirmed on this manager.",
             )
-        revision = existing.revision + 1 if existing else 1
         with request.app.state.pool.connection() as connection:
             # Sealed again on every submission, as the DNS form says.
             earlier = db.job_for_key(connection, key, operation="ndes_profile_apply", cluster=None)
-            taken = [profile.id for profile in db.ndes_profiles(connection)]
+            taken = [] if existing else [row.id for row in db.ndes_profiles(connection)]
         if earlier is not None:
             return RedirectResponse("/ndes-profiles", status_code=303)
+        #
+        # The page is for the profile as it showed it; one that changed since is
+        # drawn again as it is now.
+        #
+        if existing is not None and list_revision.stale(
+            text.get(list_revision.FIELD), existing.revision
+        ):
+            return _ndes_profile_form_page(
+                request,
+                session,
+                form,
+                existing=existing,
+                problem=ndes_profile_form.CHANGED,
+                status_code=409,
+            )
+        with request.app.state.pool.connection() as connection:
+            revision = db.next_definition_revision(
+                connection, after=existing.revision if existing else 0
+            )
+            connection.commit()
         try:
             sealed = ndes_profile_form.seal_submission(
                 form, public_key, revision=revision, taken=taken
@@ -874,6 +920,7 @@ def build_router(config: Config) -> APIRouter:
                         profile_id=sealed.profile_id,
                         name=sealed.name,
                         provider_id=sealed.provider_id,
+                        revision=revision,
                         key_id=sealed.key_id,
                         ciphertext=sealed.ciphertext,
                         actor=session.username,
@@ -883,6 +930,7 @@ def build_router(config: Config) -> APIRouter:
                     stored = db.replace_ndes_profile(
                         connection,
                         profile_id=sealed.profile_id,
+                        previous=existing.revision,
                         revision=revision,
                         key_id=sealed.key_id,
                         ciphertext=sealed.ciphertext,
@@ -983,6 +1031,7 @@ def build_router(config: Config) -> APIRouter:
         profile_id: str,
         csrf_token: Annotated[str, Form(max_length=128)],
         idempotency_key: Annotated[str, Form(max_length=64)],
+        expected_revision: Annotated[str, Form(max_length=16)] = "",
     ) -> Response:
         gate = _dns_profiles_gate(request)
         if not isinstance(gate, AuthenticatedSession):
@@ -1006,6 +1055,10 @@ def build_router(config: Config) -> APIRouter:
         if existing is None:
             return refusals.refusal_page(
                 request, config, NDES_GONE, back="/ndes-profiles", status_code=409
+            )
+        if list_revision.stale(expected_revision, existing.revision):
+            return refusals.refusal_page(
+                request, config, ndes_profile_form.CHANGED, back="/ndes-profiles", status_code=409
             )
         with request.app.state.pool.connection() as connection:
             job = db.queue_job(

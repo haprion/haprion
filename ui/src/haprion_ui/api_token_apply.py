@@ -166,21 +166,34 @@ def issue(connection: Any, new: NewToken, *, actor: str, via: str) -> tuple[db.A
     return made, secret
 
 
-def _named(connection: Any, name: str) -> db.ApiToken:
+def _named(connection: Any, name: str, token_id: int | None) -> db.ApiToken:
+    """The token of this name; `token_id` is the one a page showed, None for the command line.
+
+    A name is free again once its token is removed. A page opened before that
+    asks about the token it showed, not about the one that has the name now.
+    """
+
     for token in db.api_tokens(connection):
         if token.name == name:
+            if token_id is not None and token.id != token_id:
+                raise Refused(
+                    f"{name} was replaced by another token after this page was opened.",
+                    code="expected_target_changed",
+                )
             return token
     raise Refused(f"There is no token named {name}.", code="not_found")
 
 
-def extend(connection: Any, name: str, *, days: int, actor: str, via: str) -> db.ApiToken:
+def extend(
+    connection: Any, name: str, *, days: int, actor: str, via: str, token_id: int | None = None
+) -> db.ApiToken:
     """Give a token a new end date, from today; the secret stays. The caller commits.
 
     Returns the token as it is after. The record keeps the date it had and the
     date it has, so the audit says how long it was given.
     """
 
-    token = _named(connection, name)
+    token = _named(connection, name, token_id)
     if token.revoked_at is not None:
         raise Refused(f"{name} is revoked and cannot be extended.")
     if text := api_tokens.days_problem(days):
@@ -196,9 +209,11 @@ def extend(connection: Any, name: str, *, days: int, actor: str, via: str) -> db
             f"{days} days from today would end it sooner."
         )
     try:
-        extended = db.extend_api_token(connection, name, days=days)
+        extended = db.extend_api_token(connection, token.id, days=days)
     except db.TokenRevoked:
         raise Refused(f"{name} is revoked and cannot be extended.") from None
+    except db.TokenRunsLonger:
+        raise Refused(f"{name} was just extended to a later date.") from None
     if extended is None:
         raise Refused(f"There is no token named {name}.", code="not_found")
     db.record_audit_event(
@@ -215,11 +230,13 @@ def extend(connection: Any, name: str, *, days: int, actor: str, via: str) -> db
     return extended
 
 
-def revoke(connection: Any, name: str, *, actor: str, via: str) -> db.ApiToken:
+def revoke(
+    connection: Any, name: str, *, actor: str, via: str, token_id: int | None = None
+) -> db.ApiToken:
     """End a token for good. The caller commits."""
 
-    token = _named(connection, name)
-    if token.revoked_at is not None or not db.revoke_api_token(connection, name, by=actor):
+    token = _named(connection, name, token_id)
+    if token.revoked_at is not None or not db.revoke_api_token(connection, token.id, by=actor):
         raise Refused(f"{name} is already revoked.")
     db.record_audit_event(
         connection, actor=actor, action="api_token_revoked", detail=audit_detail(token, via=via)
@@ -227,12 +244,14 @@ def revoke(connection: Any, name: str, *, actor: str, via: str) -> db.ApiToken:
     return token
 
 
-def remove(connection: Any, name: str, *, actor: str, via: str) -> db.ApiToken:
+def remove(
+    connection: Any, name: str, *, actor: str, via: str, token_id: int | None = None
+) -> db.ApiToken:
     """Delete a token that is revoked or has expired. The caller commits."""
 
-    token = _named(connection, name)
+    token = _named(connection, name, token_id)
     try:
-        gone = db.delete_api_token(connection, name)
+        gone = db.delete_api_token(connection, token.id)
     except db.TokenInUse:
         raise Refused(f"{name} is still in use; revoke it first.") from None
     if not gone:

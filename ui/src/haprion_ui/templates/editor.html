@@ -35,7 +35,7 @@
 #}
 {% if draft %}
 <section class="cluster-card draft-card {{ accent | accent_class }}">
-  <header class="cluster-header"><div class="cluster-identity"><span class="status-orb status-warning" aria-hidden="true"></span><div class="section-title"><h3>{% if draft.stage == 'saved' %}Saved, not published{% else %}A draft{% endif %}</h3><p>{{ draft.updated_by }} · revision {{ draft.revision }}</p></div></div></header>
+  <header class="cluster-header"><div class="cluster-identity"><span class="status-orb status-warning" aria-hidden="true"></span><div class="section-title"><h3>{% if draft.stage == 'saved' %}Saved, not published{% else %}A draft{% endif %}</h3><p>{{ draft.updated_by }}</p></div></div></header>
   {% if draft.stage != 'saved' %}<p class="preview-notice">Not published until it is saved.{% if work.saved %} The saved changes under it go out with the next publish.{% endif %}</p>{% endif %}
 </section>
 {% endif %}

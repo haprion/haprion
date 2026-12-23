@@ -109,6 +109,7 @@ def save_blocklist(
     *,
     name: str,
     previous: int | None,
+    revision: int,
     description: str,
     url: str,
     auth: str,
@@ -120,7 +121,10 @@ def save_blocklist(
     keep_secret: bool,
     actor: str,
 ) -> Blocklist:
-    """Insert a new list (`previous` None) or the next revision of one, fenced on `previous`.
+    """Insert a new list (`previous` None) or replace one, fenced on `previous`.
+
+    `revision` is the save's own number, from `next_definition_revision`: the
+    caller has sealed the secret under it.
 
     `keep_secret` leaves the stored box, and its `secret_revision`, as they
     are - a save that changed neither the source (the URL, the authorization
@@ -143,6 +147,7 @@ def save_blocklist(
         "box": ciphertext,
         "actor": actor,
         "previous": previous,
+        "revision": revision,
     }
     if previous is None:
         _room_for_one_more_blocklist(connection)
@@ -152,7 +157,8 @@ def save_blocklist(
                 "insert into blocklist (name, description, url, auth, username, every_hours, "
                 "       excepts, key_id, ciphertext, revision, secret_revision, updated_by) "
                 "values (%(name)s, %(description)s, %(url)s, %(auth)s, %(username)s, "
-                "        %(every_hours)s, %(excepts)s, %(key_id)s, %(box)s, 1, 1, %(actor)s) "
+                "        %(every_hours)s, %(excepts)s, %(key_id)s, %(box)s, %(revision)s, "
+                "        %(revision)s, %(actor)s) "
                 "on conflict (name) do nothing "
                 "returning name, description, url, auth, username, every_hours, excepts, key_id, revision, created_at, updated_at, updated_by",
                 values,
@@ -162,7 +168,7 @@ def save_blocklist(
                 "update blocklist "
                 "   set description = %(description)s, url = %(url)s, auth = %(auth)s, "
                 "       username = %(username)s, every_hours = %(every_hours)s, "
-                "       excepts = %(excepts)s, revision = revision + 1, "
+                "       excepts = %(excepts)s, revision = %(revision)s, "
                 "       updated_at = statement_timestamp(), updated_by = %(actor)s "
                 " where name = %(name)s and revision = %(previous)s and auth = %(auth)s "
                 "   and url = %(url)s and username = %(username)s "
@@ -180,7 +186,7 @@ def save_blocklist(
                 "   set description = %(description)s, url = %(url)s, auth = %(auth)s, "
                 "       username = %(username)s, every_hours = %(every_hours)s, "
                 "       excepts = %(excepts)s, key_id = %(key_id)s, ciphertext = %(box)s, "
-                "       revision = revision + 1, "
+                "       revision = %(revision)s, "
                 "       updated_at = statement_timestamp(), updated_by = %(actor)s "
                 " where name = %(name)s and revision = %(previous)s "
                 "returning name, description, url, auth, username, every_hours, excepts, key_id, revision, created_at, updated_at, updated_by",
@@ -192,7 +198,7 @@ def save_blocklist(
                 "   set description = %(description)s, url = %(url)s, auth = %(auth)s, "
                 "       username = %(username)s, every_hours = %(every_hours)s, "
                 "       excepts = %(excepts)s, key_id = %(key_id)s, ciphertext = %(box)s, "
-                "       revision = revision + 1, secret_revision = revision + 1, "
+                "       revision = %(revision)s, secret_revision = %(revision)s, "
                 "       updated_at = statement_timestamp(), updated_by = %(actor)s "
                 " where name = %(name)s and revision = %(previous)s "
                 "returning name, description, url, auth, username, every_hours, excepts, key_id, revision, created_at, updated_at, updated_by",

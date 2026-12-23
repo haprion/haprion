@@ -265,7 +265,7 @@ def save(
     key: UUID,
     via: str = "web",
 ) -> db.Job:
-    """Store the list's next revision and queue its apply job, committed together.
+    """Store the list as saved and queue its apply job, committed together.
 
     `FormProblem` when the name is taken, the row moved on since the form
     was drawn, or another certificate job holds the queue; nothing is kept then.
@@ -276,7 +276,7 @@ def save(
             f"Name — the group {definition.name} exists on {', '.join(groups)}. "
             "Choose another name."
         )
-    revision = existing.revision + 1 if existing else 1
+    revision = db.next_definition_revision(connection, after=existing.revision if existing else 0)
     box = (
         blocklist_store.seal_secret(
             public_key, definition=definition, revision=revision, secret=secret
@@ -289,6 +289,7 @@ def save(
             connection,
             name=definition.name,
             previous=existing.revision if existing else None,
+            revision=revision,
             description=definition.description,
             url=definition.url,
             auth=definition.authorization,

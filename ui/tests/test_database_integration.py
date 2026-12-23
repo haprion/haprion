@@ -1476,6 +1476,132 @@ class ARealDatabase(unittest.TestCase):
             self.assertEqual(removable, {"gone"})
             connection.rollback()
 
+    def test_a_page_from_before_a_row_was_made_again_changes_nothing(self) -> None:
+        """Review 26-12-23, D1: a new row began at revision 1, as the one before it had."""
+
+        draft: dict[str, Any] = {
+            "cluster": "alpha",
+            "object_id": "shop",
+            "base_version": 1,
+            "base_hash": "a" * 40,
+            "updated_by": "admin",
+            "base_document": None,
+        }
+        document: dict[str, Any] = {
+            "cluster": "alpha",
+            "kind": "network",
+            "base_hash": "a" * 40,
+            "updated_by": "admin",
+        }
+        listed: dict[str, Any] = {
+            "name": "scanners",
+            "description": "",
+            "paths": ["/.env"],
+            "actor": "admin",
+        }
+
+        def clear() -> None:
+            with self.connect() as owner, owner.cursor() as cursor:
+                for table in ("proxy_draft", "cluster_change", "path_list"):
+                    cursor.execute(f"delete from {table}")  # noqa: S608 - named above
+                owner.commit()
+
+        self.addCleanup(clear)
+        clear()
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as web:
+            old = db.save_draft(web, **draft, yaml="name: shop", expected_revision=None).revision
+            db.discard_draft(web, cluster="alpha", object_id="shop", expected_revision=old)
+            new = db.save_draft(web, **draft, yaml="name: shop # new", expected_revision=None)
+            web.commit()
+            for attempt in (
+                lambda: db.discard_draft(
+                    web, cluster="alpha", object_id="shop", expected_revision=old
+                ),
+                lambda: db.save_draft(web, **draft, yaml="name: old", expected_revision=old),
+                lambda: db.rename_draft(
+                    web, **draft, new_object_id="store", yaml="name: store", expected_revision=old
+                ),
+                lambda: db.save_change(
+                    web, **draft, yaml="name: old", saved_revision=None, draft_revision=old
+                ),
+            ):
+                with self.assertRaises(db.DraftConflict):
+                    attempt()
+            self.assertEqual(db.cluster_drafts(web, "alpha"), [new])
+
+            saved = db.save_change(
+                web, **draft, yaml="name: shop", saved_revision=None, draft_revision=new.revision
+            )
+            db.discard_draft(
+                web,
+                cluster="alpha",
+                object_id="shop",
+                expected_revision=saved.revision,
+                stage=db.SAVED,
+            )
+            again = db.save_change(
+                web, **draft, yaml="name: shop # 2", saved_revision=None, draft_revision=None
+            )
+            with self.assertRaises(db.DraftConflict):
+                db.save_change(
+                    web,
+                    **draft,
+                    yaml="name: old",
+                    saved_revision=saved.revision,
+                    draft_revision=None,
+                )
+            self.assertEqual(db.cluster_drafts(web, "alpha"), [again])
+
+            first = db.save_cluster_change(
+                web, **document, document="vips: {}", expected_revision=None
+            ).revision
+            db.discard_cluster_change(web, cluster="alpha", kind="network", expected_revision=first)
+            second = db.save_cluster_change(
+                web, **document, document="vips: {x: 1}", expected_revision=None
+            )
+            with self.assertRaises(db.DraftConflict):
+                db.save_cluster_change(
+                    web, **document, document="vips: {}", expected_revision=first
+                )
+            with self.assertRaises(db.DraftConflict):
+                db.discard_cluster_change(
+                    web, cluster="alpha", kind="network", expected_revision=first
+                )
+            self.assertEqual(db.cluster_changes(web, "alpha"), {"network": second})
+
+            listed_first = db.save_path_list(web, previous=None, **listed)
+            web.commit()
+            with self.connect("HAPRION_UI_TEST_WORKER_ROLE") as worker:
+                db.delete_path_list(worker, "scanners", listed_first.revision)
+                worker.commit()
+            listed_again = db.save_path_list(web, previous=None, **listed)
+            web.commit()
+            with self.assertRaises(db.PathListChanged):
+                db.save_path_list(web, previous=listed_first.revision, **listed)
+            web.rollback()
+            self.assertEqual(db.path_list(web, "scanners"), listed_again)
+
+    def test_a_path_list_taken_in_is_numbered_past(self) -> None:
+        """The file's revision is used; no later save is given it again."""
+
+        def clear() -> None:
+            with self.connect() as owner:
+                owner.execute("delete from path_list")
+                owner.commit()
+
+        self.addCleanup(clear)
+        clear()
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as web:
+            ahead = db.next_definition_revision(web) + 5
+            db.take_in_path_list(
+                web, name="scanners", description="", paths=["/x"], revision=ahead, actor="admin"
+            )
+            made = db.save_path_list(
+                web, name="probes", previous=None, description="", paths=["/y"], actor="admin"
+            )
+            web.commit()
+        self.assertGreater(made.revision, ahead)
+
     def test_the_web_saves_and_discards_a_cluster_s_network_and_settings(self) -> None:
         """B257: one saved document per cluster and kind, held to its revision."""
 
@@ -1495,7 +1621,10 @@ class ARealDatabase(unittest.TestCase):
                         connection, **common, document="vips: {}\n", expected_revision=None
                     )
                 again = db.save_cluster_change(
-                    connection, **common, document="vips: {x: 1}\n", expected_revision=1
+                    connection,
+                    **common,
+                    document="vips: {x: 1}\n",
+                    expected_revision=first.revision,
                 )
                 db.save_cluster_change(
                     connection,
@@ -1504,16 +1633,20 @@ class ARealDatabase(unittest.TestCase):
                     expected_revision=None,
                 )
                 connection.commit()
-                self.assertEqual((again.revision, again.id), (2, first.id))
+                self.assertGreater(again.revision, first.revision)
+                self.assertEqual(again.id, first.id)
                 self.assertEqual(
                     sorted(db.cluster_changes(connection, "alpha")), ["network", "settings"]
                 )
                 with self.assertRaises(db.DraftConflict):
                     db.discard_cluster_change(
-                        connection, cluster="alpha", kind="network", expected_revision=1
+                        connection,
+                        cluster="alpha",
+                        kind="network",
+                        expected_revision=first.revision,
                     )
                 db.discard_cluster_change(
-                    connection, cluster="alpha", kind="network", expected_revision=2
+                    connection, cluster="alpha", kind="network", expected_revision=again.revision
                 )
                 connection.commit()
                 self.assertEqual(list(db.cluster_changes(connection, "alpha")), ["settings"])
@@ -2147,7 +2280,7 @@ class ARealDatabase(unittest.TestCase):
                 #
                 self.assertEqual(
                     [(row.stage, row.revision) for row in db.cluster_drafts(connection, "alpha")],
-                    [("draft", 1), ("saved", 1)],
+                    [("draft", draft.revision), ("saved", saved.revision)],
                 )
                 with self.assertRaises(db.DraftConflict):
                     db.save_change(
@@ -2169,7 +2302,8 @@ class ARealDatabase(unittest.TestCase):
                 connection.commit()
                 rows = db.cluster_drafts(connection, "alpha")
             self.assertEqual([(row.stage, row.id) for row in rows], [("saved", saved.id)])
-            self.assertEqual((finished.revision, finished.replaces), (2, "market"))
+            self.assertGreater(finished.revision, draft.revision)
+            self.assertEqual(finished.replaces, "market")
         finally:
             with self.connect() as connection:
                 connection.execute("delete from proxy_draft where cluster = 'alpha'")
@@ -5681,17 +5815,18 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             "actor": "admin",
         }
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as web:
-            first = db.save_blocklist(web, previous=None, **fields)
+            first = db.save_blocklist(web, previous=None, revision=1, **fields)
             web.commit()
             with self.assertRaises(db.BlocklistChanged):
-                db.save_blocklist(web, previous=None, **fields)
+                db.save_blocklist(web, previous=None, revision=2, **fields)
             kept = db.save_blocklist(
                 web,
                 previous=1,
+                revision=2,
                 **{**fields, "every_hours": 8, "ciphertext": None, "keep_secret": True},
             )
             with self.assertRaises(db.BlocklistChanged):
-                db.save_blocklist(web, previous=1, **{**fields, "every_hours": 12})
+                db.save_blocklist(web, previous=1, revision=3, **{**fields, "every_hours": 12})
             job = db.queue_job(
                 web,
                 operation="blocklist_apply",
@@ -5717,7 +5852,7 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
         #
         self.assertEqual(sealed.secret_revision if sealed else None, 1)
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as web:
-            db.save_blocklist(web, previous=2, **{**fields, "ciphertext": b"c" * 64})
+            db.save_blocklist(web, previous=2, revision=3, **{**fields, "ciphertext": b"c" * 64})
             web.commit()
         with self.connect("HAPRION_UI_TEST_WORKER_ROLE") as worker:
             sealed = db.sealed_blocklist(worker, "community")
@@ -5774,7 +5909,7 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             self.connect("HAPRION_UI_TEST_POLLER_ROLE") as reader,
             tempfile.TemporaryDirectory() as directory,
         ):
-            for revision, match in enumerate(("prefix", "contains"), 1):
+            for match in ("prefix", "contains"):
                 old = db.path_list(web, "scanners")
                 form = path_list_form.from_posted(
                     dict(name="scanners", paths="/x", match=match), old
@@ -5783,10 +5918,9 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
                     web, path_list_form.checked(form), existing=old, actor="admin", key=uuid4()
                 )
                 stored = db.path_lists(web)
-                self.assertEqual(
-                    (stored[0].revision, path_list_form.from_row(stored[0]).match),
-                    (revision, match),
-                )
+                revision = stored[0].revision
+                self.assertGreater(revision, old.revision if old else 0)
+                self.assertEqual(path_list_form.from_row(stored[0]).match, match)
 
                 def card() -> path_list_form.Row:
                     files = {f.name: f for f in db.list_files(web, "path_list")}
@@ -5875,9 +6009,11 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             web.commit()
             with self.assertRaises(db.PathListChanged):
                 db.save_path_list(web, previous=None, **fields)
-            second = db.save_path_list(web, previous=1, **{**fields, "paths": ["/.git"]})
+            second = db.save_path_list(
+                web, previous=first.revision, **{**fields, "paths": ["/.git"]}
+            )
             with self.assertRaises(db.PathListChanged):
-                db.save_path_list(web, previous=1, **fields)
+                db.save_path_list(web, previous=first.revision, **fields)
             db.queue_job(
                 web,
                 operation="path_list_apply",
@@ -5896,7 +6032,8 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             with self.assertRaises(psycopg.errors.CheckViolation):
                 db.save_path_list(web, previous=None, **{**fields, "name": "empty", "paths": []})
             web.rollback()
-        self.assertEqual((first.revision, second.revision, second.paths), (1, 2, ["/.git"]))
+        self.assertGreater(second.revision, first.revision)
+        self.assertEqual(second.paths, ["/.git"])
         # Review 26-11-24, PWA01: the poller sends the names it has, and may read nothing more.
         with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as poller_connection:
             self.assertEqual(db.path_list_names(poller_connection), ["scanners"])
@@ -5906,8 +6043,8 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
         with self.connect("HAPRION_UI_TEST_WORKER_ROLE") as worker:
             applied = db.applied_path_list(worker, "scanners")
             self.assertEqual(applied.paths if applied else None, ["/.git"])
-            self.assertFalse(db.delete_path_list(worker, "scanners", 1))
-            self.assertTrue(db.delete_path_list(worker, "scanners", 2))
+            self.assertFalse(db.delete_path_list(worker, "scanners", first.revision))
+            self.assertTrue(db.delete_path_list(worker, "scanners", second.revision))
             worker.commit()
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 worker.execute("update path_list set description = ''")
@@ -5946,7 +6083,9 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             for number in range(path_lists.MAX_LISTS):
                 path_list(web, f"list-{number:02d}")
             for number in range(blocklists.MAX_LISTS):
-                db.save_blocklist(web, name=f"list-{number:02d}", previous=None, **blocklist)
+                db.save_blocklist(
+                    web, name=f"list-{number:02d}", previous=None, revision=1, **blocklist
+                )
             web.commit()
             with self.assertRaises(db.PathListsFull):
                 path_list(web, "one-more")
@@ -5957,12 +6096,18 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
                 )
             web.rollback()
             with self.assertRaises(db.BlocklistsFull):
-                db.save_blocklist(web, name="one-more", previous=None, **blocklist)
+                db.save_blocklist(web, name="one-more", previous=None, revision=1, **blocklist)
             web.rollback()
+            before = db.path_list(web, "list-00")
             changed = db.save_path_list(
-                web, name="list-00", previous=1, description="", paths=["/y"], actor="admin"
+                web,
+                name="list-00",
+                previous=before.revision if before else None,
+                description="",
+                paths=["/y"],
+                actor="admin",
             )
-            self.assertEqual(changed.revision, 2)
+            self.assertEqual(changed.paths, ["/y"])
             web.commit()
         with self.connection.cursor() as cursor:
             cursor.execute("delete from path_list where name = 'list-00'")
@@ -6031,9 +6176,11 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             )
 
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as web:
-            db.save_blocklist(web, previous=None, **fields)
+            db.save_blocklist(web, previous=None, revision=1, **fields)
             web.commit()
-            db.save_blocklist(web, previous=1, **{**fields, "excepts": ("192.0.2.10/32",)})
+            db.save_blocklist(
+                web, previous=1, revision=2, **{**fields, "excepts": ("192.0.2.10/32",)}
+            )
             web.commit()
         with self.connect("HAPRION_UI_TEST_WORKER_ROLE") as worker:
             after = stored(worker)
@@ -6053,6 +6200,7 @@ class TheQueueCarriesCertificateJobs(unittest.TestCase):
             db.save_blocklist(
                 web,
                 previous=2,
+                revision=3,
                 **{
                     **fields,
                     "auth": "bearer",
@@ -6507,6 +6655,7 @@ class TheProfileTableHoldsABoxNobodyHereCanOpen(unittest.TestCase):
                 profile_id="probe",
                 name="Probe",
                 provider_id="cloudflare",
+                revision=1,
                 key_id="0123456789abcdef",
                 ciphertext=b"x" * 48,
                 actor="operator",
@@ -6534,6 +6683,7 @@ class TheProfileTableHoldsABoxNobodyHereCanOpen(unittest.TestCase):
                 profile_id="cf-main",
                 name="Cloudflare main",
                 provider_id="cloudflare",
+                revision=1,
                 key_id="0123456789abcdef",
                 ciphertext=b"x" * 48,
                 actor="operator",
@@ -6545,6 +6695,7 @@ class TheProfileTableHoldsABoxNobodyHereCanOpen(unittest.TestCase):
                     profile_id="cf-main",
                     name="again",
                     provider_id="cloudflare",
+                    revision=1,
                     key_id="0123456789abcdef",
                     ciphertext=b"y" * 48,
                     actor="operator",
@@ -6552,6 +6703,7 @@ class TheProfileTableHoldsABoxNobodyHereCanOpen(unittest.TestCase):
             replaced = db.replace_dns_profile(
                 connection,
                 profile_id="cf-main",
+                previous=1,
                 revision=2,
                 key_id="fedcba9876543210",
                 ciphertext=b"z" * 48,
@@ -6567,6 +6719,7 @@ class TheProfileTableHoldsABoxNobodyHereCanOpen(unittest.TestCase):
                 db.replace_dns_profile(
                     connection,
                     profile_id="cf-main",
+                    previous=1,
                     revision=2,
                     key_id="fedcba9876543210",
                     ciphertext=b"w" * 48,
@@ -6600,6 +6753,7 @@ class TheProfileTableHoldsABoxNobodyHereCanOpen(unittest.TestCase):
                 profile_id="cf-main",
                 name="Cloudflare main",
                 provider_id="cloudflare",
+                revision=1,
                 key_id="0123456789abcdef",
                 ciphertext=b"x" * 48,
                 actor="operator",
@@ -6755,6 +6909,7 @@ class NdesDatabase(unittest.TestCase):
                 profile_id="internal-ca",
                 name="internal-ca",
                 provider_id="ndes",
+                revision=1,
                 key_id="0123456789abcdef",
                 ciphertext=b"x" * 48,
                 actor="admin",
@@ -6772,6 +6927,7 @@ class NdesDatabase(unittest.TestCase):
             replaced = db.replace_ndes_profile(
                 connection,
                 profile_id="internal-ca",
+                previous=1,
                 revision=2,
                 key_id="0123456789abcdef",
                 ciphertext=b"y" * 48,
@@ -6785,6 +6941,7 @@ class NdesDatabase(unittest.TestCase):
                 db.replace_ndes_profile(
                     connection,
                     profile_id="internal-ca",
+                    previous=1,
                     revision=2,
                     key_id="0123456789abcdef",
                     ciphertext=b"z" * 48,
@@ -12507,6 +12664,7 @@ ndes_profiles:
         with self.connect() as connection:
             connection.execute("delete from job where operation like '%%_profile_apply'")
             connection.execute("truncate dns_provider_profile, ndes_provider_profile")
+            connection.execute("select setval('definition_revision', 1, false)")
             connection.execute("delete from audit_event where detail->>'via' = 'cli'")
             connection.commit()
 
@@ -12569,7 +12727,7 @@ ndes_profiles:
         )
         self.assertFalse(second[1]["result"]["changed"])
         self.assertEqual(second[1]["result"]["unchanged"], ["dns/cf-main", "ndes/corp-ca"])
-        self.assertEqual(self.stored(), [("dns", "cf-main", 1), ("ndes", "corp-ca", 1)])
+        self.assertEqual(self.stored(), [("dns", "cf-main", 1), ("ndes", "corp-ca", 2)])
 
     def test_replace_and_a_moved_endpoint_store_a_new_revision(self) -> None:
         path = self.write(self.FILE)
@@ -12583,7 +12741,7 @@ ndes_profiles:
             [(c["profile"], c["action"]) for c in answer["result"]["changes"]],
             [("cf-main", "replace"), ("corp-ca", "replace")],
         )
-        self.assertEqual(self.stored(), [("dns", "cf-main", 2), ("ndes", "corp-ca", 2)])
+        self.assertEqual(self.stored(), [("dns", "cf-main", 3), ("ndes", "corp-ca", 4)])
 
     def test_prune_and_remove_take_profiles_away_through_the_job(self) -> None:
         self.apply(self.write(self.FILE))
@@ -12639,7 +12797,11 @@ ndes_profiles:
             [(c["profile"], c["action"]) for c in again["result"]["changes"]],
             [("cf-main", "apply"), ("corp-ca", "create")],
         )
-        self.assertEqual(self.stored(), [("dns", "cf-main", 1), ("ndes", "corp-ca", 1)])
+        #
+        # The run that stopped had drawn the CA's number and wrote no row with
+        # it: a number is used once, so the row gets the next one.
+        #
+        self.assertEqual(self.stored(), [("dns", "cf-main", 1), ("ndes", "corp-ca", 3)])
         self.assertFalse(third["result"]["changed"])
 
     def test_a_run_that_stops_after_a_profile_applied_is_partial(self) -> None:
@@ -12673,7 +12835,7 @@ ndes_profiles:
 
         self.assertIn("keeps its provider", moved[1]["error"]["message"])
         self.assertIn("0600", loose[1]["error"]["message"])
-        self.assertEqual(self.stored(), [("dns", "cf-main", 1), ("ndes", "corp-ca", 1)])
+        self.assertEqual(self.stored(), [("dns", "cf-main", 1), ("ndes", "corp-ca", 2)])
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")
@@ -14696,6 +14858,51 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             connection.rollback()
         self.assertEqual(switch, (False, {"every_hours": 4}))
 
+    def test_a_dump_at_0141_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0142 grants no column: two sequences and a function of the web's (pass 34).
+        self.restored_from("0141", grants_differ=None)
+        with self.scratch() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "select has_sequence_privilege('app_web', 'public.draft_revision', 'usage'),"
+                " has_sequence_privilege('app_web', 'public.definition_revision', 'usage, update'),"
+                " has_function_privilege('app_web',"
+                "   'public.next_definition_revision(integer)', 'execute'),"
+                " has_function_privilege('app_worker',"
+                "   'public.next_definition_revision(integer)', 'execute')"
+            )
+            self.assertEqual(cursor.fetchall(), [(True, True, True, False)])
+
+    def test_0142_numbers_on_from_every_number_a_row_or_a_job_has(self) -> None:
+        self.alembic("upgrade", "0141")
+        with self.scratch() as connection:
+            connection.execute(
+                "insert into path_list (name, paths, revision, updated_by)"
+                " values ('scanners', '{/.env}', 12, 'admin')"
+            )
+            connection.execute(
+                "insert into job (operation, cluster, payload, idempotency_key, state,"
+                " started_at, finished_at) values ('dns_profile_apply', null,"
+                " %s, %s, 'done', now(), now())",
+                (json.dumps({"profile": "gone", "revision": 31}), uuid4()),
+            )
+            connection.execute(
+                "insert into proxy_draft (cluster, object_id, yaml, base_hash, updated_by)"
+                " values ('alpha', 'shop', 'name: shop', %s, 'admin')",
+                ("a" * 40,),
+            )
+            connection.commit()
+        self.alembic("upgrade", "head")
+        with self.scratch() as connection:
+            self.assertEqual(db.next_definition_revision(connection), 32)
+            # A row the release before numbered by itself: above it all the same.
+            self.assertEqual(db.next_definition_revision(connection, after=40), 41)
+            self.assertEqual(db.next_definition_revision(connection), 42)
+            kept = db.read_draft(connection, "alpha", "shop")
+            self.assertEqual(kept.revision if kept else None, 1)
+            connection.execute("update proxy_draft set yaml = 'name: shop # again'")
+            moved = db.read_draft(connection, "alpha", "shop")
+            self.assertGreater(moved.revision if moved else 0, 1000)
+
     def test_a_dump_at_0140_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0141: a table for the sources of the virtual patches (B633).
         self.restored_from("0140", grants_differ="0140 has one source of virtual patches (0141)")
@@ -14935,6 +15142,7 @@ class ApiTokensInTheDatabase(unittest.TestCase):
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
             token = db.create_api_token(connection, **values)
             connection.commit()
+        self.token_id = token.id
         return token
 
     def web(self, statement: str, parameters: tuple[Any, ...] = ()) -> None:
@@ -15114,7 +15322,7 @@ class ApiTokensInTheDatabase(unittest.TestCase):
         self.lived("20 days", "10 days")
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
             before = db.api_token_by_hash(connection, digest)
-            extended = db.extend_api_token(connection, "monitoring", days=730)
+            extended = db.extend_api_token(connection, self.token_id, days=730)
             connection.commit()
             after = db.api_token_by_hash(connection, digest)
         self.assertIsNotNone(before)
@@ -15133,7 +15341,7 @@ class ApiTokensInTheDatabase(unittest.TestCase):
         self.make(token_hash=digest, days=30)
         self.lived("40 days", "-10 days")
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
-            extended = db.extend_api_token(connection, "monitoring", days=365)
+            extended = db.extend_api_token(connection, self.token_id, days=365)
             connection.commit()
         self.assertIsNotNone(extended)
         assert extended is not None  # noqa: S101 - narrows for mypy
@@ -15141,15 +15349,15 @@ class ApiTokensInTheDatabase(unittest.TestCase):
 
     def test_no_such_token_is_none(self) -> None:
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
-            self.assertIsNone(db.extend_api_token(connection, "nobody", days=30))
+            self.assertIsNone(db.extend_api_token(connection, 0, days=30))
 
     def test_a_token_in_use_is_never_extended_to_an_earlier_end(self) -> None:
         """Review 26-10-31, P2-1: 30 days on a token with a year left ended it sooner."""
 
         self.make(days=365)
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
-            with self.assertRaises(psycopg.errors.CheckViolation):
-                db.extend_api_token(connection, "monitoring", days=30)
+            with self.assertRaises(db.TokenRunsLonger):
+                db.extend_api_token(connection, self.token_id, days=30)
             connection.rollback()
         for statement in (
             "update api_token set expires_at = expires_at - interval '1 day'",
@@ -15165,11 +15373,11 @@ class ApiTokensInTheDatabase(unittest.TestCase):
     def test_a_revoked_token_is_not_extended(self) -> None:
         self.make()
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
-            db.revoke_api_token(connection, "monitoring", by="admin")
+            db.revoke_api_token(connection, self.token_id, by="admin")
             connection.commit()
             before = db.api_tokens(connection)[0]
             with self.assertRaises(db.TokenRevoked):
-                db.extend_api_token(connection, "monitoring", days=30)
+                db.extend_api_token(connection, self.token_id, days=30)
             connection.rollback()
             self.assertEqual(db.api_tokens(connection)[0], before)
         with self.assertRaises(psycopg.errors.CheckViolation):
@@ -15180,7 +15388,7 @@ class ApiTokensInTheDatabase(unittest.TestCase):
         self.lived("300 days", "65 days")
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
             with self.assertRaises(psycopg.errors.CheckViolation):
-                db.extend_api_token(connection, "monitoring", days=731 + 366)
+                db.extend_api_token(connection, self.token_id, days=731 + 366)
             connection.rollback()
         # Two years from the original start would have been too soon; from now it is not.
         self.web("update api_token set expires_at = statement_timestamp() + interval '2 years'")
@@ -15198,9 +15406,9 @@ class ApiTokensInTheDatabase(unittest.TestCase):
     def test_a_revocation_is_final(self) -> None:
         self.make()
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
-            self.assertTrue(db.revoke_api_token(connection, "monitoring", by="admin"))
-            self.assertFalse(db.revoke_api_token(connection, "monitoring", by="admin"))
-            self.assertFalse(db.revoke_api_token(connection, "nobody", by="admin"))
+            self.assertTrue(db.revoke_api_token(connection, self.token_id, by="admin"))
+            self.assertFalse(db.revoke_api_token(connection, self.token_id, by="admin"))
+            self.assertFalse(db.revoke_api_token(connection, 0, by="admin"))
             connection.commit()
         for statement in (
             "update api_token set revoked_at = null, revoked_by = null",
@@ -15217,18 +15425,18 @@ class ApiTokensInTheDatabase(unittest.TestCase):
         self.make()
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
             with self.assertRaises(db.TokenInUse):
-                db.delete_api_token(connection, "monitoring")
+                db.delete_api_token(connection, self.token_id)
             connection.rollback()
-            db.revoke_api_token(connection, "monitoring", by="admin")
-            self.assertTrue(db.delete_api_token(connection, "monitoring"))
-            self.assertFalse(db.delete_api_token(connection, "monitoring"))
+            db.revoke_api_token(connection, self.token_id, by="admin")
+            self.assertTrue(db.delete_api_token(connection, self.token_id))
+            self.assertFalse(db.delete_api_token(connection, self.token_id))
             connection.commit()
 
     def test_an_expired_token_may_be_removed(self) -> None:
         self.make()
         self.lived("2 days", "-1 day")
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
-            self.assertTrue(db.delete_api_token(connection, "monitoring"))
+            self.assertTrue(db.delete_api_token(connection, self.token_id))
             connection.commit()
 
     def test_a_use_is_written_at_most_once_a_minute(self) -> None:

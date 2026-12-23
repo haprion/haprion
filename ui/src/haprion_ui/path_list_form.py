@@ -225,7 +225,7 @@ def save(
     key: UUID,
     via: str = "web",
 ) -> db.Job:
-    """Store the list's next revision and queue its apply job, committed together."""
+    """Store the list as saved and queue its apply job, committed together."""
 
     try:
         stored = db.save_path_list(

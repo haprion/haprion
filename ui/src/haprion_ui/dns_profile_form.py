@@ -42,6 +42,7 @@ class FormProblem(Exception):
 
 
 GONE = "The DNS profile was removed while this page was open. Save creates it again."
+CHANGED = "The DNS profile changed while this page was open."
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +129,7 @@ def seal_submission(
 ) -> Sealed:
     """Judge one submission and seal it, or say which field is wrong.
 
-    `taken` is the set of existing profile IDs, so a duplicate is refused on
+    `taken` is the IDs a new profile may not have, so a duplicate is refused on
     the form rather than by the database's unique constraint after the box
     has been made.
     """
@@ -141,7 +142,7 @@ def seal_submission(
             "Profile ID — 1-32 lowercase letters, digits, dots, hyphens or underscores, starting with a letter or digit. It names the "
             "credentials file and is used on the command line, so keep it short."
         ) from None
-    if revision == 1 and profile_id in set(taken):
+    if profile_id in set(taken):
         raise FormProblem("Profile ID — a profile with this ID already exists.")
     chosen = provider(form.provider_id)
     if chosen is None:

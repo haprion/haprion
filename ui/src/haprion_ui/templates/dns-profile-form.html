@@ -13,7 +13,7 @@
   always drawn empty - a token echoed into a response is a token in a cache.
 #}
 <section class="page-heading">
-  <div class="heading-title">{{ back_button('/dns-profiles', 'DNS profiles') }}<h1>{% if existing %}Replace <code>{{ existing.id }}</code>{% else %}New DNS profile{% endif %}</h1><p class="page-lede">{% if existing %}The new values are sealed as revision {{ existing.revision + 1 }} and applied by a job; the previous values stay in effect until it finishes.{% else %}The values are sealed against the installation's key before they are stored, and only the certificate helper can open them.{% endif %}</p></div>
+  <div class="heading-title">{{ back_button('/dns-profiles', 'DNS profiles') }}<h1>{% if existing %}Replace <code>{{ existing.id }}</code>{% else %}New DNS profile{% endif %}</h1><p class="page-lede">{% if existing %}The new values are sealed and applied by a job; the previous values stay in effect until it finishes.{% else %}The values are sealed against the installation's key before they are stored, and only the certificate helper can open them.{% endif %}</p></div>
   <div class="heading-badges">{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>
 
@@ -49,6 +49,7 @@
 <form method="post" action="{% if existing %}/dns-profiles/{{ existing.id }}/replace{% else %}/dns-profiles/new{% endif %}" class="preview-form dns-profile-form" autocomplete="off">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
+  {% if existing %}<input type="hidden" name="expected_revision" value="{{ existing.revision }}">{% endif %}
   <input type="hidden" name="provider_id" value="{{ chosen.id }}">
 
   <section class="cluster-card">

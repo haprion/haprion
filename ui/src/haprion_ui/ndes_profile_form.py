@@ -15,6 +15,7 @@ from haprion_ui.dns_profile_form import ProfileStatus, Sealed
 from haprion_ui.dns_profile_form import profile_status as _status
 
 GONE = "The NDES profile was removed while this page was open. Save creates it again."
+CHANGED = "The NDES profile changed while this page was open."
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +38,7 @@ def seal_submission(
     profile_id = form.profile_id.strip().lower()
     try:
         check_profile_id(profile_id)
-        if revision == 1 and profile_id in set(taken):
+        if profile_id in set(taken):
             raise FormProblem("Profile ID already exists.")
         endpoint = ndes_profiles.check_endpoint(form.values.get("endpoint", ""))
         ciphertext = ndes_profiles.seal_profile(

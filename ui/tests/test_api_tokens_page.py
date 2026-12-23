@@ -40,21 +40,24 @@ class TokensPage(LoginTestCase):
                 expires_at=NOW + timedelta(days=values["days"]),
             )
 
-        def revoke(_c: object, name: str, *, by: str) -> bool:
-            self.revoked.append(name)
+        def named(token_id: int) -> str:
+            return next((row.name for row in self.tokens if row.id == token_id), "")
+
+        def revoke(_c: object, token_id: int, *, by: str) -> bool:
+            self.revoked.append(named(token_id))
             return True
 
-        def extend(_c: object, name: str, *, days: int) -> db.ApiToken | None:
-            held = next((row for row in self.tokens if row.name == name), None)
+        def extend(_c: object, token_id: int, *, days: int) -> db.ApiToken | None:
+            held = next((row for row in self.tokens if row.id == token_id), None)
             if held is not None and held.revoked_at is not None:
-                raise db.TokenRevoked(name)
-            self.extended.append((name, days))
+                raise db.TokenRevoked(token_id)
+            self.extended.append((named(token_id), days))
             if held is None:
                 return None
             return replace(held, valid_from=NOW, expires_at=NOW + timedelta(days=days))
 
-        def delete(_c: object, name: str) -> bool:
-            self.deleted.append(name)
+        def delete(_c: object, token_id: int) -> bool:
+            self.deleted.append(named(token_id))
             return True
 
         def record(_c: object, *, action: str, detail: Any = None, **_: Any) -> None:
@@ -86,7 +89,8 @@ class TokensPage(LoginTestCase):
 
     def post(self, client: TestClient, path: str, **fields: Any) -> Any:
         token = client.cookies[auth.SESSION_COOKIE]
-        data = {auth.CSRF_FIELD: auth.csrf_token(token), **fields}
+        shown = next((row.id for row in self.tokens if f"/{row.name}/" in path), "")
+        data = {auth.CSRF_FIELD: auth.csrf_token(token), "token_id": shown, **fields}
         return client.post(path, data=data, follow_redirects=False)
 
     def fill(self, **changes: Any) -> dict[str, Any]:
@@ -501,6 +505,28 @@ class RevokingAndRemoving(TokensPage):
         self.assertEqual(response.status_code, 303)
         self.assertEqual(self.deleted, ["old"])
         self.assertEqual([action for action, _ in self.audit_details], ["api_token_removed"])
+
+    def test_a_page_about_a_token_that_was_replaced_changes_nothing(self) -> None:
+        """Review 26-12-23, S1: the name was free again, and the page asked by name alone."""
+
+        self.tokens = [a_token(name="monitoring", id=8)]
+        client = self.admin()
+        question = client.get("/settings/api-tokens/monitoring/revoke").text
+        self.assertIn('name="token_id" value="8"', question)
+        for action in ("extend", "revoke", "remove"):
+            for shown in ("7", ""):
+                with self.subTest(action=action, shown=shown):
+                    response = self.post(
+                        client,
+                        f"/settings/api-tokens/monitoring/{action}",
+                        days="730",
+                        token_id=shown,
+                    )
+                    self.assertEqual(response.status_code, 409)
+                    self.assertIn("was replaced by another token", response.text)
+        again = self.post(client, "/settings/api-tokens/monitoring/extend", days="x", token_id="7")
+        self.assertIn('name="token_id" value="7"', again.text)
+        self.assertEqual((self.extended, self.revoked, self.deleted), ([], [], []))
 
     def test_a_token_in_use_is_not_removed(self) -> None:
         self.tokens = [a_token(name="live")]

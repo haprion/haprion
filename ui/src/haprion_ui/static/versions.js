@@ -69,9 +69,12 @@
     //
     // Shut, by any way there is, it waits for nothing: an answer that came
     // after had drawn one version's changes under the next one's button
-    // (review 26-12-23, F1).
+    // (review 26-12-23, F1). The browser says `close` a moment later, and by
+    // then the next version's may be open: its request is not this one's.
     //
-    dialog.addEventListener("close", () => reading.cancel());
+    dialog.addEventListener("close", () => {
+      if (!dialog.open) reading.cancel();
+    });
     document.body.append(dialog);
     return dialog;
   };

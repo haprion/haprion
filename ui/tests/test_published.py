@@ -120,6 +120,29 @@ class WhatWaitsForADeploy(unittest.TestCase):
         deploy = replace(job("deploy"), finished_at=NOW - timedelta(seconds=20))
         self.assertFalse(self.waiting(reading(network="changed"), deploy))
 
+    def test_a_job_that_left_the_configuration_as_it_was_leaves_the_reading_standing(self) -> None:
+        """Published at a terminal; then a certificate deploy, or a publish that was refused."""
+
+        certificates = job("cert_deploy", minutes_ago=0, result={"outcome": "done"})
+        refused = job(
+            "changes_publish", minutes_ago=0, state="failed", result={"outcome": "failed"}
+        )
+        for done in (certificates, refused):
+            with self.subTest(done.operation):
+                self.assertTrue(self.waiting(reading(network="changed"), done))
+
+    def test_a_deploy_the_reading_has_not_seen_is_not_offered_again(self) -> None:
+        fresh = job("deploy", minutes_ago=0)
+        for done, since in (
+            ((fresh,), True),
+            ((job("deploy", minutes_ago=5),), False),
+            ((replace(fresh, state="failed"),), False),
+            ((publish(8, minutes_ago=0), fresh), False),
+        ):
+            with self.subTest(done=[one.operation for one in done], since=since):
+                found = published.deployed_since([reading()], done)
+                self.assertEqual("alpha" in found, since)
+
     def test_an_unknown_state_and_an_older_engine_leave_it_to_the_jobs(self) -> None:
         for read in (reading(network="unknown"), reading()):
             with self.subTest(read.result["documents"]):

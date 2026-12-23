@@ -393,7 +393,7 @@ class HealthDerivation(unittest.TestCase):
         self.assertEqual(cluster.nodes[0].label, "HAProxy stopped")
         self.assertNotEqual(cluster.label, "Healthy")
 
-    def with_statuses(self, *changes: dict[str, Any]) -> dashboard.DashboardView:
+    def with_statuses(self, *changes: dict[str, Any]) -> DashboardView:
         """The converged fixture, each node's status and its own fields changed as given."""
 
         status = reading("done-single-owner.json")

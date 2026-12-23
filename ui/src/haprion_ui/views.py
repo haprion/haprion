@@ -678,6 +678,7 @@ def network_page(request: Request, config: Config) -> Response:
     }
     status_rows = list(status_rows)
     awaiting = network.awaiting_deploy(recent, readings=status_rows)
+    deployed_since = published.deployed_since(status_rows, recent)
     readings = {row.cluster: row for row in status_rows}
     busy = jobs.in_flight(recent, writes=config.management_writes)
     failures = jobs.last_failure(judged)
@@ -688,6 +689,7 @@ def network_page(request: Request, config: Config) -> Response:
             awaiting=view.cluster in awaiting,
             release_state=serving[view.cluster].release_state if view.cluster in serving else "",
             version=serving[view.cluster].version if view.cluster in serving else "",
+            deployed_since=view.cluster in deployed_since,
         )
         for view in overview
     }

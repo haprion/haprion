@@ -233,8 +233,13 @@ def deployment(
     awaiting: bool = False,
     release_state: str = "",
     version: str = "",
+    deployed_since: bool = False,
 ) -> Deployment:
     """The four questions in the order they matter.
+
+    `deployed_since` says a deploy finished that `release_state` may be from
+    before: a cluster read as behind is then one to read again, not one to
+    deploy again.
 
     Something running now beats what the last one did; a failure beats a state
     that looks well because nothing happened; a publish this cluster owes a
@@ -244,7 +249,8 @@ def deployment(
 
     if running is not None:
         return Deployment(running.label, running.tone, None, running)
-    due = awaiting or release_state.lower() == "behind"
+    behind = release_state.lower() == "behind"
+    due = awaiting or (behind and not deployed_since)
     if failure is not None:
         return Deployment(failure.label, "critical", failure.code, due=due)
     if awaiting:
@@ -259,6 +265,8 @@ def deployment(
     #
     if not release_state or release_state.lower() == "unknown":
         return Deployment("Deployment state unknown", "unknown", None)
+    if behind and deployed_since:
+        return Deployment("Reading the nodes", "unknown", None)
     if release_state.lower() == "incomplete":
         #
         # A node could not be read. Nothing is owed that a deploy mends, so the

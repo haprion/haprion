@@ -15081,7 +15081,8 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
         with self.scratch() as connection:
             connection.execute(
                 "insert into path_list (name, paths, revision, updated_by)"
-                " values ('scanners', '{/.env}', 12, 'admin')"
+                " values ('scanners', '{/.env}', 12, 'admin'),"
+                "        ('typed', '{/.git}', 1000000, 'admin')"
             )
             connection.execute(
                 "insert into job (operation, cluster, payload, idempotency_key, state,"
@@ -15101,6 +15102,9 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             # A row the release before numbered by itself: above it all the same.
             self.assertEqual(db.next_definition_revision(connection, after=40), 41)
             self.assertEqual(db.next_definition_revision(connection), 42)
+            # One near the end is its own row's end, and nobody else's.
+            self.assertEqual(db.next_definition_revision(connection, after=999_998), 999_999)
+            self.assertEqual(db.next_definition_revision(connection), 43)
             kept = db.read_draft(connection, "alpha", "shop")
             self.assertEqual(kept.revision if kept else None, 1)
             connection.execute("update proxy_draft set yaml = 'name: shop # again'")

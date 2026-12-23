@@ -25,7 +25,7 @@ sudo haprion-node-key</code></pre>
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Set up your first cluster</h3></div></div></header>
   <div class="guide-steps">{% for number, name, state in guide.steps %}<span class="guide-step {{ state }}"><b>{% if state == 'is-done' %}✓{% else %}{{ number }}{% endif %}</b>{{ name }}</span>{% endfor %}</div>
   {% if guide.busy %}
-  <div class="guide-body">{{ joined_rows() }}<div class="guide-joined">{{ busy_badge(guide.busy) }}</div></div>
+  <div class="guide-body">{% if guide.problem %}<p class="preview-notice"><strong>{{ guide.problem }}</strong></p>{% endif %}{{ joined_rows() }}<div class="guide-joined">{{ busy_badge(guide.busy) }}</div></div>
   {% elif guide.step == 1 %}
   <form method="post" action="/first-cluster/name">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

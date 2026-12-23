@@ -19,7 +19,7 @@ from haprion.status_collect import STATUS_TIMEOUT_SECONDS
 
 from haprion_ui.answers import version_number
 from haprion_ui.db import Job
-from haprion_ui.jobs import CONFIGURATION_STEPS, own_answer
+from haprion_ui.jobs import deployed, own_answer
 
 READING_SPAN = timedelta(seconds=STATUS_TIMEOUT_SECONDS)
 
@@ -56,17 +56,35 @@ def document_state(reading: Any, part: str) -> str | None:
 
 
 def settled(jobs: Iterable[Job]) -> dict[str, Job]:
-    """Each cluster's newest finished job that publishes or deploys; `jobs` newest first."""
+    """Each cluster's newest job that published a version or put one on the nodes.
+
+    `jobs` newest first. By what the job came to, not by what it is: a
+    certificate deploy and a publish that was refused leave the configuration
+    as it was, and a reading from before one is as true after it.
+    """
 
     newest: dict[str, Job] = {}
     for job in jobs:
         if (
             job.cluster is not None
             and job.finished_at is not None
-            and (job.operation in CONFIGURATION_STEPS or job.operation in _NUMBERS)
+            and (number(job) is not None or deployed(job))
         ):
             newest.setdefault(job.cluster, job)
     return newest
+
+
+def deployed_since(readings: Iterable[Any], jobs: Iterable[Job]) -> frozenset[str]:
+    """The clusters whose newest version a job deployed after their reading was begun."""
+
+    newest = settled(jobs)
+    return frozenset(
+        reading.cluster
+        for reading in readings
+        if (last := newest.get(reading.cluster)) is not None
+        and deployed(last)
+        and not includes(reading, last)
+    )
 
 
 def number(job: Job) -> int | None:

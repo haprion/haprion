@@ -321,6 +321,18 @@ class WhereTheConfigurationHasGotTo(unittest.TestCase):
 
         self.assertEqual((failed.due, running.due), (True, False))
 
+    def test_a_cluster_read_before_its_deploy_ended_is_read_again_not_deployed_again(self) -> None:
+        state = deployment(release_state="Behind", version="v53", deployed_since=True)
+
+        self.assertEqual(
+            (state.label, state.tone, state.due), ("Reading the nodes", "unknown", False)
+        )
+        self.assertTrue(deployment(awaiting=True, deployed_since=True).due)
+        self.assertEqual(
+            deployment(release_state="Converged", version="v53", deployed_since=True).label,
+            "v53 deployed",
+        )
+
     def test_nodes_off_the_release_are_not_described_as_a_publish(self) -> None:
         """A node nobody can reach reads as behind, and no button mends that."""
 

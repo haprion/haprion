@@ -404,6 +404,11 @@ class TheSteps(NodesPage, BadgeReading):
             self.post_to(reader, "/first-cluster/name", **self.first()).status_code, 403
         )
 
+    def test_waiting_for_the_version_does_not_hide_what_went_wrong(self) -> None:
+        found = guide(version=None, failure="Publish failed")
+
+        self.assertEqual(found.problem if found else None, "Publish failed")
+
     def test_the_node_package_downloads_under_its_versioned_name(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             release = Path(raw)

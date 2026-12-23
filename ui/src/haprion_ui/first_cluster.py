@@ -245,7 +245,12 @@ def guide(
         # published; a node change made here says it itself.
         #
         return Guide(
-            step=4, cluster=cluster, joined=nodes, busy=InFlight("Reading the nodes"), vip=vip
+            step=4,
+            cluster=cluster,
+            joined=nodes,
+            busy=InFlight("Reading the nodes"),
+            vip=vip,
+            problem=failure,
         )
     return Guide(step=4, cluster=cluster, joined=nodes, vip=vip, problem=failure, version=version)
 

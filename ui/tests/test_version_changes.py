@@ -266,6 +266,32 @@ class TheDialog(LoginTestCase):
 
         self.assertEqual(page.inner_text("dialog [data-version-changes-body]"), "of version 1")
 
+    def test_a_dialog_opened_again_at_once_keeps_its_own_request(self) -> None:
+        """The browser says `close` after the next version is open, and that ended its reading."""
+
+        held: list[Any] = []
+        page = self.open(lambda route: held.append(route))
+        page.evaluate(
+            """async ([first, second]) => {
+                 document.querySelector(first).click();
+                 const dialog = document.querySelector("dialog.version-changes-dialog");
+                 const closed = new Promise((said) => dialog.addEventListener("close", said));
+                 dialog.close();
+                 document.querySelector(second).click();
+                 await closed; }""",
+            [self.button(2), self.button(1)],
+        )
+        while not held or not held[-1].request.url.endswith(f"{1:040d}"):
+            page.wait_for_timeout(20)
+        with contextlib.suppress(PlaywrightError):
+            # Without the rule the page has given this one up as well.
+            self.changes(held[-1], "of version 1")
+        page.wait_for_timeout(300)
+
+        self.assertEqual(
+            page.inner_text("dialog[open] [data-version-changes-holder]"), "of version 1"
+        )
+
     def test_changes_that_cannot_be_read_link_to_the_version_s_own_page(self) -> None:
         page = self.open(lambda route: route.fulfill(status=503, body=""))
         page.click(self.button(1))

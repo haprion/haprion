@@ -499,12 +499,48 @@ class ADnsTarget(HelperFixture):
         )
 
     def test_a_question_the_model_would_refuse_is_refused(self) -> None:
-        for fields in ({"query_name": 'x"y'}, {"query_type": "ANY"}):
+        refused: tuple[tuple[dict[str, object], str], ...] = (
+            ({"query_name": 'x"y'}, "query_name"),
+            ({"query_type": "ANY"}, "query_type"),
+            ({"must_resolve": "yes"}, "must_resolve"),
+        )
+        for fields, said in refused:
             with self.subTest(fields=fields):
                 code, out, err = self.run_helper({"targets": [self.target(type="dns", **fields)]})
                 self.assertEqual(code, 65)
                 self.assertEqual(json.loads(out)["error"]["code"], "bad_input")
-                self.assertIn("query_", err)
+                self.assertIn(said, err)
+
+    def test_nxdomain_and_refused_fail_where_the_object_says_so(self) -> None:
+        """B635: judged here from the node's code, so an older node package is too."""
+
+        def judged(rcode: int, ok: bool, **fields: object) -> tuple[bool, object]:
+            entry = {"host": "198.51.100.10", "port": 53, "ok": ok, "status": rcode}
+            asked: list[dict[str, object]] = []
+
+            def ask(
+                node: Node, identity: DeployIdentity, body: bytes
+            ) -> subprocess.CompletedProcess[str]:
+                asked.append(json.loads(body)["targets"][0])
+                return answer([entry])
+
+            code, out, err = self.run_helper(
+                {"targets": [self.target(type="dns", port=53, **fields)]}, ask=ask
+            )
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("must_resolve", asked[0])
+            result = json.loads(out)["result"]["nodes"][0]["results"][0]
+            return result["ok"], result["error"]
+
+        for rcode, name in ((3, "NXDOMAIN"), (5, "REFUSED")):
+            with self.subTest(name):
+                self.assertEqual(judged(rcode, True), (True, None))
+                self.assertEqual(judged(rcode, True, must_resolve=False), (True, None))
+                self.assertEqual(
+                    judged(rcode, True, must_resolve=True), (False, f"answered {name}")
+                )
+        self.assertEqual(judged(0, True, must_resolve=True), (True, None))
+        self.assertFalse(judged(2, False, must_resolve=True)[0])
 
     def test_a_name_that_does_not_resolve_says_so(self) -> None:
         with mock.patch.object(

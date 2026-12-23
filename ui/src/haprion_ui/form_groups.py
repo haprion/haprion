@@ -477,6 +477,7 @@ ALWAYS_SHOWN = (
     "health_expect",
     "health_query_name",
     "health_query_type",
+    "health_must_resolve",
 )
 
 #

@@ -22,7 +22,7 @@ import re
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -58,6 +58,12 @@ DEFAULT_TIMEOUT_MS = 2000
 # that is gone - reported only once the node's own ARP gives up - reads as up.
 #
 UDP_WAIT_MS = int(UDP_CONNECT_TIMEOUT) * 1000
+#
+# The codes dnsdist's `mustResolve` fails as well as SERVFAIL, which the node
+# fails for every dns check (measured on dnsdist 2.1.4, 26-12-23: a NOERROR
+# without an answer still counts).
+#
+UNRESOLVED_RCODES = {3: "NXDOMAIN", 5: "REFUSED"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +104,14 @@ class Target:
     dnsdist asks the address the publish looked up, never the name, so the
     probe asks that address too; `host` is kept so the answer reads as the
     server the person wrote. Empty when `host` is already an address.
+    """
+
+    must_resolve: bool = False
+    """For a dns check, whether NXDOMAIN and REFUSED fail it (B635).
+
+    Not part of the request: the node reports the code it was answered, and
+    the verdict is reached here, so a node on an older package is judged by
+    the same rule.
     """
 
     def request(self) -> dict[str, Any]:
@@ -353,6 +367,23 @@ def read_answer(node: str, completed: subprocess.CompletedProcess[str]) -> NodeA
     )
 
 
+def _held_to(answer: NodeAnswer, targets: Sequence[Target]) -> NodeAnswer:
+    """The node's answer with the verdicts only the manager knows to give."""
+
+    strict = {(target.host, target.port) for target in targets if target.must_resolve}
+    if not strict:
+        return answer
+    return replace(
+        answer,
+        results=tuple(
+            replace(entry, ok=False, error=f"answered {UNRESOLVED_RCODES[entry.status]}")
+            if entry.ok and entry.status in UNRESOLVED_RCODES and (entry.host, entry.port) in strict
+            else entry
+            for entry in answer.results
+        ),
+    )
+
+
 def probe(
     nodes: Iterable[Node],
     identity: DeployIdentity,
@@ -383,7 +414,7 @@ def probe(
                 error="the node did not answer in time",
                 results=(),
             )
-        return read_answer(node.name, completed)
+        return _held_to(read_answer(node.name, completed), targets)
 
     #
     # The nodes at once rather than one after the other: two SSH calls of up

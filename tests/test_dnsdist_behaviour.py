@@ -32,7 +32,7 @@ from haprion import dnsdist_config
 from haprion.config import Vip
 from haprion.generate import generate
 from haprion.golden import cases, expected_dns
-from haprion.proxy_model import load_proxy
+from haprion.proxy_model import Proxy, load_proxy
 from tests.spawned import free_port
 from tests.test_node_dns_metrics import parse_dns_metrics
 
@@ -73,8 +73,11 @@ def ask_tcp(port: int, name: str = "www.example.com") -> None:
 class Server(threading.Thread):
     """Answers every A question with its own address; remembers client subnets."""
 
-    def __init__(self, answer: str) -> None:
+    def __init__(self, answer: str, checked: int | None = 0) -> None:
+        """`checked` is the code the health check's name gets, `None` for NOERROR without an answer."""
+
         super().__init__(daemon=True)
+        self.checked = checked
         self.answer = ipaddress.ip_address(answer).packed
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.bind(("127.0.0.1", 0))
@@ -96,6 +99,14 @@ class Server(threading.Thread):
             subnet = self._subnet(data[end:])
             if subnet is not None:
                 self.subnets.append(subnet)
+            if self.checked != 0 and b"\x06health" in data[12:end].lower():
+                self.socket.sendto(
+                    data[:2]
+                    + struct.pack(">HHHHH", 0x8180 | (self.checked or 0), 1, 0, 0, 0)
+                    + data[12:end],
+                    peer,
+                )
+                continue
             reply = (
                 data[:2]
                 + struct.pack(">HHHHH", 0x8180, 1, 1, 0, 0)
@@ -127,7 +138,9 @@ class Server(threading.Thread):
         self.socket.close()
 
 
-def dns_object(name: str, port: int, servers: list[Server], allow: str, balance: str) -> bytes:
+def dns_object(
+    name: str, port: int, servers: list[Server], allow: str, balance: str, check: str = ""
+) -> bytes:
     members = ", ".join(f"{{host: 127.0.0.1, port: {server.port}}}" for server in servers)
     return f"""schema: 1
 name: {name}
@@ -138,14 +151,24 @@ backends:
   {name}-dns:
     balance: {balance}
     servers: [{members}]
-    health: {{type: dns, query_name: health.example.com}}
+    health: {{type: dns, query_name: health.example.com{check}}}
 """.encode()
 
 
-@unittest.skipUnless(DNSDIST, "dnsdist is not installed here")
-class GeneratedConfigurationInDnsdist(unittest.TestCase):
+class RunningDnsdist(unittest.TestCase):
+    """The generated file of `objects()` in a real dnsdist, answering on `open_port`."""
+
+    open_port: int
+    closed_port: int
+
+    def backends(self) -> list[Server]:
+        return [Server("192.0.2.1"), Server("192.0.2.2")]
+
+    def objects(self) -> list[Proxy]:
+        raise NotImplementedError
+
     def setUp(self) -> None:
-        self.servers = [Server("192.0.2.1"), Server("192.0.2.2")]
+        self.servers = self.backends()
         for server in self.servers:
             server.start()
             self.addCleanup(server.stop)
@@ -171,16 +194,9 @@ class GeneratedConfigurationInDnsdist(unittest.TestCase):
         """dnsdist on two new ports, answering; or what it said when it stopped instead."""
 
         self.open_port, self.closed_port = free_port(), free_port()
-        objects = [
-            load_proxy(
-                "lan", dns_object("lan", self.open_port, self.servers, "127.0.0.0/8", "roundrobin")
-            ),
-            load_proxy(
-                "elsewhere",
-                dns_object("elsewhere", self.closed_port, self.servers, "192.0.2.0/24", "chashed"),
-            ),
-        ]
-        layer = generate(objects, vips={"main": Vip("main", "127.0.0.1")}, default_vip="main")
+        layer = generate(
+            self.objects(), vips={"main": Vip("main", "127.0.0.1")}, default_vip="main"
+        )
         config = directory / dnsdist_config.FILE
         config.write_text(layer.dns_files[dnsdist_config.FILE])
         checked = subprocess.run(  # the installed dnsdist, our own file
@@ -223,6 +239,26 @@ class GeneratedConfigurationInDnsdist(unittest.TestCase):
             process.terminate()
         process.wait(timeout=10)
 
+    def _metrics(self) -> str:
+        with urllib.request.urlopen(  # loopback, fixed port
+            f"http://127.0.0.1:{dnsdist_config.STATS_PORT}/metrics", timeout=5
+        ) as response:
+            return str(response.read().decode())
+
+
+@unittest.skipUnless(DNSDIST, "dnsdist is not installed here")
+class GeneratedConfigurationInDnsdist(RunningDnsdist):
+    def objects(self) -> list[Proxy]:
+        return [
+            load_proxy(
+                "lan", dns_object("lan", self.open_port, self.servers, "127.0.0.0/8", "roundrobin")
+            ),
+            load_proxy(
+                "elsewhere",
+                dns_object("elsewhere", self.closed_port, self.servers, "192.0.2.0/24", "chashed"),
+            ),
+        ]
+
     def test_an_allowed_client_is_answered_by_the_pool_in_turn(self) -> None:
         answers = {ask(self.open_port)[1] for _ in range(6)}
         self.assertEqual(answers, {"192.0.2.1", "192.0.2.2"})
@@ -238,12 +274,6 @@ class GeneratedConfigurationInDnsdist(unittest.TestCase):
             ask(self.open_port)
         carried = {subnet for server in self.servers for subnet in server.subnets}
         self.assertEqual(carried, {"127.0.0.1"})
-
-    def _metrics(self) -> str:
-        with urllib.request.urlopen(  # loopback, fixed port
-            f"http://127.0.0.1:{dnsdist_config.STATS_PORT}/metrics", timeout=5
-        ) as response:
-            return str(response.read().decode())
 
     def test_the_counters_are_readable_on_loopback_without_a_key(self) -> None:
         ask(self.open_port)
@@ -287,6 +317,53 @@ class GeneratedConfigurationInDnsdist(unittest.TestCase):
         self.assertEqual([row["server"] for row in lan], ["s1", "s2"])
         self.assertEqual({row["status"] for row in lan}, {"UP"})
         self.assertIsInstance(parsed["uptime_sec"], int)
+
+
+@unittest.skipUnless(DNSDIST, "dnsdist is not installed here")
+class ACheckThatMustResolve(RunningDnsdist):
+    """B635: which answers take a server out, with the box ticked and without."""
+
+    def backends(self) -> list[Server]:
+        return [
+            Server("192.0.2.1"),
+            Server("192.0.2.2", checked=None),
+            Server("192.0.2.3", checked=2),
+            Server("192.0.2.4", checked=3),
+            Server("192.0.2.5", checked=5),
+        ]
+
+    def objects(self) -> list[Proxy]:
+        return [
+            load_proxy(
+                name, dns_object(name, port, self.servers, "127.0.0.0/8", "roundrobin", check)
+            )
+            for name, port, check in (
+                ("usual", self.open_port, ""),
+                ("strict", self.closed_port, ", must_resolve: true"),
+            )
+        ]
+
+    def test_nxdomain_and_refused_take_a_server_out_only_where_ticked(self) -> None:
+        parse = parse_dns_metrics()
+        expected = {
+            "usual-dns": ["UP", "UP", "DOWN", "UP", "UP"],
+            "strict-dns": ["UP", "UP", "DOWN", "DOWN", "DOWN"],
+        }
+        #
+        # A server's first check may come after the listener answers.
+        #
+        deadline = time.monotonic() + 15
+        while True:
+            parsed = parse(self._metrics())
+            assert parsed is not None
+            seen: dict[str, list[str]] = {}
+            for row in sorted(parsed["servers"], key=lambda row: (row["pool"], row["server"])):
+                seen.setdefault(str(row["pool"]), []).append(str(row["status"]))
+            if seen == expected or time.monotonic() > deadline:
+                break
+            time.sleep(0.2)
+        self.assertEqual(seen, expected)
+        self.assertEqual({ask(self.closed_port)[1] for _ in range(6)}, {"192.0.2.1", "192.0.2.2"})
 
 
 @unittest.skipUnless(DNSDIST, "dnsdist is not installed here")

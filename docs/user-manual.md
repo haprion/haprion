@@ -1075,8 +1075,13 @@ servers:
 
 **Health check.** dnsdist asks every server a real question: `a.root-servers.net.` for `A` unless another
 is given, once a second by default. *Test health check* asks that question from the nodes before the
-object is saved, judging the answer as dnsdist does. Any answer counts except SERVFAIL, so NXDOMAIN and
-REFUSED count. A named server is asked at the address the manager looks it up to.
+object is saved, judging the answer as dnsdist does. A named server is asked at the address the manager
+looks it up to.
+
+Any answer counts except SERVFAIL, so a server that answers NXDOMAIN or REFUSED is up. Tick *Also fail on
+NXDOMAIN and REFUSED* to take such a server out of the pool, for example one that has lost its zone or no
+longer accepts questions from the nodes. Ask for a name that is always there: if it is removed from the
+zone, every server fails its check at once and the pool has none left.
 
 **Who may ask.** *Reachable from* is who may ask; anybody else is answered REFUSED.
 

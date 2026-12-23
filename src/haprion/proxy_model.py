@@ -765,6 +765,11 @@ class Health:
     expect: str | None = None
     query_name: str | None = None
     query_type: str | None = None
+    #
+    # dnsdist's `mustResolve` (B635): NXDOMAIN and REFUSED fail the check too.
+    # Off is dnsdist's own, where only SERVFAIL does.
+    #
+    must_resolve: bool = False
     interval: str = DEFAULT_INTERVAL
     #
     # HAProxy's `fastinter` and `downinter`: the interval while a server is on
@@ -1600,7 +1605,7 @@ def _server(value: Any, location: str) -> Server:
 
 _HTTP_ONLY = ("path", "host", "expect_status", "expect_body", "method")
 _TCP_ONLY = ("send", "expect")
-_DNS_ONLY = ("query_name", "query_type")
+_DNS_ONLY = ("query_name", "query_type", "must_resolve")
 _TIMING = ("tls", "port", "interval", "fast_interval", "down_interval", "rise", "fall")
 
 
@@ -1743,6 +1748,7 @@ def _dns_health(data: Mapping[str, Any], location: str) -> Health:
             if "query_type" in data
             else DEFAULT_QUERY_TYPE
         ),
+        must_resolve=_boolean(data, "must_resolve", location, default=False),
         interval=interval,
         rise=_count(data, "rise", location, DEFAULT_DNS_RISE),
         fall=_count(data, "fall", location, DEFAULT_DNS_FALL),

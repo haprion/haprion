@@ -26,7 +26,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import BinaryIO, TextIO
+from typing import Any, BinaryIO, TextIO
 
 from haprion import address_ranges, dnsdist_config, exit_codes
 from haprion.certificates import CERTIFICATE_OPENING, authority_path
@@ -73,7 +73,7 @@ TYPES = ("tcp", "http", "dns", "udp")
 
 def _dns_question(
     entry: dict[str, object], host: str, lookup: dnsdist_config.Lookup
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """A dns check's question, and the address it is asked of (B253).
 
     The name and type held to what the object model allows, so nothing else
@@ -92,6 +92,11 @@ def _dns_question(
         raise HelperProtocolError(
             "a target's query_type is not one a dns check may ask", exit_code=exit_codes.REFUSED
         )
+    must_resolve = entry.get("must_resolve", False)
+    if not isinstance(must_resolve, bool):
+        raise HelperProtocolError(
+            "a target's must_resolve must be true or false", exit_code=exit_codes.REFUSED
+        )
     #
     # A name that gives no single address raises `Unresolved`, which `main`
     # answers with an envelope: the sentence is the generator's, and the form
@@ -102,6 +107,7 @@ def _dns_question(
         "query_name": name if name.endswith(".") else f"{name}.",
         "query_type": str(kind),
         "address": address,
+        "must_resolve": must_resolve,
     }
 
 

@@ -69,6 +69,19 @@ class WritingADnsObject(unittest.TestCase):
             {"type": "dns", "interval": "5s", "query_name": "example.com.", "query_type": "SOA"},
         )
 
+    def test_failing_on_nxdomain_is_written_only_when_ticked(self) -> None:
+        """B635: off for every object, and never on a check that is not dns."""
+
+        def health(**fields: Any) -> dict[str, Any]:
+            written: dict[str, Any] = built(**fields)["backends"]["dns"]["health"]
+            return written
+
+        self.assertNotIn("must_resolve", health(health_type="dns"))
+        self.assertIs(health(health_type="dns", health_must_resolve=True)["must_resolve"], True)
+        self.assertEqual(
+            health(health_type="disabled", health_must_resolve=True), {"type": "disabled"}
+        )
+
     def test_hostnames_left_from_another_protocol_are_not_sent(self) -> None:
         """The field is hidden for dns, so its old text cannot refuse the object (26-10-06)."""
 
@@ -182,12 +195,18 @@ class OpeningADnsObject(unittest.TestCase):
 
     def test_a_question_survives_the_round_trip(self) -> None:
         written = build_document(
-            dns_form(health_type="dns", health_query_name="example.com.", health_query_type="A")
+            dns_form(
+                health_type="dns",
+                health_query_name="example.com.",
+                health_query_type="A",
+                health_must_resolve=True,
+            )
         )
         form = form_from_document(written)
 
         self.assertEqual(
-            (form["health_query_name"], form["health_query_type"]), ("example.com.", "A")
+            (form["health_query_name"], form["health_query_type"], form["health_must_resolve"]),
+            ("example.com.", "A", True),
         )
         self.assertEqual(build_document(form), written)
 

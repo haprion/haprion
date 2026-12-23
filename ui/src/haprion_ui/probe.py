@@ -230,7 +230,11 @@ def targets_from(checks: Sequence[EffectiveCheck]) -> list[dict[str, Any]]:
             # server up on the manager, as the publish does for dnsdist.
             #
             **(
-                {"query_name": check.query_name or "", "query_type": check.query_type or ""}
+                {
+                    "query_name": check.query_name or "",
+                    "query_type": check.query_type or "",
+                    "must_resolve": check.must_resolve,
+                }
                 if check.type == "dns"
                 else {}
             ),

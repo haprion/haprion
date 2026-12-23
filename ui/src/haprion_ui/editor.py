@@ -474,6 +474,7 @@ FIELD_LABELS: dict[str, str] = {
     "health_expect": "Health check expect",
     "health_query_name": "Query name",
     "health_query_type": "Query type",
+    "health_must_resolve": "Also fail on NXDOMAIN and REFUSED",
     "health_interval": "Check interval",
     "health_fast_interval": "Fast interval",
     "health_down_interval": "Down interval",
@@ -716,6 +717,7 @@ class PoolFields(BaseModel):
     health_expect: Annotated[str, StringConstraints(max_length=255)] = ""
     health_query_name: Annotated[str, StringConstraints(max_length=254)] = ""
     health_query_type: Annotated[str, StringConstraints(max_length=8)] = ""
+    health_must_resolve: bool = False
     backend_tls: Annotated[str, StringConstraints(max_length=16)] = ""
     backend_tls_policy: Annotated[str, StringConstraints(max_length=16)] = ""
     """How old a handshake to this backend may be. Empty means the default.

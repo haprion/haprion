@@ -244,6 +244,11 @@ def _check(health: Health) -> str:
         f"checkType={_quote(health.query_type or 'A')}, "
         f"checkInterval={duration_ms(health.interval) // 1000}, "
         f"rise={health.rise}, maxCheckFailures={health.fall}"
+        #
+        # Written only when asked for: false is dnsdist's own, and an object
+        # that never named it keeps the file it has.
+        #
+        + (", mustResolve=true" if health.must_resolve else "")
     )
 
 

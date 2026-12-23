@@ -2818,6 +2818,28 @@ class AResolverIsServedByDnsdist(unittest.TestCase):
 
         self.assertEqual(proxy.backends["dns"].health.query_name, "example.com.")
 
+    def test_a_name_must_resolve_only_when_the_object_says_so(self) -> None:
+        def loaded(field: bytes) -> bool:
+            document = dns((b"type: dns", b"type: dns" + field))
+            return load_proxy("resolver", document).backends["dns"].health.must_resolve
+
+        self.assertFalse(loaded(b""))
+        self.assertFalse(loaded(b"\n      must_resolve: false"))
+        self.assertTrue(loaded(b"\n      must_resolve: true"))
+        self.assertIn(
+            "must_resolve must be true or false",
+            self.refused(dns((b"type: dns", b"type: dns\n      must_resolve: 'yes'"))),
+        )
+
+    def test_must_resolve_is_refused_on_every_other_check(self) -> None:
+        for kind in ("http", "tcp"):
+            with self.subTest(kind), self.assertRaises(ModelError) as raised:
+                load_proxy(
+                    "shop",
+                    with_lines(("type: disabled", f"type: {kind}\n      must_resolve: true")),
+                )
+            self.assertIn("must_resolve means nothing for a", str(raised.exception))
+
     def test_every_dns_policy_loads_and_haproxys_are_refused(self) -> None:
         for balance in ("roundrobin", "leastOutstanding", "firstAvailable", "chashed"):
             with self.subTest(balance):

@@ -41,6 +41,8 @@ PAGE = """<!doctype html>
     <option value="dns" data-show-when="protocol:dns" hidden>dns query</option>
   </select>
   <label data-show-when="health_type:dns" hidden>Query name<input name="health_query_name"></label>
+  <div class="field" data-show-when="health_type:dns" hidden><label class="check">
+    <input type="checkbox" name="health_must_resolve"> Also fail</label></div>
   <label data-show-when="health_type:tcp tcp-tls">Send<input name="health_send"></label>
 </form>"""
 
@@ -82,6 +84,8 @@ class SwitchingToDns(unittest.TestCase):
                 portDisabled: document.querySelector("input[name=tcp_port]").disabled,
                 question: document.querySelector("input[name=health_query_name]")
                     .closest("label").hidden,
+                strict: document.querySelector("input[name=health_must_resolve]")
+                    .closest(".field").hidden,
                 send: document.querySelector("input[name=health_send]").closest("label").hidden,
             })"""
         )
@@ -100,6 +104,7 @@ class SwitchingToDns(unittest.TestCase):
                 "port": "53",
                 "portDisabled": False,
                 "question": True,
+                "strict": True,
                 "send": True,
             },
         )
@@ -111,6 +116,7 @@ class SwitchingToDns(unittest.TestCase):
         page.select_option("select[name=health_type]", "dns")
 
         self.assertFalse(self.state(page)["question"])
+        self.assertFalse(self.state(page)["strict"])
 
     def test_back_to_tcp_the_example_is_tcp_s_again(self) -> None:
         page = self.page()

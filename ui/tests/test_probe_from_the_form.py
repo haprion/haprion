@@ -626,17 +626,24 @@ class ADnsObjectsCheck(unittest.TestCase):
 
         run(
             "alpha",
-            self.dns(health_query_name="example.com.", health_query_type="SOA"),
+            self.dns(
+                health_query_name="example.com.",
+                health_query_type="SOA",
+                health_must_resolve=True,
+            ),
             CHOICES,
             call=call,
         )
 
         targets = asked[0]["parameters"]["targets"]  # type: ignore[index]
         self.assertEqual(
-            [(t["host"], t["type"], t["query_name"], t["query_type"]) for t in targets],
             [
-                ("ns1.example.com", "dns", "example.com.", "SOA"),
-                ("198.51.100.54", "dns", "example.com.", "SOA"),
+                (t["host"], t["type"], t["query_name"], t["query_type"], t["must_resolve"])
+                for t in targets
+            ],
+            [
+                ("ns1.example.com", "dns", "example.com.", "SOA", True),
+                ("198.51.100.54", "dns", "example.com.", "SOA", True),
             ],
         )
 

@@ -98,6 +98,7 @@ class EffectiveCheck:
     #
     query_name: str | None = None
     query_type: str | None = None
+    must_resolve: bool = False
 
     @property
     def runs(self) -> bool:
@@ -157,6 +158,7 @@ def effective_check(backend: Backend, server: Server) -> EffectiveCheck:
         expect=health.expect,
         query_name=health.query_name,
         query_type=health.query_type,
+        must_resolve=health.must_resolve,
     )
 
 

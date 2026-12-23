@@ -9,12 +9,13 @@ Two sequences instead. `draft_revision` numbers every write of a draft, a
 saved change and a cluster's saved document, from the trigger that raised the
 revision before. `definition_revision` numbers every save of a blocklist, a
 path list and a certificate profile, whose files carry the number and stop at
-1 000 000; it starts above every number a row or a finished job names.
+1 000 000; it starts above every number a row or a finished job names, and
+stops below 900 000.
 
 `next_definition_revision` also passes the row's own number: a path list is
 taken in from its file at the file's revision, and 1.4.1 adds one by itself.
-A number from 900 000 up is one somebody wrote in a file. It counts on by
-itself and moves nothing: the sequence is every list's and profile's, and one
+A number from there up is one somebody wrote in a file. It counts on by
+itself and moves nothing, and is never drawn for another: the sequence is every list's and profile's, and one
 row near the end would have been the end for all of them.
 
 Revision ID: 0142
@@ -65,22 +66,22 @@ create trigger cluster_change_touch before insert or update on public.cluster_ch
 """
 
 DEFINITIONS = """
-create sequence public.definition_revision as integer maxvalue 1000000;
+create sequence public.definition_revision as integer maxvalue 899999;
 select setval(
     'public.definition_revision',
     greatest(
         1,
-        (select max(revision) from public.blocklist where revision < 900000),
-        (select max(revision) from public.path_list where revision < 900000),
-        (select max(revision) from public.list_file where revision < 900000),
-        (select max(revision) from public.dns_provider_profile where revision < 900000),
-        (select max(revision) from public.ndes_provider_profile where revision < 900000),
+        (select max(revision) from public.blocklist where revision < 899999),
+        (select max(revision) from public.path_list where revision < 899999),
+        (select max(revision) from public.list_file where revision < 899999),
+        (select max(revision) from public.dns_provider_profile where revision < 899999),
+        (select max(revision) from public.ndes_provider_profile where revision < 899999),
         (select max((payload ->> 'revision')::integer)
            from public.job
           where operation in ('blocklist_apply', 'path_list_apply', 'dns_profile_apply',
                               'ndes_profile_apply')
             and case jsonb_typeof(payload -> 'revision')
-                    when 'number' then (payload ->> 'revision')::numeric < 900000
+                    when 'number' then (payload ->> 'revision')::numeric < 899999
                     else false
                 end)
     )
@@ -90,7 +91,7 @@ create function public.next_definition_revision(after integer) returns integer
     language plpgsql
     as $$
     begin
-        if after >= 900000 then
+        if after >= 899999 then
             return after + 1;
         end if;
         perform pg_advisory_xact_lock(hashtext('definition_revision'));

@@ -15104,6 +15104,7 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             self.assertEqual(db.next_definition_revision(connection), 42)
             # One near the end is its own row's end, and nobody else's.
             self.assertEqual(db.next_definition_revision(connection, after=999_998), 999_999)
+            self.assertEqual(db.next_definition_revision(connection, after=899_999), 900_000)
             self.assertEqual(db.next_definition_revision(connection), 43)
             kept = db.read_draft(connection, "alpha", "shop")
             self.assertEqual(kept.revision if kept else None, 1)

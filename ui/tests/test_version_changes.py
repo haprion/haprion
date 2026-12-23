@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import unittest
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, ClassVar
 from unittest import mock
@@ -240,6 +241,15 @@ class TheDialog(LoginTestCase):
             body=f"<section data-version-changes-body>{text}</section>", content_type="text/html"
         )
 
+    def until(self, page: Any, true: Callable[[], object]) -> None:
+        """Let the page go on until `true` is, or fail after ten seconds."""
+
+        for _ in range(500):
+            if true():
+                return
+            page.wait_for_timeout(20)
+        self.fail("the page did not ask")
+
     @staticmethod
     def button(number: int) -> str:
         return f'a[href="/history/alpha/versions/{number:040d}"]'
@@ -251,12 +261,10 @@ class TheDialog(LoginTestCase):
         page = self.open(lambda route: held.append(route))
         page.click(self.button(2))
         page.wait_for_selector("dialog[open]")
-        while len(held) < 1:
-            page.wait_for_timeout(20)
+        self.until(page, lambda: len(held) == 1)
         page.keyboard.press("Escape")
         page.click(self.button(1))
-        while len(held) < 2:
-            page.wait_for_timeout(20)
+        self.until(page, lambda: len(held) == 2)
         self.changes(held[1], "of version 1")
         page.wait_for_selector("dialog[open] [data-version-changes-body]")
         with contextlib.suppress(PlaywrightError):
@@ -281,8 +289,7 @@ class TheDialog(LoginTestCase):
                  await closed; }""",
             [self.button(2), self.button(1)],
         )
-        while not held or not held[-1].request.url.endswith(f"{1:040d}"):
-            page.wait_for_timeout(20)
+        self.until(page, lambda: held and held[-1].request.url.endswith(f"{1:040d}"))
         with contextlib.suppress(PlaywrightError):
             # Without the rule the page has given this one up as well.
             self.changes(held[-1], "of version 1")

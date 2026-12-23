@@ -200,8 +200,11 @@ class AnOpenDialogHoldsTheRedraw(unittest.TestCase):
 
         asking = True
         tab.evaluate("() => { window.haproxyUi.redraw(); }")
-        while not held:
+        for _ in range(500):
+            if held:
+                break
             tab.wait_for_timeout(20)
+        self.assertTrue(held, "the page did not ask")
         tab.click("[data-open-dialog]")
         tab.fill("input[name=comment]", "Move the shop")
         held[0].fulfill(content_type="text/html", body=dialog_page("second"))

@@ -115,10 +115,11 @@ class WhatTheNodeSaysAboutItsCounters(unittest.TestCase):
         self.assertIsNone(self.shared(None, self.root / "RELEASE", self.root / "proc"))
         self.assertIsNone(self.shared(4242, None, self.root / "proc"))
 
-    def test_only_the_global_section_counts(self) -> None:
-        config = CORE.replace("    shm-stats-file {path}\n", "") + f"    shm-stats-file {SHM}\n"
+    def test_the_line_counts_without_indentation(self) -> None:
+        """HAProxy reads none, and takes the keyword under `global` alone (3.4.11, 3.5.2)."""
 
-        self.assertIsNone(self.path(config))
+        self.assertEqual(self.path(CORE.format(path=SHM).replace("    ", "")), SHM)
+        self.assertIsNone(self.path(CORE.replace("    shm-stats", "    # shm-stats")))
 
     def test_a_relative_path_is_the_masters_working_directory(self) -> None:
         """systemd starts HAProxy in `/`; measured that the name is opened relative to it."""

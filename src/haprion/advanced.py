@@ -1965,9 +1965,9 @@ def _log_problem(tokens: Sequence[str], keyword: tuple[str, ...], own: Own) -> s
 
 #
 # The filters the text may add (`haproxy -dKflt` on 3.4.7, held against it by
-# a test). Left out: `decomp-req` and `decomp-res`, which only 3.5 has; `spoe` and `opentracing`, which read a configuration file
-# on the node as root (the WAF engine's own SPOE is the form's), and
-# `fcgi-app`, whose section is refused.
+# a test). Left out: `decomp-req` and `decomp-res`, which only 3.5 has; `spoe`
+# and `opentracing`, which read a configuration file on the node as root (the
+# WAF engine's own SPOE is the form's); and `fcgi-app`, whose section is refused.
 #
 FILTERS = frozenset(
     {"bwlim-in", "bwlim-out", "cache", "comp-req", "comp-res", "compression", "trace"}
@@ -1977,8 +1977,8 @@ NEWER_FILTERS = frozenset({"decomp-req", "decomp-res"})
 
 #
 # A bandwidth limit's parameters, from the synopsis in configuration.txt 9.7
-# (9.8 in 3.5; a test holds it there), read after the filter's name. A shared limit
-# counts in a stick table, its own section's by default, and is held to the
+# (9.8 in 3.5; a test holds it there), read after the filter's name. A shared
+# limit counts in a stick table, its own section's by default, and is held to the
 # text's own tables like a counter is (code review 2026-10-30, slutkoll
 # P3-2): on the object's rows the pool's table is the rate limit's, so a
 # table must be named there.

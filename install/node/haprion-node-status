@@ -1541,11 +1541,11 @@ def runtime_info() -> tuple[bool, dict[str, Any], int | None]:
         return (
             True,
             {
-            "version": info.get("Version"),
-            "uptime_sec": (
-                int(info["Uptime_sec"]) if _digits(info.get("Uptime_sec", "")) else None
-            ),
-            "shared_counters": shared_counters(worker, running_release_file()),
+                "version": info.get("Version"),
+                "uptime_sec": (
+                    int(info["Uptime_sec"]) if _digits(info.get("Uptime_sec", "")) else None
+                ),
+                "shared_counters": shared_counters(worker, running_release_file()),
             },
             worker,
         )
@@ -1718,15 +1718,12 @@ def traffic_stream_summary(stream: dict[str, Any] | None) -> str:
 
 
 def shm_stats_path(config_text: str) -> str | None:
-    section = None
+    """The file `shm-stats-file` names; HAProxy takes the line under `global` alone, indented or not."""
+
     for line in config_text.splitlines():
-        if line[:1] and not line[:1].isspace() and not line.startswith("#"):
-            section = line.split()[0]
-            continue
-        if section == "global":
-            found = SHM_STATS_FILE.match(line)
-            if found:
-                return str(Path("/") / found.group(1))
+        found = SHM_STATS_FILE.match(line)
+        if found:
+            return str(Path("/") / found.group(1))
     return None
 
 

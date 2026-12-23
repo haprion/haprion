@@ -741,6 +741,17 @@ class ACountersFileOfAnotherBranch(KeptStates):
         self.signal_master()
         self.assertIn(int(self.worker()), self.places())
 
+    def test_a_line_without_indentation_names_the_file_too(self) -> None:
+        text = self.config.read_text()
+        self.config.write_text(text.replace("    shm-stats-file", "shm-stats-file"))
+        self.make_foreign()
+        self.signal_master()
+
+        code, out = self.run_helper("after-reload")
+
+        self.assertEqual(code, 0, out)
+        self.assertFalse(self.shm.exists())
+
     def test_each_command_that_follows_a_new_worker_removes_it(self) -> None:
         for command in ("reload", "reapply"):
             with self.subTest(command=command):

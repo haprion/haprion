@@ -965,11 +965,12 @@ POOL_NAME = "localhost"
 
 
 def authority_and_leaf(
-    directory: Path, names_in: str | None = f"DNS:{POOL_NAME}"
+    directory: Path, names_in: str | None = f"DNS:{POOL_NAME}", also: str = ""
 ) -> tuple[Path, Path, Path]:
     """A CA, and a certificate for `POOL_NAME` it issued: the pool's own CA (B276).
 
-    `names_in` is the leaf's subject alternative names, or None for none.
+    `names_in` is the leaf's subject alternative names, or None for none;
+    `also` is further lines of its extensions.
     """
 
     openssl = shutil.which("openssl")
@@ -1012,7 +1013,7 @@ def authority_and_leaf(
         f"/CN={POOL_NAME}",
     )
     names = directory / "leaf.ext"
-    extensions = "basicConstraints=CA:FALSE\n"
+    extensions = f"basicConstraints=CA:FALSE\n{also}"
     names.write_text(extensions + (f"subjectAltName={names_in}\n" if names_in else ""))
     run(
         "x509",
@@ -1162,9 +1163,11 @@ class APoolsOwnCaIsTheOneTrusted(unittest.TestCase):
 class ACommonNameHaproxyDoesNotRead(unittest.TestCase):
     """3.5 refuses a certificate whose alternative names hold no DNS name (2026-12-23)."""
 
-    def answer(self, names_in: str | None, branch: tuple[int, int] | None) -> dict[str, Any]:
+    def answer(
+        self, names_in: str | None, branch: tuple[int, int] | None, also: str = ""
+    ) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as raw:
-            ca, leaf, key = authority_and_leaf(Path(raw), names_in)
+            ca, leaf, key = authority_and_leaf(Path(raw), names_in, also)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(leaf, key)
@@ -1204,6 +1207,11 @@ class ACommonNameHaproxyDoesNotRead(unittest.TestCase):
 
     def test_a_certificate_without_the_extension_still_goes_by_its_common_name(self) -> None:
         self.assertTrue(self.answer(None, (3, 5))["ok"])
+
+    def test_the_extensions_own_number_elsewhere_in_the_certificate_is_not_the_extension(
+        self,
+    ) -> None:
+        self.assertTrue(self.answer(None, (3, 5), "2.999=ASN1:OID:subjectAltName\n")["ok"])
 
     def test_the_branch_is_read_from_the_installed_haproxy(self) -> None:
         module = load_probe()

@@ -731,15 +731,12 @@ def put_back(replacing: str | None, *, accept_old: bool = False) -> bool:
 
 
 def shm_stats_path(config_text: str) -> Path | None:
-    section = None
+    """The file `shm-stats-file` names; HAProxy takes the line under `global` alone, indented or not."""
+
     for line in config_text.splitlines():
-        if line[:1] and not line[:1].isspace() and not line.startswith("#"):
-            section = line.split()[0]
-            continue
-        if section == "global":
-            found = SHM_STATS_FILE.match(line)
-            if found:
-                return Path("/") / found.group(1)
+        found = SHM_STATS_FILE.match(line)
+        if found:
+            return Path("/") / found.group(1)
     return None
 
 
@@ -765,9 +762,7 @@ def drop_refused_counters() -> None:
             return
         maps = (PROC / pid / "maps").read_text(encoding="utf-8", errors="replace")
         mapped = [line.split(maxsplit=5) for line in maps.splitlines()]
-        if not any(
-            len(row) == 6 and row[1] == "rw-s" and row[5] == str(path) for row in mapped
-        ):
+        if not any(len(row) == 6 and row[1] == "rw-s" and row[5] == str(path) for row in mapped):
             return
         with path.open("rb") as handle:
             head = handle.read(SHM_PLACES_END)

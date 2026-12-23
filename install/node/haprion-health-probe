@@ -630,7 +630,7 @@ def _printable(value: str) -> str | None:
 HAPROXY = "/usr/sbin/haproxy"
 HAPROXY_VERSION = re.compile(r"^HAProxy version (\d{1,3})\.(\d{1,3})\b")
 SAN_ONLY_FROM = (3, 5)
-SAN_EXTENSION = bytes.fromhex("0603551d11")
+SAN_SECTION = "X509v3 Subject Alternative Name"
 NO_DNS_NAME = (
     "TLS verification failed: the certificate's alternative names (SAN) hold no DNS name, "
     "and HAProxy does not read its common name then"
@@ -655,9 +655,12 @@ def common_name_not_read(
 ) -> bool:
     """Whether the verified certificate is one this node's HAProxy refuses for its names."""
 
-    if not target["verify"] or not der or certificate is None or certificate["names"]:
+    if not target["verify"] or certificate is None or certificate["names"]:
         return False
-    if SAN_EXTENSION not in der:
+    entries = (certificate_sections(der, 1.0) or {}).get(SAN_SECTION)
+    if entries is None or any(
+        part.startswith("DNS:") for entry in entries for part in entry.split(", ")
+    ):
         return False
     branch = haproxy_branch()
     return branch is not None and branch >= SAN_ONLY_FROM
@@ -676,8 +679,8 @@ def certificate_of(stream: socket.socket, timeout: float) -> dict[str, Any] | No
     return certificate_read(stream.getpeercert(binary_form=True), stream.version() or "", timeout)
 
 
-def certificate_read(der: bytes | None, version: str, timeout: float) -> dict[str, Any] | None:
-    """The certificate's DER read by openssl, with the TLS version the handshake settled on."""
+def certificate_sections(der: bytes | None, timeout: float) -> dict[str, list[str]] | None:
+    """What openssl says of the certificate: each heading, with the lines under it."""
 
     binary = next((path for path in OPENSSL_COMMANDS if file_state.exists(path)), "")
     if not der or not binary:
@@ -696,15 +699,24 @@ def certificate_read(der: bytes | None, version: str, timeout: float) -> dict[st
         return None
     sections: dict[str, list[str]] = {}
     current = ""
-    not_after = None
     for line in completed.stdout.decode("utf-8", "replace").splitlines():
         if line.startswith(" "):
             sections.setdefault(current, []).append(line.strip())
             continue
         current = line.split("=", 1)[0].split(":", 1)[0].strip()
-        found = NOT_AFTER.match(line.strip())
-        if found:
-            not_after = f"{found.group(1)}T{found.group(2)}Z"
+        sections.setdefault(current, [])
+        if NOT_AFTER.match(line.strip()):
+            sections[current].append(line.strip())
+    return sections
+
+
+def certificate_read(der: bytes | None, version: str, timeout: float) -> dict[str, Any] | None:
+    """The certificate's DER read by openssl, with the TLS version the handshake settled on."""
+
+    sections = certificate_sections(der, timeout)
+    if sections is None:
+        return None
+    ends = NOT_AFTER.match("".join(sections.get("notAfter", ())[:1]))
 
     def attribute(section: str, *names: str) -> str | None:
         for name in names:
@@ -716,7 +728,7 @@ def certificate_read(der: bytes | None, version: str, timeout: float) -> dict[st
 
     names = [
         name
-        for entry in sections.get("X509v3 Subject Alternative Name", ())
+        for entry in sections.get(SAN_SECTION, ())
         for part in entry.split(", ")
         if part.startswith("DNS:") and (name := _printable(part.removeprefix("DNS:")))
     ][:MAX_CERTIFICATE_NAMES]
@@ -724,7 +736,7 @@ def certificate_read(der: bytes | None, version: str, timeout: float) -> dict[st
         "subject": attribute("subject", "commonName"),
         "names": names,
         "issuer": attribute("issuer", "commonName", "organizationName"),
-        "not_after": not_after,
+        "not_after": f"{ends.group(1)}T{ends.group(2)}Z" if ends else None,
         "version": _printable(version),
     }
 

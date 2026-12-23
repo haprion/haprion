@@ -628,7 +628,12 @@ def build(
         files.append(_planned(entry, data))
 
     if root_keys is None:
-        raise PlanError(f"the archive has no {ROOT_KEYS}; the one-time key would stay behind")
+        #
+        # A node whose root has never had the file, as a cloud image without a
+        # root key: its backups are whole, and no restore took them (review
+        # 26-12-23). An empty one, so that the one-time key goes all the same.
+        #
+        root_keys = PlannedFile(path=ROOT_KEYS, kind="file", mode=0o600, uid=0, gid=0, data=b"")
 
     #
     # Only for a target this can serve: an unsupported one is a problem the

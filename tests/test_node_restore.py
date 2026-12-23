@@ -966,6 +966,20 @@ class Overwrite(RestoreTest):
         self.assertEqual((result["outcome"], result["stage"]), ("failed", "apply"))
         self.assertTrue(result["rolled_back"])
 
+    def test_a_network_the_node_refuses_is_put_back_with_the_files(self) -> None:
+        """Review 26-12-23, R23: keepalived stood stopped and nothing said so."""
+
+        FakeSession.answers["inspect"]["hashes"]["/etc/netplan/50-cloud-init.yaml"] = "0" * 64
+        run = self.previewed()
+        FakeSession.answers["network"] = {"ok": False, "error": "netplan generate rejected it"}
+
+        result = self.carry_out(run, confirm="node-a", checks=self.checks)
+
+        self.assertEqual((result["outcome"], result["stage"]), ("failed", "network"), result)
+        self.assertEqual(FakeSession.calls[-1][1], {"op": "rollback", "run": run})
+        self.assertTrue(result["rolled_back"])
+        self.assertIn("netplan generate rejected it", result["error"])
+
     def test_a_network_that_never_comes_up_is_put_back_with_the_files(self) -> None:
         FakeSession.answers["inspect"]["hashes"]["/etc/netplan/50-cloud-init.yaml"] = "0" * 64
         run = self.previewed()

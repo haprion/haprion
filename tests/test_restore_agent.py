@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -113,7 +114,7 @@ class FakeHost(Host):
     ) -> subprocess.CompletedProcess[str]:
         self.commands.append(argv)
         out, code = "", 0
-        if argv[0] in self.fail:
+        if argv[0] in self.fail or " ".join(argv) in self.fail:
             code = 1
         elif argv[:2] == ["ip", "-j"]:
             if argv[2:4] == ["route", "show"]:
@@ -965,10 +966,13 @@ class Network(AgentTest):
         before = self.host.path(f"/var/lib/haprion-restore/{RUN}/netplan-before/50-cloud-init.yaml")
         self.assertEqual(before.read_text(), "dhcp\n")
         runs = self.commands("systemd-run")
+        exactly = "--timer-property=AccuracySec=100ms"
         self.assertEqual(
-            runs[0][1:3], [f"--unit=haprion-restore-rollback-{RUN}", "--on-active=180"]
+            runs[0][1:4], [f"--unit=haprion-restore-rollback-{RUN}", "--on-active=180", exactly]
         )
-        self.assertEqual(runs[1][1:3], [f"--unit=haprion-restore-apply-{RUN}", "--on-active=3"])
+        self.assertEqual(
+            runs[1][1:4], [f"--unit=haprion-restore-apply-{RUN}", "--on-active=3", exactly]
+        )
         self.assertEqual(result["rollback_unit"], f"haprion-restore-rollback-{RUN}")
 
     def test_a_rejected_netplan_is_put_back_at_once(self) -> None:
@@ -1026,6 +1030,27 @@ class Finish(AgentTest):
             ],
         )
         self.assertEqual(self.host.path("/root/.ssh/authorized_keys").read_text(), "operator key\n")
+
+    def test_the_way_back_stays_until_the_network_has_been_changed(self) -> None:
+        """Review 26-12-23, R24: on the same address, an answer says nothing about the change."""
+
+        unit = f"haprion-restore-apply-{RUN}"
+        self.host.active.update(
+            {f"haprion-restore-rollback-{RUN}.timer": "active", "haproxy": "active"}
+        )
+        for state in ({f"{unit}.service": "failed"}, {f"{unit}.timer": "active"}):
+            with (
+                self.subTest(state=state),
+                mock.patch.dict(self.host.active, state),
+                mock.patch.object(restore_agent, "APPLY_WAIT", 0.0),
+            ):
+                result = self.serve(self.header(), payload(self.KEYS))
+                self.assertFalse(result["ok"], result)
+                self.assertNotIn(
+                    ["systemctl", "stop", f"haprion-restore-rollback-{RUN}.timer"],
+                    self.host.commands,
+                )
+        self.assertTrue(self.serve(self.header(), payload(self.KEYS))["ok"])
 
     def test_a_cluster_without_lists_pulls_none(self) -> None:
         self.host.active.update(
@@ -1343,6 +1368,43 @@ class Overwrite(AgentTest):
         self.assertFalse(self.host.path("/etc/default/grub.d/99-local.cfg").exists())
         self.assertIn(["systemctl", "start", "keepalived"], self.host.commands)
 
+    def test_a_service_that_does_not_come_back_is_said_and_the_others_are_tried(self) -> None:
+        """Review 26-12-23, R26: the node was called put back with nothing serving."""
+
+        self.host.fail = {"bash", "systemctl reload-or-restart haproxy"}
+        result = self.apply()
+
+        self.assertFalse(result["ok"])
+        self.assertNotIn("rolled_back", result)
+        self.assertIn("haproxy did not come up", result["error"])
+        self.assertIn("go to the console", result["error"])
+        self.assertIn(["systemctl", "start", "keepalived"], self.host.commands)
+
+    def test_the_copy_holds_every_file_the_node_s_preparation_writes(self) -> None:
+        """Review 26-12-23, R10: eleven were missing, and stayed as the overwrite left them."""
+
+        install = Path(__file__).resolve().parents[1] / "install"
+        prepare = (install / "04-node-prepare").read_text()
+        values = dict(re.findall(r'^\s*(\w+)="([^"$]*(?:\$\{engine\}[^"]*)?)"$', prepare, re.M))
+        written = {
+            values[name]
+            for name in re.findall(r'install_file "\$(\w+)"', prepare)
+            if name not in {"file", "NODE_CONF"}
+        }
+        written |= {
+            f"/etc/systemd/system/{values[name]}"
+            for name in re.findall(r'^ *hold_log_socket "\$(\w+)"', prepare, re.M)
+        }
+        written |= set(re.findall(r"install -o root .* (/etc/\S+)$", prepare, re.M))
+        enable = (install / "node" / "haprion-traffic-log-enable").read_text()
+        written |= set(re.findall(r'^[A-Z_]+="(/etc/(?!haprion/)[^"$]+)"$', enable, re.M))
+        expanded = {
+            path.replace("${engine}", engine) for path in written for engine in ("coraza", "vpatch")
+        }
+
+        self.assertGreater(len(expanded), 15)
+        self.assertEqual(sorted(expanded - set(restore_agent.SNAPSHOT_FILES)), [])
+
     def test_a_link_the_node_had_comes_back_as_a_link(self) -> None:
         link = self.host.path("/etc/systemd/system/ipvsadm.service")
         link.parent.mkdir(parents=True, exist_ok=True)
@@ -1409,6 +1471,33 @@ class Overwrite(AgentTest):
         self.assertEqual(node.read_text(), "CLUSTER=written-by-the-first-agent\n")
         again = self.serve({"op": "rollback", "run": RUN})
         self.assertTrue(again["ok"], again)
+
+    def test_the_network_goes_back_with_the_files(self) -> None:
+        """Review 26-12-23, R24: the timer that would have done it is stopped in `finish`."""
+
+        self.apply()
+        header = {"op": "network", "run": RUN, "rollback_seconds": 180}
+        self.assertTrue(self.serve(header, payload(Network.NETPLAN))["ok"])
+
+        result = self.serve({"op": "rollback", "run": RUN})
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.host.path("/etc/netplan/50-cloud-init.yaml").read_text(), "dhcp\n")
+        self.assertEqual(self.commands("systemd-run")[-1][-2:], ["netplan", "apply"])
+
+    def test_an_sshd_that_does_not_answer_at_the_end_puts_the_node_back(self) -> None:
+        """Review 26-12-23, R25: that part was outside the protection."""
+
+        self.apply()
+        listen = self.host.path(restore_agent.SSHD_TEMPORARY)
+        listen.parent.mkdir(parents=True, exist_ok=True)
+        listen.write_text("ListenAddress 192.0.2.120\n")
+        self.host.fail = {"sshd -t"}
+
+        result = self.finish()
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["rolled_back"], result)
 
     def finish(self) -> dict[str, Any]:
         header = {

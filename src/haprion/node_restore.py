@@ -1636,6 +1636,9 @@ def _run(
         )
         result["sessions"]["network"] = {k: v for k, v in changed.items() if k != "ok"}
         if not changed.get("ok"):
+            if overwrite:
+                # `apply` stopped keepalived and wrote the archive's files: put back below.
+                raise RestoreError(str(changed.get("error")))
             return finish_with("failed", error=changed.get("error"), stage="network")
 
         key = read_json(directory / "target-key.json")["key"] if archived is None else archived
@@ -1752,6 +1755,9 @@ def _finish(
     )
     result["sessions"]["finish"] = {k: v for k, v in finished.items() if k != "ok"}
     if not finished.get("ok"):
+        if plan.mode == "overwrite" and finished.get("refused"):
+            # Refused before it began, so the agent put nothing back itself.
+            raise RestoreError(str(finished.get("error")))
         return finish_with(
             "failed",
             error=finished.get("error"),

@@ -327,6 +327,7 @@ frontend restore-bootstrap
 # What an overwrite copies before its first write, besides the paths it writes
 # itself: the account files, and what 04-node-prepare and
 # haprion-traffic-log-enable write - their files and the directories they fill.
+# A test holds the list to the two scripts.
 #
 SNAPSHOT_FILES = (
     "/etc/passwd",
@@ -336,8 +337,21 @@ SNAPSHOT_FILES = (
     "/etc/hostname",
     "/etc/sudoers.d/haprion-node",
     "/etc/sysctl.d/60-haproxy.conf",
+    "/etc/tmpfiles.d/haprion-waf.conf",
+    "/etc/tmpfiles.d/haprion-waf-engine.conf",
+    "/etc/tmpfiles.d/haprion-dns.conf",
+    "/etc/logrotate.d/haprion-rsyslog-stats",
+    "/etc/rsyslog.d/47-haprion-forward.conf",
     "/etc/rsyslog.d/48-haprion-traffic.conf",
+    "/etc/apparmor.d/rsyslog.d/haprion-haproxy-log",
     "/etc/apparmor.d/rsyslog.d/haprion-traffic",
+    "/etc/ssh/sshd_config.d/05-haprion-listen.conf",
+    "/etc/systemd/system/coraza-spoa.service.d/haprion.conf",
+    "/etc/systemd/system/vpatch-spoa.service.d/haprion.conf",
+    "/etc/systemd/system/dnsdist.service.d/haprion.conf",
+    "/etc/systemd/system/haproxy.service.d/haprion-server-state.conf",
+    "/etc/systemd/system/haprion-haproxy-log.socket",
+    "/etc/systemd/system/haprion-traffic-log.socket",
     "/etc/systemd/system/haprion-traffic-log-prune.service",
     "/etc/systemd/system/haprion-traffic-log-prune.timer",
 )
@@ -874,6 +888,16 @@ def rollback_files(host: Host, run: str, report: Report) -> None:
     added.extend(path for path in manifest["absent"] if path not in added)
     for path in added:
         _set_aside(host, run, path)
+    #
+    # The network too, where this run changed it: the timer that would have put
+    # it back is stopped once the node answers (review 26-12-23). Put back in a
+    # moment, so that this session ends first.
+    #
+    network_before = host.path(f"{STATE}/{run}/netplan-before")
+    if file_state.is_dir(network_before):
+        _restore_netplan(host, network_before)
+        host.run(["systemd-run", *SOON, "netplan", "apply"])
+        report.step("network", rolled_back=True)
     with tarfile.open(base / "files.tar", "r") as archive:
         members = [_inside(host, member) for member in archive.getmembers()]
         # A file or link is replaced whole, not written through: its mode may
@@ -914,18 +938,29 @@ def _inside(host: Host, member: tarfile.TarInfo) -> tarfile.TarInfo:
 
 
 def _restart_after_rollback(host: Host, report: Report) -> None:
-    """Bring the services back on the files put back; each is tried, none stops the others."""
+    """Bring the services back on the files put back; each is tried, none stops the others.
+
+    One that did not come back is a node that was not put back as it was, and
+    raises once all have been tried (review 26-12-23).
+    """
 
     results = {}
+    down = []
+    masked = host.run(["systemctl", "is-enabled", "keepalived"], check=False).stdout.strip()
     for argv in (
         ["systemctl", "daemon-reload"],
         ["sysctl", "--system"],
         ["systemctl", "reload-or-restart", "ssh.service"],
         ["systemctl", "reload-or-restart", "haproxy"],
-        ["systemctl", "start", "keepalived"],
+        *([] if masked == "masked" else [["systemctl", "start", "keepalived"]]),
     ):
-        results[" ".join(argv[1:])] = host.run(argv, check=False).returncode
+        code = host.run(argv, check=False).returncode
+        results[" ".join(argv[1:])] = code
+        if code != 0 and argv[0] == "systemctl" and argv[1] != "daemon-reload":
+            down.append(argv[-1])
     report.step("services-after-rollback", **results)
+    if down:
+        raise Failed(f"the files are back, but {' and '.join(down)} did not come up")
 
 
 def _rolled_back(host: Host, run: str, report: Report, error: BaseException) -> RolledBack:
@@ -1786,6 +1821,15 @@ def _apply(
 # --------------------------------------------------------------------------
 
 
+#
+# A transient timer fires within a minute of its time unless told otherwise
+# (`AccuracySec`, measured 26-12-23), and `finish` then stopped the way back
+# before the network had been changed at all.
+#
+EXACTLY = "--timer-property=AccuracySec=100ms"
+SOON = ("--on-active=3", EXACTLY)
+
+
 def _unit(run: str, what: str) -> str:
     return f"haprion-restore-{what}-{run}"
 
@@ -1825,10 +1869,17 @@ def network(host: Host, header: dict[str, Any], payload: IO[bytes]) -> dict[str,
     script.chmod(0o700)
     rollback = _unit(run, "rollback")
     host.run(
-        ["systemd-run", f"--unit={rollback}", f"--on-active={seconds}", "/bin/sh", str(script)]
+        [
+            "systemd-run",
+            f"--unit={rollback}",
+            f"--on-active={seconds}",
+            EXACTLY,
+            "/bin/sh",
+            str(script),
+        ]
     )
     apply_unit = _unit(run, "apply")
-    host.run(["systemd-run", f"--unit={apply_unit}", "--on-active=3", "netplan", "apply"])
+    host.run(["systemd-run", f"--unit={apply_unit}", *SOON, "netplan", "apply"])
     report.step("scheduled", apply_in=3, rollback_in=seconds, rollback_unit=rollback)
     return {"steps": report.steps, "warnings": report.warnings, "rollback_unit": rollback}
 
@@ -1851,6 +1902,35 @@ def _restore_netplan(host: Host, before: Path) -> None:
 # --------------------------------------------------------------------------
 # finish
 # --------------------------------------------------------------------------
+
+
+# How long `finish` waits for the network change to have run: it is due after 3 s.
+APPLY_WAIT = 60.0
+
+
+def _network_applied(host: Host, run: str, *, sleep: Callable[[float], None] = time.sleep) -> None:
+    """The scheduled change has run and netplan took it, or the way back stays armed.
+
+    An overwrite answers on the same address before the change as after it, so
+    being here says nothing. Once it has run its timer is gone, and its service
+    too unless it failed.
+    """
+
+    unit = _unit(run, "apply")
+    waited = 0.0
+    while True:
+        timer, service = (
+            host.run(["systemctl", "is-active", f"{unit}.{kind}"], check=False).stdout.strip()
+            for kind in ("timer", "service")
+        )
+        if service == "failed":
+            raise Failed("netplan apply failed on the archive's network")
+        if timer != "active" and service not in {"active", "activating"}:
+            return
+        if waited >= APPLY_WAIT:
+            raise Failed(f"the network change had not finished after {APPLY_WAIT:.0f} s")
+        sleep(0.5)
+        waited += 0.5
 
 
 def finish(host: Host, header: dict[str, Any], payload: IO[bytes]) -> dict[str, Any]:
@@ -1887,9 +1967,27 @@ def finish(host: Host, header: dict[str, Any], payload: IO[bytes]) -> dict[str, 
         raise Refused("the node's own address is not usable")
     run = header["run"]
     report = Report()
+    try:
+        return _finish(host, header, certificates, authorities, lists, items[0], report)
+    except OVERWRITE_FAILURES as exc:
+        if not header.get("overwrite"):
+            raise
+        raise _rolled_back(host, run, report, exc) from exc
 
+
+def _finish(
+    host: Host,
+    header: dict[str, Any],
+    certificates: list[str],
+    authorities: list[str],
+    lists: list[str],
+    root_keys: Item,
+    report: Report,
+) -> dict[str, Any]:
+    run = header["run"]
     # An overwrite whose network was already the archive's had no network session.
     if header.get("network", True):
+        _network_applied(host, run)
         timer = f"{_unit(run, 'rollback')}.timer"
         active = host.run(["systemctl", "is-active", timer], check=False).stdout.strip()
         if active != "active":
@@ -1903,16 +2001,10 @@ def finish(host: Host, header: dict[str, Any], payload: IO[bytes]) -> dict[str, 
     if file_state.exists(host.path(SSHD_TEMPORARY)):
         _listen_final(host, run, header.get("address"), report)
 
-    if not header.get("overwrite"):
-        _start(host, header, certificates, authorities, lists, report)
-    else:
-        try:
-            _start(host, header, certificates, authorities, lists, report)
-        except OVERWRITE_FAILURES as exc:
-            raise _rolled_back(host, run, report, exc) from exc
+    _start(host, header, certificates, authorities, lists, report)
 
     # Last. The one-time key this session is using is in the file being replaced.
-    place(host, items[0])
+    place(host, root_keys)
     report.step("root-keys", replaced=True)
     return {"steps": report.steps, "warnings": report.warnings}
 

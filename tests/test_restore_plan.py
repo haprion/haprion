@@ -78,6 +78,20 @@ class ANewVm(Planning):
         self.assertEqual(plan.root_keys.path, "/root/.ssh/authorized_keys")
         self.assertEqual(plan.equal_directories, ())
 
+    def test_a_node_whose_root_had_no_keys_gets_an_empty_file(self) -> None:
+        """Review 26-12-23, R22: its backups were verified, and no restore took them."""
+
+        keys = "/root/.ssh/authorized_keys"
+        plan = restore_plan.build(
+            self.source({path: held for path, held in FILES.items() if path != keys}),
+            "new_vm",
+            TARGET,
+        )
+
+        assert plan.root_keys is not None
+        self.assertEqual((plan.root_keys.path, plan.root_keys.mode), (keys, 0o600))
+        self.assertEqual(plan.root_keys.data, b"")
+
     def test_only_the_products_own_file_comes_back_to_a_directory_it_shares(self) -> None:
         """B178: the image's files there are the target's, not the archive's."""
 

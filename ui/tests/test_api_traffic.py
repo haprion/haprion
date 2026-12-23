@@ -14,7 +14,7 @@ from unittest import mock
 import psycopg
 
 from haprion_ui import traffic_logs
-from haprion_ui.api.traffic import moment
+from haprion_ui.api.traffic import PLACE_LENGTH, moment
 from haprion_ui.config import TrafficLogs
 from haprion_ui.traffic_logs import Entry, Freshness, Reading
 from tests.test_api import ApiTestCase
@@ -501,6 +501,34 @@ class TheTrafficRoute(ApiTestCase):
         self.assertIsNone(second["next"])
         # The place is the last row listed, and the read starts after it.
         self.assertEqual(self.read.call_args.kwargs["before"], (SEEN, 2, "node-a", bytes([2]) * 32))
+
+    def test_the_longest_place_the_log_gives_is_taken_back(self) -> None:
+        """Review 26-12-23, A3: `next` for a node with a long name was refused as `before`."""
+
+        node = "n" * traffic_logs.MAX_NODE_ID
+        self.assertIsNotNone(traffic_logs.NODE_ID.fullmatch(node))
+        self.assertIsNone(traffic_logs.NODE_ID.fullmatch(node + "n"))
+        at = SEEN.replace(microsecond=123456)
+        newest, last = (
+            entry(node=node, at=at, request=2**63 - number, event=bytes([number]) * 32)
+            for number in (1, 2)
+        )
+        self.read.return_value = Reading((newest, last), (), 0, False)
+        window = "from=2026-10-31T11:00:00.000001Z&to=2026-10-31T12:00:00.000001Z"
+
+        first = self.get(f"?limit=1&{window}").json()["result"]
+        self.assertEqual(len(first["next"]), PLACE_LENGTH)
+        self.read.return_value = Reading((last,), (), 0, False)
+        second = self.get("?limit=1&before=" + first["next"])
+
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(
+            self.read.call_args.kwargs["before"], (at, 2**63 - 1, node, bytes([1]) * 32)
+        )
+        self.assertEqual(
+            [row["request_number"] for row in second.json()["result"]["requests"]], [2**63 - 2]
+        )
+        self.assertEqual(self.get("?before=" + "A" * (PLACE_LENGTH + 1)).status_code, 400)
 
     def test_a_next_page_stays_in_the_window_the_first_was_cut_from(self) -> None:
         # Without `from` the window is an hour before now; an hour later the next page

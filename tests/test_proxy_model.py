@@ -35,6 +35,7 @@ from haprion.proxy_model import (
     Redirect,
     WafException,
     load_proxy,
+    load_written,
     name_refusal,
     read_fragment,
     waf_field,
@@ -234,6 +235,34 @@ class RoutesAndPaths(unittest.TestCase):
         ):
             with self.subTest(line=line), self.assertRaises(ModelError):
                 load_proxy("shop", with_lines(("  - path: /", line)))
+
+    def test_a_prefix_of_slashes_alone_is_refused_when_written_and_read_when_stored(self) -> None:
+        """Review 26-12-23, L1: `//` was read as no prefix, without a word."""
+
+        for lines in (
+            "  - path: /\n    add_prefix: //",
+            "  - path: /\n    add_prefix: ///",
+            "  - path: /\n    strip_prefix: //",
+        ):
+            document = with_lines(("  - path: /", lines))
+            with self.subTest(lines=lines):
+                with self.assertRaisesRegex(ModelError, "must be an absolute path below /, not //"):
+                    load_written("shop", document)
+                stored = load_proxy("shop", document).routes[0]
+                self.assertEqual((stored.strip_prefix, stored.add_prefix), (None, None))
+
+        redirect = with_lines(
+            (
+                "  - path: /\n    backend: web",
+                "  - path: /\n    strip_prefix: //\n    redirect:\n"
+                "      location: https://example.net\n      status: 301",
+            )
+        )
+        with self.assertRaisesRegex(ModelError, "strip_prefix must be an absolute path below /"):
+            load_written("shop", redirect)
+
+        kept = with_lines(("  - path: /", "  - path: /\n    add_prefix: /v2/"))
+        self.assertEqual(load_written("shop", kept).routes[0].add_prefix, "/v2")
 
     def test_a_server_host_that_is_neither_address_nor_name_is_refused(self) -> None:
         """`name::8080` in the form is the host `name:`; it passed until a node refused it

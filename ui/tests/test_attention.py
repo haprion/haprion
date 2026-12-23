@@ -1087,7 +1087,7 @@ class WhatPublishingAgainWouldChange(unittest.TestCase):
         )
 
     def test_a_difference_the_nodes_do_not_need_raises_the_same_row(self) -> None:
-        """B614: Apply update publishes and deploys either way, so every difference is listed."""
+        """B614: the page it leads to publishes and deploys either way, so every difference is listed."""
 
         quiet = regeneration(required=False)
         (listed,) = attention.from_regeneration([quiet])
@@ -1758,12 +1758,12 @@ class TheDashboardBox(LoginTestCase):
         self.assertIn('id="cluster-edge-demo"', page)
         self.assertEqual(attention.card_link("edge-demo"), "/#cluster-edge-demo")
 
-    def test_a_card_offers_apply_update_only_where_publishing_again_would_change_things(
+    def test_a_card_offers_the_generated_changes_only_where_publishing_again_would_change_things(
         self,
     ) -> None:
         """B437, 26-11-02: the demo's edge-demo has such a reading, and an admin with writes on."""
 
-        button = 'href="/history/edge-demo/regenerated">Apply update</a>'
+        button = 'href="/history/edge-demo/regenerated">Review generated changes</a>'
         for writes, role, offered in (
             (True, "admin", True),
             (False, "admin", False),

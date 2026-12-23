@@ -393,6 +393,48 @@ class HealthDerivation(unittest.TestCase):
         self.assertEqual(cluster.nodes[0].label, "HAProxy stopped")
         self.assertNotEqual(cluster.label, "Healthy")
 
+    def with_statuses(self, *changes: dict[str, Any]) -> dashboard.DashboardView:
+        """The converged fixture, each node's status and its own fields changed as given."""
+
+        status = reading("done-single-owner.json")
+        nodes = []
+        for node, change in zip(status.result["nodes"], changes, strict=True):
+            own = {key: value for key, value in change.items() if key == "current"}
+            said = {key: value for key, value in change.items() if key != "current"}
+            nodes.append({**node, **own, "status": {**node["status"], **said}})
+        return self.dashboard(replace(status, result={**status.result, "nodes": nodes}))
+
+    def test_a_node_that_answers_with_a_fault_is_online_and_counted_as_faulty(self) -> None:
+        """Review 26-12-23, U1: a stopped HAProxy was counted as a node that is not reporting."""
+
+        for fault in (
+            {"haproxy": {"active": False}},
+            {"keepalived": {"active": False, "state": "FAULT"}},
+        ):
+            with self.subTest(fault=fault):
+                view = self.with_statuses(fault, {})
+
+                self.assertEqual((view.online_nodes, view.total_nodes), (2, 2))
+                self.assertEqual((view.faulty_nodes, view.node_tone), (1, "critical"))
+
+        silent = self.dashboard(reading("partial-unreachable.json"))
+        self.assertEqual((silent.online_nodes, silent.total_nodes), (1, 2))
+        self.assertEqual((silent.faulty_nodes, silent.node_tone), (0, "critical"))
+
+    def test_a_cluster_is_only_behind_when_every_warning_is_the_version(self) -> None:
+        """U1: *Behind* alone, while the statistics were gone too, which no deploy brings back."""
+
+        behind = self.with_statuses({"current": False}, {}).clusters[0]
+        self.assertEqual((behind.label, behind.behind), ("Behind", True))
+
+        for changes in (
+            ({"current": False, "stats_ok": False}, {}),
+            ({"current": False}, {"stats_ok": False}),
+        ):
+            with self.subTest(changes=changes):
+                cluster = self.with_statuses(*changes).clusters[0]
+                self.assertEqual((cluster.label, cluster.behind), ("Degraded", False))
+
     def test_the_target_version_is_kept_as_a_number_for_the_deploy_button(self) -> None:
         cluster = self.dashboard(reading("done-single-owner.json")).clusters[0]
         self.assertEqual((cluster.version, cluster.target_version), ("v7", 7))

@@ -1160,7 +1160,7 @@ def from_regeneration(rows: Iterable[Any]) -> list[Item]:
         outcome = result.get("outcome")
         #
         # Every difference, also one in how the files read and not in what the
-        # nodes do (B614, revising B493): *Apply update* publishes and deploys
+        # nodes do (B614, revising B493): the page it leads to publishes and deploys
         # a version either way, and a difference the card alone offered was
         # missed. The cause, where one is known, says which kind it is.
         #

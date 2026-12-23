@@ -95,6 +95,11 @@ class PendingRow:
     # one line per VIP, source or group, under the row.
     #
     details: tuple[network.NetworkChange, ...] = ()
+    #
+    # Somebody has gone on editing: the object has a draft beside what is
+    # saved, and the publish takes the saved one only (review 26-12-23, F2).
+    #
+    newer_draft: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,12 +307,10 @@ def pending_package(request: Request, config: Config, cluster: str) -> Package:
     head = state.commit
     heads = reading_heads(request, config, cluster)
     with request.app.state.pool.connection() as connection:
-        saved = [
-            row
-            for row in settled_drafts(connection, cluster, state_reading(state))
-            if row.stage == db.SAVED
-        ]
+        layers = settled_drafts(connection, cluster, state_reading(state))
         changes = settled_changes(connection, cluster, heads)
+    saved = [row for row in layers if row.stage == db.SAVED]
+    drafted = {row.object_id for row in layers if row.stage == db.DRAFT}
     rows: list[PendingRow] = []
     objects: dict[str, str | None] = {}
     published = {view.name for view in state.stored}
@@ -342,6 +345,7 @@ def pending_package(request: Request, config: Config, cluster: str) -> Package:
                 read_link=proxy_path(cluster, row.object_id),
                 stale=moved or (row.base_document is None and row.base_hash != head),
                 moved=moved,
+                newer_draft=row.object_id in drafted,
             )
         )
     #

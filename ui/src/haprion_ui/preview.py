@@ -1617,6 +1617,8 @@ def _redirect(where: str, location: str, status: str, keep: bool = False) -> dic
 def _check_server(where: str, server: str) -> None:
     if server and not server.startswith("/"):
         raise ValueError(f"{where} Path at server is a path and starts with /: {server}")
+    if len(server) > 1 and not server.strip("/"):
+        raise ValueError(f"{where} Path at server is / or a path below it, not {server}")
 
 
 def _further_pools(form: Mapping[str, Any], protocol: str) -> list[tuple[str, dict[str, object]]]:

@@ -40,6 +40,12 @@ def writing() -> Iterator[None]:
         _WRITING.reset(token)
 
 
+def is_writing() -> bool:
+    """Whether what is read now is being written, for a rule newer than what is stored."""
+
+    return _WRITING.get()
+
+
 #
 # Python's `ipaddress` takes an IPv6 address with a zone ID after `%`, and the
 # zone may hold nearly anything: a space, `#`, a line break (measured on 3.13:

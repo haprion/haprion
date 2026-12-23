@@ -179,7 +179,7 @@ publishing, and compares the result with what the nodes run. When they differ, *
 4.25.2*. That is a release whose generator writes something the nodes would do differently, or another WAF
 rule set. A difference only in how the files read, such as the order of lines, gets the same row without a
 cause: applying it publishes and deploys a version like any other. The cluster's card on the dashboard has an
-**Apply update** button beside **Deploy configuration**. Open it or the row's **Review changes** button: the page lists the causes, the proxies
+**Review generated changes** button beside **Deploy configuration**. Open it or the row's **Review changes** button: the page lists the causes, the proxies
 that differ and the files, line by line. **Publish & deploy** there publishes only the regenerated
 configuration, with the country networks the published version carries, and deploys it. Nothing happens until you choose it, so the traffic is reloaded when you
 want it. If versions were saved after the published one, publishing carries them too, and the page says
@@ -210,7 +210,8 @@ terminal's commands read them as you. At the terminal,
 "<comment>"` publishes them.
 
 **Publish & deploy.** When a cluster has saved changes, its dashboard card offers *Publish & deploy N
-changes* instead of *Deploy configuration*. A dialog lists the changes and takes the comment. One job then
+changes* instead of *Deploy configuration*. A dialog lists the changes and takes the comment. A proxy that
+has a draft beside its saved change says *newer draft not included*: only the saved change goes out. One job then
 publishes and deploys: the worker deploys the version the publish recorded. The job ends when the deploy
 ends, and keeps the publish's answer beside it.
 
@@ -4430,7 +4431,7 @@ listens on the old address only ([described under HAProxy and keepalived baselin
 change the address, run `sudo haprion-node-prepare` on the node from its console (it moves sshd to
 an address the node has), do *Change host*, and deploy. The same order holds for a machine whose name
 stays and whose address changes in DNS: run `sudo haprion-node-prepare`, then `sudo haprion-node
-pull-keys`, then *Apply update* (or `haprion-publish -c <cluster> --regenerate`) and deploy. Until the
+pull-keys`, then *Review generated changes* on the cluster's card (or `haprion-publish -c <cluster> --regenerate`) and deploy. Until the
 nodes have the new address, keepalived on the moved node waits in FAULT.
 
 A machine with another host key is another machine: that is a restore, or a removal and an addition.
@@ -4707,14 +4708,12 @@ It restores the newest dump into a scratch database that it creates and drops it
 database named in configuration: a restore test that can be pointed at the wrong database will one day
 overwrite something real. Then it compares the result with what the archive holds:
 
-- **Row counts** for `alembic_version`, `app_user`, `app_session`, `audit_event`, `login_attempt` and
-  `job`. They are named explicitly, so an empty restore cannot pass by matching zero against zero. The
-  expected count is read from the archive's own data, not from the live database. The live database
-  moves on after the dump - a sign-in adds a session, retention removes old jobs - so a check measured
-  against it would fail on a perfect restore. The live count is printed beside each table, to show how
-  far the installation has moved since.
-- **The schema version.** The restored database must hold it. It is the one row every installation
-  has, including a new one with no account yet. A dump `haprion-backup restore` would refuse fails the
+- **The row count of every table**, drafts and saved changes included. A table that is in one of them and
+  not in the other fails the check too. The expected count is read from the archive's own data, not from
+  the live database. The live database moves on after the dump - a sign-in adds a session, retention
+  removes old jobs - so a check measured against it would fail on a perfect restore.
+- **The schema version.** The restored database must hold it, so an empty restore cannot pass by matching
+  nothing against nothing. It is the one row every installation has, including a new one with no account yet. A dump `haprion-backup restore` would refuse fails the
   check, and one it would migrate says so.
 - **One row compared whole.** The oldest local account's password hash, as the restored database holds
   it, must be identical to the same row in the archive, because counts can match while the contents are

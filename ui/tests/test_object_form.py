@@ -268,6 +268,20 @@ class OneFieldSaysWhatThePathBecomes(unittest.TestCase):
         self.assertEqual(route_rewrite("/", "/app"), {"add_prefix": "/app"})
         self.assertEqual(route_rewrite("/", "/"), {})
 
+    def test_a_path_at_server_of_slashes_alone_is_refused_but_for_the_root(self) -> None:
+        """Review 26-12-23, L1: `//` was shown as typed and written as no prefix."""
+
+        for server in ("//", "///"):
+            for form in (
+                self.card("/api", "pool:0", server),
+                self.card("/api", "pool:0", "", server),
+            ):
+                with (
+                    self.subTest(server=server, whole_site=bool(form["default_server"])),
+                    self.assertRaisesRegex(ValueError, f"not {server}$"),
+                ):
+                    build_document(form)
+
     def test_everything_else_opens_with_its_prefix_and_is_written_back(self) -> None:
         document = self.with_routes("  - path: /\n    backend: web\n    add_prefix: /app\n")
 

@@ -108,6 +108,11 @@ class NodeView:
     release_number: int | None = None
     haproxy_version: str | None = None
     package_version: str | None = None
+    #
+    # Whether the node answered with a status that could be read, whatever the
+    # status says.
+    #
+    answered: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +208,12 @@ class DashboardView:
     attention_clusters: int
     online_nodes: int
     total_nodes: int
+    #
+    # Of the online ones, those that answered and said something is broken: a
+    # stopped HAProxy was counted as a node that is not reporting (review
+    # 26-12-23, U1).
+    #
+    faulty_nodes: int
     #
     # Clusters whose nodes the reading does not say: collection failed, no
     # node answered, or no reading yet. Their nodes are in neither figure
@@ -463,6 +474,7 @@ def _node_view(
             runtime="—",
             stats="—",
             current=current,
+            answered=False,
         )
     if node.get("reachable") is not True:
         return NodeView(
@@ -481,6 +493,7 @@ def _node_view(
             runtime="Unknown",
             stats="Unknown",
             current=current,
+            answered=False,
             reason=_error_message(node),
         )
 
@@ -497,6 +510,7 @@ def _node_view(
             runtime="Unknown",
             stats="Unknown",
             current=current,
+            answered=False,
             reason=_error_message(node),
         )
 
@@ -947,9 +961,11 @@ def _cluster_view(
         # the cluster is serving worse than it should, which is a different
         # claim and the one an operator acts on first - a release that has not
         # been deployed yet is not a fault, and calling it one teaches people to
-        # ignore the badge.
+        # ignore the badge. Only when that is what every warning is: a node
+        # behind whose statistics are gone as well is labelled for those, and
+        # a deploy does not bring them back (review 26-12-23, U1).
         #
-        if all(node.current is False for node in warned):
+        if all(node.label == VERSION_DRIFT for node in warned):
             label, tone, detail = (
                 BEHIND,
                 "warning",
@@ -1077,8 +1093,9 @@ def build_dashboard(
     configured_views = tuple(cluster for cluster in clusters if cluster.configured)
     counted = len(configured_views)
     healthy = sum(cluster.tone == "healthy" for cluster in configured_views)
-    online_nodes = sum(
-        node.tone in {"healthy", "warning"} or node.label == NOT_DEPLOYED
+    online_nodes = sum(node.answered for cluster in configured_views for node in cluster.nodes)
+    faulty_nodes = sum(
+        node.answered and node.tone == "critical"
         for cluster in configured_views
         for node in cluster.nodes
     )
@@ -1109,7 +1126,7 @@ def build_dashboard(
         else "unknown"
         if not total_nodes
         else "critical"
-        if online_nodes != total_nodes
+        if online_nodes != total_nodes or faulty_nodes
         else "warning"
         if stale_clusters
         else "healthy"
@@ -1140,6 +1157,7 @@ def build_dashboard(
             for cluster in configured_views
         ),
         online_nodes=online_nodes,
+        faulty_nodes=faulty_nodes,
         total_nodes=total_nodes,
         unread_clusters=unread,
         stale_clusters=stale_clusters,

@@ -35,6 +35,34 @@ class OperationControlsTests(LoginTestCase):
         self.assertNotIn('name="operation" value="cert_deploy"', page.text)
         self.assertEqual(page.text.count('name="idempotency_key" value="'), 1)
 
+    def test_the_nodes_card_tells_a_fault_from_a_node_that_does_not_report(self) -> None:
+        """Review 26-12-23, U1: a stopped HAProxy read *1 not reporting*."""
+
+        client = self.client(replace(configuration(), clusters=("alpha",)))
+        self.sign_in(client)
+        status = status_reading("done-single-owner.json")
+        first, second = status.result["nodes"]
+        stopped = {**first, "status": {**first["status"], "haproxy": {"active": False}}}
+        silent = {**second, "reachable": False, "status_ok": False, "status": None}
+        for nodes, said in (
+            (
+                [stopped, second],
+                "2<small>/2</small></strong><span>Nodes online</span><small>1 with a fault</small>",
+            ),
+            (
+                [stopped, silent],
+                "1<small>/2</small></strong><span>Nodes online</span><small>1 not reporting · 1 with a fault</small>",
+            ),
+        ):
+            with (
+                self.subTest(said=said),
+                mock.patch(
+                    "haprion_ui.db.cluster_statuses",
+                    return_value=[replace(status, result={**status.result, "nodes": nodes})],
+                ),
+            ):
+                self.assertIn(said, client.get("/").text)
+
     def test_the_controls_are_absent_when_writes_are_off_or_the_role_is_reader(self) -> None:
         client = self.client(replace(configuration(), clusters=("alpha",)))
         self.sign_in(client)

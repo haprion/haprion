@@ -28,7 +28,7 @@
     <span class="metric-icon metric-icon-{{ dashboard.node_tone }}" aria-hidden="true">
       <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h.01M11 9h6M7 15h.01M11 15h6"></path></svg>
     </span>
-    <div><strong>{{ dashboard.online_nodes }}<small>/{{ dashboard.total_nodes }}</small></strong><span>Nodes online</span><small>{% if dashboard.unread_clusters %}{{ dashboard.unread_clusters }} cluster{{ 's' if dashboard.unread_clusters != 1 }} unread{% elif dashboard.online_nodes != dashboard.total_nodes %}{{ dashboard.total_nodes - dashboard.online_nodes }} not reporting{% elif dashboard.stale_clusters %}{{ dashboard.stale_clusters }} cluster{{ 's' if dashboard.stale_clusters != 1 }} stale{% else %}All reporting{% endif %}</small></div>
+    <div><strong>{{ dashboard.online_nodes }}<small>/{{ dashboard.total_nodes }}</small></strong><span>Nodes online</span><small>{% if dashboard.unread_clusters %}{{ dashboard.unread_clusters }} cluster{{ 's' if dashboard.unread_clusters != 1 }} unread{% elif dashboard.online_nodes != dashboard.total_nodes %}{{ dashboard.total_nodes - dashboard.online_nodes }} not reporting{% if dashboard.faulty_nodes %} · {{ dashboard.faulty_nodes }} with a fault{% endif %}{% elif dashboard.faulty_nodes %}{{ dashboard.faulty_nodes }} with a fault{% elif dashboard.stale_clusters %}{{ dashboard.stale_clusters }} cluster{{ 's' if dashboard.stale_clusters != 1 }} stale{% else %}All reporting{% endif %}</small></div>
   </article>
   <article class="metric-card">
     <span class="metric-icon metric-icon-{{ dashboard.vip_tone }}" aria-hidden="true">
@@ -203,7 +203,7 @@
         {% set package = pending.get(cluster.cluster) if pending else none %}
         {% set count = package.rows | length if package else 0 %}
         {% if count and not package.problem %}<button type="button" class="secondary-button" data-open-dialog="publish-{{ cluster.cluster }}">Publish &amp; deploy {{ count }} change{% if count != 1 %}s{% endif %}</button>{% elif count %}<a class="secondary-button" href="/history">Review {{ count }} saved change{% if count != 1 %}s{% endif %}</a>{% elif cluster.target_version %}<form method="post" action="/operations"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation" value="deploy"><input type="hidden" name="cluster" value="{{ cluster.cluster }}"><input type="hidden" name="expected_version" value="{{ cluster.target_version }}"><input type="hidden" name="idempotency_key" value="{{ new_request_key() }}"><input type="hidden" name="return_to" value="dashboard"><button class="secondary-button{% if cluster.release_state == 'Behind' %} deploy-due{% endif %}" type="submit">Deploy configuration</button></form>{% endif %}
-        {% if not count and cluster.target_version and cluster.cluster in regenerated %}<a class="secondary-button" href="/history/{{ cluster.cluster }}/regenerated">Apply update</a>{% endif %}
+        {% if not count and cluster.target_version and cluster.cluster in regenerated %}<a class="secondary-button" href="/history/{{ cluster.cluster }}/regenerated">Review generated changes</a>{% endif %}
       </div>
       {% if count and not package.problem %}
       <dialog class="publish-dialog" id="publish-{{ cluster.cluster }}" aria-label="Publish and deploy {{ cluster.cluster }}">
@@ -216,7 +216,7 @@
               changes; the list says so (review 26-10-24, 12-06).
             #}
             {% if cluster.release_state == 'Behind' and cluster.target_version %}<li><strong>{{ cluster.version }}</strong><span>Published, not deployed yet</span></li>{% endif %}
-            {% for row in package.rows %}<li><a class="proxy-link" href="{{ row.link }}"><strong>{{ row.name }}</strong></a><span>{{ row.what }}</span></li>{% for change in row.details %}<li class="publish-detail">{{ network_change(change, cluster.cluster) }}</li>{% endfor %}{% endfor %}
+            {% for row in package.rows %}<li><a class="proxy-link" href="{{ row.link }}"><strong>{{ row.name }}</strong></a><span>{{ row.what }}{% if row.newer_draft %} · newer draft not included{% endif %}</span></li>{% for change in row.details %}<li class="publish-detail">{{ network_change(change, cluster.cluster) }}</li>{% endfor %}{% endfor %}
           </ul>
           <form method="post" action="/history/{{ cluster.cluster }}/publish" class="form-grid" data-keep="publish-{{ cluster.cluster }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

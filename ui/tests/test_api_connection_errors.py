@@ -12,7 +12,7 @@ from typing import Any
 from unittest import mock
 
 from haprion_ui.config import TrafficLogs
-from haprion_ui.traffic_logs import FailedConnection, Reading
+from haprion_ui.traffic_logs import MAX_NODE_ID, FailedConnection, Reading
 from tests.test_api import ApiTestCase
 from tests.test_api_traffic import NODE, SERVED, entry
 from tests.test_login import configuration
@@ -99,6 +99,21 @@ class TheConnectionErrorRoute(ApiTestCase):
             f"/api/v1/clusters/{cluster}/connection-errors{query}",
             headers={"Authorization": f"Bearer {secret}"},
         )
+
+    def test_the_longest_place_the_log_gives_is_taken_back(self) -> None:
+        """Review 26-12-23, A3: the same limit as the traffic log's, which refused its own `next`."""
+
+        node = "n" * MAX_NODE_ID
+        rows = tuple(
+            replace(failed(), node=node, at=SEEN.replace(microsecond=number)) for number in (2, 1)
+        )
+        self.read.return_value = Reading((), (), 0, False, errors=rows)
+        first = self.get("?limit=1").json()["result"]
+
+        second = self.get("?limit=1&before=" + first["next"])
+
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(self.read.call_args.kwargs["before"][:2], (rows[0].at, node))
 
     def test_the_rows_in_the_envelope(self) -> None:
         response = self.get()

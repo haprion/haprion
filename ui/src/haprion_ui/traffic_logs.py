@@ -29,7 +29,8 @@ from haprion.proxy_model import NAME, Proxy, server_name, wildcard_expression, w
 from psycopg import Connection, sql
 from psycopg.rows import class_row
 
-NODE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+MAX_NODE_ID = 64
+NODE_ID = re.compile(rf"^[A-Za-z0-9][A-Za-z0-9_.-]{{0,{MAX_NODE_ID - 1}}}$")
 MAX_NODES = 64
 MAX_META_BYTES = 4096
 MAX_SEARCH_TOKENS = 64

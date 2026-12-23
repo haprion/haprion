@@ -1510,7 +1510,15 @@ def _optional_prefix(value: Mapping[str, Any], key: str, location: str) -> str |
         return None
     if not isinstance(raw, str) or not ROUTE_PATH.fullmatch(raw) or raw == "/":
         raise ModelError(f"{location}.{key} must be an absolute path below /")
-    return raw.rstrip("/") or None
+    prefix = raw.rstrip("/")
+    #
+    # `//` was read as no prefix at all, without a word (review 26-12-23, L1).
+    # Refused where it is written; an object stored with it is read as it
+    # always was, so the version it is in can still be published and deployed.
+    #
+    if not prefix and address_ranges.is_writing():
+        raise ModelError(f"{location}.{key} must be an absolute path below /, not {raw}")
+    return prefix or None
 
 
 def _is_address(host: str) -> bool:

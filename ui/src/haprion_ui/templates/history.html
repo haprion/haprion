@@ -39,7 +39,7 @@
       <div class="table-scroll"><table class="node-table pending-table"><thead><tr><th>Change</th><th>What</th><th>Saved by</th><th>Saved</th></tr></thead><tbody>
         {% for row in package.rows %}
         {% set to = row.link if role == 'admin' and management_writes else row.read_link %}
-        <tr{% if row.stale %} class="pending-stale"{% endif %}{% if to %} data-href="{{ to }}"{% endif %}><td data-label="Change">{% if to %}<a class="proxy-link" href="{{ to }}"><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}</td><td data-label="What">{% if row.stale %}<span class="status-badge status-badge-critical">{% if row.moved %}Changed since it was saved{% else %}Saved against an older version{% endif %}</span>{% else %}{{ row.what }}{% endif %}</td><td data-label="Saved by">{{ row.updated_by }}</td><td data-label="Saved"><time datetime="{{ row.updated_at.isoformat() }}" title="{{ row.updated_at | shown_at }}">{{ row.updated_at | shown_at }}</time></td></tr>
+        <tr{% if row.stale %} class="pending-stale"{% endif %}{% if to %} data-href="{{ to }}"{% endif %}><td data-label="Change">{% if to %}<a class="proxy-link" href="{{ to }}"><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}</td><td data-label="What">{% if row.stale %}<span class="status-badge status-badge-critical">{% if row.moved %}Changed since it was saved{% else %}Saved against an older version{% endif %}</span>{% else %}{{ row.what }}{% endif %}{% if row.newer_draft %} · newer draft not included{% endif %}</td><td data-label="Saved by">{{ row.updated_by }}</td><td data-label="Saved"><time datetime="{{ row.updated_at.isoformat() }}" title="{{ row.updated_at | shown_at }}">{{ row.updated_at | shown_at }}</time></td></tr>
         {% for change in row.details %}<tr class="pending-detail"><td data-label="Change" colspan="4">{{ network_change(change, package.cluster) }}</td></tr>{% endfor %}
         {% endfor %}
       </tbody></table></div>
@@ -101,7 +101,7 @@
   <div class="publish-dialog-body">
     <h3 data-confirm-title></h3>
     <p data-confirm-text></p>
-    <p>The nodes are not changed until you deploy.</p>
+    <p>Creates a new version. The current nodes are kept. Nothing reaches them until you deploy.</p>
     <div class="form-actions"><button type="button" class="secondary-button" data-confirm-cancel>Cancel</button><button type="button" class="primary-button" data-confirm-go></button></div>
   </div>
 </dialog>

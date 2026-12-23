@@ -543,6 +543,30 @@ class VersionsPublishesWhatIsSaved(EditorTestCase):
         )
         self.assertNotIn(">Deploy configuration</button>", waiting)
 
+    def test_a_saved_change_with_a_newer_draft_says_the_draft_stays(self) -> None:
+        """Review 26-12-23, F2: nothing said which of an object's two layers goes out."""
+
+        self.rows = [
+            row(),
+            row(id=uuid4(), stage="draft", revision=4),
+            row("console", id=uuid4()),
+            row("wiki", id=uuid4(), stage="draft"),
+        ]
+        client = self.editor()
+        with mock.patch("haprion_ui.db.cluster_statuses", return_value=list(demo_statuses())):
+            dashboard = client.get("/").text
+        versions = self.page(self.editor())
+
+        for name, page, end in (("/", dashboard, "</li>"), ("/history", versions, "</tr>")):
+            with self.subTest(page=name):
+                said = {
+                    line.split("</strong>", 1)[0]: "newer draft not included" in line
+                    for part in page.split("<strong>")[1:]
+                    if (line := part.split(end, 1)[0]).startswith(("shop<", "console<", "wiki<"))
+                }
+                self.assertEqual(said, {"shop": True, "console": False})
+        self.assertIn(">Publish &amp; deploy 2 changes</button>", dashboard)
+
     def test_the_dialog_names_a_published_version_the_deploy_takes_along(self) -> None:
         # A deploy rolls out the newest published version, so one published and
         # not deployed goes out with the saved changes (review 26-10-24, 12-06).

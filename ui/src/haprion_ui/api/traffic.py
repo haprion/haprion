@@ -73,6 +73,18 @@ def _encoded(*parts: object) -> str:
     return base64.urlsafe_b64encode("|".join(map(str, parts)).encode()).decode().rstrip("=")
 
 
+#
+# The longest `before` either log gives, and so the longest one is taken: a
+# connection error's place is a request's without its number. Written out as
+# 300, it refused the traffic log's own `next` for a node with a long name
+# (review 26-12-23, A3).
+#
+_LAST = moment(datetime.max.replace(tzinfo=UTC))
+PLACE_LENGTH = len(
+    _encoded(_LAST, f"~{_LAST}", _LAST, 2**63 - 1, "n" * traffic_logs.MAX_NODE_ID, "0" * 64)
+)
+
+
 def _decoded(cursor: str) -> tuple[tuple[datetime, datetime | None], list[str]]:
     """The window a cursor was cut from, and the place after it, as text.
 
@@ -232,7 +244,7 @@ def traffic_list(
     inserted_after: datetime | None = None,
     waf: Literal["hits", "blocking", "observed", "none"] | None = None,
     object_: Annotated[str | None, Query(alias="object", pattern=rf"^{NAME_BODY}$")] = None,
-    before: Annotated[str | None, Query(max_length=300)] = None,
+    before: Annotated[str | None, Query(max_length=PLACE_LENGTH)] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
     caller: Caller = Depends(needs("read")),  # noqa: B008
 ) -> JSONResponse:
@@ -373,7 +385,7 @@ def connection_error_list(
     from_: Annotated[datetime | None, Query(alias="from")] = None,
     to: datetime | None = None,
     inserted_after: datetime | None = None,
-    before: Annotated[str | None, Query(max_length=300)] = None,
+    before: Annotated[str | None, Query(max_length=PLACE_LENGTH)] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
     caller: Caller = Depends(needs("read")),  # noqa: B008
 ) -> JSONResponse:

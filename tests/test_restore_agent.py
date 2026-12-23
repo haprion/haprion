@@ -1486,6 +1486,11 @@ class Overwrite(AgentTest):
         self.assertEqual(self.commands("systemd-run")[-1][-2:], ["netplan", "apply"])
         timer = f"haprion-restore-rollback-{RUN}.timer"
         self.assertIn(["systemctl", "stop", timer], self.host.commands)
+        self.assertEqual([w for w in result["warnings"] if timer in w], [])
+
+        self.host.active[timer] = "active"
+        again = self.serve({"op": "rollback", "run": RUN})
+        self.assertEqual(len([w for w in again["warnings"] if timer in w]), 1, again)
 
     def test_half_a_copy_of_the_network_is_not_put_back(self) -> None:
         """A disk that fills while the network is copied leaves the network as it is."""

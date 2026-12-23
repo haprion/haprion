@@ -899,7 +899,12 @@ def rollback_files(host: Host, run: str, report: Report) -> None:
         host.run(["systemd-run", *SOON, "netplan", "apply"])
         # Armed still where the run failed before the node answered: it would
         # put the network back once more, over whatever was done since.
-        host.run(["systemctl", "stop", f"{_unit(run, 'rollback')}.timer"], check=False)
+        timer = f"{_unit(run, 'rollback')}.timer"
+        host.run(["systemctl", "stop", timer], check=False)
+        if host.run(["systemctl", "is-active", timer], check=False).stdout.strip() == "active":
+            report.warnings.append(
+                f"{timer} could not be stopped, and puts the network back once more when it runs"
+            )
         report.step("network", rolled_back=True)
     with tarfile.open(base / "files.tar", "r") as archive:
         members = [_inside(host, member) for member in archive.getmembers()]

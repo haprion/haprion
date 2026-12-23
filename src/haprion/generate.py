@@ -347,7 +347,10 @@ RETRIES = 3
 # logged; an object in `mode: log` lets a request through when the engine does
 # not answer, whatever `on_engine_error` says.
 #
-GENERATOR_LEVEL = 7
+# 8 (26-12-23): a host name on several ports in one pool gives every port its
+# address, where a cluster with a resolvers section gave it to the first only.
+#
+GENERATOR_LEVEL = 8
 
 # A second, opt-in stream. The ordinary `option httplog` output is deliberately
 # untouched: this profile applies only to the additional per-frontend log
@@ -5553,7 +5556,7 @@ def _hsts_value(hsts: Hsts) -> str:
     return value
 
 
-def _server_address(server: Server, resolvers: str | None) -> str:
+def _server_address(server: Server, resolvers: str | None, *, shared: bool = False) -> str:
     """How a member's address is kept current, when it is a name.
 
     Without a resolvers section HAProxy looks a hostname up once, while it is
@@ -5566,6 +5569,11 @@ def _server_address(server: Server, resolvers: str | None) -> str:
     too: if DNS is unreachable at startup the server begins disabled instead of
     HAProxy refusing to start. Measured on 3.4.4 here - it is a notice, not an
     error. An address needs none of this, so it gets none of it.
+
+    `shared` is a name the pool has on another port too. HAProxy gives an
+    address found by a resolvers section to one server of a name and leaves the
+    others without, which is meant for a name with one address per server: the
+    second port never got any traffic (measured on 3.4.10, 26-12-23).
     """
 
     if resolvers is None:
@@ -5573,7 +5581,8 @@ def _server_address(server: Server, resolvers: str | None) -> str:
     try:
         address_ranges.plain_address(server.host)
     except ValueError:
-        return f" resolvers {resolvers} init-addr last,libc,none"
+        same = " resolve-opts allow-dup-ip" if shared else ""
+        return f" resolvers {resolvers}{same} init-addr last,libc,none"
     return ""
 
 
@@ -5661,6 +5670,7 @@ def _backend(
     if not by_hand:
         lines.extend(_health_lines(backend.health))
 
+    named = Counter(server.host.lower() for server in backend.servers)
     for index, server in enumerate(backend.servers):
         name = server_name(index)
         cookie = f" cookie {name}" if backend.cookie is not None else ""
@@ -5676,7 +5686,8 @@ def _backend(
         lines.append(
             f"    server {name} {server.host}:{server.port}"
             f" guid {server_guid(proxy.name, backend.name, server)}"
-            f"{_server_tls(backend, server)}{_http2(backend)}{_server_address(server, resolvers)}"
+            f"{_server_tls(backend, server)}{_http2(backend)}"
+            f"{_server_address(server, resolvers, shared=named[server.host.lower()] > 1)}"
             f"{_server_check(backend, server)}{_proxy_protocol(backend)}"
             f"{cookie}{weight}{backup}{limit}{ramp}"
         )

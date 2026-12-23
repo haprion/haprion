@@ -186,14 +186,15 @@ These exist only on the management host. Losing them is not recoverable from the
 
 | What | Where (defaults) | Without it |
 |---|---|---|
-| Cluster configuration history and drafts | the configuration repositories ([Directory layout](user-manual.md#directory-layout)) | every change since the last copy is gone |
+| Every published version, and files changed by hand under `core/` and `manual/` | the configuration repositories ([Directory layout](user-manual.md#directory-layout)) | every change since the last copy is gone |
+| Work nobody has published: the interface's drafts, saved changes, and saved network and cluster settings | the interface's database, not the repositories | it has to be typed again |
 | The runtime policy, the cluster file and the certificate registry | `/etc/haprion/` | the manager no longer knows its clusters, nodes or certificates |
 | ACME account key | `/etc/letsencrypt/accounts` | certificates can be issued again, as new certificates, under a new account |
 | The DNS profile private key | `/etc/haprion/ui-secrets/dns-profile-keys/` ([The DNS profile key pair](user-manual.md#the-dns-profile-key-pair)) | every stored DNS and NDES profile is unreadable and must be registered again |
 | The sign-in helper's private key | `/etc/haprion/oidc/` | the stored OIDC client secret is unreadable and must be entered again |
 | Imported and NDES-enrolled keys | `/etc/haprion/certificates/<id>/` | those certificates must be replaced, and every receiver fetches the new ones |
 | The management host's SSH identities | the root-owned keys the runtime policy names ([SSH identities](user-manual.md#ssh-identities)) | every node's `authorized_keys` must be rewritten by hand |
-| The interface's database dumps | `/var/lib/haprion-ui/dumps/` ([Platform backup installation](user-manual.md#platform-backup-installation)) | accounts, history and job records are gone |
+| The interface's database dumps | `/var/lib/haprion-ui/dumps/` ([Platform backup installation](user-manual.md#platform-backup-installation)) | accounts, API tokens, unpublished work, history and job records are gone |
 
 After restoring the management host, before restoring any node:
 
@@ -210,6 +211,11 @@ After restoring the management host, before restoring any node:
 - Decide each job on *Jobs* that is *Held*. They were waiting when the backup was taken and ran at
   the time; nothing runs them until an admin chooses **Run** or **Discard**. A database restored
   without restarting the host needs `sudo haprion-backup after-restore` before the worker starts.
+- Before anything outside may call the API again, compare the active API tokens (*Settings → API tokens*)
+  with the integrations you mean to have: `<...>`. A token revoked after the backup was taken works
+  again, and nothing on a restored host knows that it was revoked. Revoke the ones you are not sure of
+  and make new ones. `haprion-backup restore`, which restores the database alone on a running host,
+  does this comparison itself.
 - End every account's sessions (*Settings → Users*, the account, **End sessions**), or let
   `haprion-backup after-restore` end them all. The restored sessions are the ones of the backup's
   moment, including any that were signed out or revoked since.

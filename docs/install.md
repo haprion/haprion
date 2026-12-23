@@ -381,7 +381,7 @@ tables and removes old ones. `haprion-setup` installs it.
 
 ## Optional components
 
-`haprion-setup` installs all of these except the SCEP client. Each is also a step of its own, which you can run
+`haprion-setup` installs all of these. Each is also a step of its own, which you can run
 again after changing the answers. Run them from `/usr/share/haprion-ui/install/platform/`. Where a step takes a
 source tree, give it `/usr/share/haprion-ui`.
 
@@ -391,6 +391,7 @@ source tree, give it `/usr/share/haprion-ui`.
 | Traffic log collection | `sudo ./13-platform-traffic-collector /path/to/answers.env` |
 | Certbot, its DNS plugins and the hook that publishes a renewed certificate | `sudo ./14-platform-certbot /path/to/answers.env /usr/share/haprion-ui` |
 | The keys that protect DNS provider and NDES credentials | `sudo ./15-platform-dns-keys /path/to/answers.env /usr/share/haprion-ui` |
+| The SCEP client, for certificates from Microsoft AD CS over NDES | step 16, below |
 | Sign-in through an OpenID Connect provider | `sudo ./17-platform-oidc /path/to/answers.env /usr/share/haprion-ui` |
 
 Step 14 uses the release the `haprion-certbot` package carries. With `UV_BIN=/path/to/uv` it builds one from the
@@ -405,8 +406,8 @@ new-certificate form says whether it arrives. With `ACME_WEBROOT` set empty, HTT
 shows it greyed. Without a webroot in the runtime policy, put one under `acme:` and run steps 05 and 07 again.
 [ACME configuration and challenge routing](user-manual.md#acme-configuration-and-challenge-routing) describes the page.
 
-Step 16 installs the SCEP client the `haprion-scep` package carries, for certificates from Microsoft AD CS over
-NDES. The setup runs it with the bundle and digest the package names in `/usr/lib/haprion/scep/PAYLOAD`:
+Step 16 installs the SCEP client from the `haprion-scep` package, which comes with `haprion-ui`. The setup runs
+it when `/usr/lib/haprion/scep/PAYLOAD` is there, with the bundle and digest that file names. By hand:
 
 ```bash
 . /usr/lib/haprion/scep/PAYLOAD

@@ -210,8 +210,8 @@ Coming from another load-balancer interface, a few choices here are deliberate a
   hosts that fetch them over rsync, SFTP or HTTPS - and node backups are off on a new
   installation; node backups include restoring a node onto an empty VM or over itself.
 - **The interface loads nothing from the internet.** Fonts, scripts and icons are local, so it works
-  while the network it manages is broken. The manager itself fetches only an optional daily update
-  check (off by default) and updates to the country database.
+  while the network it manages is broken. What the manager and the nodes themselves reach, and when, is
+  one table: [What the machines must reach](docs/install.md#what-the-machines-must-reach).
 - **Built to be scripted.** Commands answer with `--json`, and every setting the interface offers can
   be set from the command line, so a tool such as Ansible can drive a whole installation.
 

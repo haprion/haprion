@@ -71,9 +71,46 @@ WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 DAY_OF_MONTH_MAX = 28
 TIME = re.compile(r"^(?P<hour>[01][0-9]|2[0-3]):(?P<minute>[0-5][0-9])$")
 EXPRESSION = re.compile(
-    r"^(?:(?P<weekdays>[A-Za-z]{3}(?:,[A-Za-z]{3})*) )?"
+    r"^(?:(?P<weekdays>[A-Za-z]{3}(?:(?:,|\.\.)[A-Za-z]{3})*) )?"
     r"\*-\*-(?P<day>\*|[0-2][0-9]) (?P<time>[0-2][0-9]:[0-5][0-9]):00$"
 )
+
+
+def _named(days: tuple[str, ...]) -> str:
+    """The weekdays as systemd writes them back: three or more in a row are a range.
+
+    The set schedule is read back from systemd and compared byte for byte, and
+    systemd reports the expression in its own normal form (review 26-12-23,
+    R27: Monday to Friday came back as `Mon..Fri`, read as a schedule that had
+    not taken effect, and was rolled back). Measured with `systemd-analyze
+    calendar`: two in a row stay `Mon,Tue`, and no row runs from Sunday to Monday.
+    """
+
+    rows: list[list[str]] = []
+    for index, day in enumerate(WEEKDAYS):
+        if day not in days:
+            continue
+        if rows and rows[-1][-1] == WEEKDAYS[index - 1]:
+            rows[-1].append(day)
+        else:
+            rows.append([day])
+    return ",".join(f"{row[0]}..{row[-1]}" if len(row) > 2 else ",".join(row) for row in rows)
+
+
+def _weekdays(named: str) -> tuple[str, ...] | None:
+    """The weekdays an expression names, ranges included, or None if one is not a day."""
+
+    chosen: set[str] = set()
+    for part in named.split(","):
+        first, _, last = part.partition("..")
+        last = last or first
+        if first not in WEEKDAYS or last not in WEEKDAYS:
+            return None
+        start, end = WEEKDAYS.index(first), WEEKDAYS.index(last)
+        if end < start:
+            return None
+        chosen.update(WEEKDAYS[start : end + 1])
+    return tuple(day for day in WEEKDAYS if day in chosen)
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +142,7 @@ class Schedule:
         """
 
         if self.frequency == "weekly":
-            return f"{','.join(self.weekdays)} *-*-* {self.time}:00"
+            return f"{_named(self.weekdays)} *-*-* {self.time}:00"
         if self.frequency == "monthly":
             return f"*-*-{self.day_of_month:02d} {self.time}:00"
         return f"*-*-* {self.time}:00"
@@ -153,6 +190,9 @@ def parse_schedule(parameters: Mapping[str, Any]) -> Schedule:
     if frequency == "weekly":
         if not weekdays:
             raise ScheduleError("a weekly schedule needs at least one weekday")
+        if weekdays == WEEKDAYS:
+            # Every weekday is every day, and systemd writes it back as that.
+            frequency, weekdays = "daily", ()
     else:
         weekdays = ()
     if frequency == "monthly":
@@ -177,12 +217,12 @@ def describe(calendar: str | None, *, retention: int = DEFAULT_RETENTION) -> Sch
     if TIME.fullmatch(time) is None:
         return None
     if matched.group("weekdays"):
-        days = tuple(matched.group("weekdays").split(","))
-        if any(day not in WEEKDAYS for day in days) or matched.group("day") != "*":
+        days = _weekdays(matched.group("weekdays"))
+        if days is None or matched.group("day") != "*":
             return None
-        return Schedule(
-            time, "weekly", tuple(day for day in WEEKDAYS if day in days), None, retention
-        )
+        if days == WEEKDAYS:
+            return Schedule(time, "daily", (), None, retention)
+        return Schedule(time, "weekly", days, None, retention)
     if matched.group("day") != "*":
         day = int(matched.group("day"))
         if not 1 <= day <= DAY_OF_MONTH_MAX:

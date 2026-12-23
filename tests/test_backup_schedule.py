@@ -270,6 +270,8 @@ class ScheduleShapeTests(unittest.TestCase):
         for parameters in (
             {"time": "05:00"},
             {"time": "23:45", "frequency": "weekly", "weekdays": ["Sun", "Mon", "Thu"]},
+            {"time": "05:00", "frequency": "weekly", "weekdays": ["Mon", "Tue", "Wed", "Fri"]},
+            {"time": "05:00", "frequency": "weekly", "weekdays": list(backup_schedule.WEEKDAYS)},
             {"time": "00:00", "frequency": "monthly", "day_of_month": 28, "retention": 90},
         ):
             with self.subTest(parameters=parameters):
@@ -277,11 +279,32 @@ class ScheduleShapeTests(unittest.TestCase):
                 read = backup_schedule.describe(requested.calendar(), retention=requested.retention)
                 self.assertEqual(read, requested)
 
+    def test_weekdays_are_written_as_systemd_writes_them_back(self) -> None:
+        """Review 26-12-23, R27. The right-hand side is `systemd-analyze calendar`'s."""
+
+        for days, normal in (
+            ("Mon", "Mon *-*-*"),
+            ("Mon,Tue", "Mon,Tue *-*-*"),
+            ("Mon,Tue,Wed", "Mon..Wed *-*-*"),
+            ("Mon,Wed,Thu,Fri", "Mon,Wed..Fri *-*-*"),
+            ("Mon,Tue,Wed,Sat,Sun", "Mon..Wed,Sat,Sun *-*-*"),
+            ("Mon,Tue,Wed,Fri,Sat,Sun", "Mon..Wed,Fri..Sun *-*-*"),
+            ("Mon,Tue,Wed,Thu,Fri,Sat,Sun", "*-*-*"),
+        ):
+            with self.subTest(days=days):
+                asked = backup_schedule.parse_schedule(
+                    {"time": "05:00", "frequency": "weekly", "weekdays": days.split(",")}
+                )
+                self.assertEqual(asked.calendar(), f"{normal} 05:00:00")
+                self.assertEqual(backup_schedule.describe(asked.calendar()), asked)
+
     def test_a_calendar_the_form_cannot_say_is_not_described(self) -> None:
         for calendar in (
             None,
             "",
-            "Mon..Fri *-*-* 05:00:00",
+            "Fri..Mon *-*-* 05:00:00",
+            "Mon..Fry *-*-* 05:00:00",
+            "Mon...Fri *-*-* 05:00:00",
             "*-*-* 05:00:00 UTC",
             "*-*-31 05:00:00",
             "*-*-* *:00:00",

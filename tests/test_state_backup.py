@@ -202,6 +202,50 @@ class StateBackupTests(unittest.TestCase):
             self.assertNotIn("2026-09-01_05-00-00.tar.gz", kept)
             self.assertFalse(old.exists())
 
+    def _taken(self, raw: str, version: str, days: range, **options: Any) -> set[str]:
+        """What is left after a backup named `version` beside archives of `days`."""
+
+        directory = Path(raw) / self.node.name
+        directory.mkdir()
+        for day in days:
+            (directory / f"2026-09-{day:02d}_05-00-00.tar.gz").write_bytes(b"archive")
+        with mock.patch.object(state_backup, "_directory_is_private", return_value=True):
+            result = state_backup._one_node(
+                self.node,
+                self.identity,
+                Path(raw),
+                version,
+                **{"fetch": self.fetch, "validator": self.valid, "retention": 14, **options},
+            )
+        self.assertEqual((result.outcome, result.error), ("done", None))
+        return {path.name.removesuffix(".tar.gz") for path in directory.glob("*.tar.gz")}
+
+    def test_the_archive_just_taken_is_never_the_one_pruned(self) -> None:
+        """Review 26-12-23, R28: after a clock set back, its name is the oldest."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            kept = self._taken(raw, "2026-08-31_05-00-00", range(1, 15))
+
+        self.assertIn("2026-08-31_05-00-00", kept)
+        self.assertEqual(len(kept), 15)
+
+    def test_a_restore_prepared_during_the_fetch_holds_its_archive(self) -> None:
+        """Review 26-12-23, R29: what runs wait on was read before the fetches."""
+
+        prepared: list[str] = []
+
+        def fetch(*args: Any, **options: Any) -> state_backup.FetchResult:
+            prepared.append("2026-09-01_05-00-00")
+            return self.fetch(*args, **options)
+
+        with tempfile.TemporaryDirectory() as raw:
+            kept = self._taken(
+                raw, "2026-09-21_05-00-00", range(1, 16), fetch=fetch, held=lambda: prepared
+            )
+
+        self.assertIn("2026-09-01_05-00-00", kept)
+        self.assertNotIn("2026-09-02_05-00-00", kept)
+
     def test_no_restore_directory_protects_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             self.assertEqual(

@@ -446,6 +446,8 @@ class ScheduleTests(unittest.TestCase):
             ("Mon,Wed,Fri *-*-* 22:30:00", "Every Monday, Wednesday and Friday at 22:30", "weekly"),
             ("Sun *-*-* 03:00:00", "Every Sunday at 03:00", "weekly"),
             ("Mon,Tue,Wed,Thu,Fri *-*-* 05:00:00", "Every weekday at 05:00", "weekly"),
+            ("Mon..Fri *-*-* 05:00:00", "Every weekday at 05:00", "weekly"),
+            ("Mon..Sun *-*-* 05:00:00", "Every day at 05:00", "daily"),
             ("*-*-01 04:15:00", "On day 1 of every month at 04:15", "monthly"),
         ):
             with self.subTest(calendar=calendar):
@@ -462,8 +464,8 @@ class ScheduleTests(unittest.TestCase):
     def test_a_hand_written_calendar_is_shown_as_it_is(self) -> None:
         """One edited on the manager is not translated into a shape it does not have."""
 
-        view = timer_of(overview(reading(timer=schedule(calendar="Mon..Fri *-*-* 05:00:00"))))
-        self.assertEqual(view.readable, "Mon..Fri *-*-* 05:00:00")
+        view = timer_of(overview(reading(timer=schedule(calendar="Mon *-*-1..7 05:00:00"))))
+        self.assertEqual(view.readable, "Mon *-*-1..7 05:00:00")
         self.assertEqual(view.frequency, "daily")
         self.assertIsNone(view.retention)
 

@@ -13,10 +13,11 @@ import fcntl
 import os
 import stat
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from time import monotonic, sleep
 from typing import BinaryIO, Literal, Protocol
@@ -195,7 +196,7 @@ def _commit_latest(directory: Path, archive: Path) -> None:
     atomic_file.move(temporary, directory / "latest")
 
 
-def _retain(directory: Path, keep: int, held: frozenset[str] = frozenset()) -> None:
+def _retain(directory: Path, keep: int, held: Collection[str] = ()) -> None:
     archives = sorted(
         (
             path
@@ -221,7 +222,7 @@ def _one_node(
     fetch: Fetch,
     validator: Callable[[Path], ArchiveFacts],
     retention: int,
-    held: frozenset[str] = frozenset(),
+    held: Callable[[], Collection[str]] = tuple,
     timeout: float = FETCH_TIMEOUT_SECONDS,
 ) -> NodeResult:
     directory = root / node.name
@@ -263,7 +264,13 @@ def _one_node(
     #
     try:
         _commit_latest(directory, final)
-        _retain(directory, retention, held)
+        #
+        # What a run waits on is read here, after the fetch: a restore may have
+        # been prepared while the node was sending (review 26-12-23, R29). And
+        # never the archive just taken: a clock set back names it older than
+        # its elders, and it was pruned the moment it was saved (R28).
+        #
+        _retain(directory, retention, {version, *held()})
     except OSError as exc:
         return NodeResult(
             node.name,
@@ -369,7 +376,11 @@ def run(
             restore_runs.sweep(restore_root, taken.timestamp())
         except OSError as exc:
             print(f"haprion-state-backup: old restore runs not put away: {exc}", file=sys.stderr)
-        held = restore_runs.waiting_on(restore_root, taken.timestamp())
+
+        def held(name: str) -> frozenset[str]:
+            waiting = restore_runs.waiting_on(restore_root, taken.timestamp())
+            return frozenset(archive for node, archive in waiting if node == name)
+
         nodes: list[NodeResult] = []
         for node in cluster.nodes:
             remaining = deadline - clock()
@@ -385,7 +396,7 @@ def run(
                     fetch=fetch,
                     validator=validator,
                     retention=retention,
-                    held=frozenset(version for name, version in held if name == node.name),
+                    held=partial(held, node.name),
                     timeout=min(FETCH_TIMEOUT_SECONDS, remaining),
                 )
             )

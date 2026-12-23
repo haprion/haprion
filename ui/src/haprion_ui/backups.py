@@ -523,8 +523,6 @@ def _readable(shape: backup_schedule.Schedule) -> str:
     """`*-*-* 05:00:00` as a person would say it."""
 
     if shape.frequency == "weekly":
-        if shape.weekdays == backup_schedule.WEEKDAYS:
-            return f"Every day at {shape.time}"
         if shape.weekdays == backup_schedule.WEEKDAYS[:5]:
             return f"Every weekday at {shape.time}"
         names = [WEEKDAY_NAMES[day] for day in shape.weekdays]

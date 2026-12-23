@@ -46,10 +46,11 @@ UPSTREAM = re.compile(r"\d+(?:\.\d+)*")
 #
 FLOOR = "3.4.8"
 #
-# The branch an installation without HAProxy gets (2026-12-23), from the
-# maintainer's repository (`HAPROXY_BRANCH` in install/node-lib.sh, held to
-# this by the same test). The product runs on every branch from the floor's
-# to this one, and a cluster may have both while its nodes change one by one.
+# The branch the product is made for (2026-12-23), and the one a machine without
+# HAProxy gets, from the maintainer's repository (`HAPROXY_BRANCH` in
+# install/node-lib.sh, held to this by the same test). The floor's branch works
+# while an installation is moved here, its nodes one by one and the manager
+# last; a node still on it says so (`notes`), and nothing is refused for it.
 #
 BRANCH = "3.5"
 
@@ -226,11 +227,11 @@ def notes(
 
     known = {name: found for name, value in running.items() if (found := upstream(value))}
     #
-    # The newest any node runs, or the floor when every node is below it
-    # (26-12-04): two nodes on the same 3.4.7 match each other and are both
-    # behind, and the deploy refuses them for it.
+    # The newest any node runs, or the branch the product is made for when every
+    # node is on an older one: two nodes on the same 3.4 match each other and
+    # are both behind.
     #
-    newest = max([*known.values(), FLOOR], key=_key) if known else ""
+    newest = max([*known.values(), BRANCH], key=_key) if known else ""
     checked = upstream(validator)
     said: dict[str, str] = {}
     for name, version in known.items():

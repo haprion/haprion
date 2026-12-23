@@ -7002,15 +7002,16 @@ still exits 0.
 
 ### Keeping HAProxy current
 
-The configuration this project generates is written for **HAProxy 3.4.8 or newer**. Debian 13 ships 3.0, and
-Ubuntu 26.04 ships 3.2. 3.4.8 is the first release that keeps a pool's own counters across a reload
-([Counters across a reload](#counters-across-a-reload)).
+Haprion is made for **HAProxy 3.5**. An installation that still runs 3.4 is moved to it as part of an update
+([Moving from HAProxy 3.4 to 3.5](#moving-from-haproxy-34-to-35)), and HAProxy 3.4.8 or newer works while you move
+its machines one at a time. Debian 13 ships 3.0, and Ubuntu 26.04 ships 3.2. 3.4.8 is the first release that
+keeps a pool's own counters across a reload ([Counters across a reload](#counters-across-a-reload)).
 
 Where a host has an older HAProxy, the installation steps (step 1 on the management host, step 4 on a
 node) add the HAProxy maintainer's repository and install the 3.5 branch from it: Vincent Bernat's PPA on Ubuntu, or
 `haproxy.debian.net` on Debian, with a pin. A restored node gets the same key, source and pin, for the branch
 its backup was made on. A host that already runs 3.4, older than 3.4.8, gets the newest 3.4 instead: a step never
-moves a host to another branch.
+moves a host to another branch; you do, in the order below.
 They install the newest release of the branch that the repository offers. If apt cannot install that one, because the repository
 has published a build whose dependencies the distribution does not have, they install the newest older one
 that apt can install, and say so in a warning. They never install one older than 3.4.8. Nothing is held: `apt upgrade` takes the newer one as soon as
@@ -7035,8 +7036,8 @@ branch at [haproxy.org](https://www.haproxy.org/), and the binary states it too:
 
 ```console
 $ haproxy -v
-HAProxy version 3.4.4 2026/08/28 - https://haproxy.org/
-Status: long-term supported branch - will stop receiving fixes around Q2 2031.
+HAProxy version 3.5.2 2026/12/23 - https://haproxy.org/
+Status: stable branch - will stop receiving fixes around Q1 2028.
 ```
 
 Distribution packages are often frozen at an early point release of a branch, and carry backported
@@ -7057,7 +7058,8 @@ here refuses a deploy over it. A node whose HAProxy is older than 3.4.8 gets a w
 the node that is behind, in its *Runtime* cell, until both match. `haprion-status` shows the same on
 that node's `HAProxy ver:` line. The notes are:
 
-- `Older than 3.4.9` - its HAProxy process is an older release than another node's, or than 3.4.8. This is
+- `Older than 3.5.2` - its HAProxy process is an older release than another node's. `Older than 3.5` - it still
+  runs 3.4, and is to be moved ([Moving from HAProxy 3.4 to 3.5](#moving-from-haproxy-34-to-35)). This is
   the running process, not the package: a node that was patched but not restarted still says it.
 - An older package than another node's. This covers HAProxy's own package, keepalived, dnsdist, the WAF
   engine, and the OpenSSL library HAProxy uses. The dashboard says `Older package: keepalived, OpenSSL`,
@@ -7066,7 +7068,7 @@ that node's `HAProxy ver:` line. The notes are:
   package is left out. Packages are compared as dpkg compares them, on the whole version. A security
   update that changes only the revision (`3.5.5-1ubuntu3.7` to `-1ubuntu3.10`) counts, and so does a PPA
   rebuild of the same release (`3.4.6-1ppa1` to `-1ppa2`), whichever source the package comes from.
-- `Manager validates with 3.4.9` - the management host's HAProxy is newer than this node's; see the
+- `Manager validates with 3.5.3` - the management host's HAProxy is newer than this node's; see the
   order above.
 
 A package one node does not have is not compared, and neither is the kernel.
@@ -7076,8 +7078,9 @@ Package sources and pinning are described under
 
 #### Moving from HAProxy 3.4 to 3.5
 
-Haprion runs on both branches, and nothing forces the move: 3.4 gets fixes until 2031, 3.5 until early 2028.
-Moving is `apt` on each machine, in this order.
+Do this as part of the update, when Haprion itself is updated on the manager and every node. Both branches work
+until you are done, so the machines are moved one at a time and the sites stay up. A node that still runs 3.4
+says `Older than 3.5` in the dashboard's *Runtime* cell. Moving is `apt` on each machine, in this order.
 
 1. **Check that every cluster has the `chroot` line.** Under `global` in `core/haproxy.cfg`:
    `chroot /var/lib/haproxy`. If you add it, publish and deploy the cluster before you go on. HAProxy 3.5 loses
@@ -7131,8 +7134,7 @@ with the version `apt-cache policy haproxy` shows for 3.4.
 While a cluster has both, its nodes run the same configuration. That is why advanced configuration takes only
 what both branches have: a line only 3.5 understands is refused, with that said.
 
-A new node in a cluster that runs 3.4 gets 3.5. To give it 3.4 instead, install HAProxy 3.4 on it before you
-prepare it; the step leaves it as it is.
+A new node gets 3.5, also in a cluster whose other nodes still run 3.4.
 
 ### Updating Haprion
 
@@ -7141,6 +7143,8 @@ on each machine: the manager first, then the nodes.
 A new HAProxy is the exception: when `apt list --upgradable` on the manager shows `haproxy`, the nodes go
 first and the manager last, so its check is never the newer
 ([Keeping HAProxy current](#keeping-haproxy-current)).
+An installation on HAProxy 3.4 is moved to 3.5 as the last part of the update
+([Moving from HAProxy 3.4 to 3.5](#moving-from-haproxy-34-to-35)).
 
 **The manager.**
 

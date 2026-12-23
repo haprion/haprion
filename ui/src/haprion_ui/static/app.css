@@ -1375,6 +1375,10 @@ a.login-sso, a.login-action { display: flex; align-items: center; justify-conten
    the tone its orb already has, on the cards' own ground. Blue stays information. */
 .preview-notice.notice-done { border-left-color: var(--healthy); background: var(--panel); }
 .preview-notice.notice-warning { border-left-color: var(--warning); background: var(--panel); }
+/* What the ticked servers leave behind (B635): a line across the Servers card, over its table. */
+.preview-notice.server-left { margin: 0; border-left-color: var(--warning); border-radius: 0; background: var(--warning-soft); color: var(--text-strong); font-weight: 600; }
+.preview-notice.server-left[hidden] { display: none; }
+.server-left p { margin: 0; }
 /* Inside a card: inset from its edges, on a ground that is not the card's own. */
 .cluster-card > .preview-notice.settings-notice { margin: 14px 20px; background: var(--panel-soft); }
 .notice-with-action { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

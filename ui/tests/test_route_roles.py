@@ -32,7 +32,7 @@ READER_MAY_POST = {"/login", "/logout", "/account/password"}
 
 #
 # What answers without a sign-in, and how. The sign-in pages; the fragments a
-# page polls, which say 401 rather than redirect a script; the status for a
+# page asks for, which say 401 rather than redirect a script; the status for a
 # monitor, which answers only the addresses on its list (404 to any other);
 # and the probe's health check, which reads no session (503 here: no database).
 #
@@ -40,6 +40,7 @@ PUBLIC = {
     "/login": 200,
     "/login/oidc/callback": 401,
     "/proxies/rows": 401,
+    "/proxies/{cluster}/{name}/servers/left": 401,
     "/clusters/busy": 401,
     "/status/attention.json": 404,
     "/status/metrics": 404,

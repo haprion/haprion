@@ -38,6 +38,13 @@ class ObjectReading:
     object_rows: tuple[Any, ...]
 
 
+def served_as_written(reading: ObjectReading) -> bool:
+    """Whether the nodes run the object as the page shows it, so a server's place names it."""
+
+    publication = reading.detail.publication
+    return publication is not None and publication.tone == "healthy"
+
+
 def read_object(
     request: Request, config: Config, clusters: Iterable[str], cluster: str, name: str
 ) -> ObjectReading:

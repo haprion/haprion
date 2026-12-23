@@ -20,13 +20,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from haprion.cluster_status import ServerHealth
+from haprion.cluster_status import ServerHealth, node_statuses
 from haprion.generate import backend_name
 from haprion.guid import server_guid
 from haprion.proxy_model import Proxy, server_name
+from haprion.server_state import resolve
+from haprion.servers_left import read_nodes, sentences
 
 from haprion_ui.health import answers_for, member_health, vip_owner
 
@@ -236,3 +238,30 @@ def build(
         observed_at=getattr(reading, "observed_at", None),
         current=current,
     )
+
+
+def left(
+    proxy: Proxy,
+    rows: Iterable[Any],
+    servers: Sequence[str],
+    *,
+    cluster: str,
+    current: bool,
+    sourced: bool,
+    stale_after: timedelta,
+    now: datetime | None = None,
+) -> tuple[str, ...]:
+    """What the pools have left without `servers`, in the engine's words (B635, 29).
+
+    From the reading the card is drawn from. One that is old, or was not made,
+    says nothing of the servers now, and the line says that it is not known.
+    """
+
+    targets = resolve(proxy, servers)
+    reading = next((row for row in rows if getattr(row, "cluster", None) == cluster), None)
+    observed_at = getattr(reading, "observed_at", None)
+    fresh = observed_at is not None and (now or datetime.now(UTC)) - observed_at <= stale_after
+    nodes = read_nodes(
+        node_statuses(getattr(reading, "result", None)), current=current and fresh, sourced=sourced
+    )
+    return sentences(proxy, nodes, targets)

@@ -785,6 +785,15 @@ def _node(entry: Mapping[str, Any]) -> NodeStatus:
     )
 
 
+def node_statuses(result: object) -> tuple[NodeStatus, ...]:
+    """The nodes of a status result as the poller keeps it; none where it holds none."""
+
+    entries = _mapping(result).get("nodes")
+    if not isinstance(entries, Sequence) or isinstance(entries, str | bytes):
+        return ()
+    return tuple(_node(_mapping(entry)) for entry in entries)
+
+
 def parse_status(payload: object) -> ClusterStatus:
     """One status envelope, turned into something worth deciding on.
 

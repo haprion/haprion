@@ -61,7 +61,7 @@ from haprion_ui.editor_flow import (
     moved_dns_servers,
     removal_submit,
 )
-from haprion_ui.object_reading import read_object
+from haprion_ui.object_reading import read_object, served_as_written
 from haprion_ui.path_question import path_question
 from haprion_ui.pending import removal_takeovers
 from haprion_ui.reading import (
@@ -956,6 +956,38 @@ def build_router(config: Config) -> APIRouter:
             csrf_token=csrf_token,
         )
 
+    @router.get("/proxies/{cluster}/{name}/servers/left")
+    def proxy_servers_left(request: Request, cluster: str, name: str) -> Response:
+        """What the object's pools have left without the servers named (B635, 29).
+
+        Asked for as the boxes on *Servers* are ticked. The engine's words, as
+        `haprion-server-state --check` prints them; a line is said for a pool
+        that keeps no server known to be healthy, and none is no line.
+        """
+
+        if current_session(request) is None:
+            return PlainTextResponse("Sign in", status_code=401)
+        clusters = listed_clusters(request, config)
+        if cluster not in clusters or not proxy_model.NAME.fullmatch(name):
+            return PlainTextResponse("Not found", status_code=404)
+        reading = read_object(request, config, clusters, cluster, name)
+        stored = reading.detail.stored
+        if stored is None:
+            return PlainTextResponse("Not found", status_code=404)
+        try:
+            lines = server_card.left(
+                load_proxy(name, stored.document.encode()),
+                reading.status_rows,
+                request.query_params.getlist("server"),
+                cluster=cluster,
+                current=served_as_written(reading),
+                sourced=reading.written is not None and reading.written.sourced,
+                stale_after=config.poller.stale_after,
+            )
+        except (ModelError, server_state.ServerStateError):
+            return PlainTextResponse("Unknown server", status_code=400)
+        return JSONResponse({"lines": lines})
+
     @router.post("/proxies/{cluster}/{name}/servers")
     def proxy_servers(
         request: Request,
@@ -1232,7 +1264,7 @@ def build_router(config: Config) -> APIRouter:
                     proxy,
                     status_rows,
                     cluster=cluster,
-                    current=detail.publication is not None and detail.publication.tone == "healthy",
+                    current=served_as_written(reading),
                     sourced=written is not None and written.sourced,
                 )
                 #

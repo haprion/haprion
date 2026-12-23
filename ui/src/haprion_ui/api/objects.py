@@ -15,7 +15,7 @@ from haprion_ui.api.answers import Refusal, answer
 from haprion_ui.api.caller import Caller, in_scope, needs
 from haprion_ui.health import ObjectHealth
 from haprion_ui.jobs import InFlight
-from haprion_ui.object_reading import read_object
+from haprion_ui.object_reading import read_object, served_as_written
 from haprion_ui.pages.proxies import proxy_listing
 from haprion_ui.proxies import ProxyView
 from haprion_ui.reading import HISTORY_SOURCE, listed_clusters, read_source
@@ -360,7 +360,7 @@ def object_show(
                 proxy,
                 reading.status_rows,
                 cluster=cluster,
-                current=detail.publication is not None and detail.publication.tone == "healthy",
+                current=served_as_written(reading),
                 sourced=reading.written is not None and reading.written.sourced,
             )
     if entry["vip"] is None and detail.vip is not None:

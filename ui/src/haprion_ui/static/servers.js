@@ -15,6 +15,52 @@
     if (event.target.closest("a, button, input, select, textarea, label")) return;
     if (String(window.getSelection() || "")) return;
     const box = row.querySelector('input[type="checkbox"]');
-    if (box && !box.disabled) box.checked = !box.checked;
+    if (!box || box.disabled) return;
+    box.checked = !box.checked;
+    box.dispatchEvent(new Event("change", { bubbles: true }));
   });
+
+  //
+  // What the ticked servers would leave behind (B635): asked of the manager on
+  // every tick, so the page and `haprion-server-state --check` have one rule.
+  // Never waited for: the buttons work before the answer and without it.
+  //
+  const reading = window.haproxyUi.channel();
+  const left = async (card) => {
+    const holder = card?.querySelector("[data-servers-left]");
+    if (!holder) return;
+    reading.cancel();
+    const chosen = Array.from(
+      card.querySelectorAll('input[name="server"]:checked:not(:disabled)'),
+      (box) => ["server", box.value],
+    );
+    const show = (lines) => {
+      holder.replaceChildren(
+        ...lines.map((line) => Object.assign(document.createElement("p"), { textContent: line })),
+      );
+      holder.hidden = lines.length === 0;
+    };
+    if (chosen.length === 0) {
+      show([]);
+      return;
+    }
+    try {
+      const response = await reading.ask(
+        `${holder.dataset.serversLeft}?${new URLSearchParams(chosen)}`,
+      );
+      if (!response.ok || response.redirected) throw new Error("no answer");
+      show(response.json().lines);
+    } catch (error) {
+      if (!window.haproxyUi.superseded(error)) show(["What is left could not be read."]);
+    }
+  };
+  document.addEventListener("change", (event) => {
+    if (event.target.matches('#servers input[name="server"]')) left(event.target.closest("#servers"));
+  });
+  //
+  // Boxes a redraw or the browser's Back put back are ticked without a click.
+  //
+  const again = () => left(document.getElementById("servers"));
+  document.addEventListener("haprion:redrawn", again);
+  window.addEventListener("pageshow", again);
 })();

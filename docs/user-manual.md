@@ -794,6 +794,18 @@ haprion-server-state -c alpha -o shop ready 198.51.100.10:8080
 
 Requests already in flight finish in both cases; nothing is cut off.
 
+**What is left.** As servers are ticked, the card says when a pool would keep no healthy server, or only its
+backup, and on which nodes: *No healthy server is left in web on node-a*. The nodes check for themselves and
+may differ. *Not known* is a node whose status is old or missing, or that runs another version of the object.
+The buttons work all the same: taking everything out may be what you want. On the command line, `--check` says
+it and sets nothing:
+
+```
+haprion-server-state -c alpha -o shop drain 198.51.100.10:8080 --check
+```
+
+A drain without `--check` is carried out at once and says nothing about what is left.
+
 Write a server as on its line in the editor, `address:port`. If one object has the same server in two
 pools, name the pool first: `api/198.51.100.10:8080`. Every server is looked up in the object's newest
 version before any node is asked, so a request with one wrong server in it changes nothing.

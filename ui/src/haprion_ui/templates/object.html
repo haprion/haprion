@@ -116,6 +116,7 @@
     {% if cluster_busy %}{% if servers_busy %}<div class="cluster-state">{{ busy_badge(servers_busy, object.cluster) }}</div>{% endif %}{% elif editable %}<div class="action-buttons"><button class="secondary-button" type="submit" name="state" value="drain">Drain</button><button class="secondary-button" type="submit" name="state" value="maint">Maintenance</button><button class="secondary-button" type="submit" name="state" value="ready">Ready</button></div>{% endif %}
   </header>
   {% if servers_notice %}{{ queue_notice(servers_notice, servers_notice_tone) }}{% elif servers_missed %}<p class="preview-notice form-problem">{{ servers_missed }} <a href="/jobs">See Jobs</a></p>{% endif %}
+  {% if editable %}<div class="preview-notice server-left" data-servers-left="/proxies/{{ object.cluster }}/{{ object.name }}/servers/left" role="status" hidden></div>{% endif %}
   <div class="table-scroll"><table class="node-table server-table{% if editable %} selectable-rows" data-select-rows{% else %}"{% endif %}>
     <thead><tr>{% if editable %}<th class="select-column"><span class="visually-hidden">Select</span></th>{% endif %}<th class="server-column">Server</th>{% for node in servers.nodes %}<th class="node-column">{{ node }}</th>{% endfor %}<th class="count-column">Sessions</th><th class="count-column">Weight</th></tr></thead>
     <tbody>

@@ -60,6 +60,7 @@ def _listed(request: Request, cluster: str) -> None:
     name="object_servers",
     status_code=202,
     responses=contract.responses("object_servers", status=202),
+    openapi_extra=contract.request(key=True),
 )
 def object_servers(
     request: Request,
@@ -101,6 +102,7 @@ def object_servers(
     name="cluster_deploy",
     status_code=202,
     responses=contract.responses("cluster_deploy", status=202),
+    openapi_extra=contract.request(key=True),
 )
 def cluster_deploy(
     request: Request,

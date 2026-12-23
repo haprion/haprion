@@ -503,6 +503,18 @@ class ReplacingAnObject(ChangesTestCase):
                 )
         self.assertEqual(self.changes, [])
 
+    def test_a_key_twice_is_refused_in_json_as_in_yaml(self) -> None:
+        """Review 26-12-23, R55: the last one won, and the first was gone without a word."""
+
+        for sent in (
+            '{"schema": 1, "schema": 1, "name": "shop"}',
+            '{"schema": 1, "name": "shop", "listen": {"port": 1, "port": 2}}',
+        ):
+            with self.subTest(sent=sent):
+                response = self.send("PUT", "/clusters/alpha/objects/shop", body=sent)
+                self.refused(response, 400, "bad_input")
+                self.assertIn("twice", response.json()["error"]["message"])
+
     def test_scope_and_switches(self) -> None:
         document = SHOP.replace("8080", "9091")
         self.refused(

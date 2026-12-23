@@ -116,6 +116,49 @@ class TypedValuesStayWithTheirForm(unittest.TestCase):
         self.assertEqual(values, {"alpha": "30", "beta": "7"})
 
 
+def ticks_page(*addresses: str) -> str:
+    boxes = "".join(
+        f'<input type="checkbox" name="address" value="{address}">' for address in addresses
+    )
+    return page(f'<form method="post" action="/lists/remove">{boxes}</form>')
+
+
+class ATickStaysWithItsRow(unittest.TestCase):
+    """Review 26-12-23, R51: a tick was carried by its place among the boxes."""
+
+    def test_a_row_gone_from_above_does_not_move_the_tick(self) -> None:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            tab = browser.new_page()
+            served = iter(
+                (
+                    ticks_page("192.0.2.1", "192.0.2.2", "192.0.2.3"),
+                    ticks_page("192.0.2.2", "192.0.2.3"),
+                    ticks_page("192.0.2.3"),
+                )
+            )
+            tab.route(
+                f"{ORIGIN}/lists",
+                lambda route: route.fulfill(content_type="text/html", body=next(served)),
+            )
+            tab.goto(f"{ORIGIN}/lists")
+            tab.add_script_tag(path=str(STATIC_DIRECTORY / "ask.js"))
+            tab.add_script_tag(path=str(STATIC_DIRECTORY / "live.js"))
+            tab.locator('input[value="192.0.2.2"]').check()
+            for left, ticked in ((2, ["192.0.2.2"]), (1, [])):
+                tab.evaluate("document.activeElement && document.activeElement.blur()")
+                tab.evaluate("() => { window.haproxyUi.redraw(); }")
+                tab.wait_for_function(f"document.querySelectorAll('main input').length === {left}")
+                self.assertEqual(
+                    tab.evaluate(
+                        "() => Array.from(document.querySelectorAll('main input:checked'),"
+                        " (box) => box.value)"
+                    ),
+                    ticked,
+                )
+            browser.close()
+
+
 def dialog_page(drawn: str) -> str:
     return (
         "<!doctype html><title>Dashboard</title><main>"

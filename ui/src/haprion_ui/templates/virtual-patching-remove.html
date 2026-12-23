@@ -17,6 +17,7 @@
   <form method="post" action="/settings/virtual-patching/{{ source.source }}/remove" class="editor-actions editor-submit">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
+    <input type="hidden" name="expected" value="{{ expected }}">
     <div class="form-buttons"><a class="secondary-button" href="/settings#virtual-patching">Keep it</a><button class="danger-button" type="submit"{% if certificate_job %} disabled{% endif %}>Remove source</button></div>
   </form>
 </div>

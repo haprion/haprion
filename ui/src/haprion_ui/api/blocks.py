@@ -299,7 +299,7 @@ def _recorded(
 @router.post(
     "/clusters/{cluster}/objects/{name}/blocks",
     name="object_block",
-    responses=contract.responses("object_block"),
+    responses=contract.responses("object_block", outcomes=("done", "partial")),
 )
 def object_block(
     request: Request,
@@ -501,6 +501,7 @@ def object_block(
     name="object_unblock",
     status_code=202,
     responses=contract.responses("object_unblock", status=202),
+    openapi_extra=contract.request(key=True),
 )
 def object_unblock(
     request: Request,

@@ -26,14 +26,14 @@ ORIGIN = "https://manager.example.com"
 TICK = 4000
 
 
-def dashboard(drawn: int, *, busy: bool) -> str:
+def dashboard(drawn: int, *, busy: bool, answered: bool = False) -> str:
     spinner = '<span data-busy="alpha">Deploying</span>' if busy else "<button>Deploy</button>"
     return (
-        "<!doctype html><html><head><title>Dashboard</title>"
+        f"<!doctype html><html{' data-answered' if answered else ''}><head><title>Dashboard</title>"
         '<script defer src="/static/ask.js"></script>'
         '<script defer src="/static/live.js"></script>'
         '<script defer src="/static/waiting.js"></script></head>'
-        f'<body><main><p id="drawn">{drawn}</p>{spinner}</main></body></html>'
+        f'<body><main><p id="drawn">{drawn}</p>{spinner}<input name="note"></main></body></html>'
     )
 
 
@@ -53,7 +53,9 @@ class WaitingPage(unittest.TestCase):
         cls.browser.close()
         cls.playwright.stop()
 
-    def open(self, pages: list[bool], answers: list[dict[str, Any]]) -> Any:
+    def open(
+        self, pages: list[bool], answers: list[dict[str, Any]], *, answered: bool = False
+    ) -> Any:
         """The dashboard, drawn busy or idle per request, with `/clusters/busy` answering in turn."""
 
         context = self.browser.new_context()
@@ -65,7 +67,8 @@ class WaitingPage(unittest.TestCase):
         def page(route: Any) -> None:
             busy = pages[min(served["pages"], len(pages) - 1)]
             served["pages"] += 1
-            route.fulfill(content_type="text/html", body=dashboard(served["pages"], busy=busy))
+            body = dashboard(served["pages"], busy=busy, answered=answered)
+            route.fulfill(content_type="text/html", body=body)
 
         def busy(route: Any) -> None:
             answer = answers[min(served["asked"], len(answers) - 1)]
@@ -144,6 +147,36 @@ class TheSpinnerWaitsForTheReading(WaitingPage):
         tab.wait_for_timeout(300)
 
         self.assertEqual((self.served["asked"], self.served["pages"]), (1, 1))
+
+
+class ThePageIsLeftToItsReader(WaitingPage):
+    """Review 26-12-23, R52 and R53."""
+
+    DONE: ClassVar[list[dict[str, Any]]] = [{"busy": {}, "catching_up": []}]
+
+    def test_an_answer_to_a_form_is_not_asked_for_again(self) -> None:
+        for busy in (True, False):
+            with self.subTest(busy=busy):
+                tab = self.open([busy], self.DONE, answered=True)
+                tab.clock.run_for(TICK * 3)
+                tab.wait_for_timeout(300)
+                self.assertEqual((self.served["asked"], self.served["pages"]), (0, 1))
+
+    def test_a_field_the_reader_is_in_holds_one_redraw_and_not_one_per_ask(self) -> None:
+        tab = self.open([True, False], self.DONE)
+        tab.locator("input[name=note]").focus()
+        self.tick(tab)
+        for _ in range(3):
+            tab.clock.run_for(TICK)
+            tab.wait_for_timeout(100)
+        self.assertEqual((self.served["asked"], self.served["pages"]), (1, 1))
+
+        tab.evaluate("document.activeElement.blur()")
+        tab.clock.run_for(TICK)
+        tab.wait_for_function("document.getElementById('drawn').textContent === '2'")
+        tab.clock.run_for(TICK)
+        tab.wait_for_timeout(300)
+        self.assertEqual(self.served["pages"], 2)
 
 
 class AHiddenTabComesBackCurrent(WaitingPage):

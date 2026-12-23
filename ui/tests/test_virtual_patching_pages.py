@@ -644,13 +644,21 @@ class ThePages(LoginTestCase):
             page = client.get(path).text
         self.assertIn("Its 13 rules that no other source has stop protecting 1 proxy.", page)
 
+        # Not the source the page showed (review 26-12-23, R07): asked again.
+        old = self.drawn(client, path)
+        self.switches = {features.VIRTUAL_PATCHING: switch(cves={}, wordpress={"url": MIRROR})}
+        answer = self.post(client, path, **old)
+        self.assertEqual(answer.status_code, 409)
+        self.assertIn(vpatch_form.CHANGED, answer.text)
+        self.assertEqual(self.queued, [])
+
         drawn = self.drawn(client, path)
         self.assertEqual(self.post(client, path, **drawn).status_code, 303)
         self.assertEqual(self.queued[0]["payload"], settings())
 
         self.switches = {features.VIRTUAL_PATCHING: switch(wordpress={})}
         self.assertEqual(client.get(path).status_code, 409)
-        answer = self.post(client, path, **drawn)
+        answer = self.post(client, path, **old)
         self.assertEqual(answer.status_code, 409)
         self.assertIn("The only source stays.", answer.text)
         self.assertEqual(client.get("/settings/virtual-patching/cves/remove").status_code, 404)

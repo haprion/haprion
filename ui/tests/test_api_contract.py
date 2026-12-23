@@ -33,7 +33,7 @@ from referencing._core import Resolver
 
 import haprion_ui
 from haprion_ui import api, api_tokens, attention, dashboard, db, demo, probe, waf
-from haprion_ui.api import contract
+from haprion_ui.api import changes, contract, writing
 from haprion_ui.api import jobs as api_jobs
 from haprion_ui.config import TrafficLogs
 from haprion_ui.db import ProxyDraft, WafCounted
@@ -1027,6 +1027,47 @@ class EveryRouteHasItsSchema(ApiTestCase):
                 Draft202012Validator.check_schema(schema)
                 refusal = answered["default"]
                 self.assertIn("unauthorized", json.dumps(refusal))
+                partial = "partial" in json.dumps(schema["properties"]["outcome"])
+                self.assertEqual(partial, name == "object_block")
+
+    def test_the_openapi_document_says_what_each_change_reads(self) -> None:
+        """Review 26-12-23, R58: the bodies and headers the routes read themselves were missing."""
+
+        paths = (
+            self.api()
+            .get("/api/v1/openapi.json", headers={"Authorization": f"Bearer {self.issue()}"})
+            .json()["paths"]
+        )
+        without_body = {"object_remove", "object_health_check"}
+        for name, route in self.named().items():
+            [method] = route.methods - {"HEAD"}
+            if method == "GET":
+                continue
+            with self.subTest(operation=name):
+                described = paths[route.path][method.lower()]
+                headers = {
+                    one["name"]: one["required"]
+                    for one in described["parameters"]
+                    if one["in"] == "header"
+                }
+                self.assertEqual(
+                    headers.get(writing.IDEMPOTENCY_HEADER),
+                    True if route.status_code == 202 else None,
+                )
+                self.assertEqual("If-Match" in headers, name in {"object_replace", "object_remove"})
+                reads = {part.name for part in route.dependant.path_params}
+                self.assertEqual(
+                    {one["name"] for one in described["parameters"] if one["in"] == "path"}, reads
+                )
+                if name not in without_body and "requestBody" not in described:
+                    self.assertIsNone(route.body_field)
+                    self.assertNotIn(
+                        changes.document_body,
+                        [one.call for one in route.dependant.dependencies],
+                    )
+                for content in described.get("requestBody", {}).get("content", {}).values():
+                    if "$ref" not in content["schema"]:
+                        Draft202012Validator.check_schema(content["schema"])
 
 
 class TheSchemasSayWhatEachFieldIs(unittest.TestCase):

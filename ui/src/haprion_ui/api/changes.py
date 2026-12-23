@@ -184,6 +184,17 @@ async def document_body(
     return bytes(received)
 
 
+def _once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object of the document, refused with a key twice as the engine refuses one in YAML."""
+
+    held: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in held:
+            raise Refusal(400, "bad_input", f"The document has the key {key[:64]!r} twice.")
+        held[key] = value
+    return held
+
+
 def document_text(body: bytes) -> str:
     """The body as the YAML text the engine reads; JSON is written out as YAML first.
 
@@ -197,7 +208,7 @@ def document_text(body: bytes) -> str:
         raise Refusal(400, "bad_input", "The document is not UTF-8 text.") from None
     if text.lstrip().startswith("{"):
         try:
-            loaded = json.loads(text)
+            loaded = json.loads(text, object_pairs_hook=_once)
         except ValueError:
             return text
         if isinstance(loaded, dict):
@@ -402,6 +413,7 @@ def _written(
     name="object_create",
     status_code=201,
     responses=contract.responses("object_create", status=201),
+    openapi_extra=contract.request(body=contract.OBJECT),
 )
 def object_create(
     request: Request,
@@ -524,6 +536,7 @@ def _not_at(name: str, held: int | None, saved: db.ProxyDraft | None) -> bool:
     "/clusters/{cluster}/objects/{name}",
     name="object_replace",
     responses=contract.responses("object_replace"),
+    openapi_extra=contract.request(body=contract.OBJECT, revision=True),
 )
 def object_replace(
     request: Request,
@@ -611,6 +624,7 @@ def object_replace(
     "/clusters/{cluster}/objects/{name}",
     name="object_remove",
     responses=contract.responses("object_remove"),
+    openapi_extra=contract.request(revision=True),
 )
 def object_remove(
     request: Request,
@@ -726,6 +740,9 @@ def change_list(
     name="cluster_publish",
     status_code=202,
     responses=contract.responses("cluster_publish", status=202),
+    openapi_extra=contract.request(
+        key=True, body=contract.of_model(PublishBody), body_required=False
+    ),
 )
 def cluster_publish(
     request: Request,
@@ -822,6 +839,7 @@ def cluster_publish(
     name="cluster_revert",
     status_code=202,
     responses=contract.responses("cluster_revert", status=202),
+    openapi_extra=contract.request(key=True, body=contract.of_model(RevertBody)),
 )
 def cluster_revert(
     request: Request,

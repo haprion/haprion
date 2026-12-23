@@ -18,6 +18,8 @@ from functools import cache
 from importlib import resources
 from typing import Any
 
+from pydantic import BaseModel
+
 DEFINITIONS = "definitions.schema.json"
 REFUSAL = "refusal.schema.json"
 SUFFIX = ".schema.json"
@@ -80,8 +82,8 @@ def _described(name: str) -> dict[str, Any]:
     return _top(_laid_out(_top(document(name)), name))
 
 
-def _answer(operation: str) -> dict[str, Any]:
-    """The whole envelope of a done answer, with the operation's result in it."""
+def _answer(operation: str, outcomes: tuple[str, ...]) -> dict[str, Any]:
+    """The whole envelope of an answer that is no refusal, with the operation's result in it."""
 
     return {
         "type": "object",
@@ -100,7 +102,7 @@ def _answer(operation: str) -> dict[str, Any]:
         "properties": {
             "schema_version": {"const": 1},
             "ok": {"const": True},
-            "outcome": {"const": "done"},
+            "outcome": {"const": outcomes[0]} if len(outcomes) == 1 else {"enum": [*outcomes]},
             "operation": {"const": operation},
             "cluster": {
                 "type": ["string", "null"],
@@ -114,17 +116,90 @@ def _answer(operation: str) -> dict[str, Any]:
     }
 
 
-def responses(operation: str, *, status: int = 200) -> dict[int | str, dict[str, Any]]:
+#
+# An object's document: the engine reads it and says what is wrong with it, so
+# its fields are the manual's and no schema here says them a second time.
+#
+OBJECT = {
+    media: {
+        "schema": {
+            "type": "object",
+            "description": "The object's document, as object_show answers with it.",
+        }
+    }
+    for media in ("application/json", "application/yaml")
+}
+
+
+def of_model(model: type[BaseModel]) -> dict[str, Any]:
+    """The content of a request whose body the route reads itself, as `model` has it."""
+
+    return {"application/json": {"schema": model.model_json_schema()}}
+
+
+def _header(name: str, description: str, schema: dict[str, Any], *, required: bool) -> Any:
+    return {
+        "name": name,
+        "in": "header",
+        "required": required,
+        "description": description,
+        "schema": schema,
+    }
+
+
+def request(
+    *,
+    key: bool = False,
+    revision: bool = False,
+    body: dict[str, Any] | None = None,
+    body_required: bool = True,
+) -> dict[str, Any]:
+    """What a route reads of the request itself, which FastAPI cannot see, for OpenAPI.
+
+    `key` is the `Idempotency-Key` of every queued change, `revision` the
+    `If-Match` of an object's saved change (review 26-12-23, R58).
+    """
+
+    headers = []
+    if key:
+        headers.append(
+            _header(
+                "Idempotency-Key",
+                "A UUID, new for each change; the same one again answers with the same job.",
+                {"type": "string", "format": "uuid"},
+                required=True,
+            )
+        )
+    if revision:
+        headers.append(
+            _header(
+                "If-Match",
+                "The revision of the saved change this call is about; 0 where nothing is saved.",
+                {"type": "string"},
+                required=False,
+            )
+        )
+    return {
+        **({"parameters": headers} if headers else {}),
+        **({"requestBody": {"required": body_required, "content": body}} if body else {}),
+    }
+
+
+def responses(
+    operation: str, *, status: int = 200, outcomes: tuple[str, ...] = ("done",)
+) -> dict[int | str, dict[str, Any]]:
     """The route's responses for OpenAPI: its answer, and the refusal every route may give.
 
     `status` is the route's own success status - 201 for a thing made, 202 for
-    a change queued - and the same as its decorator's `status_code`.
+    a change queued - and the same as its decorator's `status_code`. `outcomes`
+    are those the answer may give under it: a block some node did not take is
+    `partial`.
     """
 
     return {
         status: {
             "description": "The operation's result, in the contract's envelope.",
-            "content": {"application/json": {"schema": _answer(operation)}},
+            "content": {"application/json": {"schema": _answer(operation, outcomes)}},
         },
         "default": {
             "description": "A refusal: the envelope with ok false and error.code saying which.",

@@ -26,7 +26,8 @@
   // Never waited for: the buttons work before the answer and without it.
   //
   // A page that follows the blocks is redrawn every few seconds, and the line
-  // comes back empty: what was said of the same servers stands until the answer.
+  // comes back empty: what was said of the same servers stands until the answer,
+  // and of any others nothing is said (review 26-12-23, R08).
   //
   const reading = window.haproxyUi.channel();
   let said = { asked: "", lines: [] };
@@ -49,7 +50,7 @@
       return;
     }
     const asked = `${holder.dataset.serversLeft}?${new URLSearchParams(chosen)}`;
-    if (asked === said.asked) show(said.lines);
+    show(asked === said.asked ? said.lines : []);
     try {
       const response = await reading.ask(asked, { limit: window.haproxyUi.BACKGROUND });
       if (!response.ok || response.redirected) throw new Error("no answer");

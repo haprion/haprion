@@ -375,6 +375,7 @@ def _live_drafts(request: Request) -> list[db.ProxyDraft]:
     name="certificate_issue",
     status_code=202,
     responses=contract.responses("certificate_issue", status=202),
+    openapi_extra=contract.request(key=True),
 )
 def certificate_issue(
     request: Request,
@@ -439,6 +440,7 @@ def certificate_issue(
     name="certificate_renew",
     status_code=202,
     responses=contract.responses("certificate_renew", status=202),
+    openapi_extra=contract.request(key=True),
 )
 def certificate_renewal(
     request: Request,
@@ -474,6 +476,7 @@ def certificate_renewal(
     name="certificate_targets",
     status_code=202,
     responses=contract.responses("certificate_targets", status=202),
+    openapi_extra=contract.request(key=True),
 )
 def certificate_targets(
     request: Request,
@@ -562,6 +565,7 @@ def _refuse_drafts(payload: Mapping[str, Any], drafts: Sequence[db.ProxyDraft]) 
     name="certificate_delete",
     status_code=202,
     responses=contract.responses("certificate_delete", status=202),
+    openapi_extra=contract.request(key=True),
 )
 def certificate_removal(
     request: Request,

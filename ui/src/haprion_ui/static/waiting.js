@@ -91,7 +91,14 @@
     document.querySelectorAll("tr.proxy-draft, tr.proxy-waiting").length > 0 ||
     drawnBusy().size > 0;
 
-  const pending = () => drawnPending() || watching();
+  //
+  // A page that answers a form keeps still (live.js): asked for again, what it
+  // answered would be gone (review 26-12-23, R52). The listing's rows are
+  // swapped one by one and take nothing with them.
+  //
+  const answered = () => document.documentElement.hasAttribute("data-answered") && !rows();
+
+  const pending = () => !answered() && (drawnPending() || watching());
 
   const apply = (payload) => {
     const clusters = payload && payload.clusters ? payload.clusters : {};
@@ -119,11 +126,10 @@
   // Back up now - twice, once for the job and once for the reading after it -
   // and closed everything the reader had opened.
   //
-  const redraw = () => {
+  const redraw = () =>
     window.haproxyUi.redraw().then(() => {
       asked = 0;
     });
-  };
 
   const question = (address) =>
     window.haproxyUi.ask(address, {
@@ -157,11 +163,14 @@
     question(rows() ? ROWS + pages() : BUSY)
       .then((response) => (response.ok ? response.json() : null))
       .then((payload) => {
-        if (!payload) return;
+        if (!payload) return null;
         if (rows()) {
           apply(payload);
-          return;
+          return null;
         }
+        //
+        // The redraw is waited for: it waits for a field the reader is in, and
+        // asking on meanwhile queued one more each time (review 26-12-23, R53).
         //
         // Redrawn only when the answer differs from what is on the screen. A
         // cluster that is still busy leaves the page alone; one that has
@@ -179,15 +188,15 @@
           // the first, the page had the buttons back beside counts from
           // before the job - Publish & deploy offering what it had just done.
           //
-          if (Array.from(drawn).some((one) => !busy.has(one) && catching.has(one))) return;
+          if (Array.from(drawn).some((one) => !busy.has(one) && catching.has(one))) return null;
           watch(false);
-          redraw();
-          return;
+          return redraw();
         }
         if (watching() && catching.size === 0) {
           watch(false);
-          redraw();
+          return redraw();
         }
+        return null;
       })
       .catch(() => {
         //
@@ -225,6 +234,7 @@
   };
 
   window.addEventListener("DOMContentLoaded", () => {
+    if (answered()) return;
     if (drawnPending()) later(INTERVAL);
     else if (!rows()) settle();
   });

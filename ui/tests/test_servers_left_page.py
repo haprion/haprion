@@ -178,6 +178,25 @@ class TheCard(ServersCase):
                 self.tick(page, 0)
                 holder.wait_for(state="hidden")
 
+    def test_what_was_said_of_other_servers_goes_as_the_choice_changes(self) -> None:
+        """Review 26-12-23, R08: it stood until the next answer, which may never come."""
+
+        waiting: list[Any] = []
+        page = self.open(
+            lambda route: (
+                self.two_are_the_last(route)
+                if route.request.url.count("server=") > 1
+                else waiting.append(route)
+            )
+        )
+        holder = page.locator("#servers .server-left")
+        self.tick(page, 0)
+        self.tick(page, 1)
+        holder.wait_for(state="visible")
+        self.tick(page, 0)
+        holder.wait_for(state="hidden", timeout=2000)
+        self.assertGreater(len(waiting), 0)
+
     def test_the_line_stands_against_the_table_without_a_gap(self) -> None:
         page = self.open(self.two_are_the_last)
         self.tick(page, 0)

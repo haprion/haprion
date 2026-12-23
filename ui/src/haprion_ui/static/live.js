@@ -32,7 +32,9 @@
   //
   // Fields the reader has changed since the page was drawn, by what they
   // belong to: the form's identity, the field's name and which of that name it
-  // is.
+  // is. A box or a radio button is known by its value instead: it stands for a
+  // row, and a row gone from above it moved the tick to another address or
+  // server (review 26-12-23, R51). One whose row is gone goes with it.
   //
   // A form is known by where it posts and what its hidden fields say it is
   // about - the cluster, the operation, the certificate - or by `data-keep`
@@ -56,26 +58,28 @@
     return JSON.stringify([form.getAttribute("action") || "", ...hidden]);
   };
 
+  const chosenBy = (field) => (field.type === "checkbox" || field.type === "radio" ? field.value : null);
+  const alike = (scope, name, value) =>
+    Array.from(scope.querySelectorAll(FIELDS)).filter((other) => other.name === name && chosenBy(other) === value);
+
   const place = (field) => {
     const main = document.querySelector("main");
     const form = field.form || field.closest("form");
     const scope = form || main;
-    const same = scope
-      ? Array.from(scope.querySelectorAll(FIELDS)).filter((other) => other.name === field.name)
-      : [];
-    if (!form) return JSON.stringify([null, 0, field.name, same.indexOf(field)]);
+    const value = chosenBy(field);
+    const index = scope ? alike(scope, field.name, value).indexOf(field) : -1;
+    if (!form) return JSON.stringify([null, 0, field.name, value, index]);
     const id = identity(form);
     const twins = main ? Array.from(main.querySelectorAll("form")).filter((other) => identity(other) === id) : [];
-    return JSON.stringify([id, twins.indexOf(form), field.name, same.indexOf(field)]);
+    return JSON.stringify([id, twins.indexOf(form), field.name, value, index]);
   };
 
   const find = (root, key) => {
-    const [id, twin, name, index] = JSON.parse(key);
+    const [id, twin, name, value, index] = JSON.parse(key);
     const scope =
       id === null ? root : Array.from(root.querySelectorAll("form")).filter((form) => identity(form) === id)[twin];
     if (!scope) return null;
-    const same = Array.from(scope.querySelectorAll(FIELDS)).filter((field) => field.name === name);
-    return same[index] || null;
+    return alike(scope, name, value)[index] || null;
   };
 
   const remember = (event) => {

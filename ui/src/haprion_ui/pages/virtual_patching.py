@@ -285,6 +285,7 @@ def build_router(config: Config) -> APIRouter:
             {
                 **_context(request, gate),
                 "source": existing,
+                "expected": _drawn(existing),
                 "consequence": consequence,
                 "problem": problem,
                 "certificate_job": jobs.certificate_in_flight(
@@ -313,6 +314,7 @@ def build_router(config: Config) -> APIRouter:
         source: str,
         csrf_token: Annotated[str, Form(max_length=128)],
         idempotency_key: Annotated[str, Form(max_length=64)],
+        expected: Annotated[str, Form(max_length=4096)] = "",
     ) -> Response:
         gate = admin_write_gate(config, request)
         if not isinstance(gate, AuthenticatedSession):
@@ -324,8 +326,11 @@ def build_router(config: Config) -> APIRouter:
             return PlainTextResponse("A request key is required", status_code=400)
 
         def change(switch: db.FeatureSwitch) -> list[Source]:
-            if _wanted(switch, source) is None:
+            stored = _wanted(switch, source)
+            if stored is None:
                 raise FormProblem(vpatch_form.GONE, code="expected_target_changed")
+            if _drawn(stored) != expected:
+                raise FormProblem(vpatch_form.CHANGED, code="expected_target_changed")
             left = [kept for kept in vpatch_form.sources(switch) if kept.source != source]
             if not left:
                 raise FormProblem(vpatch_form.ONLY_ONE, code="in_use")
@@ -335,7 +340,7 @@ def build_router(config: Config) -> APIRouter:
         if problem is None:
             return RedirectResponse(vpatch_form.CARD, status_code=303)
         existing = _wanted(_switch(request)[0], source)
-        if existing is None or problem.code != "operation_locked":
+        if existing is None or problem.code not in ("operation_locked", "expected_target_changed"):
             return _gone(request, str(problem))
         return _remove_page(request, gate, existing, problem=str(problem), status_code=409)
 

@@ -868,9 +868,10 @@ def _run_unit(command: list[str], refusals: Sequence[str] = ()) -> tuple[int, st
                 if not chunk:
                     break
                 kept += chunk[: max(0, DIAGNOSTICS_BYTES - len(kept))]
+                window += chunk
                 if words and not late and len(kept) >= DIAGNOSTICS_BYTES:
-                    late = _line_with(window + chunk, words)
-                window = chunk[-DIAGNOSTIC_LINE_BYTES:]
+                    late = _line_with(window, words)
+                window = window[-DIAGNOSTIC_LINE_BYTES:]
         returncode = process.wait(timeout=max(0.0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
         process.kill()

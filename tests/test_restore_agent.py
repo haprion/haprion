@@ -1484,6 +1484,26 @@ class Overwrite(AgentTest):
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.host.path("/etc/netplan/50-cloud-init.yaml").read_text(), "dhcp\n")
         self.assertEqual(self.commands("systemd-run")[-1][-2:], ["netplan", "apply"])
+        timer = f"haprion-restore-rollback-{RUN}.timer"
+        self.assertIn(["systemctl", "stop", timer], self.host.commands)
+
+    def test_half_a_copy_of_the_network_is_not_put_back(self) -> None:
+        """A disk that fills while the network is copied leaves the network as it is."""
+
+        self.apply()
+        netplan = self.host.path("/etc/netplan/50-cloud-init.yaml")
+        netplan.write_text("dhcp\n")
+
+        def full(_source: Path, destination: Path, **_: object) -> None:
+            Path(destination).mkdir(parents=True)
+            raise OSError(28, "No space left on device")
+
+        header = {"op": "network", "run": RUN, "rollback_seconds": 180}
+        with mock.patch("shutil.copytree", full):
+            self.assertFalse(self.serve(header, payload(Network.NETPLAN))["ok"])
+        self.serve({"op": "rollback", "run": RUN})
+
+        self.assertEqual(netplan.read_text(), "dhcp\n")
 
     def test_an_sshd_that_does_not_answer_at_the_end_puts_the_node_back(self) -> None:
         """Review 26-12-23, R25: that part was outside the protection."""

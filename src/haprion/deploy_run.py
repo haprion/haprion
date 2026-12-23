@@ -559,16 +559,7 @@ def run(
             # the next command would be run against a cluster nobody knows the
             # true state of.
             #
-            entry.outcome = "failed"
-            entry.error = Message(
-                code="target_not_reached",
-                message="the node reported success but is not running the target release",
-                node=node_name,
-            )
-            writer.write(
-                f"\nERROR: {node_name} reported success but is not running the target release.\n"
-                "The remaining nodes were not touched.\n"
-            )
+            _target_not_reached(writer, entry, node_name)
         else:
             entry.outcome = "updated"
             entry.verified = bool(landed)
@@ -588,7 +579,7 @@ def run(
                 # owner was given the release after it.
                 #
                 if target is not None and not _readable(status, node_name):
-                    status, _ = _await_node(
+                    status, landed = _await_node(
                         status,
                         node_name,
                         target,
@@ -600,6 +591,13 @@ def run(
                     )
                     if not _readable(status, node_name):
                         return _node_lost(writer, status, report, node_name, target)
+                    #
+                    # Back, and on the release it had before: judged as after its
+                    # trigger, and the next step stops on it.
+                    #
+                    if landed is False:
+                        _target_not_reached(writer, entry, node_name)
+                        progress = record(progress, step, failed=True)
             except StatusError as exc:
                 #
                 # The next node would otherwise be chosen from the reading
@@ -660,6 +658,22 @@ def _await_node(
         except StatusError:
             continue
     return status, _verify(status, node_name, target)
+
+
+def _target_not_reached(writer: TextIO, entry: NodeReport, node_name: str) -> None:
+    """The node answered 0 to its deploy and does not run the release; the next step stops on it."""
+
+    entry.outcome = "failed"
+    entry.verified = False
+    entry.error = Message(
+        code="target_not_reached",
+        message="the node reported success but is not running the target release",
+        node=node_name,
+    )
+    writer.write(
+        f"\nERROR: {node_name} reported success but is not running the target release.\n"
+        "The remaining nodes were not touched.\n"
+    )
 
 
 def _node_lost(

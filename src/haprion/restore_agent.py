@@ -897,6 +897,9 @@ def rollback_files(host: Host, run: str, report: Report) -> None:
     if file_state.is_dir(network_before):
         _restore_netplan(host, network_before)
         host.run(["systemd-run", *SOON, "netplan", "apply"])
+        # Armed still where the run failed before the node answered: it would
+        # put the network back once more, over whatever was done since.
+        host.run(["systemctl", "stop", f"{_unit(run, 'rollback')}.timer"], check=False)
         report.step("network", rolled_back=True)
     with tarfile.open(base / "files.tar", "r") as archive:
         members = [_inside(host, member) for member in archive.getmembers()]
@@ -1847,7 +1850,15 @@ def network(host: Host, header: dict[str, Any], payload: IO[bytes]) -> dict[str,
     before = host.path(f"{STATE}/{run}/netplan-before")
     if file_state.exists(before):
         raise Refused("this run has already changed the network once")
-    shutil.copytree(host.path(NETPLAN), before, symlinks=True)
+    #
+    # Under its name only once it is whole: a rollback empties the directory
+    # and puts back what is here, and half a copy would be half a network.
+    #
+    partial = before.with_name(f"{before.name}.partial")
+    if file_state.exists(partial):
+        shutil.rmtree(partial)
+    shutil.copytree(host.path(NETPLAN), partial, symlinks=True)
+    partial.rename(before)
     quarantine(host, NETPLAN, [item.path for item in items], run, report)
     for item in items:
         place(host, item)

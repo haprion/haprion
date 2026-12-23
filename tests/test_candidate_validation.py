@@ -385,7 +385,7 @@ class TheSandboxedCheckIsBounded(unittest.TestCase):
         flood = "head -c 100000 /dev/zero | tr '\\0' x"
         for said in (
             'msg="late" prio="Warning"',
-            'msg="late" pri\'; sleep 0.2; printf \'o="Error"',
+            "msg=\"late\" pri'; sleep 0.2; printf 'o=\"Er'; sleep 0.2; printf 'ror\"",
         ):
             with self.subTest(said=said):
                 command = ["/bin/sh", "-c", f"{flood}; printf '\\n{said}\\nmore'", "--unit=test"]

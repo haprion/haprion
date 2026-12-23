@@ -186,6 +186,9 @@ class WhatTheNodeSaidAboutItsServers(unittest.TestCase):
         self.assertFalse(server(resolution_failed=None).unresolved)
         self.assertFalse(server(status="MAINT (via web/s1)", resolution_failed=False).unresolved)
         self.assertTrue(server(resolution_failed=True).unresolved)
+        for status in ("UP", "no check"):
+            self.assertTrue(server(status=status).up)
+            self.assertFalse(server(status=status, resolution_failed=True).up)
         self.assertTrue(server(status="MAINT (resolution)").unresolved)
         drained = server(status="MAINT (resolution)", admin="drain", resolution_failed=True)
         self.assertEqual((drained.held, drained.unresolved), (True, True))

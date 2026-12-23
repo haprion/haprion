@@ -91,6 +91,12 @@ class ServerHealth:
         asked to be checked, which is not the same as a server that failed one.
         """
 
+        if self.unresolved:
+            #
+            # Two commands on the node's socket: the name can fail between
+            # `show stat`, which said UP, and `show servers state`.
+            #
+            return False
         return (self.status or "").upper().startswith(("UP", "NO CHECK"))
 
     @property

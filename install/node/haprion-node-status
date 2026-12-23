@@ -1849,7 +1849,7 @@ FORCED_DRAIN = 0x08
 # 3.4.10, 26-12-23); `show stat` says `MAINT (resolution)` for all three.
 #
 UNRESOLVED = 0x20
-ADDRESS = re.compile(r"[0-9A-Fa-f:.]{2,45}")
+SERVER_ADDRESS = re.compile(r"[0-9A-Fa-f:.]{2,45}")
 
 
 def parse_servers_state(text: str) -> dict[tuple[str, str], dict[str, Any]] | None:
@@ -1887,7 +1887,7 @@ def parse_servers_state(text: str) -> dict[tuple[str, str], dict[str, Any]] | No
                 "maint" if flags & FORCED_MAINT else "drain" if flags & FORCED_DRAIN else "ready"
             ),
             "address": (
-                row[where] if where is not None and ADDRESS.fullmatch(row[where]) else None
+                row[where] if where is not None and SERVER_ADDRESS.fullmatch(row[where]) else None
             ),
             "resolution_failed": bool(flags & UNRESOLVED),
         }

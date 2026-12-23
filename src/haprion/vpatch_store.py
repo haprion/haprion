@@ -598,12 +598,13 @@ def release_held(directory: Path = STATE) -> None:
 def drop_held(state: State, directory: Path = STATE) -> State:
     """The state with nothing held: the version came from an address the source no longer has.
 
-    *Accept* is of what its row shows, and the row shows the new address.
+    *Accept* is of what its row shows, and the row shows the new address. The
+    index is asked for whole next time: it is held again if it still has it.
     """
 
     if state.held_at is None:
         return state
-    state = nothing_held(state)
+    state = replace(nothing_held(state), etag="")
     write_state(state, directory)
     release_held(directory)
     return state

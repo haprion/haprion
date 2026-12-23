@@ -3124,7 +3124,7 @@ once if they have never been fetched.
 
 **When a version is much smaller,** with less than half the patches its source had, it is held. The source's row says
 *New rules held*, *Needs attention* lists it, and **Accept** sends it. The source may have dropped them on
-purpose, or something may be wrong there.
+purpose, or something may be wrong there. Changing the source's address drops the held version.
 
 **When a node lacks the rules,** *Needs attention* names it. The manager sends them again every
 15 minutes until the node has them. A deploy of a version that uses virtual patching is refused on a node that has no
@@ -5821,8 +5821,8 @@ box is not shown.
 - **A WAF exception** marked *Not working*.
 - **A blocklist, or a source of virtual patches,** as a warning: a version is held until somebody accepts it, the source
   has not answered for more than two intervals and at least 24 hours, nothing has ever been fetched, the manager
-  has stopped asking, the sources' patches could not be put together, or a node does not have the current ones ([Blocklists](#blocklists), [Virtual
-  patching](#virtual-patching)).
+  has stopped asking, the sources' patches could not be put together, or a node does not have the current ones
+  ([Blocklists](#blocklists), [Virtual patching](#virtual-patching)).
 - **A node backup** that is missing, old or failed.
 - **Traffic log collection** on a node that failed, has not succeeded for five minutes, or is still
   behind after five runs or with older days waiting. Catching up after a burst is left to the log page's

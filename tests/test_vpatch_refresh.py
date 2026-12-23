@@ -928,6 +928,18 @@ class AnotherAddress(Pass):
         self.assertEqual(list(self.own.glob("*.held")), [])
         self.assertEqual(self.refresh("--accept", now=NOW + 5 * HOUR)[0], exit_codes.BLOCKED)
 
+    def test_and_it_is_held_again_when_the_address_is_put_back(self) -> None:
+        vpatch_store.write_settings(wants(MAIN), self.settings)
+        self.hub.fill(3)
+        self.refresh(now=NOW + 4 * HOUR)
+        vpatch_store.write_settings(wants(MAIN, url=MIRROR, enabled=False), self.settings)
+        self.refresh(now=NOW + 5 * HOUR)
+        vpatch_store.write_settings(wants(MAIN), self.settings)
+
+        self.refresh(now=NOW + 9 * HOUR)
+
+        self.assertEqual((self.seen().held_patches, self.seen().patches), (3, 10))
+
 
 class FromOneFourOne(Pass):
     """1.4.1's one source had its files where the rules in force are."""

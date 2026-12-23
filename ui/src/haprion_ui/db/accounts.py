@@ -318,9 +318,13 @@ def revoke_session(connection: Connection[Any], token_hash: bytes) -> None:
 
 
 def change_password(
-    connection: Connection[Any], *, user_id: int, password_hash: str, keep: bytes
-) -> int:
+    connection: Connection[Any], *, user_id: int, proven: str, password_hash: str, keep: bytes
+) -> int | None:
     """Set an account's own new password and end its other sessions.
+
+    `proven` is the hash the current password was tried against. None, and
+    nothing changed, when the account has another by now: an admin's reset in
+    between is not written over (review 26-12-23, R30).
 
     The one it was changed from stays signed in; every other cookie goes, as a
     reset on the command line does, because a password is usually changed when
@@ -330,9 +334,12 @@ def change_password(
 
     with connection.cursor() as cursor:
         cursor.execute(
-            "update app_user set password_hash = %(hash)s where id = %(user_id)s",
-            {"hash": password_hash, "user_id": user_id},
+            "update app_user set password_hash = %(hash)s "
+            " where id = %(user_id)s and password_hash = %(proven)s",
+            {"hash": password_hash, "user_id": user_id, "proven": proven},
         )
+        if cursor.rowcount == 0:
+            return None
         cursor.execute(
             "update app_session set revoked_at = statement_timestamp() "
             " where user_id = %(user_id)s and token_hash <> %(keep)s and revoked_at is null",

@@ -321,6 +321,22 @@ def role_for(provider: OidcProvider, groups: list[str]) -> str | None:
     return None
 
 
+#
+# As much as the session's row takes (`app_session_id_token_shape`).
+#
+MAX_ID_TOKEN = 16384
+
+
+def kept_id_token(value: object) -> str | None:
+    """The id_token a session keeps for signing out at the provider, or None.
+
+    One the row cannot hold is left out: the person is signed in all the same,
+    and the sign-out ends the session here (review 26-12-23, R34).
+    """
+
+    return value if isinstance(value, str) and 0 < len(value) <= MAX_ID_TOKEN else None
+
+
 def end_session_url(
     found: Mapping[str, Any], provider: OidcProvider, *, id_token: str, back_to: str
 ) -> str | None:

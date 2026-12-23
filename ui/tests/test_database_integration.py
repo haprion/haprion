@@ -283,6 +283,23 @@ class ARealDatabase(unittest.TestCase):
             self.assertEqual(same and (same[0].id, same[1]), (job.id, True))
             self.assertEqual(other and (other[0].id, other[1]), (job.id, False))
             #
+            # Two calls at once are both told the key is new (review 26-12-23,
+            # R18), so the queue holds it to the digest as well.
+            #
+            for asked, answer in ((digest, job.id), (os.urandom(32), None)):
+                try:
+                    queued = db.queue_job(
+                        connection,
+                        operation="deploy",
+                        cluster="qfive",
+                        payload={},
+                        idempotency_key=key,
+                        request_digest=asked,
+                    ).id
+                except (db.ClusterBusy, db.RequestConflict):
+                    queued = None
+                self.assertEqual(queued, answer)
+            #
             # A job queued with no digest (a page's, or one from before 0110) is
             # not judged by the digest: the queue's own payload check decides.
             #
@@ -7395,8 +7412,24 @@ class AccountsFromTheWeb(unittest.TestCase):
                     expires_at=datetime.now(UTC) + timedelta(hours=1),
                 )
             connection.commit()
+            #
+            # Only over the hash the current password was tried against (review
+            # 26-12-23, R30): one an admin has reset since stays.
+            #
+            stale = db.change_password(
+                connection,
+                user_id=user_id,
+                proven=self.HASH + "y",
+                password_hash=self.HASH + "x",
+                keep=kept,
+            )
+            self.assertIsNone(stale)
             ended = db.change_password(
-                connection, user_id=user_id, password_hash=self.HASH + "x", keep=kept
+                connection,
+                user_id=user_id,
+                proven=self.HASH,
+                password_hash=self.HASH + "x",
+                keep=kept,
             )
             connection.commit()
         with self.connect() as connection, connection.cursor() as cursor:
@@ -7577,7 +7610,7 @@ class AccountsFromTheWeb(unittest.TestCase):
         ended, waited = self.sign_in_then_change(
             lambda connection: db.account_by_username(connection, "bob", share_lock=True),
             lambda connection, user_id: db.change_password(
-                connection, user_id=user_id, password_hash=self.HASH, keep=b""
+                connection, user_id=user_id, proven=self.HASH, password_hash=self.HASH, keep=b""
             ),
         )
         self.assertTrue(waited, "the change must wait for the sign-in")
@@ -9048,8 +9081,22 @@ class TheProviderRowFromTheWeb(unittest.TestCase):
 
             with self.assertRaises(db.ProviderRefused):
                 db.save_oidc_provider(connection, settings={"button_text": "Other"}, actor="alice")
+            other = {"button_text": "Other"}
+            # What was verified was these on top of another revision (26-12-23, R31).
+            with self.assertRaisesRegex(db.ProviderRefused, "by someone else"):
+                db.save_oidc_provider(
+                    connection,
+                    settings=other,
+                    actor="alice",
+                    verified=True,
+                    revision=provider.revision - 1,
+                )
             db.save_oidc_provider(
-                connection, settings={"button_text": "Other"}, actor="alice", verified=True
+                connection,
+                settings=other,
+                actor="alice",
+                verified=True,
+                revision=provider.revision,
             )
             connection.commit()
             after = self.row(connection)

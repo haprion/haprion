@@ -337,6 +337,9 @@ class Discovery(ProviderTestCase):
             "https://localhost/?a=b",
             "https:///x",
             "HTTPS://localhost/",
+            "https://[idp.example.com/",  # 26-12-23, R35: these were a 500
+            "https://idp.example.com:99999/",
+            "https://idp.example.com:port/",
         ):
             with self.subTest(issuer=issuer), self.assertRaises(oidc.OidcError):
                 oidc.issuer_url(issuer)

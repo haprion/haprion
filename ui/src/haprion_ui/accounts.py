@@ -211,8 +211,10 @@ def prove_password(
     failed_action: str,
     wrong: str,
     detail: Mapping[str, object] | None = None,
-) -> str:
-    """'' when `password` is the signed-in account's own; else why not, recorded.
+) -> tuple[str, str]:
+    """'' when `password` is the signed-in account's own, and the hash it was held to.
+
+    Why not, recorded, and no hash when it is another.
 
     Tried as a sign-in is, for this name and address: the same budgets, the
     same failure written before the hash, and the right password written as a
@@ -231,7 +233,8 @@ def prove_password(
         account = None if throttled else db.account_by_username(connection, session.username)
     if not throttled:
         if not auth.HASHING.acquire(timeout=auth.HASHING_WAIT_SECONDS):
-            return HASHING_BUSY
+            return HASHING_BUSY, ""
+        proven = ""
         try:
             throttled = count_sign_in_attempt(
                 pool, config, username=session.username, address=address
@@ -243,6 +246,7 @@ def prove_password(
                 accepted = False
             else:
                 accepted = auth.verify_password(account.password_hash, password)
+                proven = account.password_hash
         finally:
             auth.HASHING.release()
         if accepted:
@@ -251,7 +255,7 @@ def prove_password(
                     connection, username=session.username, client_ip=address, succeeded=True
                 )
                 connection.commit()
-            return ""
+            return "", proven
     with pool.connection() as connection:
         db.record_audit_event(
             connection,
@@ -265,7 +269,7 @@ def prove_password(
             },
         )
         connection.commit()
-    return "Too many failed attempts. Try again later." if throttled else wrong
+    return ("Too many failed attempts. Try again later." if throttled else wrong), ""
 
 
 def password_page(

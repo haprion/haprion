@@ -631,7 +631,11 @@ def apply_oidc(
                 verified = True
             try:
                 ended = db.save_oidc_provider(
-                    connection, settings=parsed.settings, actor=actor, verified=verified
+                    connection,
+                    settings=parsed.settings,
+                    actor=actor,
+                    verified=verified,
+                    revision=current.revision,
                 )
                 answer["sessions_ended"] += ended
             except db.ProviderRefused as error:

@@ -125,7 +125,9 @@ class SettingsOidc(LoginTestCase):
             actor: str,
             verified: bool = False,
             keep: bytes = b"",
+            revision: int | None = None,
         ) -> int:
+            self.assertEqual(revision, self.provider.revision)
             self.saved.append({**settings, "_verified": verified, "_actor": actor, "_keep": keep})
             return 0
 

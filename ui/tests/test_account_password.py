@@ -19,11 +19,16 @@ class OwnPasswordTestCase(LoginTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.changed: list[dict[str, Any]] = []
+        self.reset_meanwhile = False
         patch = mock.patch("haprion_ui.db.change_password", side_effect=self._change)
         patch.start()
         self.addCleanup(patch.stop)
 
-    def _change(self, _c: object, *, user_id: int, password_hash: str, keep: bytes) -> int:
+    def _change(
+        self, _c: object, *, user_id: int, proven: str, password_hash: str, keep: bytes
+    ) -> int | None:
+        if self.reset_meanwhile or proven != self.account.password_hash:
+            return None
         self.account = replace(self.account, password_hash=password_hash)
         others = [digest for digest in self.sessions if digest != keep]
         for digest in others:
@@ -86,6 +91,18 @@ class ChangingOnesOwnPassword(OwnPasswordTestCase):
         self.assertEqual(
             self.changed[-1]["keep"], auth.token_hash(client.cookies[auth.SESSION_COOKIE])
         )
+
+    def test_a_reset_in_between_is_not_written_over(self) -> None:
+        """Review 26-12-23, R30."""
+
+        client = self.signed_in()
+        self.reset_meanwhile = True
+
+        response = self.submit(client)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("changed by someone else", response.text)
+        self.assertNotIn("password_changed", self.audit)
 
     def test_a_wrong_current_password_is_a_failed_sign_in_and_changes_nothing(self) -> None:
         client = self.signed_in()

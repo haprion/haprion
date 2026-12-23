@@ -318,7 +318,7 @@ def build_router(config: Config) -> APIRouter:
         address = client_address(request)
         if address is None:
             return password_page(request, config, session, problem=UNKNOWN_ADDRESS, status_code=500)
-        refused = prove_password(
+        refused, proven = prove_password(
             request.app.state.pool,
             config,
             session,
@@ -339,9 +339,19 @@ def build_router(config: Config) -> APIRouter:
             ended = db.change_password(
                 connection,
                 user_id=session.user_id,
+                proven=proven,
                 password_hash=password_hash,
                 keep=auth.token_hash(token),
             )
+            if ended is None:
+                return password_page(
+                    request,
+                    config,
+                    session,
+                    problem="The password was changed by someone else in the meantime. "
+                    "Sign in again.",
+                    status_code=409,
+                )
             db.record_audit_event(
                 connection,
                 actor=session.username,
@@ -614,7 +624,7 @@ def build_router(config: Config) -> APIRouter:
                     token_hash=auth.token_hash(token),
                     user_id=account.id,
                     expires_at=expires_at,
-                    id_token=str(signed_in.get("id_token"))
+                    id_token=oidc_web.kept_id_token(signed_in.get("id_token"))
                     if provider.logout_mode == "provider"
                     else None,
                 )
@@ -672,7 +682,13 @@ def build_router(config: Config) -> APIRouter:
         with request.app.state.pool.connection() as connection:
             digest = auth.token_hash(token)
             session = db.session_by_hash(connection, digest)
-            id_token = db.session_id_token(connection, digest)
+            #
+            # Only a session that is still good signs out at the provider: an
+            # ended one may be from the provider before this one, whose token
+            # is not this one's to see (review 26-12-23, R33).
+            #
+            usable = auth.evaluate_session(session, config.session).usable
+            id_token = db.session_id_token(connection, digest) if usable else None
             provider = db.oidc_provider(connection)
             db.revoke_session(connection, digest)
             db.record_audit_event(

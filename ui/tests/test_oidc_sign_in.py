@@ -438,6 +438,30 @@ class SigningInThroughTheProvider(LoginTestCase):
         self.assertEqual(query["post_logout_redirect_uri"], ["https://manager.example.com/login"])
         self.assertEqual(self.sessions, {})
 
+    def test_a_session_already_ended_sends_nothing_to_the_provider(self) -> None:
+        """Review 26-12-23, R33: its token may be from the provider before this one."""
+
+        self.provider = replace(self.provider, logout_mode="provider")
+        client = self.client()
+        self.back(client, self.go(client))
+        token = client.cookies[auth.SESSION_COOKIE]
+        ((digest, session),) = self.sessions.items()
+        self.sessions[digest] = replace(session, revoked_at=session.created_at)
+        response = client.post(
+            "/logout", data={auth.CSRF_FIELD: auth.csrf_token(token)}, follow_redirects=False
+        )
+        self.assertEqual(response.headers["location"], "/login")
+
+    def test_a_token_too_long_to_keep_does_not_stop_the_sign_in(self) -> None:
+        """Review 26-12-23, R34: the row refused it, and the sign-in answered 500."""
+
+        self.provider = replace(self.provider, logout_mode="provider")
+        self.exchanged = {**self.exchanged, "id_token": "x" * 16385}
+        client = self.client()
+        self.back(client, self.go(client))
+        self.assertEqual(list(self.id_tokens.values()), [None])
+        self.assertEqual(len(self.sessions), 1)
+
     def test_app_sign_out_stays_here(self) -> None:
         client = self.client()
         self.back(client, self.go(client))

@@ -308,13 +308,18 @@ def write(connection: Any, the_plan: Plan, *, actor: str) -> int:
         for account in the_plan.created:
             if account.password is None:
                 raise ApplyError(f"{account.username} is new and needs a password")
-            db.create_account(
+            created = db.create_account(
                 connection,
                 username=account.username,
                 password_hash=auth.hash_password(account.password),
                 role=account.role,
                 break_glass=bool(account.break_glass),
             )
+            if not created:
+                raise ApplyError(
+                    f"{account.username} was created by someone else in the meantime; "
+                    "nothing was changed. Run it again"
+                )
             audit(
                 "account_created",
                 account.username,

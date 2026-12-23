@@ -93,8 +93,12 @@ def https_url(value: object, what: str) -> str:
 
     if not isinstance(value, str) or not value or len(value) > 2048:
         raise OidcError("bad_discovery", f"{what} is not a URL")
-    parsed = urllib.parse.urlsplit(value)
-    if parsed.scheme != "https" or not parsed.hostname:
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        port = parsed.port
+    except ValueError:  # a bracket without its other, a port that is none
+        raise OidcError("bad_discovery", f"{what} is not a URL: {value}") from None
+    if parsed.scheme != "https" or not parsed.hostname or port == 0:
         raise OidcError("bad_discovery", f"{what} is not an https URL: {value}")
     if parsed.username is not None or parsed.password is not None:
         raise OidcError("bad_discovery", f"{what} carries credentials")

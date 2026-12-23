@@ -100,8 +100,12 @@ def save_oidc_provider(
     actor: str,
     verified: bool = False,
     keep: bytes = b"",
+    revision: int | None = None,
 ) -> int:
-    """Write the settings. `verified` records, in the same statement, that the
+    """Write the settings, if they are still at `revision` when it is given: what
+    was verified is these settings on top of that one (review 26-12-23, R31).
+
+    `verified` records, in the same statement, that the
     new settings passed Verify - which is how settings are changed while
     sign-in through the provider is on, since it may only be on at a verified
     revision. The trigger raises the revision, so `revision + 1` is the one
@@ -124,9 +128,14 @@ def save_oidc_provider(
         with savepoint(connection), connection.cursor() as cursor:
             cursor.execute(
                 f"update oidc_provider set {assignments}{verification}, "  # noqa: S608 - names from OIDC_SETTINGS
-                "updated_by = %(actor)s",
-                {**settings, "actor": actor},
+                "updated_by = %(actor)s "
+                " where %(revision)s::integer is null or revision = %(revision)s",
+                {**settings, "actor": actor, "revision": revision},
             )
+            if cursor.rowcount == 0:
+                raise ProviderRefused(
+                    "The settings were changed by someone else in the meantime. Nothing was saved."
+                )
             ended = 0
             if "issuer" in settings:
                 #

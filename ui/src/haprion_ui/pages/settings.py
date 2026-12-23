@@ -1841,6 +1841,7 @@ def build_router(config: Config) -> APIRouter:
                         actor=gate.username,
                         verified=verified,
                         keep=auth.token_hash(token),
+                        revision=provider.revision,
                     )
                 except db.ProviderRefused as error:
                     connection.rollback()

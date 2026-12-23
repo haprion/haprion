@@ -190,6 +190,24 @@ class TheSessionsItEnded(unittest.TestCase):
         )
 
 
+class ANameTakenMeanwhile(unittest.TestCase):
+    def test_it_is_not_said_to_be_created(self) -> None:
+        """Review 26-12-23, R32: the insert that did nothing was audited as a creation."""
+
+        the_plan = account_apply.plan(
+            [Wanted("admin", "admin"), Wanted("new", "reader", password="long enough password")],
+            [stored("admin", break_glass=True)],
+            prune=False,
+        )
+        with (
+            mock.patch.object(db, "create_account", return_value=False),
+            mock.patch.object(db, "record_audit_event") as audit,
+            self.assertRaisesRegex(account_apply.ApplyError, "new was created by someone else"),
+        ):
+            account_apply.write(mock.Mock(), the_plan, actor="admin")
+        audit.assert_not_called()
+
+
 class TheAnswer(unittest.TestCase):
     def test_it_has_the_shape_the_contract_holds(self) -> None:
         plan = account_apply.plan(

@@ -19,7 +19,7 @@
           "time": { "$ref": "definitions.schema.json#/$defs/timestamp", "description": "Value. When the connection was accepted." },
           "inserted_at": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When the row reached the manager's database. Give it as inserted_after to read what arrived since. Null only for a row read without it." },
           "node": { "type": "string", "description": "Value. The node that took the connection." },
-          "client": { "type": "string", "description": "Value. The client's address." },
+          "client": { "type": "string", "description": "Value. The address that connected: behind a trusted proxy the proxy's, since no request was read that could name the visitor." },
           "client_port": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Value. The client's port." },
           "frontend": { "type": "string", "description": "Value. HAProxy's frontend that took the connection." },
           "vip": { "type": "string", "description": "Value. The VIP the frontend serves; empty for a frontend this installation did not generate." },

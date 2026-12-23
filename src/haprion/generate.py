@@ -131,6 +131,13 @@ PREFIX = "mgd"
 # belongs to the cluster and not to any site on it.
 #
 TRUSTED_ACL = f"{PREFIX}-trusted-proxy"
+#
+# The visitor's address behind a trusted proxy (`_visitor_rules`), for the
+# traffic record and the WAF engines. Not `txn.client`, the access rules' own:
+# that one is empty when the proxy names nobody, so that no list matches it,
+# and a log must name what it saw.
+#
+VISITOR = "var(txn.visitor)"
 NOT_LOGGED_ACL = f"{PREFIX}-not-logged"
 
 
@@ -351,7 +358,11 @@ RETRIES = 3
 # 8 (26-12-23): a host name on several ports in one pool gives every port its
 # address, where a cluster with a resolvers section gave it to the first only.
 #
-GENERATOR_LEVEL = 8
+# 9: behind a trusted proxy the traffic record carries the visitor's address
+# (`visitor`), and the WAF engines are given it, where both had the proxy's. A
+# cluster that trusts no proxy is written as before.
+#
+GENERATOR_LEVEL = 9
 
 # A second, opt-in stream. The ordinary `option httplog` output is deliberately
 # untouched: this profile applies only to the additional per-frontend log
@@ -504,6 +515,16 @@ HTTP_TRAFFIC_LOG_FORMAT = (
 #
 HTTP_TRAFFIC_LOG_FORMAT = HTTP_TRAFFIC_LOG_FORMAT.replace(
     "%(schema)[int(1)] ", "%(schema)[int(1)] %(node)H ", 1
+)
+#
+# The same on a cluster with a trusted proxy, where `client` is the proxy: who
+# asked, in a field of its own. The collector stores it as the client, the
+# address the access rules and the limits judged; `client` stays what the node
+# saw, so a receiver of the stream has both. A cluster that trusts none has the
+# record without the field: there the two are one address.
+#
+TRUSTED_TRAFFIC_LOG_FORMAT = HTTP_TRAFFIC_LOG_FORMAT.replace(
+    "%(client)ci ", f"%(client)ci %(visitor)[{VISITOR}] ", 1
 )
 #
 # A connection that failed before it carried a request (B570, B575): a TLS
@@ -855,8 +876,8 @@ def generate(
             **_path_list_files(ordered, path_lists or {}),
         },
         waf_files={
-            **_waf_files(guarded, rule_definitions or {}, waf_plugins or {}),
-            **_vpatch_files(patched),
+            **_waf_files(guarded, rule_definitions or {}, waf_plugins or {}, bool(trusted_proxies)),
+            **_vpatch_files(patched, bool(trusted_proxies)),
         },
         tls_files={tls_policy.DH_PARAMS_FILE: tls_policy.FFDHE2048} if serves_tls else {},
         dns_files=dns.files,
@@ -1482,6 +1503,7 @@ def _waf_files(
     guarded: Sequence[Proxy],
     definitions: Mapping[int, crs.Definition],
     plugins: Mapping[str, crs.Plugin],
+    trusted: bool,
 ) -> dict[str, str]:
     """`coraza.yaml` - one application per object - and the SPOE configuration."""
 
@@ -1554,12 +1576,12 @@ def _waf_files(
     return {
         "coraza.yaml": _engine_file(WAF_ENGINE_PORT, applications),
         "spoe.conf": _spoe_file(
-            WAF_SPOE_ENGINE, WAF_SPOE_GROUP, WAF_BACKEND, " exportRuleIDs=bool(true)"
+            WAF_SPOE_ENGINE, WAF_SPOE_GROUP, WAF_BACKEND, trusted, " exportRuleIDs=bool(true)"
         ),
     }
 
 
-def _vpatch_files(patched: Sequence[Proxy]) -> dict[str, str]:
+def _vpatch_files(patched: Sequence[Proxy], trusted: bool) -> dict[str, str]:
     """`vpatch.yaml` and its SPOE configuration: virtual patching, one application per object.
 
     The base settings and the refusals of what could not be read are the rule
@@ -1594,7 +1616,9 @@ def _vpatch_files(patched: Sequence[Proxy]) -> dict[str, str]:
     applications.append(_waf_application(WAF_UNKNOWN_APPLICATION, ["SecRuleEngine Off"]))
     return {
         "vpatch.yaml": _engine_file(VPATCH_ENGINE_PORT, applications),
-        "vpatch-spoe.conf": _spoe_file(VPATCH_SPOE_ENGINE, VPATCH_SPOE_GROUP, VPATCH_BACKEND),
+        "vpatch-spoe.conf": _spoe_file(
+            VPATCH_SPOE_ENGINE, VPATCH_SPOE_GROUP, VPATCH_BACKEND, trusted
+        ),
     }
 
 
@@ -1630,8 +1654,15 @@ def _engine_file(port: int, applications: Sequence[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _spoe_file(engine: str, group: str, backend: str, more: str = "") -> str:
-    """What HAProxy sends one engine, and the prefix its answer's variables get."""
+def _spoe_file(engine: str, group: str, backend: str, trusted: bool, more: str = "") -> str:
+    """What HAProxy sends one engine, and the prefix its answer's variables get.
+
+    `src-ip` is the visitor: the engine writes it on every rule it matches, and
+    a finding counts its clients by it. With a trusted proxy the connection's
+    address would make every visitor behind it one client.
+    """
+
+    source = VISITOR if trusted else "src"
 
     return _lines(
         HEADER,
@@ -1646,7 +1677,7 @@ def _spoe_file(engine: str, group: str, backend: str, more: str = "") -> str:
             f"    use-backend {backend}",
             "",
             f"spoe-message {SPOE_MESSAGE}",
-            f"    args app=var(txn.{engine}.app) id=var(txn.{engine}.request) src-ip=src "
+            f"    args app=var(txn.{engine}.app) id=var(txn.{engine}.request) src-ip={source} "
             "src-port=src_port dst-ip=dst dst-port=dst_port method=method path=path query=query version=req.ver "
             f"headers=req.hdrs body=req.body{more}",
             "",
@@ -2832,7 +2863,8 @@ def _frontend_file(
     # when traffic logging is on, and every external target either way.
     #
     structured = traffic_logging or bool(log_targets)
-    profiles = ((TRAFFIC_LOG_PROFILE, HTTP_TRAFFIC_LOG_FORMAT),) if structured else ()
+    record_format = TRUSTED_TRAFFIC_LOG_FORMAT if trusted_proxies else HTTP_TRAFFIC_LOG_FORMAT
+    profiles = ((TRAFFIC_LOG_PROFILE, record_format),) if structured else ()
     for profile, record in profiles if groups else ():
         body.extend(
             (
@@ -2925,6 +2957,7 @@ def _frontend_file(
             ),
             f"    timeout client {TIMEOUT_CLIENT}",
             *_request_id_rules(trusted_proxies),
+            *_visitor_rules(trusted_proxies),
             *_acme_rules(acme if protocol == "http" else None),
             *_hsts_rules(members, protocol),
             *_forwarded_rules(protocol, trusted_proxies),
@@ -3332,6 +3365,25 @@ def _request_id_rules(trusted_proxies: Sequence[str]) -> list[str]:
         *lines,
         f"    http-request set-var(txn.request_id) uuid(7){kept}",
         f"    http-request set-header {header} %[var(txn.request_id)]",
+    ]
+
+
+def _visitor_rules(trusted_proxies: Sequence[str]) -> list[str]:
+    """Who asked, for the traffic record and the WAF engines; nothing without a trusted proxy.
+
+    The last X-Forwarded-For element, as the access rules and the limits read
+    it. A trusted proxy that names nobody, or something that is no address, is
+    recorded itself: `set-var` keeps the first value when the header yields no
+    address (measured on 3.4.11, 26-12-24). Before any rule that can end the
+    request, so a refused one names its visitor too. The trusted proxies' acl
+    is `_request_id_rules`'.
+    """
+
+    if not trusted_proxies:
+        return []
+    return [
+        "    http-request set-var(txn.visitor) src",
+        f"    http-request set-var(txn.visitor) req.hdr_ip(X-Forwarded-For,-1) if {TRUSTED_ACL}",
     ]
 
 

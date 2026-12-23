@@ -460,6 +460,20 @@ class WhatIsWritten(unittest.TestCase):
             default_vip="main",
         )
 
+    def test_the_engines_are_given_the_visitor_behind_a_trusted_proxy(self) -> None:
+        """Every finding is counted by the address the engine was given (`src-ip`)."""
+
+        for trusted, source in (((), "src"), (("192.0.2.7/32",), "var(txn.visitor)")):
+            layer = generate(
+                [waf_object("shop", "  mode: block\n  virtual_patching: block")],
+                vips={"main": Vip(name="main", address="192.0.2.20")},
+                default_vip="main",
+                trusted_proxies=trusted,
+            )
+            for name in ("spoe.conf", "vpatch-spoe.conf"):
+                with self.subTest(trusted=trusted, name=name):
+                    self.assertIn(f" src-ip={source} src-port=", layer.waf_files[name])
+
     def test_each_engine_s_files_only_where_it_is_used(self) -> None:
         for waf, files, backends in (
             ("  mode: block", ["coraza.yaml", "spoe.conf"], ["mgd-waf-engine"]),

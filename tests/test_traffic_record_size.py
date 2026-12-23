@@ -64,6 +64,7 @@ LONGEST = {
     "bytes": 20,
     "termination": 2,
     "rule": 160,
+    "visitor": 64,
     "request_id": 128,
     "tls": generate.TRAFFIC_TLS_BYTES,
     "http": 8,
@@ -79,7 +80,7 @@ LONGEST = {
 
 class TrafficRecordSizeTests(unittest.TestCase):
     def fields(self) -> list[str]:
-        return re.findall(r"%\(([a-z_]+)\)", generate.HTTP_TRAFFIC_LOG_FORMAT)
+        return re.findall(r"%\(([a-z_]+)\)", generate.TRUSTED_TRAFFIC_LOG_FORMAT)
 
     def test_every_field_of_the_format_has_a_bound(self) -> None:
         self.assertEqual(sorted(self.fields()), sorted(LONGEST))

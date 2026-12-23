@@ -1139,6 +1139,15 @@ def _database_row(
     #
     if "rule" not in value:
         value["rule"] = ""
+    #
+    # Behind a trusted proxy the connection's address is the proxy's, and the
+    # visitor's is a field of its own: that is the client here, as it is to the
+    # access rules and the limits. Empty without a trusted proxy, and absent
+    # from a record written before; `client` is then the visitor already.
+    #
+    visitor = _address(value.get("visitor"))
+    if visitor is not None:
+        value["client"] = visitor
     identity = hashlib.sha256(cluster.encode() + b"\0" + node.encode() + b"\0" + line).digest()
     return (
         identity,
@@ -1181,6 +1190,17 @@ def _database_row(
         _matching(HTTP_VERSION, value.get("http")),
         _server_address(value.get("server_address"), value.get("server_port")),
     )
+
+
+def _address(value: Any) -> str | None:
+    """An address as HAProxy writes one, or None for anything else."""
+
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return None
 
 
 def _server_address(address: Any, port: Any) -> str | None:

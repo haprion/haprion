@@ -1440,7 +1440,7 @@ def _stick_table_problem(tokens: Sequence[str], keyword: tuple[str, ...], own: O
 
 #
 # The transaction variables the generated lines set and read: the rule that
-# decided, the host and client the traffic log records, the access path, whether
+# decided, the host and visitor the traffic log records, the access path, whether
 # a query cannot be decoded, the HSTS header the frontend writes back, the body
 # the WAF engine saw, the route the frontend chose, which a pool's path rewrite
 # asks (B585), and whether a request is the HTTP-01 challenge, which passes the
@@ -1467,6 +1467,7 @@ GENERATED_VARIABLES = frozenset(
         "txn.traffic_method",
         "txn.traffic_path",
         "txn.traffic_version",
+        "txn.visitor",
         "txn.waf_body",
     }
 )

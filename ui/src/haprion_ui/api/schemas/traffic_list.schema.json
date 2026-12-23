@@ -20,7 +20,7 @@
           "inserted_at": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When the request reached the manager's database: a minute or so after time, hours after it from a node that was behind. Give it as inserted_after to read what arrived since. Null only for a row read without it." },
           "node": { "type": "string", "description": "Value. The node that served it." },
           "request_number": { "type": "integer", "description": "Value. The node's own counter for the request." },
-          "client": { "type": "string", "description": "Value. The client's address." },
+          "client": { "type": "string", "description": "Value. The visitor's address: behind a trusted proxy the last element of X-Forwarded-For, otherwise the address that connected." },
           "method": { "type": "string", "description": "Value. The HTTP method." },
           "host": { "type": "string", "description": "Value. The Host the client asked for." },
           "path": { "type": "string", "description": "Value. The path and query the client asked for." },

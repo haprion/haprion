@@ -30,6 +30,7 @@ from pathlib import Path
 from haprion.config import Vip
 from haprion.generate import generate
 from haprion.proxy_model import load_proxy
+from haprion.traffic_collector import _TRAFFIC_COPY, _database_row
 from tests import spawned
 from tests.spawned import free_port, start_haproxy, wait_for
 from tests.test_generate_behaviour import self_signed, write_release
@@ -65,6 +66,7 @@ backends:
 TLS_LISTEN = "  certificate: site\n  redirect_http: false\n"
 UUID7 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 TRUSTED = "127.0.0.2"
+COLUMNS = tuple(name.strip() for name in _TRAFFIC_COPY.split("(", 1)[1].split(")", 1)[0].split(","))
 
 
 def id_server(port: int) -> ThreadingHTTPServer:
@@ -171,6 +173,7 @@ class TheRequestIdFollowsTheRequest(unittest.TestCase):
         host: str = "plain.example.com",
         source: str = "127.0.0.1",
         ids: tuple[str, ...] = (),
+        forwarded: tuple[str, ...] = (),
     ) -> tuple[int, str]:
         connection = HTTPConnection("127.0.0.1", self.http, timeout=5, source_address=(source, 0))
         try:
@@ -178,6 +181,8 @@ class TheRequestIdFollowsTheRequest(unittest.TestCase):
             connection.putheader("Host", host)
             for value in ids:
                 connection.putheader("X-Request-ID", value)
+            for value in forwarded:
+                connection.putheader("X-Forwarded-For", value)
             connection.endheaders()
             response = connection.getresponse()
             return response.status, response.read().decode()
@@ -266,6 +271,42 @@ class TheRequestIdFollowsTheRequest(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertRegex(str(record["request_id"]), UUID7)
         self.assertEqual(record["backend"], record["frontend"])
+
+    def test_behind_a_trusted_proxy_the_record_names_the_visitor(self) -> None:
+        """As the access rules read it; the proxy itself where it names nobody."""
+
+        for path, forwarded, visitor in (
+            ("/named", ("203.0.113.7",), "203.0.113.7"),
+            ("/last", ("203.0.113.7, 203.0.113.8",), "203.0.113.8"),
+            ("/two-headers", ("203.0.113.7", "203.0.113.8"), "203.0.113.8"),
+            ("/six", ("2001:db8::7",), "2001:db8::7"),
+            ("/nobody", (), TRUSTED),
+            ("/no-address", ("unknown",), TRUSTED),
+        ):
+            with self.subTest(path=path):
+                self.plain(path, source=TRUSTED, forwarded=forwarded)
+                record = self.record(path)
+                self.assertEqual((record["client"], record["visitor"]), (TRUSTED, visitor))
+                row = _database_row("alpha", "node-a", json.dumps(record).encode())
+                self.assertEqual(row[COLUMNS.index("client")], visitor)
+
+    def test_a_visitor_cannot_name_another_address(self) -> None:
+        self.plain("/claimed", forwarded=("203.0.113.7",))
+        record = self.record("/claimed")
+
+        self.assertEqual((record["client"], record["visitor"]), ("127.0.0.1", "127.0.0.1"))
+
+    def test_the_record_and_the_access_rule_mean_the_same_visitor(self) -> None:
+        for path, address, status in (
+            ("/let-in", "198.51.100.9", 200),
+            ("/kept-out", "203.0.113.7", 403),
+        ):
+            with self.subTest(path=path):
+                answered, _ = self.plain(
+                    path, host="locked.example.com", source=TRUSTED, forwarded=(address,)
+                )
+                self.assertEqual(answered, status)
+                self.assertEqual(self.record(path)["visitor"], address)
 
     def test_the_record_says_which_tls_version_the_client_used(self) -> None:
         for path, version, said in (

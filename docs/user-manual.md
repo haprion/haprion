@@ -2514,8 +2514,8 @@ On the object:
 
 **Haprion behind.** Entra Application Proxy and Cloudflare Tunnel run a connector inside the network, and the
 connector sends the traffic on to the cluster. Put the connector's address in the cluster's
-`trusted_proxy_cidrs` ([Optional per-cluster sections](#optional-per-cluster-sections)). The access rules and
-rate limits then see the visitor, not the connector.
+`trusted_proxy_cidrs` ([Optional per-cluster sections](#optional-per-cluster-sections)). The access rules, the
+rate limits, the traffic log and the WAF's findings then see the visitor, not the connector.
 
 **Example: authentik in front of an internal tool** (checked against 2026.8). The cluster is `alpha`, the
 proxy `status` answers `status.example.com`, authentik's server listens on `192.0.2.30:9000` and serves its
@@ -5428,6 +5428,12 @@ for. One sent by a [trusted proxy](#cluster-definitions) is kept, so the chain t
 when it came once and is 1 to 128 of the characters `A-Z a-z 0-9 . _ : = + / -`. Any other is replaced. The ID
 is not sent back to the client.
 
+**The client behind another proxy.** A request from a [trusted proxy](#cluster-definitions) is listed with the
+visitor's address, the last element of `X-Forwarded-For`: the same address the access rules, the limits and
+dynamic blocking go by, and the one the WAF's findings count. Where the proxy sends no address, the client is the
+proxy itself. A visitor who does not come through a trusted proxy cannot name another address. *Not logged from* goes
+by the connection's address, never by the header.
+
 TLS and HTTP are what the client used towards this cluster. Behind another proxy they describe that proxy's
 connection, not the visitor's. A connection that failed its TLS handshake made no request; it is under
 [*Show: Connection errors*](#connections-that-failed-before-a-request).
@@ -5595,7 +5601,9 @@ sudo haprion-cluster-settings apply -c alpha cluster.yaml --check --json
 
 **The log** is the same structured record the node's own file gets
 ([Mirroring node traffic logs](#mirroring-node-traffic-logs)), with `node`: the host name of the node
-that wrote it. A connection that failed before a request is a record of its own, marked
+that wrote it. `client` is the address that connected to the node. On a cluster with
+[trusted proxies](#cluster-definitions), the record also has `visitor`: the visitor's own address, as the
+manager's *Client* shows it. A connection that failed before a request is a record of its own, marked
 `"event": "error"`; every one is sent, also past the
 [600 a minute](#connections-that-failed-before-a-request) the manager keeps. The path is:
 

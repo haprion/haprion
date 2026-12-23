@@ -30,6 +30,7 @@ from haprion.generate import (
     HTTP_TRAFFIC_LOG_FORMAT,
     NODE_CERTIFICATE_DIR,
     TRAFFIC_LOG_PROFILE,
+    TRUSTED_TRAFFIC_LOG_FORMAT,
     WAF_BACKEND,
     GeneratorError,
     generate,
@@ -165,7 +166,7 @@ class EveryCaseMatchesItsGoldenFiles(unittest.TestCase):
         self.assertNotIn("log-profile", baseline)
         self.assertNotIn("haproxy-traffic", baseline)
         self.assertIn(f"log-profile {TRAFFIC_LOG_PROFILE}", enabled)
-        self.assertIn(f"on close format {HTTP_TRAFFIC_LOG_FORMAT}", enabled)
+        self.assertIn(f"on close format {TRUSTED_TRAFFIC_LOG_FORMAT}", enabled)
         self.assertIn("option httplog", enabled)
         #
         # The path without its query (what `%HPO` was), cut in the frontend.
@@ -174,6 +175,19 @@ class EveryCaseMatchesItsGoldenFiles(unittest.TestCase):
         self.assertIn("http-request set-var(txn.traffic_path) path,bytes(0,", enabled)
         self.assertNotIn("pathq", enabled)
         self.assertNotIn("capture request header", enabled)
+
+    def test_a_cluster_that_trusts_no_proxy_is_written_without_the_visitor(self) -> None:
+        """There `client` is the visitor: nothing to add, and nothing to publish again for."""
+
+        case = GOLDEN / "minimal"
+        text = generate(
+            objects(case),
+            **{**arguments(case), "trusted_proxies": ()},
+            traffic_logging=True,
+        ).configuration["1000-frontends.cfg"]
+
+        self.assertIn(f"on close format {HTTP_TRAFFIC_LOG_FORMAT}", text)
+        self.assertNotIn("visitor", text)
 
     def test_the_extra_log_target_speaks_the_format_rsyslog_can_tag(self) -> None:
         """`format rfc3164` makes HAProxy write a hostname before the tag.

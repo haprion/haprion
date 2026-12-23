@@ -24,6 +24,7 @@ from typing import Any
 
 from haprion import address_ranges, exit_codes
 from haprion.deploy_plan import ClusterObservation, NodeObservation, VipState
+from haprion.traffic_stream import HAPROXY_CHROOT
 
 
 class StatusError(Exception):
@@ -602,8 +603,10 @@ def traffic_stream_problem(status: Mapping[str, Any]) -> str | None:
     A node prepared by this version's step 4 keeps a traffic line only when it
     came in on HAProxy's own socket. A release an older manager published, or
     one a revert put back, logs the stream elsewhere; the node then drops it
-    until the cluster is published again, and nothing else says so. A node
-    that does not report the field, or logs no stream, says nothing.
+    until the cluster is published again, and nothing else says so. So does a
+    node that runs HAProxy 3.5 on a release whose core has no `chroot` line: one
+    a revert put back, or a node moved to 3.5 before the cluster was published.
+    A node that does not report the field, or logs no stream, says nothing.
     """
 
     stream = status.get("traffic_stream")
@@ -614,6 +617,12 @@ def traffic_stream_problem(status: Mapping[str, Any]) -> str | None:
             return (
                 "HAProxy's traffic socket is missing or open to other accounts;"
                 " run  sudo haprion-node-prepare  on the node"
+            )
+        if stream.get("found") is False:
+            return (
+                "HAProxy does not find its traffic socket from its chroot; write"
+                f"  chroot {HAPROXY_CHROOT}  under global in the cluster's core/haproxy.cfg,"
+                " then publish and deploy the cluster"
             )
         return None
     if stream.get("marked_only") is True:
@@ -640,6 +649,8 @@ def traffic_stream_unguarded(status: Mapping[str, Any]) -> str | None:
     if not isinstance(stream, Mapping):
         return None
     if stream.get("to_socket") is not True or stream.get("socket") is not True:
+        return None
+    if stream.get("found") is False:
         return None
     if stream.get("day_rule_marked_only") is False:
         return (

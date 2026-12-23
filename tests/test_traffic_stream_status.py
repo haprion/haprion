@@ -82,8 +82,10 @@ class NodeReading(unittest.TestCase):
             "frontend mgd-http\n" + line
         )
 
-    def read(self) -> dict[str, Any] | None:
-        result: dict[str, Any] | None = self.namespace["read_traffic_stream"]()
+    def read(self, worker: int | None = None) -> dict[str, Any] | None:
+        result: dict[str, Any] | None = self.namespace["read_traffic_stream"](
+            worker, self.root / "proc"
+        )
         return result
 
 
@@ -104,6 +106,7 @@ class TheNodeReadsItsRelease(NodeReading):
                 "day_rule_marked_only": True,
                 "forward_marked_only": None,
                 "socket": False,
+                "found": None,
             },
         )
         assert stream is not None
@@ -124,6 +127,7 @@ class TheNodeReadsItsRelease(NodeReading):
                 "day_rule_marked_only": None,
                 "forward_marked_only": None,
                 "socket": False,
+                "found": None,
             },
         )
         self.assertIsNone(traffic_stream_problem({"traffic_stream": stream}))
@@ -187,6 +191,46 @@ class TheNodeReadsItsRelease(NodeReading):
         stream = self.read()
         assert stream is not None
         self.assertTrue(stream["socket"])
+
+    def test_whether_haproxy_finds_it_is_read_from_its_own_root(self) -> None:
+        """3.5 without a `chroot` line runs in an empty directory of its own (2026-12-23)."""
+
+        sock = self.root / "t.sock"
+        self.release(NEW_LINE.replace(traffic_stream.TRAFFIC_LOG_SOCKET, str(sock)))
+        stream = self.read(4242)
+        assert stream is not None
+        self.assertIsNone(stream["found"], "no such process")
+
+        worker = self.root / "proc" / "4242"
+        (worker / "root").mkdir(parents=True)
+        stream = self.read(4242)
+        assert stream is not None
+        self.assertIs(stream["found"], False)
+        self.assertIn(
+            "does not find its socket",
+            self.namespace["traffic_stream_summary"](stream | {"socket": True}),
+        )
+
+        inside = worker / "root" / sock.relative_to("/")
+        inside.parent.mkdir(parents=True)
+        inside.touch()
+        stream = self.read(4242)
+        assert stream is not None
+        self.assertIs(stream["found"], True)
+
+    def test_a_node_whose_haproxy_does_not_find_it_says_the_line_to_write(self) -> None:
+        held = {
+            "to_socket": True,
+            "marked_only": True,
+            "socket": True,
+            "day_rule_marked_only": False,
+        }
+        said = traffic_stream_problem({"traffic_stream": held | {"found": False}})
+        self.assertIn("chroot /var/lib/haproxy", said or "")
+        self.assertIsNone(traffic_stream_unguarded({"traffic_stream": held | {"found": False}}))
+        for found in (True, None):
+            self.assertIsNone(traffic_stream_problem({"traffic_stream": held | {"found": found}}))
+        self.assertIsNone(traffic_stream_problem({"traffic_stream": held}))
 
     def test_the_node_names_the_socket_the_generator_logs_to(self) -> None:
         text = SCRIPT.read_text()

@@ -1510,7 +1510,9 @@ def forward_file_summary(forward: dict[str, Any]) -> str:
     return "installed"
 
 
-def runtime_info() -> tuple[bool, dict[str, Any]]:
+def runtime_info() -> tuple[bool, dict[str, Any], int | None]:
+    """Whether HAProxy answers, what is reported of it, and its worker's pid."""
+
     try:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(2.0)
@@ -1535,23 +1537,21 @@ def runtime_info() -> tuple[bool, dict[str, Any]]:
             key, value = line.split(":", 1)
             info[key.strip()] = value.strip()
 
-        return True, {
+        worker = int(info["Pid"]) if _digits(info.get("Pid", "")) else None
+        return (
+            True,
+            {
             "version": info.get("Version"),
             "uptime_sec": (
                 int(info["Uptime_sec"]) if _digits(info.get("Uptime_sec", "")) else None
             ),
-            "shared_counters": shared_counters(
-                int(info["Pid"]) if _digits(info.get("Pid", "")) else None,
-                running_release_file(),
-            ),
-        }
+            "shared_counters": shared_counters(worker, running_release_file()),
+            },
+            worker,
+        )
 
     except Exception:
-        return False, {
-            "version": None,
-            "uptime_sec": None,
-            "shared_counters": None,
-        }
+        return False, {"version": None, "uptime_sec": None, "shared_counters": None}, None
 
 
 #
@@ -1622,7 +1622,34 @@ def marked_only(path: Path) -> bool | None:
     return TRAFFIC_MARK_CONDITION.search(text) is not None
 
 
-def read_traffic_stream() -> dict[str, Any] | None:
+def finds_socket(worker: int | None, proc: Path) -> bool | None:
+    """Whether the running HAProxy finds TRAFFIC_SOCKET by its path; None when it cannot be told.
+
+    Looked up from the worker's own root, which is what its chroot is: 3.5
+    without a `chroot` line runs in an empty directory of its own, and logs to
+    a path that is not there with nothing but a line on its standard error
+    (measured 2026-12-23, 3.5.2).
+    """
+
+    if worker is None:
+        return None
+    root = proc / str(worker) / "root"
+    try:
+        root.stat()
+    except OSError:
+        return None
+    try:
+        (root / TRAFFIC_SOCKET.relative_to("/")).stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return None
+    return True
+
+
+def read_traffic_stream(
+    worker: int | None = None, proc: Path = Path("/proc")
+) -> dict[str, Any] | None:
     """Where the release logs the traffic stream and whether rsyslog here takes it; null for none.
 
     `to_socket`: every structured `log` line names HAProxy's own socket.
@@ -1635,6 +1662,8 @@ def read_traffic_stream() -> dict[str, Any] | None:
     `socket`: the socket is there for HAProxy alone and HAProxy's chroot
     reaches it through the link step 4 makes, as `haprion-pull-deploy` checks
     before it takes a release.
+    `found`: the HAProxy that runs finds it (`finds_socket`), null when that
+    could not be asked.
     """
 
     files = [
@@ -1663,6 +1692,7 @@ def read_traffic_stream() -> dict[str, Any] | None:
         "day_rule_marked_only": day_rule,
         "forward_marked_only": forward,
         "socket": ready,
+        "found": finds_socket(worker, proc),
     }
 
 
@@ -1674,6 +1704,8 @@ def traffic_stream_summary(stream: dict[str, Any] | None) -> str:
     if stream["to_socket"]:
         if not stream["socket"]:
             return "DROPPED: HAProxy's socket is missing"
+        if stream["found"] is False:
+            return "DROPPED: HAProxy does not find its socket from its chroot"
         if stream["day_rule_marked_only"] is False:
             return (
                 "to HAProxy's socket; the day file's rule also takes lines from other"
@@ -2505,7 +2537,7 @@ try:
 except Exception:
     ip_nonlocal_bind = None
 
-stats_ok, runtime = runtime_info()
+stats_ok, runtime, worker = runtime_info()
 runtime_stats = runtime_stat()
 frontends = None if runtime_stats is None else runtime_stats["frontends"]
 servers = None if runtime_stats is None else runtime_stats["servers"]
@@ -2563,7 +2595,7 @@ result: dict[str, Any] = {
     "packages": read_packages(),
     "log_forwarding": read_log_forwarding(),
     "forward_file": read_forward_file(),
-    "traffic_stream": read_traffic_stream(),
+    "traffic_stream": read_traffic_stream(worker),
     "wildcard_listeners": read_wildcard_listeners(),
 }
 

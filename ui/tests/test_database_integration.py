@@ -14220,6 +14220,210 @@ class TheWafMatchesStoredBeforeTheMaskingAreMasked(unittest.TestCase):
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")
+class TheRestoreCheckComparesEveryTable(unittest.TestCase):
+    """Review 26-12-23, R2: the weekly check compared six named tables, and the
+    drafts, the saved changes and most of what the database holds were not
+    among them. `do_verify_restore` itself, against a dump of a real schema."""
+
+    NAME = "haprion_restore_check_r2"
+    REPOSITORY = Path(__file__).resolve().parents[2]
+
+    def setUp(self) -> None:
+        self.bindir = os.environ["HAPRION_UI_TEST_PG_BINDIR"]
+        self.socket = os.environ["HAPRION_UI_TEST_DATABASE_SOCKET"]
+        self.role = os.environ["HAPRION_UI_TEST_MIGRATION_ROLE"]
+        self.directory = Path(tempfile.mkdtemp(prefix="restore-check-"))
+        self.addCleanup(shutil.rmtree, self.directory)
+        for name in (self.NAME, f"{self.NAME}_restorecheck"):
+            self.superuser(f'drop database if exists "{name}"')
+            self.addCleanup(self.superuser, f'drop database if exists "{name}" with (force)')
+        self.superuser(f'create database "{self.NAME}" owner "{self.role}"')
+        with psycopg.connect(f"dbname={self.NAME} host={self.socket}", autocommit=True) as c:
+            c.execute("create extension pg_trgm")
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=self.REPOSITORY / "ui",
+            env={
+                **os.environ,
+                "HAPRION_UI_DATABASE_URL": (
+                    f"postgresql+psycopg://{self.role}@/{self.NAME}?host={self.socket}"
+                ),
+            },
+            check=True,
+            capture_output=True,
+        )
+        with self.connection() as connection:
+            connection.execute(
+                "insert into app_user (username, password_hash, role, break_glass)"
+                " values ('admin', %s, 'admin', true)",
+                (TheBackupsHashCheck.HASH,),
+            )
+            shop = {
+                "cluster": "alpha",
+                "object_id": "shop",
+                "base_version": 7,
+                "base_hash": "a" * 40,
+                "updated_by": "admin",
+                "base_document": "name: shop\n",
+            }
+            db.save_change(
+                connection,
+                **shop,  # type: ignore[arg-type]
+                yaml="name: shop\ndescription: saved\n",
+                saved_revision=None,
+                draft_revision=None,
+            )
+            db.save_draft(
+                connection,
+                **shop,  # type: ignore[arg-type]
+                yaml="name: shop\ndescription: draft\n",
+                expected_revision=None,
+            )
+            db.save_cluster_change(
+                connection,
+                cluster="alpha",
+                kind="network",
+                document="sources: []\n",
+                base_hash="b" * 40,
+                updated_by="admin",
+                expected_revision=None,
+            )
+        self.dump = self.directory / "haprion-20261223.dump"
+        subprocess.run(  # noqa: S603 - the server's own pg_dump, fixed arguments
+            [f"{self.bindir}/pg_dump", "-h", self.socket, "-U", self.role, "-d", self.NAME]
+            + ["--format=custom", f"--file={self.dump}"],
+            check=True,
+            capture_output=True,
+        )
+
+    def superuser(self, statement: str) -> None:
+        with psycopg.connect(DSN, autocommit=True) as connection:
+            connection.execute(statement)
+
+    def connection(self) -> psycopg.Connection:
+        return psycopg.connect(f"dbname={self.NAME} host={self.socket} user={self.role}")
+
+    def work(self, database: str) -> tuple[Any, ...]:
+        """Everything the database holds of work nobody has published."""
+
+        with psycopg.connect(f"dbname={database} host={self.socket} user={self.role}") as c:
+            return (
+                c.execute("select * from proxy_draft order by object_id, stage").fetchall(),
+                c.execute("select * from cluster_change order by cluster, kind").fetchall(),
+            )
+
+    def verify(self, meddle: str = "") -> subprocess.CompletedProcess[str]:
+        """The check; `meddle` is run in the scratch database once it is restored."""
+
+        source = (self.REPOSITORY / "install/platform/bin/haprion-backup").read_text()
+
+        def function(name: str) -> str:
+            found = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", source, re.M | re.S)
+            if found is None:
+                self.fail(f"haprion-backup has no {name}")
+            return found.group(0)
+
+        program = (
+            "set -Eeuo pipefail\n"
+            'log() { echo "$*"; }; warn() { echo "WARNING: $*" >&2; }; step_log() { :; }\n'
+            'die() { echo "ERROR: $*" >&2; exit 1; }\n'
+            f"DB_NAME={self.NAME}\nDB_ROLE={self.role}\nDUMP_DIR={self.directory}\n"
+            f"daily_dumps() {{ echo {self.dump.name}; }}\n"
+            # What a restore of this schema does is ADumpFromBeforeTheHead's.
+            "restore_takes() { :; }\n"
+            # Nothing runs as postgres: this account is the server's superuser.
+            'sudo() { shift 2; "$@" || return; [[ "$1" != pg_restore || -z "$MEDDLE" ]]'
+            f' || psql -qtAX -v ON_ERROR_STOP=1 -d {self.NAME}_restorecheck -c "$MEDDLE"; }}\n'
+            + "".join(
+                re.search(rf"^{name}\(\) .*\n", source, re.M).group(0)  # type: ignore[union-attr]
+                for name in ("counted", "psql_as", "psql_scratch")
+            )
+            + "".join(
+                function(name)
+                for name in (
+                    "restored_counts",
+                    "archive_counts",
+                    "same_counts",
+                    "restore_brought_back",
+                    "archive_local_hash",
+                    "restored_hash_intact",
+                    "do_verify_restore",
+                )
+            )
+            + "do_verify_restore\n"
+        )
+        return subprocess.run(  # noqa: S603 - fixed program
+            ["/bin/bash", "-c", program],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                **os.environ,
+                "PATH": f"{self.bindir}:{os.environ['PATH']}",
+                "PGHOST": self.socket,
+                "PGDATABASE": "postgres",
+                "PGOPTIONS": "-c client_min_messages=warning",
+                "MEDDLE": meddle,
+            },
+        )
+
+    def test_a_sound_dump_passes_with_every_table_counted(self) -> None:
+        with self.connection() as connection:
+            tables = _first(
+                connection.execute(
+                    "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace"
+                    " where c.relkind = 'r' and n.nspname = 'public'"
+                )
+            )
+
+        done = self.verify()
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertGreater(tables, 50)
+        self.assertIn(f"ok       {tables} tables, ", done.stdout)
+        self.assertEqual(done.stderr, "")
+
+    def test_work_nobody_has_published_missing_from_the_restore_fails_it(self) -> None:
+        for table, meddle, said in (
+            (
+                "proxy_draft",
+                "delete from proxy_draft where stage = 'draft'",
+                "archive 2, restored 1",
+            ),
+            ("cluster_change", "delete from cluster_change", "archive 1, restored 0"),
+            ("path_list", "drop table path_list cascade", "archive 0, restored none"),
+        ):
+            with self.subTest(table=table):
+                done = self.verify(meddle)
+
+                self.assertEqual(done.returncode, 1)
+                self.assertEqual(
+                    done.stderr.splitlines(),
+                    [
+                        f"WARNING:   DIFFERS  public.{table}: {said}",
+                        "ERROR: the restore does not match the archive",
+                    ],
+                )
+
+    def test_unpublished_work_comes_back_as_it_was(self) -> None:
+        """Text, step, ID, revision and what it was based on, in both tables."""
+
+        scratch = f"{self.NAME}_restorecheck"
+        self.superuser(f'create database "{scratch}" owner "{self.role}"')
+        subprocess.run(  # noqa: S603 - the server's own pg_restore, fixed arguments
+            [f"{self.bindir}/pg_restore", "-h", self.socket, "-d", scratch, "--exit-on-error"]
+            + [str(self.dump)],
+            check=True,
+            capture_output=True,
+        )
+
+        before = self.work(self.NAME)
+
+        self.assertEqual([len(rows) for rows in before], [2, 1])
+        self.assertEqual(self.work(scratch), before)
+
+
+@unittest.skipUnless(DSN, "run through ui/tools/test-database")
 class ADumpFromBeforeTheHead(unittest.TestCase):
     """Review 26-10-29, A1/B1: a dump from before 0102 stopped `restore` on 03-verify.
 

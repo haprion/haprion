@@ -102,27 +102,31 @@ psql_as()      { psql -U "$DB_ROLE" -qtAX -v ON_ERROR_STOP=1 "$@"; }
 psql_scratch() { sudo -u postgres psql -qtAX -v ON_ERROR_STOP=1 "$@"; }
 
 #
-# The tables whose contents are the reason this database is backed up at all.
-# Named rather than discovered, so a restore that silently produced an empty
-# schema cannot pass by matching zero against zero.
+# How many rows a restored database holds in each of its tables, one
+# `<schema>.<table>=<rows>` per line, sorted. Every table there is, a day's
+# partition too: a list of the ones worth checking is a list a new table is
+# forgotten in, as the drafts and saved changes were (review 26-12-23, R2). The
+# names are quoted as COPY quotes them, so they compare with the archive's.
 #
-TABLES=(alembic_version app_user app_session audit_event login_attempt job)
-
-#
-# `how` is the name of one of the two functions above, so the caller states
-# which identity is asking rather than this guessing from the database name.
-#
-row_counts() {
-    local how="$1" database="$2" table
-    for table in "${TABLES[@]}"; do
-        printf '%s=%s\n' "$table" "$("$how" -d "$database" -c "select count(*) from ${table}")"
-    done
+restored_counts() {
+    psql_scratch -d "$1" <<'SQL' | LC_ALL=C sort
+select format('%I.%I', n.nspname, c.relname) || '=' ||
+       (xpath('/row/rows/text()',
+              query_to_xml(format('select count(*) as rows from %I.%I', n.nspname, c.relname),
+                           false, true, '')))[1]::text
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+ where c.relkind = 'r'
+   and n.nspname not in ('pg_catalog', 'information_schema')
+   and n.nspname not like 'pg\_%';
+SQL
 }
 
 #
-# How many rows the archive itself holds per table, read from its data section
-# without a database. COPY's text format writes one line per row - a newline in
-# a value is escaped as `\n` - so the lines between `COPY` and `\.` are the rows.
+# How many rows the archive itself holds per table, in the same form, read from
+# its data section without a database. COPY's text format writes one line per
+# row - a newline in a value is escaped as `\n` - so the lines between `COPY`
+# and `\.` are the rows, whatever they begin with.
 #
 # This, and not the live database, is what a restore is measured against. The
 # live tables move on after the dump: a sign-in adds a session and an audit
@@ -131,13 +135,37 @@ row_counts() {
 # (2026-09-20: job live 59, restored 63) while the restore was perfect.
 #
 archive_counts() {
-    local archive="$1" table
-    for table in "${TABLES[@]}"; do
-        printf '%s=%s\n' "$table" "$(
-            pg_restore --data-only --table="$table" --file=- "$archive" \
-                | awk '/^COPY /{rows=1; next} /^\\\.$/{rows=0} rows{count++} END{print count+0}'
-        )"
-    done
+    pg_restore --data-only --file=- "$1" \
+        | awk '
+            rows && /^\\\.$/ { rows = 0; next }
+            rows { count[table]++; next }
+            /^COPY / { table = $2; count[table] += 0; rows = 1 }
+            END { for (table in count) print table "=" count[table] }' \
+        | LC_ALL=C sort
+}
+
+#
+# Whether two such lists are the same, table by table: a table in one of them
+# only is a difference as much as a count that is not the same.
+#
+same_counts() {
+    local expected="$1" restored="$2" differences line
+    if [[ "$expected" == "$restored" ]]; then
+        log "  ok       $(counted "$(grep -c = <<<"$expected")" table), $(counted \
+            "$(awk -F= '{ rows += $NF } END { printf "%.0f", rows }' <<<"$expected")" row): each table as the archive holds it"
+        return
+    fi
+    differences="$(awk -F= '
+        { seen[$1] = 1; if (side == 1) archive[$1] = $2; else restored[$1] = $2 }
+        END {
+            for (table in seen) {
+                from = (table in archive) ? archive[table] : "none"
+                to = (table in restored) ? restored[table] : "none"
+                if (from != to) print "  DIFFERS  " table ": archive " from ", restored " to
+            }
+        }' side=1 <(printf '%s\n' "$expected") side=2 <(printf '%s\n' "$restored") | LC_ALL=C sort)"
+    while IFS= read -r line; do warn "$line"; done <<<"$differences"
+    return 1
 }
 
 #
@@ -197,7 +225,7 @@ schema_plan() {
 #
 restore_brought_back() {
     local restored="$1"
-    [[ "$(grep '^alembic_version=' <<<"$restored" | cut -d= -f2)" == 1 ]] \
+    [[ "$(grep '^public\.alembic_version=' <<<"$restored" | cut -d= -f2)" == 1 ]] \
         || die "the restored database holds no schema version; the restore brought nothing back"
 }
 
@@ -478,27 +506,10 @@ do_verify_restore() {
     log "  ok       restored without error"
 
     step_log "Comparing what came out with what the archive holds"
-    local expected restored live mismatch=0
+    local expected restored mismatch=0
     expected="$(archive_counts "$archive")"
-    restored="$(row_counts psql_scratch "$scratch")"
-    #
-    # Live is shown beside it, not compared: it says how far the installation
-    # has moved since the dump, which is worth seeing and is not a fault.
-    #
-    live="$(row_counts psql_as "$DB_NAME")"
-    local line table expected_count restored_count live_count
-    while IFS= read -r line; do
-        table="${line%%=*}"
-        expected_count="${line#*=}"
-        restored_count="$(grep "^${table}=" <<<"$restored" | cut -d= -f2)"
-        live_count="$(grep "^${table}=" <<<"$live" | cut -d= -f2)"
-        if [[ "$expected_count" == "$restored_count" ]]; then
-            log "  ok       ${table}: ${restored_count}  (live now ${live_count})"
-        else
-            warn "  DIFFERS  ${table}: archive ${expected_count}, restored ${restored_count}"
-            mismatch=1
-        fi
-    done <<<"$expected"
+    restored="$(restored_counts "$scratch")"
+    same_counts "$expected" "$restored" || mismatch=1
 
     restore_brought_back "$restored"
 

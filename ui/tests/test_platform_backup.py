@@ -24,38 +24,30 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "install/platform/bin/haprion-backup"
 
 #
-# What `pg_restore --data-only --table=<t> --file=-` writes: a header, one COPY
-# block, one line per row, and the `\.` terminator. A value with a newline in it
+# What `pg_restore --data-only --file=-` writes: a header, and for each table a
+# COPY block, one line per row, and the `\.` terminator. A value with a newline in it
 # is escaped by COPY, so it is still one line; a value that is the two characters
-# backslash-dot is escaped as `\\.` and must not end the block.
+# backslash-dot is escaped as `\\.` and must not end the block, and a row that
+# begins with COPY does not begin another.
 #
 FAKE_PG_RESTORE = r"""#!/bin/sh
-table=""
-for argument in "$@"; do
-    case "$argument" in --table=*) table="${argument#--table=}" ;; esac
-done
 line() { printf '%s\n' "$1"; }
 line "--"
 line "-- PostgreSQL database dump"
 line "SET statement_timeout = 0;"
-case "$table" in
-    job)
-        line 'COPY public.job (id, result) FROM stdin;'
-        line '1	r'
-        line '2	two\nlines'
-        line '3	\\.'
-        line '\.'
-        ;;
-    app_user)
-        line 'COPY public.app_user (id) FROM stdin;'
-        line '1'
-        line '\.'
-        ;;
-    *)
-        line "COPY public.$table (id) FROM stdin;"
-        line '\.'
-        ;;
-esac
+line 'COPY public.job (id, result) FROM stdin;'
+line '1	r'
+line '2	two\nlines'
+line '3	\\.'
+line 'COPY public.app_user (id) FROM stdin;'
+line '\.'
+line ''
+line 'COPY public.app_user (id) FROM stdin;'
+line '1'
+line '\.'
+line 'COPY public.proxy_draft (id) FROM stdin;'
+line '\.'
+line "SELECT pg_catalog.setval('public.job_id_seq', 3, true);"
 line "-- dump complete"
 """
 
@@ -100,7 +92,6 @@ class TheRestoreCheck(unittest.TestCase):
             fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
             program = (
                 "set -Eeuo pipefail\n"
-                "TABLES=(app_user app_session audit_event login_attempt job)\n"
                 + function("archive_counts", self.source)
                 + "archive_counts /nonexistent.dump\n"
             )
@@ -114,16 +105,55 @@ class TheRestoreCheck(unittest.TestCase):
 
         self.assertEqual(
             result.stdout.splitlines(),
-            ["app_user=1", "app_session=0", "audit_event=0", "login_attempt=0", "job=3"],
+            ["public.app_user=1", "public.job=4", "public.proxy_draft=0"],
         )
 
-    def test_the_restore_is_compared_with_the_archive_and_live_is_only_shown(self) -> None:
+    def compared(self, expected: str, restored: str) -> subprocess.CompletedProcess[str]:
+        program = (
+            "set -Eeuo pipefail\n"
+            'log() { echo "$*"; }; warn() { echo "WARNING: $*" >&2; }\n'
+            + re.search(r"^counted\(\) .*\n", self.source, re.M).group(0)  # type: ignore[union-attr]
+            + function("same_counts", self.source)
+            + 'mismatch=0; same_counts "$1" "$2" || mismatch=1; echo "mismatch=$mismatch"\n'
+        )
+        return subprocess.run(  # noqa: S603 - fixed program
+            ["/bin/bash", "-c", program, "bash", expected, restored],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+    def test_equal_counts_are_one_line_with_the_totals(self) -> None:
+        counts = "public.app_user=1\npublic.job=12\npublic.proxy_draft=0"
+
+        done = self.compared(counts, counts)
+
+        self.assertIn("3 tables, 13 rows", done.stdout)
+        self.assertIn("mismatch=0", done.stdout)
+        self.assertEqual(done.stderr, "")
+
+    def test_a_count_that_differs_and_a_table_on_one_side_only_are_named(self) -> None:
+        done = self.compared(
+            "public.app_user=1\npublic.cluster_change=2\npublic.job=12",
+            "public.app_user=1\npublic.job=11\npublic.other=0",
+        )
+
+        self.assertIn("mismatch=1", done.stdout)
+        self.assertEqual(
+            done.stderr.splitlines(),
+            [
+                "WARNING:   DIFFERS  public.cluster_change: archive 2, restored none",
+                "WARNING:   DIFFERS  public.job: archive 12, restored 11",
+                "WARNING:   DIFFERS  public.other: archive none, restored 0",
+            ],
+        )
+
+    def test_the_restore_is_compared_with_the_archive_and_never_with_live(self) -> None:
         verify = function("do_verify_restore", self.source)
 
         self.assertIn('expected="$(archive_counts "$archive")"', verify)
-        self.assertIn('done <<<"$expected"', verify)
-        self.assertIn('"$expected_count" == "$restored_count"', verify)
-        self.assertNotIn('"$live_count" == "$restored_count"', verify)
+        self.assertIn('restored="$(restored_counts "$scratch")"', verify)
+        self.assertNotIn("psql_as", verify)
         self.assertIn('die "the restore does not match the archive"', verify)
 
 
@@ -149,17 +179,16 @@ class ANewInstallationIsBackedUpBeforeItHasAnAccount(unittest.TestCase):
         )
 
     def test_a_restore_with_the_version_and_no_account_is_proven(self) -> None:
-        done = self.brought_back("alembic_version=1\napp_user=0\njob=0")
+        done = self.brought_back("public.alembic_version=1\npublic.app_user=0")
         self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_a_restore_without_the_version_brought_nothing_back(self) -> None:
-        done = self.brought_back("alembic_version=0\napp_user=0\njob=0")
+        done = self.brought_back("public.alembic_version=0\npublic.app_user=0")
         self.assertEqual(done.returncode, 1)
         self.assertIn("brought nothing back", done.stderr)
 
-    def test_the_version_is_counted_and_an_account_is_not_required(self) -> None:
+    def test_an_account_is_not_required(self) -> None:
         source = SCRIPT.read_text()
-        self.assertIn("TABLES=(alembic_version ", source)
         self.assertNotIn("holds no accounts", source)
 
 

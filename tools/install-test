@@ -4518,13 +4518,10 @@ def failed_activation_then_failed_restore(
 # package is upgraded. The package's postinst reloads HAProxy
 # (`invoke-rc.d haproxy reload`), which starts a worker that holds no drain;
 # the node's drop-in runs `haprion-server-state after-reload` after the unit's
-# own `ExecReload` lines to put it back. The two packages are the PPA's files
-# for the same Ubuntu series (so this runs on ubuntu26.04): 3.4.9 is not what the
-# repository's index offers any more, hence the files from its pool.
+# own `ExecReload` lines to put it back. The upgrade is the move from 3.4 to
+# 3.5, with the newest 3.4 the repository's index offers: files named by
+# version leave its pool with every new release (26-12-23).
 #
-HAPROXY_POOL = "https://ppa.launchpadcontent.net/vbernat/haproxy-3.4/ubuntu/pool/main/h/haproxy"
-HAPROXY_BEFORE = "3.4.9-1ppa1~resolute"
-HAPROXY_AFTER = "3.4.10-1ppa1~resolute"
 MOVE_HEADING = "#### Moving from HAProxy 3.4 to 3.5"
 #
 # The admin socket asked from a node: the answer to one command.
@@ -4552,12 +4549,6 @@ def drain_steps(scenario: Scenario) -> None:
 
     run = scenario.run
     step = scenario.step
-    if run.distribution.name != "ubuntu26.04":
-        step(
-            "skipped: the packages are the Ubuntu PPA's; run it with --distribution ubuntu26.04",
-            str,
-        )
-        return
 
     def ask(role: str, command: str) -> str:
         _, answer = run.on(
@@ -4597,35 +4588,44 @@ def drain_steps(scenario: Scenario) -> None:
             if isinstance(node.get("status"), dict)
         }
 
-    def installed() -> None:
+    def reading(role: str) -> dict[str, Any]:
+        nodes = run.status()["result"]["nodes"]
+        found: dict[str, Any] = next(node["status"] for node in nodes if node["name"] == role)
+        return found
+
+    def shares_counters_again(role: str) -> None:
+        """The other branch's counters file is gone, and the next reload makes a new one."""
+
+        run.on(role, "test ! -e /run/haproxy/stats.shm && systemctl reload haproxy")
+        if reading(role)["runtime"]["shared_counters"] is not True:
+            raise Failed(f"{role}: the counters are not shared after the next reload")
+
+    def back_on_the_branch_before() -> None:
+        """Installed with 3.5, each node goes back as the manual says a machine does."""
+
         for role in NODES:
             run.on(role, "rm -f /usr/sbin/policy-rc.d")
             run.on(
                 role,
-                "export DEBIAN_FRONTEND=noninteractive && apt-get update -q "
-                "&& apt-get install -y -q --no-install-recommends curl ca-certificates",
+                "cd /etc/apt && sed -i 's/3\\.5/3.4/g' sources.list.d/haproxy-3.5.sources"
+                " preferences.d/haproxy-3.5.pref"
+                " && mv sources.list.d/haproxy-3.5.sources sources.list.d/haproxy-3.4.sources"
+                " && mv preferences.d/haproxy-3.5.pref preferences.d/haproxy-3.4.pref"
+                " && echo 'APT::Get::Assume-Yes \"true\";' > apt.conf.d/99install-test",
             )
-            for version in (HAPROXY_BEFORE, HAPROXY_AFTER):
-                run.on(
-                    role,
-                    f"curl -fsSL -o /root/haproxy_{version}.deb "
-                    f"{HAPROXY_POOL}/haproxy_{version}_amd64.deb",
-                )
             run.on(
                 role,
-                "export DEBIAN_FRONTEND=noninteractive && apt-get install -y -q "
-                f"--allow-downgrades /root/haproxy_{HAPROXY_BEFORE}.deb && systemctl restart haproxy",
+                "export DEBIAN_FRONTEND=noninteractive; apt-get update -q"
+                " && version=$(apt-cache madison haproxy | awk '$3 ~ /^3[.]4[.]/ {print $3; exit}')"
+                ' && apt install --allow-downgrades "haproxy=$version"',
             )
             _, version = run.on(role, "haproxy -v | head -1")
-            if "3.4.9" not in version:
-                raise Failed(f"{role} runs {version.strip()}, not 3.4.9")
-            code, _ = run.on(role, "test -e /usr/sbin/policy-rc.d", check=False)
-            if code == 0:
-                raise Failed(
-                    f"{role} still has /usr/sbin/policy-rc.d: invoke-rc.d would not reload"
-                )
+            if "version 3.4." not in version:
+                raise Failed(f"{role} runs {version.strip()}, not 3.4")
+            shares_counters_again(role)
+            print(f"({role}: {version.split()[2]})", end=" ")
 
-    step("HAProxy 3.4.9 on both nodes, and no policy-rc.d to stop the package's reload", installed)
+    step("back to HAProxy 3.4 on both nodes, as the manual says", back_on_the_branch_before)
 
     def line_after_the_packages() -> None:
         for role in NODES:
@@ -4649,52 +4649,11 @@ def drain_steps(scenario: Scenario) -> None:
 
     step("a server put in drain through the manager, on both nodes", drained)
 
-    def upgraded() -> None:
-        for role in NODES:
-            before = worker(role)
-            run.on(
-                role,
-                "export DEBIAN_FRONTEND=noninteractive && apt-get install -y -q "
-                f"/root/haproxy_{HAPROXY_AFTER}.deb",
-            )
-            _, version = run.on(role, "haproxy -v | head -1")
-            if "3.4.10" not in version:
-                raise Failed(f"{role} runs {version.strip()}, not 3.4.10")
-            after = worker(role)
-            if after == before:
-                raise Failed(
-                    f"{role}: the upgrade did not replace the worker ({before}); not a test"
-                )
-            if admin_flags(role) != 8:
-                raise Failed(f"{role}: the drain did not survive the upgrade ({admin_flags(role)})")
-            print(f"({role}: worker {before} -> {after})", end=" ")
-        if unapplied() != {role: {} for role in NODES}:
-            raise Failed(f"the status reports lost states after the upgrade: {unapplied()}")
-
-    step("haproxy 3.4.9 -> 3.4.10 with apt: the worker is replaced, the drain is kept", upgraded)
-
-    def reading(role: str) -> dict[str, Any]:
-        nodes = run.status()["result"]["nodes"]
-        found: dict[str, Any] = next(node["status"] for node in nodes if node["name"] == role)
-        return found
-
     def moved() -> None:
         """The manual's own commands for the move to 3.5, on each node in turn (2026-12-23)."""
 
         commands = " && ".join(manual_move())
         for role in NODES:
-            #
-            # The node was installed with 3.5's files; they are made what a node
-            # on 3.4 has.
-            #
-            run.on(
-                role,
-                "cd /etc/apt && sed -i 's/3\\.5/3.4/g' sources.list.d/haproxy-3.5.sources"
-                " preferences.d/haproxy-3.5.pref"
-                " && mv sources.list.d/haproxy-3.5.sources sources.list.d/haproxy-3.4.sources"
-                " && mv preferences.d/haproxy-3.5.pref preferences.d/haproxy-3.4.pref"
-                " && echo 'APT::Get::Assume-Yes \"true\";' > apt.conf.d/99install-test",
-            )
             before = worker(role)
             run.on(
                 role,
@@ -4709,9 +4668,7 @@ def drain_steps(scenario: Scenario) -> None:
                 raise Failed(f"{role}: the drain did not survive the move ({admin_flags(role)})")
             if reading(role)["traffic_stream"]["found"] is not True:
                 raise Failed(f"{role}: HAProxy 3.5 does not find the traffic log's socket")
-            run.on(role, "test ! -e /run/haproxy/stats.shm && systemctl reload haproxy")
-            if reading(role)["runtime"]["shared_counters"] is not True:
-                raise Failed(f"{role}: the counters are not shared after the next reload")
+            shares_counters_again(role)
             print(f"({role}: {version.split()[2]})", end=" ")
         if unapplied() != {role: {} for role in NODES}:
             raise Failed(f"the status reports lost states after the move: {unapplied()}")
@@ -4719,7 +4676,7 @@ def drain_steps(scenario: Scenario) -> None:
         if "RESULT: OK" not in output:
             raise Failed(f"a deploy to nodes on 3.5 did not succeed:\n{output}")
 
-    step("haproxy 3.4.10 -> 3.5 with the manual's commands, one node at a time", moved)
+    step("HAProxy 3.4 -> 3.5 with the manual's commands: the drain is kept", moved)
 
     def lost() -> None:
         ask(NODES[1], f"set server web/{shop_server(NODES[1])[0]} state ready")

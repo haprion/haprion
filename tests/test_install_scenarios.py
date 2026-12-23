@@ -84,13 +84,11 @@ class TheScenariosAreOptIn(unittest.TestCase):
         # does not reload (measured 26-12-19), and the scenario would pass without a reload.
         self.assertLess(
             source.index("rm -f /usr/sbin/policy-rc.d", source.index("def drain_steps")),
-            source.index("apt-get install -y -q --no-install-recommends curl"),
+            source.index("apt install --allow-downgrades"),
         )
-        self.assertIn("the worker is replaced", source)
-        self.assertEqual(
-            (tool.HAPROXY_BEFORE, tool.HAPROXY_AFTER),
-            ("3.4.9-1ppa1~resolute", "3.4.10-1ppa1~resolute"),
-        )
+        self.assertIn("the move did not replace the worker", source)
+        # A package file named by its version leaves the repository's pool (26-12-23).
+        self.assertNotRegex(source, r"haproxy_\{|haproxy/haproxy_\d")
 
     def test_the_move_to_the_next_branch_is_the_manuals_own_commands(self) -> None:
         commands = self.install_test().manual_move()

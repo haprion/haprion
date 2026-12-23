@@ -58,6 +58,14 @@ class AnAnswerIsReadWithinItsBudget(unittest.TestCase):
             node_ssh.run_bounded(child("import time; time.sleep(60)"), timeout=1)
         self.assertLess(monotonic() - started, 10)
 
+    def test_a_child_that_closed_its_outputs_and_lives_on_runs_out_of_time(self) -> None:
+        started = monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            node_ssh.run_bounded(
+                child("import os, time; os.close(1); os.close(2); time.sleep(20)"), timeout=1
+            )
+        self.assertLess(monotonic() - started, 10)
+
     def test_a_sink_that_raises_stops_the_child_instead_of_waiting_for_it(self) -> None:
         """Review 26-10-24, 06-03: a full disk under a backup hung the call for good."""
 

@@ -111,6 +111,17 @@ class TrafficLogNodeReaderTests(unittest.TestCase):
         self.assertTrue(header["reset"])
         self.assertEqual(header["size"], 3)
 
+    def test_an_answer_never_passes_the_budget_by_a_line_break(self) -> None:
+        """Review 26-12-23, R68: a record ending one byte past it stopped the day for good."""
+
+        first, second = b'{"n":1}\n', b'{"n":2}\n'
+        self.write("2026-09-08", first + second + b'{"n":3}\n')
+        budget = len(first) + len(second) - 1
+        with mock.patch.object(HELPER, "MAX_SEND", budget):
+            _, _, payload = self.call("2026-09-08 0")
+
+        self.assertEqual(payload, first)
+
     def test_symlink_is_refused(self) -> None:
         target = self.root / "elsewhere"
         target.write_bytes(b"{}\n")

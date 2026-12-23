@@ -203,7 +203,7 @@ def lay_out(policy: PathPolicy, runtime: RuntimeConfig, report: Report) -> None:
     root = policy.certificate_root
     if root is None or policy.certificate_registry is None:
         return
-    if AUTHORITY_DIRECTORY in runtime.clusters and file_state.is_dir(root / AUTHORITY_DIRECTORY):
+    if AUTHORITY_DIRECTORY in runtime.clusters:
         raise PullKeysError(
             f"a cluster is named {AUTHORITY_DIRECTORY!r}, which is also the directory the shared "
             "authorities are in; rename the cluster before the certificates are laid out"
@@ -304,17 +304,24 @@ def _read(path: Path) -> bytes:
 
 def run(
     policy: PathPolicy,
-    runtime: RuntimeConfig,
+    load: Callable[[], RuntimeConfig],
     *,
     locations: Locations | None = None,
     lock_root: Path = DEFAULT_LOCK_ROOT,
     certificate_lock: Path = CERTIFICATE_LOCK,
     change_owner: ChangeOwner = default_change_owner,
 ) -> Report:
-    """Every step, under the locks every node and certificate change takes."""
+    """Every step, under the locks every node and certificate change takes.
+
+    The cluster file is read again once the locks are held and an unfinished
+    change is put back: a node that a stopped removal had taken out is there
+    again, and read before that, its keys were removed as nobody's (review
+    26-12-23).
+    """
 
     locations = locations or Locations()
     report = Report()
+    runtime = load()
     if not runtime.clusters:
         return report
     with ExitStack() as locks:
@@ -330,6 +337,10 @@ def run(
                     f"a {recovered.operation} of cluster '{recovered.cluster}' did not finish "
                     f"and was put back: {', '.join(recovered.files)}"
                 )
+        held = set(runtime.clusters)
+        runtime = load()
+        if set(runtime.clusters) != held:
+            raise PullKeysError("the clusters changed while this waited; run it again")
         lay_out(policy, runtime, report)
         link_trees(policy, runtime, report, change_owner)
         changes = plan(policy, runtime, read=_read, locations=locations, report=report)

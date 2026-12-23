@@ -56,6 +56,7 @@ from haprion import (
     tls_policy,
     unseen,
 )
+from haprion.certificates import AUTHORITY_DIRECTORY
 from haprion.change_journal import FileChange as Change
 from haprion.change_journal import Record
 from haprion.config import (
@@ -269,6 +270,12 @@ def check_name(
         raise EnrollmentError("cluster_invalid", f"{cluster!r} is not a cluster ID")
     if not file_separator_free(cluster):
         raise EnrollmentError("cluster_invalid", f"{cluster!r}: {SEPARATOR_REFUSED % 'cluster ID'}")
+    if cluster == AUTHORITY_DIRECTORY:
+        #
+        # Its certificates' directory would be the one the shared CA
+        # certificates were in, which an update clears (review 26-12-23).
+        #
+        raise EnrollmentError("cluster_invalid", f"{cluster!r} is a name Haprion uses itself")
     problem = f"the display name must be 1-{MAX_DISPLAY_NAME} printable characters"
     if not display_name.strip() or len(display_name) > MAX_DISPLAY_NAME:
         raise EnrollmentError("cluster_invalid", problem)
@@ -595,8 +602,13 @@ def _read(path: Path) -> bytes:
 
 def _archived(root: Path, cluster: str) -> bool:
     archive = root / ARCHIVE
+    #
+    # The whole ID and the time the removal wrote after it: `prod-east-…` is no
+    # archive of `prod` (review 26-12-23).
+    #
+    named = re.compile(rf"{re.escape(cluster)}-[0-9]{{8}}-[0-9]{{6}}(\.json)?")
     return file_state.is_dir(archive) and any(
-        entry.name.startswith(f"{cluster}-") for entry in archive.iterdir()
+        named.fullmatch(entry.name) for entry in archive.iterdir()
     )
 
 

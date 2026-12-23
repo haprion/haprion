@@ -338,10 +338,9 @@ def pull_keys_main(
         return exit_codes.NOT_ROOT
     try:
         policy = load_policy(policy_path, require_secure=require_secure)
-        runtime = load_runtime_config(policy, require_secure=require_secure)
         report = pull_keys.run(
             policy,
-            runtime,
+            lambda: load_runtime_config(policy, require_secure=require_secure),
             locations=locations,
             lock_root=lock_root,
             certificate_lock=certificate_lock,

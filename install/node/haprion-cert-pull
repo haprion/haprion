@@ -649,6 +649,13 @@ if ! "$SERVER_STATE" reload; then
     restore
     if "$SERVER_STATE" reload; then
         rm -f "$PENDING"
+    else
+        #
+        # The certificates were replaced one by one in the running process
+        # before the reload was needed, so it may serve some of the new ones
+        # over the old files now on disk (review 26-12-23).
+        #
+        write_marker "$PENDING" "${ACTIVATE[@]}"
     fi
     exit 1
 fi

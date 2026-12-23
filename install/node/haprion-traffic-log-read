@@ -264,7 +264,7 @@ def serve(raw: str, root: Path, output: BinaryIO, *, today: date | None = None) 
             data = data[skipped:]
 
         if len(data) > MAX_SEND:
-            boundary = data.rfind(b"\n", 0, MAX_SEND + 1)
+            boundary = data.rfind(b"\n", 0, MAX_SEND)
             if boundary < 0:
                 return 65
             payload = data[: boundary + 1]

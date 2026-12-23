@@ -195,9 +195,17 @@ def stream(
         # under a backup - left a child still writing into a pipe nobody reads,
         # and the wait below never ended (review 26-10-24, 06-03).
         #
+        # A child may close both and live on, so the wait has the same deadline
+        # (review 26-12-23).
+        #
         if timed_out or too_large or not finished:
             process.kill()
-        process.wait()
+        try:
+            process.wait(max(deadline - monotonic(), 0))
+        except subprocess.TimeoutExpired:
+            timed_out = not too_large and finished
+            process.kill()
+            process.wait()
         for pipe in (process.stdin, process.stdout, process.stderr):
             if pipe is not None and not pipe.closed:
                 pipe.close()

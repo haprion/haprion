@@ -236,6 +236,19 @@ class CertPull(PullHarness):
                 self.assertEqual((self.certs / "cert-a.pem").read_bytes(), self.new)
                 self.assertFalse(self.pending.exists())
 
+    def test_a_process_that_could_not_be_reloaded_back_is_not_called_the_old_one(self) -> None:
+        """Review 26-12-23, R67: it may hold what was replaced before the update failed."""
+
+        (self.certs / "cert-a.pem").write_bytes(self.old)
+        self.offer(self.new)
+        self.tree.set_unit("haproxy", active=False)
+
+        code, output = self.run_pull(runtime=70)
+
+        self.assertEqual(code, 1, output)
+        self.assertEqual((self.certs / "cert-a.pem").read_bytes(), self.old)
+        self.assertEqual(self.pending.read_text().split(), ["cert-a"])
+
     def test_a_refused_check_never_reaches_the_running_haproxy(self) -> None:
         (self.certs / "cert-a.pem").write_bytes(self.old)
         self.offer(self.new)

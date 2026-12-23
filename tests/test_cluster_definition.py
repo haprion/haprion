@@ -556,6 +556,11 @@ class CreatingACluster(unittest.TestCase):
                 self.assertEqual(caught.exception.code, "cluster_invalid")
                 self.assertIn("cannot contain '--' or end in '-'", str(caught.exception))
 
+    def test_the_name_of_the_shared_authorities_is_refused(self) -> None:
+        with self.assertRaises(EnrollmentError) as caught:
+            cluster_definition.check_name("ca", display_name="CA", vip="192.0.2.10")
+        self.assertEqual(caught.exception.code, "cluster_invalid")
+
     def test_a_vip_the_network_does_not_reach_is_refused(self) -> None:
         """Code review 26-10-30 again, R9: not every address, loopback or multicast."""
 
@@ -753,6 +758,16 @@ class RemovingACluster(unittest.TestCase):
 
             with self.assertRaisesRegex(EnrollmentError, "is archived"):
                 site.add()
+
+    def test_an_archived_name_does_not_hold_the_name_it_begins_with(self) -> None:
+        """Review 26-12-23, R56: `prod-east` archived refused `prod`."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            archive = Path(raw) / cluster_definition.ARCHIVE
+            (archive / "prod-east-20261223-120000").mkdir(parents=True)
+
+            self.assertFalse(cluster_definition._archived(Path(raw), "prod"))
+            self.assertTrue(cluster_definition._archived(Path(raw), "prod-east"))
 
     def test_the_last_cluster_can_go_and_its_editing_rule_with_it(self) -> None:
         """B302: no clusters is a manager's state; the editing policy keeps no empty alias."""

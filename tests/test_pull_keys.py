@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import io
 import os
@@ -15,7 +16,7 @@ from unittest import mock
 
 import yaml
 
-from haprion import pull_keys
+from haprion import change_journal, pull_keys
 from haprion.cli import node as node_command
 from haprion.config import load_policy, load_runtime_config
 from haprion.node_enrollment import Locations
@@ -130,7 +131,7 @@ class Site:
         policy = load_policy(self.policy_file, require_secure=False)
         return pull_keys.run(
             policy,
-            load_runtime_config(policy, require_secure=False),
+            lambda: load_runtime_config(policy, require_secure=False),
             locations=self.locations,
             lock_root=self.root / "locks",
             certificate_lock=self.root / "cert.lock",
@@ -258,6 +259,35 @@ class TheLines(Fixture):
 
         self.assertFalse(site.locations.journal.exists())
 
+    def test_a_removal_that_is_put_back_keeps_the_node_s_keys(self) -> None:
+        """Review 26-12-23, R66: the cluster file was read before the change was put back."""
+
+        site = Site(self.root)
+        path = self.root / "clusters.yaml"
+        before = path.read_bytes()
+        raw = yaml.safe_load(before)
+        nodes = raw["clusters"]["alpha"]["nodes"]
+        raw["clusters"]["alpha"]["nodes"] = [node for node in nodes if node["name"] != "node-b"]
+        after = yaml.safe_dump(raw, sort_keys=False).encode()
+        change = change_journal.FileChange(path, before, after, "clusters.yaml")
+        record = change_journal.Record("node-remove", "alpha", (change,))
+
+        class Stopped(BaseException):
+            """What a killed process looks like: nothing after it runs."""
+
+        with (
+            mock.patch.object(change_journal, "recover", side_effect=Stopped),
+            contextlib.suppress(Stopped),
+            change_journal.transaction(record, site.locations.journal),
+        ):
+            path.write_bytes(after)
+            raise Stopped
+
+        site.run()
+
+        self.assertEqual(path.read_bytes(), before)
+        self.assertIn("node-b", site.line("_haprion-pull", "node-b"))
+
 
 class TheCertificates(Fixture):
     def test_each_cluster_gets_its_own_copies_and_the_shared_ones_go(self) -> None:
@@ -329,7 +359,15 @@ class TheCertificates(Fixture):
         self.assertEqual(sorted(site.certificates.glob("*.pem")), [])
 
     def test_a_cluster_named_like_the_shared_authorities_is_refused_before_anything(self) -> None:
+        for shared in (True, False):
+            with self.subTest(shared_directory=shared), tempfile.TemporaryDirectory() as root:
+                self.root = Path(root)
+                self.refused_as_ca(shared=shared)
+
+    def refused_as_ca(self, *, shared: bool) -> None:
         site = Site(self.root)
+        if not shared:
+            shutil.rmtree(site.certificates / "ca")
         text = (self.root / "clusters.yaml").read_text()
         text = text.replace("beta", "ca")
         (self.root / "clusters.yaml").write_text(text)

@@ -302,7 +302,7 @@ class TrafficCollectorTests(unittest.TestCase):
         #
         # Who asked, behind a trusted proxy: absent, empty or no address leaves the connection's.
         #
-        for logged, kept in (
+        for visitor, client in (
             ({}, "192.0.2.1"),
             ({"visitor": ""}, "192.0.2.1"),
             ({"visitor": "unknown"}, "192.0.2.1"),
@@ -310,13 +310,13 @@ class TrafficCollectorTests(unittest.TestCase):
             ({"visitor": "203.0.113.7"}, "203.0.113.7"),
             ({"visitor": "2001:db8::7"}, "2001:db8::7"),
         ):
-            with self.subTest(logged):
+            with self.subTest(visitor):
                 self.assertEqual(
                     column(
-                        _database_row("alpha", "node-a", json.dumps(base | logged).encode()),
+                        _database_row("alpha", "node-a", json.dumps(base | visitor).encode()),
                         "client",
                     ),
-                    kept,
+                    client,
                 )
         #
         # Where it went (A1): absent or empty is none; an address is kept with its port.

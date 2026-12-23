@@ -2165,6 +2165,9 @@ def redirect_destination(location: str) -> tuple[str, str] | None:
     nothing here knows what listens there. The model follows a redirect within
     its object with this, and the generator across the cluster's objects
     (`generate._refuse_redirect_loops`), so the two read a location one way.
+
+    The path is the one the browser asks for: it resolves `.` and `..`, their
+    percent-encoded spellings too, before it sends anything.
     """
 
     try:
@@ -2175,7 +2178,24 @@ def redirect_destination(location: str) -> tuple[str, str] | None:
         return None
     if not host or port not in (None, 80, 443):
         return None
-    return host, parts.path or "/"
+    return host, _without_dots(parts.path)
+
+
+def _without_dots(path: str) -> str:
+    """The path as a browser sends it, with its `.` and `..` segments resolved (review 26-12-23, R40)."""
+
+    kept: list[str] = []
+    segments = path.removeprefix("/").split("/")
+    for index, segment in enumerate(segments):
+        plain = re.sub("%2e", ".", segment, flags=re.IGNORECASE)
+        if plain not in (".", ".."):
+            kept.append(segment)
+            continue
+        if plain == ".." and kept:
+            kept.pop()
+        if index == len(segments) - 1:
+            kept.append("")
+    return "/" + "/".join(kept)
 
 
 def answers_for(hostnames: Iterable[str], host: str) -> bool:

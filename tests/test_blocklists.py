@@ -68,6 +68,14 @@ class TheFormatIsOneAddressToALine(unittest.TestCase):
         self.assertEqual(parsed.networks, _networks("192.0.2.0/24", "198.51.100.0/25"))
         self.assertEqual(parsed.skipped, 0)
 
+    def test_json_nested_past_reading_is_a_line_that_is_no_entry(self) -> None:
+        """Review 26-12-23, R45: one such line ended the refresh of every list."""
+
+        deep = b'{"a": ' + b"[" * 200_000 + b"\n"
+        self.assertEqual(blocklists.parse(deep + b"192.0.2.0/24\n").skipped, 1)
+        with self.assertRaises(BlocklistError):
+            blocklists.parse(deep)
+
     def test_a_json_array_with_an_object_to_a_line_reads_every_object(self) -> None:
         """PL01: the commas ended every line but the last, which alone was read."""
 

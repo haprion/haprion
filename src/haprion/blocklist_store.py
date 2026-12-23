@@ -559,7 +559,7 @@ def accept_held(name: str, *, directory: Path = STATE) -> int | None:
     except OSError as exc:
         raise StoreError(f"the held list of {name} could not be read: {exc.strerror}") from exc
     try:
-        networks = blocklists.parse(body).networks
+        networks = blocklists.read_rendered(body)
     except blocklists.BlocklistError as exc:
         raise StoreError(f"the held list of {name} is not a list: {exc}") from exc
     states = read_state(directory=directory)
@@ -598,7 +598,7 @@ def kept(name: str, *, directory: Path = STATE) -> tuple[blocklists.Network, ...
     except OSError as exc:
         raise StoreError(f"the kept list of {name} could not be read: {exc.strerror}") from exc
     try:
-        return blocklists.parse(body).networks
+        return blocklists.read_rendered(body)
     except blocklists.BlocklistError as exc:
         raise StoreError(f"the kept list of {name} is not a list: {exc}") from exc
 

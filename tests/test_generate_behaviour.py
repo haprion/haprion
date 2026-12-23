@@ -2585,6 +2585,8 @@ class OneListenerTwoSetsOfTerms(unittest.TestCase):
             ("strict", "strict.example.com", "  tls: modern\n"),
             ("ordinary", "ordinary.example.com", ""),
             ("capped", "capped.example.com", "  tls: tls12only\n"),
+            ("under", '"*.example.com"', ""),
+            ("lone", "lone.example.net", "  vip: lone\n  tls: modern\n"),
         ):
             documents.append(
                 load_apart(
@@ -2597,7 +2599,10 @@ class OneListenerTwoSetsOfTerms(unittest.TestCase):
 
         layer = generate(
             documents,
-            vips={"main": Vip(name="main", address="127.0.0.1", tls_policy="intermediate")},
+            vips={
+                "main": Vip(name="main", address="127.0.0.1", tls_policy="intermediate"),
+                "lone": Vip(name="lone", address="127.0.0.2", tls_policy="intermediate"),
+            },
             default_vip="main",
             certificates=("shared",),
             ports={"https": cls.port, "http": free_port()},
@@ -2656,13 +2661,13 @@ class OneListenerTwoSetsOfTerms(unittest.TestCase):
         except (ssl.SSLError, OSError):
             return None
 
-    def request_status(self, sni: str | None, host: str) -> int:
+    def request_status(self, sni: str | None, host: str, address: str = "127.0.0.1") -> int:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.minimum_version = ssl.TLSVersion.TLSv1_3
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         with (
-            socket.create_connection(("127.0.0.1", self.port), timeout=5) as raw,
+            socket.create_connection((address, self.port), timeout=5) as raw,
             context.wrap_socket(raw, server_hostname=sni) as secure,
         ):
             secure.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
@@ -2713,6 +2718,22 @@ class OneListenerTwoSetsOfTerms(unittest.TestCase):
         self.assertEqual(self.request_status("ordinary.example.com", "strict.example.com"), 421)
         self.assertEqual(self.request_status(None, "strict.example.com"), 421)
         self.assertEqual(self.request_status("strict.example.com", "strict.example.com"), 200)
+
+    def test_a_subdomain_s_own_connections_leave_out_another_policy_s_name(self) -> None:
+        """Review 26-12-23, R42: `*.example.com` took the connection made for `strict`."""
+
+        self.assertEqual(self.request_status("any.example.com", "other.example.com"), 200)
+        self.assertEqual(self.request_status("strict.example.com", "other.example.com"), 421)
+
+    def test_a_listener_whose_every_site_has_its_own_policy_is_held_to_it(self) -> None:
+        """Review 26-12-23, R41: without a name the first certificate answers on the VIP's terms."""
+
+        def status(sni: str | None) -> int:
+            return self.request_status(sni, "lone.example.net", "127.0.0.2")
+
+        self.assertEqual(status("lone.example.net"), 200)
+        self.assertEqual(status(None), 421)
+        self.assertEqual(status("unknown.example.net"), 421)
 
 
 ADVANCED_SHOP = """

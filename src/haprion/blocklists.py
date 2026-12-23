@@ -300,7 +300,7 @@ def _json_entry(line: str) -> str | None:
 
     try:
         found = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(found, dict):
         return None
@@ -338,7 +338,7 @@ def _kind(line: str) -> str | None:
     if line.startswith("{"):
         try:
             found = json.loads(line.removesuffix(","))
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         if not isinstance(found, dict):
             return None
@@ -643,6 +643,29 @@ def render(networks: Sequence[Network]) -> bytes:
         for network in networks
     ]
     return ("\n".join(lines) + "\n").encode("ascii") if lines else b""
+
+
+def read_rendered(body: bytes) -> tuple[Network, ...]:
+    """A list `render` wrote, as it was; `BlocklistError` when the bytes are no such list.
+
+    Not `parse`, which judges what a source said: two neighbouring /8 networks
+    are kept as the /7 they make, and `parse` skips that as too wide, so what
+    both held was gone from the next list with nothing said (review 26-12-23,
+    R43). A line of Haprion's own, the time a held version was held at, starts
+    with `#`.
+    """
+
+    networks: list[Network] = []
+    for line in body.decode("ascii", errors="replace").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        try:
+            networks.append(address_ranges.plain_network(line, strict=True))
+        except ValueError:
+            raise BlocklistError("empty", "a line in it is not a network") from None
+    if not networks:
+        raise BlocklistError("empty", "the list holds no address")
+    return tuple(networks)
 
 
 def contains(networks: Sequence[Network], address: str) -> Network | None:

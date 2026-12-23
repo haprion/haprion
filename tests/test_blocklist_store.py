@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from haprion import blocklist_store, blocklists, dns_profile_keys
 from haprion.blocklist_store import ListState, Stored, StoreError
@@ -231,6 +232,30 @@ class TheStateAndTheLastGoodList(unittest.TestCase):
         networks = blocklists.parse(b"192.0.2.0/24\n198.51.100.7\n").networks
         blocklist_store.keep("crowdsec", networks, directory=self.directory)
         self.assertEqual(blocklist_store.kept("crowdsec", directory=self.directory), networks)
+
+    def test_neighbouring_networks_come_back_as_the_wider_one_they_make(self) -> None:
+        """Review 26-12-23, R43: two of the widest networks taken from a source make one that is not."""
+
+        limit = mock.patch.dict(blocklists.MIN_PREFIX, {4: 25})
+        limit.start()
+        self.addCleanup(limit.stop)
+        networks = blocklists.parse(b"192.0.2.0/25\n192.0.2.128/25\n198.51.100.7\n").networks
+        self.assertEqual(
+            [str(network) for network in networks], ["192.0.2.0/24", "198.51.100.7/32"]
+        )
+        blocklist_store.keep("crowdsec", networks, directory=self.directory)
+        self.assertEqual(blocklist_store.kept("crowdsec", directory=self.directory), networks)
+
+        held_at = "2026-12-23T06:00:00+00:00"
+        blocklist_store.hold("drop", networks, held_at, directory=self.directory)
+        blocklist_store.write_state(
+            {"drop": ListState(held_at=held_at, held_entries=len(networks))},
+            directory=self.directory,
+        )
+        self.assertEqual(
+            blocklist_store.accept_held("drop", directory=self.directory), len(networks)
+        )
+        self.assertEqual(blocklist_store.kept("drop", directory=self.directory), networks)
 
     def test_the_state_comes_back(self) -> None:
         self.assertEqual(blocklist_store.read_state(directory=self.directory), {})

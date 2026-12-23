@@ -1440,14 +1440,18 @@ class OneCertificateMayCarrySeveralNamedPolicies(unittest.TestCase):
         self.assertTrue(any("shared.pem [" in body for body in held))
 
     def test_two_sites_asking_the_same_are_fine(self) -> None:
-        """The refusal is about disagreement, not about sharing."""
+        """The refusal is about disagreement, not about sharing.
+
+        The VIP asks the same too: its terms are what a client that names no
+        site is answered on (`test_generate_behaviour`, review 26-12-23, R41).
+        """
 
         files = generate(
             [
                 self.document("one", "  tls: modern\n"),
                 self.document("two", "  tls: modern\n"),
             ],
-            vips=dict(DEFAULT_VIPS),
+            vips={"main": Vip(name="main", address="192.0.2.20", tls_policy="modern")},
             default_vip="main",
             certificates=("shared",),
             certificate_sans={"shared": ("one.example.com", "two.example.com")},
@@ -1854,6 +1858,18 @@ class AVipMayServeHttp3(unittest.TestCase):
         )
         self.assertIn("ssl-min-ver TLSv1.3", quic)
         self.assertIn('http-after-response set-header alt-svc "h3=\\":443\\"; ma=86400"', text)
+
+    def test_an_object_that_is_tls_1_2_only_is_refused(self) -> None:
+        """Review 26-12-23, R44: HTTP/3 is TLS 1.3 alone, and could never answer for it."""
+
+        old = subdomain(
+            "old", "[old.example.com]", "https", "  certificate: site\n  tls: tls12only\n"
+        )
+        with self.assertRaises(GeneratorError) as raised:
+            self.frontend(("old", old), vip=Vip(name="main", address="192.0.2.20", http3=True))
+        self.assertIn("old is TLS 1.2 only", str(raised.exception))
+        self.assertEqual(raised.exception.subject, "old")
+        self.frontend(("old", old), vip=Vip(name="main", address="192.0.2.20"))
 
     def test_an_ipv6_vip_is_quic6(self) -> None:
         text = self.frontend(

@@ -805,7 +805,8 @@ def _dnsdist(candidate_root: Path, request_id: str) -> ValidationResult:
             candidate_root,
             request_id,
             (DNSDIST, "--check-config", "-C", f"/candidate/{DNS_TARGET}/dnsdist.conf"),
-        )
+        ),
+        DNSDIST_REFUSALS,
     )
     if checked.valid and any(word in checked.diagnostics for word in DNSDIST_REFUSALS):
         return ValidationResult(
@@ -816,8 +817,8 @@ def _dnsdist(candidate_root: Path, request_id: str) -> ValidationResult:
     return checked
 
 
-def _sandboxed(command: list[str]) -> ValidationResult:
-    finished = _run_unit(command)
+def _sandboxed(command: list[str], refusals: Sequence[str] = ()) -> ValidationResult:
+    finished = _run_unit(command, refusals)
     if finished is None:
         return ValidationResult(
             valid=False,
@@ -827,13 +828,17 @@ def _sandboxed(command: list[str]) -> ValidationResult:
     return ValidationResult(valid=returncode == 0, diagnostics=diagnostics)
 
 
-def _run_unit(command: list[str]) -> tuple[int, str] | None:
+def _run_unit(command: list[str], refusals: Sequence[str] = ()) -> tuple[int, str] | None:
     """Run one sandboxed check: its exit code and output, or None past the deadline.
 
     The output is kept to DIAGNOSTICS_BYTES as it arrives rather than collected
     whole and cut afterwards: a parser that floods it must not grow this
     process. Past the deadline the unit itself is stopped - the client giving
     up stops nothing else (security review 26-10-13, S07).
+
+    All of it is read for `refusals`, though: the line holding the first of
+    them past what was kept is put last, or a check whose exit code says
+    nothing of a warning passed one that came late (review 26-12-23, R39).
     """
 
     unit = next(arg.removeprefix("--unit=") for arg in command if arg.startswith("--unit="))
@@ -846,6 +851,9 @@ def _run_unit(command: list[str]) -> tuple[int, str] | None:
     )
     assert process.stdout is not None  # noqa: S101 - PIPE was asked for
     kept = bytearray()
+    window = b""
+    late = b""
+    words = [word.encode("ascii") for word in refusals]
     deadline = time.monotonic() + CLIENT_SECONDS
     try:
         with process.stdout:
@@ -860,6 +868,9 @@ def _run_unit(command: list[str]) -> tuple[int, str] | None:
                 if not chunk:
                     break
                 kept += chunk[: max(0, DIAGNOSTICS_BYTES - len(kept))]
+                if words and not late and len(kept) >= DIAGNOSTICS_BYTES:
+                    late = _line_with(window + chunk, words)
+                window = chunk[-DIAGNOSTIC_LINE_BYTES:]
         returncode = process.wait(timeout=max(0.0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
         process.kill()
@@ -872,7 +883,29 @@ def _run_unit(command: list[str]) -> tuple[int, str] | None:
             check=False,
         )
         return None
+    if late:
+        kept += b"\n[...]\n" + late
     return returncode, kept.decode("utf-8", "replace")
+
+
+#
+# What is held back between two reads, so a word split over them is found, and
+# as much of its line as is shown.
+#
+DIAGNOSTIC_LINE_BYTES = 1024
+
+
+def _line_with(output: bytes, words: Sequence[bytes]) -> bytes:
+    """The line of `output` holding one of the words, cut around it; empty where none does."""
+
+    for word in words:
+        at = output.find(word)
+        if at < 0:
+            continue
+        start = max(output.rfind(b"\n", 0, at) + 1, at - DIAGNOSTIC_LINE_BYTES)
+        end = output.find(b"\n", at)
+        return output[start : min(end if end >= 0 else len(output), at + DIAGNOSTIC_LINE_BYTES)]
+    return b""
 
 
 type SandboxValidator = Callable[[Path, str], ValidationResult]

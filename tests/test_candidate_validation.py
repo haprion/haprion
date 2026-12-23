@@ -4,7 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
@@ -263,7 +263,7 @@ class TheWafLayerIsValidatedByTheEngine(unittest.TestCase):
     def test_the_haproxy_check_is_given_that_memory(self) -> None:
         calls: list[list[str]] = []
 
-        def ran(command: list[str]) -> tuple[int, str]:
+        def ran(command: list[str], refusals: Sequence[str] = ()) -> tuple[int, str]:
             calls.append(command)
             return 0, ""
 
@@ -281,7 +281,7 @@ class TheWafLayerIsValidatedByTheEngine(unittest.TestCase):
     def test_the_engine_check_is_given_that_memory(self) -> None:
         calls: list[list[str]] = []
 
-        def ran(command: list[str]) -> tuple[int, str]:
+        def ran(command: list[str], refusals: Sequence[str] = ()) -> tuple[int, str]:
             calls.append(command)
             return 0, ""
 
@@ -305,7 +305,7 @@ class TheWafLayerIsValidatedByTheEngine(unittest.TestCase):
 
         calls: list[list[str]] = []
 
-        def ran(command: list[str]) -> tuple[int, str]:
+        def ran(command: list[str], refusals: Sequence[str] = ()) -> tuple[int, str]:
             calls.append(command)
             return 0, ""
 
@@ -350,7 +350,7 @@ class TheWafLayerIsValidatedByTheEngine(unittest.TestCase):
     def test_rules_without_the_engine_on_the_manager_are_refused(self) -> None:
         calls: list[list[str]] = []
 
-        def ran(command: list[str]) -> tuple[int, str]:
+        def ran(command: list[str], refusals: Sequence[str] = ()) -> tuple[int, str]:
             calls.append(command)
             return 0, ""
 
@@ -378,6 +378,23 @@ class TheSandboxedCheckIsBounded(unittest.TestCase):
         assert finished is not None
         self.assertEqual(finished[0], 0)
         self.assertEqual(len(finished[1]), candidate_validation.DIAGNOSTICS_BYTES)
+
+    def test_a_warning_past_the_limit_is_still_read(self) -> None:
+        """Review 26-12-23, R39: dnsdist exits 0 on one, so only its output says it."""
+
+        flood = "head -c 100000 /dev/zero | tr '\\0' x"
+        for said in (
+            'msg="late" prio="Warning"',
+            'msg="late" pri\'; sleep 0.2; printf \'o="Error"',
+        ):
+            with self.subTest(said=said):
+                command = ["/bin/sh", "-c", f"{flood}; printf '\\n{said}\\nmore'", "--unit=test"]
+                result = candidate_validation._sandboxed(
+                    command, candidate_validation.DNSDIST_REFUSALS
+                )
+                self.assertRegex(
+                    result.diagnostics, r'x\n\[...\]\nmsg="late" prio="(Warning|Error)"$'
+                )
 
     def test_a_check_past_the_deadline_is_refused_and_its_unit_stopped(self) -> None:
         stopped: list[list[str]] = []
@@ -454,7 +471,7 @@ class TheDnsListenerIsValidatedByDnsdist(unittest.TestCase):
     ) -> tuple[candidate_validation.ValidationResult, list[list[str]]]:
         calls: list[list[str]] = []
 
-        def ran(command: list[str]) -> tuple[int, str]:
+        def ran(command: list[str], refusals: Sequence[str] = ()) -> tuple[int, str]:
             calls.append(command)
             dns = "--check-config" in command
             return (code, output) if dns else (0, "")
@@ -559,7 +576,7 @@ class AValidatorOlderThanTheConfiguration(unittest.TestCase):
     def test_nothing_runs_on_a_validator_too_old(self) -> None:
         calls: list[list[str]] = []
 
-        def ran(command: list[str]) -> tuple[int, str]:
+        def ran(command: list[str], refusals: Sequence[str] = ()) -> tuple[int, str]:
             calls.append(command)
             return 0, ""
 
@@ -579,7 +596,7 @@ class ACountersFileWithoutRoom(unittest.TestCase):
     """Review 26-12-04, P3-10: an older core has HAProxy's 2000, and backends have GUIDs again."""
 
     def validate(self, stdout: str, code: int) -> candidate_validation.ValidationResult:
-        def ran(_command: list[str]) -> tuple[int, str]:
+        def ran(_command: list[str], _refusals: Sequence[str] = ()) -> tuple[int, str]:
             return code, stdout
 
         with (

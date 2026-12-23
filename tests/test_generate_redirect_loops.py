@@ -92,6 +92,25 @@ class ALoopThroughOtherObjectsIsRefused(unittest.TestCase):
             **self.options(),
         )
 
+    def test_a_path_is_followed_as_the_browser_resolves_it(self) -> None:
+        """Review 26-12-23, R40: `/other/../b` is `/b` to a browser, and was `/other` to the check."""
+
+        for written in ("/other/../b", "/./b", "/other/%2E%2e/b", "/../b"):
+            with self.subTest(written=written):
+                message = self.refusal(
+                    [
+                        proxy(
+                            "old",
+                            "[old.example.com]",
+                            redirect("/a", f"https://new.example.com{written}"),
+                        ),
+                        proxy(
+                            "new", "[new.example.com]", redirect("/b", "https://old.example.com/a")
+                        ),
+                    ]
+                )
+                self.assertIn("redirect loop", message)
+
     def test_a_chain_that_leaves_the_cluster_is_no_loop(self) -> None:
         generate(
             [

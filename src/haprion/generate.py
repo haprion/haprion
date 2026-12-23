@@ -107,6 +107,7 @@ from haprion.reservations import NOTHING_RESERVED, Reservations
 from haprion.route_match import order_routes, redirect_hop, select
 from haprion.tls_policy import (
     BACKEND_POLICIES,
+    BUILT_IN_PROFILES,
     TLS_POLICIES,
     TlsProfile,
     profile_named,
@@ -733,6 +734,7 @@ def generate(
     #
     _refuse_reserved(everything, reservations, ports)
     _refuse_udp_conflicts(everything, ports)
+    _refuse_http3_without_tls13(everything)
     _refuse_shared_listeners(everything, ports)
     _refuse_held_ports(everything, held_ports or {}, ports)
     #
@@ -3572,6 +3574,28 @@ def _refuse_udp_conflicts(placed: Sequence[tuple[Vip, Proxy]], ports: Mapping[st
             )
 
 
+def _refuse_http3_without_tls13(placed: Sequence[tuple[Vip, Proxy]]) -> None:
+    """An object held to TLS 1.2 on a VIP with HTTP/3, which is TLS 1.3 alone (review 26-12-23, R44).
+
+    The VIP's own choice is held to it in `_vip_tls_terms`. An object's was
+    not: every browser was told of an HTTP/3 the object can never answer on.
+    """
+
+    for vip, proxy in placed:
+        policy = proxy.listen.tls_policy
+        if (
+            vip.http3
+            and proxy.listen.protocol == "https"
+            and policy is not None
+            and not BUILT_IN_PROFILES[policy].speaks_tls13
+        ):
+            raise GeneratorError(
+                f"{proxy.name} is TLS 1.2 only, and the VIP {vip.name} serves HTTP/3, which needs "
+                "TLS 1.3; choose another TLS policy for the object, or a VIP without HTTP/3",
+                subject=proxy.name,
+            )
+
+
 def _allow_rules(
     proxy: Proxy, networks: Mapping[str, Sequence[str]], host: str, trusted: bool = False
 ) -> list[str]:
@@ -4745,7 +4769,7 @@ def _frontend_rules(
     networks: Mapping[str, Sequence[str]] | None = None,
     *,
     path_lists: Mapping[str, Patterns],
-    tls_names: Mapping[str, str] | None = None,
+    tls_names: Mapping[str, TlsGroupNames] | None = None,
     trusted: bool = False,
     taken: Sequence[str] = (),
     challenge: bool = False,
@@ -4822,7 +4846,20 @@ def _frontend_rules(
     return lines, decisions
 
 
-def _tls_group_names(members: Sequence[tuple[Vip, Proxy, str]], protocol: str) -> dict[str, str]:
+class TlsGroupNames(NamedTuple):
+    """The SNI names a connection under one TLS policy may have asked for."""
+
+    allowed: tuple[str, ...]
+    #
+    # Exact names under one of the group's subdomains that objects of another
+    # policy hold: a connection for one was made on their terms.
+    #
+    taken: tuple[str, ...]
+
+
+def _tls_group_names(
+    members: Sequence[tuple[Vip, Proxy, str]], protocol: str
+) -> dict[str, TlsGroupNames]:
     """Build each policy's allowed SNI names once for this frontend."""
 
     if protocol != "https":
@@ -4833,22 +4870,45 @@ def _tls_group_names(members: Sequence[tuple[Vip, Proxy, str]], protocol: str) -
         policies.setdefault(member.listen.tls_policy or vip.tls_policy, set()).update(
             member.hostnames
         )
+        #
+        # The listener's first certificate answers a client that names nothing,
+        # or a name no object has, on the VIP's terms - a policy in use here
+        # even when every object has its own (review 26-12-23, R41).
+        #
+        if not vip.strict_sni:
+            policies.setdefault(vip.tls_policy, set())
     if len(policies) < 2:
         return {}
-    allowed = {policy: " ".join(sorted(names)) for policy, names in policies.items()}
+    allowed = {
+        policy: TlsGroupNames(
+            tuple(sorted(names)),
+            tuple(
+                sorted(
+                    other
+                    for group, others in policies.items()
+                    if group != policy
+                    for other in others
+                    if not is_wildcard(other) and answers_for(names, other)
+                )
+            ),
+        )
+        for policy, names in policies.items()
+    }
     return {
         member.name: allowed[member.listen.tls_policy or vip.tls_policy] for vip, member in served
     }
 
 
-def _tls_sni_guard(proxy: Proxy, host_acl: str, tls_names: Mapping[str, str]) -> list[str]:
+def _tls_sni_guard(
+    proxy: Proxy, host_acl: str, tls_names: Mapping[str, TlsGroupNames]
+) -> list[str]:
     """Do not route an HTTP site over another policy group's TLS connection."""
 
     allowed = tls_names.get(proxy.name)
     if proxy.listen.protocol != "https" or allowed is None:
         return []
     sni_acl = _acl_name(proxy.name, "tls-sni")
-    names = allowed.split()
+    names = allowed.allowed
     exact = [name for name in names if not is_wildcard(name)]
     #
     # A subdomain in the group is matched as the Host header is (B278).
@@ -4859,7 +4919,16 @@ def _tls_sni_guard(proxy: Proxy, host_acl: str, tls_names: Mapping[str, str]) ->
         for name in names
         if is_wildcard(name)
     ]
-    return [*lines, f"    http-request deny deny_status 421 if {host_acl} !{sni_acl}"]
+    lines.append(f"    http-request deny deny_status 421 if {host_acl} !{sni_acl}")
+    if allowed.taken:
+        #
+        # The same split the certificate list makes: an exact name's line wins
+        # over the subdomain's, so it is not this group's (review 26-12-23, R42).
+        #
+        taken = _acl_name(proxy.name, "tls-sni-taken")
+        lines += _value_lines(f"    acl {taken} ssl_fc_sni,lower -m str", allowed.taken)
+        lines.append(f"    http-request deny deny_status 421 if {host_acl} {taken}")
+    return lines
 
 
 def _destination(proxy: Proxy, route: Route) -> str:

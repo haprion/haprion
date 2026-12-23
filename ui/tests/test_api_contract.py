@@ -335,6 +335,7 @@ class TheClusterAndObjectRoutes(Checked, ReadingTestCase):
             "/clusters/alpha/objects/ingest",
         ),
         "object_history": ("/clusters/alpha/objects/public-web/history",),
+        "change_list": ("/clusters/alpha/changes", "/clusters/beta/changes"),
     }
 
     def setUp(self) -> None:

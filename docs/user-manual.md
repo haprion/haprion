@@ -6352,6 +6352,7 @@ What a token can read:
 | `/clusters/{cluster}/objects` | The objects, as *Proxies* lists them (`limit`, `offset`) |
 | `/clusters/{cluster}/objects/{name}` | One object: its document, its servers' addresses and states, and why an object cannot be read |
 | `/clusters/{cluster}/objects/{name}/history` | The cluster's versions, published or not (`limit`) |
+| `/clusters/{cluster}/changes` | What is saved for the next publish, as *Pending changes* on *Versions* lists it: each change's `kind`, `object`, `change` (`new`, `changed`, `renamed` or `removed`), `revision` and who saved it, `problem` when they cannot be published as they are, and `package`, which [names exactly this list](#publishing-only-what-you-expect) |
 | `/clusters/{cluster}/objects/{name}/blocks` | The addresses blocked on the object now, with `block_for` (how long a block lasts; null where the object has no dynamic blocking), the time left and `reason` (`requests`, `errors`, `connections`, `manual` for an address placed through the API, `rule` for a deny rule in block mode, `paths` for denied paths in block mode, or null where the block does not say), and `read`: true where every node has lately reported its blocks, so an empty list means nothing is blocked, false where a node did not say or the reading is old. A *Block* token reads this too, for the proxies it may block on |
 | `/certificates` | The certificates, when they end and where they are (`limit`). `registry` says what the list is: `read` (the registry), `unreadable` (the registry could not be read, or not yet: the list is what the clusters say they serve, `stale` is true and an empty list says nothing) or `none` (the installation declares no registry: the clusters' own lists). |
 | `/clusters/{cluster}/traffic` | The traffic log (`from`, `to`, `inserted_after`, `status`, `q`, `object`, `waf`, `limit`, `before`). `waf=hits` keeps the requests a rule met - an access rule, dynamic blocking or the WAF, including one served because only an observed WAF level found something (`rule` is `crs:observe`, `rule_action` is `observed`) - `waf=blocking` those a rule refused or would have refused, `waf=observed` only the observed ones, and `waf=none` the rest; a request its client cancelled while the WAF was checking it is under `none`. `q` is the page's search, as [described](#a-basic-log-viewer-on-purpose) for the page. Without `to` it reads up to now, and without `from` the hour before `to`; with `inserted_after` and neither, the whole log. The answer says the `from` and `to` it read, and those are the times it asked the database for; a `from` after the `to` is refused, whether `to` was given or not. Both ends are included. When `truncated` is true, `next` is where the next page begins: pass it as `before`, with the same other parameters, and each request is listed once even where several share a time. The place also holds the window the first page was read from, so a later page stays in it when the call named no `from` or `to`; a request that arrives late with a time inside that window can still appear on a later page. Each request's `proxy` is the object it belongs to, as the page's row says, or empty where that is not certain |
@@ -6512,7 +6513,7 @@ the *Proxies* page as saved by `token:` and the token's name. Nothing reaches th
 |---|---|
 | `/clusters/{cluster}/objects` | **POST** saves a new object from its document. Answered 201 with the saved change; the same document again answers 201 with `changed` false |
 | `/clusters/{cluster}/objects/{name}` | **PUT** replaces the object's saved change, or saves a change over the object as published. **DELETE** saves its removal, held to the same rules as PUT |
-| `/clusters/{cluster}/publish` | **POST** publishes everything saved for the cluster as one version (`comment`, optional, and `deploy`, true unless you say false). With `regenerate` true it publishes instead the published version's configuration made again with the installed release; it is a 409 while changes are saved (publishing those does the same) and for a cluster with no version read yet. Answered 202 with the job |
+| `/clusters/{cluster}/publish` | **POST** publishes everything saved for the cluster as one version (`comment`, optional, and `deploy`, true unless you say false; with `package`, only [what you expect](#publishing-only-what-you-expect)). With `regenerate` true it publishes instead the published version's configuration made again with the installed release; it is a 409 while changes are saved (publishing those does the same) and for a cluster with no version read yet. Answered 202 with the job |
 | `/clusters/{cluster}/revert` | **POST** publishes an earlier version again (`version`). Answered 202 with the job |
 
 The body of a save is the object itself, as JSON or as YAML - the same document the *Proxies* page stores. It
@@ -6547,6 +6548,21 @@ curl -sS -X POST https://mgr.example.com/api/v1/clusters/alpha/publish \
      -H "Authorization: Bearer $HAPRION_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
      -H 'Content-Type: application/json' -d '{"comment": "Move the shop"}'
 ```
+
+#### Publishing only what you expect
+
+A publish takes every change saved on the cluster, also one a colleague saved a moment ago. A script that must
+publish its own changes and nothing else does this:
+
+1. Save its changes, and keep the `revision` each save is answered with.
+2. Read `/clusters/{cluster}/changes`. If the list holds anything but those objects at those revisions, stop:
+   somebody else has saved work there.
+3. Publish with the `package` value from that same answer.
+
+If something is saved, saved again or removed between steps 2 and 3, the publish is refused with 409 `conflict`,
+and everything stays saved. Do not skip the check in step 2: `package` says that the list is the one you read, not
+that it is the one you wanted. Without `package` a publish takes whatever is saved. `package` cannot be combined
+with `regenerate`, which publishes no saved changes.
 
 ### Servers, deploying and the health check
 

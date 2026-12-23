@@ -100,6 +100,13 @@ class PendingRow:
     # saved, and the publish takes the saved one only (review 26-12-23, F2).
     #
     newer_draft: bool = False
+    #
+    # The same change for a program (B635, 34): what is done as a code, the
+    # name it had, and the revision its save was answered with.
+    #
+    change: str = "changed"
+    replaces: str | None = None
+    revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -346,6 +353,17 @@ def pending_package(request: Request, config: Config, cluster: str) -> Package:
                 stale=moved or (row.base_document is None and row.base_hash != head),
                 moved=moved,
                 newer_draft=row.object_id in drafted,
+                change=(
+                    "removed"
+                    if row.deleted
+                    else "renamed"
+                    if replaces
+                    else "changed"
+                    if row.object_id in published
+                    else "new"
+                ),
+                replaces=None if row.deleted else replaces,
+                revision=row.revision,
             )
         )
     #
@@ -389,6 +407,7 @@ def pending_package(request: Request, config: Config, cluster: str) -> Package:
                         if kind == "network"
                         else ()
                     ),
+                    revision=change.revision,
                 )
             )
     payload: dict[str, Any] = {"expected_head": head or ""}

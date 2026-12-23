@@ -7,7 +7,7 @@ import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 from uuid import UUID, uuid4
 
@@ -816,6 +816,110 @@ class Publishing(ChangesTestCase):
             "haprion_ui.db.queue_job", side_effect=db.ClusterBusy("alpha", active=a_job())
         ):
             self.refused(self.send("POST", "/clusters/alpha/publish"), 409, "cluster_busy")
+
+
+class PublishingOnlyWhatIsExpected(ChangesTestCase):
+    """B635: a publish takes everybody's saved changes, unless the caller says which it saw."""
+
+    def listed(self, **asked: Any) -> dict[str, Any]:
+        response = self.send("GET", "/clusters/alpha/changes", key=None, **asked)
+        self.assertEqual(response.status_code, 200, response.text)
+        return cast(dict[str, Any], response.json()["result"])
+
+    def publish(self, package: object, **more: Any) -> Any:
+        return self.send("POST", "/clusters/alpha/publish", body={"package": package, **more})
+
+    def test_the_list_says_what_is_saved_and_at_which_revision(self) -> None:
+        self.rows = [
+            saved_row(),
+            saved_row(object_id="console", yaml=SECOND, id=uuid4(), base_document="", revision=7),
+        ]
+        found = self.listed(level="read")
+        self.assertEqual(
+            [
+                (row["kind"], row["object"], row["change"], row["replaces"], row["revision"])
+                for row in found["changes"]
+            ],
+            [("object", "shop", "changed", None, 3), ("object", "console", "new", None, 7)],
+        )
+        self.assertEqual((found["version"], found["problem"]), (COMMIT, None))
+
+    def test_a_removal_and_a_rename_are_said(self) -> None:
+        self.rows = [saved_row(deleted=True, yaml="")]
+        (row,) = self.listed()["changes"]
+        self.assertEqual((row["change"], row["replaces"]), ("removed", None))
+        self.rows = [saved_row(object_id="store", replaces="shop")]
+        (row,) = self.listed()["changes"]
+        self.assertEqual(
+            (row["object"], row["change"], row["replaces"]), ("store", "renamed", "shop")
+        )
+
+    def test_nothing_saved_has_no_package(self) -> None:
+        found = self.listed()
+        self.assertEqual((found["package"], found["changes"]), (None, []))
+
+    def test_changes_that_cannot_be_published_say_why(self) -> None:
+        self.rows = [saved_row(base_hash="b" * 40, base_document=None)]
+        self.assertIn("older version", self.listed()["problem"])
+
+    def test_the_package_that_was_read_is_published(self) -> None:
+        self.rows = [saved_row()]
+        response = self.publish(self.listed()["package"])
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertNotIn("package", self.queued[0]["payload"])
+
+    def test_a_change_after_the_reading_refuses_the_publish(self) -> None:
+        other = saved_row(object_id="console", yaml=SECOND, id=uuid4(), base_document="")
+        for what, before, after in (
+            ("another saved", [saved_row()], [saved_row(), other]),
+            ("saved again", [saved_row()], [saved_row(revision=4)]),
+            ("removed and saved anew", [saved_row()], [saved_row(id=uuid4(), revision=9)]),
+            ("one taken away", [saved_row(), other], [saved_row()]),
+        ):
+            with self.subTest(what):
+                self.rows = before
+                package = self.listed()["package"]
+                self.rows = after
+                self.refused(self.publish(package), 409, "conflict")
+                self.assertEqual(self.queued, [])
+
+    def test_everything_published_meanwhile_is_nothing_to_publish(self) -> None:
+        self.rows = [saved_row()]
+        package = self.listed()["package"]
+        self.rows = []
+        self.refused(self.publish(package), 409, "nothing_to_publish")
+
+    def test_a_retry_finds_its_job_after_the_package_is_gone(self) -> None:
+        self.rows = [saved_row()]
+        package = self.listed()["package"]
+        self.publish(package)
+        self.under_key[IDEMPOTENT] = (a_job(), self.queued[-1]["request_digest"])
+        self.rows = []
+        again = self.publish(package)
+        self.assertEqual(again.status_code, 202, again.text)
+        self.assertEqual(again.json()["result"]["job"]["id"], 41)
+        self.refused(self.publish("0" * 64), 409, "idempotency_conflict")
+
+    def test_a_call_without_it_is_the_call_it_was_before_the_field(self) -> None:
+        """A key used before an upgrade is still the same call after it."""
+
+        self.assertEqual(
+            changes.PublishBody(comment="Move").model_dump(mode="json"),
+            {"comment": "Move", "deploy": True, "regenerate": False},
+        )
+
+    def test_a_value_that_is_no_package_is_a_400(self) -> None:
+        self.rows = [saved_row()]
+        for package in ("", "abc", "A" * 64, "0" * 64 + "\n", 7):
+            with self.subTest(package=package):
+                self.refused(self.publish(package), 400, "bad_input")
+        self.refused(self.publish("0" * 64, regenerate=True), 400, "bad_input")
+        self.assertEqual(self.queued, [])
+
+    def test_a_token_reads_the_changes_of_its_own_clusters_only(self) -> None:
+        response = self.send("GET", "/clusters/alpha/changes", key=None, scope=["beta"])
+        self.refused(response, 404, "not_found")
+        self.refused(self.send("GET", "/clusters/gamma/changes", key=None), 404, "not_found")
 
 
 class Reverting(ChangesTestCase):

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/haprion/schemas/v1/api/change_list.schema.json",
+  "title": "GET /api/v1/clusters/{cluster}/changes: result",
+  "description": "What is saved for the cluster's next publish, whoever saved it, and the value that names exactly this list.",
+  "type": "object",
+  "required": [
+    "package",
+    "version",
+    "problem",
+    "changes"
+  ],
+  "properties": {
+    "package": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Value. Send it as package with a publish, and the publish is refused (409 conflict) unless exactly these changes are saved then. Another value as soon as one is saved again, added or taken away, or a version is published. null where nothing is saved."
+    },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Value. The commit of the newest version, which the changes are published on; null where it has not been read yet."
+    },
+    "problem": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Text. Why the changes cannot be published as they are; null where they can, or where nothing is saved."
+    },
+    "changes": {
+      "type": "array",
+      "description": "The saved changes, objects first.",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "object",
+          "change",
+          "replaces",
+          "revision",
+          "updated_by",
+          "updated_at"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "object",
+              "network",
+              "settings"
+            ],
+            "description": "Code. object: one object; network: the cluster's network description; settings: the cluster's settings."
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Value. The object's name; null for network and settings."
+          },
+          "change": {
+            "enum": [
+              "new",
+              "changed",
+              "renamed",
+              "removed"
+            ],
+            "description": "Code. What the publish does to it. network and settings are always changed."
+          },
+          "replaces": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Value. The name the object had, where change is renamed; null otherwise."
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Value. The saved change's revision, the one its save was answered with. No other save ever has it."
+          },
+          "updated_by": {
+            "type": "string",
+            "description": "Value. Who saved the change last, such as token:name for a token."
+          },
+          "updated_at": {
+            "$ref": "definitions.schema.json#/$defs/timestamp",
+            "description": "Value. When the change was saved."
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

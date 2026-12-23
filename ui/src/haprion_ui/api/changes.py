@@ -29,7 +29,14 @@ from fastapi.responses import JSONResponse
 from haprion import digits, dnsdist_config, proxy_model, resolve_socket
 from haprion.proxy_model import ModelError
 from haprion.version_history import comment_problem
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    model_serializer,
+)
 
 from haprion_ui import db, features, history, waf
 from haprion_ui import editor as editor_module
@@ -86,6 +93,25 @@ class PublishBody(BaseModel):
     # nothing saved (the *Publish & deploy* of the regenerated page, 0.99.11).
     #
     regenerate: bool = Field(default=False, strict=True)
+    #
+    # Only if what is saved is still what `change_list` answered with this
+    # value (B635): a publish takes everybody's changes, and neither `If-Match`
+    # on an object nor the key says which ones the caller saw.
+    #
+    package: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    @model_serializer(mode="wrap")
+    def _as_sent(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Without `package` where none was sent.
+
+        The key is held to this (`writing.request_digest`), and a call made
+        before the field existed is repeated after an upgrade as it was.
+        """
+
+        fields: dict[str, Any] = handler(self)
+        if self.package is None:
+            del fields["package"]
+        return fields
 
 
 class RevertBody(BaseModel):
@@ -637,6 +663,50 @@ def object_remove(
     )
 
 
+@router.get(
+    "/clusters/{cluster}/changes",
+    name="change_list",
+    responses=contract.responses("change_list"),
+)
+def change_list(
+    request: Request,
+    cluster: str,
+    caller: Caller = Depends(needs("read")),  # noqa: B008
+) -> JSONResponse:
+    """What is saved for the next publish, as *Pending changes* on Versions lists it (B635).
+
+    `package` names exactly this list. A script that finds in it the changes it
+    expects, and no others, sends the value with its publish.
+    """
+
+    in_scope(caller, cluster)
+    config = request.app.state.config
+    if cluster not in listed_clusters(request, config):
+        raise NOT_FOUND
+    package = pending_package(request, config, cluster)
+    return answer(
+        request,
+        {
+            "package": package.identity if package.rows else None,
+            "version": package.head,
+            "problem": package.problem or None if package.rows else None,
+            "changes": [
+                {
+                    "kind": row.kind,
+                    "object": row.name if row.kind == "object" else None,
+                    "change": row.change,
+                    "replaces": row.replaces,
+                    "revision": row.revision,
+                    "updated_by": row.updated_by,
+                    "updated_at": _iso(row.updated_at),
+                }
+                for row in package.rows
+            ],
+        },
+        cluster=cluster,
+    )
+
+
 @router.post(
     "/clusters/{cluster}/publish",
     name="cluster_publish",
@@ -666,6 +736,8 @@ def cluster_publish(
     problem = comment_problem(comment)
     if problem:
         raise _bad(f"The comment {problem}.")
+    if asked.regenerate and asked.package is not None:
+        raise _bad("package names saved changes, and regenerate publishes none.")
     if asked.regenerate:
         #
         # Not over saved changes, as the page refuses it (26-11-01): they would
@@ -709,6 +781,15 @@ def cluster_publish(
         raise Refusal(409, "conflict", package.problem)
     if not package.rows:
         raise Refusal(409, "nothing_to_publish", "Nothing is saved to publish.")
+    #
+    # Held against the package that is queued below, not a second reading of it.
+    #
+    if asked.package is not None and asked.package != package.identity:
+        raise Refusal(
+            409,
+            "conflict",
+            "The saved changes are not the ones package names. Read them again before publishing.",
+        )
     return writing.queue(
         request,
         caller,

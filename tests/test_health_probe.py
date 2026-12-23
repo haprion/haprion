@@ -83,6 +83,17 @@ def ask(request: dict[str, object]) -> tuple[int, dict[str, Any]]:
     return completed.returncode, json.loads(completed.stdout)
 
 
+def load_probe() -> Any:
+    """The script as a module of its own, for what a test replaces in it."""
+
+    loader = importlib.machinery.SourceFileLoader("health_probe_script", str(SCRIPT))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
 def target(**fields: object) -> dict[str, object]:
     entry: dict[str, object] = {"type": "http", "host": "127.0.0.1", "path": "/healthz"}
     entry.update(fields)
@@ -953,8 +964,13 @@ class AFloorTheObjectChose(unittest.TestCase):
 POOL_NAME = "localhost"
 
 
-def authority_and_leaf(directory: Path) -> tuple[Path, Path, Path]:
-    """A CA, and a certificate for `POOL_NAME` it issued: the pool's own CA (B276)."""
+def authority_and_leaf(
+    directory: Path, names_in: str | None = f"DNS:{POOL_NAME}"
+) -> tuple[Path, Path, Path]:
+    """A CA, and a certificate for `POOL_NAME` it issued: the pool's own CA (B276).
+
+    `names_in` is the leaf's subject alternative names, or None for none.
+    """
 
     openssl = shutil.which("openssl")
     assert openssl is not None
@@ -996,7 +1012,8 @@ def authority_and_leaf(directory: Path) -> tuple[Path, Path, Path]:
         f"/CN={POOL_NAME}",
     )
     names = directory / "leaf.ext"
-    names.write_text(f"subjectAltName=DNS:{POOL_NAME}\n")
+    extensions = "basicConstraints=CA:FALSE\n"
+    names.write_text(extensions + (f"subjectAltName={names_in}\n" if names_in else ""))
     run(
         "x509",
         "-req",
@@ -1142,6 +1159,65 @@ class APoolsOwnCaIsTheOneTrusted(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("openssl"), "openssl is not installed here")
+class ACommonNameHaproxyDoesNotRead(unittest.TestCase):
+    """3.5 refuses a certificate whose alternative names hold no DNS name (2026-12-23)."""
+
+    def answer(self, names_in: str | None, branch: tuple[int, int] | None) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory() as raw:
+            ca, leaf, key = authority_and_leaf(Path(raw), names_in)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(leaf, key)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            module = load_probe()
+            module.haproxy_branch = lambda: branch
+            said = io.StringIO()
+            port = server.server_address[1]
+            request = {
+                "schema_version": 1,
+                "targets": [target(host=POOL_NAME, port=port, tls=True, verify=True, ca="own")],
+                "authorities": {"own": ca.read_text()},
+            }
+            try:
+                code = module.main([], io.BytesIO(json.dumps(request).encode()), said)
+            finally:
+                server.shutdown()
+                server.server_close()
+        self.assertEqual(code, 0)
+        result: dict[str, Any] = json.loads(said.getvalue())["results"][0]
+        return result
+
+    def test_it_is_refused_where_the_node_runs_3_5(self) -> None:
+        for names_in in ("IP:192.0.2.1", "URI:urn:example"):
+            with self.subTest(names_in):
+                answer = self.answer(names_in, (3, 5))
+                self.assertFalse(answer["ok"])
+                self.assertIn("hold no DNS name", answer["error"])
+                self.assertEqual(answer["certificate"]["subject"], POOL_NAME)
+
+    def test_it_is_accepted_where_the_node_runs_3_4_or_cannot_say(self) -> None:
+        for branch in ((3, 4), None):
+            with self.subTest(branch):
+                self.assertTrue(self.answer("IP:192.0.2.1", branch)["ok"])
+
+    def test_a_certificate_without_the_extension_still_goes_by_its_common_name(self) -> None:
+        self.assertTrue(self.answer(None, (3, 5))["ok"])
+
+    def test_the_branch_is_read_from_the_installed_haproxy(self) -> None:
+        module = load_probe()
+        with tempfile.TemporaryDirectory() as raw:
+            module.HAPROXY = str(Path(raw) / "haproxy")
+            self.assertIsNone(module.haproxy_branch())
+            Path(module.HAPROXY).write_text(
+                "#!/bin/sh\necho 'HAProxy version 3.5.2-1 2026/12/23'\n"
+            )
+            Path(module.HAPROXY).chmod(0o755)
+            self.assertEqual(module.haproxy_branch(), (3, 5))
+
+
+@unittest.skipUnless(shutil.which("openssl"), "openssl is not installed here")
 class AnExpiredCertificate(unittest.TestCase):
     """B496 nr 9: the case `reason` hid - expired, wrong name and unknown CA all read alike."""
 
@@ -1223,11 +1299,7 @@ class CurlsWordsAreRead(unittest.TestCase):
     """What curl's exit and reason mean, read without a server to race against."""
 
     def answer(self, said: str) -> dict[str, Any]:
-        loader = importlib.machinery.SourceFileLoader("health_probe_script", str(SCRIPT))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        assert spec is not None
-        module: Any = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_probe()
         module.CURL_COMMANDS = (sys.executable,)
 
         def run(argv: list[str], **kwargs: Any) -> sp.CompletedProcess[bytes]:
@@ -1267,11 +1339,7 @@ class CurlIsHeldToTheRequest(unittest.TestCase):
     """The HTTP/2 check's curl reads nothing the request did not hand it."""
 
     def curl_call(self) -> tuple[list[str], dict[str, str] | None]:
-        loader = importlib.machinery.SourceFileLoader("health_probe_script", str(SCRIPT))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        assert spec is not None
-        module: Any = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_probe()
         module.CURL_COMMANDS = (sys.executable,)
         seen: dict[str, Any] = {}
 

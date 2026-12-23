@@ -620,6 +620,49 @@ def _printable(value: str) -> str | None:
     return value
 
 
+#
+# HAProxy 3.5 reads a certificate's common name only when it has no subject
+# alternative names at all. One with an address or a URI there and no DNS name
+# is refused, while Python and curl fall back to the common name and accept it,
+# as HAProxy 3.4 does (measured 2026-12-23, 3.4.11 and 3.5.2). A probe must not
+# say up of a server the node's own check marks down.
+#
+HAPROXY = "/usr/sbin/haproxy"
+HAPROXY_VERSION = re.compile(r"^HAProxy version (\d{1,3})\.(\d{1,3})\b")
+SAN_ONLY_FROM = (3, 5)
+SAN_EXTENSION = bytes.fromhex("0603551d11")
+NO_DNS_NAME = (
+    "TLS verification failed: the certificate's alternative names (SAN) hold no DNS name, "
+    "and HAProxy does not read its common name then"
+)
+
+
+def haproxy_branch() -> tuple[int, int] | None:
+    """The branch of the HAProxy installed on this node; None when it cannot be read."""
+
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, nothing from the request
+            [HAPROXY, "-v"], capture_output=True, text=True, check=False, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = HAPROXY_VERSION.match(completed.stdout)
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
+
+def common_name_not_read(
+    der: bytes | None, certificate: dict[str, Any] | None, target: dict[str, Any]
+) -> bool:
+    """Whether the verified certificate is one this node's HAProxy refuses for its names."""
+
+    if not target["verify"] or not der or certificate is None or certificate["names"]:
+        return False
+    if SAN_EXTENSION not in der:
+        return False
+    branch = haproxy_branch()
+    return branch is not None and branch >= SAN_ONLY_FROM
+
+
 def certificate_of(stream: socket.socket, timeout: float) -> dict[str, Any] | None:
     """Who the server's certificate is for, who issued it, until when, and the TLS version.
 
@@ -815,6 +858,7 @@ def http2_check(target: dict[str, Any], timeout_ms: int, source: str | None) -> 
         found["error"] = "curl gave no answer"
         return found
     code, status, version, message = int(parts[0]), parts[1], parts[2], parts[3].strip()
+    der = b""
     if target["tls"]:
         pem = PEM.search(certificates)
         handshake = TLS_LINE.search(completed.stderr.decode("utf-8", "replace"))
@@ -844,6 +888,8 @@ def http2_check(target: dict[str, Any], timeout_ms: int, source: str | None) -> 
             found["error"] = f"answered {status} over HTTP/{version}, not HTTP/2"
         elif not 200 <= found["status"] <= 399:
             found["error"] = f"answered {status}"
+        elif common_name_not_read(der, found.get("certificate"), target):
+            found["error"] = NO_DNS_NAME
         else:
             found["ok"] = True
     return found
@@ -964,6 +1010,12 @@ def probe(target: dict[str, Any], timeout_ms: int, source: str | None) -> dict[s
             # answers 500 still says what certificate it was served.
             #
             result["certificate"] = certificate_of(stream, timeout)
+            if isinstance(stream, ssl.SSLSocket) and common_name_not_read(
+                stream.getpeercert(binary_form=True), result["certificate"], target
+            ):
+                result["error"] = NO_DNS_NAME
+                result["ms"] = int((time.monotonic() - started) * 1000)
+                return result
         if target["type"] == "http":
             status = http_status(stream, target, timeout, deadline)
             result["status"] = status

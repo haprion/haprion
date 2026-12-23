@@ -7097,8 +7097,8 @@ Moving is `apt` on each machine, in this order.
    `apt-cache policy` must show 3.5 as the candidate. If your files have other names, or a pin of your own,
    change `3.4` to `3.5` in those.
 3. **Look at the node before you take the next one.** The dashboard's *Runtime* cell shows 3.5, *Needs
-   attention* says nothing about the traffic log, and *Traffic logs* has new lines from the node once it
-   carries the address.
+   attention* says nothing about the traffic log, and no server is down there that is up on the other node.
+   *Traffic logs* has new lines from the node once it carries the address.
 4. **Move the manager last,** with the same commands.
 
 The package reloads HAProxy, so open connections finish on the old process. Drain and maintenance stay.
@@ -7108,6 +7108,23 @@ file.
 
 To go back, change `3.5` to `3.4` the same way and run `sudo apt install --allow-downgrades haproxy=<version>`,
 with the version `apt-cache policy haproxy` shows for 3.4.
+
+**Two things 3.5 does differently,** whatever the configuration says:
+
+- **A verified server needs its name among the certificate's alternative names (SAN).** HAProxy 3.4 also
+  accepted the common name (CN) when the SAN held something else. 3.5 reads the CN only when the certificate
+  has no SAN at all. Such a server is marked down on the node that runs 3.5: issue it a certificate with the
+  name in the SAN.
+- **Requests from public addresses are held to stricter rules.** Header names with an underscore
+  (`X_Token`) are removed, and malformed requests, such as one with both `Content-Length` and
+  `Transfer-Encoding`, are refused with 400. Requests from private addresses are not affected. A client on
+  the internet that needs such a header must send it with a dash, or the rule is turned off in the
+  cluster's `core/haproxy.cfg`, before the sections that listen, once every machine runs 3.5:
+
+  ```haproxy
+  http-hardening untrusted
+      delete-underscore-in-header-name off
+  ```
 
 While a cluster has both, its nodes run the same configuration. That is why advanced configuration takes only
 what both branches have: a line only 3.5 understands is refused, with that said.

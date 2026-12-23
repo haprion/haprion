@@ -17,7 +17,7 @@ The repository has complementary gates. No single scanner replaces the others.
    `ui/uv.lock`, and the certbot environment's from `certbot/uv.lock`, both with `uv audit --locked`,
    which needs `uv` on `PATH`.
 5. `tools/run-codeql` performs the heavier CodeQL `security-extended` analysis, Python,
-   JavaScript and the GitHub Actions workflows, before the first push and before releases.
+   JavaScript, Go and the GitHub Actions workflows, before the first push and before releases.
 6. `ui/run-tests` runs the interface's own suite and type checking in the environment holding its
    dependencies, including the browser suite that drives the traffic chart in a real Chromium -
    `PLAYWRIGHT_BROWSERS_PATH` must name where the browsers are installed, and the gate refuses to
@@ -207,9 +207,11 @@ relative path or a symbolic link into the tree is rejected too - refuses to over
 result directory, and fails if any SARIF file contains an alert. Source snippets are not printed
 by the final gate summary.
 
-Three languages are analysed in one run: the engine and the interface in Python, the interface's
-own scripts under `ui/src/haprion_ui/static` in JavaScript, and the workflows under
-`.github/workflows` as `actions`, each against its `security-extended` suite. Those scripts have no
+Four languages are analysed in one run: the engine and the interface in Python, the interface's
+own scripts under `ui/src/haprion_ui/static` in JavaScript, the workflows under
+`.github/workflows` as `actions`, and the converter in `tools/vpatch-engine` in Go, each against
+its `security-extended` suite. Go must be on `PATH`: CodeQL builds the converter to read it, in a
+temporary copy of the tree, and fetches the modules it imports. The interface's scripts have no
 build step and no dependencies, but they are the only code here that runs inside a reader's browser,
 and that is where a value's reach is not something the tests answer. The workflows are what GitHub's
 own code scanning reads as well, and a release tag waits for its alerts. All result files are judged

@@ -9,6 +9,7 @@ written for the happy path would miss.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -26,6 +27,28 @@ fi
 exit 3
 """
 
+# Writes to the module in the tree it is given, as CodeQL's build of it does.
+TIDYING = """#!/bin/sh
+for argument in "$@"; do
+    case "$argument" in
+    --source-root=*) module="${argument#--source-root=}/tools/vpatch-engine/go.mod" ;;
+    esac
+done
+[ "$1 $2" = "database create" ] || exit 3
+cat "$module" > "$SEEN"
+echo tidied > "$module"
+"""
+
+
+def _environment(root: Path, codeql: str) -> dict[str, str]:
+    """The wrapper's environment with a stand-in for Go, which the gate's PATH does not hold."""
+
+    folder = root / "go-bin"
+    folder.mkdir()
+    (folder / "go").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (folder / "go").chmod(0o755)
+    return {**os.environ, "CODEQL_BIN": codeql, "PATH": f"{folder}:{os.environ['PATH']}"}
+
 
 class RunCodeqlTests(unittest.TestCase):
     def test_a_failed_analysis_leaves_no_database_behind(self) -> None:
@@ -38,7 +61,7 @@ class RunCodeqlTests(unittest.TestCase):
 
             run = subprocess.run(
                 [str(SCRIPT), str(output)],
-                env={**os.environ, "CODEQL_BIN": str(codeql)},
+                env=_environment(root, str(codeql)),
                 text=True,
                 capture_output=True,
                 check=False,
@@ -47,15 +70,62 @@ class RunCodeqlTests(unittest.TestCase):
             self.assertEqual(run.returncode, 3, run.stderr)
             self.assertTrue(output.is_dir())
             self.assertFalse((output / "database").exists())
+            self.assertFalse((output / "source").exists())
+
+    def test_codeql_is_given_a_copy_and_never_the_tree(self) -> None:
+        """Building the Go module to read it ran `go mod tidy` on the source tree (2026-12-23)."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            codeql = root / "codeql"
+            codeql.write_text(TIDYING, encoding="utf-8")
+            codeql.chmod(0o755)
+            module = BASE / "tools" / "vpatch-engine" / "go.mod"
+            before = module.read_bytes()
+
+            run = subprocess.run(
+                [str(SCRIPT), "result"],
+                env={**_environment(root, str(codeql)), "SEEN": str(root / "seen")},
+                cwd=root,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(run.returncode, 3, run.stderr)
+            self.assertEqual((root / "seen").read_bytes(), before)
+            self.assertEqual(module.read_bytes(), before)
+
+    def test_a_missing_go_is_said_before_anything_is_made(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            tools = root / "bin"
+            tools.mkdir()
+            for name in ("dirname", "true"):
+                found = shutil.which(name)
+                assert found is not None
+                (tools / name).symlink_to(found)
+            run = subprocess.run(
+                [str(SCRIPT), str(root / "result")],
+                env={"CODEQL_BIN": "true", "PATH": str(tools)},
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(run.returncode, 2, run.stderr)
+            self.assertIn("Go is missing on PATH", run.stderr)
+            self.assertFalse((root / "result").exists())
 
     def test_an_output_inside_the_repository_is_refused(self) -> None:
-        run = subprocess.run(
-            [str(SCRIPT), str(BASE / "codeql-out")],
-            env={**os.environ, "CODEQL_BIN": "true"},
-            text=True,
-            capture_output=True,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory() as raw:
+            run = subprocess.run(
+                [str(SCRIPT), str(BASE / "codeql-out")],
+                env=_environment(Path(raw), "true"),
+                text=True,
+                capture_output=True,
+                check=False,
+            )
 
         self.assertEqual(run.returncode, 64)
         self.assertFalse((BASE / "codeql-out").exists())
@@ -65,10 +135,11 @@ class RunCodeqlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             link = Path(raw) / "tree"
             link.symlink_to(BASE)
+            environment = _environment(Path(raw), "true")
             for given, cwd in (("codeql-out", BASE), (str(link / "codeql-out"), None)):
                 run = subprocess.run(
                     [str(SCRIPT), given],
-                    env={**os.environ, "CODEQL_BIN": "true"},
+                    env=environment,
                     cwd=cwd,
                     text=True,
                     capture_output=True,
@@ -90,6 +161,7 @@ class RunCodeqlTests(unittest.TestCase):
         held = {"python": any(BASE.glob("src/haprion/*.py"))}
         held["javascript"] = any(BASE.glob("ui/src/haprion_ui/static/*.js"))
         held["actions"] = any(BASE.glob(".github/workflows/*.yml"))
+        held["go"] = any(BASE.glob("tools/vpatch-engine/**/*.go"))
         self.assertTrue(all(held.values()), held)
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -99,7 +171,7 @@ class RunCodeqlTests(unittest.TestCase):
             codeql.chmod(0o755)
             subprocess.run(
                 [str(SCRIPT), str(root / "result")],
-                env={**os.environ, "CODEQL_BIN": str(codeql)},
+                env=_environment(root, str(codeql)),
                 text=True,
                 capture_output=True,
                 check=False,

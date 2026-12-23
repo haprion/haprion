@@ -13,6 +13,11 @@ if ! command -v "$codeql_bin" >/dev/null 2>&1; then
     exit 2
 fi
 
+if ! command -v go >/dev/null 2>&1; then
+    echo "run-codeql: Go is missing on PATH, and tools/vpatch-engine cannot be read without it" >&2
+    exit 2
+fi
+
 output=$1
 # Compared as resolved paths: a relative path, or one through a symbolic link,
 # into the tree passed the plain comparison (review 2026-10-24).
@@ -28,30 +33,37 @@ if [ -e "$output" ]; then
     exit 2
 fi
 
-mkdir -p "$output"
+mkdir -p "$output/source"
 
 # The databases are a step, not a result: 170-270 MB per run, read by nothing
 # once the SARIF is written, and rebuilt from the commit if a question ever
 # needs one again. Left behind they grew to 38 GB over 222 runs (2026-10-07).
 # Removed on every exit, the failed and the interrupted run as well.
-trap 'rm -rf -- "$output/database"' EXIT
+trap 'rm -rf -- "$output/database" "$output/source"' EXIT
 
-# Three languages, one run. The engine is Python and the interface ships four
+# CodeQL reads a copy. It builds the Go module to read it, and that build runs
+# `go mod tidy`: on the tree itself it rewrote tools/vpatch-engine's go.mod and
+# go.sum, which are only whole inside the engine's source (2026-12-23).
+git -C "$base" ls-files -z --cached --others --exclude-standard |
+    (cd "$base" && xargs -0 cp --parents --no-dereference --target-directory="$resolved/source" --)
+
+# Four languages, one run. The engine is Python and the interface ships four
 # hand-written scripts under ui/src/haprion_ui/static - no build step, no
 # dependencies, and until now nothing looking at them at all. They are the only
 # code in the repository that runs inside somebody else's browser, which is the
 # one place where "who can reach this value" is not a question the tests answer.
 # The workflows under .github/workflows are the third, `actions`: GitHub's own
 # code scanning reads them, and its first alert on one stopped a release tag
-# that nothing here had looked at (2026-11-14).
+# that nothing here had looked at (2026-11-14). tools/vpatch-engine is the
+# fourth, `go`; its build fetches the modules it imports.
 #
 # --db-cluster writes one database per language under $output/database. The
 # suites are the extended security ones for each, so the standard is the same
 # on every part of the same repository.
 "$codeql_bin" database create "$output/database" \
     --db-cluster \
-    --language=python,javascript,actions \
-    --source-root="$base" \
+    --language=python,javascript,actions,go \
+    --source-root="$output/source" \
     --threads=0
 "$codeql_bin" database analyze "$output/database/python" \
     codeql/python-queries:codeql-suites/python-security-extended.qls \
@@ -71,8 +83,14 @@ trap 'rm -rf -- "$output/database"' EXIT
     --output="$output/actions.sarif" \
     --sarif-add-baseline-file-info \
     --threads=0
+"$codeql_bin" database analyze "$output/database/go" \
+    codeql/go-queries:codeql-suites/go-security-extended.qls \
+    --format=sarif-latest \
+    --output="$output/go.sarif" \
+    --sarif-add-baseline-file-info \
+    --threads=0
 
 # Every result in one call, because an acceptance that matches nothing is a
 # failure: checked one file at a time, every Python acceptance would go stale
 # against the other results and the gate would fail on its own bookkeeping.
-python3 "$base/tools/check-codeql-sarif.py" "$output/python.sarif" "$output/javascript.sarif" "$output/actions.sarif"
+python3 "$base/tools/check-codeql-sarif.py" "$output/python.sarif" "$output/javascript.sarif" "$output/actions.sarif" "$output/go.sarif"

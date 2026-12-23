@@ -22,6 +22,16 @@ from haprion.advanced import IGNORED, PLACED, REFUSED_FATE, SKIPPED, place
 MANUAL = Path("/usr/share/doc/haproxy/configuration.txt.gz")
 
 
+def manual_is_newer() -> bool:
+    """Whether the installed manual is 3.5's; the lists are held to either branch's."""
+
+    with gzip.open(MANUAL, "rt", encoding="utf-8") as manual:
+        head = "".join(manual.readline() for _ in range(8))
+    found = re.search(r"version (3\.[0-9]+)", head)
+    assert found is not None
+    return found[1] == "3.5"
+
+
 def fates(text: str, **options: object) -> list[tuple[int, str, str]]:
     arguments: dict[str, object] = {
         "name": "shop",
@@ -56,7 +66,17 @@ class TheKeywordTableIsTheManualS(unittest.TestCase):
         start = text.index("4.1. Proxy keywords matrix")
         end = text.index("4.2. Alphabetically sorted keywords reference", start)
 
-        self.assertEqual(advanced.parse_matrix(text[start:end]), advanced.KEYWORDS)
+        found = advanced.parse_matrix(text[start:end])
+        if manual_is_newer():
+            newer = {(word,) for word in advanced.NEWER_KEYWORDS}
+            self.assertEqual(set(found) - set(advanced.KEYWORDS), newer)
+            self.assertEqual(set(advanced.KEYWORDS) - set(found), advanced.OLDER_KEYWORDS)
+            found = {words: row for words, row in found.items() if words not in newer}
+            found |= {words: advanced.KEYWORDS[words] for words in advanced.OLDER_KEYWORDS}
+        self.assertEqual(found, advanced.KEYWORDS)
+
+    def test_what_the_newer_branch_took_away_is_refused(self) -> None:
+        self.assertLessEqual(advanced.OLDER_KEYWORDS, set(advanced.REFUSED))
 
     def test_the_longest_keyword_wins(self) -> None:
         self.assertEqual(
@@ -70,6 +90,50 @@ class TheKeywordTableIsTheManualS(unittest.TestCase):
             advanced.keyword_of(["no", "option", "redispatch"])[0], ("option", "redispatch")
         )
         self.assertEqual(advanced.keyword_of(["no", "option", "httpchk"]), (None, None))
+
+
+class WhatOnlyTheNewerBranchHasIsRefused(unittest.TestCase):
+    """A cluster may run 3.4 on one node and 3.5 on the next (2026-12-23)."""
+
+    def reason(self, text: str, line: int = 0) -> str:
+        placement = place(
+            text, name="shop", protocol="http", rate_limit=False, handwritten=True
+        ).lines[line]
+        self.assertEqual(placement.fate, REFUSED_FATE, text)
+        return placement.reason
+
+    def test_a_line_only_3_5_takes_says_so(self) -> None:
+        for line in (
+            "decompression algo gzip",
+            "filter-sequence request cache",
+            "filter-enable x",
+            "filter decomp-req",
+            "http-request do-ocsp-request status-var txn.s",
+            "server s1 192.0.2.1:80 from other",
+            "server s1 192.0.2.1:443 ssl verify none pha",
+            "server s1 192.0.2.1:80 http-hardening strict",
+        ):
+            with self.subTest(line):
+                self.assertIn("is new in HAProxy 3.5", self.reason(line + "\n"))
+                self.assertIn(
+                    "is new in HAProxy 3.5", self.reason(f"backend shop-t\n    {line}\n", 1)
+                )
+
+    def test_variables_from_a_map_file_are_refused_in_every_rule_set(self) -> None:
+        for rules in RULE_SETS:
+            if rules == "quic-initial":
+                continue
+            with self.subTest(rules):
+                line = f"{rules} set-vars-from-map(txn,/etc/haproxy/maps/shop.map)\n"
+                self.assertIn("map file", self.reason(line))
+
+    def test_its_new_sections_are_refused_with_every_line_in_them(self) -> None:
+        for text in (
+            "http-hardening shop-h\n    http-request deny\n",
+            "loggers shop-l\n    log global\n",
+        ):
+            with self.subTest(text):
+                self.assertEqual({entry[1] for entry in fates(text)}, {REFUSED_FATE})
 
 
 #
@@ -117,7 +181,9 @@ class TheActionListIsTheManualS(unittest.TestCase):
         rows = [line for line in text[start:end] if re.search(r"(?:\s+[X-]){8}\s*$", line)]
 
         self.assertGreater(len(rows), 70)
-        self.assertEqual({row.split()[0] for row in rows}, advanced.ACTIONS)
+        newer = advanced.NEWER_ACTIONS if manual_is_newer() else frozenset()
+        self.assertEqual({row.split()[0] for row in rows}, advanced.ACTIONS | newer)
+        self.assertLessEqual(advanced.NEWER_ACTIONS, set(advanced.ACTIONS_REFUSED))
 
     @unittest.skipUnless(shutil.which("haproxy"), "HAProxy is not installed here")
     def test_the_installed_haproxy_has_no_action_the_list_lacks(self) -> None:
@@ -667,8 +733,14 @@ class ALineWritesOnlyToSectionsOfItsOwnText(unittest.TestCase):
 
         with gzip.open(MANUAL, "rt", encoding="utf-8") as manual:
             text = manual.read()
-        chapter = text[text.index("9.7. Bandwidth limitation") :]
-        synopsis = chapter[: chapter.index("  Arguments :")]
+        heading = re.search(r"^9\.[0-9]+\. Bandwidth limitation$", text, re.MULTILINE)
+        assert heading is not None
+        chapter = text[heading.start() :]
+        synopsis = "\n".join(
+            line
+            for line in chapter[: chapter.index("  Arguments :")].split("\n")
+            if line.startswith("filter bwlim-")
+        )
         named = set(re.findall(r"[\s\[]([a-z][a-z-]+) <", synopsis)) - {"bwlim-in", "bwlim-out"}
         self.assertEqual(named, set(advanced.BWLIM_PARAMETERS))
 
@@ -1473,10 +1545,12 @@ class EveryAllowedKeywordIsHAProxyS(unittest.TestCase):
         for parameter, width in advanced.SERVER_PARAMETERS.items():
             with self.subTest(parameter):
                 self.assertEqual(registered.get(parameter), width)
+        newer = advanced.NEWER_SERVER_PARAMETERS
+        left_out = set(registered) - set(advanced.SERVER_PARAMETERS)
         self.assertEqual(
-            set(registered) - set(advanced.SERVER_PARAMETERS),
-            {*advanced.SERVER_REFUSED, "set-proxy-v2-tlv-fmt"},
+            left_out - newer, {*advanced.SERVER_REFUSED, "set-proxy-v2-tlv-fmt"} - newer
         )
+        self.assertIn(left_out & newer, (set(), newer))
 
     @unittest.skipUnless(MANUAL.exists(), "the HAProxy manual is not installed here")
     def test_a_check_connect_s_parameters_are_the_manual_s_synopsis(self) -> None:
@@ -1502,6 +1576,7 @@ class EveryAllowedKeywordIsHAProxyS(unittest.TestCase):
                 break
             filters.add(line.split()[0])
         self.assertLessEqual(advanced.FILTERS, filters)
+        self.assertIn(filters & advanced.NEWER_FILTERS, (set(), advanced.NEWER_FILTERS))
 
         start = lines.index("userlist")
         userlist = set()

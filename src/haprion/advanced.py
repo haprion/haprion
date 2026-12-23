@@ -65,8 +65,15 @@ from haprion.config import CERTIFICATE_ID
 from haprion.digits import is_digits
 
 #
-# Every section keyword HAProxy 3.4 knows (configuration.txt chapters 3-12,
-# and the binary's own strings). A line starting with one of these opens a
+# The two branches a cluster may run, together too: the nodes change branch one
+# at a time and the manager last (2026-12-23). The text holds to what both
+# have, and what only the newer has is refused with that said.
+#
+ONLY_NEWER = "{word} is new in HAProxy 3.5; a node may run 3.4, so the text holds to what both have"
+
+#
+# Every section keyword HAProxy 3.4 and 3.5 know (configuration.txt chapters
+# 3-12, and the binary's own strings). A line starting with one of these opens a
 # section whatever its indentation - HAProxy does not read indentation.
 #
 SECTIONS = frozenset(
@@ -91,6 +98,8 @@ SECTIONS = frozenset(
         "traces",
         "acme",
         "healthcheck",
+        "http-hardening",
+        "loggers",
     }
 )
 
@@ -364,7 +373,8 @@ def cache_megabytes(section: Section) -> int:
 # HAProxy 3.4's proxy keyword matrix, configuration.txt section 4.1, as it is
 # printed: keyword, then defaults, frontend, listen and backend. Kept as the
 # manual's own rows so a test can hold this against the installed manual line
-# for line - a hand-kept list of keywords is the kind that drifts.
+# for line - a hand-kept list of keywords is the kind that drifts. 3.5 lacks
+# the three marked deprecated, which REFUSED has, and adds NEWER_KEYWORDS.
 #
 # The manual leaves some directives out of the matrix on purpose ("one more way
 # to discourage anyone to use it"); a keyword that is not here is refused.
@@ -599,6 +609,22 @@ def parse_matrix(rows: Iterable[str]) -> dict[tuple[str, ...], Keyword]:
 
 KEYWORDS = parse_matrix(MATRIX.splitlines())
 _LONGEST = max(len(words) for words in KEYWORDS)
+NEWER_KEYWORDS = frozenset(
+    {"decompression", "filter-config", "filter-disable", "filter-enable", "filter-sequence"}
+)
+#
+# What 3.5 took away.
+#
+OLDER_KEYWORDS = frozenset({("dispatch",), ("option", "transparent"), ("transparent",)})
+
+
+def _unknown_keyword(tokens: Sequence[str]) -> str:
+    """Why a line that begins with no keyword of the matrix is refused."""
+
+    if tokens[0] in NEWER_KEYWORDS:
+        return ONLY_NEWER.format(word=tokens[0])
+    return "not a proxy keyword in HAProxy's keyword matrix"
+
 
 #
 # Every action HAProxy 3.4 documents (configuration.txt 4.3), by its first
@@ -692,11 +718,15 @@ ACTIONS = frozenset(
     }
 )
 #
-# The ones HAProxy has and its matrix leaves out, with why they are refused.
+# The ones HAProxy has besides, with why they are refused: `ot-group`, which
+# 3.4's matrix leaves out and 3.5 has not, and what 3.5 adds.
 #
 ACTIONS_REFUSED = {
     "ot-group": "the opentracing filter reads its configuration from a file on the node",
+    "do-ocsp-request": ONLY_NEWER.format(word="do-ocsp-request"),
+    "set-vars-from-map": "it sets variables by the names a map file holds, which are not checked",
 }
+NEWER_ACTIONS = frozenset({"do-ocsp-request", "set-vars-from-map"})
 #
 # The rules whose next word is an action.
 #
@@ -1197,7 +1227,7 @@ def _action_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:
         return "a list is shared by every line that reads it; the text may read one, not change it"
     if name in ACTIONS or TRACK.fullmatch(action):
         return ""
-    return f"{action} is not an action in HAProxy 3.4's action matrix, written as it is there"
+    return f"{action} is not an action in HAProxy's action matrix, written as it is there"
 
 
 def _starts(words_: tuple[str, ...], prefixes: Iterable[tuple[str, ...]]) -> bool:
@@ -1417,7 +1447,7 @@ def _stick_table_problem(tokens: Sequence[str], keyword: tuple[str, ...], own: O
         parameter = tokens[index]
         width = STICK_TABLE_PARAMETERS.get(parameter)
         if width is None:
-            return f"{parameter} is not a stick-table parameter in HAProxy 3.4"
+            return f"{parameter} is not a stick-table parameter in HAProxy"
         if parameter in seen and parameter != "store":
             return f"{parameter} is written twice; HAProxy takes the last, so write it once"
         seen.add(parameter)
@@ -1430,7 +1460,7 @@ def _stick_table_problem(tokens: Sequence[str], keyword: tuple[str, ...], own: O
         index += 1 + width
     total = table_bytes(tokens)
     if total is None:
-        return "a store keeps a data type HAProxy 3.4 has, written as the manual does"
+        return "a store keeps a data type HAProxy has, written as the manual does"
     if total > TABLE_MAX_BYTES:
         return (
             f"this table comes to {total // MEGABYTE} MB when full (each entry is its key plus "
@@ -1555,7 +1585,9 @@ def _waf_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:
 # (the generator's), `crt` (a certificate and its key, files on the node),
 # `crl-file` (a file the node reads as root) and `namespace` (a network
 # namespace is a file under /var/run/netns, and with it the address the pool
-# is reached from). `ca-file` is held to the trust store and the cluster's
+# is reached from). So are the ones only 3.5 has: `from` (it copies another
+# line's settings, `source` with them), `http-hardening`, `pha` and `no-pha`.
+# `ca-file` is held to the trust store and the cluster's
 # authorities below; `addr`, `agent-addr` and `socks4` to network addresses.
 #
 SERVER_LIST = """\
@@ -1697,6 +1729,7 @@ SERVER_PARAMETERS = parse_server_list(SERVER_LIST.splitlines())
 # Written `set-proxy-v2-tlv-fmt(<id>) <fmt>`: the keyword carries its TLV type
 # in the same word, and the format follows.
 #
+NEWER_SERVER_PARAMETERS = frozenset({"from", "http-hardening", "no-pha", "pha"})
 _TLV_PARAMETER = re.compile(r"^set-proxy-v2-tlv-fmt\([^)]*\)$")
 SERVER_REFUSED = {
     "source": "the address a pool is reached from is set by the interface",
@@ -1705,6 +1738,7 @@ SERVER_REFUSED = {
     "crt": "a certificate and its key are files on the node; the form chooses them",
     "crl-file": "a revocation list is a file the node reads as root",
     "namespace": "a network namespace is a file on the node, and sets where the pool is reached from",
+    **{word: ONLY_NEWER.format(word=word) for word in sorted(NEWER_SERVER_PARAMETERS)},
 }
 #
 # A network address, with the prefixes that keep it one: no `/path`, `unix@`,
@@ -1842,7 +1876,7 @@ def _server_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:
         if parameter in SERVER_REFUSED:
             return SERVER_REFUSED[parameter]
         if not (_TLV_PARAMETER.fullmatch(parameter) or parameter in SERVER_PARAMETERS):
-            return f"{parameter} is not a server parameter in HAProxy 3.4"
+            return f"{parameter} is not a server parameter in HAProxy"
         if parameter == "ca-file" and value != SYSTEM_CA and not AUTHORITY_FILE.fullmatch(value):
             return (
                 f"a server is verified against {SYSTEM_CA} or one of the cluster's "
@@ -1894,7 +1928,7 @@ def _check_connect_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> s
             return CHECK_CONNECT_REFUSED[parameter]
         width = CHECK_CONNECT_PARAMETERS.get(parameter)
         if width is None:
-            return f"{parameter} is not a parameter of {' '.join(keyword)} in HAProxy 3.4"
+            return f"{parameter} is not a parameter of {' '.join(keyword)} in HAProxy"
         if parameter == "port" and not (_PORT.fullmatch(value) and 1 <= int(value) <= 65535):
             return "a health check's port is a plain number from 1 to 65535"
         index += 1 + width
@@ -1962,18 +1996,19 @@ def _log_problem(tokens: Sequence[str], keyword: tuple[str, ...], own: Own) -> s
 
 #
 # The filters the text may add (`haproxy -dKflt` on 3.4.7, held against it by
-# a test). Left out: `spoe` and `opentracing`, which read a configuration file
+# a test). Left out: `decomp-req` and `decomp-res`, which only 3.5 has; `spoe` and `opentracing`, which read a configuration file
 # on the node as root (the WAF engine's own SPOE is the form's), and
 # `fcgi-app`, whose section is refused.
 #
 FILTERS = frozenset(
     {"bwlim-in", "bwlim-out", "cache", "comp-req", "comp-res", "compression", "trace"}
 )
+NEWER_FILTERS = frozenset({"decomp-req", "decomp-res"})
 
 
 #
 # A bandwidth limit's parameters, from the synopsis in configuration.txt 9.7
-# (a test holds it there), read after the filter's name. A shared limit
+# (9.8 in 3.5; a test holds it there), read after the filter's name. A shared limit
 # counts in a stick table, its own section's by default, and is held to the
 # text's own tables like a counter is (code review 2026-10-30, slutkoll
 # P3-2): on the object's rows the pool's table is the rate limit's, so a
@@ -1996,7 +2031,7 @@ def _bwlim_problem(tokens: Sequence[str], own: Own, *, own_table: bool) -> str:
         parameter = tokens[index]
         value = tokens[index + 1] if index + 1 < len(tokens) else ""
         if parameter not in BWLIM_PARAMETERS:
-            return f"{parameter} is not a parameter of the {tokens[1]} filter in HAProxy 3.4"
+            return f"{parameter} is not a parameter of the {tokens[1]} filter in HAProxy"
         if parameter == "table":
             if value not in own["backend"]:
                 return NOT_OWN_TABLE.format(table=value)
@@ -2020,6 +2055,8 @@ def _filter_problem(
         return _bwlim_problem(tokens, own, own_table=own_table)
     if tokens[1] in FILTERS:
         return ""
+    if tokens[1] in NEWER_FILTERS:
+        return ONLY_NEWER.format(word=f"the {tokens[1]} filter")
     if tokens[1] in ("spoe", "opentracing"):
         return f"the {tokens[1]} filter reads its configuration from a file on the node"
     return f"{tokens[1]} is not a filter the text may add"
@@ -2163,7 +2200,7 @@ def _section_problem(kind: str, tokens: Sequence[str]) -> str:
                 or _file_problem(tokens, None)
                 or (_limit_problem(kind, tokens[0], tokens[1]) if len(tokens) > 1 else "")
             )
-    return f"not a keyword HAProxy 3.4 takes in a {kind} section"
+    return f"not a keyword HAProxy takes in a {kind} section"
 
 
 def _server_fact(tokens: Sequence[str]) -> tuple[str, str] | None:
@@ -2366,7 +2403,7 @@ def place(
             keyword, found = keyword_of(tokens)
             problem = ""
             if found is None or keyword is None:
-                problem = "not a proxy keyword in HAProxy 3.4's keyword matrix"
+                problem = _unknown_keyword(tokens)
             elif not found.backend:
                 problem = "HAProxy does not take this in a backend"
             elif keyword in REFUSED:
@@ -2402,7 +2439,7 @@ def place(
         # The object's rows.
         keyword, found = keyword_of(tokens)
         if found is None or keyword is None:
-            record(REFUSED_FATE, reason="not a proxy keyword in HAProxy 3.4's keyword matrix")
+            record(REFUSED_FATE, reason=_unknown_keyword(tokens))
             continue
         if keyword in REFUSED:
             record(REFUSED_FATE, reason=REFUSED[keyword])

@@ -63,6 +63,7 @@ from typing import Any, Literal
 from haprion import answer_receipt
 
 from haprion_ui import answers, db, diagnostics
+from haprion_ui.answers import version_number
 
 logger = logging.getLogger("haprion_ui.recovery")
 
@@ -146,8 +147,8 @@ def _newest_version(listing: dict[str, Any]) -> int | None:
         return None
     numbers: list[int] = []
     for entry in versions:
-        number = entry.get("version") if isinstance(entry, dict) else None
-        if isinstance(number, int) and not isinstance(number, bool):
+        number = version_number(entry.get("version")) if isinstance(entry, dict) else None
+        if number is not None:
             numbers.append(number)
     return max(numbers) if numbers else None
 

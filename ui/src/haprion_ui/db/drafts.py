@@ -329,9 +329,9 @@ def rename_draft(
     """Move one draft to another name, as a change of its key.
 
     A rename is not a new draft and a removal of the old one. Written that way
-    it is two writes, and `save_draft` commits its own transaction - so a
-    conflict on the second left the first standing and the person had two
-    drafts where they had made one, which is precisely how this was found.
+    it is two writes, and a conflict on the second can leave the first
+    standing: the person has two drafts where they had made one, which is
+    precisely how this was found.
 
     One statement instead. The stage is part of the key, so the move either
     happens or does not, and a name already taken fails on the key rather

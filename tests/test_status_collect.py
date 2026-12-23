@@ -9,6 +9,7 @@ cluster that needed a deploy.
 from __future__ import annotations
 
 import json
+import subprocess
 import tempfile
 import threading
 import time
@@ -606,6 +607,114 @@ class WhatEachObjectIsDoingOnTheNodes(unittest.TestCase):
             states = self.states(publish, hash_a=self.PUBLISHED, hash_b="../../elsewhere")
             self.assertEqual(states["shop"]["state"], "unknown")
             self.assertIsNone(read_manifest(publish, release="../../elsewhere"))
+
+
+class WhatTheNodesRunOfTheTwoDocuments(unittest.TestCase):
+    """The network and the settings, read from the commits the releases are named by.
+
+    Review 26-12-23, A2: the pages read it from the job list, which ages and
+    knows nothing of what a terminal published or deployed.
+    """
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repo = Path(directory.name) / "alpha"
+        (self.repo / "managed").mkdir(parents=True)
+        self.git("init", "-q", "-b", "main")
+        self.first = self.commit(network="vips: {}\n")
+        self.objects_only = self.commit(shop="hosts: [shop.example.com]\n")
+        self.renumbered = self.commit(network="vips: {public: {address: 192.0.2.20}}\n")
+        self.logged = self.commit(cluster="metrics: {port: 8405}\n")
+
+    def git(self, *args: str) -> str:
+        completed = subprocess.run(
+            ["/usr/bin/git", "-C", str(self.repo), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={
+                "GIT_AUTHOR_NAME": "operator",
+                "GIT_AUTHOR_EMAIL": "operator@example.com",
+                "GIT_COMMITTER_NAME": "operator",
+                "GIT_COMMITTER_EMAIL": "operator@example.com",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_CONFIG_SYSTEM": "/dev/null",
+            },
+        )
+        return completed.stdout.strip()
+
+    def commit(self, **files: str) -> str:
+        for name, text in files.items():
+            (self.repo / "managed" / f"{name}.yaml").write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
+        return self.git("rev-parse", "HEAD")
+
+    def states(self, published: str, a: str | None, b: str | None) -> Any:
+        report = collect(
+            NODES,
+            answering(
+                **{
+                    "node-a": node_status("node-a", owner=True, release_hash=a),
+                    "node-b": node_status("node-b", owner=False, release_hash=b),
+                }
+            ),
+            target=ReleaseTarget(version=4, hash=published),
+            config_path=self.repo,
+        )
+        return {name: entry["state"] for name, entry in report.result["documents"].items()}
+
+    def test_each_document_is_judged_by_itself(self) -> None:
+        cases = {
+            "both nodes on it": (
+                self.logged,
+                self.logged,
+                self.logged,
+                {"network": "current", "settings": "current"},
+            ),
+            "only an object differs": (
+                self.objects_only,
+                self.first,
+                self.first,
+                {"network": "current", "settings": "current"},
+            ),
+            "the settings written for the first time": (
+                self.logged,
+                self.renumbered,
+                self.renumbered,
+                {"network": "current", "settings": "changed"},
+            ),
+            "one node behind": (
+                self.renumbered,
+                self.renumbered,
+                self.first,
+                {"network": "changed", "settings": "current"},
+            ),
+        }
+        for name, (published, a, b, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.states(published, a, b), expected)
+
+    def test_a_node_that_cannot_be_compared_is_not_agreement(self) -> None:
+        """No release named, a commit the repository does not have, and no commit at all."""
+
+        unknown = {"network": "unknown", "settings": "unknown"}
+        for observed in (None, "b" * 40, "--output=/tmp/x", "HEAD"):
+            with self.subTest(observed):
+                self.assertEqual(self.states(self.logged, self.logged, observed), unknown)
+        self.assertEqual(
+            self.states(self.logged, self.first, "b" * 40),
+            {"network": "changed", "settings": "changed"},
+            "a node demonstrably on another document decides",
+        )
+
+    def test_a_published_commit_that_cannot_be_read_answers_nothing(self) -> None:
+        self.assertEqual(self.states("b" * 40, "b" * 40, "b" * 40), {})
+        silent = NodeResponse(exit_code=255, stdout="")
+        nodes = answering(**{"node-a": silent, "node-b": silent})
+        report = collect(NODES, nodes, target=None, config_path=self.repo)
+        self.assertEqual(report.result["documents"], {})
 
 
 class ANodeWithoutKeepalived(unittest.TestCase):

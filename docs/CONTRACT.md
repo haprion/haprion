@@ -11,7 +11,7 @@ The field-level detail - types, required fields, nullability, enums - is in the 
 
 | Command | Operation | Allowed outcomes | Result purpose |
 |---|---|---|---|
-| `haprion-status` | `status` | `done`, `partial`, `failed` | Node/service/VIP/release status |
+| `haprion-status` | `status` | `done`, `partial`, `failed` | Node/service/VIP/release status. `result.objects` says per proxy object, and `result.documents` for the cluster's `network` and `settings`, whether every node runs the published version of it |
 | `haprion-inventory` | `inventory` | `done`, `failed` | Managed and read-only unmanaged proxy inventory |
 | `haprion-list` | `list` | `done`, `failed` | Published version history, newest first; each version carries `requested_by` (null before it existed). The helper takes `limit`, 1 to 250, and lists ten without it, and `diffs`, up to ten commit hashes whose changes it adds as `result.diffs` (a hash not on the history is left out) |
 | `haprion-list-backups` | `list_backups` | `done`, `partial`, `failed` | Backup metadata only |

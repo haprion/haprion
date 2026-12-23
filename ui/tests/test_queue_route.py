@@ -68,6 +68,7 @@ class QueueRouteTestCase(LoginTestCase):
         form = {
             "operation": "deploy",
             "cluster": "alpha",
+            "expected_version": "12",
             "idempotency_key": KEY,
             auth.CSRF_FIELD: token,
         }
@@ -95,10 +96,15 @@ class AskingForAnOperation(QueueRouteTestCase):
         )
 
     def test_a_version_that_is_not_a_number_is_refused_before_the_queue(self) -> None:
-        response = self.post(self.writing_client(), expected_version="12abc")
+        """Nor is a form without one, whoever wrote it (review 26-12-23, A2)."""
 
-        self.assertNotEqual(response.status_code, 303)
-        self.assertEqual(self.queued, [])
+        for value in ("12abc", "", "0"):
+            with self.subTest(value=value):
+                response = self.post(self.writing_client(), expected_version=value)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("did not say which version to deploy", response.text)
+                self.assertEqual(self.queued, [])
 
     def test_the_form_key_is_what_reaches_the_database(self) -> None:
         self.post(self.writing_client())
@@ -345,7 +351,7 @@ class RefusedBeforeAnythingIsWritten(QueueRouteTestCase):
             "haprion_ui.operations.prepare",
             side_effect=operations.BadPayload("request-derived detail"),
         ):
-            response = self.post(self.writing_client())
+            response = self.post(self.writing_client(), operation="cert_deploy")
 
         self.assertEqual(response.status_code, 400)
         self.assertNotIn("request-derived detail", response.text)

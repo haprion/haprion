@@ -51,6 +51,7 @@
     {% else %}
 
     {% set editing = management_writes and role == 'admin' and cluster.editable and not demo_fixture %}
+    {% set deploying = management_writes and role == 'admin' and state and state.due and targets.get(cluster.cluster) %}
     {% set used = usage.get(cluster.cluster) if usage else none %}
     {% if not editing %}
 
@@ -342,37 +343,22 @@
         height at the bottom of an already tall card.
       #}
       {#
-        One button, and it says what to do next. Publishing and deploying never
-        both apply: a description that has not been published cannot be
-        deployed, and one that is published and not deployed has a deploy owed
-        before anything else is worth writing. So the row carries the step that
-        is actually due rather than one button and a second beside it that is
-        wrong most of the time.
-
-        Deploying reaches a form declared below this one, because forms cannot
-        nest, and it is the bolder of the two words - it is the one that
-        touches traffic.
-
-        The note swaps with it. A form whose submit button has become something
-        else has to say why, or it reads as an editor that stopped working.
+        Save is always here: an address can need changing while a deploy is
+        owed, or while a node is down (review 26-12-23, A2). Deploy stands
+        beside it when one is due, bound to the version the page shows, and
+        reaches a form declared below this one, because forms cannot nest.
       #}
-      {% set deploying = management_writes and role == 'admin' and state and state.tone == 'warning' %}
       <div class="editor-actions editor-submit">
-        {% if deploying %}
-        <p class="table-note">{% if cluster.cluster in awaiting_deploy %}These addresses are published and the nodes are not serving them yet.{% else %}The nodes are not on the published version.{% endif %} Deploy before writing another change.</p>
-        <button class="secondary-button deploy-button" type="submit" form="deploy-{{ loop.index0 }}">Deploy configuration</button>
-        {% else %}
         <p class="table-note">A ticked <strong>Remove</strong> takes that row out of the document this save writes.</p>
-        <div class="form-buttons">{% if saved %}<button class="secondary-button" type="submit" name="network_action" value="discard" formnovalidate>Discard the changes</button>{% endif %}<button class="secondary-button" type="submit" name="network_action" value="save">Save</button></div>
-        {% endif %}
+        <div class="form-buttons">{% if deploying %}<button class="secondary-button deploy-button" type="submit" form="deploy-{{ loop.index0 }}">Deploy configuration</button>{% endif %}{% if saved %}<button class="secondary-button" type="submit" name="network_action" value="discard" formnovalidate>Discard the changes</button>{% endif %}<button class="secondary-button" type="submit" name="network_action" value="save">Save</button></div>
       </div>
     </form>
-    {% if management_writes and role == 'admin' and state and state.tone == 'warning' %}
+    {% if deploying %}
     <form method="post" action="/operations" id="deploy-{{ loop.index0 }}" hidden>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="operation" value="deploy">
       <input type="hidden" name="cluster" value="{{ cluster.cluster }}">
-      {% if targets and targets.get(cluster.cluster) %}<input type="hidden" name="expected_version" value="{{ targets.get(cluster.cluster) }}">{% endif %}
+      <input type="hidden" name="expected_version" value="{{ targets[cluster.cluster] }}">
       <input type="hidden" name="return_to" value="network">
       <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
     </form>
@@ -385,11 +371,11 @@
       a deploy, so the button gets a footer of its own there - the same shape
       the dashboard uses - rather than nowhere at all.
     #}
-    {% if not editing and management_writes and role == 'admin' and state and state.tone == 'warning' %}
+    {% if not editing and deploying %}
     <footer class="cluster-actions" aria-label="{{ cluster.cluster }} operations">
       <div><strong>Operations</strong></div>
       <div class="action-buttons">
-        <form method="post" action="/operations"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation" value="deploy"><input type="hidden" name="cluster" value="{{ cluster.cluster }}">{% if targets and targets.get(cluster.cluster) %}<input type="hidden" name="expected_version" value="{{ targets.get(cluster.cluster) }}">{% endif %}<input type="hidden" name="return_to" value="network"><input type="hidden" name="idempotency_key" value="{{ new_request_key() }}"><button class="secondary-button" type="submit">Deploy configuration</button></form>
+        <form method="post" action="/operations"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation" value="deploy"><input type="hidden" name="cluster" value="{{ cluster.cluster }}"><input type="hidden" name="expected_version" value="{{ targets[cluster.cluster] }}"><input type="hidden" name="return_to" value="network"><input type="hidden" name="idempotency_key" value="{{ new_request_key() }}"><button class="secondary-button" type="submit">Deploy configuration</button></form>
       </div>
     </footer>
     {% endif %}

@@ -65,7 +65,7 @@ sudo haprion-node-key</code></pre>
   {% elif guide.step == 4 %}
   <form method="post" action="/operations">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="operation" value="deploy"><input type="hidden" name="cluster" value="{{ guide.cluster }}">
+    <input type="hidden" name="operation" value="deploy"><input type="hidden" name="cluster" value="{{ guide.cluster }}"><input type="hidden" name="expected_version" value="{{ guide.version }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}"><input type="hidden" name="return_to" value="first-cluster">
     <div class="guide-body">
       {% if guide.problem %}<p class="preview-notice"><strong>{{ guide.problem }}</strong></p>{% endif %}

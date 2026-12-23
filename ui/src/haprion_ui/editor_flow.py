@@ -1411,10 +1411,9 @@ def editor_submit(
             )
         elif object_id != key and draft_revision is not None:
             #
-            # One statement, not a write and then a delete. `save_draft`
-            # commits a transaction of its own, so a two-step rename left
-            # the new row standing when the second step was refused - two
-            # drafts where somebody had made one. The key moves or it does
+            # One statement, not a write and then a delete: a two-step rename
+            # can leave the new row standing when the second step is refused -
+            # two drafts where somebody had made one. The key moves or it does
             # not.
             #
             saved = db.rename_draft(

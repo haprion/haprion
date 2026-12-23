@@ -41,6 +41,7 @@ from typing import Any
 
 from haprion import dnsdist_config, exit_codes, file_state, node_ssh
 from haprion.certificates import AUTHORITY_DIRECTORY
+from haprion.cluster_settings import LOCATION as SETTINGS_FILE
 from haprion.cluster_status import (
     DNS_LISTENER_STOPPED,
     NO_ANSWER,
@@ -52,12 +53,14 @@ from haprion.cluster_status import (
     node_findings,
     release_complete,
 )
-from haprion.config import DeployIdentity, Node
+from haprion.config import NETWORK_FILE, DeployIdentity, Node
 from haprion.deploy_plan import NodeObservation, ReleaseTarget, VipState
 from haprion.digits import is_digits
 from haprion.envelope import Message, envelope
 from haprion.generate import BLOCKLISTS_DIRECTORY, NODE_CERTIFICATE_DIR, is_table_section
+from haprion.git_command import GitError
 from haprion.object_manifest import (
+    CHANGED,
     CURRENT,
     MANIFEST_FILE,
     Difference,
@@ -67,6 +70,7 @@ from haprion.object_manifest import (
 )
 from haprion.object_manifest import parse as parse_manifest
 from haprion.release_layout import CRT_LIST_TARGET, parse_release_file
+from haprion.repo_snapshot import read_tree_files
 from haprion.traffic_stream import TRAFFIC_LOG_SOCKET
 
 OPERATION = "status"
@@ -527,6 +531,67 @@ def _object_states(publish_path: Path, results: list[dict[str, Any]]) -> dict[st
     return states
 
 
+#
+# The two documents a cluster has one of, by what the interface calls them.
+#
+DOCUMENTS = {"network": str(NETWORK_FILE), "settings": SETTINGS_FILE}
+
+
+def read_documents(config_path: Path, commit: str) -> Mapping[str, bytes | None] | None:
+    """The cluster's two documents as `commit` holds them; None when it cannot be read.
+
+    A release is named by the commit of the configuration repository it was
+    built from, so the repository answers for every release still in its
+    history, also those published before manifests existed. A document the
+    commit does not have is None in the answer: written for the first time, or
+    taken away, it differs from one that is there.
+    """
+
+    if not RELEASE_NAME.fullmatch(commit):
+        return None
+    try:
+        files = read_tree_files(config_path, commit, tuple(DOCUMENTS.values()))
+    except (GitError, OSError, ValueError):
+        return None
+    return {name: files.get(path) for name, path in DOCUMENTS.items()}
+
+
+def _document_states(
+    config_path: Path, target: ReleaseTarget | None, results: list[dict[str, Any]]
+) -> dict[str, dict[str, str]]:
+    """Per document, whether every node runs a release made with the published one.
+
+    `_object_states`' question about the network and the settings, which no
+    manifest carries, with its rules: a node demonstrably on another document
+    decides whatever a second one could not tell, and agreement among the
+    nodes that could be read is not agreement.
+    """
+
+    published = None if target is None else read_documents(config_path, target.hash)
+    if target is None or published is None:
+        return {}
+
+    cache: dict[str, Mapping[str, bytes | None] | None] = {target.hash: published}
+    changed: set[str] = set()
+    unreadable = False
+    for entry in results:
+        observed = _mapping(_mapping(entry["status"]).get("release")).get("hash")
+        if not entry["status_ok"] or not isinstance(observed, str):
+            unreadable = True
+            continue
+        if observed not in cache:
+            cache[observed] = read_documents(config_path, observed)
+        documents = cache[observed]
+        if documents is None:
+            unreadable = True
+            continue
+        changed.update(name for name in DOCUMENTS if documents[name] != published[name])
+    return {
+        name: {"state": CHANGED if name in changed else UNKNOWN if unreadable else CURRENT}
+        for name in DOCUMENTS
+    }
+
+
 def _mapping(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
@@ -844,6 +909,7 @@ def collect(
     *,
     target: ReleaseTarget | None,
     publish_path: Path | None = None,
+    config_path: Path | None = None,
     waf_published: bool | None = None,
     vpatch_published: bool | None = None,
     dns_published: bool | None = None,
@@ -858,7 +924,8 @@ def collect(
     reading of the published directory rather than anything a node is asked.
     Left out by a caller that only wants the cluster's own state - the deploy
     loop measures a rollout, and the objects it carries are the same objects
-    either way.
+    either way. `config_path`, the configuration repository, does the same for
+    the network and the settings.
     """
 
     results: list[dict[str, Any]] = []
@@ -949,6 +1016,7 @@ def collect(
         # existed produces.
         #
         "objects": {} if publish_path is None else _object_states(publish_path, results),
+        "documents": {} if config_path is None else _document_states(config_path, target, results),
     }
 
     return StatusReport(

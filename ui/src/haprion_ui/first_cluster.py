@@ -80,6 +80,10 @@ class Guide:
     problem: str | None = None
     vip: str = ""
     #
+    # The published version the deploy step's button is bound to.
+    #
+    version: int | None = None
+    #
     # The deploy's outcome on *Done*: which node carries the address and which
     # stand by.
     #
@@ -160,6 +164,7 @@ def guide(
     failure: str | None = None,
     holder: dashboard.VipHolder | None = None,
     read_since_deploy: bool = True,
+    version: int | None = None,
 ) -> Guide | None:
     """The step to show, or None when the dashboard is the dashboard.
 
@@ -170,7 +175,8 @@ def guide(
     shown for a deploy started from the guide; `failure` what the cluster's
     newest node change or deploy said when it did not work. `holder` is who
     carries the address as the dashboard reads it, and `read_since_deploy`
-    whether the reading is newer than the deploy.
+    whether the reading is newer than the deploy. `version` is the published
+    version, which the first deploy is bound to.
     """
 
     if not clusters:
@@ -233,7 +239,15 @@ def guide(
         )
     if len(nodes) < 2 and phase != SKIP:
         return Guide(step=3, cluster=cluster, joined=nodes, vip=vip, problem=failure)
-    return Guide(step=4, cluster=cluster, joined=nodes, vip=vip, problem=failure)
+    if version is None:
+        #
+        # Nothing to bind the deploy to until the poller has read what is
+        # published; a node change made here says it itself.
+        #
+        return Guide(
+            step=4, cluster=cluster, joined=nodes, busy=InFlight("Reading the nodes"), vip=vip
+        )
+    return Guide(step=4, cluster=cluster, joined=nodes, vip=vip, problem=failure, version=version)
 
 
 def deployed_at(recent: Iterable[Job], cluster: str) -> datetime | None:

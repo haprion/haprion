@@ -11,7 +11,7 @@ from haprion.proxy_model import NAME
 from haprion.server_state import MAX_SERVERS
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from haprion_ui import editor_flow, job_payloads, probe
+from haprion_ui import db, editor_flow, job_payloads, probe, published
 from haprion_ui.api import contract, writing
 from haprion_ui.api.answers import Refusal, answer
 from haprion_ui.api.caller import Caller, in_scope, needs
@@ -111,7 +111,8 @@ def cluster_deploy(
     """Deploy the published configuration to the nodes: the dashboard's *Deploy configuration*.
 
     `expected_version` binds the deploy to the version the caller saw, as the
-    button does; the helper deploys that one or refuses.
+    button does; the helper deploys that one or refuses. Left out, it is bound
+    to the one published as the call is made (review 26-12-23, A2).
     """
 
     in_scope(caller, cluster)
@@ -121,14 +122,22 @@ def cluster_deploy(
     if (again := writing.replayed(request, caller, asked)) is not None:
         return again
     _listed(request, cluster)
-    version = body.expected_version if body is not None else None
+    version = asked.expected_version
+    if version is None:
+        _, status_rows = read_source(request, request.app.state.config, STATUS_SOURCE)
+        with request.app.state.pool.connection() as connection:
+            recent = db.recent_jobs(connection, cluster=cluster)
+        reading = next((row for row in status_rows if row.cluster == cluster), None)
+        version = published.version(cluster, reading, recent)
+        if version is None:
+            raise Refusal(409, "conflict", "The cluster's published version is not known yet.")
     return writing.queue(
         request,
         caller,
         operation="deploy",
         cluster=cluster,
         payload=job_payloads.deploy(allow_vip_unknown=False, expected_version=version),
-        detail={"expected_version": version} if version is not None else None,
+        detail={"expected_version": version},
         body=asked,
     )
 

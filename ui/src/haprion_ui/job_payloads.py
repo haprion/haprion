@@ -35,7 +35,7 @@ def server_state(name: str, servers: list[str], state: str) -> dict[str, Any]:
 
 
 def deploy(*, allow_vip_unknown: bool, expected_version: str | int | None) -> dict[str, Any]:
-    """Deploy the published configuration, bound to the version the caller saw when it is given.
+    """Deploy the published configuration, bound to the version the caller saw.
 
     Text that is not a number goes on as it came, so `operations.prepare`
     refuses it the way it refuses any other bad value.

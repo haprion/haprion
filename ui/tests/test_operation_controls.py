@@ -65,6 +65,7 @@ class WhereAnOperationSendsYou(LoginTestCase):
         data = {
             "operation": "deploy",
             "cluster": "alpha",
+            "expected_version": "27",
             "idempotency_key": str(uuid4()),
             auth.CSRF_FIELD: auth.csrf_token(client.cookies[auth.SESSION_COOKIE]),
         }

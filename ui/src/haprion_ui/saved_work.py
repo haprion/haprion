@@ -22,6 +22,7 @@ from haprion_ui import (
     network,
     objects,
 )
+from haprion_ui.answers import version_number
 from haprion_ui.config import Config
 from haprion_ui.reading import (
     NETWORK_SOURCE,
@@ -395,7 +396,7 @@ def _publish_recorded(result: Any) -> tuple[str, int | None] | None:
     commit, version = body.get("hash"), body.get("version")
     if not isinstance(commit, str) or not COMMIT_ID.fullmatch(commit):
         return None
-    return commit, version if isinstance(version, int) and not isinstance(version, bool) else None
+    return commit, version_number(version)
 
 
 def _listed_versions(connection: Any, cluster: str) -> dict[str, int]:
@@ -407,8 +408,8 @@ def _listed_versions(connection: Any, cluster: str) -> dict[str, int]:
     for entry in entries if isinstance(entries, list) else ():
         if not isinstance(entry, Mapping):
             continue
-        commit, number = entry.get("hash"), entry.get("version")
-        if isinstance(commit, str) and isinstance(number, int) and not isinstance(number, bool):
+        commit, number = entry.get("hash"), version_number(entry.get("version"))
+        if isinstance(commit, str) and number is not None:
             numbers[commit] = number
     return numbers
 

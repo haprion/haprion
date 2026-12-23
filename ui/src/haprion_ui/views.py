@@ -49,6 +49,7 @@ from haprion_ui import (
     network,
     objects,
     operations,
+    published,
     refusals,
     sorting,
     tls_profiles,
@@ -453,6 +454,7 @@ def first_cluster_view(
         else None,
         read_since_deploy=reading is not None
         and (deployed is None or reading.observed_at >= deployed),
+        version=published.version(cluster, reading, recent) if cluster else None,
     )
 
 
@@ -674,7 +676,9 @@ def network_page(request: Request, config: Config) -> Response:
     tls_choices = {
         view.cluster: tls_profiles.choices(profiles.get(view.cluster, ())) for view in overview
     }
-    awaiting = network.awaiting_deploy(recent)
+    status_rows = list(status_rows)
+    awaiting = network.awaiting_deploy(recent, readings=status_rows)
+    readings = {row.cluster: row for row in status_rows}
     busy = jobs.in_flight(recent, writes=config.management_writes)
     failures = jobs.last_failure(judged)
     state = {
@@ -701,9 +705,11 @@ def network_page(request: Request, config: Config) -> Response:
             "tls_label": tls_profiles.label,
             "blocklists": listed,
             "saved_network": saved_network,
-            "awaiting_deploy": awaiting,
             "deployment": state,
-            "targets": {name: view.target_version for name, view in serving.items()},
+            "targets": {
+                view.cluster: published.version(view.cluster, readings.get(view.cluster), recent)
+                for view in overview
+            },
             "management_writes": config.management_writes,
             "demo_fixture": config.demo_fixture,
         },

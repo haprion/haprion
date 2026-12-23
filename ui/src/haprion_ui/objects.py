@@ -37,7 +37,7 @@ from haprion_ui.cluster_identity import accent_index
 from haprion_ui.dashboard import observation_label
 from haprion_ui.db import ClusterInventory, ClusterObjects, Job
 from haprion_ui.history import VersionView
-from haprion_ui.jobs import ATTENTION, InFlight, busy_with, deploys, error_code, published
+from haprion_ui.jobs import ATTENTION, InFlight, busy_with, deployed, error_code, published
 from haprion_ui.proxies import ProxyView, Tone
 
 #
@@ -577,7 +577,7 @@ def carried_since_deploy(jobs: Iterable[Job]) -> frozenset[str]:
 
     waiting: set[str] = set()
     for job in jobs:
-        if deploys(job) and job.state == "done":
+        if deployed(job):
             #
             # Newest first, so the first finished deploy ends the search: every
             # publish older than it has already reached the nodes.

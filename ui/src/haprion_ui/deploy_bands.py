@@ -36,6 +36,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from haprion_ui import jobs, metrics, moments
+from haprion_ui.answers import version_number
 from haprion_ui.db import Job
 
 type BandTone = Literal["done", "warning", "failed", "running"]
@@ -138,15 +139,13 @@ def _version(job: Job) -> tuple[int | None, str | None]:
     body = _envelope_result(job)
     target = body.get("target") if body is not None else None
     if isinstance(target, Mapping):
-        number = target.get("version")
         commit = target.get("hash")
         return (
-            number if isinstance(number, int) and not isinstance(number, bool) else None,
+            version_number(target.get("version")),
             commit if isinstance(commit, str) and commit else None,
         )
     payload = job.payload if isinstance(job.payload, dict) else {}
-    asked = payload.get("expected_version")
-    return (asked if isinstance(asked, int) and not isinstance(asked, bool) else None), None
+    return version_number(payload.get("expected_version")), None
 
 
 def _failed_nodes(job: Job) -> tuple[str, ...]:

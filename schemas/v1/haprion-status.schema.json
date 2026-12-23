@@ -822,7 +822,30 @@
           "minItems": 1,
           "items": { "$ref": "#/$defs/node_result" }
         },
-        "summary": { "$ref": "#/$defs/summary" }
+        "summary": { "$ref": "#/$defs/summary" },
+        "objects": {
+          "type": "object",
+          "description": "Per proxy object of the published release, whether every node runs that version of it: state, and which parts of its configuration differ. Empty when the published release has no manifest.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["state", "parts"],
+            "properties": {
+              "state": { "enum": ["current", "changed", "absent", "unknown"] },
+              "parts": { "type": "array", "items": { "type": "string" } }
+            },
+            "additionalProperties": true
+          }
+        },
+        "documents": {
+          "type": "object",
+          "description": "The same for the two documents a cluster has one of, network and settings: whether every node runs a release made with the published one. Unknown when a node could not be read or runs a release the configuration repository does not have, and no node is known to run another. Empty when the published release's own commit cannot be read. Absent from an engine before it was reported.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["state"],
+            "properties": { "state": { "enum": ["current", "changed", "unknown"] } },
+            "additionalProperties": true
+          }
+        }
       },
       "additionalProperties": true
     }

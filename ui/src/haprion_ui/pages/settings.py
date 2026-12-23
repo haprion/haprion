@@ -315,7 +315,11 @@ def build_router(config: Config) -> APIRouter:
                 "sso_on": provider is not None and provider.enabled,
                 "cluster_settings": cluster_settings_page.card_views(
                     *read_source(request, config, SETTINGS_SOURCE),
-                    waiting=network.awaiting_deploy(recent, part="settings"),
+                    waiting=network.awaiting_deploy(
+                        recent,
+                        part="settings",
+                        readings=read_source(request, config, STATUS_SOURCE)[1],
+                    ),
                     running=jobs.in_flight(
                         recent,
                         cluster_settings_page.SETTINGS_OPERATIONS,
@@ -892,7 +896,11 @@ def build_router(config: Config) -> APIRouter:
                     clusters,
                     readings,
                     saved,
-                    network.awaiting_deploy(recent, part="settings"),
+                    network.awaiting_deploy(
+                        recent,
+                        part="settings",
+                        readings=read_source(request, config, STATUS_SOURCE)[1],
+                    ),
                 ),
                 can_change=config.management_writes and gate.role == "admin",
             ),

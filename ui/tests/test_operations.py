@@ -93,7 +93,10 @@ class TheCommandComesFromTheEngine(unittest.TestCase):
 
     def test_a_deploy_sends_the_engines_own_envelope(self) -> None:
         prepared = operations.prepare(
-            operation="deploy", cluster="alpha", request_id=REQUEST, payload={}
+            operation="deploy",
+            cluster="alpha",
+            request_id=REQUEST,
+            payload={"expected_version": 27},
         )
         envelope = json.loads(prepared.request)
 
@@ -105,6 +108,7 @@ class TheCommandComesFromTheEngine(unittest.TestCase):
                     str(REQUEST),
                     allow_vip_unknown=False,
                     json_mode=True,
+                    expected_version=27,
                     lifeline=True,
                 )
             ),
@@ -119,7 +123,7 @@ class TheCommandComesFromTheEngine(unittest.TestCase):
         )
         self.assertEqual(json.loads(prepared.request)["parameters"]["expected_version"], 12)
 
-        for value in ("12", True, 0, -1, 1.5):
+        for value in (None, "12", True, 0, -1, 1.5):
             with self.subTest(value=value), self.assertRaises(operations.BadPayload):
                 operations.prepare(
                     operation="deploy",
@@ -139,7 +143,10 @@ class TheCommandComesFromTheEngine(unittest.TestCase):
         for operation in ("deploy", "cert_deploy"):
             with self.subTest(operation=operation):
                 prepared = operations.prepare(
-                    operation=operation, cluster="alpha", request_id=REQUEST, payload={}
+                    operation=operation,
+                    cluster="alpha",
+                    request_id=REQUEST,
+                    payload={"expected_version": 27} if operation == "deploy" else {},
                 )
                 self.assertIs(json.loads(prepared.request)["lifeline"], True)
 
@@ -149,7 +156,10 @@ class TheCommandComesFromTheEngine(unittest.TestCase):
         # crash: the ID in the job row is the ID the helper saw.
         #
         prepared = operations.prepare(
-            operation="deploy", cluster="alpha", request_id=REQUEST, payload={}
+            operation="deploy",
+            cluster="alpha",
+            request_id=REQUEST,
+            payload={"expected_version": 27},
         )
 
         self.assertEqual(json.loads(prepared.request)["request_id"], str(REQUEST))
@@ -163,7 +173,10 @@ class TheCommandComesFromTheEngine(unittest.TestCase):
 
     def test_sudo_runs_without_a_terminal_and_ends_its_options(self) -> None:
         prepared = operations.prepare(
-            operation="deploy", cluster="alpha", request_id=REQUEST, payload={}
+            operation="deploy",
+            cluster="alpha",
+            request_id=REQUEST,
+            payload={"expected_version": 27},
         )
 
         self.assertEqual(prepared.argv[1:3], ("-n", "--"))
@@ -314,7 +327,10 @@ class TheCommandComesFromTheEngine(unittest.TestCase):
             payload={"domain": "app.example.com", "renew": True},
         )
         deploy = operations.prepare(
-            operation="deploy", cluster="alpha", request_id=REQUEST, payload={}
+            operation="deploy",
+            cluster="alpha",
+            request_id=REQUEST,
+            payload={"expected_version": 27},
         )
 
         slowest = cert_issue.longest_certbot_timeout()
@@ -1640,7 +1656,7 @@ class TheDeployAnswersBeforeTheWorkerStopsIt(unittest.TestCase):
                     operation=operation,
                     cluster="alpha",
                     request_id=uuid4(),
-                    payload={"allow_vip_unknown": False},
+                    payload={"expected_version": 27} if operation == "deploy" else {},
                 )
                 self.assertLessEqual(
                     deploy_helper.RUN_BUDGET_SECONDS + STATUS_TIMEOUT_SECONDS,

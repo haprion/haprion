@@ -31,12 +31,14 @@ WORKER = "mgr/4242"
 
 
 def claimed(operation: str = "deploy", payload: dict[str, Any] | None = None) -> db.ClaimedJob:
+    if payload is None:
+        payload = {"expected_version": 27} if operation == "deploy" else {}
     return db.ClaimedJob(
         id=7,
         request_id=uuid4(),
         operation=operation,
         cluster="alpha",
-        payload={} if payload is None else payload,
+        payload=payload,
         state="running",
         created_at=datetime.now(UTC),
         started_at=datetime.now(UTC),
@@ -1651,6 +1653,25 @@ class PublishAndDeploy(WorkerTestCase):
         self.assertEqual(finished["state"], "done")
         self.assertEqual(finished["result"]["operation"], "deploy")
         self.assertEqual(finished["result"]["publish"]["result"]["version"], 27)
+
+    def test_a_publish_that_names_no_version_deploys_nothing(self) -> None:
+        """Review 26-12-23, A1: the deploy after it was bound to nothing, so it took
+        whatever was published by then."""
+
+        for version in (None, True, 0, "27"):
+            with self.subTest(version=version), self.assertLogs("haprion_ui.worker", "ERROR"):
+                self.finished.clear()
+                job = claimed(operation="changes_publish", payload=dict(self.PAYLOAD))
+                document = result_document(job, "done")
+                document["result"] = {"changed": True, "version": version}
+
+                calls = self.run_job(job, [completed(stdout=json.dumps(document))])
+
+                self.assertEqual(len(calls), 1)
+                (finished,) = self.finished
+                self.assertEqual(finished["state"], "blocked")
+                self.assertEqual(finished["result"]["publish"]["outcome"], "done")
+                self.assertIn("nothing was deployed", finished["stderr_excerpt"])
 
     def test_a_failed_deploy_keeps_the_publish_beside_it(self) -> None:
         job = claimed(operation="changes_publish", payload=dict(self.PAYLOAD))

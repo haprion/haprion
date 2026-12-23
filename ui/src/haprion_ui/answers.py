@@ -45,6 +45,18 @@ def _finite_number(_value: str) -> None:
     raise _Invalid("non-finite number")
 
 
+def version_number(value: Any) -> int | None:
+    """A version as a helper's answer or a reading gives it: a positive whole number, or None.
+
+    The one reading of it. `true` is an int in Python, and a deploy bound to
+    what is no version is a deploy bound to nothing.
+    """
+
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
 def is_message(value: Any) -> bool:
     """A structured warning or error: a non-empty code and message."""
 
@@ -73,7 +85,13 @@ def accepted(
             object_pairs_hook=_unique_object,
             parse_constant=_finite_number,
         )
-    except (json.JSONDecodeError, TypeError, _Invalid):
+    except (ValueError, TypeError, RecursionError):
+        #
+        # Not only a document that is not JSON: a number of more digits than
+        # Python converts is a plain ValueError and one nested past the parser
+        # a RecursionError, and either ended the worker or the poller's
+        # reading instead of being no answer (review 26-12-23, K2).
+        #
         return None
     if not isinstance(parsed, dict):
         return None

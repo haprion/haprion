@@ -38,6 +38,7 @@ from haprion.deploy_run import (
 from haprion.restore_agent import RUN_ID
 
 from haprion_ui import diagnostics, moments
+from haprion_ui.answers import version_number
 from haprion_ui.dashboard import relative_age
 from haprion_ui.db import ClusterStatus, Job
 
@@ -232,11 +233,11 @@ def _operation(value: str) -> str:
 
 
 def deploys(job: Job) -> bool:
-    """Whether this job deploys a cluster's configuration.
+    """Whether this job was asked to deploy a cluster's configuration.
 
     A deploy, and the *Publish & deploy* that runs one after its publish in the
-    same job (B257). The job's state is then the deploy's, so a reader that
-    asks "was this cluster deployed" asks it of both.
+    same job (B257). What a job that has not ended is called; whether one that
+    has did deploy is `deployed`.
     """
 
     if job.operation == "deploy":
@@ -287,6 +288,16 @@ def published(job: Job) -> bool:
     return answer is not None and answer.get("outcome") == "done"
 
 
+def own_answer(job: Job) -> Mapping[str, Any] | None:
+    """The job's own step's answer, beside a later step's or alone (`publish_answer`)."""
+
+    result = job.result
+    if not isinstance(result, Mapping) or job.operation not in _OWN_ANSWER:
+        return publish_answer(result)
+    embedded = result.get(_OWN_ANSWER[job.operation])
+    return embedded if isinstance(embedded, Mapping) else publish_answer(result)
+
+
 #
 # Where a job that runs a second helper after its own keeps its own answer:
 # a Publish & deploy (B257) under `publish`, a node change deployed in the
@@ -318,6 +329,18 @@ def ending_step(job: Job) -> str:
     if step in _LATER_STEPS:
         return str(step)
     return "cert_deploy" if result.get("operation") == "cert_deploy" else "deploy"
+
+
+def deployed(job: Job) -> bool:
+    """Whether this job ended with the cluster's configuration on every node.
+
+    Read by the step it ended in, not by what it was asked for: a *Publish &
+    deploy* whose deploy an admin discarded after a restart is done and
+    deployed nothing, and a node change that ran a deploy after it did
+    (review 26-12-23, A2).
+    """
+
+    return job.state == "done" and ending_step(job) == "deploy"
 
 
 #
@@ -465,12 +488,8 @@ def step_note(job: Job) -> str | None:
     if job.operation == "changes_publish":
         envelope = publish_answer(result)
         body = envelope.get("result") if envelope is not None else None
-        version = body.get("version") if isinstance(body, dict) else None
-        stands = (
-            f"Published as version {version}"
-            if isinstance(version, int) and not isinstance(version, bool)
-            else "Published"
-        )
+        version = version_number(body.get("version")) if isinstance(body, dict) else None
+        stands = f"Published as version {version}" if version is not None else "Published"
     else:
         action = job.payload.get("action") if isinstance(job.payload, dict) else None
         stands = "The node was added" if action == "add" else "The node was removed"

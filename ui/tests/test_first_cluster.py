@@ -73,6 +73,7 @@ def guide(**facts: Any) -> first_cluster.Guide | None:
         "vip": "203.0.113.10",
         "phase": "",
         "deployed_recently": False,
+        "version": 1,
     }
     arguments.update(facts)
     return first_cluster.guide(**arguments)
@@ -96,6 +97,11 @@ class WhichStep(NodesPage):
             "one node": (dict(reading=reading(1)), 3, None),
             "second skipped": (dict(reading=reading(1), phase="skip"), 4, None),
             "two nodes": (dict(), 4, None),
+            "two nodes, the published version not read yet": (
+                dict(version=None),
+                4,
+                InFlight("Reading the nodes"),
+            ),
             "second joining": (
                 dict(busy={"edge-demo": InFlight("Adding node")}),
                 3,
@@ -465,6 +471,7 @@ class TheAddress(NodesPage):
             page = client.get("/first-cluster").text
         self.assertIn("<strong>192.0.2.20</strong> lands on one of them", page)
         self.assertNotIn("<strong>edge-a</strong> lands on", page)
+        self.assertRegex(page, r'name="expected_version" value="[1-9][0-9]*"')
 
     def test_without_a_network_reading_it_is_the_vip(self) -> None:
         self.rows = [reading(2)]

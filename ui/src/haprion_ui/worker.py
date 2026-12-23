@@ -1278,10 +1278,9 @@ def _node_change_deploys(job: db.ClaimedJob, result: dict[str, Any] | None) -> i
     if not isinstance(body, dict) or body.get("converged_before") is not True:
         return None
     publication = body.get("publication")
-    version = publication.get("version") if isinstance(publication, dict) else None
-    if "error" in (publication or {}) or not isinstance(version, int) or isinstance(version, bool):
+    if not isinstance(publication, dict) or "error" in publication:
         return None
-    return version
+    return answers.version_number(publication.get("version"))
 
 
 def _node_deploy_after(
@@ -1348,10 +1347,14 @@ def _deploy_after(
     version is recorded either way, and what a person needs from a failure is
     why the nodes did not take it.
     None when the lease was lost and nothing may be written.
+
+    An answer without a version deploys nothing: `operations.prepare` refuses
+    a deploy bound to none, so the job ends on that refusal with the publish's
+    answer kept (review 26-12-23, A1).
     """
 
     body = published.get("result")
-    version = body.get("version") if isinstance(body, dict) else None
+    version = answers.version_number(body.get("version")) if isinstance(body, dict) else None
     deployed = _run_after(
         job,
         "deploy",

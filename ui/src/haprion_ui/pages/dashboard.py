@@ -92,6 +92,7 @@ from haprion_ui.views import (
 # way a person can put right. Never the validation detail (07-01).
 #
 REFUSED_FORMS = {
+    "deploy": "The page did not say which version to deploy. Go back and open it again.",
     "backup_schedule": "A weekly schedule needs at least one day, and the time must be HH:MM.",
 }
 

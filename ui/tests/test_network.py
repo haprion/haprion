@@ -237,7 +237,12 @@ class PublishedIsNotDeployed(unittest.TestCase):
         self.assertEqual(awaiting_deploy([carried], part="settings"), frozenset())
 
     def test_publish_and_deploy_that_finished_is_the_deploy(self) -> None:
-        both = self.job("changes_publish", "alpha", payload={"network": "x", "deploy": True})
+        both = self.job(
+            "changes_publish",
+            "alpha",
+            payload={"network": "x", "deploy": True},
+            result={"step": "deploy", "publish": {"outcome": "done"}},
+        )
 
         self.assertEqual(
             awaiting_deploy([both, self.job("changes_publish", "alpha", payload={"network": "x"})]),
@@ -306,14 +311,22 @@ class WhereTheConfigurationHasGotTo(unittest.TestCase):
         state = deployment(awaiting=True, release_state="Converged", version="v53")
 
         self.assertEqual(state.label, "Reconfigured · deploy to activate")
+        self.assertTrue(state.due)
+
+    def test_a_deploy_that_failed_is_still_due_and_one_at_work_is_not(self) -> None:
+        failed = deployment(
+            failure=Failure("Deploy failed", "deploy_refused"), awaiting=True, version="v53"
+        )
+        running = deployment(running=InFlight("Deploying"), awaiting=True, version="v53")
+
+        self.assertEqual((failed.due, running.due), (True, False))
 
     def test_nodes_off_the_release_are_not_described_as_a_publish(self) -> None:
         """A node nobody can reach reads as behind, and no button mends that."""
 
-        state = deployment(release_state="Deploy Pending", version="v53")
+        state = deployment(release_state="Behind", version="v53")
 
-        self.assertEqual(state.label, "Behind")
-        self.assertEqual(state.tone, "warning")
+        self.assertEqual((state.label, state.tone, state.due), ("Behind", "warning", True))
 
     def test_a_node_that_is_not_reporting_leaves_save_in_place(self) -> None:
         """Review 26-10-24, 12-02: Save gave way to a deploy that mends nothing."""
@@ -671,18 +684,18 @@ class ThePageIsReachableAndWritesNothing(LoginTestCase, BadgeReading):
         self.assertIn("3 proxies follow it", page.text)
         self.assertIn("keepalived", page.text)
 
-    def owed_page(self) -> Any:
+    def owed_page(self, *, target: int | None = 24) -> Any:
         """The same page, with the editable cluster owed a deploy.
 
         The fixture's behind cluster is the one that cannot be edited, so its
         deploy button lands in a footer rather than in a form's action row.
-        Here the two are put on the same cluster, which is the case the swap
-        exists for.
         """
 
         behind = next(row for row in demo.status_rows(NOW) if row.cluster == "service-demo")
+        summary = {**behind.result["summary"], "target": {"version": target}}
+        result = {**behind.result, "summary": summary}
         statuses = tuple(
-            replace(row, result=behind.result) if row.cluster == "edge-demo" else row
+            replace(row, result=result) if row.cluster == "edge-demo" else row
             for row in demo.status_rows(NOW)
         )
         with (
@@ -695,19 +708,43 @@ class ThePageIsReachableAndWritesNothing(LoginTestCase, BadgeReading):
             self.sign_in(client)
             return client.get("/network")
 
-    def test_the_button_says_the_step_that_is_actually_due(self) -> None:
-        """One button, not two. A description that is published and not
-
-        deployed has a deploy owed before another edit is worth writing, so the
-        row carries that instead of a publish button beside a deploy button
-        that is wrong most of the time.
-        """
+    def test_an_owed_deploy_stands_beside_save_and_never_instead_of_it(self) -> None:
+        """Review 26-12-23, A2: Save gave way to Deploy, so an address could not be
+        changed while a node was behind."""
 
         card = self.owed_page().text.split("service-demo", 1)[0]
 
         self.assertIn('form="deploy-', card)
-        self.assertIn("Deploy before writing another change", card)
-        self.assertNotIn('name="network_action" value="save"', card)
+        self.assertIn('name="network_action" value="save"', card)
+
+    def test_a_deploy_is_offered_only_for_a_version_the_page_knows(self) -> None:
+        """An unbound deploy takes whatever is published by the time it runs."""
+
+        card = self.owed_page(target=None).text.split("service-demo", 1)[0]
+
+        self.assertNotIn('form="deploy-', card)
+        self.assertNotIn('value="deploy"', card)
+        self.assertIn('name="network_action" value="save"', card)
+
+    def test_a_network_published_at_a_terminal_is_waiting(self) -> None:
+        """No job says so; the nodes' releases do."""
+
+        rows = tuple(
+            replace(row, result={**row.result, "documents": {"network": {"state": "changed"}}})
+            for row in demo.status_rows(NOW)
+        )
+        with (
+            mock.patch("haprion_ui.db.cluster_networks", return_value=demo.network_rows(NOW)),
+            mock.patch("haprion_ui.db.cluster_statuses", return_value=rows),
+        ):
+            client = self.client(
+                replace(configuration(), management_writes=True, clusters=demo.CLUSTERS)
+            )
+            self.sign_in(client)
+            card = client.get("/network").text.split("service-demo", 1)[0]
+
+        self.assertIn("Reconfigured · deploy to activate", card)
+        self.assertIn('name="expected_version" value="24"', card)
 
     def test_the_owed_deploy_is_bound_to_the_version_the_page_shows(self) -> None:
         card = self.owed_page().text.split("service-demo", 1)[0]
@@ -715,8 +752,6 @@ class ThePageIsReachableAndWritesNothing(LoginTestCase, BadgeReading):
         self.assertIn('name="expected_version" value="24"', card)
 
     def test_a_cluster_with_nothing_owed_keeps_its_save_button(self) -> None:
-        """And the swap is only ever one of the two, never both at once."""
-
         card = self.editable_page().text.split("service-demo", 1)[0]
 
         self.assertIn('name="network_action" value="save"', card)

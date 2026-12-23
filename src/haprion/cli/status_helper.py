@@ -167,6 +167,7 @@ def main(
         node_reader or default_reader,
         target=read_target(Path(cluster.publish_path), cluster.node_path),
         publish_path=Path(cluster.publish_path),
+        config_path=Path(cluster.config_path),
         waf_published=read_waf_published(Path(cluster.publish_path), cluster.node_path),
         vpatch_published=read_vpatch_published(Path(cluster.publish_path), cluster.node_path),
         dns_published=read_dns_published(Path(cluster.publish_path), cluster.node_path),

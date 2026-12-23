@@ -339,7 +339,7 @@ One word per thing, the same on every page:
 | Newer node package | a node whose `haprion-node` is newer than the one the manager's release carries | the dashboard's *Runtime* cell, *Needs attention* |
 | Older WAF engine, Older virtual patching engine | a node whose `haprion-coraza-spoa` or `haprion-vpatch-spoa` is older than the newest one the manager knows, installed on it or published in its apt lists | the dashboard's *Runtime* cell, *Needs attention* |
 | Node package not configured | a node whose `haprion-node` install script failed, or whose unpacking stopped; `sudo dpkg --configure -a` on the node finishes it, or `sudo apt install --reinstall haprion-node` | the dashboard's *Runtime* cell, *Needs attention* |
-| Reconfigured · deploy to activate | a published change to a proxy the nodes do not serve yet | *Proxies*, *Network* |
+| Reconfigured · deploy to activate | a published change to a proxy, a network or a cluster's settings that some node does not run yet, wherever it was published | *Proxies*, *Network*, *Settings* |
 | Waiting for deploy | how far a proxy's newest version has come | the proxy's page |
 | DNS profile, NDES profile | the credentials a certificate is requested with; *provider* is the company | *Certificates* |
 | receiver | a host outside the clusters that fetches its certificates from here | *Certificates → Receivers* |
@@ -6554,7 +6554,7 @@ and `follow`, the path to read until the job ends.
 | Path under `/api/v1` | Method | What it does |
 |---|---|---|
 | `/clusters/{cluster}/objects/{name}/servers` | POST | *Drain*, *Maintenance* or *Ready* for servers of the object. Body: `servers`, one to 64 servers written as the object writes them (`192.0.2.10:8080`, or `pool/192.0.2.10:8080` where two pools hold the same one), and `state`: `drain`, `maintenance` or `ready` |
-| `/clusters/{cluster}/deploy` | POST | *Deploy configuration*: put the published version on the nodes. Body, optional: `expected_version`, the version you saw; the deploy goes ahead only if that is still the published one |
+| `/clusters/{cluster}/deploy` | POST | *Deploy configuration*: put the published version on the nodes. Body, optional: `expected_version`, the version you saw; without it, the version published when you call. The deploy goes ahead only if that is still the published one; 409 `conflict` while the published version is not known yet |
 | `/clusters/{cluster}/objects/{name}/health-check` | POST | *Test health check*: the nodes try the object's check now. The answer is in the call, nothing is queued |
 
 ```bash

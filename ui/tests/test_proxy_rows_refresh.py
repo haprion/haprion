@@ -517,7 +517,12 @@ class WhichObjectsAPendingDeployCarries(unittest.TestCase):
 
     def test_publish_and_deploy_that_finished_carried_nothing_further(self) -> None:
         jobs = [
-            self.job("changes_publish", "shop", deploy=True),
+            self.job(
+                "changes_publish",
+                "shop",
+                deploy=True,
+                result={"step": "deploy", "publish": {"outcome": "done"}},
+            ),
             self.job("changes_publish", "wiki"),
         ]
 

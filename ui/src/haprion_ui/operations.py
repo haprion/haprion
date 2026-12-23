@@ -73,7 +73,7 @@ from haprion.proxy_model import NAME, PATH_LIST_NAME
 from haprion.server_state import MAX_ADDRESSES, MAX_SERVERS, STATES, UNBLOCK_OPERATION
 from haprion.version_history import UnfitName, trailer_name
 
-from haprion_ui import execution
+from haprion_ui import answers, execution
 
 # The installation key's identifier as `dns_profile_keys.key_id_of` makes it.
 KEY_ID = re.compile(r"^[0-9a-f]{16}$")
@@ -1351,13 +1351,15 @@ def prepare(
 
     if operation == "deploy":
         _only(payload, "allow_vip_unknown", "expected_version")
-        expected_version = payload.get("expected_version")
-        if expected_version is not None and (
-            not isinstance(expected_version, int)
-            or isinstance(expected_version, bool)
-            or expected_version < 1
-        ):
-            raise BadPayload("expected_version must be a positive whole number")
+        #
+        # Every deploy of the queue is bound to the version it was asked for:
+        # the page's button, a publish's own number, or the one published when
+        # the API was called (review 26-12-23, A1, A2). Without one the helper
+        # deploys whatever is published by the time it runs.
+        #
+        expected_version = answers.version_number(payload.get("expected_version"))
+        if expected_version is None:
+            raise BadPayload("the deploy names no published version, so nothing was deployed")
         return Prepared(
             argv=(deploy.SUDO, *SUDO_FLAGS, deploy.HELPER),
             request=deploy.build_request(

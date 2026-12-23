@@ -255,7 +255,10 @@ class TheDeploy(Queueing):
         return job
 
     def test_202_and_the_page_s_own_payload_with_and_without_a_version(self) -> None:
-        for body, form in (({"expected_version": 7}, {"expected_version": "7"}), (None, {})):
+        """Without one it is the version published as the call is made (review 26-12-23, A2)."""
+
+        for body, version in (({"expected_version": 7}, 7), (None, 24), ({}, 24)):
+            form = {"expected_version": str(version)}
             with self.subTest(body=body):
                 page = self.page_queues(**form)
                 response = self.post(f"/clusters/{self.cluster}/deploy", body)
@@ -267,13 +270,35 @@ class TheDeploy(Queueing):
                     {k: page[k] for k in ("operation", "cluster", "payload")},
                 )
                 self.assertEqual(
-                    job["payload"],
-                    {"allow_vip_unknown": False, **({"expected_version": 7} if body else {})},
+                    job["payload"], {"allow_vip_unknown": False, "expected_version": version}
                 )
                 (event,) = self.audited
                 self.assertEqual(event["actor"], ACTOR)
                 self.jobs.clear()
                 self.audited.clear()
+
+    def test_a_version_published_since_the_reading_is_the_one_deployed(self) -> None:
+        """Publish, then deploy at once: the poller has not read the new version yet."""
+
+        done = queued(
+            operation="changes_publish",
+            cluster=self.cluster,
+            state="done",
+            finished_at=datetime.now(UTC),
+            result={"outcome": "done", "result": {"version": 25}},
+        )
+        with mock.patch("haprion_ui.db.recent_jobs", return_value=[done]):
+            self.post(f"/clusters/{self.cluster}/deploy", None)
+        (job,) = self.jobs
+        self.assertEqual(job["payload"]["expected_version"], 25)
+
+    def test_without_a_known_version_nothing_is_queued(self) -> None:
+        with mock.patch("haprion_ui.api.servers.published.version", return_value=None):
+            response = self.post(f"/clusters/{self.cluster}/deploy", None)
+        self.assertEqual(
+            (response.status_code, response.json()["error"]["code"]), (409, "conflict")
+        )
+        self.assertEqual(self.jobs, [])
 
     def test_a_token_limited_to_another_cluster_finds_nothing(self) -> None:
         response = self.post(f"/clusters/{self.cluster}/deploy", None, scope=["other"])

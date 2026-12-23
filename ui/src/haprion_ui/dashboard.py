@@ -25,6 +25,7 @@ from haprion.cluster_status import (
 )
 
 from haprion_ui import labels
+from haprion_ui.answers import version_number
 from haprion_ui.cluster_identity import accent_index
 from haprion_ui.db import ClusterStatus
 
@@ -302,14 +303,6 @@ def _version(value: Any) -> str:
 
 def _known_text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
-
-
-def _positive(value: Any) -> int | None:
-    """A version number as a number, or nothing: what a deploy button binds to."""
-
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return None
 
 
 def _duration(seconds: Any) -> str:
@@ -628,7 +621,7 @@ def _node_view(
         package_message=package_message,
         engines=engines,
         host_name_message=host_name_message,
-        release_number=_positive(release.get("version")),
+        release_number=version_number(release.get("version")),
         haproxy_version=_known_text(runtime.get("version")),
         package_version=_known_text(_mapping(status.get("installation")).get("version")),
     )
@@ -1019,7 +1012,7 @@ def _cluster_view(
         vip=vip_label,
         version=_version(target.get("version")),
         release_state=release_state.replace("_", " ").title(),
-        target_version=_positive(target.get("version")),
+        target_version=version_number(target.get("version")),
         cpu=cpu_figure,
         memory=memory_figure,
         reason=reading.poll_error or None,

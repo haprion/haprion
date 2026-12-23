@@ -26,12 +26,14 @@ from haprion.config import ConfigError
 from haprion.digits import is_digits
 from haprion.managed_network import load_document
 from haprion.managed_network import location as network_location
+from haprion.object_manifest import CHANGED
 
-from haprion_ui import labels, moments
+from haprion_ui import labels, moments, published
 from haprion_ui.cluster_identity import accent_index
 from haprion_ui.dashboard import observation_label
 from haprion_ui.db import ClusterNetwork, Job
-from haprion_ui.jobs import Failure, InFlight, deploys, published
+from haprion_ui.jobs import Failure, InFlight, deployed
+from haprion_ui.jobs import published as version_recorded
 
 type Tone = Literal["healthy", "warning", "critical", "unknown"]
 #
@@ -132,43 +134,60 @@ class NetworkClusterView:
     groups: tuple[GroupView, ...]
 
 
-def awaiting_deploy(jobs: Iterable[Job], part: str = "network") -> frozenset[str]:
-    """Clusters whose network description was published since the last deploy.
+def awaiting_deploy(
+    jobs: Iterable[Job], part: str = "network", *, readings: Iterable[Any] = ()
+) -> frozenset[str]:
+    """Clusters whose published network description the nodes do not run yet.
 
     `part` asks the same of the cluster's other one-document-per-cluster
-    document, its settings (Fas 15).
+    document, its settings (Fas 15). `readings` are the clusters' status rows.
 
-    The same question the proxy listing asks about an object, asked about the
-    one description a cluster has. The listing no longer asks it of the jobs:
-    an object is compared release against release, by fingerprint, because a
-    job window ages and knows nothing of what the command line did. A network
-    publish carries no object names - the description is one document per
-    cluster - so the answer here is the cluster, and the jobs are still what
-    says a publish happened and a deploy has not. A publish of saved changes
-    names the part in its payload when it carries it (B257).
+    The same question the proxy listing asks about an object, and answered the
+    same way: the engine compared the published document with the one in each
+    node's release, so a publish, a deploy and a revert count alike wherever
+    they were made and however long ago. The jobs answer where that comparison
+    cannot - a node not read, an engine from before it - and while the reading
+    may be older than the cluster's newest publish or deploy
+    (`published.includes`).
 
-    Newest first, so the first finished deploy for a cluster ends the search
-    for that cluster - and a *Publish & deploy* that finished is one.
-
-    Bounded by whatever window the caller read, which understates rather than
-    invents - the safe direction for a page that would otherwise claim a
-    deploy is owed when none is.
+    By the jobs: newest first, the first that put the configuration on the
+    nodes ends the search for its cluster. A publish of saved changes names
+    the part in its payload when it carries it (B257). Bounded by whatever
+    window the caller read, which understates rather than invents.
     """
 
+    jobs = list(jobs)
+    waiting = set(_published_since_deploy(jobs, part))
+    newest = published.settled(jobs)
+    for reading in readings:
+        state = published.document_state(reading, part)
+        last = newest.get(reading.cluster)
+        if state is None or (last is not None and not published.includes(reading, last)):
+            continue
+        if state == CHANGED:
+            waiting.add(reading.cluster)
+        else:
+            waiting.discard(reading.cluster)
+    return frozenset(waiting)
+
+
+def _published_since_deploy(jobs: Iterable[Job], part: str) -> frozenset[str]:
+    """The clusters one of whose jobs published `part` after the newest finished deploy."""
+
     waiting: set[str] = set()
-    deployed: set[str] = set()
+    on_nodes: set[str] = set()
     for job in jobs:
         #
         # A certificate job has no cluster and owes no cluster a deploy.
         #
-        if job.cluster is None or job.cluster in deployed:
+        if job.cluster is None or job.cluster in on_nodes:
             continue
-        if deploys(job) and job.state == "done":
-            deployed.add(job.cluster)
+        if deployed(job):
+            on_nodes.add(job.cluster)
             continue
         payload = job.payload if isinstance(job.payload, Mapping) else {}
         carried = job.operation == "changes_publish" and part in payload
-        if carried and published(job):
+        if carried and version_recorded(job):
             waiting.add(job.cluster)
     return frozenset(waiting)
 
@@ -198,6 +217,13 @@ class Deployment:
     # (review 26-10-29).
     #
     busy: InFlight | None = None
+    #
+    # A deploy is what puts the published version on the nodes: something
+    # published here waits for one, or a node is on another version. Whatever
+    # the last job came to - a deploy that failed is still owed - and not
+    # while one is at work.
+    #
+    due: bool = False
 
 
 def deployment(
@@ -218,11 +244,12 @@ def deployment(
 
     if running is not None:
         return Deployment(running.label, running.tone, None, running)
+    due = awaiting or release_state.lower() == "behind"
     if failure is not None:
-        return Deployment(failure.label, "critical", failure.code)
+        return Deployment(failure.label, "critical", failure.code, due=due)
     if awaiting:
         # The proxy listing's words for a changed thing the nodes do not run yet (2026-09-29).
-        return Deployment("Reconfigured · deploy to activate", "warning", None)
+        return Deployment("Reconfigured · deploy to activate", "warning", None, due=due)
     #
     # "Unknown" is the dashboard's word for a cluster it could not read, and it
     # is not a claim that the nodes are behind. Reading it as one had a cluster
@@ -245,7 +272,7 @@ def deployment(
         # Not "deploy to activate": nothing here was published, and a node that
         # cannot be reached reads as behind for a reason no button mends.
         #
-        return Deployment(labels.BEHIND, "warning", None)
+        return Deployment(labels.BEHIND, "warning", None, due=due)
     return Deployment(f"{version} deployed" if version else "Deployed", "healthy", None)
 
 

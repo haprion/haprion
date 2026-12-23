@@ -69,7 +69,7 @@ def due(settings: Settings, source: Source, state: State, home: Path, now: dt.da
     """Whether the source is to be asked now: a failed attempt again within the hour.
 
     At once at an address it has not been asked at, and when a file of what it
-    has in force is gone.
+    has in force is gone and no version of it waits to be accepted.
     """
 
     if not settings.enabled:
@@ -82,7 +82,7 @@ def due(settings: Settings, source: Source, state: State, home: Path, now: dt.da
     every = dt.timedelta(hours=source.every_hours)
     if now >= attempted + (min(every, RETRY) if _failed(state) else every):
         return True
-    return not _failed(state) and not _whole(state, home)
+    return not _failed(state) and state.held_at is None and not _whole(state, home)
 
 
 def refresh(
@@ -139,7 +139,13 @@ def refresh(
     except RulesError as exc:
         return replace(asked, failed_at=stamp, failure=exc.failure, error=str(exc)[:500])
     worked = replace(asked, etag=answer.etag, prepared_by=by)
-    if vpatch_rules.shrank(kept, new):
+    #
+    # Against what the state says was taken when its files are gone, so that a
+    # lost file does not let a source that lost its patches through (review
+    # 26-12-23, R06).
+    #
+    had = len(kept.patches) if kept is not None else state.patches if state.taken_at else 0
+    if vpatch_rules.shrank(had, new):
         return vpatch_store.hold(new, worked, stamp, directory)
     if kept is not None and kept == new:
         vpatch_store.release_held(directory)

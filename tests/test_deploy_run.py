@@ -441,6 +441,27 @@ class SharedCountersTests(unittest.TestCase):
         assert report.error is not None  # asserted by the exit code
         self.assertEqual(report.error.code, "status_unavailable")
 
+    def test_a_node_that_goes_silent_while_waiting_stops_before_the_next_node(self) -> None:
+        """Review 26-12-23, R02: the VIP owner was next, with the same release."""
+
+        cluster = self.sharing()
+
+        def disconnect(_: FakeCluster, node: FakeNode) -> None:
+            assert node.peers is not None  # set above
+            node.peers[0]["connected"] = False
+
+        def pause(_: float) -> None:
+            cluster.node("node-b").reachable = False
+
+        cluster.on_deploy = disconnect
+        _code, shown = deploy(cluster, pause=pause, expected_hash=TARGET_HASH)
+
+        self.assertEqual(cluster.triggered, ["node-b"], shown)
+        report = LAST_REPORT[0]
+        error = report.nodes["node-b"].error
+        self.assertEqual(error and error.code, "node_lost_after_deploy")
+        self.assertEqual(report.nodes["node-a"].outcome, "not_attempted")
+
     def test_turning_sharing_on_does_not_wait_for_a_node_still_without_it(self) -> None:
         # Review 26-10-10, F2: the node deployed first reports the other, which
         # still runs the release without `peers` and has nothing to connect to.

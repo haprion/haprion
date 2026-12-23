@@ -598,5 +598,7 @@ def together(parts: Sequence[Part], state_directory: Path, *, convert: Convert) 
     )
 
 
-def shrank(kept: Rules | None, new: Rules) -> bool:
-    return kept is not None and len(new.patches) * SHRINK_FACTOR < len(kept.patches)
+def shrank(had: int, new: Rules) -> bool:
+    """Whether the new version has less than half of the `had` patches in force."""
+
+    return len(new.patches) * SHRINK_FACTOR < had

@@ -1673,6 +1673,26 @@ class PublishAndDeploy(WorkerTestCase):
                 self.assertEqual(finished["result"]["publish"]["outcome"], "done")
                 self.assertIn("nothing was deployed", finished["stderr_excerpt"])
 
+    def test_a_job_taken_over_after_its_publish_starts_no_deploy(self) -> None:
+        """Review 26-12-23, R19: the lease was asked about only once the deploy ran."""
+
+        job = claimed(operation="changes_publish", payload=dict(self.PAYLOAD))
+        with (
+            mock.patch.object(execution, "run") as run,
+            self.assertLogs("haprion_ui.worker", "ERROR"),
+        ):
+            followed = worker._run_after(
+                job,
+                "deploy",
+                {"allow_vip_unknown": False, "expected_version": 27},
+                worker.DEPLOY_AFTER,
+                lambda: False,
+                lambda: False,
+            )
+
+        self.assertIsNone(followed)
+        run.assert_not_called()
+
     def test_a_failed_deploy_keeps_the_publish_beside_it(self) -> None:
         job = claimed(operation="changes_publish", payload=dict(self.PAYLOAD))
 
@@ -2033,6 +2053,23 @@ class ALeaseIsNotWaitedOnPastItsMargin(unittest.TestCase):
         pool.connection.reset_mock()
         connect()
         pool.connection.assert_called_once_with(timeout=execution.TICK_SECONDS)
+
+
+class AStoppedWorkerTakesNoMoreWork(unittest.TestCase):
+    """Review 26-12-23, R20: the stop came while an adopted job ran, and the next was claimed."""
+
+    def test_a_stop_during_the_recovery_claims_nothing(self) -> None:
+        stopped = mock.Mock(return_value=False)
+
+        def adjudicate(*_: Any, **__: Any) -> None:
+            stopped.return_value = True
+
+        with (
+            mock.patch("haprion_ui.recovery.adjudicate", side_effect=adjudicate),
+            mock.patch.object(db, "claim_job") as claim,
+        ):
+            self.assertIsNone(worker._one_turn(mock.MagicMock(), "w", stopped))
+        claim.assert_not_called()
 
 
 if __name__ == "__main__":

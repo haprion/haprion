@@ -720,7 +720,14 @@ def queue_job(
             # refresh of a page would be reported as a key collision.
             #
             "   and cluster is not distinct from %(cluster)s "
-            "   and payload_hash = sha256(convert_to(%(payload)s::jsonb::text, 'UTF8'))",
+            "   and payload_hash = sha256(convert_to(%(payload)s::jsonb::text, 'UTF8')) "
+            #
+            # Two calls at once pass `job_for_call` together, so the key is
+            # held to the digest here as well (review 26-12-23, R18): the same
+            # payload from another token is another call.
+            #
+            "   and (request_digest is null or %(digest)s::bytea is null "
+            "        or request_digest = %(digest)s::bytea)",
             parameters,
         )
         existing = cursor.fetchone()

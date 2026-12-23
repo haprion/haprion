@@ -585,6 +585,26 @@ class AMuchSmallerVersion(Pass):
         self.assertEqual((self.seen().version, self.seen().held_at), ("18.1", None))
         self.assertEqual(list(self.state.rglob("*.held")), [])
 
+    def test_a_lost_file_does_not_let_it_through(self) -> None:
+        """Review 26-12-23, R06: without the files there was nothing to compare with."""
+
+        for path in self.own.iterdir():
+            if path.is_file() and path.name != vpatch_store.STATE_FILE:
+                path.unlink()
+
+        self.refresh(now=NOW + HOUR)
+
+        self.assertEqual((self.seen().patches, self.seen().held_patches), (10, 4))
+        self.assertEqual(self.sent().count("\n"), 10)
+        asked = self.converter.runs
+        self.refresh(now=NOW + HOUR * 5 / 4)
+        self.assertEqual(self.converter.runs, asked)
+
+        self.refresh("--accept", now=NOW + 2 * HOUR)
+
+        self.assertEqual((self.seen().patches, self.seen().held_at), (4, None))
+        self.assertEqual(self.sent().count("\n"), 4)
+
     def test_half_is_not_much_smaller(self) -> None:
         self.hub.fill(5)
 

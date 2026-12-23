@@ -1182,6 +1182,13 @@ def _run_after(
     if refused is not None:
         logger.error("job %s: sudo will not run %s: %s", job.id, prepared.argv[-1], refused)
         return "blocked", "blocked", _sudo_refused(prepared.argv, refused), None, refused
+    #
+    # Asked before the start and not only while it runs: a worker that stood
+    # still between the two may have been taken over (review 26-12-23, R19).
+    #
+    if not still_ours():
+        logger.error("job %s was taken over before its %s; not started", job.id, operation)
+        return None
     logger.info("job %s: %s on %s", job.id, operation, job.cluster)
     completed = execution.run(
         prepared.argv,
@@ -1548,6 +1555,12 @@ def _one_turn(
             ),
             lease_seconds=LEASE_SECONDS,
         )
+        #
+        # An adopted job may have run for minutes. One claimed after the stop
+        # would be ended by systemd in the middle (review 26-12-23, R20).
+        #
+        if stopping():
+            return None
 
         job = db.claim_job(connection, worker_id=worker, lease_seconds=LEASE_SECONDS)
         #

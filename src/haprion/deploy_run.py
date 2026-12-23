@@ -582,6 +582,24 @@ def run(
                     pause,
                     lambda: time_left() > reading,
                 )
+                #
+                # A node that went silent while its peers were waited for is as
+                # lost as one silent at once (review 26-12-23, R02): the VIP
+                # owner was given the release after it.
+                #
+                if target is not None and not _readable(status, node_name):
+                    status, _ = _await_node(
+                        status,
+                        node_name,
+                        target,
+                        read_status,
+                        writer,
+                        pause,
+                        lambda: time_left() > reading,
+                        clock,
+                    )
+                    if not _readable(status, node_name):
+                        return _node_lost(writer, status, report, node_name, target)
             except StatusError as exc:
                 #
                 # The next node would otherwise be chosen from the reading

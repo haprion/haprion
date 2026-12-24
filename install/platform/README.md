@@ -355,6 +355,9 @@ window.
 Traffic logs follow the separate `[traffic_logs].retention_days` setting. The
 same privileged timer creates upcoming daily partitions and drops only complete
 partitions older than that boundary; application roles never receive `delete`.
+`pool_last_request` (revision `0143`) has no limit in time: one row per pool and source, saying when the pool was
+last asked for something. It is written beside the rows above, so it outlives them.
+
 The WAF page's per-hour counts (`waf_finding_path`, `waf_finding_client`,
 revision `0054`) are kept by a trigger as matches are imported and are not
 partitioned; the timer deletes their hours before the same boundary.

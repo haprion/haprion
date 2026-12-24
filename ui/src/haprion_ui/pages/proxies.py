@@ -38,6 +38,7 @@ from haprion_ui import (
     jobs,
     metrics,
     network,
+    no_traffic,
     objects,
     operations,
     protection_review,
@@ -570,6 +571,45 @@ def build_router(config: Config) -> APIRouter:
                 "review": review,
                 "review_count": review.count,
                 "can_change": config.management_writes and session.role == "admin",
+                "management_writes": config.management_writes,
+                "demo_fixture": config.demo_fixture,
+            },
+        )
+
+    @router.get("/proxies/no-traffic", response_class=HTMLResponse)
+    def no_traffic_page(request: Request) -> Response:
+        session = current_session(request)
+        if session is None:
+            return RedirectResponse("/login", status_code=303)
+        token = request.cookies.get(auth.SESSION_COOKIE, "")
+        clusters, stored, unmanaged, _ = _review_page_inputs(request)
+        review = _review(
+            request, config, session, clusters=clusters, stored=stored, unmanaged=unmanaged
+        )
+        with request.app.state.pool.connection() as connection:
+            asked = {
+                view.cluster: db.read_pool_requests(connection, cluster=view.cluster)
+                for view in clusters
+            }
+        return TEMPLATES.TemplateResponse(
+            request,
+            "proxy-no-traffic.html",
+            {
+                "username": session.username,
+                "role": session.role,
+                "csrf_token": auth.csrf_token(token),
+                "section": "proxies",
+                "proxy_view": "no-traffic",
+                "review_count": review.count,
+                "choices": no_traffic.CHOICES,
+                "quiet": no_traffic.view(
+                    [(view.cluster, view.accent, view.tone) for view in clusters],
+                    stored,
+                    unmanaged,
+                    asked,
+                    days=no_traffic.chosen_days(request.query_params.get("days", "")),
+                    now=datetime.now(UTC),
+                ),
                 "management_writes": config.management_writes,
                 "demo_fixture": config.demo_fixture,
             },

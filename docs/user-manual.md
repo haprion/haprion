@@ -41,6 +41,7 @@ names used below, that is a bug in the software, not in this guide.
   - [Path lists](#path-lists)
   - [A sign-in or bot check in front of an application](#a-sign-in-or-bot-check-in-front-of-an-application)
   - [Protection review](#protection-review)
+  - [Proxies without traffic](#proxies-without-traffic)
 - [Dynamic blocking](#dynamic-blocking)
 - [The WAF engine](#the-waf-engine)
   - [Using the WAF with a downstream IPS](#using-the-waf-with-a-downstream-ips)
@@ -2600,6 +2601,30 @@ the row one to review again: the new mark says *New*, and the accepted ones stay
 **What is shown.** *Proxies with nothing to review* and one switch per cluster choose what the view shows. With
 the first off, only the rows still to review are listed: accepted ones are left out too.
 The choice is the same for everybody who opens it, and only an admin changes it.
+
+### Proxies without traffic
+
+*Proxies → No traffic* lists the proxies nobody has asked for anything in the last 30, 90 or 180 days, or in a
+year. It is a place to look when you wonder what is still in use. It is not a warning, and it proposes nothing.
+
+*Last request* says how long ago somebody last used the proxy, *Time* when, and *From* which address. *None*
+means that nobody has, since the day beside it.
+
+What counts as a request:
+
+- one that got through to the proxy's servers, or would have if a server had been up. The maintenance page and a
+  proxy that only redirects count too;
+- not one that was refused, by an access rule, a limit, the WAF or a dynamic block;
+- not a health check;
+- one from a monitoring system does count, also when the proxy does not log it. A proxy that is watched through
+  its address is therefore never on the list.
+
+*From* is a dash where the visitor is not in the [traffic log](#traffic-logs-and-metrics): for tcp, dns and syslog
+proxies, for a visitor under *Not logged from*, and in a cluster that does not send its log.
+
+The time is kept for good, also after the log's own days are removed, and a renamed pool keeps it. A proxy is
+listed only when it has been counted for the whole time you chose. When a cluster has been counted for a shorter time,
+the page says from which day it counts and when your choice is reached.
 
 ## Dynamic blocking
 

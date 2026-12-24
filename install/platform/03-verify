@@ -45,7 +45,7 @@ failures=0
 fail() { echo "  FAIL     $*" >&2; failures=$((failures + 1)); }
 
 step "Tables"
-expected_tables=$'alembic_version\napi_token\napp_session\napp_user\nattention_ack\naudit_event\nblocklist\nblocklist_state\ncluster_backups\ncluster_certificates\ncluster_change\ncluster_handwritten\ncluster_history\ncluster_inventory\ncluster_list\ncluster_network\ncluster_objects\ncluster_pass\ncluster_regeneration\ncluster_settings\ncluster_status\nconnection_error\nconnection_error_minute\ndns_provider_profile\nfeature_switch\ngetting_started\njob\njob_claim_gate\nlist_file\nlist_file_read\nlogin_attempt\nlogin_unlock\nmanager_certificates\nmetric_backend_alias\nmetric_backend_hour_delta\nmetric_backend_member\nmetric_frontend\nmetric_frontend_hour_delta\nndes_provider_profile\nnode_event\nnode_event_state\noidc_login\noidc_provider\npackage_waiting\npath_list\nprotection_review_ack\nprotection_review_view\nproxy_draft\nreceiver_fetch\nreceiver_witness\nretention_run\nsearch_entry\nstatus_access\nthrottle_key\ntraffic_log\nupdate_check\nversion_diff\nvpatch_rule\nvpatch_source_state\nvpatch_state\nwaf_finding_client\nwaf_finding_path\nwaf_match'
+expected_tables=$'alembic_version\napi_token\napp_session\napp_user\nattention_ack\naudit_event\nblocklist\nblocklist_state\ncluster_backups\ncluster_certificates\ncluster_change\ncluster_handwritten\ncluster_history\ncluster_inventory\ncluster_list\ncluster_network\ncluster_objects\ncluster_pass\ncluster_regeneration\ncluster_settings\ncluster_status\nconnection_error\nconnection_error_minute\ndns_provider_profile\nfeature_switch\ngetting_started\njob\njob_claim_gate\nlist_file\nlist_file_read\nlogin_attempt\nlogin_unlock\nmanager_certificates\nmetric_backend_alias\nmetric_backend_hour_delta\nmetric_backend_member\nmetric_frontend\nmetric_frontend_hour_delta\nndes_provider_profile\nnode_event\nnode_event_state\noidc_login\noidc_provider\npackage_waiting\npath_list\npool_last_request\nprotection_review_ack\nprotection_review_view\nproxy_draft\nreceiver_fetch\nreceiver_witness\nretention_run\nsearch_entry\nstatus_access\nthrottle_key\ntraffic_log\nupdate_check\nversion_diff\nvpatch_rule\nvpatch_source_state\nvpatch_state\nwaf_finding_client\nwaf_finding_path\nwaf_match'
 #
 # Partitions are excluded, and only partitions. They are tables in `pg_tables`
 # and there are dozens of them - one per day per metric table, made and dropped
@@ -237,6 +237,7 @@ app_web	package_waiting	SELECT	available, installed, name, read_at
 app_web	path_list	INSERT	description, match, name, paths, revision, updated_by
 app_web	path_list	SELECT	created_at, description, match, name, paths, revision, updated_at, updated_by
 app_web	path_list	UPDATE	description, match, paths, revision, updated_at, updated_by
+app_web	pool_last_request	SELECT	after_at, backend, client, cluster, counted_from, last_at, source
 app_web	protection_review_ack	INSERT	accepted_by, cluster, subject, weaknesses
 app_web	protection_review_ack	SELECT	accepted_at, accepted_by, cluster, subject, weaknesses
 app_web	protection_review_ack	UPDATE	accepted_at, accepted_by, weaknesses
@@ -365,7 +366,7 @@ fi
 # anyone else call. A function runs with its owner's rights when it is a
 # definer's, so EXECUTE on one is a grant of what it does (0085).
 #
-expected_routines=$'app_web\tjob_attention_evidence\tEXECUTE\napp_web\tnext_definition_revision\tEXECUTE\napp_web\tthrottle_name\tEXECUTE\napp_worker\thold_jobs_queued_before\tEXECUTE'
+expected_routines=$'app_poller\tpool_last_request_follow\tEXECUTE\napp_web\tjob_attention_evidence\tEXECUTE\napp_web\tnext_definition_revision\tEXECUTE\napp_web\tthrottle_name\tEXECUTE\napp_worker\thold_jobs_queued_before\tEXECUTE\napp_worker\tpool_last_request_follow\tEXECUTE'
 actual_routines="$(run -c "
     select grantee, routine_name, privilege_type
       from information_schema.routine_privileges

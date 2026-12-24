@@ -274,6 +274,9 @@ def record_backend_renames(
     wrote down already (B411): a pair that is recorded with the same new name
     is left as it is, so it is neither dated again nor reopened after a later
     publish gave its old name out again.
+
+    When each pool was last asked (0143) goes with the name, for what this call
+    wrote down and nothing else.
     """
 
     set_rename = (
@@ -292,14 +295,65 @@ def record_backend_renames(
         cursor.execute(
             "update metric_backend_alias set reused_at = statement_timestamp() "
             " where cluster = %(cluster)s and old_name = any(%(introduced)s) "
-            "   and reused_at is null",
+            "   and reused_at is null returning old_name",
             {"cluster": cluster, "introduced": list(introduced)},
         )
+        given_again = [name for (name,) in cursor.fetchall()]
+        followed: dict[str, str] = {}
         for old, new in renamed.items():
             cursor.execute(
                 keep_rename if keep_recorded else set_rename,
                 {"cluster": cluster, "old": old, "new": new},
             )
+            if cursor.rowcount:
+                followed[old] = new
+        if followed or given_again:
+            cursor.execute(
+                "select pool_last_request_follow(%s, %s::text[], %s::text[], %s::text[])",
+                (cluster, list(followed), list(followed.values()), given_again),
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class PoolRequest:
+    """When a pool was last asked for something, as one source knows it (0143).
+
+    `source` is `log` or `counter`. A counter's request came between `after_at`
+    and `last_at`, and nobody knows whose it was.
+    """
+
+    source: str
+    counted_from: datetime
+    after_at: datetime | None = None
+    last_at: datetime | None = None
+    client: str | None = None
+
+
+def read_pool_requests(
+    connection: Connection[Any], *, cluster: str
+) -> dict[str, list[PoolRequest]]:
+    """What is known of every pool in one cluster, an earlier name's rows with the pool's own.
+
+    The earlier name still counts while nobody else has it: the nodes go on
+    using it until the publish that renamed it is deployed.
+    """
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "select backend, source, counted_from, after_at, last_at, client "
+            "  from pool_last_request where cluster = %(cluster)s",
+            {"cluster": cluster},
+        )
+        rows = cursor.fetchall()
+    own: dict[str, list[PoolRequest]] = {}
+    for backend, *known in rows:
+        own.setdefault(backend, []).append(PoolRequest(*known))
+    found = {backend: list(known) for backend, known in own.items()}
+    for backend, earlier in read_backend_aliases(connection, cluster=cluster).items():
+        for name in earlier:
+            if name.until is None:
+                found.setdefault(backend, []).extend(own.get(name.name, ()))
+    return found
 
 
 def read_backend_series(

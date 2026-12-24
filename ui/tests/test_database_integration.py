@@ -10077,6 +10077,185 @@ class TheSearchIndex(unittest.TestCase):
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")
+class WhenAPoolWasLastAsked(unittest.TestCase):
+    """0143: the newest request of every pool, kept as its rows are written, without a time limit."""
+
+    @staticmethod
+    def connect(role: str) -> psycopg.Connection:
+        return psycopg.connect(f"{DSN} user={os.environ[f'HAPRION_UI_TEST_{role}_ROLE']}")
+
+    def setUp(self) -> None:
+        self.cluster = f"asked-{uuid4().hex[:8]}"
+        with self.connect("MIGRATION") as connection:
+            connection.execute("select traffic_log_partition(current_date)")
+            connection.execute("select metric_partition('metric_backend_member', current_date)")
+            (self.noon,) = connection.execute(
+                "select current_date::timestamptz + interval '12 hours'"
+            ).fetchall()[0]
+
+    def log(self, *rows: tuple[int, str, str, str, str]) -> None:
+        """(minute, client, backend, server, termination), one batch as the collector writes it."""
+
+        with (
+            self.connect("COLLECTOR") as connection,
+            connection.cursor() as cursor,
+            cursor.copy(
+                "copy traffic_log (event_id, cluster, node, occurred_at, request_number, client,"
+                " method, host, path, frontend, backend, server, status, request_time, queue_time,"
+                " connect_time, response_time, total_time, bytes, termination) from stdin"
+            ) as copy,
+        ):
+            for minute, client, backend, server, termination in rows:
+                copy.write_row(
+                    (os.urandom(32), self.cluster, "node-a", self.noon + timedelta(minutes=minute))
+                    + (minute, client, "GET", "shop.example.com", "/", "mgd-main-http", backend)
+                    + (server, 200, 0, 0, 0, 0, 0, 10, termination)
+                )
+
+    def sample(self, minute: int, backend: str, member: str = "BACKEND", **counters: int) -> None:
+        names = ("observed_at", "cluster", "node", "backend", "member", "uptime_sec", *counters)
+        at = self.noon + timedelta(minutes=minute)
+        # The poller takes the clock's own time; the owner may say when.
+        with self.connect("MIGRATION") as connection:
+            connection.execute(
+                psycopg.sql.SQL("insert into metric_backend_member ({}) values ({})").format(
+                    psycopg.sql.SQL(", ").join(map(psycopg.sql.Identifier, names)),
+                    psycopg.sql.SQL(", ").join(psycopg.sql.Placeholder() * len(names)),
+                ),
+                (at, self.cluster, "node-a", backend, member, 1000 + minute, *counters.values()),
+            )
+
+    def known(self, backend: str, source: str) -> tuple[int | None, int | None, str | None] | None:
+        """(minute counted from, minute of the last request, client)."""
+
+        def minute(at: datetime | None) -> int | None:
+            return None if at is None else int((at - self.noon).total_seconds() // 60)
+
+        with self.connect("WEB") as connection:
+            found = db.read_pool_requests(connection, cluster=self.cluster).get(backend, [])
+        rows = [
+            (minute(one.counted_from), minute(one.last_at), one.client)
+            for one in found
+            if one.source == source
+        ]
+        return max(rows, key=lambda row: -1 if row[1] is None else row[1]) if rows else None
+
+    def test_the_newest_request_that_got_through_is_kept_with_its_visitor(self) -> None:
+        self.log(
+            (1, "192.0.2.1", "web", "s1", "--"),
+            (5, "192.0.2.5", "web", "s1", "--"),
+            (3, "192.0.2.3", "web", "s1", "--"),
+            # Refused in the frontend, and in the pool by a limit or a dynamic block.
+            (8, "192.0.2.8", "mgd-main-http", "<NOSRV>", "PR"),
+            (9, "192.0.2.9", "web", "<NOSRV>", "PR"),
+            (9, "192.0.2.9", "limited", "<NOSRV>", "PR"),
+            # Nothing answered, and the maintenance page: somebody did ask.
+            (6, "192.0.2.6", "down", "<NOSRV>", "SC"),
+            (7, "192.0.2.7", "closed", "<NOSRV>", "LR"),
+        )
+
+        self.assertEqual(self.known("web", "log"), (1, 5, "192.0.2.5"))
+        self.assertEqual(self.known("down", "log"), (6, 6, "192.0.2.6"))
+        self.assertEqual(self.known("closed", "log"), (7, 7, "192.0.2.7"))
+        self.assertIsNone(self.known("limited", "log"))
+        self.assertIsNone(self.known("mgd-main-http", "log"))
+
+        # A node's older day, fetched late, moves nothing but the day counted from.
+        self.log((0, "192.0.2.77", "web", "s1", "--"))
+        self.assertEqual(self.known("web", "log"), (0, 5, "192.0.2.5"))
+
+    def test_the_time_stays_when_the_log_s_day_is_dropped(self) -> None:
+        self.log((5, "192.0.2.5", "web", "s1", "--"))
+        with self.connect("MIGRATION") as connection:
+            connection.execute("delete from traffic_log where cluster = %s", (self.cluster,))
+        self.assertEqual(self.known("web", "log"), (5, 5, "192.0.2.5"))
+
+    def test_the_counters_say_when_a_pool_was_used_and_not_when_it_refused(self) -> None:
+        quiet = {"req_tot": 5, "bin": 100, "bout": 100, "econ": 1, "hrsp_2xx": 5, "hrsp_4xx": 0}
+        for pool, member, counters, raised in (
+            ("served", "s1", quiet, {"req_tot": 6, "bin": 120, "bout": 130}),
+            ("tcp", "s1", {"bin": 10, "bout": 10}, {"bin": 11}),
+            ("checked", "s1", quiet, {}),
+            ("refused", "BACKEND", quiet, {"req_tot": 9, "bin": 300, "hrsp_4xx": 4}),
+            ("redirect", "BACKEND", {"hrsp_3xx": 1}, {"hrsp_3xx": 2}),
+            ("unanswered", "BACKEND", quiet, {"req_tot": 9, "econ": 2}),
+            ("dns", "BACKEND", {"dns_queries": 5, "dns_refused": 1}, {"dns_queries": 6}),
+            (
+                "dns-refused",
+                "BACKEND",
+                {"dns_queries": 5, "dns_refused": 1},
+                {"dns_queries": 7, "dns_refused": 3},
+            ),
+            ("syslog", "BACKEND", {"syslog_messages": 5}, {"syslog_messages": 6}),
+        ):
+            with self.subTest(pool):
+                self.sample(1, pool, member, **counters)
+                self.assertEqual(self.known(pool, "counter"), (1, None, None))
+                self.sample(2, pool, member, **{**counters, **raised})
+                # The same again: nothing new asked.
+                self.sample(3, pool, member, **{**counters, **raised})
+                last = None if pool in ("checked", "refused", "dns-refused") else 2
+                self.assertEqual(self.known(pool, "counter"), (1, last, None))
+
+    def rename(self, role: str, renamed: dict[str, str], *introduced: str, keep: bool) -> None:
+        with self.connect(role) as connection:
+            db.record_backend_renames(
+                connection,
+                cluster=self.cluster,
+                renamed=renamed,
+                introduced=introduced,
+                keep_recorded=keep,
+            )
+
+    def test_a_renamed_pool_keeps_its_time_when_its_old_name_is_given_out_again(self) -> None:
+        self.log((5, "192.0.2.5", "old", "s1", "--"))
+        self.rename("WORKER", {"old": "new"}, "new", keep=False)
+        # Still deployed under the old name for a moment.
+        self.log((6, "192.0.2.6", "old", "s1", "--"))
+        self.assertEqual(self.known("new", "log"), (5, 6, "192.0.2.6"))
+
+        self.rename("WORKER", {}, "old", keep=False)
+        self.assertIsNone(self.known("old", "log"), "the newcomer has not been asked")
+        self.log((9, "192.0.2.9", "old", "s1", "--"))
+        # The poller sees the same publish a minute later and takes nothing back.
+        self.rename("POLLER", {"old": "new"}, "new", "old", keep=True)
+
+        self.assertEqual(self.known("old", "log"), (9, 9, "192.0.2.9"))
+        self.assertEqual(self.known("new", "log"), (5, 5, "192.0.2.5"))
+
+    def test_two_pools_that_change_names_with_each_other_keep_their_own_times(self) -> None:
+        self.log((5, "192.0.2.5", "a", "s1", "--"), (7, "192.0.2.7", "b", "s1", "--"))
+        self.rename("POLLER", {"a": "b", "b": "c"}, "b", "c", keep=True)
+
+        with self.connect("MIGRATION") as connection:
+            rows = connection.execute(
+                "select backend, client from pool_last_request where cluster = %s order by 1",
+                (self.cluster,),
+            ).fetchall()
+        self.assertEqual(rows, [("a", "192.0.2.5"), ("b", "192.0.2.5"), ("c", "192.0.2.7")])
+
+    def test_only_the_triggers_and_the_rename_write_it(self) -> None:
+        for role in ("WEB", "WORKER", "POLLER", "COLLECTOR"):
+            for statement in ("insert into pool_last_request default values",) + (
+                "delete from pool_last_request",
+                "update pool_last_request set client = null",
+            ):
+                with (
+                    self.subTest(role=role, statement=statement),
+                    self.connect(role) as connection,
+                    self.assertRaises(psycopg.errors.InsufficientPrivilege),
+                ):
+                    connection.execute(statement)
+        for role in ("WEB", "COLLECTOR"):
+            with (
+                self.subTest(role=role),
+                self.connect(role) as connection,
+                self.assertRaises(psycopg.errors.InsufficientPrivilege),
+            ):
+                connection.execute("select pool_last_request_follow('alpha', '{}', '{}', '{}')")
+
+
+@unittest.skipUnless(DSN, "run through ui/tools/test-database")
 class WhoADynamicBlockWouldHaveStopped(unittest.TestCase):
     """*Check against recent traffic*: the limits on screen counted against the log (26-12-24)."""
 
@@ -15307,6 +15486,66 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
             )
             connection.rollback()
         self.assertEqual(switch, (False, {"every_hours": 4}))
+
+    def test_a_dump_at_0142_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0143: when each pool was last asked, read by the web (proposal 43).
+        self.restored_from("0142", grants_differ="0142 keeps no pool's last request (0143)")
+
+    def test_0143_starts_from_the_hours_and_the_log_there_already_are(self) -> None:
+        self.alembic("upgrade", "0142")
+        with self.scratch() as connection:
+            connection.execute(
+                "select metric_partition('metric_backend_member', day::date),"
+                " traffic_log_partition(day::date)"
+                " from generate_series(current_date - 6, current_date, interval '1 day') as day"
+            )
+            for backend, days, total in (
+                ("web", 5, 1), ("web", 4, 2), ("web", 3, 2),
+                ("idle", 5, 7), ("idle", 3, 7),
+                ("new", 2, 0), ("new", 1, 0),
+            ):  # fmt: skip
+                connection.execute(
+                    "insert into metric_backend_member (cluster, node, backend, member,"
+                    " observed_at, uptime_sec, req_tot)"
+                    " values ('alpha', 'node-a', %s, 's1', current_date - %s + time '12:00', 1, %s)",
+                    (backend, days, total),
+                )
+            connection.execute(
+                "insert into metric_backend_alias (cluster, old_name, new_name, reused_at)"
+                " values ('alpha', 'web', 'new', current_date - 3)"
+            )
+            for backend, days, client, server, termination in (
+                ("web", 4, "192.0.2.4", "s1", "--"),
+                ("web", 2, "192.0.2.2", "s1", "--"),
+                ("web", 1, "192.0.2.1", "<NOSRV>", "PR"),
+            ):
+                connection.execute(
+                    "insert into traffic_log (event_id, cluster, node, occurred_at,"
+                    " request_number, client, method, host, path, frontend, backend, server,"
+                    " status, request_time, queue_time, connect_time, response_time, total_time,"
+                    " bytes, termination) values (%s, 'alpha', 'node-a',"
+                    " current_date - %s + time '12:00', 1, %s, 'GET', '', '/', 'mgd-main-http',"
+                    " %s, %s, 200, 0, 0, 0, 0, 0, 0, %s)",
+                    (os.urandom(32), days, client, backend, server, termination),
+                )
+        self.alembic("upgrade", "0143")
+        with self.scratch() as connection:
+            rows = connection.execute(
+                "select backend, source, current_date - counted_from::date,"
+                " current_date - last_at::date, client from pool_last_request order by 1, 2"
+            ).fetchall()
+
+        self.assertEqual(
+            rows,
+            [
+                ("idle", "counter", 5, None, None),
+                # `web` until it was given out again three days ago was this pool.
+                ("new", "counter", 5, 4, None),
+                ("new", "log", 4, 4, "192.0.2.4"),
+                ("web", "counter", 4, None, None),
+                ("web", "log", 2, 2, "192.0.2.2"),
+            ],
+        )
 
     def test_a_dump_at_0141_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0142 grants no column: two sequences and a function of the web's (pass 34).

@@ -83,7 +83,13 @@ VERSION_SUBJECT = re.compile(r"Version (\d{1,4}\.\d{1,4}\.\d{1,4})")
 
 LOCK_FILES = frozenset({"uv.lock", "ui/uv.lock", "certbot/uv.lock"})
 WAF_FILES = frozenset(
-    {"tools/build-coraza-package.py", "tools/build-release-packages", "tools/build-scep-package.py"}
+    {
+        "tools/build-coraza-package.py",
+        "tools/build-release-packages",
+        "tools/build-scep-package.py",
+        "tools/vpatch-engine/go.mod",
+        "tools/vpatch-engine/go.sum",
+    }
 )
 VERSION_FILES = frozenset(
     {"pyproject.toml", "ui/pyproject.toml", "src/haprion/__init__.py", "uv.lock", "ui/uv.lock"}

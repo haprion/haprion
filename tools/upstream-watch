@@ -864,7 +864,53 @@ def replace_source(
 # --------------------------------------------------------------------------
 
 
-def check(tree: Path, upstream: Upstream, *, apply: bool, security_only: bool) -> dict[str, Any]:
+def tidy_vpatch(tree: Path, cache: Path) -> None:
+    """Virtual patching's module files, made again from the engine source now pinned.
+
+    Its engine is that source with the fork's replace line, the converter and
+    CrowdSec's parser, and the build takes no module file that needs a change.
+    A release that moved its own dependencies failed there (PR #24, 26-12-24).
+    """
+
+    cache = cache.resolve()
+    sources = cache / "sources"
+    sources.mkdir(parents=True, exist_ok=True)
+    release = load(tree / RELEASE_TOOL, "upstream_watch_release")
+    engine = load(tree / ENGINE_TOOL, "upstream_watch_engine")
+    archive, crowdsec = (
+        release.fetched(sources, source.file, source.url, source.sha256)
+        for source in (engine.CORAZA, engine.CROWDSEC)
+    )
+    go = release.go_root(cache, engine.GO_VERSION)
+    module = tree / VPATCH_MODULE
+    kept = [
+        line
+        for line in module.read_text(encoding="utf-8").splitlines()
+        if line.startswith("replace ")
+    ]
+    with scratch(cache) as work:
+        source, _ = engine.unpack(archive, engine.CORAZA, work / "src")
+        hub, _ = engine.unpack(crowdsec, engine.CROWDSEC, work / "hub")
+        files = {name: (source / name).read_text(encoding="utf-8") for name in ("go.mod", "go.sum")}
+        engine.make_vpatch(source, hub)
+        files["go.mod"] += "\n" + "\n".join(kept) + "\n"
+        for name, text in files.items():
+            (source / name).write_text(text, encoding="utf-8")
+        subprocess.run(  # noqa: S603 - pinned toolchain, fixed arguments
+            [str(go / "bin" / "go"), "mod", "tidy"],
+            cwd=source,
+            check=True,
+            env={**engine.go_environment(go, work), "GOFLAGS": "-mod=mod"},
+        )
+        for name in files:
+            shutil.copyfile(source / name, module.parent / name)
+
+
+def check(
+    tree: Path, upstream: Upstream, *, cache: Path | None, security_only: bool
+) -> dict[str, Any]:
+    """What is newer; written into the tree when there is a `cache` to work in."""
+
     pins = read_pins(tree)
     proposed: list[Change] = []
     held: list[Change] = []
@@ -877,9 +923,11 @@ def check(tree: Path, upstream: Upstream, *, apply: bool, security_only: bool) -
             # days; the rule set waits for the next proposal at its own pace.
             if security_only and component not in ENGINE_SIDE:
                 continue
-            if apply:
+            if cache is not None:
                 candidate.write(tree)
             proposed.append(candidate.change)
+    if cache is not None and any(change.component == "coraza" for change in proposed):
+        tidy_vpatch(tree, cache)
     return {
         "proposed": [asdict(c) for c in proposed],
         "held": [asdict(c) for c in held],
@@ -1243,7 +1291,12 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     checking = commands.add_parser("check", help="what upstream has that is newer")
     checking.add_argument("--source", type=Path, required=True)
-    checking.add_argument("--apply", action="store_true", help="write the proposals into the tree")
+    checking.add_argument(
+        "--apply",
+        type=Path,
+        metavar="CACHE",
+        help="write the proposals into the tree, with Go and the sources kept in CACHE",
+    )
     checking.add_argument(
         "--security-only", action="store_true", help="the engine side only: Go code, not rules"
     )
@@ -1275,7 +1328,7 @@ def main() -> int:
     try:
         if args.command == "check":
             result = check(
-                args.source, upstream, apply=args.apply, security_only=args.security_only
+                args.source, upstream, cache=args.apply, security_only=args.security_only
             )
             text = json.dumps(result, indent=2)
             print(text)

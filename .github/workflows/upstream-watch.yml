@@ -160,7 +160,7 @@ jobs:
           if [[ "${VULNERABLE}" == true ]]; then
             security=(--security-only)
           fi
-          python3 tools/upstream-watch check --source . --apply "${security[@]}" \
+          python3 tools/upstream-watch check --source . --apply "${RUNNER_TEMP}/cache" "${security[@]}" \
             --report "${RUNNER_TEMP}/proposal.json"
 
       - name: Report the major updates, or close the report

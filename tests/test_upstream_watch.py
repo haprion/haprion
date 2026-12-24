@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -39,12 +40,13 @@ def load(name: str, relative: Path) -> Any:
 WATCH = load("upstream_watch", BASE / "tools" / "upstream-watch")
 
 
-def archive(top: str, members: dict[str, bytes] | None = None) -> bytes:
+def archive(top: str, members: dict[str, bytes] | None = None, *, mode: int = 0o644) -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         for name, data in (members or {"README": b"x\n"}).items():
             info = tarfile.TarInfo(f"{top}/{name}")
             info.size = len(data)
+            info.mode = mode
             tar.addfile(info, io.BytesIO(data))
     return buffer.getvalue()
 
@@ -60,11 +62,37 @@ TESTS = b"""tests:
 MODULE = "replace github.com/corazawaf/coraza/v3 => github.com/crowdsecurity/coraza/v3 {}\n"
 
 
+#
+# A Go that does what `go mod tidy` is asked for here: it refuses without the
+# converter in the tree, as the real one would leave out what only that needs.
+#
+GO = archive(
+    "go",
+    {
+        "bin/go": b"""#!/bin/sh
+[ "$*" = "mod tidy" ] && [ "$GOFLAGS" = -mod=mod ] && [ -f convert/main.go ] || exit 1
+echo "// tidied" >> go.mod
+echo "tidied" >> go.sum
+"""
+    },
+    mode=0o755,
+)
+CROWDSEC_COMMIT = "9" * 40
+CROWDSEC = archive(
+    f"crowdsec-{CROWDSEC_COMMIT}",
+    {
+        f"pkg/appsec/appsec_rule/{name}": b"package appsec_rule\n"
+        for name in ("appsec_rule.go", "modsecurity.go", "types.go")
+    },
+)
+
+
 class Upstream:
     """Upstream as the tests set it: releases, tags, files, signatures."""
 
-    def __init__(self, signer: Signer) -> None:
+    def __init__(self, signer: Signer, sources: Path) -> None:
         self.signer = signer
+        self.sources = sources
         self.coraza: list[dict[str, Any]] = []
         self.crs: list[dict[str, Any]] = []
         self.go: list[dict[str, Any]] = []
@@ -130,7 +158,10 @@ class Upstream:
         if contains:
             self.containing.add(tag)
         url = f"https://github.com/{WATCH.CORAZA_REPOSITORY}/archive/{commit}.tar.gz"
-        self.files[url] = archive(f"coraza-spoa-{commit}")
+        engine = {"go.mod": f"module engine {tag}\n".encode(), "go.sum": b"sums\n"}
+        self.files[url] = archive(f"coraza-spoa-{commit}", engine)
+        # Read once more, through the cache, for virtual patching's module files.
+        (self.sources / f"coraza-spoa-{commit}.tar.gz").write_bytes(self.files[url])
 
     def crs_release(self, text: str, *, lts: bool = True, signed: bool = True) -> None:
         tag = f"v{text}"
@@ -166,12 +197,18 @@ class Upstream:
         )
 
     def go_release(self, name: str) -> None:
+        (self.sources.parent / f"{name}.linux-amd64.tar.gz").write_bytes(GO)
         self.go.append(
             {
                 "version": name,
                 "stable": True,
                 "files": [
-                    {"os": "linux", "arch": "amd64", "kind": "archive", "sha256": "d" * 64},
+                    {
+                        "os": "linux",
+                        "arch": "amd64",
+                        "kind": "archive",
+                        "sha256": hashlib.sha256(GO).hexdigest(),
+                    },
                     {"os": "darwin", "arch": "arm64", "kind": "archive", "sha256": "e" * 64},
                 ],
             }
@@ -229,10 +266,11 @@ class TheWatch(unittest.TestCase):
         for name in ("build-coraza-package.py", "build-release-packages"):
             shutil.copy(BASE / "tools" / name, self.tree / "tools" / name)
         shutil.copytree(BASE / "src", self.tree / "src")
-        (self.tree / "tools" / "vpatch-engine").mkdir()
-        (self.tree / "tools" / "vpatch-engine" / "go.mod").write_text(
-            MODULE.format("v3.8.1-crowdsec.1")
-        )
+        module = self.tree / "tools" / "vpatch-engine"
+        (module / "convert").mkdir(parents=True)
+        (module / "convert" / "main.go").write_text("package main\n")
+        (module / "go.mod").write_text(MODULE.format("v3.8.1-crowdsec.1"))
+        (module / "go.sum").write_text("old sums\n")
         (self.tree / "certbot").mkdir()
         (self.tree / "certbot" / "pyproject.toml").write_text(
             '[project]\ndependencies = [\n    "certbot==5.11.0",\n    "certbot-dns-ovh==5.11.0",\n]\n'
@@ -266,9 +304,25 @@ class TheWatch(unittest.TestCase):
         WATCH.replace_constant(engine, "GOVULNCHECK_VERSION", "v1.8.0")
         WATCH.replace_constant(engine, "VPATCH_REVISION", "5")
         WATCH.replace_go_archives(
-            self.tree / "tools" / "build-release-packages", "go1.26.9", "f" * 64
+            self.tree / "tools" / "build-release-packages",
+            "go1.26.9",
+            hashlib.sha256(GO).hexdigest(),
         )
-        self.upstream = Upstream(self.signer)
+        WATCH.replace_source(
+            engine,
+            "CROWDSEC",
+            revision=None,
+            file="crowdsec.tar.gz",
+            sha256=hashlib.sha256(CROWDSEC).hexdigest(),
+            top=f"crowdsec-{CROWDSEC_COMMIT}",
+            version="1.8.3",
+            url="https://example.com/crowdsec.tar.gz",
+        )
+        self.cache = Path(tempfile.mkdtemp(prefix="cache-", dir=self.work))
+        (self.cache / "sources").mkdir()
+        (self.cache / "sources" / "crowdsec.tar.gz").write_bytes(CROWDSEC)
+        (self.cache / "go1.26.9.linux-amd64.tar.gz").write_bytes(GO)
+        self.upstream = Upstream(self.signer, self.cache / "sources")
 
     def engine(self) -> Any:
         return WATCH.load(self.tree / "tools" / "build-coraza-package.py", "test_engine")
@@ -277,8 +331,9 @@ class TheWatch(unittest.TestCase):
         return WATCH.load(self.tree / "tools" / "build-release-packages", "test_release")
 
     def check(self, **kwargs: bool) -> dict[str, Any]:
-        options = {"apply": True, "security_only": False, **kwargs}
-        result: dict[str, Any] = WATCH.check(self.tree, self.upstream, **options)
+        cache = self.cache if kwargs.pop("apply", True) else None
+        options = {"security_only": False, **kwargs}
+        result: dict[str, Any] = WATCH.check(self.tree, self.upstream, cache=cache, **options)
         return result
 
     def test_nothing_newer_proposes_nothing(self) -> None:
@@ -372,6 +427,47 @@ class TheWatch(unittest.TestCase):
         self.assertNotIn("The pin the tests start from.", text)
         self.assertIn("Release v0.9.1", text)
 
+    def test_a_new_engine_release_takes_virtual_patching_s_module_files_with_it(self) -> None:
+        # 0.9.2 moved its own dependencies, and the build refused the old list (PR #24).
+        self.upstream.coraza_release("v0.9.1")
+        self.check()
+        module = self.tree / "tools" / "vpatch-engine"
+        self.assertEqual(
+            (module / "go.mod").read_text(),
+            "module engine v0.9.1\n\n" + MODULE.format("v3.8.1-crowdsec.1") + "// tidied\n",
+        )
+        self.assertEqual((module / "go.sum").read_text(), "sums\ntidied\n")
+
+    def test_every_file_a_proposal_changes_is_one_the_release_plan_knows(self) -> None:
+        # One it does not know is a person's change there, and blocks the automatic release.
+        def held() -> dict[str, bytes]:
+            return {
+                str(path.relative_to(self.tree)): path.read_bytes()
+                for path in self.tree.rglob("*")
+                if path.is_file()
+            }
+
+        before = held()
+        self.upstream.coraza_release("v0.9.1")
+        self.upstream.crs_release("4.25.3")
+        self.upstream.go_release("go1.26.10")
+        self.upstream.plugin_release("phpmyadmin", "9.0.0")
+        self.upstream.vuln = ["v1.99.0"]
+        self.check()
+        changed = {name for name, data in held().items() if before.get(name) != data}
+        self.assertIn("tools/vpatch-engine/go.sum", changed)
+        plan = WATCH.load(BASE / "tools" / "release-plan", "test_release_plan_files")
+        self.assertLessEqual(changed, plan.WAF_FILES)
+
+    def test_the_module_files_stay_when_the_engine_source_does(self) -> None:
+        module = self.tree / "tools" / "vpatch-engine" / "go.mod"
+        before = module.read_text()
+        self.upstream.crs_release("4.25.3")
+        self.check()
+        self.upstream.coraza_release("v0.9.1")
+        self.check(apply=False)
+        self.assertEqual(module.read_text(), before)
+
     def test_a_release_without_the_pinned_commit_is_not_a_candidate(self) -> None:
         # The engine is on a commit for a security fix (S04); a release that
         # leaves it out would take the fix away again.
@@ -413,7 +509,7 @@ class TheWatch(unittest.TestCase):
         self.assertEqual([c["proposed"] for c in result["held"]], ["go1.27.0"])
         engine, release = self.engine(), self.release()
         self.assertEqual(engine.GO_VERSION, "go1.26.10")
-        self.assertEqual(release.GO_ARCHIVES, {"go1.26.10": "d" * 64})
+        self.assertEqual(release.GO_ARCHIVES, {"go1.26.10": hashlib.sha256(GO).hexdigest()})
         # Another Go is another binary: apt takes it only under a new version.
         self.assertEqual(engine.CORAZA_REVISION, "9")
         self.assertEqual(engine.VPATCH_REVISION, "6")
@@ -487,7 +583,7 @@ class TheWatch(unittest.TestCase):
         self.upstream.plugin_release("phpmyadmin", "1.1.1")
         head = Path(tempfile.mkdtemp(prefix="head-", dir=self.work))
         shutil.copytree(base, head, dirs_exist_ok=True)
-        WATCH.check(head, self.upstream, apply=True, security_only=False)
+        WATCH.check(head, self.upstream, cache=self.cache, security_only=False)
         changes = WATCH.changes_between(base, head, self.upstream)
         self.assertEqual(
             [(c.component, c.proposed) for c in changes], [("phpmyadmin-plugin", "1.1.1")]
@@ -533,7 +629,7 @@ class TheWatch(unittest.TestCase):
         self.upstream.coraza_release("v0.9.1")
         head = Path(tempfile.mkdtemp(prefix="head-", dir=self.work))
         shutil.copytree(base, head, dirs_exist_ok=True)
-        WATCH.check(head, self.upstream, apply=True, security_only=False)
+        WATCH.check(head, self.upstream, cache=self.cache, security_only=False)
         changes = WATCH.changes_between(base, head, self.upstream)
         self.assertEqual(sorted(c.component for c in changes), ["coraza", "go"])
         # A head pinned at a commit the tag does not name is not merged.

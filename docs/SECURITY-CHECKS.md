@@ -269,7 +269,9 @@ names), the Go that compiles the engine and the govulncheck that reads it. Every
 2. asks upstream what is newer (`tools/upstream-watch check`), verifies it - the rule set's signature
    against `keys/upstream/coreruleset.asc`, the Go archive against go.dev's digest, the engine by the
    commit its release tag names, a plugin likewise - and rewrites the pins on the branch
-   `upstream-watch`, with one pull request open for it. A major update is never written: it opens an
+   `upstream-watch`, with one pull request open for it. A new engine source takes virtual patching's
+   module files (`tools/vpatch-engine/go.mod`, `go.sum`) with it: its own list, the fork's replace
+   line, and `go mod tidy` with the pinned Go. A major update is never written: it opens an
    issue that needs a decision. The same run reads the newest release of each official plugin the
    package leaves out for want of tests of its own (`WAITING_FOR_TESTS`); one that now carries tests
    opens an issue, for a person to run them through `tools/crs-regression` first

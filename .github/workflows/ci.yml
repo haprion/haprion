@@ -44,8 +44,11 @@ jobs:
     # The tests alone took 13 minutes on the private repository's two-core
     # runner on 2026-10-10, and 15 cancelled the run before it said anything.
     # By 2026-11-06 the job took 14 to 29 minutes, and 30 cancelled one in the
-    # database tests while it was still passing them.
-    timeout-minutes: 45
+    # database tests while it was still passing them. By 2026-12-24 it took 24
+    # to 45, twice as long on one runner as on another in the same run, and 45
+    # cancelled the slower one. This only stops a job that hangs: each test
+    # module has a limit of its own (tools/run_test_modules.py).
+    timeout-minutes: 90
 
     steps:
       - name: Check out source

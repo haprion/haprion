@@ -2232,6 +2232,39 @@ def _maintenance_fields(data: Mapping[str, Any], networks: Collection[str]) -> d
     }
 
 
+def _groups_first(entries: list[Any], networks: Collection[str]) -> list[Any]:
+    """Sources as the form's two boxes give them back: the groups, then the addresses."""
+
+    known = set(networks)
+    return [entry for entry in entries if entry in known] + [
+        entry for entry in entries if entry not in known
+    ]
+
+
+def _with_sources_in_form_order(data: Any, networks: Collection[str]) -> Any:
+    """The stored object with every list of sources as the form writes it.
+
+    A list written by hand may mix groups and addresses, or be there and be
+    empty; neither says anything the form does not. `never_blocked` has older
+    places to be found in as well (`_with_normalised_blocking`).
+    """
+
+    if not isinstance(data, Mapping):
+        return data
+    result = dict(data)
+    if isinstance(result.get("allow_from"), list):
+        result["allow_from"] = _groups_first(result["allow_from"], networks)
+        if not result["allow_from"]:
+            del result["allow_from"]
+    for block, key in (("deny_from", "sources"), ("maintenance", "let_through")):
+        held = result.get(block)
+        if isinstance(held, Mapping) and isinstance(held.get(key), list):
+            rest = {name: value for name, value in held.items() if name != key}
+            listed = _groups_first(held[key], networks)
+            result[block] = {**rest, key: listed} if listed else rest
+    return result
+
+
 def _with_normalised_blocking(data: Any, networks: Collection[str]) -> Any:
     """The stored object with blocking written as the form writes it.
 
@@ -2259,10 +2292,9 @@ def _with_normalised_blocking(data: Any, networks: Collection[str]) -> Any:
         result["dynamic_block"] = block
     never = result.get("never_blocked")
     if isinstance(never, list):
-        known = set(networks)
-        result["never_blocked"] = [entry for entry in never if entry in known] + [
-            entry for entry in never if entry not in known
-        ]
+        result["never_blocked"] = _groups_first(never, networks)
+        if not never:
+            del result["never_blocked"]
     rules = result.get("deny_rules")
     if isinstance(rules, list):
         result["deny_rules"] = [
@@ -2281,7 +2313,7 @@ def _with_normalised_blocking(data: Any, networks: Collection[str]) -> Any:
         paths = {"mode": "log", **paths}
         if paths.get("mode") == "block" and not paths.get("block_for"):
             paths["block_for"] = inherited
-        result["deny_paths"] = paths
+        result["deny_paths"] = {key: value for key, value in paths.items() if value != []}
     return result
 
 
@@ -2424,18 +2456,21 @@ def form_from_document(document: str, *, networks: Collection[str] = ()) -> dict
         raise Unexpressible(str(exc)) from exc
     difference = _first_difference(
         _with_normalised_blocking(
-            _with_normalised_limits(
-                _with_normalised_waf(
-                    _with_normalised_advanced(
-                        _with_normalised_pool_defaults(
-                            _without_a_redundant_check_protocol(
-                                _with_an_unwritten_check_said(
-                                    _with_routes_in_form_order(_without_saved_addresses(data))
+            _with_sources_in_form_order(
+                _with_normalised_limits(
+                    _with_normalised_waf(
+                        _with_normalised_advanced(
+                            _with_normalised_pool_defaults(
+                                _without_a_redundant_check_protocol(
+                                    _with_an_unwritten_check_said(
+                                        _with_routes_in_form_order(_without_saved_addresses(data))
+                                    )
                                 )
                             )
                         )
                     )
-                )
+                ),
+                networks,
             ),
             networks,
         ),

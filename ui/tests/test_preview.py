@@ -924,6 +924,47 @@ class AStoredObjectMayWriteWhatTheFormLeavesUnsaid(unittest.TestCase):
         self.assertEqual(reopened["health_method"], "HEAD")
 
 
+class ASourceListWrittenByHandOpens(unittest.TestCase):
+    """Every list of sources and of paths, in an order or an emptiness the form never writes."""
+
+    ADDRESS = "203.0.113.10"
+
+    def opened(self, **fields: object) -> dict[str, Any]:
+        stored = yaml.safe_dump({**yaml.safe_load(build_document(form())), **fields})
+        return form_from_document(stored, networks=("office",))
+
+    def test_an_address_ahead_of_a_group(self) -> None:
+        mixed = [self.ADDRESS, "office"]
+        for groups, ranges, fields in (
+            ("allow_from", "allow_ranges", {"allow_from": mixed}),
+            ("deny_from", "deny_ranges", {"deny_from": {"mode": "deny", "sources": mixed}}),
+            ("block_exempt_from", "block_exempt_ranges", {"never_blocked": mixed}),
+            (
+                "maintenance_through_from",
+                "maintenance_through_ranges",
+                {"maintenance": {"message": "Back soon", "let_through": mixed}},
+            ),
+        ):
+            with self.subTest(groups=groups):
+                reopened = self.opened(**fields)
+                self.assertEqual(reopened[groups], ("office",))
+                self.assertEqual(reopened[ranges], self.ADDRESS)
+
+    def test_a_list_with_nothing_in_it_is_a_list_left_out(self) -> None:
+        maintenance = {"message": "Back soon"}
+        denied = {"mode": "deny", "paths": ["/x"]}
+        listed = {"mode": "deny", "lists": ["wordpress"]}
+        for written, unsaid in (
+            ({"allow_from": []}, {}),
+            ({"never_blocked": []}, {}),
+            ({"maintenance": {**maintenance, "let_through": []}}, {"maintenance": maintenance}),
+            ({"deny_paths": {**denied, "lists": []}}, {"deny_paths": denied}),
+            ({"deny_paths": {**listed, "paths": []}}, {"deny_paths": listed}),
+        ):
+            with self.subTest(written=written):
+                self.assertEqual(self.opened(**written), self.opened(**unsaid))
+
+
 class AnInternationalNameOpensAsItsAsciiForm(unittest.TestCase):
     def test_a_name_stored_in_unicode_opens_as_xn(self) -> None:
         stored = build_document(form()).replace("app.example.com", "b\u00fccher.example.com")

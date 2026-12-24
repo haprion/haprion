@@ -3,14 +3,17 @@ module github.com/corazawaf/coraza-spoa
 go 1.26.0
 
 require (
-	github.com/corazawaf/coraza-coreruleset/v4 v4.25.0
-	github.com/corazawaf/coraza/v3 v3.8.1
-	github.com/dropmorepackets/haproxy-go v0.1.1
+	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.9.0
+	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.32.0
+	github.com/corazawaf/coraza-coreruleset/lts/v4 v4.25.3
+	github.com/corazawaf/coraza-coreruleset/plugins v0.1.0
+	github.com/corazawaf/coraza/v3 v3.9.0
+	github.com/dropmorepackets/haproxy-go v0.2.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/jcchavezs/mergefs v0.1.1
 	github.com/magefile/mage v1.17.2
-	github.com/mccutchen/go-httpbin/v2 v2.25.0
-	github.com/prometheus/client_golang v1.24.1
+	github.com/mccutchen/go-httpbin/v2 v2.26.0
+	github.com/prometheus/client_golang v1.25.0
 	github.com/rs/zerolog v1.35.1
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -18,7 +21,7 @@ require (
 require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/corazawaf/libinjection-go v0.3.4 // indirect
+	github.com/corazawaf/libinjection-go v0.3.7 // indirect
 	github.com/goccy/go-json v0.10.5 // indirect
 	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/gotnospirit/makeplural v0.0.0-20180622080156-a5f48d94d976 // indirect
@@ -30,18 +33,18 @@ require (
 	github.com/miekg/dns v1.1.58 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/petar-dambovaliev/aho-corasick v0.0.0-20250424160509-463d218d4745 // indirect
-	github.com/prometheus/client_model v0.6.2 // indirect
-	github.com/prometheus/common v0.70.1 // indirect
-	github.com/prometheus/procfs v0.21.1 // indirect
+	github.com/prometheus/client_model v0.6.3 // indirect
+	github.com/prometheus/common v0.72.0 // indirect
+	github.com/prometheus/procfs v0.22.0 // indirect
 	github.com/tidwall/gjson v1.18.0 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect
 	github.com/valllabh/ocsf-schema-golang v1.0.3 // indirect
-	golang.org/x/net v0.62.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
-	google.golang.org/protobuf v1.36.11 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 	rsc.io/binaryregexp v0.2.0 // indirect
 )
 

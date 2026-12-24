@@ -757,16 +757,22 @@ OWN_KEYS = tuple(
 
 
 def changed(before: str, after: str, *, renamed: bool = False) -> tuple[Setting, ...]:
-    """What differs between two documents of one proxy, without its name."""
+    """What differs between two documents of one proxy, without its name.
+
+    A document an earlier release took and this one reads otherwise costs its
+    own rows and no more: the page is a version's, and holds the others too.
+    """
 
     try:
-        (old, old_rest, old_routed), (new, new_rest, new_routed) = (
-            fields_and_rest(before),
-            fields_and_rest(after),
-        )
-        rows = _addresses(before, after)
+        return _changed(before, after, renamed=renamed)
     except (ModelError, ValueError):
         return (Setting("", NOT_SHOWN, "", IN_RAW),)
+
+
+def _changed(before: str, after: str, *, renamed: bool) -> tuple[Setting, ...]:
+    old, old_rest, old_routed = fields_and_rest(before)
+    new, new_rest, new_routed = fields_and_rest(after)
+    rows = _addresses(before, after)
     if old is not None and new is not None:
         all_read = old_routed and new_routed
         pools, same = _changed_pools(old, new, all_read=all_read)

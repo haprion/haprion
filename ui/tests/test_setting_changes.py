@@ -392,6 +392,19 @@ class WhatIsSaid(unittest.TestCase):
         )
         self.assertEqual(self.rows(SITE, "# A note\n" + SITE), [(NOT_SHOWN, "", "See Raw config")])
 
+    def test_a_document_that_cannot_be_read_costs_its_own_rows_and_no_more(self) -> None:
+        for odd in (
+            "- a list\n",
+            "",
+            with_(max_request_body="lots"),
+            with_(routes="none"),
+            with_(waf={"mode": "block", "paranoia": "high"}),
+            with_(deny_rules=["one"], path_limits=[None], backends={"site-pool": None}),
+        ):
+            for pair in ((SITE, odd), (odd, SITE)):
+                with self.subTest(pair=pair):
+                    self.assertTrue(changed(*pair))
+
     def test_advanced_config_is_named_and_not_translated(self) -> None:
         text = {"advanced": "backend site-pool\n    option redispatch\n"}
         self.assertEqual(

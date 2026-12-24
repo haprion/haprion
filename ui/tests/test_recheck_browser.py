@@ -26,9 +26,12 @@ PAGE = """<!doctype html>
     <button type="submit" name="action" value="recheck">Test health check</button>
     <div class="node-health"><p>before</p></div>
   </div>
+  <button type="submit" name="action" value="try-block">Check against recent traffic</button>
+  <div data-block-trial></div>
 </form>"""
 ANSWER = """<!doctype html>
-<form class="preview-form"><div data-pool="0"><div class="node-health"><p>tested now</p></div></div></form>"""
+<form class="preview-form"><div data-pool="0"><div class="node-health"><p>tested now</p></div></div>
+<div data-block-trial><p>nobody</p></div></form>"""
 
 
 class TheTestAnswersInPlace(unittest.TestCase):
@@ -80,6 +83,16 @@ class TheTestAnswersInPlace(unittest.TestCase):
         self.assertIn("action=recheck", sent[0])
         self.assertIn("csrf_token=token", sent[0])
         self.assertIsNone(page.evaluate("sessionStorage.getItem('object-form-scroll')"))
+
+    def test_the_block_s_answer_lands_in_its_own_place(self) -> None:
+        page, sent = self.page(ANSWER)
+
+        page.click("button[value=try-block]")
+        page.wait_for_selector("[data-block-trial] >> text=nobody")
+
+        self.assertTrue(page.evaluate("window.stillHere === true"))
+        self.assertEqual(page.inner_text(".node-health"), "before")
+        self.assertIn("action=try-block", sent[0])
 
     def test_an_answer_it_cannot_read_falls_back_to_the_ordinary_submit(self) -> None:
         page, sent = self.page("<!doctype html><p>something else</p>")

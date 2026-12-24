@@ -52,6 +52,7 @@ from pydantic import ValidationError
 from haprion_ui import (
     advanced_dialog,
     auth,
+    block_trial,
     blocked,
     blocklist_form,
     certificates,
@@ -168,6 +169,46 @@ def _recheck(action: str) -> str:
     if head != "recheck":
         return ""
     return key if is_digits(key, limit=3) and key != "0" else "0"
+
+
+#
+# *Check against recent traffic*, beside the limits it counts.
+#
+TRY_BLOCK = "try-block"
+
+
+def block_trial_report(
+    request: Request, state: EditorState, fields: dict[str, Any], names: Collection[str]
+) -> block_trial.Trial:
+    """The traffic log counted against the dynamic block on screen, published or not.
+
+    `names` are the object's as it is published: a rename not published yet
+    has its traffic under the old one.
+    """
+
+    backends = [
+        backend
+        for view in state.stored
+        if view.name in names
+        for backend in view.runtime_backends or ()
+    ]
+    try:
+        proxy = proxy_model.load_proxy(
+            str(fields.get("name", "") or "proxy"),
+            preview_module.build_document(dict(fields)).encode(),
+        )
+    except (ValueError, proxy_model.ModelError) as exc:
+        return block_trial.Trial(problem=str(exc))
+    settings = state.choices.settings
+    with request.app.state.pool.connection() as connection:
+        return block_trial.run(
+            connection,
+            state.cluster,
+            proxy,
+            backends,
+            state.choices.networks,
+            unlogged=bool(settings.not_logged_from),
+        )
 
 
 def pool_view(fields: Mapping[str, Any], key: str) -> dict[str, Any] | None:
@@ -597,7 +638,10 @@ def editor_page(
     # the nodes about the backend, and a page that answered it with a verdict on
     # the document would be reporting on work the person did not ask about.
     #
-    submitted = form is not None and not _recheck(form.action) and answered
+    # Counting the log against the block's limits is the same: a question beside it.
+    #
+    trying_block = form is not None and form.action == TRY_BLOCK
+    submitted = form is not None and not _recheck(form.action) and not trying_block and answered
     if form is None:
         #
         # Opened rather than submitted. A draft is what the person was last
@@ -841,6 +885,16 @@ def editor_page(
                 patches=patches,
             ),
             "probe": report,
+            #
+            # Offered where there is a log to count: the collector's switch,
+            # and an object that has been published.
+            #
+            "block_trial_offered": config.traffic_logs.enabled and stored is not None,
+            "block_trial": (
+                block_trial_report(request, state, fields, {name, before_name})
+                if trying_block and config.traffic_logs.enabled
+                else None
+            ),
             #
             # Saved changes have their card, which says it (B330): the notice
             # would be the same thing said twice.
@@ -1096,9 +1150,15 @@ def editor_submit(
             answered=False,
         )
 
-    if form.action == "check":
+    if form.action in ("check", TRY_BLOCK):
         return editor_page(
-            request, config, cluster, name, form, draft_revision=form.expected_revision
+            request,
+            config,
+            cluster,
+            name,
+            form,
+            draft_revision=form.expected_revision,
+            open_group="blocking" if form.action == TRY_BLOCK else "",
         )
 
     #

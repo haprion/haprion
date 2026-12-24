@@ -2616,6 +2616,13 @@ The rate limit is a different tool: it refuses only what is over the limit, and 
 - *Window* (`10s`), *Block for* (`30m`) and *Answer with* (`404`) come filled in.
 - Who is never counted or blocked is *Never blocked* in *Access* ([Access rules](#access-rules)).
 
+**Trying the limits first.** *Check against recent traffic*, on a published http or https proxy, counts *Requests* and
+*Errors* as they stand on screen against every request in the traffic log. It lists the addresses that would
+have been blocked, the most each made in one window, and when each would first have been blocked. Nothing is
+changed. The answer says how far back the log goes, seven days unless the installation keeps another number.
+It is an estimate: HAProxy measures the window slightly differently, and a visitor who was not here during that
+time is not in the log. Addresses under *Not logged from* are not in it either.
+
 **Watching and lifting blocks.** The object's page lists the addresses its block holds, with the time left, the reason
 and the nodes holding each. An admin ticks them and presses *Unblock*. The cluster's dashboard card
 says how many addresses are blocked. An admin's *Operations* row names the objects - three of them, then

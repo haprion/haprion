@@ -2710,6 +2710,17 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .advanced-lines small { display: block; color: var(--muted); }
 .advanced-lines .status-badge { min-height: 0; padding: 1px 8px; }
 
+/* Dynamic blocking's limits counted against the traffic log, under the fields they come from. */
+.block-trial { display: grid; justify-items: start; gap: 10px; padding: 6px 0 12px; }
+.block-trial [data-block-trial] { width: 100%; }
+.block-trial [data-block-trial]:empty { display: none; }
+.block-trial p { margin: 0; }
+.block-trial .form-problem { padding: 10px 14px; border-left-width: 4px; border-left-style: solid; }
+.block-trial-table { margin-top: 8px; }
+.block-trial-table th:nth-child(n), .block-trial-table td:nth-child(n) { width: auto; }
+.block-trial-table th:first-child, .block-trial-table td:first-child { width: 320px; padding-left: 0; }
+.block-trial-table td { padding-top: 6px; padding-bottom: 6px; }
+
 /* Access rules (Fas 21): each deny rule a folded row inside the Access group. */
 .form-grid-pair select.single-select { height: auto; min-height: 0; }
 .rule-list { display: grid; gap: 8px; padding: 6px 0 12px; }

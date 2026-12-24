@@ -195,7 +195,7 @@
   // pressing it threw the reader back to the top of a form they were reading
   // the bottom of. The list is held by a test rather than by memory.
   //
-  const STAYS_ON_THIS_PAGE = ["check", "recheck"];
+  const STAYS_ON_THIS_PAGE = ["check", "recheck", "try-block"];
   //
   // A further pool's test names its pool: `recheck:<n>` (B578).
   //
@@ -415,6 +415,18 @@
   // a refused post, a redirect (an expired session answers with the login
   // page) or an answer without the block.
   //
+  // *Check against recent traffic* is asked and answered the same way, in its
+  // own block under *Dynamic blocking*.
+  //
+  const answeredIn = (button) => {
+    if (button.value === "try-block") {
+      return { block: "[data-block-trial]", busy: "Checking…" };
+    }
+    const pool = button.closest("[data-pool]");
+    if (!pool || String(button.value).split(":")[0] !== "recheck") return null;
+    return { block: `[data-pool='${CSS.escape(pool.dataset.pool)}'] .node-health`, busy: "Testing…" };
+  };
+
   const wireRecheck = () => {
     const form = document.querySelector("form.preview-form");
     if (!form || !window.fetch || !window.DOMParser) return;
@@ -422,9 +434,8 @@
     let fallback = false;
     form.addEventListener("submit", (event) => {
       const button = event.submitter;
-      if (fallback || !button || String(button.value).split(":")[0] !== "recheck") return;
-      const pool = button.closest("[data-pool]");
-      const here = pool && pool.querySelector(".node-health");
+      const answered = !fallback && button ? answeredIn(button) : null;
+      const here = answered && form.querySelector(answered.block);
       if (!here) return;
       event.preventDefault();
 
@@ -435,7 +446,7 @@
       const body = new URLSearchParams(new FormData(form, button));
       const label = button.textContent;
       button.disabled = true;
-      button.textContent = "Testing…";
+      button.textContent = answered.busy;
       const restore = () => {
         button.disabled = false;
         button.textContent = label;
@@ -451,11 +462,7 @@
         .ask(target, { method: "POST", body })
         .then((response) => {
           if (!response.ok || response.redirected) throw new Error(String(response.status));
-          const fresh = response
-            .page()
-            .querySelector(
-              `form.preview-form [data-pool='${CSS.escape(pool.dataset.pool)}'] .node-health`,
-            );
+          const fresh = response.page().querySelector(`form.preview-form ${answered.block}`);
           if (!fresh) throw new Error("shape");
           here.replaceWith(document.importNode(fresh, true));
           restore();

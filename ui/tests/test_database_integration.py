@@ -17,13 +17,13 @@ import tempfile
 import threading
 import time
 import unittest
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 from uuid import uuid4
 
@@ -38,6 +38,7 @@ from haprion import (
     vpatch_store,
 )
 from haprion.config import CLUSTER_ID
+from haprion.proxy_model import load_proxy
 from haprion.traffic_collector import (
     RETENTION_DAYS,
     WAF_RAW_FIELDS,
@@ -60,6 +61,7 @@ from haprion_ui import (
     api_tokens,
     attention,
     auth,
+    block_trial,
     db,
     feature_switch,
     metrics,
@@ -10072,6 +10074,165 @@ class TheSearchIndex(unittest.TestCase):
             cursor.execute("explain select 1 from search_entry where lower(value) like '%192.0.2%'")
             plan = "\n".join(row[0] for row in cursor.fetchall())
         self.assertIn("search_entry_value", plan)
+
+
+@unittest.skipUnless(DSN, "run through ui/tools/test-database")
+class WhoADynamicBlockWouldHaveStopped(unittest.TestCase):
+    """*Check against recent traffic*: the limits on screen counted against the log (26-12-24)."""
+
+    POOLS = ("mgd-shop-web", "mgd-shop-api")
+    CLUSTER = "trial"
+    noon: ClassVar[datetime]
+    rows: ClassVar[list[tuple[Any, ...]]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        #
+        # Noon of the server's own day, so no row leaves the day's partition.
+        #
+        with psycopg.connect(
+            f"{DSN} user={os.environ['HAPRION_UI_TEST_MIGRATION_ROLE']}"
+        ) as connection:
+            connection.execute("select traffic_log_partition(current_date)")
+            (cls.noon,) = connection.execute(
+                "select current_date::timestamptz + interval '12 hours'"
+            ).fetchall()[0]
+        cls.rows = []
+
+        def log(
+            client: str,
+            seconds: Iterable[float],
+            *,
+            status: int = 200,
+            backend: str = "mgd-shop-web",
+            answered: int = 5,
+            cluster: str = cls.CLUSTER,
+        ) -> None:
+            for second in seconds:
+                at = cls.noon + timedelta(seconds=second)
+                cls.rows.append(
+                    (os.urandom(32), cluster, "node-a", at, len(cls.rows), client, "GET")
+                    + ("shop.example.com", "/", "mgd-main-http", backend, "s1", status)
+                    + (0, 0, 0, answered, answered, 10)
+                )
+
+        # Six in ten seconds across two whole periods of the clock.
+        log("192.0.2.1", [7, 8, 9, 11, 12, 13])
+        # Five in ten seconds is the limit itself, and twenty over a minute is under it.
+        log("192.0.2.2", [0, 1, 2, 3, 4])
+        log("192.0.2.3", range(0, 60, 3))
+        # The two pools of one object share its counter.
+        log("192.0.2.4", [20, 21, 22])
+        log("192.0.2.4", [23, 24, 25], backend="mgd-shop-api")
+        # Refused before any pool, another object's, and another cluster's.
+        log("192.0.2.5", [30] * 9, backend="mgd-main-http")
+        log("192.0.2.6", [30] * 9, backend="mgd-other-web")
+        log("192.0.2.7", [30] * 9, cluster="another")
+        # Never blocked: by address, by the group's network, and over IPv6.
+        log("192.0.2.8", [30] * 9)
+        log("198.51.100.77", [30] * 9)
+        log("2001:db8::7", [30] * 9)
+        # Four errors of the servers; HAProxy's own refusals and a 500 are none.
+        log("203.0.113.1", [40, 41, 42, 43], status=404)
+        log("203.0.113.2", [40, 41, 42, 43], status=429, answered=-1)
+        log("203.0.113.3", [40, 41, 42, 43], status=500)
+        log("2001:db8:1::9", [50] * 8)
+        with psycopg.connect(
+            f"{DSN} user={os.environ['HAPRION_UI_TEST_COLLECTOR_ROLE']}"
+        ) as connection:
+            connection.cursor().executemany(
+                """insert into traffic_log
+                (event_id, cluster, node, occurred_at, request_number, client, method, host,
+                 path, frontend, backend, server, status, request_time, queue_time, connect_time,
+                 response_time, total_time, bytes)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                cls.rows,
+            )
+
+    def trial(self, limits: str, **options: Any) -> block_trial.Trial:
+        proxy = load_proxy(
+            "shop",
+            f"""
+schema: 1
+name: shop
+hostnames: [shop.example.com]
+listen: {{protocol: http}}
+never_blocked: [192.0.2.8, office, "2001:db8::/64"]
+dynamic_block: {{window: 10s, block_for: 30m, {limits}}}
+routes: [{{path: /, backend: web}}]
+backends:
+  web:
+    balance: roundrobin
+    health: {{type: disabled}}
+    servers: [{{host: 198.51.100.10, port: 80}}]
+""".encode(),
+        )
+        with psycopg.connect(f"{DSN} user={os.environ['HAPRION_UI_TEST_WEB_ROLE']}") as connection:
+            return block_trial.run(
+                connection,
+                options.get("cluster", self.CLUSTER),
+                proxy,
+                options.get("pools", self.POOLS),
+                {"office": ("198.51.100.0/24",)},
+            )
+
+    def test_only_an_address_over_the_limit_in_some_window_is_named(self) -> None:
+        found = self.trial("max_requests: 5")
+
+        self.assertEqual(
+            [(row.address, row.requests) for row in found.addresses],
+            [("2001:db8:1::9", 8), ("192.0.2.1", 6), ("192.0.2.4", 6)],
+        )
+        self.assertEqual((found.found, found.more), (3, 0))
+        self.assertEqual(found.verdict, "3 addresses would have been blocked")
+        # The sixth request is the one that goes over.
+        self.assertEqual(found.addresses[1].at, self.noon + timedelta(seconds=13))
+        self.assertEqual(found.since, self.noon)
+
+    def test_an_error_is_a_4xx_a_server_gave(self) -> None:
+        found = self.trial("max_errors: 3")
+
+        self.assertEqual(
+            [(row.address, row.errors) for row in found.addresses], [("203.0.113.1", 4)]
+        )
+        self.assertEqual((found.by_requests, found.by_errors), (False, True))
+        self.assertEqual(found.verdict, "1 address would have been blocked")
+
+    def test_either_limit_is_enough(self) -> None:
+        found = self.trial("max_requests: 7, max_errors: 3")
+
+        self.assertEqual({row.address for row in found.addresses}, {"2001:db8:1::9", "203.0.113.1"})
+
+    def test_the_quick_count_finds_what_counting_every_window_finds(self) -> None:
+        """The two-period sieve may only leave out an address no window convicts."""
+
+        rows = [row for row in self.rows if row[1] == self.CLUSTER and row[10] in self.POOLS]
+        for limit in range(1, 10):
+            expected = {}
+            for client in {row[5] for row in rows}:
+                if client in ("192.0.2.8", "198.51.100.77", "2001:db8::7"):
+                    continue
+                times = sorted(row[3] for row in rows if row[5] == client)
+                most = max(
+                    sum(at - timedelta(seconds=10) <= earlier <= at for earlier in times)
+                    for at in times
+                )
+                if most > limit:
+                    expected[client] = most
+            with self.subTest(limit=limit):
+                found = self.trial(f"max_requests: {limit}")
+                self.assertEqual({row.address: row.requests for row in found.addresses}, expected)
+
+    def test_a_log_without_the_proxy_says_so(self) -> None:
+        self.assertIn("holds no request", self.trial("max_requests: 5", cluster="empty").problem)
+        self.assertIn("not published", self.trial("max_requests: 5", pools=()).problem)
+
+    def test_a_count_that_takes_too_long_is_said_and_not_a_failed_page(self) -> None:
+        with (
+            mock.patch.object(block_trial, "TIMEOUT", "1ms"),
+            mock.patch.object(block_trial, "REACH", "select pg_sleep(1), null"),
+        ):
+            self.assertIn("too large", self.trial("max_requests: 5").problem)
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")

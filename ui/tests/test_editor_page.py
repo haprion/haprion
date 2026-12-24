@@ -24,11 +24,12 @@ from haprion.generate import GeneratorError
 from haprion.health_probe import Certificate
 from haprion.proxy_model import ModelError
 
-from haprion_ui import auth, db, editor_flow, health, objects
+from haprion_ui import auth, block_trial, db, editor_flow, health, objects
 from haprion_ui import editor as editor_module
 from haprion_ui import preview as preview_module
 from haprion_ui import probe as probe_module
 from haprion_ui.advanced_dialog import UNREAD_CERTIFICATES
+from haprion_ui.config import TrafficLogs
 from haprion_ui.db import (
     ClusterInventory,
     ClusterNetwork,
@@ -1008,6 +1009,73 @@ class TheShapeDecidesWhichFieldsApply(EditorTestCase):
         self.assertRegex(page.text, r'<option value="" selected>Everywhere')
 
 
+class TheBlockCountedAgainstTheLog(EditorTestCase):
+    """*Check against recent traffic*, under *Dynamic blocking* (26-12-24)."""
+
+    AT = datetime(2026, 12, 20, 9, 30, tzinfo=UTC)
+
+    def editor(self, *, logged: bool = True) -> Any:
+        client = self.client(
+            replace(
+                writing_configuration(),
+                traffic_logs=TrafficLogs(enabled=logged, directory=Path("/nowhere"), max_lines=500),
+            )
+        )
+        self.sign_in(client)
+        return client
+
+    def answer(self, trial: block_trial.Trial, **fields: object) -> tuple[str, mock.Mock]:
+        with mock.patch("haprion_ui.block_trial.run", return_value=trial) as run:
+            page = self.submit(
+                self.editor(), "/proxies/alpha/shop/edit", action="try-block", **fields
+            )
+        self.assertEqual(page.status_code, 200)
+        return str(page.text), run
+
+    def test_the_answer_names_who_and_how_much(self) -> None:
+        row = block_trial.Stopped("192.0.2.77", requests=412, errors=3, at=self.AT, found=2)
+        page, run = self.answer(
+            block_trial.Trial(
+                addresses=(row,),
+                found=2,
+                requests=9000,
+                since=self.AT,
+                window="10s",
+                by_requests=True,
+                unlogged=True,
+            ),
+            block_requests="300",
+            block_for="30m",
+        )
+
+        self.assertIn("2 addresses would have been blocked", page)
+        self.assertIn("9000 requests since", page)
+        self.assertIn("Not logged from", page)
+        self.assertRegex(page, r"192\.0\.2\.77</strong></td><td [^>]*>412</td>")
+        self.assertIn("and 1 more", page)
+        self.assertNotIn("Errors in 10s", page)
+        # The limits asked about are those on screen, not the published ones.
+        self.assertEqual(run.call_args.args[2].dynamic_block.max_requests, 300)
+        # The group it was asked in is open, and the page passes no verdict.
+        self.assertRegex(
+            page, r'<details class="form-group"[^>]* open>\s*<summary>.*?Dynamic blocking'
+        )
+
+    def test_a_form_the_engine_refuses_is_answered_in_its_words(self) -> None:
+        page, run = self.answer(block_trial.Trial(), block_requests="many")
+
+        run.assert_not_called()
+        self.assertRegex(page, r'data-block-trial>\s*<p class="form-problem">')
+
+    def test_it_is_offered_for_a_published_proxy_only(self) -> None:
+        client = self.editor()
+
+        self.assertIn('value="try-block"', client.get("/proxies/alpha/shop/edit").text)
+        self.assertNotIn('value="try-block"', client.get("/proxies/alpha/new").text)
+        without_log = self.editor(logged=False).get("/proxies/alpha/shop/edit").text
+        self.assertNotIn('value="try-block"', without_log)
+
+
 class TheHealthCardOnThePage(EditorTestCase):
     """What the probe's answer looks like once it is rendered.
 
@@ -1847,7 +1915,7 @@ class WhereTheFormOpens(EditorTestCase):
 
         script = self.script()
 
-        self.assertIn('const STAYS_ON_THIS_PAGE = ["check", "recheck"]', script)
+        self.assertIn('const STAYS_ON_THIS_PAGE = ["check", "recheck", "try-block"]', script)
         self.assertIn('STAYS_ON_THIS_PAGE.includes(String(value).split(":")[0])', script)
         self.assertIn("if (pressed && staysHere(pressed))", script)
         self.assertIn("removeItem(POSITION)", script)

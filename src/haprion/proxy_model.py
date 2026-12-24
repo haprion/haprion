@@ -447,10 +447,13 @@ FORBIDDEN_IN_EDIT = ("\r", "\n", "\0")
 # other than where it looks like it ends. `$` is allowed and escaped where the
 # line is written: HAProxy 3.4.4 on this machine expands `$HOME` inside double
 # quotes, but reads `\$` as a literal dollar, so a price or a shell name in a
-# sentence costs nothing. The single quote is the field that stays: a message
-# is a sentence for visitors, and "we'll be back" is how one is written.
+# sentence costs nothing. Everything else that prints is text, in any language:
+# the answer says it is UTF-8 (`generate.MESSAGE_TYPE`), and 3.4.11 and 3.5.2
+# both send the bytes as they stand. What does not print - a line break, a
+# zero-width space, a direction mark - is refused by its code point.
 #
-MESSAGE = re.compile(r"^[A-Za-z0-9 %#.,:;!?()'/@+$-]{1,200}$")
+MAX_MESSAGE = 200
+FORBIDDEN_IN_MESSAGE = ('"', "\\")
 
 #
 # The one thing a message may ask to have filled in: the site's own name. It is
@@ -468,7 +471,7 @@ URL_PLACEHOLDER = "%URL%"
 # message that reads `%SITE%` to its author and prints `%SITE%` to a visitor is
 # the silent kind of wrong this model exists to prevent.
 #
-PLACEHOLDER = re.compile(r"%[A-Za-z_]+%")
+PLACEHOLDER = re.compile(r"%[^\W\d]+%")
 #
 # What a health check speaks. The variants an ADC lists separately - TCP,
 # TCP-ECV, HTTP, HTTP-ECV, HTTPS, HTTPS-ECV - are combinations of three
@@ -2295,7 +2298,13 @@ def dump_document(fields: Mapping[str, Any]) -> str:
     document = dict(fields)
     if isinstance(document.get("advanced"), str):
         document["advanced"] = advanced_config.normalise(document["advanced"])
-    return yaml.dump(document, Dumper=_Dumper, sort_keys=False, default_flow_style=False)
+    #
+    # Letters as they are written: escaped, `Tjänsten` is `Tj\xE4nsten` in every
+    # version's changes.
+    #
+    return yaml.dump(
+        document, Dumper=_Dumper, sort_keys=False, default_flow_style=False, allow_unicode=True
+    )
 
 
 class _Dumper(yaml.SafeDumper):
@@ -2309,6 +2318,12 @@ class _Dumper(yaml.SafeDumper):
 
 
 def _text(dumper: yaml.SafeDumper, value: str) -> yaml.ScalarNode:
+    #
+    # Written as itself, a Unicode line break is read back as a space. In double
+    # quotes it is escaped.
+    #
+    if unseen.LINE_BREAK.search(value):
+        return dumper.represent_scalar("tag:yaml.org,2002:str", value, style='"')
     if "\n" in value:
         return dumper.represent_scalar("tag:yaml.org,2002:str", value, style="|")
     return dumper.represent_scalar("tag:yaml.org,2002:str", value)
@@ -2690,10 +2705,16 @@ def _maintenance(value: Any, location: str) -> Maintenance | None:
 
 def _message(data: Mapping[str, Any], location: str) -> str:
     message = data.get("message")
-    if not isinstance(message, str) or not MESSAGE.fullmatch(message):
+    found = unseen.unprintable(message) if isinstance(message, str) else None
+    if (
+        not isinstance(message, str)
+        or found is not None
+        or not 1 <= len(message) <= MAX_MESSAGE
+        or any(character in message for character in FORBIDDEN_IN_MESSAGE)
+    ):
         raise ModelError(
-            f"{location}.message must be a line of readable text, "
-            f"up to 200 characters, without double quotes or backslashes"
+            f"{location}.message must be a line of readable text, up to {MAX_MESSAGE} characters, "
+            f"without double quotes or backslashes" + unseen.suffix(found)
         )
     unknown = sorted({found for found in PLACEHOLDER.findall(message) if found != URL_PLACEHOLDER})
     if unknown:

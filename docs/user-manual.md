@@ -427,10 +427,9 @@ published and deployed like any other field. To take one server out of its pool 
 the answers a site's own error page cannot give, because they arise when nothing behind the proxy answers.
 Empty keeps HAProxy's text.
 
-Both messages are one line of at most 200 characters. They may contain the letters A-Z and a-z, digits,
-spaces and the characters `% # . , : ; ! ? ( ) ' / @ + $ -`, and nothing else - so no double quotes, no
-backslashes and no letters such as å, ä or é. `%URL%` becomes the site's first exact hostname. No other
-`%...%` is accepted.
+Both messages are one line of plain text, at most 200 characters, in any language. Double quotes and
+backslashes are refused, and so are characters that do not show, such as a zero-width space. `%URL%` becomes
+the site's first exact hostname. No other `%...%` is accepted.
 
 **Routes & rewrites.** Everything goes to the first backend unless a route says otherwise. That is the first card,
 `/` *everything else* (*everything* while there is no other route). Its path and match are fixed. *Goes to* is the first backend, by the name it has

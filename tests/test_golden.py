@@ -864,7 +864,7 @@ class AnObjectDeliberatelyOutOfService(unittest.TestCase):
 
     def test_the_message_is_returned_for_this_object_s_names_only(self) -> None:
         self.assertIn(
-            'http-request return status 503 content-type text/plain string "Back at 18:00." '
+            'http-request return status 503 content-type "text/plain; charset=utf-8" string "Back at 18:00." '
             'hdr cache-control "no-store" if mgd-shop-host',
             self.frontends(),
         )
@@ -904,7 +904,7 @@ class ThePoolsOwnAnswerWhenItCannotServe(unittest.TestCase):
         for status in (502, 503, 504):
             with self.subTest(status):
                 self.assertIn(
-                    f"http-error status {status} content-type text/plain "
+                    f'http-error status {status} content-type "text/plain; charset=utf-8" '
                     'string "The shop is not answering."',
                     backend,
                 )

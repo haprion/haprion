@@ -4549,6 +4549,13 @@ def _crs_rules(name: str, waf: Waf, host: str) -> tuple[list[str], list[str]]:
     return lines, observe
 
 
+#
+# What a message to a visitor is sent as. Without the charset a browser guesses,
+# and reads `å` as two other letters.
+#
+MESSAGE_TYPE = '"text/plain; charset=utf-8"'
+
+
 def _message(proxy: Proxy, message: str) -> str:
     """One object's message with the site's name filled in.
 
@@ -4598,7 +4605,7 @@ def _maintenance_rule(proxy: Proxy, host: str) -> list[str]:
     if proxy.maintenance is None:
         return []
     return [
-        f"    http-request return status 503 content-type text/plain "
+        f"    http-request return status 503 content-type {MESSAGE_TYPE} "
         f'string "{_message(proxy, proxy.maintenance.message)}" '
         f'hdr cache-control "no-store" if {host}'
     ]
@@ -5840,7 +5847,7 @@ def _unavailable_lines(proxy: Proxy) -> list[str]:
     if proxy.unavailable is None:
         return []
     return [
-        f"    http-error status {status} content-type text/plain "
+        f"    http-error status {status} content-type {MESSAGE_TYPE} "
         f'string "{_message(proxy, proxy.unavailable.message)}"'
         for status in (502, 503, 504)
     ]

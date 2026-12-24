@@ -223,7 +223,7 @@ hostnames: [closed.example.com]
 listen:
   protocol: http
 maintenance:
-  message: Back at 18:00, refunds cost $0.
+  message: Åter kl. 18:00 (50 % klart), refunds cost $0 – välkommen 😀.
 routes:
   - path: /
     backend: web
@@ -236,6 +236,8 @@ backends:
       - host: 127.0.0.1
         port: {web}
 """
+
+CLOSED_MESSAGE = "Åter kl. 18:00 (50 % klart), refunds cost $0 – välkommen 😀."
 
 EDITED = """
 schema: 1
@@ -269,6 +271,8 @@ backends:
         port: {web}
 """
 
+GONE_MESSAGE = "unavailable:\n  message: Butiken på %URL% svarar inte, å ä ö 100 %.\n".encode()
+
 GONE = """
 schema: 1
 name: gone
@@ -276,7 +280,7 @@ hostnames: [gone.example.com]
 listen:
   protocol: http
 unavailable:
-  message: The shop is not answering.
+  message: Butiken på %URL% svarar inte, å ä ö 100 %.
 routes:
   - path: /
     backend: web
@@ -732,7 +736,8 @@ class TheGeneratedConfigurationRoutesTheWayTheSemanticsSay(unittest.TestCase):
             body = response.read().decode()
 
             self.assertEqual(response.status, 503)
-            self.assertEqual(body, "Back at 18:00, refunds cost $0.")
+            self.assertEqual(body, CLOSED_MESSAGE)
+            self.assertEqual(response.getheader("content-type"), "text/plain; charset=utf-8")
             self.assertEqual(response.getheader("cache-control"), "no-store")
         finally:
             connection.close()
@@ -748,7 +753,7 @@ class TheGeneratedConfigurationRoutesTheWayTheSemanticsSay(unittest.TestCase):
         status, body = self.request("/", host="gone.example.com")
 
         self.assertEqual(status, 503)
-        self.assertEqual(body, "The shop is not answering.")
+        self.assertEqual(body, "Butiken på gone.example.com svarar inte, å ä ö 100 %.")
 
     def test_a_dead_server_in_a_live_pool_costs_nobody_an_error(self) -> None:
         """What `option redispatch` buys, and it is not a small thing.
@@ -1224,11 +1229,7 @@ class WhatTheBackendLearnsAboutTheVisitor(unittest.TestCase):
         cls.port = free_port()
         cls.directory = tempfile.TemporaryDirectory()
         root = Path(cls.directory.name)
-        document = (
-            GONE.format(web=backend)
-            .encode()
-            .replace(b"unavailable:\n  message: The shop is not answering.\n", b"")
-        )
+        document = GONE.format(web=backend).encode().replace(GONE_MESSAGE, b"")
         layer = generate(
             [
                 load_proxy("gone", document),
@@ -1324,11 +1325,7 @@ class TheBrakeOnTrafficThatIsNotAVisitor(unittest.TestCase):
         cls.port = free_port()
         cls.directory = tempfile.TemporaryDirectory()
         root = Path(cls.directory.name)
-        document = (
-            GONE.format(web=backend)
-            .encode()
-            .replace(b"unavailable:\n  message: The shop is not answering.\n", b"")
-        )
+        document = GONE.format(web=backend).encode().replace(GONE_MESSAGE, b"")
         layer = generate(
             [load_proxy("gone", document)],
             vips={"main": Vip(name="main", address="127.0.0.1")},
@@ -1399,11 +1396,7 @@ class AMonitorsAnsweredRequestsAreNotLogged(unittest.TestCase):
         cls.sink = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         cls.sink.bind(str(root / "log.sock"))
         cls.sink.settimeout(0.2)
-        document = (
-            GONE.format(web=backend)
-            .encode()
-            .replace(b"unavailable:\n  message: The shop is not answering.\n", b"")
-        )
+        document = GONE.format(web=backend).encode().replace(GONE_MESSAGE, b"")
         layer = generate(
             [load_proxy("gone", document)],
             vips={"main": Vip(name="main", address="127.0.0.1")},

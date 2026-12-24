@@ -17,10 +17,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from haprion.generate import _header_lines
 from haprion.proxy_model import (
     COMMON_KEYS,
     DNS_REFUSED_KEYS,
+    FORBIDDEN_IN_MESSAGE,
     HTTP_ONLY_KEYS,
     NAME,
     PROXY_KEYS,
@@ -31,9 +34,11 @@ from haprion.proxy_model import (
     DynamicBlock,
     Health,
     ModelError,
+    Proxy,
     RateLimit,
     Redirect,
     WafException,
+    dump_document,
     load_proxy,
     load_written,
     name_refusal,
@@ -2091,6 +2096,61 @@ class TheOneThingAMessageMayAskToHaveFilledIn(unittest.TestCase):
 
         assert proxy.unavailable is not None
         self.assertIn("100%", proxy.unavailable.message)
+
+    def test_a_word_in_any_language_between_percent_signs_is_refused_too(self) -> None:
+        with self.assertRaises(ModelError) as raised:
+            load_proxy("shop", self.message("Sidan %ÅTERKOMST% svarar inte."))
+
+        self.assertIn("%ÅTERKOMST%", str(raised.exception))
+
+
+class AMessageIsAnyLineThatPrints(unittest.TestCase):
+    """Both messages, one rule: whatever a person can read, and nothing they cannot see."""
+
+    KEYS = ("maintenance", "unavailable")
+
+    def load(self, key: str, message: str) -> Proxy:
+        document = yaml.safe_load(MINIMAL)
+        document[key] = {"message": message}
+        return load_proxy("shop", dump_document(document).encode())
+
+    def test_every_printable_character_but_two_is_carried(self) -> None:
+        for key in self.KEYS:
+            for code in [*range(0x20, 0x7F), *range(0xA1, 0x180), 0x20AC, 0x65E5, 0x1F600]:
+                character = chr(code)
+                if character in FORBIDDEN_IN_MESSAGE or not character.isprintable():
+                    continue
+                with self.subTest(key=key, character=character):
+                    proxy = self.load(key, f"a{character}b")
+                    held = getattr(proxy, key)
+                    self.assertEqual(held.message, f"a{character}b")
+
+    def test_what_does_not_show_is_refused_by_its_code_point(self) -> None:
+        for key in self.KEYS:
+            for code in [*range(0x20), 0x7F, *range(0x80, 0xA1), 0xAD, 0x200B, 0x202E, 0x2028]:
+                with self.subTest(key=key, code=hex(code)):
+                    with self.assertRaises(ModelError) as raised:
+                        self.load(key, f"a{chr(code)}b")
+                    self.assertIn(f"U+{code:04X}", str(raised.exception))
+
+    def test_the_length_is_counted_in_characters(self) -> None:
+        for key in self.KEYS:
+            self.assertEqual(len(getattr(self.load(key, "ö" * 200), key).message), 200)
+            for message in ("ö" * 201, "", 'a"b', "a\\b"):
+                with self.subTest(key=key, message=message), self.assertRaises(ModelError):
+                    self.load(key, message)
+
+    def test_the_stored_document_is_written_as_it_reads(self) -> None:
+        text = dump_document({"maintenance": {"message": "Tjänsten är nere 😀"}})
+
+        self.assertIn("Tjänsten är nere 😀", text)
+
+    def test_every_character_reads_back_as_itself(self) -> None:
+        for lines in ("a{}b", "a{}b\n  c{}\n"):
+            for code in [0x09, *range(0x80, 0x180), 0x2028, 0x2029, 0xFEFF, 0x1F600]:
+                value = lines.replace("{}", chr(code))
+                with self.subTest(code=hex(code), lines=lines):
+                    self.assertEqual(yaml.safe_load(dump_document({"k": value})), {"k": value})
 
 
 class ProtectingOneServerFromMoreThanItCanServe(unittest.TestCase):

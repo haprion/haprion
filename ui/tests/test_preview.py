@@ -350,7 +350,7 @@ class TheAnswerWhenNoServerAnswers(unittest.TestCase):
 
         self.assertIsNone(result.problem)
         self.assertIn(
-            'http-error status 503 content-type text/plain string "The shop is not answering."',
+            'http-error status 503 content-type "text/plain; charset=utf-8" string "The shop is not answering."',
             result.files["1001-app.cfg"],
         )
 

@@ -4534,6 +4534,27 @@ ADMIN_ASK = (
 )
 
 
+def shares_counters_by_itself(run: Run, role: str, seconds: float = 60) -> None:
+    """The other branch's counters file is replaced by the node's own second reload, with none asked for here."""
+
+    deadline = time.monotonic() + seconds
+    while True:
+        nodes = run.status()["result"]["nodes"]
+        status = next(node["status"] for node in nodes if node["name"] == role)
+        if (status or {}).get("runtime", {}).get("shared_counters") is True:
+            return
+        if time.monotonic() > deadline:
+            raise Failed(f"{role}: the counters are not shared {seconds:.0f} s after the upgrade")
+        time.sleep(2)
+
+
+def haproxy_sources(run: Run, role: str) -> list[str]:
+    """The branches whose repository a machine has, by the names of Haprion's files."""
+
+    _, listed = run.on(role, "cd /etc/apt && ls sources.list.d preferences.d")
+    return sorted(set(re.findall(r"^haproxy-(\d+\.\d+)\.(?:sources|pref)$", listed, re.MULTILINE)))
+
+
 def manual_move() -> list[str]:
     """The commands the manual gives for moving a machine to 3.5, without `sudo`."""
 
@@ -4541,7 +4562,7 @@ def manual_move() -> list[str]:
     chapter = manual[manual.index(MOVE_HEADING) :]
     block = chapter[chapter.index("```bash\n") + len("```bash\n") :]
     lines = (line.strip() for line in block[: block.index("```")].splitlines())
-    return [line.removeprefix("sudo ") for line in lines if line]
+    return [line.replace("sudo ", "") for line in lines if line]
 
 
 def drain_steps(scenario: Scenario) -> None:
@@ -4594,14 +4615,10 @@ def drain_steps(scenario: Scenario) -> None:
         return found
 
     def shares_counters_again(role: str) -> None:
-        """The other branch's counters file is gone, and the next reload makes a new one."""
-
-        run.on(role, "test ! -e /run/haproxy/stats.shm && systemctl reload haproxy")
-        if reading(role)["runtime"]["shared_counters"] is not True:
-            raise Failed(f"{role}: the counters are not shared after the next reload")
+        shares_counters_by_itself(run, role)
 
     def back_on_the_branch_before() -> None:
-        """Installed with 3.5, each node goes back as the manual says a machine does."""
+        """Installed with 3.5, each node goes back, to the files an installation on 3.4 has."""
 
         for role in NODES:
             run.on(role, "rm -f /usr/sbin/policy-rc.d")
@@ -4625,7 +4642,7 @@ def drain_steps(scenario: Scenario) -> None:
             shares_counters_again(role)
             print(f"({role}: {version.split()[2]})", end=" ")
 
-    step("back to HAProxy 3.4 on both nodes, as the manual says", back_on_the_branch_before)
+    step("back to HAProxy 3.4 on both nodes, with its repository", back_on_the_branch_before)
 
     def line_after_the_packages() -> None:
         for role in NODES:
@@ -4650,9 +4667,13 @@ def drain_steps(scenario: Scenario) -> None:
     step("a server put in drain through the manager, on both nodes", drained)
 
     def moved() -> None:
-        """The manual's own commands for the move to 3.5, on each node in turn (2026-12-23)."""
+        """A deploy changes the repository, and the manual's `apt` takes 3.5, on each node in turn."""
 
         commands = " && ".join(manual_move())
+        run.deploy()
+        for role in NODES:
+            if haproxy_sources(run, role) != ["3.5"]:
+                raise Failed(f"{role}'s repositories after a deploy: {haproxy_sources(run, role)}")
         for role in NODES:
             before = worker(role)
             run.on(
@@ -5002,28 +5023,49 @@ def run_upgrade(
         run.publish()
         run.deploy()
 
-    def the_chroot_line_is_asked_for() -> str:
-        """A core from before the line is refused with it, and publishes once it is there."""
+    def one_deploy_and_haproxy_follows() -> str:
+        """What an update asks of an installation on HAProxy 3.4: one publish, one deploy, and `apt`.
+
+        The core is one from before the `chroot` line and has a change by hand
+        waiting, which is what a real installation met (26-12-24): it took two
+        deploys, a line to write by hand and a repository to edit.
+        """
 
         core = f"{CONFIG_ROOT}/{CLUSTER}/core/haproxy.cfg"
-        publish = f"haprion-publish -c {CLUSTER} --regenerate -m 'install test: chroot'"
-        line = "chroot /var/lib/haproxy"
-        account = ("user haproxy", "group haproxy", "setcap cap_net_bind_service")
-        code, _ = run.on("mgr", f"grep -qE '^ *{line}$' {core}", check=False)
-        if code == 0:
-            return "the core had the line"
-        code, said = run.on("mgr", publish, check=False)
-        if code == 0 or line not in said:
-            raise Failed(f"a publish without the chroot line was not refused with it:\n{said}")
-        added = "\\n    ".join(("global", line, *account))
-        run.on("mgr", f"sed -i 's|^global$|{added}|' {core}")
-        # A core changed by hand is published as such, not with --regenerate.
-        run.on("mgr", f"haprion-publish -c {CLUSTER} 'install test: chroot'")
+        run.on(
+            "mgr",
+            f"sed -i '/^ *chroot /d' {core} && printf '\\n# install test: changed by hand\\n' >> {core}",
+        )
+        _, said = run.on("mgr", f"haprion-publish -c {CLUSTER} 'install test: the update'")
         run.deploy()
+        _, left = run.on("mgr", f"haprion-publish -c {CLUSTER} --regenerate --check")
+        if "Publishing again would not change" not in left:
+            raise Failed(f"the update was not all in the first version:\n{said}\n{left}")
+        for role in (*NODES, "mgr"):
+            if haproxy_sources(run, role) != ["3.5"]:
+                raise Failed(f"{role}'s HAProxy repositories: {haproxy_sources(run, role)}")
+        versions = []
+        for role in (*NODES, "mgr"):
+            run.on(role, "rm -f /usr/sbin/policy-rc.d")
+            run.on(
+                role,
+                "export DEBIAN_FRONTEND=noninteractive;"
+                " echo 'APT::Get::Assume-Yes \"true\";' > /etc/apt/apt.conf.d/99install-test; "
+                + " && ".join(manual_move()),
+            )
+            _, version = run.on(role, "haproxy -v | head -1")
+            if "version 3.5." not in version:
+                raise Failed(f"{role} runs {version.strip()}, not 3.5")
+            versions.append(version.split()[2])
+        for role in NODES:
+            shares_counters_by_itself(run, role)
+            nodes = run.status()["result"]["nodes"]
+            status = next(node["status"] for node in nodes if node["name"] == role)
+            if (status["traffic_stream"] or {}).get("found") is not True:
+                raise Failed(f"{role}: HAProxy 3.5 does not find the traffic log's socket")
         run.wait_for_one_holder()
         run.answers_on_the_vip()
-        run.traffic_is_not_taken_by_root()
-        return "refused with the line to add, then published with it and the account's lines"
+        return f"one version, one deploy, then apt: HAProxy {', '.join(versions)}"
 
     released: list[str] = []
 
@@ -5145,7 +5187,7 @@ def run_upgrade(
             )
             print(f"      {said}")
         step("the manager serves, deploys, and the object answers", the_manager_serves_after_it)
-        said = step("the core's chroot line", the_chroot_line_is_asked_for)
+        said = step("one deploy, and HAProxy follows with apt", one_deploy_and_haproxy_follows)
         print(f"      {said}")
         step(f"haprion-rollback to {before}'s interface and forward again", rolled_back_and_forward)
         said = step(

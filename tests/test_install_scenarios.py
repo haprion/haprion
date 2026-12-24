@@ -93,10 +93,7 @@ class TheScenariosAreOptIn(unittest.TestCase):
     def test_the_move_to_the_next_branch_is_the_manuals_own_commands(self) -> None:
         commands = self.install_test().manual_move()
 
-        self.assertEqual(commands[0], "cd /etc/apt")
-        self.assertEqual(commands[-1], "apt install haproxy")
-        self.assertIn("haproxy-3.4.sources", commands[1])
-        self.assertFalse([line for line in commands if "sudo" in line])
+        self.assertEqual(commands, ["apt update && apt upgrade"])
 
     def test_the_admin_socket_snippet_the_drain_scenario_runs_on_the_nodes_answers(self) -> None:
         tool = self.install_test()

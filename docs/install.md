@@ -213,8 +213,8 @@ A new HAProxy is the exception. The manager checks each configuration with its o
 so the manager must not be the newer of the two. When `apt list --upgradable` on the manager shows `haproxy`, update
 the nodes first and the manager last ([Keeping HAProxy current](user-manual.md#keeping-haproxy-current)).
 
-An installation that still runs HAProxy 3.4 is moved to 3.5 as the last part of the update. `apt upgrade` does not
-do it by itself, since the branch has a repository of its own: the commands are in the manual under
+An installation that still runs HAProxy 3.4 is moved to 3.5 as the last part of the update. Haprion changes the
+repository, and the next `sudo apt update && sudo apt upgrade` on each machine takes 3.5. The order is in the manual under
 [Moving from HAProxy 3.4 to 3.5](user-manual.md#moving-from-haproxy-34-to-35).
 
 An installation on Haprion 0.99.10 or older is updated to 0.99.13 first: later releases refuse an older database

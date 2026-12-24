@@ -7091,7 +7091,8 @@ Where a host has an older HAProxy, the installation steps (step 1 on the managem
 node) add the HAProxy maintainer's repository and install the 3.5 branch from it: Vincent Bernat's PPA on Ubuntu, or
 `haproxy.debian.net` on Debian, with a pin. A restored node gets the same key, source and pin, for the branch
 its backup was made on. A host that already runs 3.4, older than 3.4.8, gets the newest 3.4 instead: a step never
-moves a host to another branch; you do, in the order below.
+installs another branch. The repository moves to the next branch as part of an update of Haprion, and `apt upgrade` then
+takes HAProxy from it, when you run it.
 They install the newest release of the branch that the repository offers. If apt cannot install that one, because the repository
 has published a build whose dependencies the distribution does not have, they install the newest older one
 that apt can install, and say so in a warning. They never install one older than 3.4.8. Nothing is held: `apt upgrade` takes the newer one as soon as
@@ -7158,40 +7159,46 @@ Package sources and pinning are described under
 
 #### Moving from HAProxy 3.4 to 3.5
 
-Do this as part of the update, when Haprion itself is updated on the manager and every node. Both branches work
-until you are done, so the machines are moved one at a time and the sites stay up. A node that still runs 3.4
-says `Older than 3.5` in the dashboard's *Runtime* cell. Moving is `apt` on each machine, in this order.
+Haprion changes HAProxy's repository itself, as part of the update. After that HAProxy 3.5 is an ordinary package
+upgrade: `apt` on each machine, and nothing to edit. Both branches work until you are done, so the machines are
+upgraded one at a time and the sites stay up. A node that still runs 3.4 says `Older than 3.5` in the dashboard's
+*Runtime* cell.
 
-1. **Check that every cluster has the `chroot` line.** Under `global` in `core/haproxy.cfg`:
-   `chroot /var/lib/haproxy`. If you add it, publish and deploy the cluster before you go on. HAProxy 3.5 loses
-   the traffic log without it ([HAProxy and keepalived baseline](#haproxy-and-keepalived-baseline)). If the file
-   has no `user` line either, add the three lines that keep the traffic process from running as root in the same
-   publish ([The cluster's `core/haproxy.cfg`](#the-clusters-corehaproxycfg)).
-2. **Move the nodes, one at a time,** the one without the virtual address first. On the node:
+1. **Update Haprion** on the manager and the nodes ([Updating Haprion](#updating-haprion)).
+2. **Publish and deploy each cluster that *Needs attention* lists.** One deploy applies everything the update
+   brings. It includes the `chroot` line that HAProxy 3.5 needs to find the traffic log.
+3. **Upgrade the nodes, one at a time,** the one without the virtual address first. On the node:
 
    ```bash
-   cd /etc/apt
-   sudo sed -i 's/3\.4/3.5/g' sources.list.d/haproxy-3.4.sources preferences.d/haproxy-3.4.pref
-   sudo mv sources.list.d/haproxy-3.4.sources sources.list.d/haproxy-3.5.sources
-   sudo mv preferences.d/haproxy-3.4.pref preferences.d/haproxy-3.5.pref
-   sudo apt update
-   apt-cache policy haproxy
-   sudo apt install haproxy
+   sudo apt update && sudo apt upgrade
    ```
 
-   `apt-cache policy` must show 3.5 as the candidate. If your files have other names, or a pin of your own,
-   change `3.4` to `3.5` in those.
-3. **Look at the node before you take the next one.** The dashboard's *Runtime* cell shows 3.5, *Needs
+4. **Look at the node before you take the next one.** The dashboard's *Runtime* cell shows 3.5, *Needs
    attention* says nothing about the traffic log, and no server is down there that is up on the other node.
    *Traffic logs* has new lines from the node once it carries the address.
-4. **Move the manager last,** with the same commands.
+5. **Upgrade the manager last,** with the same command.
+
+The manager's repository changes when its package is updated. A node's changes when the node prepares itself after
+the update. If the configuration it runs lacks the `chroot` line, it changes after the next deploy instead. The
+output of the update or the deploy says so.
+
+**Only files that are exactly as Haprion wrote them are changed:** `haproxy-3.4.sources` and `haproxy-3.4.pref`. If
+you have changed them, or have a source or pin of your own, change `3.4` to `3.5` there yourself. To stay on 3.4 for
+a while, add a comment line to `/etc/apt/sources.list.d/haproxy-3.4.sources`.
 
 The package reloads HAProxy, so open connections finish on the old process. Drain and maintenance stay.
 **The counters start over once on each node:** the two branches keep them in different formats. The node removes
 the old file and reloads HAProxy once more to get a new one. The figures are missing for that moment, not wrong.
 
-To go back, change `3.5` to `3.4` the same way and run `sudo apt install --allow-downgrades haproxy=<version>`,
-with the version `apt-cache policy haproxy` shows for 3.4.
+To go back, change `3.5` to `3.4` inside the two files, keep their names, and install the version that
+`apt-cache policy haproxy` shows for 3.4:
+
+```bash
+sudo sed -i 's/3\.5/3.4/g' /etc/apt/sources.list.d/haproxy-3.5.sources /etc/apt/preferences.d/haproxy-3.5.pref
+sudo apt update
+apt-cache policy haproxy
+sudo apt install --allow-downgrades haproxy=<version>
+```
 
 **Two things 3.5 does differently,** whatever the configuration says:
 
@@ -7757,7 +7764,8 @@ They follow upstream closely but not instantly. A point release has reached them
 haproxy.org announced it, and `apt` offers it only after its next list update after that.
 
 **The installation steps set this up themselves**, wherever a host's HAProxy is older than 3.4.8: step 1 on
-the manager, `04-node-prepare` on a node. A host that already runs HAProxy 3.4.8 or newer keeps the source it has.
+the manager, `04-node-prepare` on a node. A host that already runs HAProxy 3.4.8 or newer keeps the source it has,
+until an update moves Haprion's own files to the next branch ([Moving from HAProxy 3.4 to 3.5](#moving-from-haproxy-34-to-35)).
 For the branch's repository, the step writes three files:
 
 - the repository's signing key, shipped beside the steps, as

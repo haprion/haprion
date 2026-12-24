@@ -139,8 +139,38 @@ class TheHealthColumn(LoginTestCase):
         self.assertIn("No node reported servers", page.text)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class ASiteOutOfService(LoginTestCase):
+    """Its servers are up and its visitors get a page saying it is closed (26-12-25)."""
+
+    def pages(self, closed: object, *, role: str = "admin") -> tuple[str, str]:
+        self.account = replace(self.account, role=role)
+        reading = status(("a", "UP"), ("b", "UP"))
+        reading.result["out_of_service"] = closed
+        client = self.client(replace(configuration(), clusters=("alpha",)))
+        self.sign_in(client)
+        with (
+            mock.patch("haprion_ui.db.cluster_objects", return_value=[objects(CHECKED)]),
+            mock.patch("haprion_ui.db.cluster_statuses", return_value=[reading]),
+        ):
+            return client.get("/proxies").text, client.get("/").text
+
+    def test_the_list_and_the_operations_line_say_it(self) -> None:
+        for role in ("admin", "reader"):
+            with self.subTest(role=role):
+                listing, dashboard = self.pages(["shop"], role=role)
+
+                self.assertIn("Visitors get the maintenance page · ", listing)
+                self.assertIn("Maintenance</span>", listing)
+                self.assertIn('1 site out of service: <a href="/proxies/alpha/shop"', dashboard)
+
+    def test_nothing_is_said_where_the_nodes_say_nothing(self) -> None:
+        closed: list[str] | None
+        for closed in ([], None):
+            with self.subTest(closed=closed):
+                listing, dashboard = self.pages(closed)
+
+                self.assertNotIn("Visitors get the maintenance page", listing)
+                self.assertNotIn("out of service: ", dashboard)
 
 
 class WhatCountsAsServed(LoginTestCase):
@@ -246,3 +276,7 @@ class WhatCountsAsServed(LoginTestCase):
         body = self.page(reported=None).text
 
         self.assertNotIn("Inactive · deploy to add", body)
+
+
+if __name__ == "__main__":
+    unittest.main()

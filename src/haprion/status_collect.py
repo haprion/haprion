@@ -58,7 +58,7 @@ from haprion.deploy_plan import NodeObservation, ReleaseTarget, VipState
 from haprion.digits import is_digits
 from haprion.envelope import Message, envelope
 from haprion.generate import BLOCKLISTS_DIRECTORY, NODE_CERTIFICATE_DIR, is_table_section
-from haprion.git_command import GitError
+from haprion.git_command import GitError, files_with
 from haprion.object_manifest import (
     CHANGED,
     CURRENT,
@@ -69,6 +69,8 @@ from haprion.object_manifest import (
     worst,
 )
 from haprion.object_manifest import parse as parse_manifest
+from haprion.objects import PROXY_PREFIX
+from haprion.proxy_model import ModelError, read_document
 from haprion.release_layout import CRT_LIST_TARGET, parse_release_file
 from haprion.repo_snapshot import read_tree_files
 from haprion.traffic_stream import TRAFFIC_LOG_SOCKET
@@ -592,6 +594,61 @@ def _document_states(
     }
 
 
+def closed_sites(config_path: Path, commit: str) -> frozenset[str] | None:
+    """The objects `commit` holds with their site out of service; None when it cannot be read.
+
+    Asked on every status read, so git finds the few documents that have the
+    word and only those are read: ten thousand objects are not parsed for it.
+    """
+
+    if not RELEASE_NAME.fullmatch(commit):
+        return None
+    try:
+        #
+        # A backslash too: a quoted key may spell the word with an escape.
+        #
+        paths = files_with(config_path, commit, ("maintenance", "\\"), PROXY_PREFIX)
+        files = read_tree_files(config_path, commit, paths) if paths else {}
+    except (GitError, OSError, ValueError):
+        return None
+    closed = set()
+    for path, document in files.items():
+        name = path.removeprefix(PROXY_PREFIX).removesuffix(".yaml")
+        try:
+            #
+            # What it says, not whether this release would accept it: a node may
+            # run one an older release published.
+            #
+            if read_document(name, document).get("maintenance") is not None:
+                closed.add(name)
+        except ModelError:
+            continue
+    return frozenset(closed)
+
+
+def _out_of_service(config_path: Path, results: list[dict[str, Any]]) -> list[str] | None:
+    """The objects whose visitors get the maintenance page, by what the nodes run.
+
+    From the releases the nodes say they run and not from the published one: a
+    site put out of service and not deployed still serves, and one taken back
+    and not deployed is still closed. Every node that could be read has to
+    agree. None when no node's release could be read.
+    """
+
+    cache: dict[str, frozenset[str] | None] = {}
+    found: list[frozenset[str]] = []
+    for entry in results:
+        observed = _mapping(_mapping(entry["status"]).get("release")).get("hash")
+        if not entry["status_ok"] or not isinstance(observed, str):
+            continue
+        if observed not in cache:
+            cache[observed] = closed_sites(config_path, observed)
+        closed = cache[observed]
+        if closed is not None:
+            found.append(closed)
+    return sorted(frozenset.intersection(*found)) if found else None
+
+
 def _mapping(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
@@ -1017,6 +1074,7 @@ def collect(
         #
         "objects": {} if publish_path is None else _object_states(publish_path, results),
         "documents": {} if config_path is None else _document_states(config_path, target, results),
+        "out_of_service": None if config_path is None else _out_of_service(config_path, results),
     }
 
     return StatusReport(

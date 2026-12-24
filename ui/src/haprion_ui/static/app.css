@@ -545,8 +545,8 @@ a.status-badge:hover { text-decoration: underline; }
 .cluster-actions span { overflow: hidden; margin-top: 2px; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .cluster-actions .status-dot { margin-right: 8px; vertical-align: 1px; }
 .delivery-table .status-dot { margin-right: 8px; vertical-align: 1px; }
-/* Dynamic blocking said on the heading's own line (B271). */
-.cluster-actions .operations-line { display: flex; min-width: 0; align-items: baseline; gap: 14px; }
+/* Dynamic blocking said on the heading's own line (B271). A second line before a name is cut. */
+.cluster-actions .operations-line { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 3px 14px; }
 .cluster-actions .operations-line span { margin-top: 0; }
 .action-buttons { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 8px; }
 .action-buttons form { margin: 0; }
@@ -754,8 +754,9 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
    and the health cell beside it already says how many servers there are and
    how many are up. The width it held goes to hosts / ports. Six since VIP /
    source joined (B221). */
-.proxy-table th:nth-child(5), .proxy-table td:nth-child(5) { width: 100px; }
-.proxy-table th:nth-child(6), .proxy-table td:nth-child(6) { width: 124px; }
+/* "Maintenance", the longest a lamp says, clear of the next column. */
+.proxy-table th:nth-child(5), .proxy-table td:nth-child(5) { width: 112px; }
+.proxy-table th:nth-child(6), .proxy-table td:nth-child(6) { width: 112px; }
 .proxy-table td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }
 .proxy-table th { padding-top: 7px; padding-bottom: 7px; }
 .proxy-table td strong { font-weight: var(--font-weight-regular); }

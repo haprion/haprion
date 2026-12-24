@@ -4,7 +4,7 @@
 {% block head_extra %}{% if live_seconds %}<meta name="haproxy-live" content="{{ live_seconds }}">{% endif %}{% endblock %}
 {% block content %}
 {#- The warnings on a cluster's Operations line, with links to the objects: the same for every role. -#}
-{% macro operations_warnings(cluster, held, out) %}{% if held %}<span class="warning-text"><span class="status-dot status-warning" aria-hidden="true"></span>{% set total = held.values() | sum %}{% set names = held | list %}{{ total }} {{ 'address' if total == 1 else 'addresses' }} blocked dynamically: {% for name in names[:3] %}<a href="/proxies/{{ cluster.cluster }}/{{ name }}#blocked" title="{{ held[name] }} blocked">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if names | length > 3 %} <span title="{{ names[3:] | join(', ') }}">+{{ names | length - 3 }} more</span>{% endif %}</span>{% endif %}{% if out %}<span class="warning-text"><span class="status-dot status-warning" aria-hidden="true"></span>{{ out.total }} {{ 'server' if out.total == 1 else 'servers' }} in drain/maintenance: {% for item in out.shown %}{% if item.owned %}<a href="/proxies/{{ cluster.cluster }}/{{ item.name }}#servers" title="{{ item.servers }} {{ 'server' if item.servers == 1 else 'servers' }}">{{ item.name }}</a>{% else %}<span title="A backend no object claims">{{ item.name }}</span>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% if out.rest %} <span title="{{ out.rest | map(attribute='name') | join(', ') }}">+{{ out.rest | length }} more</span>{% endif %}</span>{% endif %}{% endmacro %}
+{% macro operations_warnings(cluster, held, out, closed) %}{% if held %}<span class="warning-text"><span class="status-dot status-warning" aria-hidden="true"></span>{% set total = held.values() | sum %}{% set names = held | list %}{{ total }} {{ 'address' if total == 1 else 'addresses' }} blocked dynamically: {% for name in names[:3] %}<a href="/proxies/{{ cluster.cluster }}/{{ name }}#blocked" title="{{ held[name] }} blocked">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if names | length > 3 %} <span title="{{ names[3:] | join(', ') }}">+{{ names | length - 3 }} more</span>{% endif %}</span>{% endif %}{% if out %}<span class="warning-text"><span class="status-dot status-warning" aria-hidden="true"></span>{{ out.total }} {{ 'server' if out.total == 1 else 'servers' }} in drain/maintenance: {% for item in out.shown %}{% if item.owned %}<a href="/proxies/{{ cluster.cluster }}/{{ item.name }}#servers" title="{{ item.servers }} {{ 'server' if item.servers == 1 else 'servers' }}">{{ item.name }}</a>{% else %}<span title="A backend no object claims">{{ item.name }}</span>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% if out.rest %} <span title="{{ out.rest | map(attribute='name') | join(', ') }}">+{{ out.rest | length }} more</span>{% endif %}</span>{% endif %}{% if closed %}<span class="warning-text"><span class="status-dot status-warning" aria-hidden="true"></span>{{ closed | length }} {{ 'site' if closed | length == 1 else 'sites' }} out of service: {% for name in closed[:3] %}<a href="/proxies/{{ cluster.cluster }}/{{ name }}" title="Visitors get the maintenance page">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if closed | length > 3 %} <span title="{{ closed[3:] | join(', ') }}">+{{ closed | length - 3 }} more</span>{% endif %}</span>{% endif %}{% endmacro %}
 {% from "_network-change.html" import network_change %}
 {% from "_name-takeover.html" import name_takeover %}
 <script defer src="{{ url_for('static', path='/waiting.js') }}?v={{ asset_token }}"></script>
@@ -110,6 +110,7 @@
         {#- Dynamic blocking and held servers (B271) are on the Operations line below, for everyone. -#}
         {% set held_here = blocked_counts.get(cluster.cluster) if blocked_counts else none %}
         {% set out_here = held_servers.get(cluster.cluster) if held_servers else none %}
+        {% set closed_here = closed_sites.get(cluster.cluster) if closed_sites else none %}
         {% set stopped_here = certificate_blocks.get(cluster.cluster) if certificate_blocks else none %}
         <span class="status-badge status-badge-{{ cluster.tone }}">{{ cluster.label }}</span>
         {% if cluster.observed_at %}
@@ -161,7 +162,7 @@
     <footer class="cluster-actions" aria-label="{{ cluster.cluster }} operations">
       {% set block = certificate_blocks.get(cluster.cluster) if certificate_blocks else none %}
       {% set held = blocked_counts.get(cluster.cluster) if blocked_counts else none %}
-      <div><div class="operations-line"><strong>Operations</strong>{% set out = held_servers.get(cluster.cluster) if held_servers else none %}{{ operations_warnings(cluster, held, out) }}</div>{% if block %}<span class="warning-text" title="{{ block.sentence }}"><span class="status-dot status-warning" aria-hidden="true"></span>{{ block.headline }}</span>{% endif %}</div>
+      <div><div class="operations-line"><strong>Operations</strong>{% set out = held_servers.get(cluster.cluster) if held_servers else none %}{{ operations_warnings(cluster, held, out, closed_here) }}</div>{% if block %}<span class="warning-text" title="{{ block.sentence }}"><span class="status-dot status-warning" aria-hidden="true"></span>{{ block.headline }}</span>{% endif %}</div>
       {#
         One job per cluster at a time, so this is one state and not two: while
         something is running here, both buttons are gone and the operation that
@@ -233,9 +234,9 @@
       {% endif %}
       {% endif %}
     </footer>
-    {% elif held_here or out_here or stopped_here %}
+    {% elif held_here or out_here or closed_here or stopped_here %}
     <footer class="cluster-actions" aria-label="{{ cluster.cluster }} operations">
-      <div><div class="operations-line"><strong>Operations</strong>{{ operations_warnings(cluster, held_here, out_here) }}</div>{% if stopped_here %}<span class="warning-text" title="{{ stopped_here.sentence }}"><span class="status-dot status-warning" aria-hidden="true"></span>{{ stopped_here.headline }}</span>{% endif %}</div>
+      <div><div class="operations-line"><strong>Operations</strong>{{ operations_warnings(cluster, held_here, out_here, closed_here) }}</div>{% if stopped_here %}<span class="warning-text" title="{{ stopped_here.sentence }}"><span class="status-dot status-warning" aria-hidden="true"></span>{{ stopped_here.headline }}</span>{% endif %}</div>
     </footer>
     {% endif %}
   </article>

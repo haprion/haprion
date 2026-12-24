@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 from haprion import exit_codes, file_state
@@ -127,6 +128,32 @@ def git(
         detail = completed.stderr.decode("utf-8", "replace").strip()
         raise GitError(f"git {args[0]} failed: {detail}")
     return completed.stdout
+
+
+def files_with(repo: Path, commit: str, words: Sequence[str], prefix: str) -> list[str]:
+    """The files under `prefix` in `commit` that have one of `words` in them.
+
+    `git grep` answers 1 for none, and goes on past a file it cannot read: it
+    names that one on stderr and answers for the rest, so an `error:` there is
+    a failure whatever the exit code says.
+    """
+
+    completed = subprocess.run(  # noqa: S603 - argv is constructed here, never from input
+        [
+            *(GIT, *trusted(repo), *NO_PERSONAL_IGNORE, "-C", str(repo)),
+            *("grep", "-l", "-z", "-F"),
+            *(part for word in words for part in ("-e", word)),
+            *(commit, "--", prefix),
+        ],
+        capture_output=True,
+        check=False,
+        env={**_environment(None), "LC_ALL": "C"},
+    )
+    said = completed.stderr.decode("utf-8", "replace").strip()
+    if completed.returncode not in (0, 1) or "error:" in said:
+        raise GitError(f"git grep failed: {said}")
+    listed = completed.stdout.decode().split("\0")
+    return [entry.removeprefix(f"{commit}:") for entry in listed if entry]
 
 
 def git_bounded(repo: Path, *args: str, limit: int) -> bytes | None:

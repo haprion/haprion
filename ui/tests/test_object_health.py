@@ -152,6 +152,39 @@ class TheLampInTheListing(unittest.TestCase):
         self.assertEqual(lamps["moved"].detail, "Every request is redirected; no servers to check")
         self.assertEqual(lamps["shop"].detail, "This proxy defines no health check")
 
+    def test_a_site_out_of_service_says_that_before_its_servers(self) -> None:
+        """Its servers are up, and no visitor reaches them."""
+
+        rows = reading(node("n1", ("web", "a", "UP"), ("web", "b", "UP")))
+        for closed, label, tone in (
+            ((), "2/2 up", "healthy"),
+            ({"shop"}, "Maintenance", "warning"),
+        ):
+            with self.subTest(closed=closed):
+                lamp = health.object_healths(
+                    rows,
+                    cluster="alpha",
+                    objects={"shop": (True, False)},
+                    owners=OWNERS,
+                    out_of_service=closed,
+                )["shop"]
+
+                self.assertEqual((lamp.label, lamp.tone), (label, tone))
+                self.assertEqual((lamp.up, lamp.total), (2, 2))
+        self.assertTrue(lamp.detail.startswith("Visitors get the maintenance page · "), lamp.detail)
+
+    def test_a_closed_site_that_otherwise_redirects_does_not_say_it_redirects(self) -> None:
+        lamp = health.object_healths(
+            reading(node("n1")),
+            cluster="alpha",
+            objects={"moved": (False, False)},
+            owners=OWNERS,
+            redirecting={"moved"},
+            out_of_service={"moved"},
+        )["moved"]
+
+        self.assertEqual(lamp.detail, "Visitors get the maintenance page · No servers to check")
+
     def test_a_longer_object_name_keeps_its_own_servers(self) -> None:
         #
         # A backend belongs to the object the objects helper names, never to

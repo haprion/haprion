@@ -252,6 +252,10 @@ def build_router(config: Config) -> APIRouter:
                 # (26-10-10): said beside the blocks, linked for an admin.
                 #
                 "held_servers": held_server_counts(request, config, clusters, status_rows),
+                "closed_sites": {
+                    cluster: health.out_of_service(status_rows, cluster=cluster)
+                    for cluster in clusters
+                },
                 "section": "dashboard",
                 "demo_fixture": config.demo_fixture,
                 #

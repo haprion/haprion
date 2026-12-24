@@ -433,7 +433,10 @@ while the box is ticked. The answer is not cached.
 
 The object, its routing and its pool stay as they are, and its servers go on being health-checked. Publish
 it with the box unticked, and the site is back with nothing to rebuild. This is the site's own switch,
-published and deployed like any other field. To take one server out of its pool instead, use the
+published and deployed like any other field. Once it is deployed, *Proxies* shows *Maintenance* for the
+object, and the cluster's *Operations* row names it among the sites out of service, until the site is
+deployed as open again; `haprion-status` says the same. It is not listed under *Needs attention*, not even
+while its servers are down. To take one server out of its pool instead, use the
 *Maintenance* button on the object's *Servers* card ([Drain and maintenance](#drain-and-maintenance)).
 
 *Let through* is who gets the site while everyone else gets the page: groups, addresses, ranges and countries,
@@ -877,7 +880,7 @@ otherwise `UP` or `DOWN` from the health check.
 
 A drained server is not a fault. The *Proxies* list does not turn amber for it; point at the lamp to see
 how many servers are drained or in maintenance. Each cluster's dashboard card says how many servers are in
-drain or maintenance, so one left that way is not forgotten. An admin's *Operations* row names the objects
+drain or maintenance, so one left that way is not forgotten. The *Operations* row names the objects
 - three of them, then how many more - each linked to its *Servers* card. A state the node keeps but HAProxy
 does not hold is not counted there, since that server takes traffic; the card says it in red.
 
@@ -2664,7 +2667,7 @@ time is not in the log. Addresses under *Not logged from* are not in it either.
 
 **Watching and lifting blocks.** The object's page lists the addresses its block holds, with the time left, the reason
 and the nodes holding each. An admin ticks them and presses *Unblock*. The cluster's dashboard card
-says how many addresses are blocked. An admin's *Operations* row names the objects - three of them, then
+says how many addresses are blocked. The *Operations* row names the objects - three of them, then
 how many more - with a link to each.
 
 To refuse an address for good, put it in the object's *Denied — addresses* and set *Denied — mode* to *deny*

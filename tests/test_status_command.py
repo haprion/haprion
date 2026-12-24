@@ -701,6 +701,14 @@ class CallerTests(HelperFixture):
         self.assertIn("Published:      8", out)
         self.assertIn("every node runs the published version", out)
 
+    def test_the_human_output_names_the_sites_out_of_service(self) -> None:
+        payload = json.loads(self.envelope())
+        for closed, said in ((["docs", "shop"], True), ([], False), (None, False)):
+            with self.subTest(closed=closed):
+                payload["result"]["out_of_service"] = closed
+                _, out, _ = self.run_caller(["-c", "alpha"], completed(json.dumps(payload)))
+                self.assertEqual("Out of service: docs, shop (maintenance page)\n" in out, said)
+
     def test_a_node_s_vip_ownership_reads_yes_or_no(self) -> None:
         _, out, _ = self.run_caller(["-c", "alpha"], completed(self.envelope()))
         self.assertIn("VIP owner:    YES", out)

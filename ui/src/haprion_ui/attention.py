@@ -549,22 +549,24 @@ def from_dashboard(
     return items
 
 
-def from_services(lamps: Mapping[str, Mapping[str, Any]], *, held_label: str) -> list[Item]:
+def from_services(lamps: Mapping[str, Mapping[str, Any]], *, chosen: Collection[str]) -> list[Item]:
     """Objects whose servers are not up, as the *Proxies* lamp says it (26-10-12).
 
     The lamp's own verdict and nothing else: red where no node reaches any of
     the object's servers, amber where some are down or down on one node. What
     the lamp leaves grey - no health check, nothing reported - is not a fault
-    anybody can act on here; a node that is down is its own row. A lamp held
-    amber only by servers drained or in maintenance is a choice and is left to
-    the *Operations* line, as B274 left every other one.
+    anybody can act on here; a node that is down is its own row. A lamp whose
+    label is in `chosen` - every server drained, the site out of service - is a
+    choice and is left to the *Operations* line, as B274 left every other one.
+    A site out of service is left there with its servers down too: that is when
+    they are worked on.
     """
 
     items: list[Item] = []
     for cluster, objects in lamps.items():
         for name, lamp in sorted(objects.items()):
             severity = _severity(lamp.tone)
-            if severity is None or lamp.label == held_label:
+            if severity is None or lamp.label in chosen:
                 continue
             items.append(
                 Item(

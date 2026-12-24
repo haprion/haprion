@@ -609,12 +609,8 @@ class WhatEachObjectIsDoingOnTheNodes(unittest.TestCase):
             self.assertIsNone(read_manifest(publish, release="../../elsewhere"))
 
 
-class WhatTheNodesRunOfTheTwoDocuments(unittest.TestCase):
-    """The network and the settings, read from the commits the releases are named by.
-
-    Review 26-12-23, A2: the pages read it from the job list, which ages and
-    knows nothing of what a terminal published or deployed.
-    """
+class ARepository(unittest.TestCase):
+    """A configuration repository whose commits two nodes say they run."""
 
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -622,10 +618,6 @@ class WhatTheNodesRunOfTheTwoDocuments(unittest.TestCase):
         self.repo = Path(directory.name) / "alpha"
         (self.repo / "managed").mkdir(parents=True)
         self.git("init", "-q", "-b", "main")
-        self.first = self.commit(network="vips: {}\n")
-        self.objects_only = self.commit(shop="hosts: [shop.example.com]\n")
-        self.renumbered = self.commit(network="vips: {public: {address: 192.0.2.20}}\n")
-        self.logged = self.commit(cluster="metrics: {port: 8405}\n")
 
     def git(self, *args: str) -> str:
         completed = subprocess.run(
@@ -651,8 +643,8 @@ class WhatTheNodesRunOfTheTwoDocuments(unittest.TestCase):
         self.git("commit", "-q", "-m", "change")
         return self.git("rev-parse", "HEAD")
 
-    def states(self, published: str, a: str | None, b: str | None) -> Any:
-        report = collect(
+    def report(self, published: str, a: str | None, b: str | None) -> Any:
+        return collect(
             NODES,
             answering(
                 **{
@@ -663,6 +655,24 @@ class WhatTheNodesRunOfTheTwoDocuments(unittest.TestCase):
             target=ReleaseTarget(version=4, hash=published),
             config_path=self.repo,
         )
+
+
+class WhatTheNodesRunOfTheTwoDocuments(ARepository):
+    """The network and the settings, read from the commits the releases are named by.
+
+    Review 26-12-23, A2: the pages read it from the job list, which ages and
+    knows nothing of what a terminal published or deployed.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.first = self.commit(network="vips: {}\n")
+        self.objects_only = self.commit(shop="hosts: [shop.example.com]\n")
+        self.renumbered = self.commit(network="vips: {public: {address: 192.0.2.20}}\n")
+        self.logged = self.commit(cluster="metrics: {port: 8405}\n")
+
+    def states(self, published: str, a: str | None, b: str | None) -> Any:
+        report = self.report(published, a, b)
         return {name: entry["state"] for name, entry in report.result["documents"].items()}
 
     def test_each_document_is_judged_by_itself(self) -> None:
@@ -715,6 +725,70 @@ class WhatTheNodesRunOfTheTwoDocuments(unittest.TestCase):
         nodes = answering(**{"node-a": silent, "node-b": silent})
         report = collect(NODES, nodes, target=None, config_path=self.repo)
         self.assertEqual(report.result["documents"], {})
+
+
+class TheSitesTheNodesAnswerWithAMaintenancePage(ARepository):
+    """By the release each node runs, not by what is saved or published (26-12-25)."""
+
+    OPEN = (
+        "schema: 1\nname: {name}\nhostnames: [{name}.example.com]\nlisten: {{protocol: http}}\n"
+        "routes: [{{path: /, backend: web}}]\n"
+        "backends: {{web: {{servers: [{{host: 192.0.2.10, port: 8080}}]}}}}\n"
+    )
+    CLOSED = OPEN + "maintenance: {{message: Back at noon}}\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.repo / "managed" / "proxies").mkdir()
+        #
+        # The word in a name and in a description closes nothing.
+        #
+        self.open = self.commit(
+            **{
+                "proxies/shop": self.OPEN.format(name="shop"),
+                "proxies/maintenance": self.OPEN.format(name="maintenance"),
+                "network": "maintenance: {message: not an object}\n",
+            }
+        )
+        self.closed = self.commit(**{"proxies/shop": self.CLOSED.format(name="shop")})
+        self.reopened = self.commit(**{"proxies/shop": self.OPEN.format(name="shop")})
+
+    def sites(self, a: str | None, b: str | None, *, published: str | None = None) -> Any:
+        report = self.report(published or self.reopened, a, b)
+        return report.result["out_of_service"]
+
+    def test_a_key_written_with_an_escape_is_the_same_key(self) -> None:
+        document = self.CLOSED.replace("maintenance:", '"mainten\\u0061nce":').format(name="shop")
+        escaped = self.commit(**{"proxies/shop": document})
+
+        self.assertNotIn("maintenance", document)
+        self.assertEqual(self.sites(escaped, escaped), ["shop"])
+
+    def test_documents_git_cannot_read_are_no_answer_rather_than_none_closed(self) -> None:
+        blob = self.git("rev-parse", f"{self.closed}:managed/proxies/shop.yaml")
+        (self.repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+
+        self.assertIsNone(self.sites(self.closed, self.closed))
+        self.assertEqual(self.sites(self.closed, self.open), [])
+
+    def test_the_release_the_nodes_run_decides(self) -> None:
+        cases = {
+            "deployed": (self.closed, self.closed, self.closed, ["shop"]),
+            "published and not deployed": (self.closed, self.open, self.open, []),
+            "taken back and not deployed": (self.reopened, self.closed, self.closed, ["shop"]),
+            "one node still open": (self.closed, self.closed, self.open, []),
+            "one node not read": (self.closed, self.closed, None, ["shop"]),
+            "a release the repository does not have": (
+                self.closed,
+                self.closed,
+                "b" * 40,
+                ["shop"],
+            ),
+            "no node read": (self.closed, None, "--output=/tmp/x", None),
+        }
+        for name, (published, a, b, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.sites(a, b, published=published), expected)
 
 
 class ANodeWithoutKeepalived(unittest.TestCase):

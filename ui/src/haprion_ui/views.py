@@ -756,6 +756,7 @@ def _service_lamps(
             owners=health.backend_owners(stored),
             objects={obj.name: (obj.health_checked, obj.sourced) for obj in stored},
             redirecting={obj.name for obj in stored if obj.backend_count == 0},
+            out_of_service=health.out_of_service(status_rows, cluster=cluster),
         )
     return lamps
 
@@ -878,7 +879,7 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
     )
     items += attention.from_services(
         _service_lamps(request, config, board.clusters, status_rows),
-        held_label=health.HELD_LABEL,
+        chosen=health.CHOSEN_LABELS,
     )
     items += attention.from_certificates(
         certificate_view.registry,

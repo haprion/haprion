@@ -304,6 +304,7 @@ def proxy_listing(
                 **{obj.name: (obj.health_checked, obj.sourced) for obj in stored[view.cluster]},
             },
             redirecting={obj.name for obj in stored[view.cluster] if obj.backend_count == 0},
+            out_of_service=health.out_of_service(health_rows, cluster=view.cluster),
         )
         for view in overview.clusters
     }

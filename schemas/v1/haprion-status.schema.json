@@ -846,6 +846,11 @@
             "additionalProperties": true
           }
         },
+        "out_of_service": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "description": "The proxy objects whose whole site answers with its maintenance page, by the releases the nodes run: every node that could be read agrees. Null when no node's release could be read. Absent from an engine before it was reported."
+        },
         "documents": {
           "type": "object",
           "description": "The same for the two documents a cluster has one of, network and settings: whether every node runs a release made with the published one. Unknown when a node could not be read or runs a release the configuration repository does not have, and no node is known to run another. Empty when the published release's own commit cannot be read. Absent from an engine before it was reported.",

@@ -13,7 +13,7 @@ it, and the page says so rather than implying the numbers are from now.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -568,6 +568,19 @@ def object_states(rows: Iterable[Any], *, cluster: str) -> dict[str, str]:
     return {}
 
 
+def out_of_service(rows: Iterable[Any], *, cluster: str) -> tuple[str, ...]:
+    """The objects whose site answers with its maintenance page on the nodes.
+
+    The engine's answer, from the release the nodes run: what is saved or
+    published and not deployed says nothing about what a visitor meets.
+    """
+
+    reading = next((row for row in rows if getattr(row, "cluster", None) == cluster), None)
+    result = reading.result if reading is not None else None
+    names = result.get("out_of_service") if isinstance(result, Mapping) else None
+    return tuple(name for name in names if isinstance(name, str)) if isinstance(names, list) else ()
+
+
 def served_objects(
     rows: Iterable[Any],
     *,
@@ -636,11 +649,16 @@ def object_healths(
     objects: Mapping[str, tuple[bool | None, bool]],
     owners: Mapping[str, str] | None = None,
     redirecting: Collection[str] = (),
+    out_of_service: Collection[str] = (),
 ) -> dict[str, ObjectHealth]:
     """Every node's verdict on every backend behind each object, as one lamp each.
 
     `redirecting` names the objects with no pool, whose every route redirects
     (B584): their lamp says so rather than that a check is missing.
+
+    `out_of_service` names the objects whose site answers with its maintenance
+    page (`out_of_service`). Their servers may all be up, which is not
+    what a visitor meets, so the lamp says that first and the servers after it.
 
     `objects` maps each name to whether it is health checked and whether it
     leaves from a source address. Read in one pass over the nodes' servers,
@@ -718,7 +736,7 @@ def object_healths(
                 if not reports_up and node:
                     complaining[obj].add(node)
 
-    return {
+    lamps = {
         name: REDIRECTS_ONLY
         if name in redirecting
         else _lamp(
@@ -731,13 +749,29 @@ def object_healths(
         )
         for name in names
     }
+    for name in names.intersection(out_of_service):
+        lamp = lamps[name]
+        #
+        # The page answers before any redirect does.
+        #
+        servers = "No servers to check" if lamp is REDIRECTS_ONLY else lamp.detail
+        lamps[name] = replace(
+            lamp,
+            tone="warning",
+            label=MAINTENANCE_LABEL,
+            detail=f"Visitors get the maintenance page · {servers}",
+        )
+    return lamps
 
 
 #
-# The lamp of an object whose every server was taken out on purpose (B263): the
-# attention list tells it from a fault by this label.
+# The lamps of what somebody took out on purpose: every server of an object
+# (B263), or the whole site (26-12-25). The attention list tells them from a
+# fault by these labels.
 #
 HELD_LABEL = "Held"
+MAINTENANCE_LABEL = "Maintenance"
+CHOSEN_LABELS = frozenset({HELD_LABEL, MAINTENANCE_LABEL})
 
 
 def _lamp(

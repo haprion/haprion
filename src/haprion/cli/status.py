@@ -399,6 +399,8 @@ def _render(envelope: dict[str, Any], writer: TextIO) -> None:
     writer.write(f"Published:      {published}\n")
     state = str(summary.get("release_state", "unknown"))
     writer.write(f"Nodes:          {RELEASE_STATE_TEXT.get(state, state)}\n")
+    if closed := result.get("out_of_service"):
+        writer.write(f"Out of service: {', '.join(closed)} (maintenance page)\n")
     if "validator_version" in summary:
         writer.write(f"Validator:      {summary['validator_version'] or 'unknown'} (this host)\n")
 

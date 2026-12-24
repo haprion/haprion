@@ -1275,7 +1275,7 @@ class AServiceThatIsNotServed(unittest.TestCase):
                     "web": self.lamp("healthy", "2/2 up", "Every server is up"),
                 }
             },
-            held_label=health.HELD_LABEL,
+            chosen=health.CHOSEN_LABELS,
         )
 
         self.assertEqual(
@@ -1305,10 +1305,13 @@ class AServiceThatIsNotServed(unittest.TestCase):
                     "held": self.lamp(
                         "warning", health.HELD_LABEL, "Every server is drained or in maintenance"
                     ),
+                    "closed": self.lamp(
+                        "warning", health.MAINTENANCE_LABEL, "Visitors get the maintenance page"
+                    ),
                     "unchecked": self.lamp("unknown", "", "This proxy defines no health check"),
                 }
             },
-            held_label=health.HELD_LABEL,
+            chosen=health.CHOSEN_LABELS,
         )
 
         self.assertEqual(items, [])
@@ -1339,7 +1342,7 @@ class AServiceThatIsNotServed(unittest.TestCase):
             owners={"shop": "shop", "web": "web"},
         )
 
-        items = attention.from_services({"alpha": lamps}, held_label=health.HELD_LABEL)
+        items = attention.from_services({"alpha": lamps}, chosen=health.CHOSEN_LABELS)
 
         self.assertEqual([(item.subject, item.severity) for item in items], [("shop", "critical")])
 

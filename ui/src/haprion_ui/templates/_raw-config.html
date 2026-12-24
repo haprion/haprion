@@ -1,0 +1,5 @@
+{#
+  A diff's files, folded, under what they mean: the same line on a version's
+  changes and on what publishing one again changes.
+#}
+<details class="compare-files"><summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span>Raw config · {{ changes.files | length }} file{{ '' if changes.files | length == 1 else 's' }} <span class="diff-added">+{{ changes.added }}</span> <span class="diff-removed">−{{ changes.removed }}</span></summary><div class="version-changes">{% include "_diff-files.html" %}</div></details>

@@ -827,7 +827,9 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 .version-changes-dialog { width: min(1100px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel-raised); color: var(--text-primary); box-shadow: var(--shadow-menu); }
 .version-changes-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .version-changes-dialog .version-changes { padding: 16px 20px 20px; }
-.version-changes-close { position: sticky; top: 0; float: right; margin: 10px 12px 0 0; z-index: 1; }
+/* Takes no height of its own, so the table below has the dialog's whole width. */
+.version-changes-close { position: sticky; top: 10px; float: right; margin: 10px 12px -60px 0; z-index: 1; }
+.version-changes-dialog .version-changes-head { padding-right: 70px; }
 .version-changes { display: grid; gap: 14px; min-width: 0; }
 .version-changes-head h2 { margin: 0; color: var(--text-strong); font-size: 16px; }
 .version-changes-head p { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 0; color: var(--muted); font-size: 12px; }
@@ -1988,6 +1990,18 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .compare-files > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; color: var(--text-strong); font-size: 13px; font-weight: 600; }
 .compare-files > summary::-webkit-details-marker { display: none; }
 .compare-files > .version-changes { margin-top: 10px; }
+.version-changes-dialog .compare-files > .version-changes { padding: 0; }
+.version-changes .compare-table tbody tr { background: var(--panel-soft); }
+.version-changes .compare-table tbody tr:hover { background: var(--row-hover); }
+/* A version's changed settings: every value in full, on as many lines as it takes. */
+.setting-table th:nth-child(1), .setting-table td:nth-child(1) { width: 170px; }
+.setting-table th:nth-child(2), .setting-table td:nth-child(2) { width: 210px; }
+.setting-table th:nth-child(4), .setting-table td:nth-child(4) { width: 150px; text-align: right; }
+.setting-table td { white-space: normal; overflow-wrap: anywhere; }
+.setting-table td strong { display: inline; }
+.setting-table .status-badge { vertical-align: middle; white-space: nowrap; }
+.setting-table .was, .setting-table .arrow { color: var(--muted); }
+.setting-table .arrow { margin: 0 4px; }
 .publish-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
 .publish-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 8px 4px; border-bottom: 1px solid var(--line); }
 .publish-list li > a { min-width: 0; overflow-wrap: anywhere; }

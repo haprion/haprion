@@ -16,6 +16,7 @@ during a publish rather than here.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from collections.abc import Collection, Mapping, Sequence
@@ -2443,6 +2444,52 @@ def form_from_document(document: str, *, networks: Collection[str] = ()) -> dict
     if difference:
         raise Unexpressible(difference)
     return form
+
+
+def fields_and_rest(document: str) -> tuple[dict[str, Any] | None, dict[str, Any], bool]:
+    """What the form can show of a document, and what it cannot, for comparing two of them.
+
+    `form_from_document` answers whether an object may be opened and saved
+    again, so it refuses one it cannot say in full. A comparison loses nothing
+    by reading what there is: the fields, or None where there are none to read;
+    the document's values that the fields do not bring back, by their place in
+    it; and whether the routes were among what could be read.
+    """
+
+    data = _with_ascii_hostnames(read_document("object", document.encode()))
+    stored = _leaves(_without_saved_addresses(data))
+    form, routed = None, True
+    try:
+        form = _form_fields(data, ())
+    except (ModelError, ValueError, Unexpressible):
+        routed = False
+        with contextlib.suppress(ModelError, ValueError, Unexpressible):
+            form = _form_fields({**data, "routes": []}, ())
+    if form is None or not routed:
+        return form, stored, routed
+    try:
+        form_from_document(document)
+    except Unexpressible:
+        rebuilt: dict[str, Any] = {}
+        with contextlib.suppress(ModelError, ValueError, Unexpressible):
+            rebuilt = _leaves(read_document("object", build_document(form).encode()))
+        return form, {k: v for k, v in stored.items() if rebuilt.get(k, _NOWHERE) != v}, True
+    return form, {}, True
+
+
+_NOWHERE = object()
+
+
+def _leaves(value: Any, path: str = "") -> dict[str, Any]:
+    """Every value of a document by its place; an empty mapping or list is a value."""
+
+    if isinstance(value, Mapping) and value:
+        nested = [(f"{path}.{key}", item) for key, item in value.items()]
+    elif isinstance(value, list) and value:
+        nested = [(f"{path}[{index}]", item) for index, item in enumerate(value)]
+    else:
+        return {path: value}
+    return {place: leaf for key, item in nested for place, leaf in _leaves(item, key).items()}
 
 
 def _without_saved_addresses(data: Mapping[str, Any]) -> dict[str, Any]:

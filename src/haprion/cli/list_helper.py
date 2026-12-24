@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import BinaryIO, TextIO
+from typing import Any, BinaryIO, TextIO
 
 from haprion import exit_codes
 from haprion.config import DEFAULT_POLICY_PATH, ConfigError, load_policy, load_runtime_config
@@ -38,6 +38,7 @@ from haprion.repo_health import describe_problem, is_repo_root
 from haprion.status_collect import read_target
 from haprion.version_diff import COMMIT, version_diff
 from haprion.version_history import LIST_LIMIT, MAX_LIST_LIMIT, recent_versions
+from haprion.version_settings import version_settings
 
 OPERATION = "list"
 #
@@ -170,11 +171,12 @@ def main(
             # - is left out of the answer rather than failing the listing.
             #
             versions = set(_git(repo, "rev-list", "--first-parent", "HEAD").decode().split())
-            result["diffs"] = {
-                commit: version_diff(repo, commit).as_dict()
-                for commit in wanted
-                if commit in versions
-            }
+            diffs: dict[str, dict[str, Any]] = {}
+            for commit in wanted:
+                if commit in versions:
+                    found = version_diff(repo, commit)
+                    diffs[commit] = {**found.as_dict(), **version_settings(repo, found)}
+            result["diffs"] = diffs
     except GitError as exc:
         return write_document(
             writer,

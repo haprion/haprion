@@ -191,6 +191,18 @@ class ListHelperTests(unittest.TestCase):
         self.assertEqual((change["path"], change["status"]), ("core/haproxy.cfg", "modified"))
         self.assertIn("+  # version 2", change["lines"])
         self.assertEqual(diffs[hashes[0]]["parent"], hashes[1])
+        self.assertEqual(diffs[hashes[0]]["objects"], [])
+        self.assertEqual(
+            diffs[hashes[0]]["parts"],
+            [
+                {
+                    "kind": "handwritten",
+                    "name": "core/haproxy.cfg",
+                    "change": "changed",
+                    "detail": "",
+                }
+            ],
+        )
         assert_contract("haprion-list", out)
 
     def test_diffs_are_full_hashes_and_ten_at_most(self) -> None:

@@ -14,6 +14,7 @@ from haprion_ui import version_changes
 from haprion_ui.templates import STATIC_DIRECTORY
 from tests.test_history import reading
 from tests.test_login import LoginTestCase, configuration
+from tests.test_setting_changes import SITE
 
 if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
     raise RuntimeError(
@@ -38,6 +39,16 @@ DIFF = {
     "commit": f"{2:040d}",
     "parent": f"{1:040d}",
     "truncated": False,
+    "objects": [
+        {
+            "name": "app",
+            "before": SITE + "allow_from: [office]\n",
+            "after": SITE,
+            "left_out": False,
+        },
+        {"name": "<b>", "before": None, "after": SITE, "left_out": False},
+    ],
+    "parts": [{"kind": "network", "name": "", "change": "changed", "detail": ""}],
     "files": [
         {
             "path": "managed/objects/app.yaml",
@@ -118,6 +129,40 @@ class ThePage(LoginTestCase):
         )
         self.assertIn('<span class="version-comment">Change 2</span>', text)
         self.assertIn("Too large to show", text)
+
+    def test_the_settings_come_first_by_the_form_s_names_and_the_files_are_folded(self) -> None:
+        response, _ = self.page(f"/history/alpha/versions/{2:040d}")
+        text = " ".join(response.text.split())
+        self.assertIn(
+            '<tr><td data-label="Proxy"><strong>app</strong></td>'
+            '<td data-label="Setting">Reachable from</td>'
+            '<td data-label="Change"><span class="was">office</span> '
+            '<span class="arrow">→</span> <strong>Everywhere</strong></td>'
+            '<td><span class="status-badge status-badge-warning">Less protected</span></td></tr>',
+            text,
+        )
+        self.assertEqual(text.count("Less protected"), 1)
+        self.assertIn("<strong>&lt;b&gt;</strong>", text)
+        self.assertIn("Network description", text)
+        self.assertIn(
+            '</span>Raw config · 2 files <span class="diff-added">+9001</span> '
+            '<span class="diff-removed">−1</span></summary>',
+            text,
+        )
+        self.assertNotIn('<details class="compare-files" open', text)
+        self.assertLess(text.index("Reachable from"), text.index("Raw config"))
+        head = text.split('<header class="version-changes-head">')[1].split("</header>")[0]
+        self.assertNotIn("9001", head, "the counts are the files'")
+
+    def test_a_version_with_no_setting_changed_or_none_read_says_which(self) -> None:
+        path = f"/history/alpha/versions/{2:040d}"
+        response, _ = self.page(path, kept={**DIFF, "objects": [], "parts": []})
+        self.assertIn("No setting was changed.", response.text)
+        self.assertIn("Raw config · 2 files", response.text)
+        bare = {key: value for key, value in DIFF.items() if key not in ("objects", "parts")}
+        response, _ = self.page(path, kept=bare)
+        self.assertIn("The settings of this version were not read.", response.text)
+        self.assertNotIn("setting-table", response.text)
 
     def test_a_diff_not_fetched_yet_says_so(self) -> None:
         response, _ = self.page(f"/history/alpha/versions/{2:040d}", kept=None)
@@ -205,6 +250,9 @@ class TheDialog(LoginTestCase):
 
         page.click(f'a[href="/history/alpha/versions/{2:040d}"]')
         page.wait_for_selector("dialog[open] [data-version-changes-body]")
+        self.assertIn("Reachable from", page.inner_text("dialog[open] .setting-table"))
+        self.assertFalse(page.is_visible("dialog[open] .diff-lines"))
+        page.click("dialog[open] summary")
         self.assertIn("+port: 8080", page.inner_text("dialog[open] .diff-lines"))
         self.assertEqual(page.url, f"{origin}/history", "the list stays where it was")
 

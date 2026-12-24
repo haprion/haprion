@@ -3,7 +3,8 @@
 {% block title %}{{ cluster.cluster }} {{ version.version }} — Haprion{% endblock %}
 {% block content %}
 {#
-  What one version changed, against the version before it. Its own page so the
+  What one version changed, against the version before it: the settings by the
+  form's names, and the files folded below. Its own page so the
   Changes button is a plain link; the Versions page lifts the section below into
   a dialog and leaves the rest of this page behind.
 #}
@@ -12,8 +13,21 @@
 <section class="version-changes" data-version-changes-body aria-label="Changes in {{ cluster.cluster }} {{ version.version }}">
   <header class="version-changes-head">
     <h2>{{ cluster.cluster }} · {{ version.version }}</h2>
-    <p><span class="version-comment">{{ version.comment }}</span><span>{{ version.date }}</span>{% if version.requested_by and version.requested_by != '—' %}<span>{{ version.requested_by }}</span>{% endif %}{% if changes %}<span>{{ changes.files | length }} file{{ '' if changes.files | length == 1 else 's' }} · <span class="diff-added">+{{ changes.added }}</span> <span class="diff-removed">−{{ changes.removed }}</span></span>{% endif %}</p>
+    <p><span class="version-comment">{{ version.comment }}</span><span>{{ version.date }}</span>{% if version.requested_by and version.requested_by != '—' %}<span>{{ version.requested_by }}</span>{% endif %}</p>
   </header>
+  {% if changes is none or not changes.files %}
   {% include "_diff-files.html" %}
+  {% else %}
+  {% if settings.rows %}
+  <div class="table-scroll"><table class="node-table compare-table setting-table"><thead><tr><th>Proxy</th><th>Setting</th><th>Change</th><th><span class="visually-hidden">Protection</span></th></tr></thead><tbody>
+    {% for row in settings.rows %}
+    <tr><td data-label="Proxy"><strong>{{ row.proxy }}</strong></td><td data-label="Setting">{{ row.setting }}</td><td data-label="Change">{% if row.before %}<span class="was">{{ row.before }}</span> <span class="arrow">→</span> {% endif %}<strong>{{ row.after }}</strong></td><td>{% if row.weaker %}<span class="status-badge status-badge-warning">Less protected</span>{% endif %}</td></tr>
+    {% endfor %}
+  </tbody></table></div>
+  {% else %}
+  <p class="table-note">{{ 'No setting was changed.' if settings.read else 'The settings of this version were not read. See Raw config.' }}</p>
+  {% endif %}
+  {% include "_raw-config.html" %}
+  {% endif %}
 </section>
 {% endblock %}

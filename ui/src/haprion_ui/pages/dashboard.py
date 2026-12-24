@@ -43,6 +43,7 @@ from haprion_ui import (
     objects,
     operations,
     search_index,
+    setting_changes,
     traffic_summary,
 )
 from haprion_ui import version_changes as version_changes_view
@@ -551,6 +552,7 @@ def build_router(config: Config) -> APIRouter:
                 "cluster": shown[0],
                 "version": shown[1],
                 "changes": version_changes_view.build(found),
+                "settings": setting_changes.build(found),
                 "demo_fixture": config.demo_fixture,
             },
         )

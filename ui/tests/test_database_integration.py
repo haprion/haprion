@@ -15491,6 +15491,29 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
         # 0143: when each pool was last asked, read by the web (proposal 43).
         self.restored_from("0142", grants_differ="0142 keeps no pool's last request (0143)")
 
+    def test_a_dump_at_0143_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0144 empties a copy of the clusters' repositories; it grants nothing.
+        self.restored_from("0143", grants_differ=None)
+
+    def test_0144_has_every_version_s_diff_fetched_again(self) -> None:
+        """Those kept before it hold no documents, and a kept diff is never replaced."""
+
+        self.alembic("upgrade", "0143")
+        with self.scratch() as connection:
+            connection.execute(
+                "insert into version_diff (cluster, commit, diff) values ('alpha', %s, '{}')",
+                ("a" * 40,),
+            )
+            connection.execute(
+                "insert into cluster_history (cluster, outcome, result) values ('alpha', 'done', %s)",
+                (Jsonb({"versions": [{"hash": "a" * 40}]}),),
+            )
+        self.alembic("upgrade", "0144")
+        with self.scratch() as connection:
+            self.assertEqual(
+                db.versions_without_diff(connection, cluster="alpha", limit=10), ("a" * 40,)
+            )
+
     def test_0143_starts_from_the_hours_and_the_log_there_already_are(self) -> None:
         self.alembic("upgrade", "0142")
         with self.scratch() as connection:

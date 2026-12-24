@@ -165,6 +165,14 @@ lists what the publish changed, field by field - before and now. Choose *Save ov
 version, or *Discard the changes* (*Discard the draft* for a draft) to drop it. A publish that changed
 other objects does not hold anything back.
 
+**What a version changed.** *Diff* on a version lists every setting it changed: the proxy, the setting by its name in the
+form, and the value before and after. A list says what was added and removed. *Less protected* marks a row that
+clearly weakens the proxy: *Reachable from* widened, something no longer denied or only logged, a limit raised or removed,
+CRS or virtual patching turned down or given another exception, HSTS or a certificate check switched off. It is not a
+judgement of whether the change was right, and a change that can be read either way has no mark. Advanced config,
+handwritten files, the network description and the cluster settings are named but not spelled out. **Raw config** below the list
+holds every line of every file.
+
 **Going back.** *Publish this version* on an older version makes its configuration the newest version
 again, as a new version with the next number; the nodes change when it is deployed. A published version
 is never removed: the one you went back from stays in the list, with who published it. The cluster keeps
@@ -174,7 +182,7 @@ networks come back as it ran them, not as installed today.
 
 The question before it publishes says what that changes, compared with the published version: each proxy that
 is *Removed*, *Changed* or *Comes back*, and the network description, path lists, WAF rule set and country
-networks where they differ, with the version that last changed them. *Files* holds the lines. Files made for
+networks where they differ, with the version that last changed them. *Raw config* holds the lines. Files made for
 the nodes are left out, since they are made again. You can publish before the comparison has been read, and
 also when it cannot be read. At a terminal, `haprion-list -c <cluster> --compare <version>` prints the same.
 

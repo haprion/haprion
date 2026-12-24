@@ -77,7 +77,41 @@
           "type": "array",
           "maxItems": 200,
           "items": { "$ref": "#/$defs/file_change" }
+        },
+        "objects": {
+          "description": "Every proxy the version changed, with its whole document before and after. Null where the version has no proxy of that name, and both null with left_out where the documents were past the bound.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/object_change" }
+        },
+        "parts": {
+          "description": "What else the version changed that is written by hand or in a form: the network description, the cluster settings, the path lists, the rule set, the country networks and handwritten files.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/part_change" }
         }
+      },
+      "additionalProperties": false
+    },
+    "part_change": {
+      "type": "object",
+      "required": ["kind", "name", "change", "detail"],
+      "properties": {
+        "kind": {
+          "enum": ["network", "settings", "path_lists", "rule_set", "countries", "handwritten"]
+        },
+        "name": { "type": "string" },
+        "change": { "enum": ["removed", "changed", "added"] },
+        "detail": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "object_change": {
+      "type": "object",
+      "required": ["name", "before", "after", "left_out"],
+      "properties": {
+        "name": { "type": "string" },
+        "before": { "oneOf": [{ "type": "string" }, { "type": "null" }] },
+        "after": { "oneOf": [{ "type": "string" }, { "type": "null" }] },
+        "left_out": { "type": "boolean" }
       },
       "additionalProperties": false
     },

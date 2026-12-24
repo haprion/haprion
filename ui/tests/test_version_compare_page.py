@@ -123,7 +123,7 @@ class ThePage(CompareCase):
             "<strong>Network description</strong>",
             "<strong>WAF rule set 4.25.2 → 4.25.1</strong>",
             "v4 · Change 4",
-            "Files · 1 changed",
+            "Raw config · 1 file",
             '<span class="diff-del">-name: portal</span>',
         ):
             with self.subTest(part=part):

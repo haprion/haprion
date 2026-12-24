@@ -153,7 +153,9 @@ def _rule_set(repo: Path, commit: str) -> str:
     return found if crs.VERSION.fullmatch(found) else ""
 
 
-def _changes(repo: Path, base: str, commit: str, touched: Mapping[str, int]) -> tuple[Change, ...]:
+def changes(repo: Path, base: str, commit: str, touched: Mapping[str, int]) -> tuple[Change, ...]:
+    """What differs from `base` to `commit`; `touched` is the version that last did, per path."""
+
     status = {
         path: _STATUS.get(kind, CHANGED)
         for kind, path, _old in version_diff.changed_paths(
@@ -221,7 +223,7 @@ def compare(repo: Path, base: str, commit: str) -> Comparison:
         from_commit=base,
         to_version=numbers[commit],
         to_commit=commit,
-        changes=_changes(repo, base, commit, _touched(repo, older, newer, numbers)),
+        changes=changes(repo, base, commit, _touched(repo, older, newer, numbers)),
         files=tuple(change for change in files if Path(change.path).name != PLACEHOLDER),
         truncated=truncated,
     )

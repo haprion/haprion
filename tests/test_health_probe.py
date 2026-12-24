@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from haprion.health_probe import OLD_NODE_REFUSAL
+from haprion.health_probe import OLD_NODE_REFUSALS
 from tests import spawned
 from tests.needs_tags import absent
 from tests.spawned import free_port
@@ -370,7 +370,7 @@ class WhatTheProbeRefuses(unittest.TestCase):
         return str(answer["error"])
 
     def test_another_schema_version_is_refused_rather_than_guessed(self) -> None:
-        self.assertIn("schema_version", self.refusal({"schema_version": 3, "targets": []}))
+        self.assertIn("schema_version", self.refusal({"schema_version": 4, "targets": []}))
 
     def test_a_method_or_http2_is_schema_two_and_nothing_older(self) -> None:
         for field in ({"method": "HEAD"}, {"http2": True}):
@@ -378,8 +378,31 @@ class WhatTheProbeRefuses(unittest.TestCase):
                 request = {"schema_version": 1, "targets": [target(port=1, **field)]}
                 self.assertIn("needs schema_version 2", self.refusal(request))
 
+    def test_what_only_a_newer_check_says_is_schema_three_and_nothing_older(self) -> None:
+        for field in (
+            {"type": "ldap"},
+            {"type": "smtp"},
+            {"type": "tcp", "expect": "SSH-2.0"},
+            {"type": "tcp", "proxy_protocol": True},
+        ):
+            with self.subTest(field=field):
+                request = {"schema_version": 2, "targets": [target(port=1, **field)]}
+                self.assertIn("need schema_version 3", self.refusal(request))
+
+    def test_a_field_that_means_nothing_for_the_check_is_refused(self) -> None:
+        for field in (
+            {"type": "http", "expect": "PONG"},
+            {"type": "tcp", "send": "PING"},
+            {"type": "ldap", "helo": "lb.example.com"},
+            {"type": "udp", "host": "198.51.100.10", "proxy_protocol": True},
+            {"type": "tcp", "expect": "two words"},
+            {"type": "smtp", "helo": "a\r\nMAIL"},
+        ):
+            with self.subTest(field=field):
+                self.refusal({"schema_version": 3, "targets": [target(port=1, **field)]})
+
     def test_the_answer_says_the_version_that_was_asked(self) -> None:
-        for version in (1, 2):
+        for version in (1, 2, 3):
             with self.subTest(version=version):
                 code, answer = ask({"schema_version": version, "targets": []})
                 self.assertEqual(code, 64)
@@ -388,6 +411,14 @@ class WhatTheProbeRefuses(unittest.TestCase):
     def test_the_node_package_before_schema_two_refuses_a_head_question(self) -> None:
         """A v1.2.2 node read `method` as nothing and answered GET over HTTP/1.0, green."""
 
+        self.assertIn(self.refused_by("v1.2.2", 2, method="HEAD"), OLD_NODE_REFUSALS)
+
+    def test_the_node_package_before_schema_three_refuses_an_ldap_question(self) -> None:
+        self.assertIn(self.refused_by("v1.4.2", 3, type="ldap"), OLD_NODE_REFUSALS)
+
+    def refused_by(self, tag: str, version: int, **fields: object) -> str:
+        """What that release's node script answers a request of this version."""
+
         git = shutil.which("git")
         #
         # The script comes from the tag, which a shallow checkout lacks; CI's
@@ -395,7 +426,7 @@ class WhatTheProbeRefuses(unittest.TestCase):
         #
         tagged = git is not None and (
             sp.run(
-                [git, "rev-parse", "--verify", "--quiet", "v1.2.2^{commit}"],
+                [git, "rev-parse", "--verify", "--quiet", f"{tag}^{{commit}}"],
                 cwd=SCRIPT.parents[2],
                 capture_output=True,
                 check=False,
@@ -403,9 +434,9 @@ class WhatTheProbeRefuses(unittest.TestCase):
             == 0
         )
         if not tagged:
-            absent(self, "the v1.2.2 tag is not in this checkout")
+            absent(self, f"the {tag} tag is not in this checkout")
         old = sp.run(
-            [str(git), "show", "v1.2.2:install/node/haprion-health-probe"],
+            [str(git), "show", f"{tag}:install/node/haprion-health-probe"],
             cwd=SCRIPT.parents[2],
             capture_output=True,
             check=True,
@@ -417,14 +448,14 @@ class WhatTheProbeRefuses(unittest.TestCase):
             completed = sp.run(
                 [str(script)],
                 input=json.dumps(
-                    {"schema_version": 2, "targets": [target(port=1, method="HEAD")]}
+                    {"schema_version": version, "targets": [target(port=1, **fields)]}
                 ).encode(),
                 capture_output=True,
                 check=False,
             )
         answer = json.loads(completed.stdout)
         self.assertFalse(answer["ok"])
-        self.assertEqual(answer["error"], OLD_NODE_REFUSAL)
+        return str(answer["error"])
 
     def test_something_that_is_not_a_request(self) -> None:
         self.assertIn("not an object", self.refusal(["targets"]))
@@ -463,11 +494,11 @@ class WhatTheProbeRefuses(unittest.TestCase):
 
     def test_a_type_nobody_asked_for(self) -> None:
         self.assertIn(
-            "tcp, http, dns or udp",
+            "tcp, http, dns, udp, ldap or smtp",
             self.refusal(
                 {
                     "schema_version": 1,
-                    "targets": [{"type": "smtp", "host": "127.0.0.1", "port": 25}],
+                    "targets": [{"type": "imap", "host": "127.0.0.1", "port": 25}],
                 }
             ),
         )

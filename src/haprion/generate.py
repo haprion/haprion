@@ -48,7 +48,7 @@ from haprion import (
 )
 from haprion import advanced as advanced_config
 from haprion.certificates import AUTHORITY_DIRECTORY
-from haprion.check_policy import check_speaks_tls
+from haprion.check_policy import check_speaks_tls, only_greets
 from haprion.cluster_settings import NOTHING as NO_SETTINGS
 from haprion.cluster_settings import AcmeChallenge, ClusterSettings, LogTarget, Metrics
 from haprion.config import AbuseProtection, ConfigError, UnknownHost, Vip
@@ -5818,7 +5818,7 @@ def _backend(
         lines.append(f"    cookie {backend.cookie} insert indirect nocache")
 
     if not by_hand:
-        lines.extend(_health_lines(backend.health))
+        lines.extend(_health_lines(backend))
 
     named = Counter(server.host.lower() for server in backend.servers)
     for index, server in enumerate(backend.servers):
@@ -5875,38 +5875,40 @@ def _unavailable_lines(proxy: Proxy) -> list[str]:
     ]
 
 
-def _health_lines(health: Health) -> list[str]:
-    """The check itself, in the form the chosen protocol takes.
+def _health_lines(backend: Backend) -> list[str]:
+    """What the check says, once connected. How it connects is the server line's alone.
 
-    The six monitor types an ADC lists are combinations of three choices, and
-    they land on three different HAProxy mechanisms: a bare connection, a
-    `tcp-check` exchange, and an `httpchk` request. Each was validated against
-    3.4.4 on this machine.
+    No `tcp-check connect` and no `http-check connect`: written out, either
+    makes a connection of its own that takes nothing from the server line but
+    what it repeats. A pool over TLS was asked in plaintext, and a pool that
+    expects the PROXY header was sent none, so its servers were down while they
+    served (measured on 3.4.11 and 3.5.2, 26-12-24). Left out, HAProxy connects
+    as the server line says: its port, its TLS, its name, its PROXY header.
     """
 
-    if health.type == "disabled":
+    health = backend.health
+    if health.type in ("disabled", "dns", "udp"):
         return []
 
+    if only_greets(backend, health):
+        return ["    option ssl-hello-chk"]
+
+    if health.type == "ldap":
+        return ["    option ldap-check"]
+
+    if health.type == "smtp":
+        return [f"    option smtpchk HELO {health.helo}" if health.helo else "    option smtpchk"]
+
     if health.type == "tcp":
-        if health.send is None:
-            #
-            # A plain connection attempt. `ssl-hello-chk` makes it a TLS
-            # handshake instead, which is the difference between "the port
-            # answers" and "the service behind it still has a working
-            # certificate".
-            #
-            return ["    option ssl-hello-chk"] if health.tls is True else []
-        connect = "    tcp-check connect ssl" if health.tls is True else "    tcp-check connect"
-        return [
-            "    option tcp-check",
-            connect,
-            f"    tcp-check send {health.send}",
-            f"    tcp-check expect string {health.expect}",
-        ]
+        if health.expect is None:
+            return []
+        lines = ["    option tcp-check"]
+        if health.send is not None:
+            lines.append(f"    tcp-check send {health.send}")
+        lines.append(f"    tcp-check expect string {health.expect}")
+        return lines
 
     lines = ["    option httpchk"]
-    if health.tls is True:
-        lines.append("    http-check connect ssl")
     send = f"    http-check send meth {health.method} uri {health.path}"
     if health.host is not None:
         #
@@ -5921,27 +5923,12 @@ def _health_lines(health: Health) -> list[str]:
     return lines
 
 
-def _connects_with_ssl(health: Health) -> bool:
-    """Whether the check opens its own TLS connection, rather than just greeting.
-
-    `option ssl-hello-chk` is a handshake and nothing else - no certificate is
-    judged, and HAProxy asks for no verification policy, which the golden cases
-    prove by validating without one. `http-check connect ssl` and `tcp-check
-    connect ssl` are real connections, and those are the ones that need the
-    server line to say what happens to the certificate.
-    """
-
-    if health.tls is not True:
-        return False
-    return health.type == "http" or health.send is not None
-
-
 def _check_encryption(backend: Backend, health: Health) -> str:
     """Whether the check speaks TLS, in HAProxy's words rather than the form's.
 
-    Three answers, and every one of them was measured on 3.4.4 on this machine
-    on 2026-09-05, against a local TLS server and a local plaintext one, with
-    `show stat` as the verdict rather than `haproxy -c`:
+    Three answers for a TLS pool, and every one of them was measured on 3.4.4
+    on this machine on 2026-09-05, against a local TLS server and a local
+    plaintext one, with `show stat` as the verdict rather than `haproxy -c`:
 
     * **Following the pool** writes nothing. A TLS pool checked on its traffic
       port inherits the handshake - `L7OK 200` - and a plain pool is checked in
@@ -5955,7 +5942,11 @@ def _check_encryption(backend: Backend, health: Health) -> str:
       works: `L7OK 200` against the plaintext port while traffic stays on TLS.
       Without it the combination could not be expressed at all.
 
-    The fourth line, `verify none` for a TLS check on a plain pool, is on the
+    A plain pool has nothing to follow, so a TLS check there is `check-ssl`
+    under the check's own exchange, or the greeting (`only_greets`). Measured on
+    3.4.11 and 3.5.2, 26-12-24.
+
+    The line beside them, `verify none` for a TLS check on a plain pool, is on the
     server line rather than here - it is a property of the connection, not of
     the check - and lives in `_server_tls` with the rest of them.
     """
@@ -5972,12 +5963,17 @@ def _check_encryption(backend: Backend, health: Health) -> str:
         # made where none was needed.
         #
         return " no-check-ssl" if backend.tls is not None else ""
-    if backend.tls is not None and health.port is not None:
+    if only_greets(backend, health):
         #
-        # Inheritance stops at a different port, so what would have been
-        # implied is written out. The decision is unchanged - this pool's
-        # check speaks TLS either way - and only its spelling depends on
-        # where the check is sent.
+        # The greeting is the check's own bytes on a plain connection.
+        #
+        return ""
+    if backend.tls is None or health.port is not None:
+        #
+        # Nothing to inherit from a plain pool, and inheritance stops at a
+        # different port, so what would have been implied is written out. The
+        # decision is unchanged - the check speaks TLS either way - and only
+        # its spelling depends on the pool and on where the check is sent.
         #
         return " check-ssl"
     return ""
@@ -6109,7 +6105,8 @@ def _server_tls(backend: Backend, server: Server) -> str:
         # `_server_check` names only a verified pool's servers. The form says
         # this in a sentence rather than leaving it to be discovered here.
         #
-        return " verify none" if _connects_with_ssl(backend.health) else ""
+        health = backend.health
+        return " verify none" if health.tls is True and not only_greets(backend, health) else ""
     #
     # Two answers on one line, and they are separate questions. `verify` is
     # whether the certificate has to be trusted; the policy is how old the

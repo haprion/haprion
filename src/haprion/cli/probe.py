@@ -39,7 +39,10 @@ USAGE = (
     "  haprion-probe -c <cluster> -t <host:port>[,<host:port>...] "
     "[--http <path> [--method GET|HEAD|OPTIONS] [--http2]] [--host <name>] "
     "[--tls [--verify [--ca <id>]] [--min-version <version>]] "
-    "[--source <address>] [--json]\n"
+    "[--proxy-protocol] [--source <address>] [--json]\n"
+    "  haprion-probe -c <cluster> -t <host:port>[,...] "
+    "--ldap | --smtp [--helo <name>] | [--send <text>] --expect <text> "
+    "[--tls ...] [--proxy-protocol] [--source <address>] [--json]\n"
     "  haprion-probe -c <cluster> -t <address:port>[,...] --udp [--json]\n"
     "\n"
     "Examples:\n"
@@ -48,6 +51,9 @@ USAGE = (
     "  haprion-probe -c alpha -t 198.51.100.10:8080 --http /healthz --method HEAD\n"
     "  haprion-probe -c alpha -t 198.51.100.10:50051 --http /healthz --http2\n"
     "  haprion-probe -c alpha -t app.example.com:443 --tls --verify --ca example-ca\n"
+    "  haprion-probe -c alpha -t 198.51.100.30:636 --ldap --tls\n"
+    "  haprion-probe -c alpha -t 198.51.100.40:25 --smtp --helo lb.example.com\n"
+    "  haprion-probe -c alpha -t 198.51.100.50:6379 --send 'PING\\r\\n' --expect PONG\n"
     "  haprion-probe -c alpha -t 198.51.100.20:514 --udp\n"
 )
 
@@ -90,10 +96,16 @@ def _targets(
     verify: bool,
     min_version: str,
     ca: str = "",
-    udp: bool = False,
+    service: str = "",
+    helo: str = "",
+    send: str = "",
+    expect: str = "",
+    proxy_protocol: bool = False,
     method: str = DEFAULT_HEALTH_METHOD,
     http2: bool = False,
 ) -> list[dict[str, Any]]:
+    udp = service == "udp"
+    exchange = {"helo": helo, "send": send, "expect": expect}
     targets = []
     for entry in written.split(","):
         address = entry.strip()
@@ -110,7 +122,7 @@ def _targets(
                 #
                 "host": host_part.strip("[]") if udp else host_part,
                 "port": int(port),
-                "type": "udp" if udp else "http" if path else "tcp",
+                "type": service or ("http" if path else "tcp"),
                 "tls": tls,
                 "verify": verify,
                 "min_version": min_version,
@@ -119,6 +131,8 @@ def _targets(
                 "method": method,
                 "http2": http2,
                 **({"ca": ca} if ca else {}),
+                **{key: value for key, value in exchange.items() if value},
+                **({"proxy_protocol": True} if proxy_protocol else {}),
             }
         )
     if not targets:
@@ -139,7 +153,11 @@ def _parse(argv: list[str]) -> dict[str, Any]:
         "method": DEFAULT_HEALTH_METHOD,
         "http2": False,
         "source": "",
-        "udp": False,
+        "service": "",
+        "helo": "",
+        "send": "",
+        "expect": "",
+        "proxy_protocol": False,
         "json": False,
     }
     index = 0
@@ -179,8 +197,20 @@ def _parse(argv: list[str]) -> dict[str, Any]:
         # keepalived's check on a syslog pool (Fas 19b B5): a datagram, and a
         # refusal back or none. Nothing else of a check applies to it.
         #
-        elif argument == "--udp":
-            options["udp"] = True
+        # An LDAP or SMTP server's own check, and a tcp check's exchange: one
+        # question at a time, so naming two of them is refused.
+        #
+        elif argument in ("--udp", "--ldap", "--smtp") and not options["service"]:
+            options["service"] = argument.removeprefix("--")
+            index += 1
+        elif argument in ("--helo", "--send", "--expect") and index + 1 < len(argv):
+            options[argument.removeprefix("--")] = argv[index + 1]
+            index += 2
+        #
+        # A pool whose servers expect the PROXY header: the check sends it too.
+        #
+        elif argument == "--proxy-protocol":
+            options["proxy_protocol"] = True
             index += 1
         #
         # The same floor an object may name, so the command a person runs and
@@ -217,7 +247,15 @@ def _parse(argv: list[str]) -> dict[str, Any]:
             usage(USAGE)
     if not options["cluster"] or not options["targets"]:
         usage(USAGE)
-    if options["udp"] and (options["path"] or options["host"] or options["tls"]):
+    if options["service"] and (options["path"] or options["host"]):
+        usage(USAGE)
+    if options["service"] == "udp" and (options["tls"] or options["proxy_protocol"]):
+        usage(USAGE)
+    if options["helo"] and options["service"] != "smtp":
+        usage(USAGE)
+    if options["expect"] and (options["service"] or options["path"]):
+        usage(USAGE)
+    if options["send"] and not options["expect"]:
         usage(USAGE)
     if options["ca"] and not (options["tls"] and options["verify"]):
         usage(USAGE)
@@ -276,12 +314,16 @@ def main(argv: list[str] | None = None, *, writer: TextIO | None = None) -> int:
             verify=options["verify"],
             min_version=options["min_version"],
             ca=options["ca"],
-            udp=options["udp"],
+            service=options["service"],
+            helo=options["helo"],
+            send=options["send"],
+            expect=options["expect"],
+            proxy_protocol=options["proxy_protocol"],
             method=options["method"],
             http2=options["http2"],
         ),
         source=options["source"],
-        timeout_ms=UDP_WAIT_MS if options["udp"] else DEFAULT_TIMEOUT_MS,
+        timeout_ms=UDP_WAIT_MS if options["service"] == "udp" else DEFAULT_TIMEOUT_MS,
     )
     try:
         envelope = json.loads(completed.stdout)

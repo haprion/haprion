@@ -1,0 +1,16 @@
+schema: 1
+name: directory-tls
+listen:
+  protocol: tcp
+  port: 636
+backend: directory-tls
+backends:
+  directory-tls:
+    balance: roundrobin
+    health:
+      type: ldap
+      tls: true
+      port: 636
+    servers:
+      - host: 198.51.100.21
+        port: 389

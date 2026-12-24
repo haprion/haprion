@@ -161,8 +161,20 @@ class WhatTheHelperRefusesToSend(HelperFixture):
 
     def test_a_type_nobody_asked_for(self) -> None:
         self.assertIn(
-            "tcp, http, dns or udp", self.refusal({"targets": [self.target(type="smtp")]})
+            "tcp, http, dns, udp, ldap, smtp",
+            self.refusal({"targets": [self.target(type="imap")]}),
         )
+
+    def test_a_field_the_check_has_no_use_for(self) -> None:
+        for fields, said in (
+            ({"type": "tcp", "send": "PING"}, "send needs expect"),
+            ({"type": "http", "expect": "PONG"}, "a target's expect"),
+            ({"type": "ldap", "helo": "lb.example.com"}, "a target's helo"),
+            ({"type": "smtp", "helo": "two words"}, "a target's helo"),
+            ({"type": "tcp", "expect": 5}, "a target's expect"),
+        ):
+            with self.subTest(fields):
+                self.assertIn(said, self.refusal({"targets": [self.target(**fields)]}))
 
     def test_a_path_that_is_not_a_path(self) -> None:
         self.assertIn(
@@ -377,6 +389,49 @@ class ThePersonsUdpCheck(unittest.TestCase):
         self.assertEqual(
             (options["verify"], options["min_version"], options["json"]), (True, "TLSv1.3", True)
         )
+
+
+class TheServersOwnChecks(unittest.TestCase):
+    """`--ldap`, `--smtp` and `--expect`: the command asks what an object's check asks."""
+
+    def sent(self, *extra: str) -> dict[str, object]:
+        with mock.patch.object(probe, "run_probe_helper") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+            with mock.patch.object(sys, "stderr", io.StringIO()):
+                probe.main(["-c", "alpha", "-t", "198.51.100.10:25", *extra], writer=io.StringIO())
+        (target,) = run.call_args.args[2]
+        return dict(target)
+
+    def test_each_is_sent_as_the_check_it_is(self) -> None:
+        for extra, expected in (
+            (["--ldap", "--tls"], {"type": "ldap", "tls": True}),
+            (["--smtp", "--helo", "lb.example.com"], {"type": "smtp", "helo": "lb.example.com"}),
+            (["--expect", "SSH-2.0"], {"type": "tcp", "expect": "SSH-2.0"}),
+            (
+                ["--send", "PING\\r\\n", "--expect", "PONG", "--proxy-protocol"],
+                {"type": "tcp", "send": "PING\\r\\n", "expect": "PONG", "proxy_protocol": True},
+            ),
+        ):
+            with self.subTest(extra):
+                target = self.sent(*extra)
+                self.assertEqual({key: target.get(key) for key in expected}, expected)
+
+    def test_two_questions_at_once_are_a_usage_error(self) -> None:
+        for extra in (
+            ["--ldap", "--smtp"],
+            ["--ldap", "--http", "/"],
+            ["--ldap", "--helo", "lb.example.com"],
+            ["--smtp", "--expect", "220"],
+            ["--http", "/", "--expect", "ok"],
+            ["--send", "PING"],
+            ["--udp", "--proxy-protocol"],
+        ):
+            with (
+                self.subTest(extra),
+                self.assertRaises(SystemExit),
+                mock.patch.object(sys, "stdout", io.StringIO()),
+            ):
+                probe._parse(["-c", "alpha", "-t", "198.51.100.10:25", *extra])
 
 
 class TheCheckSMethod(unittest.TestCase):

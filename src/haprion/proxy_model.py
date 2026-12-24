@@ -480,7 +480,14 @@ PLACEHOLDER = re.compile(r"%[^\W\d]+%")
 # path modes: a combination of fields that each say what they do beats a
 # vocabulary somebody has to look up.
 #
-HEALTH_TYPES = ("disabled", "tcp", "http", "dns", "udp")
+HEALTH_TYPES = ("disabled", "tcp", "http", "dns", "udp", "ldap", "smtp")
+#
+# HAProxy's own `ldap-check` and `smtpchk`, for a tcp object's servers: an
+# anonymous bind that must succeed, and a greeting, a HELO and a QUIT that must
+# each be answered 2xx. A site's servers answer http, so they are a tcp
+# object's alone.
+#
+TCP_SERVICE_CHECKS = ("ldap", "smtp")
 
 #
 # A udp check is keepalived's `UDP_CHECK`, for a syslog pool: a datagram to
@@ -766,6 +773,8 @@ class Health:
     method: str = DEFAULT_HEALTH_METHOD
     send: str | None = None
     expect: str | None = None
+    helo: str | None = None
+    """The name an smtp check says it is; None is HAProxy's own `localhost`."""
     query_name: str | None = None
     query_type: str | None = None
     #
@@ -1614,13 +1623,25 @@ def _server(value: Any, location: str) -> Server:
 
 _HTTP_ONLY = ("path", "host", "expect_status", "expect_body", "method")
 _TCP_ONLY = ("send", "expect")
+_SMTP_ONLY = ("helo",)
 _DNS_ONLY = ("query_name", "query_type", "must_resolve")
 _TIMING = ("tls", "port", "interval", "fast_interval", "down_interval", "rise", "fall")
+#
+# What only some checks have a use for, and what each check HAProxy runs takes
+# of it. A field that means nothing is refused, not dropped.
+#
+_SPECIFIC = (*_HTTP_ONLY, *_TCP_ONLY, *_SMTP_ONLY, *_DNS_ONLY)
+_SPECIFIC_TO: Mapping[str, tuple[str, ...]] = {
+    "http": _HTTP_ONLY,
+    "tcp": _TCP_ONLY,
+    "smtp": _SMTP_ONLY,
+    "ldap": (),
+}
 
 
 def _health(value: Any, location: str) -> Health:
     data = _mapping(value, location)
-    _only_keys(data, {"type", *_HTTP_ONLY, *_TCP_ONLY, *_DNS_ONLY, *_TIMING}, location)
+    _only_keys(data, {"type", *_SPECIFIC, *_TIMING}, location)
     kind = _string(data, "type", location, HEALTH_TYPES)
 
     if kind == "disabled":
@@ -1635,8 +1656,8 @@ def _health(value: Any, location: str) -> Health:
         return _dns_health(data, location)
     if kind == "udp":
         return _udp_health(data, location)
-    for key in (*(_TCP_ONLY if kind == "http" else _HTTP_ONLY), *_DNS_ONLY):
-        if data.get(key) is not None:
+    for key in _SPECIFIC:
+        if key not in _SPECIFIC_TO[kind] and data.get(key) is not None:
             raise ModelError(f"{location}.{key} means nothing for a {kind} health check")
 
     interval = data.get("interval", DEFAULT_INTERVAL)
@@ -1703,17 +1724,21 @@ def _health(value: Any, location: str) -> Health:
 
     send = _probe(data, "send", location)
     expect = _probe(data, "expect", location)
-    if (send is None) != (expect is None):
+    if send is not None and expect is None:
         #
         # Sending without looking at the answer proves only that the port is
-        # open, which a plain connection already proved; looking without
-        # sending waits for a greeting that most protocols never volunteer.
+        # open, which a plain connection already proved. Looking without
+        # sending is for a service that greets first: SSH, IMAP, POP3, FTP.
         #
-        raise ModelError(f"{location}.send and {location}.expect belong together")
+        raise ModelError(f"{location}.send needs {location}.expect: what the answer must contain")
+    helo = data.get("helo")
+    if helo is not None and (not isinstance(helo, str) or not HOSTNAME.fullmatch(helo)):
+        raise ModelError(f"{location}.helo must be a hostname")
     return Health(
         type=kind,
         send=send,
         expect=expect,
+        helo=helo,
         tls=tls,
         port=port,
         interval=interval,
@@ -1733,7 +1758,15 @@ def _dns_health(data: Mapping[str, Any], location: str) -> Health:
     reads as something the node does not do.
     """
 
-    for key in (*_HTTP_ONLY, *_TCP_ONLY, "tls", "port", "fast_interval", "down_interval"):
+    for key in (
+        *_HTTP_ONLY,
+        *_TCP_ONLY,
+        *_SMTP_ONLY,
+        "tls",
+        "port",
+        "fast_interval",
+        "down_interval",
+    ):
         if data.get(key) is not None:
             raise ModelError(f"{location}.{key} means nothing for a dns health check")
     interval = data.get("interval", DEFAULT_DNS_INTERVAL)
@@ -1772,7 +1805,7 @@ def _udp_health(data: Mapping[str, Any], location: str) -> Health:
     `HEALTH_TYPES`.
     """
 
-    for key in (*_HTTP_ONLY, *_TCP_ONLY, *_DNS_ONLY, "tls", "port"):
+    for key in (*_SPECIFIC, "tls", "port"):
         if data.get(key) is not None:
             raise ModelError(f"{location}.{key} means nothing for a udp health check")
     for key in ("fast_interval", "down_interval", "rise"):
@@ -2483,6 +2516,7 @@ def _load_proxy(name: str, document: bytes) -> Proxy:
         )
         _refuse_keys(data, TCP_ONLY_KEYS, name, "an http or https object")
         _refuse_dns_only_pools(backends, name)
+        _refuse_service_checks(backends, name)
         _refuse_saved_addresses(backends, name, listen.protocol)
         hostnames = _hostnames(data.get("hostnames"), name)
         backend = None
@@ -2794,6 +2828,16 @@ def _refuse_dns_only_pools(backends: Mapping[str, Backend], name: str) -> None:
             raise ModelError(f"{where}.health: a dns check is for dns objects")
         if pool.health.type == "udp":
             raise ModelError(f"{where}.health: a udp check is for syslog objects")
+
+
+def _refuse_service_checks(backends: Mapping[str, Backend], name: str) -> None:
+    """An http pool's servers answer http; one that answers LDAP or SMTP could serve no request."""
+
+    for key, pool in backends.items():
+        if pool.health.type in TCP_SERVICE_CHECKS:
+            raise ModelError(
+                f"{name}.backends.{key}.health: an {pool.health.type} check is for tcp objects"
+            )
 
 
 #

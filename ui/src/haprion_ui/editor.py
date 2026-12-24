@@ -472,6 +472,7 @@ FIELD_LABELS: dict[str, str] = {
     "health_method": "Health check method",
     "health_send": "Health check send",
     "health_expect": "Health check expect",
+    "health_helo": "Health check HELO name",
     "health_query_name": "Query name",
     "health_query_type": "Query type",
     "health_must_resolve": "Also fail on NXDOMAIN and REFUSED",
@@ -717,6 +718,7 @@ class PoolFields(BaseModel):
     health_method: Annotated[str, StringConstraints(max_length=8)] = ""
     health_send: Annotated[str, StringConstraints(max_length=255)] = ""
     health_expect: Annotated[str, StringConstraints(max_length=255)] = ""
+    health_helo: Annotated[str, StringConstraints(max_length=255)] = ""
     health_query_name: Annotated[str, StringConstraints(max_length=254)] = ""
     health_query_type: Annotated[str, StringConstraints(max_length=8)] = ""
     health_must_resolve: bool = False

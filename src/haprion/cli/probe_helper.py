@@ -57,6 +57,8 @@ from haprion.proxy_model import (
     DNS_QUERY_TYPES,
     HEALTH_METHODS,
     HOSTNAME,
+    PROBE,
+    TCP_SERVICE_CHECKS,
 )
 from haprion.tls_policy import BACKEND_MIN_VERSION, DEFAULT_MIN_VERSION
 
@@ -68,7 +70,7 @@ PARAMETERS = frozenset({"targets", "source", "timeout_ms"})
 # `udp` is keepalived's check on a syslog pool (Fas 19b B5): its receivers are
 # addresses, IPv6 among them, which the host-name rule does not take.
 #
-TYPES = ("tcp", "http", "dns", "udp")
+TYPES = ("tcp", "http", "dns", "udp", *TCP_SERVICE_CHECKS)
 
 
 def _dns_question(
@@ -109,6 +111,26 @@ def _dns_question(
         "address": address,
         "must_resolve": must_resolve,
     }
+
+
+def _exchange(entry: dict[str, object], kind: object) -> dict[str, Any]:
+    """A tcp check's `send` and `expect` and an smtp check's `helo`, as the object model has them."""
+
+    said: dict[str, str] = {}
+    for key, pattern, only in (
+        ("send", PROBE, "tcp"),
+        ("expect", PROBE, "tcp"),
+        ("helo", HOSTNAME, "smtp"),
+    ):
+        value = entry.get(key, "") or ""
+        if not isinstance(value, str) or (value and (kind != only or not pattern.fullmatch(value))):
+            raise HelperProtocolError(
+                f"a target's {key} is not one this check may use", exit_code=exit_codes.REFUSED
+            )
+        said[key] = value
+    if said["send"] and not said["expect"]:
+        raise HelperProtocolError("a target's send needs expect", exit_code=exit_codes.REFUSED)
+    return said
 
 
 def _is_address(host: str) -> bool:
@@ -160,7 +182,7 @@ def _targets(
             raise HelperProtocolError("a target's port is not a port", exit_code=exit_codes.REFUSED)
         if kind not in TYPES:
             raise HelperProtocolError(
-                "a target's type must be tcp, http, dns or udp", exit_code=exit_codes.REFUSED
+                f"a target's type must be one of: {', '.join(TYPES)}", exit_code=exit_codes.REFUSED
             )
         path = entry.get("path", "/") or "/"
         header = entry.get("host_header", "") or ""
@@ -207,6 +229,9 @@ def _targets(
                 http2=entry.get("http2") is True,
                 min_version=min_version,
                 ca=authority,
+                greeting=entry.get("greeting") is True and kind == "tcp",
+                proxy_protocol=entry.get("proxy_protocol") is True and kind not in ("dns", "udp"),
+                **_exchange(entry, kind),
                 **(
                     _dns_question(entry, host, lookup or dnsdist_config.lookup)
                     if kind == "dns"

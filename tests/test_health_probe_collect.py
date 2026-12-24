@@ -19,7 +19,7 @@ from pathlib import Path
 from haprion.config import DeployIdentity, Node
 from haprion.health_probe import (
     MAX_TARGETS,
-    OLD_NODE_REFUSAL,
+    OLD_NODE_REFUSALS,
     Certificate,
     NodeAnswer,
     Target,
@@ -150,14 +150,34 @@ class WhatCameBackFromANode(unittest.TestCase):
         self.assertEqual(answer.results, ())
 
     def test_an_older_node_package_is_named_with_what_to_do(self) -> None:
-        refusal = json.dumps({"schema_version": 1, "ok": False, "error": OLD_NODE_REFUSAL})
-        answer = read_answer("node-a", completed(refusal, code=64))
-        self.assertTrue(answer.reachable)
-        self.assertEqual(
-            answer.error,
-            "node-a runs an older node package that cannot test HEAD, OPTIONS or HTTP/2 "
-            "health checks; upgrade haprion-node there",
-        )
+        for said, untested in OLD_NODE_REFUSALS.items():
+            with self.subTest(said):
+                refusal = json.dumps({"schema_version": 1, "ok": False, "error": said})
+                answer = read_answer("node-a", completed(refusal, code=64))
+                self.assertTrue(answer.reachable)
+                self.assertEqual(
+                    answer.error,
+                    f"node-a runs an older node package that cannot test {untested} "
+                    "health checks; upgrade haprion-node there",
+                )
+
+    def test_a_request_asks_no_newer_version_than_it_needs(self) -> None:
+        """An older node answers every check it can, and refuses only the ones it cannot."""
+
+        for fields, version in (
+            ({}, 1),
+            ({"type": "tcp", "proxy_protocol": True}, 1),
+            ({"type": "http", "method": "HEAD"}, 2),
+            ({"type": "ldap"}, 3),
+            ({"type": "smtp", "helo": "lb.example.com"}, 3),
+            ({"type": "tcp", "expect": "SSH-2.0"}, 3),
+            ({"type": "tcp", "tls": True, "proxy_protocol": True}, 3),
+        ):
+            with self.subTest(fields):
+                asked = Target(host="198.51.100.10", port=80, **fields)
+                plain = Target(host="198.51.100.11", port=80)
+                request = json.loads(build_request([plain, asked]))
+                self.assertEqual(request["schema_version"], version)
 
     def test_something_that_is_not_json_is_not_a_verdict(self) -> None:
         answer = read_answer("node-a", completed("nologin\n"))

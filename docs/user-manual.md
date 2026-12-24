@@ -584,11 +584,19 @@ A type somebody chose stays. The types:
   editor warns when they disagree there: *Save* stays in the editor, and `haprion-objects apply` prints it
   as a `WARNING:` line. A check over TLS judges the certificate only where the pool is verified (see
   [A pool over TLS](#a-pool-over-tls)).
-- `tcp` opens a connection, and `tcp, TLS handshake` completes a TLS handshake. *Send* and *Expect* turn
-  either into a short exchange: *Send* is written once the connection is up, and the answer must contain
-  *Expect*. The two belong together. Each is one short word of at most 64 characters - letters, digits and
-  `. _ : / + = @ -` - with `\r` and `\n` as the only escapes. This suits a line protocol that answers once a
-  line has ended, such as `PING\r\n` to a Redis server.
+- `tcp` opens a connection, and `tcp, TLS handshake` asks for TLS on it. On a pool without *Backend TLS* any
+  TLS answer counts, so a server that wants a client certificate or a host name is up. On a pool with it, the
+  handshake must complete.
+- *Expect* makes either of them read the answer, which must contain that text. Alone, it suits a service that
+  speaks first: `SSH-2.0` for SSH, `+OK` for POP3. With *Send*, that text is written first, such as `PING\r\n`
+  with `PONG` expected from a Redis server. *Send* cannot be used without *Expect*. Each is one short word of at
+  most 64 characters - letters, digits and `. _ : / + = @ -` - with `\r` and `\n` as the only escapes.
+- `ldap` and `ldap over TLS`, for a tcp object, sign in to the directory without an account. The server must
+  allow an anonymous bind. One that refuses it is shown as down; use `tcp` for it instead.
+- `smtp` and `smtp over TLS`, for a tcp object, read the mail server's greeting, send `HELO` and `QUIT`, and
+  expect a 2xx answer to each. *HELO name* is the name the check gives, `localhost` when empty; set it when the
+  server refuses that one. A server whose greeting has several lines (`220-`) is shown as down: use `tcp` with
+  *Expect* `220` for it. There is no `STARTTLS`: use `smtp` on port 25 or 587, and `smtp over TLS` on 465.
 
 *Check details* holds four fields:
 
@@ -615,14 +623,19 @@ A type somebody chose stays. The types:
 Rise and fall are 1 to 10. Intervals are written as `500ms`, `5s` or `1m`.
 
 *Test health check*, in the editor, asks the node holding the object's address to try the check as it
-stands on screen, once, now. It sends the same request as HAProxy's check. *What the nodes report* lists each node's verdict on each server. The rows
+stands on screen, once, now. It sends the same request as HAProxy's check, *Send* and the PROXY header
+included. What a server answered is never shown, only whether it was right. *What the nodes report* lists each node's verdict on each server. The rows
 the test tried are marked *tested*, and pointing at *Last check* shows HAProxy's own code. Each backend has
 its own *Health check* card with its own button, which tries that backend's check only.
 
-A node that runs an older node package cannot test a *HEAD* or *OPTIONS* check or an HTTP/2 pool. It
-refuses, and the test names it: *node-a runs an older node package that cannot test HEAD, OPTIONS or HTTP/2
-health checks; upgrade haprion-node there*. A check with *GET* still works against it. The same sentence
-appears on the command line.
+A node that runs an older node package cannot test every check: *ldap*, *smtp*, *Expect* and the PROXY
+header need haprion-node 1.5.0, and *HEAD*, *OPTIONS* and an HTTP/2 pool need 1.3.0. It refuses, and the test
+names it: *node-a runs an older node package that cannot test LDAP, SMTP, Send and Expect or PROXY protocol
+health checks; upgrade haprion-node there*. The other checks still work against it, and HAProxy's own checks
+are not affected. The same sentence appears on the command line.
+
+On the command line, `haprion-probe -c <cluster> -t <host:port>` asks the same with `--ldap`, `--smtp
+[--helo <name>]` or `[--send <text>] --expect <text>`, and `--tls` and `--proxy-protocol` where they apply.
 
 Over TLS, a tested server has a line under it with the certificate it presented: its name, who issued it,
 until when it is valid (*expired* in red once it has) and the TLS version. The line ends with what the pool

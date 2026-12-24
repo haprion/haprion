@@ -473,10 +473,11 @@
       <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Expected status <span class="optional">(optional)</span></span><input name="{{ p }}health_expect_status" value="{{ pool.health_expect_status }}" size="10" placeholder="any 2xx or 3xx"><small>Such as <code>204</code>.</small></label>
       <label{{ pw(pool, p, 'health_type', 'tcp tcp-tls', 'protocol', 'http https tcp') }}><span class="field-title">Send <span class="optional">(optional)</span></span><input name="{{ p }}health_send" value="{{ pool.health_send }}" placeholder="PING\r\n"><small>Written once the connection is up.</small></label>
       <label{{ pw(pool, p, 'health_type', 'tcp tcp-tls', 'protocol', 'http https tcp') }}><span class="field-title">Expect <span class="optional">(optional)</span></span><input name="{{ p }}health_expect" value="{{ pool.health_expect }}" placeholder="PONG"><small>Text the answer must contain.</small></label>
+      <label{{ pw(pool, p, 'health_type', 'smtp smtp-tls') }}><span class="field-title">HELO name <span class="optional">(optional)</span></span><input name="{{ p }}health_helo" value="{{ pool.health_helo }}" placeholder="localhost"></label>
     </div>
 
     <div class="form-groups">
-    {% call group(gs.check, pw(pool, p, 'health_type', 'http https tcp tcp-tls')) %}
+    {% call group(gs.check, pw(pool, p, 'health_type', 'http https tcp tcp-tls ldap ldap-tls smtp smtp-tls')) %}
     <div class="form-grid">
       <label{{ pw(pool, p, 'health_type', 'http https') }}>Method
         <select name="{{ p }}health_method">
@@ -489,7 +490,7 @@
     </div>
     {% endcall %}
 
-    {% call group(gs.timing, pw(pool, p, 'health_type', 'http https tcp tcp-tls dns udp')) %}
+    {% call group(gs.timing, pw(pool, p, 'health_type', 'http https tcp tcp-tls ldap ldap-tls smtp smtp-tls dns udp')) %}
     <div class="form-grid">
       <label><span class="field-title">Check interval <span class="optional">(optional)</span></span><input name="{{ p }}health_interval" value="{{ pool.health_interval }}" size="10" placeholder="{{ check_interval }}"></label>
       <label{{ when('protocol', 'http https tcp dns') }}><span class="field-title">Checks to rise <span class="optional">(optional)</span></span><input name="{{ p }}health_rise" value="{{ pool.health_rise }}" size="10" placeholder="{{ check_rise }}"><small>Good answers before a server is used again.</small></label>
@@ -641,5 +642,5 @@
 {{ pool_cards(pool, 'pool-' ~ pool.key ~ '-', false, pool_groups(form, pool), (pool_health or {}).get(pool.key) if pool_health is defined else none, (pool_probes or {}).get(pool.key) if pool_probes is defined else none, used) }}
 {% endfor %}
 <div data-pools-end></div>
-{% set new_pool = {'key': '__pool__', 'backend': '', 'servers': '', 'balance': 'roundrobin', 'balance_key': '', 'cookie': '', 'health_type': 'http', 'health_path': '/', 'health_host': '', 'health_port': '', 'health_interval': '', 'health_fast_interval': '', 'health_down_interval': '', 'health_rise': '', 'health_fall': '', 'health_expect_status': '200-499', 'health_expect_body': '', 'health_method': '', 'health_send': '', 'health_expect': '', 'health_query_name': '', 'health_query_type': '', 'health_must_resolve': false, 'backend_tls': '', 'backend_tls_policy': '', 'backend_tls_ca': '', 'backend_http_version': '', 'max_connections': '', 'server_timeout': '', 'slow_start': ''} %}
+{% set new_pool = {'key': '__pool__', 'backend': '', 'servers': '', 'balance': 'roundrobin', 'balance_key': '', 'cookie': '', 'health_type': 'http', 'health_path': '/', 'health_host': '', 'health_port': '', 'health_interval': '', 'health_fast_interval': '', 'health_down_interval': '', 'health_rise': '', 'health_fall': '', 'health_expect_status': '200-499', 'health_expect_body': '', 'health_method': '', 'health_send': '', 'health_expect': '', 'health_helo': '', 'health_query_name': '', 'health_query_type': '', 'health_must_resolve': false, 'backend_tls': '', 'backend_tls_policy': '', 'backend_tls_ca': '', 'backend_http_version': '', 'max_connections': '', 'server_timeout': '', 'slow_start': ''} %}
 <template data-pool-template>{{ pool_cards(new_pool, 'pool-__pool__-', false, pool_groups(form, new_pool), none, none) }}</template>

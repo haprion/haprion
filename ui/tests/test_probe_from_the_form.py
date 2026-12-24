@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import unittest
 from datetime import UTC, datetime
+from typing import Any
 
 from haprion.check_policy import EffectiveCheck, effective_checks
 from haprion.probe_socket import ProbeUnavailable
@@ -170,6 +171,40 @@ class WhatTheNodesAreAskedToTry(unittest.TestCase):
         handshake = targets_from(checks(health_type="tcp-tls"))[0]
 
         self.assertEqual((handshake["type"], handshake["tls"]), ("tcp", True))
+
+    def test_a_directory_s_and_a_mail_server_s_check_are_asked_as_they_are(self) -> None:
+        def asked(**fields: object) -> dict[str, Any]:
+            return targets_from(checks(protocol="tcp", tcp_port="25", **fields))[0]
+
+        directory = asked(health_type="ldap-tls", proxy_protocol=True)
+        self.assertEqual(
+            (directory["type"], directory["tls"], directory["proxy_protocol"]),
+            ("ldap", True, True),
+        )
+        mail = asked(health_type="smtp", health_helo="lb.example.com", health_port="2525")
+        self.assertEqual(
+            (mail["type"], mail["helo"], mail["port"]), ("smtp", "lb.example.com", 2525)
+        )
+        said = asked(health_type="tcp", health_expect="SSH-2.0")
+        self.assertEqual((said["type"], said["expect"]), ("tcp", "SSH-2.0"))
+        self.assertNotIn("send", said)
+
+    def test_a_server_that_answered_what_was_asked_is_said_to_have_answered(self) -> None:
+        reached = {"host": "198.51.100.10", "port": 8080, "ok": True, "ms": 3}
+        node = {"node": "node-a", "reachable": True, "error": None, "results": [reached]}
+        for fields, phrase in (
+            ({"health_type": "smtp"}, "answered"),
+            ({"health_type": "tcp", "health_expect": "SSH-2.0"}, "answered"),
+            ({"health_type": "tcp"}, "connected"),
+        ):
+            with self.subTest(fields):
+                report = run(
+                    "alpha",
+                    form(protocol="tcp", tcp_port="25", **fields),
+                    CHOICES,
+                    call=lambda *a, **k: answered([node]),
+                )
+                self.assertEqual(report.nodes[0].results[0].phrase, phrase)
 
     def test_a_line_that_is_not_a_server_is_refused_rather_than_skipped(self) -> None:
         """The model decides this now, and it refuses rather than dropping one.
@@ -457,9 +492,11 @@ class TheCertificateUnderATestedServer(unittest.TestCase):
 class WhatThisRunCannotReproduce(unittest.TestCase):
     """Said on the page. A green row under an unsaid caveat is the failure to avoid."""
 
-    def test_a_tcp_exchange_is_not_run(self) -> None:
-        notes = caveats_for(checks(health_type="tcp", health_send="PING", health_expect="PONG"))
-        self.assertTrue(any("send and expect" in note for note in notes))
+    def test_a_tcp_exchange_is_run(self) -> None:
+        """Since 26-12-24 the node sends what the check sends and reads for what it expects."""
+
+        asked = checks(health_type="tcp", health_send="PING", health_expect="PONG")
+        self.assertEqual(caveats_for(asked), ())
         self.assertEqual(caveats_for(checks(health_type="tcp")), ())
 
     def test_an_expected_body_is_not_read(self) -> None:
@@ -492,8 +529,8 @@ class WhetherTheRunWasTheWholeCheck(unittest.TestCase):
     def test_an_expected_body_makes_the_run_partial(self) -> None:
         self.assertFalse(self.report(health_expect_body="ok").complete)
 
-    def test_a_tcp_exchange_makes_the_run_partial(self) -> None:
-        self.assertFalse(
+    def test_a_tcp_exchange_is_complete(self) -> None:
+        self.assertTrue(
             self.report(health_type="tcp", health_send="PING", health_expect="PONG").complete
         )
 

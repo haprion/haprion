@@ -1,0 +1,14 @@
+schema: 1
+name: directory
+listen:
+  protocol: tcp
+  port: 389
+backend: directory
+backends:
+  directory:
+    balance: roundrobin
+    health:
+      type: ldap
+    servers:
+      - host: 198.51.100.20
+        port: 389

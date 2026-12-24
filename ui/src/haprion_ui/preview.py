@@ -46,6 +46,7 @@ from haprion.proxy_model import (
     DNS_QUERY_TYPES,
     HEADER_MATCHES,
     HEALTH_METHODS,
+    HEALTH_TYPES,
     MAX_DENY_RULES,
     OWN_PORT,
     STATUS_RANGE,
@@ -181,6 +182,7 @@ DEFAULTS = {
     "health_method": "",
     "health_send": "",
     "health_expect": "",
+    "health_helo": "",
     #
     # A dns check's question (Fas 19a B5). Empty means dnsdist's own,
     # `a.root-servers.net.` asked for A, which the engine writes when the
@@ -317,6 +319,10 @@ CHECK_TYPES = (
     ("https", "https"),
     ("tcp", "tcp"),
     ("tcp-tls", "tcp, TLS handshake"),
+    ("ldap", "ldap"),
+    ("ldap-tls", "ldap over TLS"),
+    ("smtp", "smtp"),
+    ("smtp-tls", "smtp over TLS"),
     ("dns", "dns query"),
     ("udp", "udp"),
 )
@@ -331,7 +337,12 @@ CHECK_PROTOCOLS = {
     "tcp": "http https tcp syslog",
     "dns": "dns",
     "udp": "syslog",
+    **dict.fromkeys(("ldap", "ldap-tls", "smtp", "smtp-tls"), "tcp"),
 }
+#
+# The choices the check speaks TLS under, each with the one it does not.
+#
+CHECKS_OVER_TLS = {"https": "http", "tcp-tls": "tcp", "ldap-tls": "ldap", "smtp-tls": "smtp"}
 HAPROXY_PROTOCOLS = "http https tcp"
 #
 # The balancing choices, each with the protocols it is offered on: HAProxy's for
@@ -374,13 +385,8 @@ OWN_PORTS = {"dns": 53, "syslog": 514}
 def check_kind(chosen: str) -> str:
     """The document's `health.type` for what the box says."""
 
-    if chosen in ("https", "http"):
-        return "http"
-    if chosen in ("tcp-tls", "tcp"):
-        return "tcp"
-    if chosen in ("dns", "udp"):
-        return chosen
-    return "disabled"
+    kind = CHECKS_OVER_TLS.get(chosen, chosen)
+    return kind if kind in HEALTH_TYPES else "disabled"
 
 
 def check_tls(chosen: str, backend_tls: str) -> bool | None:
@@ -391,19 +397,12 @@ def check_tls(chosen: str, backend_tls: str) -> bool | None:
     on a TLS backend both produce. An object that already says nothing keeps
     saying nothing when it is loaded and saved, so the generated file does not
     gain a line for a change nobody made.
-
-    `tcp, TLS handshake` is the exception and always written. `option
-    ssl-hello-chk` is a check the backend's own TLS does not imply - inheritance
-    opens a TLS connection, this asks whether the handshake itself succeeds -
-    so it is a request, not a consequence.
     """
 
     backend_is_tls = bool(backend_tls)
-    if chosen == "tcp-tls":
-        return True
-    if chosen in ("https",):
+    if chosen in CHECKS_OVER_TLS:
         return None if backend_is_tls else True
-    if chosen in ("http", "tcp"):
+    if chosen in CHECKS_OVER_TLS.values():
         return False if backend_is_tls else None
     return None
 
@@ -422,16 +421,12 @@ def check_type_of(health: Mapping[str, Any], backend_tls: str) -> str:
     # `disabled` (`_with_an_unwritten_check_said`).
     #
     kind = str(health.get("type", "") or "disabled")
-    if kind not in ("http", "tcp"):
+    over_tls = {plain: tls for tls, plain in CHECKS_OVER_TLS.items()}.get(kind)
+    if over_tls is None:
         return kind
     written = health.get("tls")
-    if kind == "tcp":
-        return "tcp-tls" if written is True else "tcp"
-    if written is True:
-        return "https"
-    if written is False:
-        return "http"
-    return "https" if backend_tls else "http"
+    speaks = written if isinstance(written, bool) else bool(backend_tls)
+    return over_tls if speaks else kind
 
 
 def suggested_cookie(name: str) -> str:
@@ -825,11 +820,12 @@ def _pool_document(
     kind = check_kind(text("health_type"))
     health: dict[str, object] = {"type": kind}
     #
-    # The check's own port is an http or tcp check's. The field sits in a
-    # group drawn for those alone, and a udp check left with one typed before
-    # the type was changed would otherwise be refused for a field nobody sees.
+    # The check's own port is for the checks HAProxy makes and for a syslog
+    # pool's tcp. The field sits in a group drawn for those alone, and a udp
+    # check left with one typed before the type was changed would otherwise be
+    # refused for a field nobody sees.
     #
-    if kind in ("http", "tcp") and text("health_port"):
+    if kind in CHECKS_OVER_TLS.values() and text("health_port"):
         port = text("health_port")
         if not is_digits(port):
             raise ValueError("the health check port must be a number")
@@ -901,6 +897,8 @@ def _pool_document(
             health["send"] = text("health_send")
         if text("health_expect"):
             health["expect"] = text("health_expect")
+    if kind == "smtp" and text("health_helo"):
+        health["helo"] = text("health_helo")
     if kind == "dns":
         if text("health_query_name"):
             health["query_name"] = text("health_query_name")
@@ -2513,6 +2511,7 @@ def _pool_fields(backend: Mapping[str, Any], backend_name: str) -> dict[str, Any
         ),
         "health_send": str(health.get("send", "") or ""),
         "health_expect": str(health.get("expect", "") or ""),
+        "health_helo": str(health.get("helo", "") or ""),
         "health_query_name": str(health.get("query_name", "") or ""),
         "health_query_type": str(health.get("query_type", "") or ""),
         "health_must_resolve": bool(health.get("must_resolve")),
@@ -2684,7 +2683,8 @@ def _without_a_redundant_check_protocol(data: Any) -> Any:
     and not a loss. Measured on 3.4.4, 2026-09-05: a server line carrying `ssl`
     and a backend carrying `http-check connect ssl` answers `L7OK 200`, and so
     does the same backend without the line - the backend's own TLS is what the
-    check inherits either way. So the redundant word is dropped on the next
+    check inherits either way. So does every check the generator writes, whose
+    connection is the server line's (26-12-24). So the redundant word is dropped on the next
     save, and the object means exactly what it meant.
 
     Only the redundant direction. `tls: false` on a TLS backend is `no-check-ssl`
@@ -2702,7 +2702,7 @@ def _without_a_redundant_check_protocol(data: Any) -> Any:
     for name, backend in backends.items():
         health = _sub(backend, "health")
         backend_is_tls = bool(_sub(backend, "tls"))
-        if backend_is_tls and health.get("tls") is True and health.get("type") == "http":
+        if backend_is_tls and health.get("tls") is True:
             trimmed = {key: value for key, value in health.items() if key != "tls"}
             cleaned_backends[name] = {**backend, "health": trimmed}
         else:

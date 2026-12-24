@@ -13,11 +13,11 @@ address the object leaves from - and every one of them changes what the node
 should try. Building the request anywhere else would mean reading those fields
 twice.
 
-Two things a check does that this cannot reproduce from here, and each is said
-on the page rather than passed over: a tcp check's send/expect exchange, and an
-expected body (the node never reads a body, deliberately - a key on a proxy
-node that returned one would be a way to read pages through it). Silence about
-either would be the probe answering a question it was not asked. The TLS
+One thing an http check does that this cannot reproduce from here is said on
+the page rather than passed over: an expected body (the node never reads a
+page, deliberately - a key on a proxy node that returned one would be a way to
+read pages through it). Silence about it would be the probe answering a
+question it was not asked. The TLS
 handshake is HAProxy's own since 2026-09-30: no SNI, the chain verified and
 the host name not, as `haprion-health-probe` on the node says.
 
@@ -43,6 +43,7 @@ from haprion.proxy_model import (
     DEFAULT_EXPECT_STATUS,
     SENDERS_ADDRESS,
     STATUS_RANGE,
+    TCP_SERVICE_CHECKS,
     ModelError,
     load_proxy,
 )
@@ -86,6 +87,11 @@ class Reached:
     #
     udp: bool = False
     #
+    # A check that asked the server something and heard what it wanted: an LDAP
+    # bind, an SMTP greeting, a tcp check's *Expect*.
+    #
+    asked: bool = False
+    #
     # An http check that names no Host header, so a 400 can say it was sent none.
     #
     hostless: bool = False
@@ -117,7 +123,7 @@ class Reached:
             return f"answered {self.status}"
         if self.error:
             return self.error
-        return "connected"
+        return "answered" if self.asked else "connected"
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +232,22 @@ def targets_from(checks: Sequence[EffectiveCheck]) -> list[dict[str, Any]]:
             #
             **({"ca": check.authority} if check.authority else {}),
             #
+            # What a tcp check says and looks for, the name an smtp check
+            # gives, and the PROXY header the pool's servers expect: the node
+            # asks as HAProxy does.
+            #
+            **{
+                key: value
+                for key, value in (
+                    ("send", check.send),
+                    ("expect", check.expect),
+                    ("helo", check.helo),
+                    ("proxy_protocol", check.proxy_protocol),
+                    ("greeting", check.greeting),
+                )
+                if value
+            },
+            #
             # A dns check's question (B253); the probe helper looks a named
             # server up on the manager, as the publish does for dnsdist.
             #
@@ -282,11 +304,6 @@ def caveats_for(checks: Sequence[EffectiveCheck]) -> tuple[str, ...]:
     """
 
     notes: list[str] = []
-    if any(check.type == "tcp" and check.send for check in checks):
-        notes.append(
-            "The send and expect exchange is not run here. This opens the connection "
-            "and stops there, so a server that answers the wrong thing still reads as reached."
-        )
     if any(check.type == "udp" for check in checks):
         notes.append(
             "A udp check hears only a refusal. A receiver whose datagrams are dropped on the "
@@ -504,6 +521,11 @@ def run(
     if any(check.type == "udp" for check in checks):
         nodes = tuple(
             replace(node, results=tuple(replace(entry, udp=True) for entry in node.results))
+            for node in nodes
+        )
+    if any(check.type in TCP_SERVICE_CHECKS or check.expect for check in checks):
+        nodes = tuple(
+            replace(node, results=tuple(replace(entry, asked=True) for entry in node.results))
             for node in nodes
         )
     if any(check.type == "dns" for check in checks):

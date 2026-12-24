@@ -29,6 +29,7 @@ from typing import Any
 from haprion import node_ssh
 from haprion.config import DeployIdentity, Node
 from haprion.ipvs_config import UDP_CONNECT_TIMEOUT
+from haprion.proxy_model import TCP_SERVICE_CHECKS
 from haprion.tls_policy import DEFAULT_MIN_VERSION
 
 #
@@ -36,12 +37,26 @@ from haprion.tls_policy import DEFAULT_MIN_VERSION
 # Version 2 may also ask another method or HTTP/2, and is sent only when a target
 # does: a node on the older package ignores fields it does not know and would
 # answer a HEAD or HTTP/2 question as a plain GET, green. It refuses a version it
-# does not know instead (the text in `OLD_NODE_REFUSAL`), so plain GET checks keep
+# does not know instead (the texts in `OLD_NODE_REFUSALS`), so plain GET checks keep
 # working against it and the others say why they cannot.
 #
 SCHEMA_VERSION = 1
 SCHEMA_VERSION_WITH_METHOD_AND_HTTP2 = 2
-OLD_NODE_REFUSAL = f"schema_version must be {SCHEMA_VERSION}"
+#
+# Version 3 may also ask an ldap or smtp check, a tcp check's exchange, or any
+# check that sends the PROXY header.
+#
+SCHEMA_VERSION_WITH_EXCHANGES = 3
+#
+# How a node of each earlier package refuses a version it does not know, and
+# what it is that it cannot test.
+#
+OLD_NODE_REFUSALS = {
+    f"schema_version must be {SCHEMA_VERSION}": (
+        "HEAD, OPTIONS, HTTP/2, LDAP, SMTP, Send and Expect or PROXY protocol"
+    ),
+    "schema_version must be 1 or 2": "LDAP, SMTP, Send and Expect or PROXY protocol",
+}
 
 
 #
@@ -114,6 +129,36 @@ class Target:
     the same rule.
     """
 
+    send: str = ""
+    expect: str = ""
+    helo: str = ""
+    """A tcp check's exchange and an smtp check's name, asked of the node in the check's place."""
+    proxy_protocol: bool = False
+    """Whether the check sends the PROXY header first, as the pool's servers expect."""
+
+    greeting: bool = False
+    """Whether any TLS answer passes, an alert too (`check_policy.only_greets`).
+
+    Sent under any version: a node that does not know it holds the server to a
+    whole handshake, which is stricter and never a false *up*.
+    """
+
+    @property
+    def announced(self) -> bool:
+        """Whether the node has to send the header: a bare connection is up without it."""
+
+        return self.proxy_protocol and (self.type != "tcp" or self.tls or bool(self.expect))
+
+    @property
+    def schema_version(self) -> int:
+        """The oldest request version that can say all of this."""
+
+        if self.type in TCP_SERVICE_CHECKS or self.expect or self.announced:
+            return SCHEMA_VERSION_WITH_EXCHANGES
+        if self.method != "GET" or self.http2:
+            return SCHEMA_VERSION_WITH_METHOD_AND_HTTP2
+        return SCHEMA_VERSION
+
     def request(self) -> dict[str, Any]:
         request: dict[str, Any] = {
             "host": self.host,
@@ -129,6 +174,13 @@ class Target:
         }
         if self.ca:
             request["ca"] = self.ca
+        for key, value in (("send", self.send), ("expect", self.expect), ("helo", self.helo)):
+            if value:
+                request[key] = value
+        if self.announced:
+            request["proxy_protocol"] = True
+        if self.greeting:
+            request["greeting"] = True
         if self.type == "dns":
             request.update(
                 query_name=self.query_name, query_type=self.query_type, address=self.address
@@ -214,9 +266,8 @@ def build_request(
     sent = dict(authorities or {})
     if named - set(sent):
         raise ValueError(f"the CA {sorted(named - set(sent))[0]} is named but not sent")
-    needs_two = any(target.method != "GET" or target.http2 for target in targets)
     payload: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION_WITH_METHOD_AND_HTTP2 if needs_two else SCHEMA_VERSION,
+        "schema_version": max(target.schema_version for target in targets),
         "source": source,
         "timeout_ms": timeout_ms,
         "targets": [target.request() for target in targets],
@@ -330,10 +381,10 @@ def read_answer(node: str, completed: subprocess.CompletedProcess[str]) -> NodeA
         )
     if payload.get("ok") is not True:
         refusal = _text(payload.get("error")) or "the node refused the request"
-        if refusal == OLD_NODE_REFUSAL:
+        if refusal in OLD_NODE_REFUSALS:
             refusal = (
-                f"{node} runs an older node package that cannot test HEAD, OPTIONS "
-                "or HTTP/2 health checks; upgrade haprion-node there"
+                f"{node} runs an older node package that cannot test "
+                f"{OLD_NODE_REFUSALS[refusal]} health checks; upgrade haprion-node there"
             )
         return NodeAnswer(node=node, reachable=True, error=refusal, results=())
 

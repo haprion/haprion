@@ -1,0 +1,18 @@
+schema: 1
+name: mail
+listen:
+  protocol: tcp
+  port: 25
+backend: mail
+backends:
+  mail:
+    balance: roundrobin
+    proxy_protocol: v2
+    tls:
+      verify: system
+    health:
+      type: smtp
+      helo: lb.example.com
+    servers:
+      - host: mail-a.example.net
+        port: 465

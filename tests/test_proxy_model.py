@@ -639,7 +639,39 @@ class TheMonitorVariants(unittest.TestCase):
         with self.assertRaises(ModelError) as raised:
             self.health("      type: tcp\n      send: PING")
 
-        self.assertIn("belong together", str(raised.exception))
+        self.assertIn("what the answer must contain", str(raised.exception))
+
+    def test_a_service_that_greets_first_is_only_listened_to(self) -> None:
+        health = self.health("      type: tcp\n      expect: SSH-2.0")
+
+        self.assertEqual((health.send, health.expect), (None, "SSH-2.0"))
+
+    def test_an_ldap_or_smtp_check_is_a_tcp_object_s(self) -> None:
+        """A site's servers answer http; one that answered LDAP could serve no request."""
+
+        for kind in ("ldap", "smtp"):
+            with self.subTest(kind), self.assertRaises(ModelError) as raised:
+                self.health(f"      type: {kind}")
+            self.assertIn("is for tcp objects", str(raised.exception))
+            document = (
+                "schema: 1\nname: mail\nlisten: {protocol: tcp, port: 25}\nbackend: mail\n"
+                "backends:\n  mail:\n    balance: roundrobin\n"
+                f"    health: {{type: {kind}, tls: true, port: 465}}\n"
+                "    servers: [{host: 198.51.100.10, port: 25}]\n"
+            )
+            health = load_proxy("mail", document.encode()).backends["mail"].health
+            self.assertEqual((health.type, health.tls, health.port), (kind, True, 465))
+
+    def test_a_helo_name_is_an_smtp_check_s_and_a_hostname(self) -> None:
+        for body, said in (
+            ("      type: ldap\n      helo: lb.example.com", "helo means nothing for a ldap"),
+            ("      type: tcp\n      helo: lb.example.com", "helo means nothing for a tcp"),
+            ("      type: smtp\n      helo: 'lb example'", "helo must be a hostname"),
+            ("      type: smtp\n      expect: '220'", "expect means nothing for a smtp"),
+        ):
+            with self.subTest(body), self.assertRaises(ModelError) as raised:
+                self.health(body)
+            self.assertIn(said, str(raised.exception))
 
     def test_an_http_check_carries_a_host_header_when_asked(self) -> None:
         """Without it a name-based backend answers 404 and a healthy pool reads down."""

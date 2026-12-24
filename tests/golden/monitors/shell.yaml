@@ -1,0 +1,15 @@
+schema: 1
+name: shell
+listen:
+  protocol: tcp
+  port: 2222
+backend: shell
+backends:
+  shell:
+    balance: roundrobin
+    health:
+      type: tcp
+      expect: SSH-2.0
+    servers:
+      - host: 198.51.100.22
+        port: 22

@@ -677,7 +677,7 @@ class TheEditorOffersSyslog(EditorTestCase):
 
         self.assertRegex(
             text,
-            r'<details class="form-group" data-show-when="health_type:http https tcp tcp-tls">'
+            r'<details class="form-group" data-show-when="health_type:http https tcp tcp-tls ldap ldap-tls smtp smtp-tls">'
             r"\s*<summary>.*?Check details",
         )
 

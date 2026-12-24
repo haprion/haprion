@@ -489,6 +489,7 @@ ALWAYS_SHOWN = (
     "health_expect_status",
     "health_send",
     "health_expect",
+    "health_helo",
     "health_query_name",
     "health_query_type",
     "health_must_resolve",

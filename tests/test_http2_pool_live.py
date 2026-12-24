@@ -102,6 +102,15 @@ class APoolSpeaksHttp2(unittest.TestCase):
                 check=f"      tls: false\n      port: {plain}\n",
                 port=tls,
             ),
+            #
+            # And over TLS on a plain pool: `check-ssl` with `check-alpn h2`.
+            #
+            "apart": SITE.format(
+                name="apart",
+                tls="",
+                check=f"      tls: true\n      port: {tls}\n",
+                port=plain,
+            ),
         }
         cls.port = free_port()
         layer = generate(
@@ -150,6 +159,9 @@ class APoolSpeaksHttp2(unittest.TestCase):
 
     def test_a_plaintext_check_on_a_tls_pool_asks_over_http2(self) -> None:
         self.assertEqual(self.answer("mixed.example.com"), (200, "ver=2.0"))
+
+    def test_a_tls_check_on_a_plain_pool_asks_over_http2(self) -> None:
+        self.assertEqual(self.answer("apart.example.com"), (200, "ver=2.0"))
 
 
 if __name__ == "__main__":

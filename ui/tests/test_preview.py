@@ -22,6 +22,7 @@ from haprion.reservations import Reservations
 
 from haprion_ui import editor
 from haprion_ui.preview import (
+    CHECKS_OVER_TLS,
     DEFAULTS,
     PREVIEW_CERTIFICATE_SANS,
     PREVIEW_CLUSTER,
@@ -29,6 +30,9 @@ from haprion_ui.preview import (
     Preview,
     Unexpressible,
     build_document,
+    check_kind,
+    check_tls,
+    check_type_of,
     form_from_document,
     suggested_cookie,
 )
@@ -1057,12 +1061,24 @@ class EverythingTheModelAllowsInOneRouteAndOnePool(unittest.TestCase):
         self.assertNotIn("tls", secure["backends"]["web"]["health"])
 
     def test_a_tcp_check_may_ask_for_the_handshake_itself(self) -> None:
-        """`option ssl-hello-chk` is a check the backend's own TLS does not imply."""
-
         document = self.document(health_type="tcp-tls")
         health = document["backends"]["web"]["health"]
 
         self.assertEqual((health["type"], health["tls"]), ("tcp", True))
+
+    def test_every_check_says_its_tls_by_one_rule(self) -> None:
+        """Written only where it differs from the pool, and read back as the same choice."""
+
+        for over_tls, plain in CHECKS_OVER_TLS.items():
+            for pool in ("", "none"):
+                for chosen in (over_tls, plain):
+                    with self.subTest(chosen=chosen, pool=pool):
+                        health: dict[str, object] = {"type": check_kind(chosen)}
+                        said = check_tls(chosen, pool)
+                        self.assertEqual(said is None, (chosen == over_tls) == bool(pool))
+                        if said is not None:
+                            health["tls"] = said
+                        self.assertEqual(check_type_of(health, pool), chosen)
 
     def test_an_http_check_may_name_what_a_good_answer_is(self) -> None:
         """Text, not a number, because the model reads it as text.

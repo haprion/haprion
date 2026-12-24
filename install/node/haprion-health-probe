@@ -135,7 +135,10 @@ def _digits(text: str, limit: int = 18) -> bool:
 # for more than 1 means, so the two sides cannot drift: a request is either
 # one this version of the script can honour in full or it is refused.
 #
-SCHEMA_VERSIONS = (1, 2)
+# Version 3 may also carry an ldap or smtp check, a tcp check's `send` and
+# `expect`, and the PROXY header (26-12-24), on the same terms.
+#
+SCHEMA_VERSIONS = (1, 2, 3)
 SCHEMA_VERSION = 1
 
 # A request is small. The cap stops a client from making this read forever.
@@ -159,6 +162,15 @@ PATH = re.compile(r"^/[!-~]{0,1023}$")
 #
 METHODS = ("GET", "HEAD", "OPTIONS")
 HEADER_VALUE = re.compile(r"^[!-~]([ -~]{0,253}[!-~])?$")
+#
+# What a check sends and looks for (the engine's PROBE): one short word, with
+# `\r` and `\n` as the only escapes.
+#
+EXCHANGE = re.compile(r"^(?:[A-Za-z0-9._:/+=@-]|\\[rn]){1,64}$")
+#
+# The most of an answer a check reads. HAProxy's own is its 16 KiB buffer.
+#
+MAX_EXCHANGE_BYTES = 16 * 1024
 #
 # A pool verified against one of the cluster's own CAs (B276) names it, and the
 # manager sends that CA with the request: this runs unprivileged and cannot read
@@ -291,7 +303,7 @@ def read_request(stream: IO[bytes]) -> dict[str, Any]:
         refuse("the request is not an object")
     version = payload.get("schema_version")
     if isinstance(version, bool) or version not in SCHEMA_VERSIONS:
-        refuse("schema_version must be 1 or 2")
+        refuse("schema_version must be 1, 2 or 3")
     try:
         return _read_checked(payload, int(version))
     except Refused as refusal:
@@ -372,6 +384,27 @@ def _read_checked(payload: dict[str, Any], version: int) -> dict[str, Any]:
             refuse("http2 needs schema_version 2")
         return asked
 
+    def exchange_of(entry: dict[str, Any], kind: str) -> dict[str, Any]:
+        """What the check says and must be told, each refused where it means nothing."""
+
+        said = {
+            "send": text(entry, "send", EXCHANGE, required=False),
+            "expect": text(entry, "expect", EXCHANGE, required=False),
+            "helo": text(entry, "helo", HOST, required=False),
+        }
+        announced = flag(entry, "proxy_protocol")
+        if version < 3 and (kind in ("ldap", "smtp") or any(said.values()) or announced):
+            refuse("ldap, smtp, send, expect and proxy_protocol need schema_version 3")
+        if announced and kind in ("dns", "udp"):
+            refuse("proxy_protocol is for a check over TCP")
+        if kind != "tcp" and (said["send"] or said["expect"]):
+            refuse("send and expect are a tcp check's")
+        if said["send"] and not said["expect"]:
+            refuse("send needs expect")
+        if kind != "smtp" and said["helo"]:
+            refuse("helo is an smtp check's")
+        return {**said, "proxy_protocol": announced}
+
     targets = payload.get("targets")
     if not isinstance(targets, list) or not targets:
         refuse("targets must be a non-empty list")
@@ -397,8 +430,8 @@ def _read_checked(payload: dict[str, Any], version: int) -> dict[str, Any]:
         if not isinstance(entry, dict):
             refuse("a target is not an object")
         kind = entry.get("type")
-        if kind not in ("tcp", "http", "dns", "udp"):
-            refuse("a target's type must be tcp, http, dns or udp")
+        if kind not in ("tcp", "http", "dns", "udp", "ldap", "smtp"):
+            refuse("a target's type must be tcp, http, dns, udp, ldap or smtp")
         read.append(
             {
                 "host": udp_receiver(entry) if kind == "udp" else server_host(entry),
@@ -412,6 +445,8 @@ def _read_checked(payload: dict[str, Any], version: int) -> dict[str, Any]:
                 "http2": http2_of(entry),
                 "min_version": min_version_of(entry),
                 "ca": text(entry, "ca", CA_ID, required=False),
+                "greeting": flag(entry, "greeting") and kind == "tcp",
+                **exchange_of(entry, kind),
                 **(dns_question(entry) if kind == "dns" else {}),
             }
         )
@@ -491,6 +526,13 @@ def holds(source: str | None, addresses: set[str] | None) -> bool:
     return source in addresses
 
 
+#
+# What HAProxy's check sends a server that expects the PROXY header: version 2,
+# LOCAL, no addresses (measured on 3.4.11 and 3.5.2, 26-12-24).
+#
+PROXY_V2_LOCAL = b"\r\n\r\n\x00\r\nQUIT\n\x20\x00\x00\x00"
+
+
 def connect(target: dict[str, Any], timeout: float, source: str | None) -> socket.socket:
     """One connection, and the reason it failed if it did."""
 
@@ -508,6 +550,8 @@ def connect(target: dict[str, Any], timeout: float, source: str | None) -> socke
         #
         sock.bind((source, 0))
     sock.connect((target["host"], target["port"]))
+    if target["proxy_protocol"]:
+        sock.sendall(PROXY_V2_LOCAL)
     if not target["tls"]:
         return sock
 
@@ -553,6 +597,29 @@ def connect(target: dict[str, Any], timeout: float, source: str | None) -> socke
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
     return context.wrap_socket(sock, server_hostname=target["host"] if target["verify"] else None)
+
+
+def greeted(target: dict[str, Any], timeout: float, source: str | None) -> bool:
+    """HAProxy's `ssl-hello-chk`, asked where a whole handshake failed.
+
+    Any TLS record in answer to a ClientHello passes, a refusal too: the server
+    wants a name, a certificate or a version the check does not offer, and
+    serves the clients that do. Its first byte says it is one.
+    """
+
+    hello = ssl.MemoryBIO()
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    session = context.wrap_bio(ssl.MemoryBIO(), hello)
+    with contextlib.suppress(ssl.SSLWantReadError):
+        session.do_handshake()
+    try:
+        with contextlib.closing(connect({**target, "tls": False}, timeout, source)) as stream:
+            stream.sendall(hello.read())
+            return stream.recv(1) in (b"\x15", b"\x16")
+    except OSError:
+        return False
 
 
 def http_status(
@@ -907,6 +974,142 @@ def http2_check(target: dict[str, Any], timeout_ms: int, source: str | None) -> 
     return found
 
 
+class Failed(Exception):
+    """The server answered, and not as the check asks: why, in words of this file's own."""
+
+
+def _more(stream: socket.socket, timeout: float, deadline: float) -> bytes:
+    """What came next, within the target's own bound as well as this one's."""
+
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError
+    stream.settimeout(min(timeout, left))
+    return stream.recv(4096)
+
+
+def expected_text(
+    stream: socket.socket, target: dict[str, Any], timeout: float, deadline: float
+) -> None:
+    """HAProxy's `tcp-check send` and `expect string`: the text, anywhere in the answer.
+
+    Whether it was there is all that is said. What the server answered is never
+    returned: a key on a proxy node that did would read other services through it.
+    """
+
+    def written(value: str) -> bytes:
+        return value.replace("\\r", "\r").replace("\\n", "\n").encode("ascii")
+
+    if target["send"]:
+        stream.sendall(written(target["send"]))
+    wanted = written(target["expect"])
+    answer = b""
+    while wanted not in answer:
+        try:
+            chunk = _more(stream, timeout, deadline)
+        except TimeoutError:
+            if not answer:
+                raise
+            chunk = b""
+        answer += chunk
+        if not chunk or len(answer) > MAX_EXCHANGE_BYTES:
+            raise Failed("the answer did not contain the expected text")
+
+
+#
+# HAProxy's `smtpchk` (`src/tcpcheck.c`, 3.4 and 3.5): a greeting of one line,
+# a reply to HELO of one or more, and a reply to QUIT, each 2xx.
+#
+SMTP_GREETING = re.compile(rb"^([0-9]{3})[ \r]")
+SMTP_REPLY = re.compile(rb"^(?:[0-9]{3}-[^\r]*\r\n)*([0-9]{3})[ \r]")
+SMTP_LAST = re.compile(rb"^([0-9]{3})[- \r]")
+MAX_SMTP_REPLY = 4096
+
+
+def smtp_session(
+    stream: socket.socket, target: dict[str, Any], timeout: float, deadline: float
+) -> None:
+    def reply(pattern: re.Pattern[bytes], after: str) -> None:
+        answer = b""
+        while (found := pattern.match(answer)) is None:
+            #
+            # A whole line that is no reply, or a greeting of several lines,
+            # which HAProxy's check does not take either.
+            #
+            ended = pattern is SMTP_GREETING and b"\n" in answer
+            chunk = b"" if ended else _more(stream, timeout, deadline)
+            if not chunk or len(answer) > MAX_SMTP_REPLY:
+                raise Failed(f"no SMTP reply {after}")
+            answer += chunk
+        code = int(found.group(1))
+        if not 200 <= code <= 299:
+            raise Failed(f"answered {code} {after}")
+
+    reply(SMTP_GREETING, "on connecting")
+    stream.sendall(f"HELO {target['helo'] or 'localhost'}\r\n".encode("ascii"))
+    reply(SMTP_REPLY, "to HELO")
+    stream.sendall(b"QUIT\r\n")
+    reply(SMTP_LAST, "to QUIT")
+
+
+#
+# HAProxy's `ldap-check`: an anonymous simple bind, LDAPv3, message 1.
+#
+LDAP_BIND = bytes.fromhex("300c020101600702010304008000")
+NOT_LDAP = "the answer is not LDAPv3"
+
+
+def ldap_result(answer: bytes) -> int | None:
+    """The bind's result code, read as HAProxy reads it; None while more is to come."""
+
+    def length_at(at: int) -> tuple[int, int] | None:
+        """A BER length and where what it measures begins."""
+
+        if len(answer) <= at:
+            return None
+        first = answer[at]
+        if not first & 0x80:
+            return first, at + 1
+        size = first & 0x7F
+        if size not in (1, 2, 3, 4):
+            raise Failed(NOT_LDAP)
+        if len(answer) < at + 1 + size:
+            return None
+        return int.from_bytes(answer[at + 1 : at + 1 + size], "big"), at + 1 + size
+
+    if answer[:1] != b"\x30"[: len(answer)]:
+        raise Failed(NOT_LDAP)
+    message = length_at(1)
+    if message is None:
+        return None
+    length, start = message
+    if not 5 <= length <= MAX_EXCHANGE_BYTES:
+        raise Failed(NOT_LDAP)
+    if len(answer) < start + length:
+        return None
+    if answer[start : start + 4] != b"\x02\x01\x01\x61":
+        raise Failed(NOT_LDAP)
+    response = length_at(start + 4)
+    if response is None or answer[response[1] : response[1] + 2] != b"\x0a\x01":
+        raise Failed(NOT_LDAP)
+    code = answer[response[1] + 2 : response[1] + 3]
+    if not code:
+        raise Failed(NOT_LDAP)
+    return code[0]
+
+
+def ldap_bind(stream: socket.socket, timeout: float, deadline: float) -> None:
+    stream.sendall(LDAP_BIND)
+    answer = b""
+    while (code := ldap_result(answer)) is None:
+        chunk = _more(stream, timeout, deadline)
+        if not chunk:
+            raise Failed(NOT_LDAP if answer else "closed without an answer to the bind")
+        answer += chunk
+    if code != 0:
+        raise Failed(f"anonymous bind refused (LDAP result {code})")
+
+
 def dns_ask(target: dict[str, Any], timeout: float, source: str | None) -> tuple[int, str | None]:
     """One question, as dnsdist's health check asks it, and the answer's code.
 
@@ -1042,7 +1245,15 @@ def probe(target: dict[str, Any], timeout_ms: int, source: str | None) -> dict[s
             elif not result["ok"]:
                 result["error"] = f"answered {status}"
         else:
+            if target["type"] == "ldap":
+                ldap_bind(stream, timeout, deadline)
+            elif target["type"] == "smtp":
+                smtp_session(stream, target, timeout, deadline)
+            elif target["expect"]:
+                expected_text(stream, target, timeout, deadline)
             result["ok"] = True
+    except Failed as error:
+        result["error"] = str(error)
     except ssl.SSLCertVerificationError as error:
         #
         # Why verification failed, in OpenSSL's words: `certificate has
@@ -1058,7 +1269,10 @@ def probe(target: dict[str, Any], timeout_ms: int, source: str | None) -> dict[s
         said = (error.verify_message or "").rstrip(".") or error.reason or str(error)
         result["error"] = f"TLS verification failed: {said}"
     except ssl.SSLError as error:
-        result["error"] = f"TLS failed: {error.reason or error}"
+        if target["greeting"] and greeted(target, timeout, source):
+            result["ok"] = True
+        else:
+            result["error"] = f"TLS failed: {error.reason or error}"
     except TimeoutError:
         result["error"] = f"no answer within {timeout_ms} ms"
     except OSError as error:

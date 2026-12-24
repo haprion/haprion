@@ -33,7 +33,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from haprion.proxy_model import DEFAULT_HEALTH_METHOD, Backend, Health, Proxy, Server
+from haprion.proxy_model import (
+    DEFAULT_HEALTH_METHOD,
+    TCP_SERVICE_CHECKS,
+    Backend,
+    Health,
+    Proxy,
+    Server,
+)
 from haprion.tls_policy import BACKEND_MIN_VERSION, DEFAULT_MIN_VERSION
 
 DISABLED = "disabled"
@@ -51,7 +58,7 @@ class EffectiveCheck:
     host: str
     port: int
     type: str
-    """`http`, `tcp`, `dns` or `disabled` - the check's kind, not the pool's protocol."""
+    """The model's `health.type` - the check's kind, not the pool's protocol."""
 
     encrypted: bool
     """Whether the check opens a TLS connection, whatever the pool does."""
@@ -92,6 +99,11 @@ class EffectiveCheck:
     """Whether the http check asks over HTTP/2 (B517 p. 14): the pool speaks it, and so must the probe."""
     send: str | None = None
     expect: str | None = None
+    helo: str | None = None
+    greeting: bool = False
+    """Whether any TLS answer passes, an alert too (`only_greets`)."""
+    proxy_protocol: bool = False
+    """Whether the check sends the PROXY header first: the pool's servers expect one."""
     #
     # A dns check's question (B253): dnsdist asks it of every server, and
     # whatever stands in for the check asks the same.
@@ -126,6 +138,26 @@ def check_speaks_tls(backend: Backend, health: Health) -> bool:
     return backend.tls is not None
 
 
+def only_greets(backend: Backend, health: Health) -> bool:
+    """Whether the check is a TLS greeting, which any TLS answer passes: `option ssl-hello-chk`.
+
+    A plain pool's *tcp, TLS handshake*. The traffic passes through with a TLS
+    of its own, so a server that wants a name, a client certificate or an older
+    version from the check still serves: its alert is an answer. Held to a real
+    handshake those three were down (measured on 3.4.11 and 3.5.2, 26-12-24).
+
+    Not a TLS pool's: there the check is the pool's own handshake, and the
+    greeting inside it was always down.
+    """
+
+    return (
+        health.type == "tcp"
+        and health.expect is None
+        and health.tls is True
+        and backend.tls is None
+    )
+
+
 def effective_check(backend: Backend, server: Server) -> EffectiveCheck:
     """What the check against one server does."""
 
@@ -156,6 +188,9 @@ def effective_check(backend: Backend, server: Server) -> EffectiveCheck:
         http2=health.type == "http" and backend.http_version == "2",
         send=health.send,
         expect=health.expect,
+        helo=health.helo,
+        greeting=only_greets(backend, health),
+        proxy_protocol=backend.proxy_protocol is not None,
         query_name=health.query_name,
         query_type=health.query_type,
         must_resolve=health.must_resolve,
@@ -181,10 +216,10 @@ def tls_mismatches(proxy: Proxy) -> list[str]:
     for name in sorted(proxy.backends):
         backend = proxy.backends[name]
         health = backend.health
-        if health.type not in ("http", "tcp"):
+        if health.type not in ("http", "tcp", *TCP_SERVICE_CHECKS):
             continue
         check_tls = check_speaks_tls(backend, health)
-        if health.type == "tcp" and health.send is None and not check_tls:
+        if health.type == "tcp" and health.expect is None and not check_tls:
             continue
         if check_tls == (backend.tls is not None):
             continue

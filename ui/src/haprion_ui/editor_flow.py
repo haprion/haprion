@@ -32,6 +32,7 @@ from haprion import (
 from haprion.cluster_settings import NOTHING as NO_SETTINGS
 from haprion.config import CLUSTER_ID, DEFAULT_ABUSE_WINDOW, ConfigError
 from haprion.digits import is_digits
+from haprion.generate import pool_backends
 from haprion.path_lists import Patterns
 from haprion.proxy_model import (
     DEFAULT_DNS_FALL,
@@ -183,22 +184,27 @@ def block_trial_report(
     """The traffic log counted against the dynamic block on screen, published or not.
 
     `names` are the object's as it is published: a rename not published yet
-    has its traffic under the old one.
+    has its traffic under the old one. Its pools and not its redirects: a
+    request that is only sent elsewhere never meets the counter.
     """
 
-    backends = [
-        backend
-        for view in state.stored
-        if view.name in names
-        for backend in view.runtime_backends or ()
-    ]
+    published = [view for view in state.stored if view.name in names]
     try:
+        backends = [
+            backend
+            for view in published
+            for backend in pool_backends(proxy_model.load_proxy(view.name, view.document.encode()))
+        ]
         proxy = proxy_model.load_proxy(
             str(fields.get("name", "") or "proxy"),
             preview_module.build_document(dict(fields)).encode(),
         )
     except (ValueError, proxy_model.ModelError) as exc:
         return block_trial.Trial(problem=str(exc))
+    if published and not backends:
+        return block_trial.Trial(
+            problem="The published proxy only redirects, and a redirected request is not counted."
+        )
     settings = state.choices.settings
     with request.app.state.pool.connection() as connection:
         return block_trial.run(

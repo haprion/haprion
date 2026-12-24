@@ -268,7 +268,9 @@ def record_backend_renames(
 
     `renamed` maps an old backend name to its new one; `introduced` is every
     name the publish brings into use. A name that was renamed away and is now
-    given to a backend again stops counting for the renamed card from now on.
+    given to a backend again stops counting for the renamed card from now on,
+    also when it is this publish that both takes it away and gives it out, as
+    when two pools change names with each other.
 
     `keep_recorded` is for a writer that may be seeing a publish the worker
     wrote down already (B411): a pair that is recorded with the same new name
@@ -291,14 +293,21 @@ def record_backend_renames(
     #
     keep_rename = set_rename + " where metric_backend_alias.new_name <> excluded.new_name"
 
+    brought = list(introduced)
     with connection.cursor() as cursor:
         cursor.execute(
             "update metric_backend_alias set reused_at = statement_timestamp() "
             " where cluster = %(cluster)s and old_name = any(%(introduced)s) "
             "   and reused_at is null returning old_name",
-            {"cluster": cluster, "introduced": list(introduced)},
+            {"cluster": cluster, "introduced": brought},
         )
         given_again = [name for (name,) in cursor.fetchall()]
+        cursor.execute(
+            "select old_name, new_name, renamed_at from metric_backend_alias "
+            " where cluster = %(cluster)s",
+            {"cluster": cluster},
+        )
+        earlier = {old: (new, at) for old, new, at in cursor.fetchall()}
         followed: dict[str, str] = {}
         for old, new in renamed.items():
             cursor.execute(
@@ -307,11 +316,44 @@ def record_backend_renames(
             )
             if cursor.rowcount:
                 followed[old] = new
+        if followed:
+            #
+            # One time for all of a publish's renames, so that a later look can
+            # tell them from the next publish's (`_name_now`).
+            #
+            cursor.execute(
+                "update metric_backend_alias set renamed_at = now(), "
+                "       reused_at = case when old_name = any(%(introduced)s) then now() end "
+                " where cluster = %(cluster)s and old_name = any(%(followed)s)",
+                {"cluster": cluster, "introduced": brought, "followed": list(followed)},
+            )
         if followed or given_again:
             cursor.execute(
-                "select pool_last_request_follow(%s, %s::text[], %s::text[], %s::text[])",
-                (cluster, list(followed), list(followed.values()), given_again),
+                "select pool_last_request_follow("
+                "%s, %s::text[], %s::text[], %s::text[], %s::text[])",
+                (
+                    cluster,
+                    list(followed),
+                    list(followed.values()),
+                    given_again,
+                    [_name_now(name, earlier, followed) for name in given_again],
+                ),
             )
+
+
+def _name_now(
+    name: str, earlier: Mapping[str, tuple[str, datetime]], renamed: Mapping[str, str]
+) -> str:
+    """What the pool once renamed from `name` is called after this publish's renames.
+
+    Only a later publish's rename is the same pool's next one: in one publish
+    the name a pool gets may be the one another pool leaves.
+    """
+
+    name, at = earlier[name]
+    while name in earlier and earlier[name][1] > at:
+        name, at = earlier[name]
+    return renamed.get(name, name)
 
 
 @dataclass(frozen=True, slots=True)

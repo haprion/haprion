@@ -2680,11 +2680,17 @@ def backend_name(proxy: Proxy, name: str) -> str:
     return f"{proxy.name}-{name}"
 
 
+def pool_backends(proxy: Proxy) -> list[str]:
+    """The object's pools as HAProxy names them: the backends its counters are in."""
+
+    return [backend_name(proxy, name) for name in proxy.backends]
+
+
 def runtime_backends(proxy: Proxy) -> list[str]:
     """Every backend the generator writes for one object, pools then redirects."""
 
     redirects = sorted(set(redirect_suffixes(proxy).values()))
-    return [backend_name(proxy, name) for name in (*proxy.backends, *redirects)]
+    return [*pool_backends(proxy), *(backend_name(proxy, name) for name in redirects)]
 
 
 #

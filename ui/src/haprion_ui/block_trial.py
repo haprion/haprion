@@ -10,7 +10,8 @@ else:
 * the requests that reached one of the object's pools. One refused in the
   frontend, by an access rule or *Denied*, never reaches the counter;
 * as errors, the 4xx answers a server gave. HAProxy's own refusals have no
-  response time, because no server answered;
+  response time, because no server answered. An answer is counted after the
+  request it is for was let in, so it is the next request that meets it;
 * nobody the object never blocks;
 * per visitor, as the log names them: behind a trusted proxy, the forwarded
   address.
@@ -75,7 +76,7 @@ with asked as not materialized (
 ), sliding as (
     select client, occurred_at,
            count(*) over past as requests,
-           count(*) filter (where failed) over past as errors
+           count(*) filter (where failed) over past - failed::int as errors
       from asked where client in (select client from busy)
     window past as (partition by client order by occurred_at
                     range between %(window)s * interval '1 millisecond' preceding and current row)
@@ -114,7 +115,7 @@ class Stopped:
 
     address: str
     requests: int
-    """The most requests it made in one window, and the most errors it was given."""
+    """The most requests it made in one window, and the most errors it had when it asked again."""
     errors: int
     at: datetime
     """When it first went over."""

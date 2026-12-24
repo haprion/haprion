@@ -10149,14 +10149,16 @@ class WhenAPoolWasLastAsked(unittest.TestCase):
             (8, "192.0.2.8", "mgd-main-http", "<NOSRV>", "PR"),
             (9, "192.0.2.9", "web", "<NOSRV>", "PR"),
             (9, "192.0.2.9", "limited", "<NOSRV>", "PR"),
-            # Nothing answered, and the maintenance page: somebody did ask.
+            # The maintenance page, which the frontend answers with before any pool.
+            (8, "192.0.2.8", "mgd-main-http", "<NOSRV>", "LR"),
+            # Nothing answered, and a redirect: somebody did ask.
             (6, "192.0.2.6", "down", "<NOSRV>", "SC"),
-            (7, "192.0.2.7", "closed", "<NOSRV>", "LR"),
+            (7, "192.0.2.7", "redirecting", "<NOSRV>", "LR"),
         )
 
         self.assertEqual(self.known("web", "log"), (1, 5, "192.0.2.5"))
         self.assertEqual(self.known("down", "log"), (6, 6, "192.0.2.6"))
-        self.assertEqual(self.known("closed", "log"), (7, 7, "192.0.2.7"))
+        self.assertEqual(self.known("redirecting", "log"), (7, 7, "192.0.2.7"))
         self.assertIsNone(self.known("limited", "log"))
         self.assertIsNone(self.known("mgd-main-http", "log"))
 
@@ -10221,7 +10223,51 @@ class WhenAPoolWasLastAsked(unittest.TestCase):
         self.rename("POLLER", {"old": "new"}, "new", "old", keep=True)
 
         self.assertEqual(self.known("old", "log"), (9, 9, "192.0.2.9"))
-        self.assertEqual(self.known("new", "log"), (5, 5, "192.0.2.5"))
+        self.assertEqual(self.known("new", "log"), (5, 6, "192.0.2.6"), "and loses nothing")
+
+    def test_what_came_under_an_earlier_name_goes_to_the_pool_whatever_it_is_called_now(
+        self,
+    ) -> None:
+        self.log((1, "192.0.2.1", "a", "s1", "--"))
+        self.rename("WORKER", {"a": "b"}, "b", keep=False)
+        self.log((2, "192.0.2.2", "a", "s1", "--"))
+        self.rename("WORKER", {"b": "c"}, "c", keep=False)
+        self.log((3, "192.0.2.3", "a", "s1", "--"), (4, "192.0.2.4", "b", "s1", "--"))
+        self.assertEqual(self.known("c", "log"), (1, 4, "192.0.2.4"))
+
+        # Given out in the publish that renames the pool once more.
+        self.rename("WORKER", {"c": "d"}, "d", "a", "b", keep=False)
+        self.assertEqual(self.known("d", "log"), (1, 4, "192.0.2.4"))
+        for name in ("a", "b"):
+            self.assertIsNone(self.known(name, "log"), name)
+
+    def test_two_pools_that_change_names_keep_their_own_times(self) -> None:
+        self.log((1, "192.0.2.1", "a", "s1", "--"), (2, "192.0.2.2", "b", "s1", "--"))
+        self.rename("WORKER", {"a": "b", "b": "a"}, "a", "b", keep=False)
+        self.rename("POLLER", {"a": "b", "b": "a"}, "a", "b", keep=True)
+        self.assertEqual(self.known("b", "log"), (1, 1, "192.0.2.1"))
+        self.assertEqual(self.known("a", "log"), (2, 2, "192.0.2.2"))
+        with self.connect("WEB") as connection:
+            found = db.read_pool_requests(connection, cluster=self.cluster)
+        self.assertEqual({name: len(known) for name, known in found.items()}, {"a": 1, "b": 1})
+
+        # One of them goes and its name comes back for a new pool.
+        self.rename("WORKER", {}, "a", keep=False)
+        self.assertEqual(self.known("b", "log"), (1, 1, "192.0.2.1"))
+
+    def test_a_name_that_passed_between_pools_in_one_publish_is_not_followed_on(self) -> None:
+        self.rename("WORKER", {"a": "b", "b": "c"}, "b", "c", keep=False)
+        self.log((3, "192.0.2.3", "a", "s1", "--"))
+        self.rename("WORKER", {}, "a", keep=False)
+        self.assertEqual(self.known("b", "log"), (3, 3, "192.0.2.3"))
+        self.assertIsNone(self.known("c", "log"))
+
+    def test_a_pool_that_gets_its_old_name_back_keeps_both_names_times(self) -> None:
+        self.log((1, "192.0.2.1", "a", "s1", "--"))
+        self.rename("WORKER", {"a": "b"}, "b", keep=False)
+        self.log((2, "192.0.2.2", "a", "s1", "--"), (3, "192.0.2.3", "b", "s1", "--"))
+        self.rename("WORKER", {"b": "a"}, "a", keep=False)
+        self.assertEqual(self.known("a", "log"), (1, 3, "192.0.2.3"))
 
     def test_two_pools_that_change_names_with_each_other_keep_their_own_times(self) -> None:
         self.log((5, "192.0.2.5", "a", "s1", "--"), (7, "192.0.2.7", "b", "s1", "--"))
@@ -10252,7 +10298,9 @@ class WhenAPoolWasLastAsked(unittest.TestCase):
                 self.connect(role) as connection,
                 self.assertRaises(psycopg.errors.InsufficientPrivilege),
             ):
-                connection.execute("select pool_last_request_follow('alpha', '{}', '{}', '{}')")
+                connection.execute(
+                    "select pool_last_request_follow('alpha', '{}', '{}', '{}', '{}')"
+                )
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")
@@ -10311,8 +10359,11 @@ class WhoADynamicBlockWouldHaveStopped(unittest.TestCase):
         log("192.0.2.8", [30] * 9)
         log("198.51.100.77", [30] * 9)
         log("2001:db8::7", [30] * 9)
-        # Four errors of the servers; HAProxy's own refusals and a 500 are none.
+        # Four errors of the servers and a request after them; HAProxy's own refusals and a
+        # 500 are none, and four errors nobody asks anything after have stopped nobody.
         log("203.0.113.1", [40, 41, 42, 43], status=404)
+        log("203.0.113.1", [44])
+        log("203.0.113.4", [40, 41, 42, 43], status=404)
         log("203.0.113.2", [40, 41, 42, 43], status=429, answered=-1)
         log("203.0.113.3", [40, 41, 42, 43], status=500)
         log("2001:db8:1::9", [50] * 8)
@@ -10374,6 +10425,7 @@ backends:
         self.assertEqual(
             [(row.address, row.errors) for row in found.addresses], [("203.0.113.1", 4)]
         )
+        self.assertEqual(found.addresses[0].at, self.noon + timedelta(seconds=44))
         self.assertEqual((found.by_requests, found.by_errors), (False, True))
         self.assertEqual(found.verdict, "1 address would have been blocked")
 

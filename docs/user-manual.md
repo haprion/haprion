@@ -2620,9 +2620,11 @@ means that nobody has, since the day beside it.
 
 What counts as a request:
 
-- one that got through to the proxy's servers, or would have if a server had been up. The maintenance page and a
-  proxy that only redirects count too;
-- not one that was refused, by an access rule, a limit, the WAF or a dynamic block;
+- one that got through to the proxy's servers, or would have if a server had been up. A proxy that only redirects
+  counts too;
+- not one that was refused, by an access rule, a limit, the WAF or a dynamic block, and not one that got the
+  maintenance page. A proxy that has been in maintenance for long is therefore on the list, also when somebody asks
+  for it;
 - not a health check;
 - one from a monitoring system does count, also when the proxy does not log it. A proxy that is watched through
   its address is therefore never on the list.

@@ -20,9 +20,9 @@ from unittest import mock
 from uuid import uuid4
 
 import yaml
-from haprion.generate import GeneratorError
+from haprion.generate import GeneratorError, runtime_backends
 from haprion.health_probe import Certificate
-from haprion.proxy_model import ModelError
+from haprion.proxy_model import ModelError, load_proxy
 
 from haprion_ui import auth, block_trial, db, editor_flow, health, objects
 from haprion_ui import editor as editor_module
@@ -1060,6 +1060,32 @@ class TheBlockCountedAgainstTheLog(EditorTestCase):
         self.assertRegex(
             page, r'<details class="form-group"[^>]* open>\s*<summary>.*?Dynamic blocking'
         )
+
+    def test_a_request_only_sent_elsewhere_is_not_counted(self) -> None:
+        document = SHOP.replace(
+            "routes:\n",
+            "routes:\n- path: /old\n  redirect: {location: https://www.example.com/}\n",
+        )
+        objects = objects_at(COMMIT, shop=document)
+        with mock.patch("haprion_ui.db.cluster_objects", side_effect=lambda _c, **_kw: [objects]):
+            _page, run = self.answer(
+                block_trial.Trial(since=self.AT), block_requests="300", block_for="30m"
+            )
+
+        self.assertEqual(len(runtime_backends(load_proxy("shop", document.encode()))), 2)
+        self.assertEqual(run.call_args.args[3], ["web"])
+
+    def test_a_proxy_that_only_redirects_is_not_called_unpublished(self) -> None:
+        document = (
+            SHOP[: SHOP.index("routes:")]
+            + "routes:\n- path: /\n  redirect: {location: https://www.example.com/}\n"
+        )
+        objects = objects_at(COMMIT, shop=document)
+        with mock.patch("haprion_ui.db.cluster_objects", side_effect=lambda _c, **_kw: [objects]):
+            page, run = self.answer(block_trial.Trial(), block_requests="300", block_for="30m")
+
+        run.assert_not_called()
+        self.assertIn("only redirects, and a redirected request is not counted", page)
 
     def test_a_form_the_engine_refuses_is_answered_in_its_words(self) -> None:
         page, run = self.answer(block_trial.Trial(), block_requests="many")

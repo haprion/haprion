@@ -20,9 +20,10 @@ came between the two. The first row a pool gets says since when it is counted.
 
 A renamed pool's rows are copied to its new name as the rename is written down
 (`pool_last_request_follow`): the old name may be given to another pool the day
-after. A name given out again starts with nothing, for the same reason. The old
-rows are read before any is written, since two pools may change names with each
-other in one publish.
+after. A name given out again starts with nothing, for the same reason, and what
+the nodes went on writing under it until the rename was deployed goes to the
+renamed pool. The old rows are read before any is written, since two pools may
+change names with each other in one publish.
 
 Revision ID: 0143
 Revises: 0142
@@ -141,37 +142,41 @@ create trigger pool_last_request_from_counters after insert on public.metric_bac
     for each statement execute function public.pool_last_request_from_counters();
 
 create function public.pool_last_request_follow(
-    of_cluster text, old_names text[], new_names text[], given_again text[]
+    of_cluster text, old_names text[], new_names text[], given_again text[], given_to text[]
 ) returns void
     language plpgsql security definer
     set search_path to 'pg_catalog', 'public'
     as $$
     declare
         moved pool_last_request[];
+        one pool_last_request;
     begin
         perform 1 from pool_last_request
           where cluster = of_cluster
-            and backend = any(old_names || new_names || given_again)
+            and backend = any(old_names || new_names || given_again || given_to)
           {IN_ORDER}, source
             for update;
-        select array_agg(row(one.cluster, pair.new_name, one.source, one.counted_from,
-                             one.after_at, one.last_at, one.client)::pool_last_request)
+        select array_agg(row(held.cluster, pair.new_name, held.source, held.counted_from,
+                             held.after_at, held.last_at, held.client)::pool_last_request)
           into moved
-          from pool_last_request as one
-          join unnest(old_names, new_names) as pair(old_name, new_name)
-            on pair.old_name = one.backend
-         where one.cluster = of_cluster;
+          from pool_last_request as held
+          join unnest(old_names || given_again, new_names || given_to)
+               as pair(old_name, new_name)
+            on pair.old_name = held.backend
+         where held.cluster = of_cluster;
         delete from pool_last_request
          where cluster = of_cluster and backend = any(new_names || given_again);
-        insert into pool_last_request as kept {COLUMNS}
-        select cluster, backend, source, counted_from, after_at, last_at, client
-          from unnest(moved)
-         {IN_ORDER}, source
-        {KEEP};
+        foreach one in array coalesce(moved, '{{}}') loop
+            insert into pool_last_request as kept {COLUMNS}
+            values (one.cluster, one.backend, one.source, one.counted_from, one.after_at,
+                    one.last_at, one.client)
+            {KEEP};
+        end loop;
     end;
     $$;
-revoke all on function public.pool_last_request_follow(text, text[], text[], text[]) from public;
-grant execute on function public.pool_last_request_follow(text, text[], text[], text[])
+revoke all on function public.pool_last_request_follow(text, text[], text[], text[], text[])
+    from public;
+grant execute on function public.pool_last_request_follow(text, text[], text[], text[], text[])
     to app_worker, app_poller;
 """  # noqa: S608 - literals of this file
 

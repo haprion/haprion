@@ -9,12 +9,18 @@ from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from haprion.version_history import comment_problem
 
-from haprion_ui import auth, db, handwritten, history, jobs, operations
+from haprion_ui import auth, db, handwritten, history, jobs, operations, regenerated
 from haprion_ui.access import admin_write_gate, current_session, forbidden_page
 from haprion_ui.config import Config
 from haprion_ui.db import AuthenticatedSession
 from haprion_ui.pending import handwritten_payload, publish_key
-from haprion_ui.reading import HANDWRITTEN_SOURCE, HISTORY_SOURCE, listed_clusters, read_source
+from haprion_ui.reading import (
+    HANDWRITTEN_SOURCE,
+    HISTORY_SOURCE,
+    REGENERATION_SOURCE,
+    listed_clusters,
+    read_source,
+)
 from haprion_ui.refusals import refusal_page
 from haprion_ui.templates import TEMPLATES
 
@@ -41,6 +47,8 @@ def build_router(config: Config) -> APIRouter:
         if cluster not in listed_clusters(request, config):
             return HTMLResponse("Not found", status_code=404)
         view = view_of(request, cluster)
+        _, rows = read_source(request, config, REGENERATION_SOURCE, cluster=cluster)
+        again = regenerated.build(cluster, next(iter(rows), None))
         versions = history_view(request, cluster)
         with request.app.state.pool.connection() as connection:
             running = jobs.in_flight(db.recent_jobs(connection), writes=config.management_writes)
@@ -60,6 +68,11 @@ def build_router(config: Config) -> APIRouter:
                 #
                 "current": versions is not None and versions.head_commit == view.head,
                 "ahead": versions.unpublished if versions is not None else 0,
+                #
+                # What the same publish changes besides the files (26-12-24):
+                # the configuration made again with the installed release.
+                #
+                "update": again.files_changed if again.state == "changed" else 0,
                 "running": running.get(cluster),
                 "demo_fixture": config.demo_fixture,
             },

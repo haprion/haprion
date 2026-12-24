@@ -198,7 +198,7 @@ cause: applying it publishes and deploys a version like any other. The cluster's
 that differ and the files, line by line. **Publish & deploy** there publishes only the regenerated
 configuration, with the country networks the published version carries, and deploys it. Nothing happens until you choose it, so the traffic is reloaded when you
 want it. If versions were saved after the published one, publishing carries them too, and the page says
-so. While changes are saved and waiting, the page offers no button: publishing those changes makes the
+so. While saved changes or files changed by hand wait, the page offers no button: publishing those makes the
 configuration again in the same version. The publish makes its own checks (the ports the nodes hold, and
 HAProxy's own check), so it can still refuse; a refusal for a certificate that does not cover a name says
 to publish from a terminal with `--allow-certificate-mismatch`. When the reading itself failed, the page says
@@ -212,8 +212,12 @@ For troubleshooting, `haprion-config-status -c <cluster> --diff` prints the same
 the files. Its **Review changes** button opens the page that shows the difference from the newest version, line by
 line. The comment is filled in with the file names; change it if you like. **Publish & deploy** publishes
 exactly those files and deploys them. If the files change after the page was opened, nothing is published
-and the page asks you to read it again. Only the files are published: saved changes stay saved, and the
-generated configuration is not made again.
+and the page asks you to read it again. Saved changes stay saved.
+
+The same publish makes the generated configuration again with the installed release, so after an upgrade the
+files and the update go out in one version, with one deploy. That is also why *Needs attention* shows one row
+for the cluster while files wait. When the generated configuration cannot be made again, for example because a
+certificate does not cover a name, the files are published without it, and the job says why.
 
 While files changed by hand wait, no other publish or revert goes through. *Versions* and the update page
 say so and link to the page instead of offering a button. Only the files' content counts: a changed file
@@ -7184,8 +7188,7 @@ says `Older than 3.5` in the dashboard's *Runtime* cell. Moving is `apt` on each
 
 The package reloads HAProxy, so open connections finish on the old process. Drain and maintenance stay.
 **The counters start over once on each node:** the two branches keep them in different formats. The node removes
-the old file, the interface shows the counters as not kept across a reload, and the next reload makes a new
-file.
+the old file and reloads HAProxy once more to get a new one. The figures are missing for that moment, not wrong.
 
 To go back, change `3.5` to `3.4` the same way and run `sudo apt install --allow-downgrades haproxy=<version>`,
 with the version `apt-cache policy haproxy` shows for 3.4.

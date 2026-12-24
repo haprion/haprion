@@ -6,9 +6,10 @@ configuration bytes, and this module turns them into a version on the far side.
 
 The rules are taken from `haprion-publish` and are semantic, not incidental:
 
-* only `core/` and `manual/` are replaced. `managed/` is written by the
-  application and is carried over from the previous version unchanged, so a
-  human publishing does not accidentally ship half-finished generated output
+* only `core/` and `manual/` are taken from the draft area. `managed/` is
+  written by the application: it is made again from the previous version, or
+  carried over from it, so a human publishing does not accidentally ship
+  half-finished generated output
 * the previous version is named by the caller and checked on the way in and
   again at the reference swap. If it moved in between - a concurrent publish or
   revert - nothing is written

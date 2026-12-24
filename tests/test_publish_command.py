@@ -151,6 +151,47 @@ class EndToEndTests(CallerFixture):
             self.assertIn("No node deployment has run", output)
             self.assertEqual(git(self.repo, "status", "--porcelain"), "")
 
+    def test_the_generated_configuration_made_again_is_said(self) -> None:
+        """26-12-24: the same version takes the files and what the installed release writes."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            policy_path = self.runtime(Path(raw))
+            self.with_network()
+            self.edit("core/haproxy.cfg", HAPROXY_CFG + b"  option httplog\n")
+
+            code, output = self.run_caller(policy_path, "-c", "alpha", "Added serverxyz")
+
+            self.assertEqual(code, 0, output)
+            self.assertIn("the generated configuration was made again, in this version", output)
+            self.assertIn(
+                "managed/manifest.json", git(self.repo, "ls-tree", "-r", "--name-only", "HEAD")
+            )
+            self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+
+    def test_unsaved_work_in_managed_is_left_alone_and_said(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy_path = self.runtime(Path(raw))
+            self.with_network()
+            mine = GENERATED + b"  # mine\n"
+            self.edit("managed/generated/1040-managed.cfg", mine)
+            self.edit("core/haproxy.cfg", HAPROXY_CFG + b"  option httplog\n")
+
+            code, output = self.run_caller(policy_path, "-c", "alpha", "Added serverxyz")
+
+            self.assertEqual(code, 0, output)
+            self.assertIn("could not be made again", output)
+            self.assertIn("managed/ in the draft area has unsaved changes", output)
+            self.assertIn("haprion-publish -c alpha --regenerate", output)
+            self.assertEqual((self.repo / "managed/generated/1040-managed.cfg").read_bytes(), mine)
+
+    def with_network(self) -> None:
+        self.edit(
+            "managed/network.yaml",
+            b"vips:\n  main:\n    address: 192.0.2.20\n    source: 192.0.2.25\ndefault_vip: main\n",
+        )
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "A network")
+
     def test_nothing_to_publish_is_said_plainly(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             policy_path = self.runtime(Path(raw))

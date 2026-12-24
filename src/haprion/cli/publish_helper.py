@@ -34,9 +34,9 @@ import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, BinaryIO, Protocol, TextIO
+from typing import Any, BinaryIO, NamedTuple, Protocol, TextIO
 
-from haprion import exit_codes, release_checks
+from haprion import advanced, exit_codes, handwritten, release_checks
 from haprion.candidate_validation import (
     DEFAULT_RUN_ROOT,
     DERIVED_LIMITS,
@@ -61,6 +61,8 @@ from haprion.config import (
     load_runtime_config,
 )
 from haprion.envelope import envelope, failure
+from haprion.git_command import GitError
+from haprion.git_command import git as _git
 from haprion.helper_protocol import (
     HelperProtocolError,
     HelperRequest,
@@ -70,6 +72,8 @@ from haprion.helper_protocol import (
     require_no_arguments,
     write_document,
 )
+from haprion.managed_publish import GENERATED_PREFIX, MANAGED_PREFIX
+from haprion.managed_remake import CannotRemake, made_again
 from haprion.release_install import (
     DEPLOYMENT_REQUIRED_AFTER_INSTALL,
     PUBLISH_GROUP,
@@ -82,10 +86,12 @@ from haprion.release_layout import (
     build_node_artifact,
     build_release_index,
 )
+from haprion.repo_health import unsaved_paths
 from haprion.repo_snapshot import (
     SNAPSHOT_PREFIXES,
     build_candidate_tree,
     commit_and_swap,
+    first_parent,
     read_tree_files,
     refresh_worktree_index,
     resolve_head,
@@ -103,8 +109,12 @@ from haprion.version_history import (
     comment_problem,
     count_versions,
     index_left_behind,
+    managed_left_behind,
+    request_id_of,
     request_names,
     version_message,
+    write_managed_beside_the_draft,
+    write_managed_out,
 )
 
 #
@@ -125,6 +135,38 @@ COMMIT_ID = re.compile(r"^[0-9a-f]{40}$")
 #
 
 TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+#
+# As much of a reason as the contract carries.
+#
+MAX_REASON = 2048
+
+type Remake = Callable[[Mapping[str, bytes]], Mapping[str, bytes] | None]
+"""The managed layer made again for a tree, None when it is current; raises `CannotRemake`."""
+
+
+class Refused(NamedTuple):
+    """One refusal, held until it is known whether it is the answer."""
+
+    code: str
+    message: str
+    exit_code: int
+    details: dict[str, Any] | None = None
+
+
+def not_written_out(repo: Path, commit: str, exc: GitError) -> str:
+    """Why a recorded version's files are not in the draft area, and what finishes it (B530, N2).
+
+    git refuses the write-out only when a file the version changes was changed
+    on disk too - in managed/, which the interface writes - and names it.
+    Running the request again finishes the version once that change is gone.
+    """
+
+    return (
+        f"version {count_versions(repo, commit)} was recorded, but its files could not be "
+        f"written out to the draft area: {exc}. A file the version changes in managed/ was "
+        f"changed on disk as well. Discard that change (sudo git -C {repo} checkout -- <file>), "
+        "then run the same request again to finish the version."
+    )
 
 
 def _repository_path(raw: str) -> str:
@@ -268,6 +310,8 @@ def _result(
     release: str | None = None,
     already_current: bool = False,
     review: FragmentReview = NOTHING_TO_REVIEW,
+    regenerated: bool = False,
+    regeneration_refused: str | None = None,
 ) -> dict[str, Any]:
     """The frozen `publish` result.
 
@@ -320,7 +364,28 @@ def _result(
             "changed": list(review.changed),
             "vanished": list(review.vanished),
         },
+        #
+        # Whether the version carries the generated configuration made again,
+        # and why it does not when it would have changed.
+        #
+        "regenerated": regenerated,
+        **(
+            {}
+            if regeneration_refused is None
+            else {"regeneration_refused": regeneration_refused[:MAX_REASON]}
+        ),
     }
+
+
+def _carried_a_remake(repo: Path, head: str, request_id: str) -> bool:
+    """Whether `head` is this request's own version and changed managed/: what a retry says of it."""
+
+    parent = first_parent(repo, head)
+    return (
+        parent is not None
+        and request_id_of(repo, head) == request_id
+        and bool(_git(repo, "diff", "--name-only", parent, head, "--", "managed").strip())
+    )
 
 
 def main(
@@ -437,6 +502,7 @@ def main(
                 change_owner=change_owner,
                 clock=clock,
                 refuse=refuse,
+                remake=lambda tree_files: made_again(policy, cluster, tree_files),
             )
 
     return guarded(refuse, under_the_lock, moved_code="base_version_changed")
@@ -458,10 +524,18 @@ def _publish(
     change_owner: ChangeOwner,
     clock: Callable[[], datetime],
     refuse: Refuse,
+    remake: Remake,
     operation: str = PUBLISH_OPERATION,
     named: Mapping[str, Any] | None = None,
 ) -> int:
     """The publish itself, with the cluster's lock already held.
+
+    When a handwritten file differs from the version, `remake` makes the
+    generated configuration again for the new files and the version carries it
+    (26-12-24): after an upgrade one publish and one deploy take both. When it
+    cannot be made, or the release with it would be refused, the files are
+    published with the generated configuration as it was, and the result says
+    why (`regeneration_refused`).
 
     `operation` and `named` are for the interface's publish of the same files
     (`changes_publish` with `handwritten`, B529): its answer is that
@@ -487,9 +561,17 @@ def _publish(
         )
 
     #
-    # 2. The candidate tree. managed/ is carried over from HEAD untouched.
+    # A version of handwritten files that stopped before its managed/ was
+    # written out is finished first: the draft's managed/ is the version
+    # before's, untouched.
     #
-    def sandboxed(tree_files: Mapping[str, bytes]) -> int | None:
+    if managed_left_behind(repo, head):
+        write_managed_out(repo, head)
+
+    #
+    # 2. The candidate tree, with managed/ as HEAD has it.
+    #
+    def sandboxed(tree_files: Mapping[str, bytes], *, remade: bool = False) -> Refused | None:
         """HAProxy's own check of these files in the sandbox; the refusal, or None."""
 
         candidate = candidate_from_files(build_node_artifact(tree_files), limits=DERIVED_LIMITS)
@@ -507,15 +589,69 @@ def _publish(
             request_id=request.request_id,
             validator=validator,
         )
-        if result.valid:
-            return None
-        return refuse(
-            "candidate_invalid",
-            "the HAProxy configuration is invalid. "
-            "No version was created and nothing was published.",
-            exit_codes.REFUSED,
-            {"diagnostics": result.diagnostics, "candidate_sha256": candidate.sha256},
+        generated = {
+            path.removeprefix(GENERATED_PREFIX): content.decode("utf-8", "replace")
+            for path, content in tree_files.items()
+            if path.startswith(GENERATED_PREFIX)
+        }
+        diagnostics, ignored = advanced.annotate(result.diagnostics, generated)
+        details = {"diagnostics": diagnostics, "candidate_sha256": candidate.sha256}
+        if not result.valid:
+            return Refused(
+                "candidate_invalid",
+                "the HAProxy configuration is invalid. "
+                "No version was created and nothing was published.",
+                exit_codes.REFUSED,
+                details,
+            )
+        if remade and ignored:
+            #
+            # A line of an object's advanced config HAProxy would ignore, which
+            # a publish of the generated configuration refuses
+            # (`managed_helper`). One already in the version is not this
+            # publish's to refuse.
+            #
+            return Refused(
+                "advanced_ignored",
+                "HAProxy would ignore a line of an object's advanced config: "
+                + ignored[0].split("parsing ", 1)[-1][:1500],
+                exit_codes.REFUSED,
+                details,
+            )
+        return None
+
+    def checked(tree_files: Mapping[str, bytes], *, remade: bool = False) -> Refused | None:
+        """What a publish of these files is refused for, in a publish's order; None when nothing is."""
+
+        #
+        # Before the sandbox, where HAProxy would refuse the same release in
+        # words that name neither the file nor the line (`stick_counters_problem`),
+        # and where it would start and serve while every traffic record went
+        # nowhere (`traffic_stream`). Both in `release_checks`.
+        #
+        early = release_checks.before_the_sandbox(
+            tree_files, cluster=request.cluster, config_path=str(cluster.config_path)
         )
+        if early is not None:
+            return Refused(early.code, early.message, exit_codes.BLOCKED)
+        refused = sandboxed(tree_files, remade=remade)
+        if refused is not None:
+            return refused
+        #
+        # After the sandbox, deliberately. A `core/haproxy.cfg` can be both stale
+        # and syntactically broken, and the broken half is the one that stops
+        # HAProxy from starting - reporting the cipher list first would hide it
+        # behind the smaller problem. Checked on the bytes about to be published,
+        # so a refusal describes what would have gone out - and before the commit,
+        # so a refusal leaves no version behind that a retry would then find
+        # unchanged and publish without asking again.
+        #
+        stale = release_checks.after_the_sandbox(
+            tree_files, cluster=request.cluster, config_path=str(cluster.config_path)
+        )
+        if stale is not None:
+            return Refused(stale.code, stale.message, exit_codes.BLOCKED)
+        return None
 
     snapshot = build_candidate_tree(repo, head, files)
     if snapshot.unchanged:
@@ -555,7 +691,7 @@ def _publish(
         if published is None or published.hash != head:
             refused = sandboxed(current_files)
             if refused is not None:
-                return refused
+                return refuse(*refused)
         #
         # The same policy as a change: an unchanged tree is how a retry
         # arrives, and it must not install what the first attempt refused.
@@ -598,6 +734,7 @@ def _publish(
                     release=str(installed.release),
                     already_current=installed.already_current,
                     review=_fragment_review(current_files),
+                    regenerated=_carried_a_remake(repo, head, request.request_id),
                 )
                 | dict(named or {}),
             ),
@@ -605,47 +742,51 @@ def _publish(
         )
 
     #
-    # 3. The artifact, derived here from the candidate tree - not received.
+    # 3. The generated configuration for these files, made again when it would
+    #    differ, and what is checked: that release first, and the one with the
+    #    generated configuration as it was only when that one cannot go out.
     #
-    published_files = read_tree_files(repo, snapshot.tree)
+    carried = snapshot
+    published_files = read_tree_files(repo, carried.tree)
+    not_remade: str | None = None
+    refused = None
+    managed: Mapping[str, bytes] | None = None
+    try:
+        managed = remake(published_files)
+    except CannotRemake as exc:
+        not_remade = str(exc)
+    if managed is not None and any(
+        path.startswith(MANAGED_PREFIX) for path in unsaved_paths(repo, *handwritten.LAYERS)
+    ):
+        #
+        # Writing a new managed/ out would meet somebody's edits there, which
+        # this path has always left alone and named.
+        #
+        managed = None
+        not_remade = "managed/ in the draft area has unsaved changes. Discard them first."
+    if managed is not None:
+        remade = build_candidate_tree(
+            repo, head, {**files, **managed}, prefixes=(*SNAPSHOT_PREFIXES, MANAGED_PREFIX)
+        )
+        remade_files = read_tree_files(repo, remade.tree)
+        refused = checked(remade_files, remade=True)
+        if refused is None:
+            snapshot, published_files = remade, remade_files
+        else:
+            not_remade = refused.message
+
+    #
+    # 4. The files with the generated configuration as it was. Refused as well,
+    #    the answer is the first refusal: it is about the release that is
+    #    wanted, and putting it right is enough.
+    #
+    if snapshot is carried:
+        alone = checked(published_files)
+        if alone is not None:
+            return refuse(*(refused or alone))
     artifact = build_node_artifact(published_files)
     index = build_release_index(published_files)
     candidate = candidate_from_files(artifact, limits=DERIVED_LIMITS)
-
-    #
-    # Before the sandbox, where HAProxy would refuse the same release in words
-    # that name neither the file nor the line (`stick_counters_problem`).
-    #
-    # And where HAProxy would start and serve while every traffic record went
-    # nowhere (`traffic_stream`). Both in `release_checks`.
-    #
-    early = release_checks.before_the_sandbox(
-        published_files, cluster=request.cluster, config_path=str(cluster.config_path)
-    )
-    if early is not None:
-        return refuse(early.code, early.message, exit_codes.BLOCKED)
-
-    #
-    # 4. Validation, in the sandbox, on exactly those bytes.
-    #
-    refused = sandboxed(published_files)
-    if refused is not None:
-        return refused
-
-    #
-    # After the sandbox, deliberately. A `core/haproxy.cfg` can be both stale and
-    # syntactically broken, and the broken half is the one that stops HAProxy
-    # from starting - reporting the cipher list first would hide it behind the
-    # smaller problem. Checked on the bytes about to be published, so a refusal
-    # describes what would have gone out - and before the commit, so a refusal
-    # leaves no version behind that a retry would then find unchanged and
-    # publish without asking again.
-    #
-    stale = release_checks.after_the_sandbox(
-        published_files, cluster=request.cluster, config_path=str(cluster.config_path)
-    )
-    if stale is not None:
-        return refuse(stale.code, stale.message, exit_codes.BLOCKED)
 
     #
     # 5. Only now is a version recorded, and only if nobody moved the branch
@@ -658,7 +799,15 @@ def _publish(
         parent=head,
         message=version_message(comment, request.request_id, names),
     )
-    refresh_worktree_index(repo, commit)
+    if snapshot is carried:
+        refresh_worktree_index(repo, commit)
+    else:
+        try:
+            write_managed_beside_the_draft(repo, carried.tree, commit)
+        except GitError as exc:
+            return refuse(
+                "publish_incomplete", not_written_out(repo, commit, exc), exit_codes.BLOCKED
+            )
 
     #
     # 6. Install the release the nodes fetch, named by the commit.
@@ -699,6 +848,8 @@ def _publish(
                 release=str(installed.release),
                 already_current=installed.already_current,
                 review=_fragment_review(published_files),
+                regenerated=snapshot is not carried,
+                regeneration_refused=not_remade,
             )
             | dict(named or {}),
         ),

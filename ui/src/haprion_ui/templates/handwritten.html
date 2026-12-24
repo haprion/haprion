@@ -26,6 +26,7 @@
 {% else %}
 <article class="cluster-card">
   <header class="cluster-header"><div class="cluster-identity"><span class="status-orb status-warning" aria-hidden="true"></span><div><h3>Handwritten changes in {{ view.cluster }} are not published</h3></div></div></header>
+  {% if update %}<p class="table-note">Publishing also applies the update: {{ update }} generated file{{ ' changes' if update == 1 else 's change' }}, in the same version. <a href="/history/{{ view.cluster }}/regenerated">Review generated changes</a></p>{% endif %}
   {% if ahead %}<p class="table-note">Publishing also carries the {{ ahead }} version{{ '' if ahead == 1 else 's' }} saved after the published one.</p>{% endif %}
   {% if view.changes and view.changes.files %}
   <section class="version-changes" aria-label="Handwritten changes in {{ view.cluster }}">

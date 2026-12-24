@@ -83,7 +83,17 @@
           "additionalProperties": true
         },
         "deployment_required": { "type": "boolean" },
-        "next_command": { "type": ["string", "null"], "maxLength": 1024 }
+        "next_command": { "type": ["string", "null"], "maxLength": 1024 },
+        "regenerated": {
+          "description": "Whether the version also carries the generated configuration made again with the installed product. Absent from an older release, which never did.",
+          "type": "boolean"
+        },
+        "regeneration_refused": {
+          "description": "Why the files were published with the generated configuration as it was, when it could not be made again or the release with it was refused. Absent otherwise.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
       },
       "additionalProperties": true
     }

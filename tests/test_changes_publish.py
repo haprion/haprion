@@ -15,7 +15,7 @@ from unittest import mock
 
 import yaml
 
-from haprion import exit_codes, geo, managed_publish, server_names
+from haprion import exit_codes, geo, managed_publish, managed_remake, server_names
 from haprion.candidate_validation import ValidationResult
 from haprion.cert_inventory import NO_COVERAGE, Coverage
 from haprion.cli import changes_publish
@@ -292,7 +292,7 @@ class ChangesPublishTests(ObjectsPublishFixture):
                 with (
                     mock.patch.object(changes_publish, "coverage_for", return_value=NO_COVERAGE),
                     mock.patch.object(
-                        changes_publish, "managed_files", wraps=managed_publish.managed_files
+                        managed_remake, "managed_files", wraps=managed_publish.managed_files
                     ) as built,
                 ):
                     code, _document, err = self.publish(policy, self.changes(**parts))

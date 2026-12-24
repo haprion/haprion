@@ -18,9 +18,10 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from haprion import handwritten, repo_health
+from haprion import handwritten, managed_remake, repo_health
 from haprion.candidate_validation import ValidationResult
-from haprion.cli import changes_publish
+from haprion.cli import changes_publish, publish_helper
+from haprion.config import ConfigError
 from tests.contract_schema import assert_contract
 from tests.test_changes_publish_objects import REQUEST_ID, ObjectsPublishFixture, proxy
 from tests.test_publish_helper import HAPROXY_CFG, Recorder, git
@@ -85,7 +86,6 @@ class PublishingTheHandwrittenFiles(HandwrittenFixture):
             policy = self.runtime(Path(raw))
             self.seed()
             before = git(self.repo, "rev-parse", "HEAD")
-            managed_before = git(self.repo, "rev-parse", f"{before}:managed")
             (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
 
             code, document, _err = self.publish_while(policy, self.hand_request())
@@ -103,9 +103,13 @@ class PublishingTheHandwrittenFiles(HandwrittenFixture):
                 git(self.repo, "show", f"{head}:core/haproxy.cfg") + "\n", EDITED.decode()
             )
             #
-            # managed/ is the version's own, untouched, as the terminal's publish carries it.
+            # The generated configuration made again is in the same version, and in the draft.
             #
-            self.assertEqual(git(self.repo, "rev-parse", f"{head}:managed"), managed_before)
+            self.assertTrue(result["regenerated"])
+            self.assertNotIn("regeneration_refused", result)
+            self.assertIn(
+                "managed/manifest.json", git(self.repo, "diff", "--name-only", before, head)
+            )
             self.assertEqual(
                 git(self.repo, "log", "-1", "--format=%s"), "Handwritten changes: core/haproxy.cfg"
             )
@@ -290,7 +294,7 @@ class APublishStoppedBeforeItMovedTheIndex(HandwrittenFixture):
             request = self.hand_request()
             first, document, _err = self.publish_while(policy, request)
             self.assertEqual(first, 0, document)
-            git(self.repo, "reset", "-q", "--mixed", "HEAD~1")
+            git(self.repo, "read-tree", "HEAD~1")
             self.assertIn("?? core/conf.d/0020-new.cfg", git(self.repo, "status", "--porcelain"))
             request.seek(0)
 
@@ -298,6 +302,193 @@ class APublishStoppedBeforeItMovedTheIndex(HandwrittenFixture):
 
             self.assertEqual(code, 0, document)
             self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+
+
+class TheGeneratedConfigurationGoesWithTheFiles(HandwrittenFixture):
+    """26-12-24: after an upgrade, the files and what the new version generates were two deploys."""
+
+    def publish_hand(self, policy: Path, *, during: Any = None, **overrides: object) -> Any:
+        code, document, _err = self.publish_while(policy, self.hand_request(**overrides), during)
+        self.assertEqual(code, 0, document)
+        return assert_contract("haprion-changes-publish", json.dumps(document))["result"]
+
+    def managed_of(self, commit: str) -> str:
+        return git(self.repo, "rev-parse", f"{commit}:managed")
+
+    def test_a_regeneration_afterwards_has_nothing_left_to_change(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+            published = self.publish_hand(policy)
+
+            request = json.loads(self.request(regenerate=True).getvalue())
+            del request["parameters"]["objects"]
+            code, document, _err = self.publish_objects(
+                policy, io.BytesIO(json.dumps(request).encode())
+            )
+
+            self.assertEqual(code, 0, document)
+            self.assertFalse(document["result"]["changed"])
+            self.assertEqual(document["result"]["hash"], published["hash"])
+
+    def test_a_current_generated_configuration_is_carried_as_it_is(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+            first = self.publish_hand(policy)["hash"]
+            (self.repo / "core/haproxy.cfg").write_bytes(HAPROXY_CFG)
+
+            second = self.publish_hand(policy)
+
+            self.assertFalse(second["regenerated"])
+            self.assertNotIn("regeneration_refused", second)
+            self.assertEqual(self.managed_of(second["hash"]), self.managed_of(first))
+
+    def test_one_that_cannot_be_made_leaves_the_files_to_be_published_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            before = git(self.repo, "rev-parse", "HEAD")
+            (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+
+            with mock.patch.object(
+                managed_remake, "managed_files", side_effect=ConfigError("shop has no certificate")
+            ):
+                result = self.publish_hand(policy)
+
+            self.assertFalse(result["regenerated"])
+            self.assertEqual(result["regeneration_refused"], "shop has no certificate")
+            self.assertEqual(self.managed_of(result["hash"]), self.managed_of(before))
+            self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+
+    def test_one_haproxy_refuses_leaves_the_files_to_be_published_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            before = git(self.repo, "rev-parse", "HEAD")
+            (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+
+            result = self.answered(policy, lambda root: not self.remade(root))
+
+            self.assertEqual(self.verdicts, [False, True])
+            self.assertFalse(result["result"]["regenerated"])
+            self.assertIn("invalid", result["result"]["regeneration_refused"])
+            self.assertEqual(self.managed_of("HEAD"), self.managed_of(before))
+
+    def test_files_haproxy_refuses_either_way_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            before = git(self.repo, "rev-parse", "HEAD")
+            (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+
+            refused = self.answered(policy, lambda _root: False)
+
+            self.assertEqual(refused["error"]["code"], "candidate_invalid")
+            self.assertEqual(git(self.repo, "rev-parse", "HEAD"), before)
+
+    def remade(self, candidate: Path) -> bool:
+        """Whether the candidate carries a generated file the seeded version did not have."""
+
+        return any(path.name == "1000-frontends.cfg" for path in candidate.rglob("*.cfg"))
+
+    def answered(self, policy: Path, verdict: Any) -> Any:
+        """The document of a publish whose sandbox says `verdict` of each candidate."""
+
+        self.verdicts: list[bool] = []
+
+        def validator(candidate: Path, _request_id: str) -> ValidationResult:
+            self.verdicts.append(verdict(candidate))
+            return ValidationResult(valid=self.verdicts[-1], diagnostics="candidate output")
+
+        out = io.StringIO()
+        changes_publish.main(
+            [],
+            policy_path=policy,
+            run_root=self.run_root,
+            lock_root=self.lock_root,
+            blocklist_definitions=self.blocklist_definitions,
+            input_stream=self.hand_request(),
+            output_stream=out,
+            error_stream=io.StringIO(),
+            require_secure=False,
+            require_root=False,
+            validator=validator,
+            group=grp.getgrgid(os.getgid()).gr_name,
+            change_owner=Recorder(),
+        )
+        return json.loads(out.getvalue())
+
+    def test_a_file_changed_during_the_publish_stays_beside_the_new_generated_files(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+            later = EDITED + b"# later\n"
+
+            result = self.publish_hand(
+                policy, during=lambda: (self.repo / "core/haproxy.cfg").write_bytes(later)
+            )
+
+            self.assertTrue(result["regenerated"])
+            self.assertEqual((self.repo / "core/haproxy.cfg").read_bytes(), later)
+            self.assertEqual(git(self.repo, "status", "--porcelain"), "M core/haproxy.cfg")
+
+    def stopped(self, policy: Path, *, written: tuple[str, ...] = ()) -> tuple[io.BytesIO, str]:
+        """A publish that recorded its version and stopped with only `written` of managed/ out."""
+
+        (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+        (self.repo / "core/conf.d").mkdir(parents=True, exist_ok=True)
+        (self.repo / "core/conf.d/0020-new.cfg").write_text("frontend extra\n", encoding="utf-8")
+        request = self.hand_request()
+        with mock.patch.object(publish_helper, "write_managed_beside_the_draft"):
+            code, document, _err = self.publish_while(policy, request)
+        self.assertEqual(code, 0, document)
+        head = git(self.repo, "rev-parse", "HEAD")
+        for path in written:
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((git(self.repo, "show", f"{head}:{path}") + "\n").encode())
+        self.assertNotEqual(git(self.repo, "status", "--porcelain", "--", "managed"), "")
+        request.seek(0)
+        return request, head
+
+    def test_a_publish_stopped_before_managed_was_written_out_is_finished(self) -> None:
+        for written in ((), ("managed/generated/1000-frontends.cfg",)):
+            for finisher in ("the same request", "another publish"):
+                with (
+                    self.subTest(finisher, written=written),
+                    tempfile.TemporaryDirectory() as raw,
+                ):
+                    policy = self.runtime(Path(raw))
+                    self.seed()
+                    request, head = self.stopped(policy, written=written)
+
+                    if finisher == "the same request":
+                        code, document, _err = self.publish_while(policy, request)
+                        self.assertTrue(document["result"]["regenerated"], document)
+                        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+                    else:
+                        code, document, _err = self.publish_objects(policy, self.request())
+
+                    self.assertEqual(code, 0, document)
+                    self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+
+    def test_a_person_s_edit_in_managed_is_never_taken_for_the_stopped_publish(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            request, _head = self.stopped(policy)
+            edited = self.repo / "managed/network.yaml"
+            edited.write_bytes(edited.read_bytes() + b"# mine\n")
+            kept = edited.read_bytes()
+
+            code, document, _err = self.publish_while(policy, request)
+
+            self.assertEqual((code, document["error"]["code"]), (75, "dirty_worktree"))
+            self.assertEqual(edited.read_bytes(), kept)
 
 
 class ADraftThatCannotBeRead(HandwrittenFixture):

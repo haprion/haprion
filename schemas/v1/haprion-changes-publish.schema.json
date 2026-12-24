@@ -46,6 +46,16 @@
             }
           }
         },
+        "regenerated": {
+          "description": "For a publish of the files written by hand: whether the version also carries the generated configuration made again with the installed product.",
+          "type": "boolean"
+        },
+        "regeneration_refused": {
+          "description": "For a publish of the files written by hand: why the generated configuration went out as it was, when it could not be made again or the release with it was refused. Absent otherwise.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
         "checked_only": {
      "description": "True for a check: everything was asked and nothing was written, so no version or release exists for it.",
      "type": "boolean"

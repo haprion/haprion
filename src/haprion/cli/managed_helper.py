@@ -41,6 +41,7 @@ from haprion.candidate_validation import (
 )
 from haprion.cli import publish_helper
 from haprion.cli.helper_guard import guarded
+from haprion.cli.publish_helper import not_written_out
 from haprion.cluster_lock import hold
 from haprion.config import Cluster, ConfigError, PathPolicy, load_policy, load_runtime_config
 from haprion.envelope import envelope, failure
@@ -81,10 +82,12 @@ from haprion.version_history import (
     MAX_COMMENT_BYTES,
     comment_problem,
     count_versions,
+    managed_left_behind,
     recorded_on,
     request_names,
     stopped_before_the_files,
     version_message,
+    write_managed_out,
     write_out,
 )
 
@@ -136,6 +139,8 @@ class Change:
     snapshot, or raises `Refusal`. It is not called on a retry: the request's
     own version already holds what it asked for, and asking again is not always
     a no-op - a removal asked twice is a removal of something that is gone.
+    For a publish of handwritten files it is `publish_helper.Remake`: given the
+    tree with the new files, None when its generated configuration is current.
 
     `named` is added to the result, for a helper whose version is worth naming
     in more words than a hash. `on_retry` adds what `apply` would have named
@@ -145,7 +150,7 @@ class Change:
 
     expected_head: str
     comment: str
-    apply: Callable[[Mapping[str, bytes]], Mapping[str, bytes]]
+    apply: Callable[[Mapping[str, bytes]], Mapping[str, bytes] | None]
     named: Mapping[str, Any] = field(default_factory=dict)
     on_retry: Callable[[], Mapping[str, Any]] | None = None
     check: bool = False
@@ -243,22 +248,6 @@ def handwritten_waiting(cluster: str, found: tuple[handwritten.Pending, ...], *,
         f"{'is' if one else 'are'} not published: {handwritten.listed_paths(found)}. Publish "
         f"{'it' if one else 'them'} first, on the page Handwritten changes or with "
         f'haprion-publish -c {cluster} "<comment>", before {doing}.'
-    )
-
-
-def not_written_out(repo: Path, commit: str, exc: GitError) -> str:
-    """Why a recorded version's files are not in the draft area, and what finishes it (B530, N2).
-
-    git refuses the write-out only when a file the version changes was changed
-    on disk too - in managed/, which the interface writes - and names it.
-    Running the request again finishes the version once that change is gone.
-    """
-
-    return (
-        f"version {count_versions(repo, commit)} was recorded, but its files could not be "
-        f"written out to the draft area: {exc}. A file the version changes in managed/ was "
-        f"changed on disk as well. Discard that change (sudo git -C {repo} checkout -- <file>), "
-        "then run the same request again to finish the version."
     )
 
 
@@ -497,8 +486,11 @@ def _publish(
     # A stopped version is asked whatever the files show: one that changed
     # core/ would otherwise read as a hand edit to the reader (B530).
     #
-    if (dirty and retry and _only_managed(dirty)) or (
-        unsaved_paths(repo) and stopped_before_the_files(repo, head)
+    of_handwritten = bool(dirty) and managed_left_behind(repo, head)
+    if (
+        of_handwritten
+        or (dirty and retry and _only_managed(dirty))
+        or (unsaved_paths(repo) and stopped_before_the_files(repo, head))
     ):
         #
         # The run stopped between its commit and writing the worktree out, so
@@ -525,7 +517,13 @@ def _publish(
         # leaves the refusal below.
         #
         parent = first_parent(repo, head)
-        if parent is not None:
+        if of_handwritten:
+            #
+            # A publish of handwritten files has them in the draft already;
+            # only its managed/ was left (26-12-24).
+            #
+            write_managed_out(repo, head)
+        elif parent is not None:
             try:
                 write_out(repo, parent, head)
             except GitError as exc:
@@ -565,6 +563,8 @@ def _publish(
             except Refusal as exc:
                 return refuse(exc.code, str(exc), exc.exit_code)
             named = dict(change.named)
+            if managed is None:
+                raise AssertionError("only a publish of handwritten files may have nothing to make")
             snapshot = build_candidate_tree(
                 repo, head, managed, prefixes=(MANAGED_PREFIX,), objects=scratch
             )
@@ -765,9 +765,10 @@ def _publish_handwritten(
     Read here, as root, with the reader the terminal's command uses, and taken
     only while they are still the files the page showed (`change.handwritten`).
     From there it is the terminal's publish itself (`publish_helper._publish`):
-    `managed/` carried over from the version untouched, the same sandbox and
-    checks, and afterwards only the index moved - a file written again during
-    the publish stays in the draft area as a change of its own, never erased.
+    the generated configuration made again for these files (`change.apply`) or
+    carried over as it was, the same sandbox and checks, and afterwards only
+    `managed/` written out - a file written again during the publish stays in
+    the draft area as a change of its own, never erased.
     """
 
     repo = cluster.config_path
@@ -777,6 +778,8 @@ def _publish_handwritten(
     )
     if head != change.expected_head and not retry:
         return refuse("expected_target_changed", words.moved, exit_codes.BLOCKED)
+    if managed_left_behind(repo, head, own=retry):
+        write_managed_out(repo, head)
     dirty = outside_layers(repo)
     if dirty:
         return refuse(
@@ -832,6 +835,7 @@ def _publish_handwritten(
         change_owner=change_owner,
         clock=clock,
         refuse=refuse,
+        remake=change.apply,
         operation=words.operation,
         named={
             **change.named,

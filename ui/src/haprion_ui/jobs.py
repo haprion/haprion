@@ -1153,6 +1153,19 @@ def fragment_note(job: Job) -> str | None:
     )
 
 
+def not_remade_note(job: Job) -> str | None:
+    """Why a publish of handwritten files left the generated configuration as it was (26-12-24)."""
+
+    if job.operation != "changes_publish" or not isinstance(job.result, dict):
+        return None
+    envelope = publish_answer(job.result)
+    body = envelope.get("result") if envelope is not None else None
+    why = body.get("regeneration_refused") if isinstance(body, dict) else None
+    if not isinstance(why, str) or not why:
+        return None
+    return f"Published without the update: {why.rstrip('.')}."
+
+
 def unchecked_note(job: Job) -> str | None:
     """Nodes the publish could not ask about what an object now needs (W05), in the engine's words."""
 
@@ -1412,7 +1425,12 @@ def _view(
                 or publication_note(job)
                 or " ".join(
                     note
-                    for note in (unresolved_note(job), unchecked_note(job), fragment_note(job))
+                    for note in (
+                        unresolved_note(job),
+                        unchecked_note(job),
+                        not_remade_note(job),
+                        fragment_note(job),
+                    )
                     if note
                 )
                 or distribution_note(job),

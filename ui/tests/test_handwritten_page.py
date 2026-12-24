@@ -10,6 +10,7 @@ from unittest import mock
 from uuid import uuid4
 
 from haprion_ui import attention, auth, db, handwritten, operations
+from tests.test_attention import regeneration
 from tests.test_history import reading
 from tests.test_login import LoginTestCase, configuration
 
@@ -118,6 +119,22 @@ class TheView(LoginTestCase):
         )
 
 
+class TheDashboardAsksForOneThing(LoginTestCase):
+    def test_the_files_row_stands_for_the_update_too(self) -> None:
+        client = self.client(replace(configuration(), clusters=("alpha",)))
+        self.sign_in(client)
+        update = "Publish &amp; deploy to apply the update"
+        for waiting in ([], [handwritten_row()]):
+            with (
+                self.subTest(waiting=bool(waiting)),
+                mock.patch("haprion_ui.db.cluster_regeneration", return_value=[regeneration()]),
+                mock.patch("haprion_ui.db.cluster_handwritten", return_value=waiting),
+            ):
+                text = client.get("/").text
+                self.assertEqual(update in text, not waiting)
+                self.assertEqual("Handwritten changes not published" in text, bool(waiting))
+
+
 class ThePage(LoginTestCase):
     def page(
         self,
@@ -161,6 +178,23 @@ class ThePage(LoginTestCase):
         self.assertIn(f'name="fingerprint" value="{FINGERPRINT}"', text)
         self.assertIn(f'name="expected_head" value="{HEAD}"', text)
         self.assertIn(BUTTON, text)
+
+    def test_the_update_the_same_publish_applies_is_said_and_linked(self) -> None:
+        """26-12-24: one publish and one deploy take the files and the update."""
+
+        for files, words in ((1, "1 generated file changes"), (3, "3 generated files change")):
+            again = regeneration(files_changed=files)
+            with (
+                self.subTest(files),
+                mock.patch("haprion_ui.db.cluster_regeneration", return_value=[again]),
+            ):
+                text = self.page(handwritten_row()).text
+                self.assertIn(f"Publishing also applies the update: {words}", text)
+                self.assertIn('href="/history/alpha/regenerated"', text)
+        with mock.patch(
+            "haprion_ui.db.cluster_regeneration", return_value=[regeneration(outcome="unchanged")]
+        ):
+            self.assertNotIn("applies the update", self.page(handwritten_row()).text)
 
     def test_a_reader_reads_the_difference_and_has_no_button(self) -> None:
         text = self.page(handwritten_row(), role="reader").text
@@ -321,7 +355,7 @@ class TheRegeneratedPageWaits(LoginTestCase):
                 follow_redirects=False,
             )
 
-        self.assertIn('<a href="/history/alpha/handwritten">Handwritten changes</a>', text)
+        self.assertIn('<a href="/history/alpha/handwritten">Publishing them</a>', text)
         self.assertNotIn(REGENERATE, text)
         self.assertEqual(answer.status_code, 400)
         self.assertIn("Changed by hand and not published", answer.text)
@@ -402,3 +436,23 @@ class TheReviewFixes(LoginTestCase):
         self.assertIsNone(
             jobs.fragment_note(job(state="done", operation="changes_publish", result={}))
         )
+
+    def test_an_update_the_publish_left_out_is_said_with_its_reason(self) -> None:
+        from haprion_ui import jobs
+        from tests.test_job_page import job
+
+        def note(**result: object) -> str | None:
+            return jobs.not_remade_note(
+                job(
+                    state="done",
+                    operation="changes_publish",
+                    result={"outcome": "done", "result": result},
+                )
+            )
+
+        self.assertEqual(
+            note(regenerated=False, regeneration_refused="shop has no certificate."),
+            "Published without the update: shop has no certificate.",
+        )
+        self.assertIsNone(note(regenerated=True))
+        self.assertIsNone(note(regenerated=False))

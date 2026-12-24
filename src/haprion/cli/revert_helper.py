@@ -102,12 +102,14 @@ from haprion.repo_snapshot import (
 from haprion.status_collect import read_target
 from haprion.version_history import (
     count_versions,
+    managed_left_behind,
     recent_versions,
     request_names,
     restore_worktree,
     stopped_before_the_files,
     version_commit,
     version_message,
+    write_managed_out,
 )
 
 #
@@ -402,6 +404,8 @@ def _revert(
         # 26-10-30, D3).
         #
         restore_worktree(repo, head)
+    elif managed_left_behind(repo, head):
+        write_managed_out(repo, head)
     dirty = outside_layers(repo)
     if dirty:
         return refuse(

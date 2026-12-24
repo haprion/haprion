@@ -852,8 +852,11 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
         items += attention.from_blocklists(blocklist_rows, blocklist_states, now=now)
         items += attention.from_blocklist_timer(blocklist_rows, blocklist_states, now=now)
         items += attention.from_virtual_patching(db.vpatch_state(connection), now=now)
-        items += attention.from_regeneration(regeneration_rows)
-        items += attention.from_handwritten(handwritten_rows)
+        by_hand = attention.from_handwritten(handwritten_rows)
+        items += attention.from_regeneration(
+            regeneration_rows, waiting={item.cluster for item in by_hand if item.cluster}
+        )
+        items += by_hand
         if config.traffic_logs.enabled:
             items += attention.from_waf(
                 waf_not_working(waf_objects_read, config, connection, clusters),

@@ -1160,6 +1160,13 @@ class WhatPublishingAgainWouldChange(unittest.TestCase):
         )
         self.assertEqual(item.severity, "warning")
 
+    def test_a_cluster_whose_handwritten_files_wait_has_that_row_alone(self) -> None:
+        """26-12-24: their publish applies the update too, and two rows asked for one thing."""
+
+        rows = [regeneration(), regeneration("beta"), regeneration("gamma", outcome="refused")]
+        items = attention.from_regeneration(rows, waiting={"alpha", "gamma"})
+        self.assertEqual([item.cluster for item in items], ["beta"])
+
     def test_a_long_refusal_is_cut_to_one_line(self) -> None:
         (item,) = attention.from_regeneration([regeneration(outcome="refused", message="x" * 1000)])
 

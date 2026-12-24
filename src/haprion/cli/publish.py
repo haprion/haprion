@@ -12,9 +12,10 @@ helper reads the repository again on its own.
 What is sent is the draft area's `core/` and `manual/`, chosen exactly the way
 the shell path chose them: `git ls-files --cached --others --exclude-standard`,
 so `.gitignore` still keeps a stray swap file or `.orig` out of a version.
-`managed/` is not sent; it belongs to the application and is carried over from
-the current version by the helper. Changes there are reported rather than
-silently dropped.
+`managed/` is not sent; it belongs to the application, and the helper makes its
+generated configuration again for the new files, or carries it over from the
+current version when it cannot. Changes there are reported rather than silently
+dropped.
 
 `expected_head` is measured here and checked there. If the repository moves in
 between - a concurrent publish, a revert - the helper refuses and no version is
@@ -162,7 +163,7 @@ def _report_managed(repo: Path, writer: TextIO) -> None:
         writer.write(
             "NOTE: the following changes in managed/ are NOT part of this version:\n"
             f"{changed}\n"
-            "managed/ is published by the application; this path publishes core/ and manual/.\n\n"
+            "managed/ is written by the application; this path takes core/ and manual/ from here.\n\n"
         )
 
 
@@ -361,13 +362,25 @@ def main(
         return 0
 
     _say_what_the_promise_misses(writer, result)
+    not_remade = result.get("regeneration_refused")
+    if not_remade:
+        writer.write(
+            "NOTE: the generated configuration went out as it was; it could not be made again\n"
+            f"with the installed version: {not_remade}\n"
+            f"Once that is put right: haprion-publish -c {cluster_id} --regenerate\n\n"
+        )
     writer.write(
         "HAProxy configuration OK.\n\n"
         f"Cluster '{cluster_id}' is published.\n\n"
         f"  Version:  {result['version']}\n"
         f"  Hash:     {result['hash']}\n"
-        f"  Release:  {result['release']}\n\n"
-        "No node deployment has run. Bring the nodes into step with:\n\n"
+        f"  Release:  {result['release']}\n"
+        + (
+            "  Update:   the generated configuration was made again, in this version\n"
+            if result.get("regenerated")
+            else ""
+        )
+        + "\nNo node deployment has run. Bring the nodes into step with:\n\n"
         f"  {result['next_command']}\n"
     )
     return 0

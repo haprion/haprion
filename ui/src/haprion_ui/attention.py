@@ -1153,17 +1153,22 @@ def regeneration_changes(rows: Iterable[Any]) -> frozenset[str]:
     )
 
 
-def from_regeneration(rows: Iterable[Any]) -> list[Item]:
+def from_regeneration(rows: Iterable[Any], *, waiting: Collection[str] = ()) -> list[Item]:
     """Clusters where publishing again would change the files, or would be refused (0.99.11, B614).
 
     Only from a reading that was made: a failed one says nothing, and neither
     does an answer of unchanged or unpublished.
+
+    Nor does a cluster in `waiting`, whose files changed by hand are listed
+    (`from_handwritten`): their publish comes first and applies the update in
+    the same version, so two rows asked for one thing (26-12-24). What it
+    could not apply is a row again once the files are published.
     """
 
     items: list[Item] = []
     for row in sorted(rows, key=lambda reading: reading.cluster):
         result = row.result
-        if row.outcome != "done" or not isinstance(result, Mapping):
+        if row.cluster in waiting or row.outcome != "done" or not isinstance(result, Mapping):
             continue
         outcome = result.get("outcome")
         #

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import pwd
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -287,6 +288,81 @@ def stopped_before_the_files(repo: Path, head: str) -> bool:
     """
 
     return request_id_of(repo, head) is not None and left_at_parent(repo, head)
+
+
+def _differs(repo: Path, commit: str) -> set[str]:
+    """The draft area's files that are not `commit`'s: changed, gone or added, whatever the index says.
+
+    Read through an index of our own: git compares files with a version by way
+    of the index, and the one in the repository is what a stopped run leaves
+    behind.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="haproxy-draft-index-") as work:
+        env = {
+            **{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
+            "GIT_INDEX_FILE": str(Path(work) / "index"),
+        }
+        _git(repo, "read-tree", commit, env=env)
+        #
+        # Compared by content; it exits non-zero when a file differs, which is
+        # what is read below.
+        #
+        _git(repo, "update-index", "-q", "--refresh", env=env, allow_failure=True)
+        found = _git(repo, "diff-files", "-z", "--name-only", env=env)
+        found += _git(repo, "ls-files", "-z", "--others", "--exclude-standard", env=env)
+    return {path for path in found.decode("utf-8", "surrogateescape").split("\0") if path}
+
+
+def managed_left_behind(repo: Path, head: str, *, own: bool = False) -> bool:
+    """Whether a publish of handwritten files recorded `head` and stopped before managed/.
+
+    Such a version carries the generated configuration made again (26-12-24):
+    `core/` and `manual/` were in the draft area already, and managed/ is
+    written out last. Each file there is then the version before's or
+    `head`'s, so writing `head`'s out can lose nothing. The other layers have
+    to be `head`'s: a version that changed them and was not written out at all
+    is `stopped_before_the_files`. With `own` the caller knows `head` as the
+    handwritten publish it is finishing, and a file changed by hand since is
+    left for its own publish.
+    """
+
+    if (
+        _is_bare(repo)
+        or not _git(repo, "status", "--porcelain", "--", "managed").strip()
+        or request_id_of(repo, head) is None
+    ):
+        return False
+    parents = _git(repo, "rev-list", "--parents", "-n", "1", head).decode().split()
+    if len(parents) != 2:
+        return False
+    differs = _differs(repo, head)
+    managed = {path for path in differs if path.startswith("managed/")}
+    return (own or managed == differs) and not managed & _differs(repo, parents[1])
+
+
+def write_managed_out(repo: Path, head: str) -> None:
+    """The draft's managed/ as `head` has it, for `managed_left_behind`, and the index with it."""
+
+    _git(repo, "restore", f"--source={head}", "--staged", "--worktree", "--", "managed")
+    _git(repo, "reset", "--quiet", "--mixed", head)
+
+
+def write_managed_beside_the_draft(repo: Path, carried: str, commit: str) -> None:
+    """Write managed/ out from `commit`, with the draft's other layers left as they are.
+
+    `carried` is the tree `commit` was made from: the same `core/` and
+    `manual/`, and the version before's managed/. The index is pointed at it
+    first, so the two differ in managed/ alone and `write_out` touches nothing
+    else - a handwritten file changed during the publish stays as a change of
+    its own. The refresh lets git see that the files are the index's.
+    """
+
+    if _is_bare(repo):
+        return
+    _git(repo, "read-tree", carried)
+    _git(repo, "update-index", "-q", "--refresh", allow_failure=True)
+    write_out(repo, carried, commit)
 
 
 def index_left_behind(repo: Path, head: str) -> bool:

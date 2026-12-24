@@ -25,12 +25,10 @@ from haprion import (
     address_ranges,
     blocklist_store,
     cluster_settings,
-    crs,
     exit_codes,
     geo,
     held_ports,
-    path_lists,
-    peers,
+    managed_remake,
     server_names,
 )
 from haprion.candidate_validation import (
@@ -39,7 +37,7 @@ from haprion.candidate_validation import (
     validate_in_sandbox,
 )
 from haprion.cert_inventory import coverage_for
-from haprion.certificates import CertificateError, blocklist_names, read_vpatch_rules
+from haprion.certificates import CertificateError, read_vpatch_rules
 from haprion.cli import managed_helper
 from haprion.cli.managed_helper import (
     SUDO,
@@ -57,7 +55,7 @@ from haprion.held_ports import HeldPorts
 from haprion.helper_protocol import HelperProtocolError, JsonValue
 from haprion.managed_network import MAX_NETWORK_BYTES, dump_document, load_document
 from haprion.managed_network import location as network_location
-from haprion.managed_publish import PROXY_PREFIX, managed_files
+from haprion.managed_publish import PROXY_PREFIX
 from haprion.proxy_model import (
     MAX_MODEL_BYTES,
     NAME,
@@ -316,10 +314,6 @@ def _refuse_blocklist_names(groups: Mapping[str, Any], definitions: Path) -> Non
         )
 
 
-def _never(_base: Mapping[str, bytes]) -> Mapping[str, bytes]:
-    raise AssertionError("a publish of handwritten files changes nothing in managed/")
-
-
 def _read(
     parameters: Mapping[str, JsonValue], *, definitions: Path = blocklist_store.DEFINITIONS
 ) -> Callable[[PathPolicy, Cluster], Change]:
@@ -362,7 +356,7 @@ def _read(
             return Change(
                 expected_head=expected_head,
                 comment=comment,
-                apply=_never,
+                apply=lambda files: managed_remake.made_again(policy, cluster, files),
                 named={
                     "objects": [],
                     "removed": [],
@@ -537,21 +531,18 @@ def _read(
                 if held.unchecked_reason:
                     named["unchecked_reason"] = held.unchecked_reason
             try:
-                files = managed_files(
+                files = managed_remake.layer(
+                    policy,
+                    cluster,
                     base_files,
                     network_document=network_document,
-                    cluster=cluster,
                     objects=objects,
                     certificate_sans=certificate_sans,
                     certificate_keys=certificate_keys,
                     country_reader=countries(base_files),
-                    rule_set=crs.installed,
+                    held=held,
                     allow_certificate_mismatch=allow_certificate_mismatch,
                     settings_document=canonical,
-                    node_addresses=lambda: peers.addresses(cluster),
-                    held_ports=held.held,
-                    blocklists=blocklist_names(policy.certificate_directory(cluster.cluster_id)),
-                    path_list_reader=path_lists.store_reader(),
                 )
             except ConfigError as exc:
                 said = str(exc)

@@ -42,6 +42,7 @@ from haprion.repo_health import describe_problem, is_repo_root, unsaved_paths
 from haprion.repo_snapshot import PublishError, resolve_head
 from haprion.version_history import (
     count_versions,
+    managed_left_behind,
     stopped_before_the_files,
     version_commit,
     version_summary,
@@ -232,7 +233,7 @@ def main(
         #
         _, current = resolve_head(repo)
         finishing = bool(unsaved_paths(repo)) and stopped_before_the_files(repo, current)
-        dirty = () if finishing else outside_layers(repo)
+        dirty = () if finishing or managed_left_behind(repo, current) else outside_layers(repo)
         if dirty:
             return refuse(
                 "dirty_worktree",

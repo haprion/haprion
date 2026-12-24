@@ -1992,40 +1992,41 @@ def _storable(text: str, maximum: int) -> str:
 #   `Matched Data: TX:942130_pair_1_x in pairs: #0 ARGS:a 1/2 #1 ARGS:b x/x`
 #   `Matched Data: pairs: ARGS:a 1/1 ARGS:b x/y`
 #
-_WAF_NUMBERED_PAIR = re.compile(
-    r"Matched Data: TX:942130_pair_([0-9]{1,6})_\w* in pairs:(.*)", re.S
-)
-_WAF_LISTED_PAIRS = re.compile(r"Matched Data: pairs:(.*)", re.S)
-_WAF_PAIR = re.compile(r" (.+?) (\w+)/(\w+)(?= |$)", re.S)
+_WAF_JUDGED = re.compile(r"Matched Data: (?:TX:942130_pair_([0-9]{1,6})_\w* in )?pairs: ")
+_WAF_PAIR = re.compile(r"(\w+)/(\w+)")
 
 
 def _collected_pair(text: str) -> tuple[str, str]:
     """The field and the comparison a judging rule found, or neither where the text does not settle it.
 
-    A parameter's name is the requester's and can be made to look like another
-    pair; more than one reading is no field. The other pairs are what the
-    request held and no finding, so they are not kept.
+    Read word by word, once: a member, then its pair (with the number ahead in
+    942133's). A parameter's name is the requester's: one with a blank in it
+    breaks the order and gives no field, and one that keeps it cannot be told
+    from two members, so the value is masked where any word of the text names
+    a credential. What else the request compared is no finding and not kept.
     """
 
-    numbered = _WAF_NUMBERED_PAIR.fullmatch(text)
-    if numbered is not None:
-        listed, mark = f"{numbered[2]} ", f" #{numbered[1]} "
-        if listed.count(mark) != 1:
-            return "", ""
-        after = listed[listed.index(mark) + len(mark) - 1 :]
-        own = after.partition(f" #{int(numbered[1]) + 1} ")[0].rstrip(" ")
-        pairs = {(p[1], p[2], p[3]) for p in _WAF_PAIR.finditer(own) if p[2] == p[3]}
-    else:
-        plain = _WAF_LISTED_PAIRS.fullmatch(text)
-        if plain is None:
-            return "", ""
-        pairs = {(p[1], p[2], p[3]) for p in _WAF_PAIR.finditer(plain[1]) if p[2] != p[3]}
-    if len({name for name, _, _ in pairs}) != 1:
+    found = _WAF_JUDGED.match(text)
+    if found is None:
         return "", ""
-    name, left, right = min(pairs)
-    if _secret_name(left):
-        return _waf_field_and_value(name, "")[0], WAF_MASKED
-    return _waf_field_and_value(name, f"{left}/{right}")
+    words = text[found.end() :].split(" ")
+    size = 2 if found[1] is None else 3
+    if len(words) % size:
+        return "", ""
+    judged: set[tuple[str, str]] = set()
+    for at in range(0, len(words), size):
+        pair = _WAF_PAIR.fullmatch(words[at + size - 1])
+        if pair is None or (size == 3 and words[at] != f"#{at // size}"):
+            return "", ""
+        equal = pair[1] == pair[2]
+        if (found[1] is None and not equal) or (
+            found[1] is not None and equal and at // size == int(found[1])
+        ):
+            judged.add((words[at + size - 2], pair[0]))
+    if len({name for name, _ in judged}) != 1:
+        return "", ""
+    field, value = _waf_field_and_value(*min(judged))
+    return field, WAF_MASKED if _secret_name(text) else value
 
 
 def _waf_data(item: Any, rule: int = 0) -> tuple[str, str]:

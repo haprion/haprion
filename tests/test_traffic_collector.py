@@ -15,6 +15,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from pathlib import Path
+from time import process_time
 from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -2068,15 +2069,26 @@ class WafJournalCollectorTests(unittest.TestCase):
                 ("ARGS:password", "(masked)"),
             ),
             (942134, f"{listed} ARGS:q password/abc", ("ARGS:q", "(masked)")),
-            # Another pair of the request is never kept.
+            # Another pair is not kept, and one that names a credential masks what is.
             (
                 942133,
-                f"{numbered}1_1 in pairs: #0 ARGS:q password/abc #1 ARGS:b 1/1",
+                f"{numbered}1_1 in pairs: #0 ARGS:q abc/def #1 ARGS:b 1/1",
                 ("ARGS:b", "1/1"),
             ),
+            # One parameter named `password 1/1 ARGS:q`, or two: it cannot be told.
+            (942134, f"{listed} ARGS:password 1/1 ARGS:q x/y", ("ARGS:q", "(masked)")),
+            (942134, f"{listed} ARGS:my name x/y", ("", "")),
         ):
             with self.subTest(data):
                 self.assertEqual(_waf_data(data, rule), wanted)
+
+    def test_a_long_list_of_pairs_is_read_once(self) -> None:
+        """Codex 26-12-24: a name of blanks took the square of its length."""
+
+        started = process_time()
+        for name in ("ARGS:" + " " * 400_000, "ARGS:" + "a " * 200_000):
+            self.assertEqual(_waf_data(f"Matched Data: pairs: {name}", 942134), ("", ""))
+        self.assertLess(process_time() - started, 2)
 
     @unittest.skipUnless(RULE_SET.is_dir(), "the rule set is not installed here")
     def test_a_name_with_an_equals_sign_or_a_colon_in_every_log_form_of_the_rule_set(self) -> None:

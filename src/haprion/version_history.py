@@ -325,6 +325,9 @@ def managed_left_behind(repo: Path, head: str, *, own: bool = False) -> bool:
     is `stopped_before_the_files`. With `own` the caller knows `head` as the
     handwritten publish it is finishing, and a file changed by hand since is
     left for its own publish.
+
+    The index is asked as the files are: something staged in managed/ is
+    somebody's too, also when the file on disk has been put back.
     """
 
     if (
@@ -336,9 +339,20 @@ def managed_left_behind(repo: Path, head: str, *, own: bool = False) -> bool:
     parents = _git(repo, "rev-list", "--parents", "-n", "1", head).decode().split()
     if len(parents) != 2:
         return False
+    if _staged(repo, head) & _staged(repo, parents[1]):
+        return False
     differs = _differs(repo, head)
     managed = {path for path in differs if path.startswith("managed/")}
     return (own or managed == differs) and not managed & _differs(repo, parents[1])
+
+
+def _staged(repo: Path, commit: str) -> set[bytes]:
+    """The files of managed/ whose entry in the repository's index is not `commit`'s."""
+
+    found = _git(
+        repo, "diff", "--cached", "--no-renames", "-z", "--name-only", commit, "--", "managed"
+    )
+    return {path for path in found.split(b"\0") if path}
 
 
 def write_managed_out(repo: Path, head: str) -> None:

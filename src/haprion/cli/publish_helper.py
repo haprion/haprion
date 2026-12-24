@@ -89,6 +89,7 @@ from haprion.release_layout import (
 from haprion.repo_health import unsaved_paths
 from haprion.repo_snapshot import (
     SNAPSHOT_PREFIXES,
+    Snapshot,
     build_candidate_tree,
     commit_and_swap,
     first_parent,
@@ -653,6 +654,39 @@ def _publish(
             return Refused(stale.code, stale.message, exit_codes.BLOCKED)
         return None
 
+    def made_again_and_checked(
+        tree_files: Mapping[str, bytes],
+    ) -> tuple[Snapshot, Mapping[str, bytes]] | Refused | None:
+        """The release with the generated configuration made again, once it is checked.
+
+        What it is refused for when a publish of it would be, None when the
+        generated configuration is current. Raises `CannotRemake`.
+        """
+
+        managed = remake(tree_files)
+        if managed is None:
+            return None
+        if any(
+            path.startswith(MANAGED_PREFIX) for path in unsaved_paths(repo, *handwritten.LAYERS)
+        ):
+            #
+            # Writing a new managed/ out would meet somebody's edits there,
+            # which this path has always left alone and named.
+            #
+            raise CannotRemake(
+                "managed/ in the draft area has unsaved changes. Discard them first."
+            )
+        remade = build_candidate_tree(
+            repo, head, {**files, **managed}, prefixes=(*SNAPSHOT_PREFIXES, MANAGED_PREFIX)
+        )
+        remade_files = read_tree_files(repo, remade.tree)
+        try:
+            refused = checked(remade_files, remade=True)
+        except HelperProtocolError as exc:
+            # More than a release may hold, which the files alone may not be.
+            raise CannotRemake(str(exc)) from exc
+        return refused or (remade, remade_files)
+
     snapshot = build_candidate_tree(repo, head, files)
     if snapshot.unchanged:
         #
@@ -701,6 +735,19 @@ def _publish(
         )
         if stale is not None:
             return refuse(stale.code, stale.message, exit_codes.BLOCKED)
+        #
+        # A retry of the version this request recorded: what the first run would
+        # have said of the update is asked again, since nobody read its answer.
+        #
+        regenerated = _carried_a_remake(repo, head, request.request_id)
+        why: str | None = None
+        if not regenerated and request_id_of(repo, head) == request.request_id:
+            try:
+                again = made_again_and_checked(current_files)
+            except CannotRemake as exc:
+                why = str(exc)
+            else:
+                why = again.message if isinstance(again, Refused) else None
         installed = install_release(
             cluster.publish_path,
             node_path=cluster.node_path,
@@ -734,7 +781,8 @@ def _publish(
                     release=str(installed.release),
                     already_current=installed.already_current,
                     review=_fragment_review(current_files),
-                    regenerated=_carried_a_remake(repo, head, request.request_id),
+                    regenerated=regenerated,
+                    regeneration_refused=why,
                 )
                 | dict(named or {}),
             ),
@@ -747,33 +795,18 @@ def _publish(
     #    generated configuration as it was only when that one cannot go out.
     #
     carried = snapshot
-    published_files = read_tree_files(repo, carried.tree)
+    published_files: Mapping[str, bytes] = read_tree_files(repo, carried.tree)
     not_remade: str | None = None
     refused = None
-    managed: Mapping[str, bytes] | None = None
     try:
-        managed = remake(published_files)
+        remade = made_again_and_checked(published_files)
     except CannotRemake as exc:
         not_remade = str(exc)
-    if managed is not None and any(
-        path.startswith(MANAGED_PREFIX) for path in unsaved_paths(repo, *handwritten.LAYERS)
-    ):
-        #
-        # Writing a new managed/ out would meet somebody's edits there, which
-        # this path has always left alone and named.
-        #
-        managed = None
-        not_remade = "managed/ in the draft area has unsaved changes. Discard them first."
-    if managed is not None:
-        remade = build_candidate_tree(
-            repo, head, {**files, **managed}, prefixes=(*SNAPSHOT_PREFIXES, MANAGED_PREFIX)
-        )
-        remade_files = read_tree_files(repo, remade.tree)
-        refused = checked(remade_files, remade=True)
-        if refused is None:
-            snapshot, published_files = remade, remade_files
-        else:
-            not_remade = refused.message
+    else:
+        if isinstance(remade, Refused):
+            refused, not_remade = remade, remade.message
+        elif remade is not None:
+            snapshot, published_files = remade
 
     #
     # 4. The files with the generated configuration as it was. Refused as well,

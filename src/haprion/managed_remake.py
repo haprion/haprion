@@ -73,22 +73,19 @@ def made_again(
     None as well for a cluster without a network document: it is written by
     hand, and has no generated configuration to make.
 
-    Held to what a regeneration's publish is held to - the certificates'
-    coverage and the ports the nodes hold - only when the nodes' files would
-    change, as the regeneration's reading is: those questions refuse and never
-    change a byte, so asking them of a layer that stays as it is could only
-    refuse it (`regeneration.regenerate`). Raises `CannotRemake`.
+    Held to what the regeneration's reading is held to (`regeneration.regenerate`).
+    The certificates' keys are asked every time: one renewed with another kind of
+    key changes no byte, and its VIP may refuse every TLS 1.2 client. Their
+    coverage and the ports the nodes hold are asked only when the nodes' files
+    would change, since asking them of a layer that stays as it is could only
+    refuse it. Raises `CannotRemake`.
     """
 
     network = files.get(network_location())
     if network is None:
         return None
 
-    def made(
-        sans: Mapping[str, Sequence[str]] | None,
-        keys: Mapping[str, str] | None,
-        held: HeldPorts,
-    ) -> dict[str, bytes]:
+    def made(sans: Mapping[str, Sequence[str]] | None, held: HeldPorts) -> dict[str, bytes]:
         #
         # The countries' networks are the version's own, as the reading and a
         # revert have them: the database is replaced every day.
@@ -100,21 +97,19 @@ def made_again(
             network_document=network,
             country_reader=geo.tree_reader(files, geo.location_database()),
             certificate_sans=sans,
-            certificate_keys=keys,
+            certificate_keys=None if coverage is None else coverage.keys,
             held=held,
         )
 
     try:
-        managed = made(None, None, HeldPorts())
+        coverage = coverage_for(policy, cluster)
+        managed = made(None, HeldPorts())
         current = {path: data for path, data in files.items() if path.startswith(MANAGED_PREFIX)}
         if managed == current:
             return None
         if build_node_artifact(with_layer(files, managed)) != build_node_artifact(files):
-            coverage = coverage_for(policy, cluster)
             managed = made(
-                None if coverage is None else coverage.names,
-                None if coverage is None else coverage.keys,
-                held_ports.read(policy, cluster),
+                None if coverage is None else coverage.names, held_ports.read(policy, cluster)
             )
     except (ConfigError, CertificateError, LayoutError, path_lists.PathListError) as exc:
         raise CannotRemake(str(exc)) from exc

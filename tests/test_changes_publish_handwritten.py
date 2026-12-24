@@ -8,6 +8,7 @@ wait while they do.
 
 from __future__ import annotations
 
+import contextlib
 import grp
 import io
 import json
@@ -18,8 +19,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from haprion import handwritten, managed_remake, repo_health
-from haprion.candidate_validation import ValidationResult
+from haprion import handwritten, managed_publish, managed_remake, repo_health, version_history
+from haprion.candidate_validation import DERIVED_LIMITS, ValidationResult
 from haprion.cli import changes_publish, publish_helper
 from haprion.config import ConfigError
 from tests.contract_schema import assert_contract
@@ -377,6 +378,72 @@ class TheGeneratedConfigurationGoesWithTheFiles(HandwrittenFixture):
             self.assertIn("invalid", result["result"]["regeneration_refused"])
             self.assertEqual(self.managed_of("HEAD"), self.managed_of(before))
 
+    def test_one_larger_than_a_release_may_be_leaves_the_files_to_be_published_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+            made = managed_remake.layer
+
+            def larger(*given: Any, **named: Any) -> dict[str, bytes]:
+                huge = b"#" * (DERIVED_LIMITS.file_bytes + 1)
+                return {**made(*given, **named), "managed/generated/1999-huge.cfg": huge}
+
+            with mock.patch.object(managed_remake, "layer", larger):
+                result = self.publish_hand(policy)
+
+            self.assertFalse(result["regenerated"])
+            self.assertIn("oversized", result["regeneration_refused"])
+
+    def test_a_retry_says_again_why_the_update_was_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+            request = self.hand_request()
+            with mock.patch.object(
+                managed_remake, "managed_files", side_effect=ConfigError("shop has no certificate")
+            ):
+                with (
+                    mock.patch.object(
+                        publish_helper, "install_release", side_effect=OSError("stopped")
+                    ),
+                    contextlib.suppress(OSError),
+                ):
+                    self.publish_while(policy, request)
+                request.seek(0)
+
+                code, document, _err = self.publish_while(policy, request)
+
+            self.assertEqual(code, 0, document)
+            self.assertFalse(document["result"]["changed"])
+            self.assertEqual(document["result"]["regeneration_refused"], "shop has no certificate")
+
+    def test_the_certificates_keys_are_asked_when_nothing_else_differs(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+            self.publish_hand(policy)
+            (self.repo / "core/haproxy.cfg").write_bytes(HAPROXY_CFG)
+            keys = mock.Mock(keys={"example.com": "ecdsa"}, names={})
+            made = managed_publish.managed_files
+
+            def held_to(*given: Any, **named: Any) -> Any:
+                if named["certificate_keys"]:
+                    raise ConfigError("no TLS 1.2 cipher for its certificate")
+                return made(*given, **named)
+
+            with (
+                mock.patch.object(managed_remake, "coverage_for", return_value=keys),
+                mock.patch.object(managed_remake, "managed_files", held_to),
+            ):
+                result = self.publish_hand(policy)
+
+            self.assertEqual(
+                result["regeneration_refused"], "no TLS 1.2 cipher for its certificate"
+            )
+
     def test_files_haproxy_refuses_either_way_are_refused(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             policy = self.runtime(Path(raw))
@@ -489,6 +556,26 @@ class TheGeneratedConfigurationGoesWithTheFiles(HandwrittenFixture):
 
             self.assertEqual((code, document["error"]["code"]), (75, "dirty_worktree"))
             self.assertEqual(edited.read_bytes(), kept)
+
+    def test_an_edit_staged_in_managed_is_kept_when_the_file_has_been_put_back(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            (self.repo / "core/haproxy.cfg").write_bytes(EDITED)
+            self.publish_hand(policy)
+            path = self.repo / "managed/network.yaml"
+            published = path.read_bytes()
+            path.write_bytes(published + b"# mine\n")
+            git(self.repo, "add", "managed/network.yaml")
+            path.write_bytes(published)
+            staged = git(self.repo, "show", ":managed/network.yaml")
+
+            head = git(self.repo, "rev-parse", "HEAD")
+            self.assertFalse(version_history.managed_left_behind(self.repo, head))
+            self.assertFalse(version_history.managed_left_behind(self.repo, head, own=True))
+            self.publish_objects(policy, self.request())
+
+            self.assertEqual(git(self.repo, "show", ":managed/network.yaml"), staged)
 
 
 class ADraftThatCannotBeRead(HandwrittenFixture):

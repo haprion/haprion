@@ -48,10 +48,10 @@ from haprion.debian_package import package, write  # the path above comes first
 # Each package counts its own revision: it moves when our part of the package
 # changes (the unit, the build), not when the other package does.
 #
-CORAZA_REVISION = "4"
+CORAZA_REVISION = "1"
 VPATCH_REVISION = "1"
 VPATCH = Path(__file__).resolve().parent / "vpatch-engine"
-CRS_REVISION = "2"
+CRS_REVISION = "1"
 GO_VERSION = "go1.27.5"
 GOVULNCHECK_VERSION = "v1.11.0"
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
@@ -143,15 +143,15 @@ class Source:
 
 
 #
-# Release v0.9.1 at the commit its tag names, by commit so a
+# Release v0.9.2 at the commit its tag names, by commit so a
 # moved tag changes nothing. Proposed by tools/upstream-watch (B337).
 #
 CORAZA = Source(
-    file="coraza-spoa-c9b34f409e04cfb60219602bd1ad711afd15eaa3.tar.gz",
-    sha256="c577361c8d46d784b7836796ac043f153ff4ba660097884f79e6658b86fe1722",
-    top="coraza-spoa-c9b34f409e04cfb60219602bd1ad711afd15eaa3",
-    version="0.9.1",
-    url="https://github.com/corazawaf/coraza-spoa/archive/c9b34f409e04cfb60219602bd1ad711afd15eaa3.tar.gz",
+    file="coraza-spoa-5ce300b82c3a728be353c2a9534dad38a08b4db3.tar.gz",
+    sha256="27b310c7c989197b9b27188493a7d448b91bb5f402167e1a6f1c671de40ad1df",
+    top="coraza-spoa-5ce300b82c3a728be353c2a9534dad38a08b4db3",
+    version="0.9.2",
+    url="https://github.com/corazawaf/coraza-spoa/archive/5ce300b82c3a728be353c2a9534dad38a08b4db3.tar.gz",
 )
 CROWDSEC = Source(
     file="crowdsec-8a7a177463d6e2a4505eed6e83a624c68319edd7.tar.gz",
@@ -167,12 +167,11 @@ CROWDSEC = Source(
 # a digest here (B337).
 #
 CRS = Source(
-    file="coreruleset-4.25.2-minimal.tar.gz",
-    sha256="a2d4b2a5bb4f397f7e40d4e22d0346350706a5f17c1cfefc09e8b9740e00d87e",
-    top="coreruleset-4.25.2",
-    version="4.25.2",
-    url="https://github.com/coreruleset/coreruleset/releases/download/v4.25.2/"
-    "coreruleset-4.25.2-minimal.tar.gz",
+    file="coreruleset-4.25.3-minimal.tar.gz",
+    sha256="1cadbaa1fd9b916d0f55a7645a64912695bbfaa9468700c41e4dae01c96dc3c7",
+    top="coreruleset-4.25.3",
+    version="4.25.3",
+    url="https://github.com/coreruleset/coreruleset/releases/download/v4.25.3/coreruleset-4.25.3-minimal.tar.gz",
 )
 #
 # The rule set's official exclusion plugins for an application (B569, B573),

@@ -4,8 +4,8 @@
   "schemas_sha256": "050ff23831065edb95dfad1f15dcdbb0e855b79ca2f69a1b81545576b8718a71",
   "requests_sha256": "77672c495f712b489e3234e071eec290766f1582b1ad4e70b85807356fe7470e",
   "installed": {
-    "engine_api": 59,
-    "schemas_sha256": "b5260f2fc0aaca0b7931f6da061ca27b89420dc49f34bccb8afcdda35dee2cb3",
+    "engine_api": 60,
+    "schemas_sha256": "71fc011bf6e04da9959b907c5b857e65fa186714676d4aaa6a16e1b3ab568a93",
     "requests_sha256": "77672c495f712b489e3234e071eec290766f1582b1ad4e70b85807356fe7470e"
   }
 }

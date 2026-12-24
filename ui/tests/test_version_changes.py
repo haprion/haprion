@@ -260,6 +260,64 @@ class TheDialog(LoginTestCase):
         page.wait_for_selector("dialog[open]", state="detached")
         self.assertFalse(page.evaluate("document.querySelector('dialog').open"))
 
+    def test_a_long_name_stays_on_one_line_where_there_is_room(self) -> None:
+        """26-12-24: a name was broken in two beside a thousand empty pixels."""
+
+        name = "a-long-name-of-forty_characters-in-total"
+        self.assertEqual(len(name), 40)
+        hosts = ", ".join(f"host-{number}.example.com" for number in range(30))
+        long_change = SITE.replace("hostnames: [site.example.com]", f"hostnames: [{hosts}]")
+        diff = {
+            **DIFF,
+            "objects": [
+                {"name": name, "before": None, "after": SITE, "left_out": False},
+                {"name": "app", "before": SITE, "after": long_change, "left_out": False},
+            ],
+        }
+        with (
+            mock.patch(
+                "haprion_ui.db.cluster_histories",
+                return_value=[reading(versions=VERSIONS, published=2)],
+            ),
+            mock.patch("haprion_ui.db.read_version_diff", return_value=diff),
+        ):
+            client = self.client(replace(configuration(), clusters=("alpha",)))
+            self.sign_in(client)
+            changes = client.get(f"/history/alpha/versions/{2:040d}").text
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route(
+            f"{ORIGIN}/changes",
+            lambda route: route.fulfill(body=changes, content_type="text/html"),
+        )
+        page.route(f"{ORIGIN}/static/**", lambda route: route.fulfill(body=""))
+        page.goto(f"{ORIGIN}/changes")
+        page.add_style_tag(path=str(STATIC_DIRECTORY / "app.css"))
+        measure = """() => {
+            const table = document.querySelector(".setting-table");
+            const lines = (cell) => {
+                const range = document.createRange();
+                range.selectNodeContents(cell);
+                return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+            };
+            const row = [...table.tBodies[0].rows].find((r) => r.textContent.includes("a-long-name"));
+            const other = [...table.tBodies[0].rows].find((r) => r.textContent.includes("host-11."));
+            return {
+                name: lines(row.cells[0]), setting: lines(row.cells[1]),
+                value: lines(other.cells[2]),
+                over: table.parentElement.scrollWidth - table.parentElement.clientWidth,
+                page: document.documentElement.scrollWidth - innerWidth,
+            };
+        }"""
+        for width in (1900, 1280, 1000, 760, 390):
+            with self.subTest(width):
+                page.set_viewport_size({"width": width, "height": 900})
+                found = page.evaluate(measure)
+                self.assertLessEqual(max(found["over"], found["page"]), 0, found)
+                self.assertGreater(found["value"], 1, "a long value takes the lines it needs")
+                if width >= 760:
+                    self.assertEqual((found["name"], found["setting"]), (1, 1), found)
+
     def open(self, answer: Any) -> Any:
         """The list of versions, where every version's page is answered by `answer`."""
 

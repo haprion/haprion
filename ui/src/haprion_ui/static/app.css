@@ -1993,11 +1993,12 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .version-changes-dialog .compare-files > .version-changes { padding: 0; }
 .version-changes .compare-table tbody tr { background: var(--panel-soft); }
 .version-changes .compare-table tbody tr:hover { background: var(--row-hover); }
-/* A version's changed settings: every value in full, on as many lines as it takes. */
-.setting-table th:nth-child(1), .setting-table td:nth-child(1) { width: 170px; }
-.setting-table th:nth-child(2), .setting-table td:nth-child(2) { width: 210px; }
-.setting-table th:nth-child(4), .setting-table td:nth-child(4) { width: 150px; text-align: right; }
-.setting-table td { white-space: normal; overflow-wrap: anywhere; }
+/* A version's changed settings: the names on one line, and every value in full on as many as it takes. */
+.setting-table { table-layout: auto; }
+.setting-table th:nth-child(1), .setting-table td:nth-child(1),
+.setting-table th:nth-child(2), .setting-table td:nth-child(2) { width: 1px; padding-right: 32px; white-space: nowrap; }
+.setting-table th:nth-child(4), .setting-table td:nth-child(4) { width: 1px; text-align: right; }
+.setting-table td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; }
 .setting-table td strong { display: inline; }
 .setting-table .status-badge { vertical-align: middle; white-space: nowrap; }
 .setting-table .was, .setting-table .arrow { color: var(--muted); }

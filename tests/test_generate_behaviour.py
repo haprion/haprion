@@ -3249,6 +3249,12 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
                 ),
             ),
             ("lengths", "max_request_body: 1k\nmax_path_length: 5\nmax_query_length: 5"),
+            (
+                "closed",
+                "allow_from: [office, 192.0.2.0/24]\n"
+                "maintenance:\n  message: Åter snart\n  let_through: [office, 'country:XX']\n",
+            ),
+            ("closedall", "maintenance:\n  message: Åter snart\n"),
             ("observe", "deny_rules:\n  - name: watch\n    query: {contains: token}"),
             (
                 "blocking",
@@ -3358,6 +3364,17 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
             return response.status, response.getheader("X-Rule") or ""
         finally:
             connection.close()
+
+    def test_the_maintenance_page_lets_through_whom_it_names_and_lifts_no_other_rule(self) -> None:
+        for visitor, expected in (
+            ("198.51.100.7", 200),
+            ("192.0.2.5", 503),
+            # Let through, and missing from `allow_from`.
+            ("203.0.113.9", 403),
+        ):
+            with self.subTest(visitor):
+                self.assertEqual(self.ask(host="closed.example.com", visitor=visitor)[0], expected)
+                self.assertEqual(self.ask(host="closedall.example.com", visitor=visitor)[0], 503)
 
     def test_a_header_prefix_with_a_trailing_space_meets_the_value_and_not_a_longer_word(
         self,

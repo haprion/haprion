@@ -88,12 +88,17 @@ def _tls(form: Mapping[str, Any]) -> str:
     return _joined(parts, "")
 
 
-def _access(form: Mapping[str, Any]) -> str:
-    groups = [str(name) for name in form.get("allow_from", ()) or () if str(name).strip()]
-    ranges = _lines(form, "allow_ranges")
+def _who(form: Mapping[str, Any], groups_key: str, ranges_key: str) -> str:
+    groups = [str(name) for name in form.get(groups_key, ()) or () if str(name).strip()]
+    ranges = _lines(form, ranges_key)
     who = ", ".join(groups)
     if ranges:
         who = _joined([who, f"{ranges} address{'es' if ranges != 1 else ''}"], "")
+    return who
+
+
+def _access(form: Mapping[str, Any]) -> str:
+    who = _who(form, "allow_from", "allow_ranges")
     return f"From {who}" if who else "From everywhere"
 
 
@@ -239,9 +244,12 @@ def _waf_badges(form: Mapping[str, Any]) -> tuple[Badge, ...]:
 
 
 def _maintenance(form: Mapping[str, Any]) -> str:
+    out = bool(form.get("maintenance"))
+    through = _who(form, "maintenance_through_from", "maintenance_through_ranges") if out else ""
     return _joined(
         [
-            "Out of service" if form.get("maintenance") else "Serving",
+            "Out of service" if out else "Serving",
+            f"{through} let through" if through else "",
             "own text when no server answers" if _text(form, "unavailable_message") else "",
         ],
         "",
@@ -415,7 +423,13 @@ GROUPS: Mapping[str, FormGroup] = {
         # The page the object serves, not a server's Maintenance button (review 2026-10-22, 7-1).
         #
         "Maintenance page",
-        ("maintenance", "maintenance_message", "unavailable_message"),
+        (
+            "maintenance",
+            "maintenance_message",
+            "maintenance_through_from",
+            "maintenance_through_ranges",
+            "unavailable_message",
+        ),
         _maintenance,
     ),
     "connections": FormGroup(

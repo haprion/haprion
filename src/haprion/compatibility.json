@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "engine_api": 60,
-  "schemas_sha256": "96b5f283d462a3749b08786351e59e7da5ab290c4b93a4c375aca9632d553dda",
+  "schemas_sha256": "22344df961da569c01c97704316b35e93f14432a641ed3ecabd35eeee1bb2498",
   "requests_sha256": "77672c495f712b489e3234e071eec290766f1582b1ad4e70b85807356fe7470e",
   "installed": {
     "engine_api": 59,

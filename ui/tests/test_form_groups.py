@@ -143,6 +143,20 @@ class TheAccessGroupSaysWhatItsRulesDo(unittest.TestCase):
         titles = [state.title for state in form_groups(form()).values()]
         self.assertEqual(titles[1:4], ["Access", "Limits", "Dynamic blocking"])
 
+    def test_the_maintenance_line_names_who_is_let_through_while_the_page_is_up(self) -> None:
+        through = {
+            "maintenance_through_from": ["office"],
+            "maintenance_through_ranges": "192.0.2.1\n192.0.2.2",
+        }
+        for on, extra, expected in (
+            (True, {}, "Out of service"),
+            (True, through, "Out of service · office · 2 addresses let through"),
+            (False, through, "Serving"),
+        ):
+            with self.subTest(on=on, extra=extra):
+                groups = form_groups(form(maintenance=on, **extra))
+                self.assertEqual(groups["maintenance"].summary, expected)
+
     def test_an_object_without_rules_shows_no_badge(self) -> None:
         self.assertEqual(form_groups({})["access"].badges, ())
 

@@ -251,6 +251,8 @@ DEFAULTS = {
     "limit_window": [],
     "maintenance": False,
     "maintenance_message": "",
+    "maintenance_through_from": (),
+    "maintenance_through_ranges": "",
     "unavailable_message": "",
     "request_headers": "",
     "response_headers": "",
@@ -639,6 +641,8 @@ HIDDEN_FOR: Mapping[str, tuple[str, ...]] = {
         "cookie",
         "maintenance",
         "maintenance_message",
+        "maintenance_through_from",
+        "maintenance_through_ranges",
         "unavailable_message",
         "request_headers",
         "response_headers",
@@ -1176,7 +1180,13 @@ def build_document(form: dict[str, object]) -> str:
     # is told.
     #
     if flag("maintenance"):
-        document["maintenance"] = {"message": text("maintenance_message")}
+        maintenance: dict[str, object] = {"message": text("maintenance_message")}
+        through = _listed(form.get("maintenance_through_from", ())) + _entries(
+            text("maintenance_through_ranges")
+        )
+        if through:
+            maintenance["let_through"] = through
+        document["maintenance"] = maintenance
     if text("unavailable_message"):
         document["unavailable"] = {"message": text("unavailable_message")}
 
@@ -2211,6 +2221,18 @@ def _blocking_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict
     }
 
 
+def _maintenance_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[str, Any]:
+    known = set(networks)
+    block = _sub(data, "maintenance")
+    listed = block.get("let_through")
+    through = [str(entry) for entry in listed] if isinstance(listed, list) else []
+    return {
+        "maintenance_message": str(block.get("message", "") or ""),
+        "maintenance_through_from": tuple(entry for entry in through if entry in known),
+        "maintenance_through_ranges": "\n".join(entry for entry in through if entry not in known),
+    }
+
+
 def _with_normalised_blocking(data: Any, networks: Collection[str]) -> Any:
     """The stored object with blocking written as the form writes it.
 
@@ -2579,7 +2601,7 @@ def _form_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[str
         **_access_fields(data, networks),
         **_blocking_fields(data, networks),
         "maintenance": "maintenance" in data,
-        "maintenance_message": str(_sub(data, "maintenance").get("message", "") or ""),
+        **_maintenance_fields(data, networks),
         "unavailable_message": str(_sub(data, "unavailable").get("message", "") or ""),
         "request_headers": _header_lines(headers.get("request")),
         "response_headers": _header_lines(headers.get("response")),

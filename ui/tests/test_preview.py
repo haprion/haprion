@@ -330,7 +330,9 @@ class MaintenanceIsAStateOfTheObject(unittest.TestCase):
         self.assertIn('string "Back at 18:00."', result.files["1000-frontends.cfg"])
 
     def test_an_unticked_box_writes_no_block_at_all(self) -> None:
-        result = check(form(maintenance_message="Back at 18:00."))
+        result = check(
+            form(maintenance_message="Back at 18:00.", maintenance_through_ranges="192.0.2.10")
+        )
 
         self.assertNotIn("maintenance", result.document)
 

@@ -145,7 +145,7 @@ of the stored proxy, a choice beside the field says which one is tested: *Stored
 Changing it keeps the path, and testing saves and publishes nothing. A draft that cannot be read yet says
 why instead of answering, and a link to a draft that has since been published or discarded says there is
 none rather than answering from another version. It adds when the
-maintenance page answers every path, and when the proxy's advanced config rewrites or answers requests in
+maintenance page answers every path, except for those let through, and when the proxy's advanced config rewrites or answers requests in
 its pool. A rule, the WAF and the servers' health can still turn a request away, and the balancing chooses
 the server. `haprion-objects -c <cluster> --path <name> <path>` gives the same answer in the terminal.
 
@@ -422,6 +422,18 @@ The object, its routing and its pool stay as they are, and its servers go on bei
 it with the box unticked, and the site is back with nothing to rebuild. This is the site's own switch,
 published and deployed like any other field. To take one server out of its pool instead, use the
 *Maintenance* button on the object's *Servers* card ([Drain and maintenance](#drain-and-maintenance)).
+
+*Let through* is who gets the site while everyone else gets the page: groups, addresses, ranges and countries,
+as in *Reachable from*. Use it to try the site through the proxy, with its certificate, headers and WAF, before
+you open it again. Empty lets nobody through. It lifts the maintenance page and nothing else: an address that
+*Reachable from* leaves out is still refused. Behind a trusted proxy it is the visitor's address that counts.
+In the object's YAML it is `let_through` beside the message:
+
+```yaml
+maintenance:
+  message: Upgrading, back at 21:00
+  let_through: [office, 203.0.113.10]
+```
 
 *What visitors are told when no server answers* replaces HAProxy's own text on a 502, 503 or 504. These are
 the answers a site's own error page cannot give, because they arise when nothing behind the proxy answers.

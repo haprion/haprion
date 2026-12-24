@@ -1549,6 +1549,7 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .form-group > .form-grid + .form-grid { padding-top: 0; }
 .form-group > .form-checks { padding: 2px 0 10px; }
 .form-group > .field-rows { padding: 0 0 12px; }
+.form-group > .field-rows + .let-through { padding: 0 0 14px; }
 .form-group-summary.changed { color: var(--text-secondary); font-style: italic; }
 /* A field or group the chosen shape has no use for. The form's grids set
    `display` on their labels, which would otherwise outrank the attribute. */

@@ -530,6 +530,8 @@ FIELD_LABELS: dict[str, str] = {
     "limit_window": "Path limits",
     "maintenance": "Maintenance page",
     "maintenance_message": "Maintenance message",
+    "maintenance_through_from": "Let through — groups",
+    "maintenance_through_ranges": "Let through — addresses",
     "unavailable_message": "Unavailable message",
     "request_headers": "Request headers",
     "response_headers": "Response headers",
@@ -857,6 +859,10 @@ class ObjectForm(PoolFields):
     limit_window: LimitList = Field(default_factory=list)
     maintenance: bool = False
     maintenance_message: Annotated[str, StringConstraints(max_length=200)] = ""
+    maintenance_through_from: list[Annotated[str, StringConstraints(max_length=64)]] = Field(
+        default_factory=list
+    )
+    maintenance_through_ranges: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
     unavailable_message: Annotated[str, StringConstraints(max_length=200)] = ""
     request_headers: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
     response_headers: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
@@ -975,6 +981,9 @@ class ObjectForm(PoolFields):
         values["deny_from"] = tuple(entry for entry in self.deny_from if entry)
         values["deny_path_lists"] = tuple(entry for entry in self.deny_path_lists if entry)
         values["block_exempt_from"] = tuple(entry for entry in self.block_exempt_from if entry)
+        values["maintenance_through_from"] = tuple(
+            entry for entry in self.maintenance_through_from if entry
+        )
         values["deny_rules"] = access_rules(values)
         values["path_limits"] = path_limits(values)
         values["routes"] = route_cards(values)

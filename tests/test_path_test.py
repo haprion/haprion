@@ -6,6 +6,7 @@ import unittest
 
 from haprion.path_test import (
     ADVANCED_NOTE,
+    LET_THROUGH_NOTE,
     MAINTENANCE_NOTE,
     PathRefused,
     answer,
@@ -122,6 +123,11 @@ class WhatTheObjectCanChange(unittest.TestCase):
         document = SHOP + "maintenance:\n  message: Back at noon\n"
 
         self.assertEqual(answer("shop", document, "/").notes, (MAINTENANCE_NOTE,))
+
+    def test_the_note_says_when_somebody_is_let_through(self) -> None:
+        document = SHOP + "maintenance:\n  message: Back at noon\n  let_through: [office]\n"
+
+        self.assertEqual(answer("shop", document, "/").notes, (LET_THROUGH_NOTE,))
 
     def test_advanced_config_that_rewrites_a_path_is_noted_and_other_text_is_not(self) -> None:
         rewriting = SHOP + "advanced: |\n  http-request set-path /v2%[path]\n"

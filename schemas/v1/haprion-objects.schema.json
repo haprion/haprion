@@ -244,7 +244,7 @@
           "maxLength": 200
         },
         "groups": {
-          "description": "The cluster groups the object names as sources (allow_from, deny_from, access rules, never_blocked), in name order; null where the document could not be read. Absent from an older release.",
+          "description": "The cluster groups the object names as sources (allow_from, deny_from, access rules, never_blocked, let_through), in name order; null where the document could not be read. Absent from an older release.",
           "type": [
             "array",
             "null"

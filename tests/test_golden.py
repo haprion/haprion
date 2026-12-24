@@ -32,8 +32,12 @@ from haprion.generate import (
     TRAFFIC_LOG_PROFILE,
     TRUSTED_TRAFFIC_LOG_FORMAT,
     WAF_BACKEND,
+    BlocklistGroup,
     GeneratorError,
+    _refuse_unknown_networks,
+    countries_named,
     generate,
+    groups_named,
 )
 from haprion.golden import (
     CERTIFICATES,
@@ -840,6 +844,50 @@ class WhoGetsAnAnswerAndWhoDoesNot(unittest.TestCase):
         self.assertIn("nowhere", str(raised.exception))
 
 
+class EveryPlaceASourceIsNamed(unittest.TestCase):
+    """One list of them: the network page, the country files and the refusals all read it."""
+
+    PLACES = (
+        ("allow_from", "allow_from: [{}]\n", True, False),
+        ("deny_from", "deny_from:\n  mode: deny\n  sources: [{}]\n", True, True),
+        ("deny_rules", "deny_rules:\n  - name: a\n    mode: deny\n    source: [{}]\n", True, False),
+        ("never_blocked", "never_blocked: [{}]\n", False, False),
+        ("let_through", "maintenance:\n  message: Back\n  let_through: [{}]\n", True, False),
+    )
+
+    def proxy(self, written: str, entry: str) -> Proxy:
+        return load_proxy(
+            "shop", MINIMAL.replace(b"routes:", (written.format(entry) + "routes:").encode())
+        )
+
+    def test_a_group_is_named_and_an_unknown_one_refused(self) -> None:
+        for place, written, _, _ in self.PLACES:
+            with self.subTest(place):
+                proxy = self.proxy(written, "nowhere")
+                self.assertEqual(groups_named(proxy), ("nowhere",))
+                with self.assertRaises(GeneratorError) as raised:
+                    _generate([proxy])
+                self.assertIn("nowhere", str(raised.exception))
+
+    def test_a_country_is_named_where_one_may_stand(self) -> None:
+        for place, written, country, _ in self.PLACES:
+            if country:
+                with self.subTest(place):
+                    self.assertEqual(countries_named([self.proxy(written, "'country:SE'")]), {"SE"})
+
+    def test_a_blocklist_stands_in_denied_alone(self) -> None:
+        for place, written, _, blocklist in self.PLACES:
+            with self.subTest(place):
+                proxy = self.proxy(written, "scanners")
+                networks = {"scanners": BlocklistGroup()}
+                if blocklist:
+                    _refuse_unknown_networks([proxy], networks)
+                    continue
+                with self.assertRaises(GeneratorError) as raised:
+                    _refuse_unknown_networks([proxy], networks)
+                self.assertIn("outside Denied", str(raised.exception))
+
+
 class AnObjectDeliberatelyOutOfService(unittest.TestCase):
     """`maintenance` answers for the object's names and routes nothing."""
 
@@ -868,6 +916,12 @@ class AnObjectDeliberatelyOutOfService(unittest.TestCase):
             'hdr cache-control "no-store" if mgd-shop-host',
             self.frontends(),
         )
+
+    def test_the_connection_s_own_address_decides_without_a_trusted_proxy(self) -> None:
+        frontends = self.frontends("Back at 18:00.\n  let_through: [198.51.100.7]")
+
+        self.assertIn("acl mgd-shop-let-through src 198.51.100.7/32\n", frontends)
+        self.assertIn("if mgd-shop-host !mgd-shop-let-through\n", frontends)
 
     def test_the_routes_are_still_written_below_it(self) -> None:
         """`return` ends the transaction, so they are unreachable while it stands.

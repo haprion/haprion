@@ -2152,6 +2152,24 @@ def _refuse_unservable_keys(
                 )
 
 
+def _sources_but_denied(proxy: Proxy) -> tuple[str, ...]:
+    """Every source an object names anywhere but in *Denied*, where alone a blocklist may stand."""
+
+    return (
+        *proxy.allow_from,
+        *(source for rule in proxy.deny_rules for source in rule.sources),
+        *proxy.never_blocked,
+        *(proxy.maintenance.let_through if proxy.maintenance is not None else ()),
+    )
+
+
+def _sources_named(proxy: Proxy) -> tuple[str, ...]:
+    """Every source an object names: the one list each reader of them goes through."""
+
+    denied = proxy.deny_from.sources if proxy.deny_from is not None else ()
+    return (*_sources_but_denied(proxy), *denied)
+
+
 def groups_named(proxy: Proxy) -> tuple[str, ...]:
     """The cluster groups an object names anywhere it names sources, in name order.
 
@@ -2160,14 +2178,14 @@ def groups_named(proxy: Proxy) -> tuple[str, ...]:
     lists as the group's users (26-10-10).
     """
 
-    named = (
-        *proxy.allow_from,
-        *(proxy.deny_from.sources if proxy.deny_from is not None else ()),
-        *(source for rule in proxy.deny_rules for source in rule.sources),
-        *proxy.never_blocked,
-    )
     return tuple(
-        sorted({name for name in named if not is_range(name) and not geo.is_country(name)})
+        sorted(
+            {
+                name
+                for name in _sources_named(proxy)
+                if not is_range(name) and not geo.is_country(name)
+            }
+        )
     )
 
 
@@ -2218,15 +2236,10 @@ def _refuse_unknown_networks(
     """
 
     for proxy in proxies:
-        denied = set(proxy.deny_from.sources) if proxy.deny_from is not None else set()
+        elsewhere = set(_sources_but_denied(proxy))
         for name in groups_named(proxy):
             if isinstance(networks.get(name), BlocklistGroup):
-                elsewhere = (
-                    name in proxy.allow_from
-                    or any(name in rule.sources for rule in proxy.deny_rules)
-                    or name in proxy.never_blocked
-                )
-                if elsewhere or name not in denied:
+                if name in elsewhere:
                     raise GeneratorError(
                         f"{proxy.name} names the blocklist {name} outside Denied; "
                         "a blocklist can only deny"
@@ -3700,11 +3713,7 @@ def countries_named(proxies: Sequence[Proxy]) -> frozenset[str]:
     return frozenset(
         geo.code(entry)
         for proxy in proxies
-        for entry in (
-            *proxy.allow_from,
-            *(proxy.deny_from.sources if proxy.deny_from is not None else ()),
-            *(source for rule in proxy.deny_rules for source in rule.sources),
-        )
+        for entry in _sources_named(proxy)
         if geo.is_country(entry)
     )
 
@@ -3782,6 +3791,7 @@ def _uses_sources(proxy: Proxy) -> bool:
         proxy.allow_from
         or proxy.deny_from is not None
         or any(rule.sources for rule in proxy.deny_rules)
+        or (proxy.maintenance is not None and proxy.maintenance.let_through)
     )
 
 
@@ -4583,7 +4593,9 @@ def _message(proxy: Proxy, message: str) -> str:
     return filled.replace("$", "\\$")
 
 
-def _maintenance_rule(proxy: Proxy, host: str) -> list[str]:
+def _maintenance_rule(
+    proxy: Proxy, networks: Mapping[str, Sequence[str]], host: str, trusted: bool
+) -> list[str]:
     """The answer while an object is deliberately out of service.
 
     Written before this object's `use_backend` lines rather than instead of
@@ -4600,14 +4612,24 @@ def _maintenance_rule(proxy: Proxy, host: str) -> list[str]:
     `no-store` because the page is a temporary truth. A browser that cached a
     503 would keep showing it after the site came back, and the visitor would
     have no way to tell.
+
+    `let_through` narrows this rule and no other: the access rules and the WAF
+    are written above it and have answered already, so an address let through
+    here and missing from `allow_from` is refused as before.
     """
 
     if proxy.maintenance is None:
         return []
+    lines: list[str] = []
+    if proxy.maintenance.let_through:
+        acl = _acl_name(proxy.name, "let-through")
+        lines = _address_acl(acl, _client_fetch(trusted), proxy.maintenance.let_through, networks)
+        host = f"{host} !{acl}"
     return [
+        *lines,
         f"    http-request return status 503 content-type {MESSAGE_TYPE} "
         f'string "{_message(proxy, proxy.maintenance.message)}" '
-        f'hdr cache-control "no-store" if {host}'
+        f'hdr cache-control "no-store" if {host}',
     ]
 
 
@@ -4872,7 +4894,7 @@ def _frontend_rules(
 
     lines.extend(_waf_rules(proxy, host))
 
-    lines.extend(_maintenance_rule(proxy, host))
+    lines.extend(_maintenance_rule(proxy, networks or {}, host, trusted))
 
     decisions: list[str] = []
     marked = _marks_routes(proxy)

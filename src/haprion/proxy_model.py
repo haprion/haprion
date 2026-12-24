@@ -1069,9 +1069,15 @@ class Maintenance:
     nothing to say produces the naked 503 that B49 objected to in the first
     place, only now on purpose; the whole difference between the two is that
     somebody wrote down what is happening and when it ends.
+
+    `let_through` is who gets the site all the same: whoever upgrades it tries
+    it through the proxy, with its certificate, headers and WAF, before it is
+    opened for everyone. An exception from this page alone - the object's own
+    access rules still hold for them.
     """
 
     message: str
+    let_through: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -2699,8 +2705,11 @@ def _maintenance(value: Any, location: str) -> Maintenance | None:
     if value is None:
         return None
     data = _mapping(value, location)
-    _only_keys(data, {"message"}, location)
-    return Maintenance(message=_message(data, location))
+    _only_keys(data, {"message", "let_through"}, location)
+    return Maintenance(
+        message=_message(data, location),
+        let_through=_sources(data.get("let_through", []), f"{location}.let_through", "let through"),
+    )
 
 
 def _message(data: Mapping[str, Any], location: str) -> str:

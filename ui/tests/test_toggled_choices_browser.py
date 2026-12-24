@@ -41,6 +41,12 @@ PAGE = """<!doctype html>
   </select>
   <textarea name="allow_ranges"></textarea>
   <small data-open-note hidden>Reachable from everywhere.</small>
+  <input type="checkbox" name="maintenance">
+  <select name="maintenance_through_from" multiple size="5">
+    <option value="" selected>Nobody</option>
+    <option value="office">office</option>
+  </select>
+  <textarea name="maintenance_through_ranges"></textarea>
 </form>"""
 
 
@@ -182,3 +188,30 @@ class TheOpenWarning(InChromium):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LettingSomebodyThroughTheMaintenancePage(InChromium):
+    """Greyed while no page is up, and kept as written."""
+
+    def test_the_fields_follow_the_box_and_keep_what_they_hold(self) -> None:
+        page = self.page()
+        ranges = "textarea[name=maintenance_through_ranges]"
+        groups = "select[name=maintenance_through_from]"
+
+        def idle() -> list[bool]:
+            found: list[bool] = page.evaluate(
+                "(fields) => fields.map((f) => "
+                "document.querySelector(f).classList.contains('field-idle'))",
+                [groups, ranges],
+            )
+            return found
+
+        self.assertEqual(idle(), [True, True])
+        page.check("input[name=maintenance]")
+        self.assertEqual(idle(), [False, False])
+        page.click(f"{groups} option[value='office']")
+        page.fill(ranges, "203.0.113.10")
+        page.uncheck("input[name=maintenance]")
+        self.assertEqual(idle(), [True, True])
+        self.assertEqual(page.input_value(ranges), "203.0.113.10")
+        self.assertEqual(page.input_value(groups), "office")

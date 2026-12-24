@@ -963,6 +963,7 @@ def _form_defaults(fields: dict[str, Any]) -> dict[str, Any]:
     values["allow_from"] = list(values.get("allow_from") or ())
     values["deny_from"] = list(values.get("deny_from") or ())
     values["block_exempt_from"] = list(values.get("block_exempt_from") or ())
+    values["maintenance_through_from"] = list(values.get("maintenance_through_from") or ())
     return values
 
 

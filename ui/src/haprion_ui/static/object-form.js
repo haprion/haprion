@@ -657,6 +657,7 @@
     ["allow_from", "allow_ranges"],
     ["deny_from", "deny_ranges"],
     ["block_exempt_from", "block_exempt_ranges"],
+    ["maintenance_through_from", "maintenance_through_ranges"],
   ];
 
   const wireEmptyChoices = () => {
@@ -798,6 +799,22 @@
     strictness.addEventListener("change", apply);
     observe.addEventListener("change", apply);
     if (mode) mode.addEventListener("change", apply);
+    apply();
+  };
+
+  //
+  // Nobody is let through a page that is not up.
+  //
+  const wireLetThrough = () => {
+    const on = document.querySelector("input[name='maintenance']");
+    if (!on) return;
+    const apply = () => {
+      for (const name of ["maintenance_through_from", "maintenance_through_ranges"]) {
+        const field = document.querySelector(`[name='${name}']`);
+        if (field) idle(field, !on.checked);
+      }
+    };
+    on.addEventListener("change", apply);
     apply();
   };
 
@@ -1139,5 +1156,6 @@
     wireOwnSource();
     wireObserveLevel();
     wireProtections();
+    wireLetThrough();
   });
 })();

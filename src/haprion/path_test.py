@@ -58,6 +58,7 @@ PATH_ACTIONS = frozenset(
 )
 
 MAINTENANCE_NOTE = "the maintenance page answers every path while it is on"
+LET_THROUGH_NOTE = f"{MAINTENANCE_NOTE}, except for those let through"
 ADVANCED_NOTE = "advanced config may answer or rewrite this path"
 
 
@@ -125,7 +126,7 @@ def answer(name: str, document: str, target: str) -> PathAnswer:
     sent = rewrite(route, asked) if route is not None and route.redirect is None else None
     notes: list[str] = []
     if proxy.maintenance is not None:
-        notes.append(MAINTENANCE_NOTE)
+        notes.append(LET_THROUGH_NOTE if proxy.maintenance.let_through else MAINTENANCE_NOTE)
     if _advanced_touches_the_path(name, document):
         notes.append(ADVANCED_NOTE)
     return PathAnswer(target=asked, route=route, sent=sent, notes=tuple(notes))

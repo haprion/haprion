@@ -242,6 +242,23 @@ jobs:
           "${RUNNER_TEMP}/venv/bin/python" tools/crs-regression --source . \
             --packages "${RUNNER_TEMP}/packages" --cache "${RUNNER_TEMP}/cache"
 
+      # Ours, against the engine and the rules just built: what the product
+      # reads out of them - the field a rule found, an exception, its counter.
+      # Elsewhere these tests take the installed packages or are skipped; the
+      # rule set's own passed 0.9.2 and 4.25.3 while ours failed (26-12-24).
+      - name: Run our tests of the engine and the rules on them
+        shell: bash
+        run: |
+          set -euo pipefail
+          for package in "${RUNNER_TEMP}"/packages/haprion-{coraza-spoa,vpatch-spoa,crs}_*.deb; do
+            sudo dpkg-deb -x "${package}" /
+          done
+          test -x /usr/sbin/coraza-spoa && test -x /usr/sbin/vpatch-spoa
+          test -d /usr/share/haprion/crs/rules
+          "${RUNNER_TEMP}/venv/bin/python" -m unittest \
+            tests.test_generate_behaviour tests.test_virtual_patching \
+            tests.test_crs_catalog tests.test_traffic_collector
+
   # A whole installation, manager and two nodes per distribution, from what
   # the repository would serve once the proposal is merged (B337): the latest
   # release's packages, with the engine and the rules built from the

@@ -194,7 +194,13 @@ RAW_BODY = (
     'SecRule REQBODY_PROCESSOR "!@rx (?:URLENCODED|MULTIPART|XML|JSON)" '
     '"id:200010,phase:1,t:none,pass,nolog,ctl:requestBodyProcessor=RAW"'
 )
+#
+# Coraza's own recommendations, which the rig includes and the generator does
+# not, have a rule of their own by that number since 3.9.0.
+#
+RAW_BODY_HERE = ("SecRuleRemoveById 200010", RAW_BODY)
 HAPROXY_PORT = 18080
+BUFFER = 262144
 BACKEND_PORT = 18081
 ENGINE_PORT = 19000
 START_TIMEOUT = 60
@@ -213,9 +219,16 @@ def load(path: Path, name: str) -> ModuleType:
 
 
 def replaced(text: str, old: str, new: str, *, where: str) -> str:
-    """`text` with `old`, which must be there exactly once, as `new`."""
-    if text.count(old) != 1:
-        raise RegressionError(f"{where}: expected {old!r} once, found it {text.count(old)} times")
+    """`old`, written once and up to the end of its line, made `new`.
+
+    The rest of the line counts: 0.9.2 wrote more after two of these, and what
+    was only their beginning was replaced and the rest left behind (26-12-24).
+    """
+
+    old, new = old.rstrip("\n") + "\n", new if old.endswith("\n") else new + "\n"
+    count = text.count(old)
+    if count != 1:
+        raise RegressionError(f"{where}: expected {old.strip()!r} once, found {count}")
     return text.replace(old, new)
 
 
@@ -298,10 +311,12 @@ def engine_configuration(
     #
     text = replaced(
         text,
-        "Include @crs-setup.conf.example",
+        "Include @crs-setup.conf.example-nodefaultact",
         f"Include {crs}/crs-setup.conf.example\n"
-        '      SecAction "id:900511,phase:1,pass,nolog,setvar:tx.crs_xml_attr_inspect=1"'
-        + "".join(f"\n      {line}" for line in ([RAW_BODY] if plugin else []))
+        '      SecAction "id:900511,phase:1,pass,nolog,setvar:tx.crs_xml_attr_inspect=1"\n'
+        '      SecRule REQUEST_HEADERS:X-CRS-Test-XML-Attr-Inspect "@streq 0" '
+        '"id:900512,phase:1,pass,nolog,setvar:tx.crs_xml_attr_inspect=0"'
+        + "".join(f"\n      {line}" for line in (RAW_BODY_HERE if plugin else ()))
         + "".join(f"\n      Include {crs}/{path}" for path in ahead),
         where=where,
     )
@@ -312,12 +327,12 @@ def engine_configuration(
         where=where,
     )
     #
-    # The rig sets the later phases' default actions for the rule set compiled
-    # into the engine, whose setup does not; ours sets them itself, and the
-    # engine refuses a second definition. Left out only when ours says the same.
+    # The rig sets every phase's default action itself, and includes a setup
+    # that sets none. Ours sets some, and the engine refuses a second
+    # definition. Left out only when ours says the same.
     #
     setup = (crs / "crs-setup.conf.example").read_text(encoding="utf-8").splitlines()
-    for phase in (3, 4, 5):
+    for phase in (1, 2, 3, 4, 5):
         line = f'SecDefaultAction "phase:{phase},log,auditlog,pass"'
         if line in setup:
             text = replaced(text, f"      {line}\n", "", where=where)
@@ -327,8 +342,31 @@ def engine_configuration(
 def haproxy_configuration(rig: str, work: Path) -> str:
     where = "ftw/haproxy/haproxy.cfg"
     text = replaced(rig, "bind *:8080", f"bind 127.0.0.1:{HAPROXY_PORT}", where=where)
+    #
+    # HAProxy hands over what its buffer holds, 16 KB unless told. The rule
+    # set's tests of long payloads (4.25.3) are up to 120 KB: cut there, the
+    # attack at the end never reaches the engine and nothing is tested. And it
+    # waits for the body, as the generator's configuration does: a body that
+    # arrives after its headers was handed over empty (26-12-24).
+    #
     text = replaced(
-        text, "server test backend:8081", f"server test 127.0.0.1:{BACKEND_PORT}", where=where
+        text,
+        "log stdout format raw local0",
+        f"log stdout format raw local0\n    tune.bufsize {BUFFER}",
+        where=where,
+    )
+    text = replaced(
+        text,
+        "http-request send-spoe-group coraza coraza-req",
+        f"http-request wait-for-body time 1s at-least {BUFFER}\n"
+        "    http-request send-spoe-group coraza coraza-req",
+        where=where,
+    )
+    text = replaced(
+        text,
+        "server test backend:8081 resolvers host_dns init-addr none",
+        f"server test 127.0.0.1:{BACKEND_PORT}",
+        where=where,
     )
     text = replaced(
         text,
@@ -338,12 +376,22 @@ def haproxy_configuration(rig: str, work: Path) -> str:
     )
     text = replaced(
         text,
-        "server coraza_spoa coraza-spoa:9000",
+        "server coraza_spoa coraza-spoa:9000 resolvers host_dns init-addr none",
         f"server coraza_spoa 127.0.0.1:{ENGINE_PORT}",
         where=where,
     )
     # Its own resolvers section reads the container's resolv.conf; unused here.
     return text
+
+
+def connector_configuration(rig: str) -> str:
+    """The connector's settings, with time for the longest payloads (see BUFFER)."""
+    return replaced(
+        rig,
+        "    timeout     processing      500ms",
+        "    timeout     processing      5s",
+        where="ftw/haproxy/coraza.cfg",
+    )
 
 
 def ftw_configuration(rig: str, ours: dict[str, str], work: Path) -> str:
@@ -563,7 +611,9 @@ def run(
     (work / "haproxy.cfg").write_text(
         haproxy_configuration((rig / "haproxy/haproxy.cfg").read_text(), work)
     )
-    shutil.copy(rig / "haproxy/coraza.cfg", work / "coraza.cfg")
+    (work / "coraza.cfg").write_text(
+        connector_configuration((rig / "haproxy/coraza.cfg").read_text())
+    )
 
     # The suites: the rule set's, then each plugin's with the plugin's files.
     suites: list[tuple[str, Path, str, dict[str, str]]] = [

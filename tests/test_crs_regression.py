@@ -35,21 +35,26 @@ applications:
   - name: ftw
     directives: |
       Include @coraza.conf-recommended
+      SecDefaultAction "phase:1,log,auditlog,pass"
+      SecDefaultAction "phase:2,log,auditlog,pass"
       SecDefaultAction "phase:3,log,auditlog,pass"
       SecDefaultAction "phase:4,log,auditlog,pass"
       SecDefaultAction "phase:5,log,auditlog,pass"
-      Include @crs-setup.conf.example
+      Include @crs-setup.conf.example-nodefaultact
       Include @owasp_crs/*.conf
     log_file: /build/ftw.log
 """
 HAPROXY = """\
+global
+    log stdout format raw local0
 frontend default
     bind *:8080
     filter spoe engine coraza config /usr/local/etc/haproxy/coraza.cfg
+    http-request send-spoe-group coraza coraza-req
 backend test
-    server test backend:8081
+    server test backend:8081 resolvers host_dns init-addr none
 backend coraza-spoa
-    server coraza_spoa coraza-spoa:9000
+    server coraza_spoa coraza-spoa:9000 resolvers host_dns init-addr none
 """
 FTW = """\
 logfile: '/build/ftw.log'
@@ -97,6 +102,9 @@ class TheRig(unittest.TestCase):
         for changed in (
             ENGINE.replace("Include @owasp_crs/*.conf", "Include @owasp_crs/rules/*.conf"),
             ENGINE.replace("bind: 0.0.0.0:9000", "bind: 0.0.0.0:9001"),
+            # The same beginning and more after it, as 0.9.2 changed this line.
+            ENGINE.replace("-nodefaultact", "-nodefaultact-either"),
+            ENGINE.replace("-nodefaultact", ""),
         ):
             with self.subTest(changed=changed), self.assertRaises(RIG.RegressionError):
                 RIG.engine_configuration(changed, self.crs, self.work)
@@ -106,9 +114,24 @@ class TheRig(unittest.TestCase):
     def test_haproxy_speaks_to_the_loopback(self) -> None:
         text = RIG.haproxy_configuration(HAPROXY, self.work)
         self.assertIn(f"bind 127.0.0.1:{RIG.HAPROXY_PORT}", text)
-        self.assertIn(f"server test 127.0.0.1:{RIG.BACKEND_PORT}", text)
-        self.assertIn(f"server coraza_spoa 127.0.0.1:{RIG.ENGINE_PORT}", text)
+        self.assertIn(f"server test 127.0.0.1:{RIG.BACKEND_PORT}\n", text)
+        self.assertIn(f"server coraza_spoa 127.0.0.1:{RIG.ENGINE_PORT}\n", text)
         self.assertIn("config /work/coraza.cfg", text)
+
+    def test_the_longest_payloads_reach_the_engine_whole(self) -> None:
+        """4.25.3's go to 120 KB, and one that came after its headers was handed over empty."""
+        lines = [
+            line.strip() for line in RIG.haproxy_configuration(HAPROXY, self.work).splitlines()
+        ]
+        self.assertIn(f"tune.bufsize {RIG.BUFFER}", lines)
+        self.assertEqual(
+            lines[lines.index("http-request send-spoe-group coraza coraza-req") - 1],
+            f"http-request wait-for-body time 1s at-least {RIG.BUFFER}",
+        )
+        self.assertEqual(
+            RIG.connector_configuration("agent\n    timeout     processing      500ms\n"),
+            "agent\n    timeout     processing      5s\n",
+        )
 
     def test_our_expected_failures_join_upstreams_and_never_repeat_them(self) -> None:
         settings = yaml.safe_load(
@@ -169,9 +192,11 @@ class TheRig(unittest.TestCase):
         lines = [line.strip() for line in text.splitlines()]
         at = lines.index(f"Include {self.crs}/crs-setup.conf.example")
         self.assertIn("setvar:tx.crs_xml_attr_inspect=1", lines[at + 1])
+        self.assertIn("setvar:tx.crs_xml_attr_inspect=0", lines[at + 2])
         self.assertEqual(
-            lines[at + 2 : at + 5],
+            lines[at + 3 : at + 7],
             [
+                "SecRuleRemoveById 200010",
                 RIG.RAW_BODY,
                 f"Include {self.crs}/plugins/a-rule-exclusions-config.conf",
                 f"Include {self.crs}/plugins/a-rule-exclusions-before.conf",

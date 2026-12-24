@@ -17,9 +17,3 @@ plugins:
     9508910-2: >-
       The test's own body is not JSON ("<script>",","etag"); corrected it
       passes. The engine refuses a body it cannot parse (190002) in any case.
-  phpmyadmin:
-    9513700-2: >-
-      Importing a .sql.zip: the plugin takes FILES:import_file away from rule
-      932180, and Coraza keeps FILES without the field's name
-      (bodyprocessors/multipart.go, filesCol.Add("", ...); as in v3.8.1), so
-      the exclusion never matches and the file name still does.

@@ -191,6 +191,16 @@ ROWS: dict[str, Row] = {
     "ldap-not-ldap": Row(greets(b"220 mail\r\n"), "type: ldap", up=False),
     "smtp-unnamed": Row(smtp(), "type: smtp"),
     "smtp-lines": Row(smtp(hello=b"250-one\r\n250 two\r\n"), "type: smtp"),
+    #
+    # HAProxy reads a reply to its code and asks on, and takes what comes after
+    # for the next answer: a line in two pieces is a server that is down.
+    #
+    "smtp-greeting-in-pieces": Row(
+        smtp(greeting=b"220 ready\r", hello=b"\n250 mail.example.com\r\n"), "type: smtp", up=False
+    ),
+    "smtp-reply-in-pieces": Row(
+        smtp(hello=b"250 mail.example.com\r", goodbye=b"\n221 bye\r\n"), "type: smtp", up=False
+    ),
     "smtp-busy": Row(smtp(greeting=b"554 no\r\n"), "type: smtp", up=False),
     "smtp-long-greeting": Row(smtp(greeting=b"220-one\r\n220 two\r\n"), "type: smtp", up=False),
     "smtp-refused": Row(smtp(hello=b"550 no\r\n"), "type: smtp", up=False),

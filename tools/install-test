@@ -4667,13 +4667,19 @@ def drain_steps(scenario: Scenario) -> None:
     step("a server put in drain through the manager, on both nodes", drained)
 
     def moved() -> None:
-        """A deploy changes the repository, and the manual's `apt` takes 3.5, on each node in turn."""
+        """The node's preparation changes the repository, and the manual's `apt` takes 3.5, on each node in turn.
+
+        The update runs the preparation; a deploy would pass over nodes that
+        already run the published version.
+        """
 
         commands = " && ".join(manual_move())
-        run.deploy()
         for role in NODES:
+            run.on(role, "haprion-node-prepare")
             if haproxy_sources(run, role) != ["3.5"]:
-                raise Failed(f"{role}'s repositories after a deploy: {haproxy_sources(run, role)}")
+                raise Failed(
+                    f"{role}'s repositories after its preparation: {haproxy_sources(run, role)}"
+                )
         for role in NODES:
             before = worker(role)
             run.on(

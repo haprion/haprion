@@ -1737,24 +1737,52 @@ def counting_workers(path: Path) -> set[int]:
     return {pid for pid, _heartbeat in struct.iter_unpack("=iI", head[SHM_PLACES_START:])}
 
 
-def shared_counters(
-    pid: int | None, release: Path | None, proc: Path = Path("/proc")
-) -> bool | None:
+def counters_file(pid: int | None, release: Path | None, proc: Path = Path("/proc")) -> str | None:
+    """What the worker does with the shared counters file: `used`, `refused` or `none`; None unknown.
+
+    A refused file that `haprion-server-state` has removed is still mapped, as
+    `<path> (deleted)`, until the reload that follows.
+    """
+
     if pid is None or release is None:
         return None
     try:
         config_text = (release.parent / "haproxy.cfg").read_text(encoding="utf-8")
         path = shm_stats_path(config_text)
         if path is None:
-            return False
+            return "none"
         maps = (proc / str(pid) / "maps").read_text(encoding="utf-8", errors="replace")
         for line in maps.splitlines():
             fields = line.split(maxsplit=5)
-            if len(fields) == 6 and fields[1] == "rw-s" and fields[5] == path:
-                return pid in counting_workers(Path(path))
+            if len(fields) != 6 or fields[1] != "rw-s":
+                continue
+            if fields[5] == path:
+                return "used" if pid in counting_workers(Path(path)) else "refused"
+            if fields[5] == f"{path} (deleted)":
+                return "refused"
     except Exception:
         return None
-    return False
+    return "none"
+
+
+def shared_counters(
+    pid: int | None, release: Path | None, proc: Path = Path("/proc")
+) -> bool | None:
+    found = counters_file(pid, release, proc)
+    return None if found is None else found == "used"
+
+
+def without_counters(stats: dict[str, Any]) -> dict[str, Any]:
+    """The rows with every counter unknown: what a worker that refused the counters file can say.
+
+    It answers every frontend and server with the same figures, none of them
+    its own (measured 26-12-24, 3.4.11 to 3.5.2), until the next reload.
+    """
+
+    return {
+        kind: [{**row, "counters": dict.fromkeys(row["counters"])} for row in rows]
+        for kind, rows in stats.items()
+    }
 
 
 #
@@ -2536,6 +2564,8 @@ except Exception:
 
 stats_ok, runtime, worker = runtime_info()
 runtime_stats = runtime_stat()
+if runtime_stats is not None and counters_file(worker, running_release_file()) == "refused":
+    runtime_stats = without_counters(runtime_stats)
 frontends = None if runtime_stats is None else runtime_stats["frontends"]
 servers = None if runtime_stats is None else runtime_stats["servers"]
 release = read_release()

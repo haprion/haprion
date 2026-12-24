@@ -57,16 +57,24 @@ class WhatTheNodeSaysAboutItsCounters(unittest.TestCase):
     def setUp(self) -> None:
         found = PART.search(SCRIPT.read_text())
         assert found, "the function is no longer where the test extracts it from"
-        namespace: dict[str, Any] = {"re": re, "Path": Path, "struct": struct}
+        namespace: dict[str, Any] = {"re": re, "Path": Path, "struct": struct, "Any": Any}
         exec(found.group(0), namespace)  # noqa: S102 - the file under test, read from disk
         self.path = namespace["shm_stats_path"]
         self.shared = namespace["shared_counters"]
+        self.file = namespace["counters_file"]
+        self.without = namespace["without_counters"]
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
 
     def node(
-        self, config: str | None, maps: str | None, pid: int = 4242, file: bytes | None = None
-    ) -> bool | None:
+        self,
+        config: str | None,
+        maps: str | None,
+        pid: int = 4242,
+        file: bytes | None = None,
+        *,
+        ask: Any = None,
+    ) -> Any:
         """What the node says, with `SHM` standing for a file that holds `file`."""
 
         shm = self.root / "stats.shm"
@@ -81,8 +89,7 @@ class WhatTheNodeSaysAboutItsCounters(unittest.TestCase):
         if maps is not None:
             (root / "proc" / str(pid)).mkdir(parents=True)
             (root / "proc" / str(pid) / "maps").write_text(maps)
-        result: bool | None = self.shared(pid, release / "RELEASE", root / "proc")
-        return result
+        return (ask or self.shared)(pid, release / "RELEASE", root / "proc")
 
     def test_the_worker_holding_the_named_file_keeps_its_counters(self) -> None:
         self.assertIs(self.node(CORE.format(path=SHM), MAPPED), True)
@@ -94,6 +101,35 @@ class WhatTheNodeSaysAboutItsCounters(unittest.TestCase):
 
         self.assertIs(self.node(config, MAPPED, file=head(17, 23, minor=3)), False)
         self.assertIs(self.node(config, MAPPED, file=head(17, 4242, minor=3)), True)
+
+    def test_a_refused_file_is_told_from_one_not_in_use(self) -> None:
+        """Only a worker that refused the file answers with counters that are not its own."""
+
+        config, removed = CORE.format(path=SHM), MAPPED.replace(SHM, f"{SHM} (deleted)")
+        for expected, asked in (
+            ("used", (config, MAPPED, 4242, None)),
+            ("refused", (config, MAPPED, 4242, head(17, minor=3))),
+            ("refused", (config, removed, 4242, None)),
+            ("none", (config, UNMAPPED, 4242, None)),
+            ("none", (CORE.replace("    shm-stats-file {path}\n", ""), MAPPED, 4242, None)),
+            (None, (None, MAPPED, 4242, None)),
+        ):
+            with self.subTest(expected, asked=asked[1:]):
+                self.assertEqual(self.node(*asked, ask=self.file), expected)
+
+    def test_its_counters_are_given_as_unknown_and_the_rest_as_it_is(self) -> None:
+        stats = {
+            "frontends": [{"frontend": "web", "status": "OPEN", "counters": {"stot": 7}}],
+            "servers": [
+                {"backend": "web", "server": "s1", "status": "UP", "counters": {"stot": 7}}
+            ],
+        }
+
+        given = self.without(stats)
+
+        self.assertEqual(given["frontends"][0]["counters"], {"stot": None})
+        self.assertEqual(given["servers"][0]["counters"], {"stot": None})
+        self.assertEqual(given["servers"][0]["status"], "UP")
 
     def test_a_file_without_its_head_is_unknown(self) -> None:
         self.assertIsNone(self.node(CORE.format(path=SHM), MAPPED, file=b"\x01\x02"))

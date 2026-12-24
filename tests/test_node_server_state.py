@@ -108,7 +108,10 @@ class RunningHaproxy(unittest.TestCase):
         self.write([(WEB_A, "127.0.0.1", 18581), (WEB_B, "127.0.0.1", 18582)])
         self.helper = load_helper()
         systemctl = self.root / "systemctl"
-        systemctl.write_text(f'#!/bin/sh\nkill -USR2 "$(head -1 {self.root}/pid)"\n')
+        systemctl.write_text(
+            f'#!/bin/sh\necho "$*" >> {self.root}/systemctl.log\n'
+            f'kill -USR2 "$(head -1 {self.root}/pid)"\n'
+        )
         systemctl.chmod(0o755)
         for name, value in (
             ("ADMIN_SOCKET", str(self.root / "manager.sock")),
@@ -120,6 +123,7 @@ class RunningHaproxy(unittest.TestCase):
             ("UNAPPLIED", self.root / "unapplied"),
             ("WORKER_FILE", self.root / "worker"),
             ("RELOADING", self.root / "reloading"),
+            ("RECOUNTED", self.root / "recounted"),
             ("PROC", self.root / "proc"),
             ("SYSTEMCTL", str(systemctl)),
         ):
@@ -729,17 +733,57 @@ class ACountersFileOfAnotherBranch(KeptStates):
         head = self.shm.read_bytes()[self.helper.SHM_PLACES_START : self.helper.SHM_PLACES_END]
         return {pid for pid, _heartbeat in struct.iter_unpack("=iI", head)}
 
-    def test_it_is_removed_and_the_next_reload_shares_again(self) -> None:
+    def asked(self) -> int:
+        """How many reloads the helper has asked systemd for."""
+
+        log = self.root / "systemctl.log"
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def shares_again(self) -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if self.shm.exists() and int(self.worker()) in self.places():
+                return
+            time.sleep(0.05)
+        self.fail("the worker does not count in the shared file")
+
+    def test_it_is_replaced_without_waiting_for_the_next_deploy(self) -> None:
+        """26-12-24: every object showed the same wrong counters until somebody reloaded by hand."""
+
+        for command, reloads in (("after-reload", 1), ("reapply", 1), ("reload", 2)):
+            with self.subTest(command=command):
+                self.helper.RECOUNTED.unlink(missing_ok=True)
+                self.make_foreign()
+                self.signal_master()
+                self.assertNotIn(int(self.worker()), self.places(), "control: HAProxy refused it")
+                before = self.asked()
+
+                code, out = self.run_helper(command)
+
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.asked() - before, reloads)
+                self.shares_again()
+
+    def test_one_reload_for_each_version_and_never_one_after_another(self) -> None:
+        for reloads in (1, 0):
+            self.make_foreign()
+            self.signal_master()
+            before = self.asked()
+            self.assertEqual(self.run_helper("after-reload")[0], 0)
+            self.assertEqual(self.asked() - before, reloads)
+            if reloads:
+                self.shares_again()
+        self.assertFalse(self.shm.exists(), "removed all the same")
+        self.signal_master()
+        self.shares_again()
+
+        self.helper.RECOUNTED.write_text("3.4.11\n")
         self.make_foreign()
         self.signal_master()
-        self.assertNotIn(int(self.worker()), self.places(), "control: HAProxy refused the file")
-
-        code, out = self.run_helper("after-reload")
-
-        self.assertEqual(code, 0, out)
-        self.assertFalse(self.shm.exists())
-        self.signal_master()
-        self.assertIn(int(self.worker()), self.places())
+        before = self.asked()
+        self.assertEqual(self.run_helper("after-reload")[0], 0)
+        self.assertEqual(self.asked() - before, 1, "another version is another change of branch")
+        self.shares_again()
 
     def test_a_line_without_indentation_names_the_file_too(self) -> None:
         text = self.config.read_text()
@@ -750,17 +794,7 @@ class ACountersFileOfAnotherBranch(KeptStates):
         code, out = self.run_helper("after-reload")
 
         self.assertEqual(code, 0, out)
-        self.assertFalse(self.shm.exists())
-
-    def test_each_command_that_follows_a_new_worker_removes_it(self) -> None:
-        for command in ("reload", "reapply"):
-            with self.subTest(command=command):
-                self.make_foreign()
-                self.signal_master()
-                code, out = self.run_helper(command)
-                self.assertEqual(code, 0, out)
-                self.assertFalse(self.shm.exists())
-                self.signal_master()
+        self.shares_again()
 
     def test_a_file_in_use_stays(self) -> None:
         self.signal_master()

@@ -265,6 +265,11 @@ UNAPPLIED = Path("/run/haprion-server-state.unapplied")
 #
 WORKER_FILE = Path("/run/haprion-server-state.worker")
 RELOADING = Path("/run/haprion-server-state.reloading")
+#
+# The HAProxy version a reload was made for, once its counters file was
+# replaced (`drop_refused_counters`): one reload for each, never one after another.
+#
+RECOUNTED = Path("/run/haprion-server-state.recounted")
 PROC = Path("/proc")
 #
 # `shm-stats-file` in `global`, and where the file's head keeps the pids of the
@@ -740,16 +745,25 @@ def shm_stats_path(config_text: str) -> Path | None:
     return None
 
 
-def drop_refused_counters() -> None:
-    """Remove the shared counters file when the worker that answers has refused it.
+def haproxy_version(info: str) -> str:
+    for line in info.splitlines():
+        if line.startswith("Version:"):
+            return line.partition(":")[2].strip()
+    return ""
+
+
+def drop_refused_counters() -> bool:
+    """Remove the shared counters file when the worker that answers has refused it; whether to reload.
 
     3.4 and 3.5 write the file in different formats. After a change of branch,
     either way, the new worker maps the old file, refuses it with a warning
     and counts for itself, and so does every worker after it: nothing would
     carry over a reload again until somebody removed the file (measured
     2026-12-23, 3.4.11 and 3.5.2). Removed here, the next reload makes a new
-    one. No reload is made for it: until the next one the status says that the
-    counters are not shared, which is so.
+    one, and the caller makes it: such a worker answers every object with the
+    same wrong counters until then (measured 26-12-24). One reload for each
+    HAProxy version, so a file refused for another reason is not reloaded for
+    over and over; the status says the counters are unknown while it lasts.
 
     Only a file this worker has mapped and holds no place in. An old worker
     still finishing its connections keeps the file it has open.
@@ -757,27 +771,51 @@ def drop_refused_counters() -> None:
 
     try:
         path = shm_stats_path(config_files(running_root())[0].read_text(encoding="utf-8"))
-        pid = worker_pid(ask(["show info"]))
+        info = ask(["show info"])
+        pid = worker_pid(info)
         if path is None or pid is None:
-            return
+            return False
         maps = (PROC / pid / "maps").read_text(encoding="utf-8", errors="replace")
         mapped = [line.split(maxsplit=5) for line in maps.splitlines()]
         if not any(len(row) == 6 and row[1] == "rw-s" and row[5] == str(path) for row in mapped):
-            return
+            return False
         with path.open("rb") as handle:
             head = handle.read(SHM_PLACES_END)
         if len(head) < SHM_PLACES_END:
-            return
+            return False
         places = struct.iter_unpack("=iI", head[SHM_PLACES_START:])
         if int(pid) in {holder for holder, _heartbeat in places}:
-            return
+            return False
         path.unlink()
+        version = haproxy_version(info)
+        again = (
+            file_state.exists(RECOUNTED)
+            and RECOUNTED.read_text(encoding="utf-8").strip() == version
+        )
         log(
             f"{path} was made by another branch of HAProxy and is removed; "
-            "the counters are shared again from the next reload"
+            + ("the next reload" if again else "a reload now")
+            + " makes a new one"
         )
+        if again:
+            return False
+        RECOUNTED.write_text(f"{version}\n", encoding="utf-8")
+        return True
     except (OSError, ValueError, Unavailable) as error:
         log(f"the shared counters file could not be checked: {error}")
+        return False
+
+
+def ask_for_a_reload() -> None:
+    """One more reload of the unit, not waited for: this may be running inside one.
+
+    systemd runs it when the reload under way is done, and its `after-reload`
+    puts the kept states back as after any other (measured 26-12-25).
+    """
+
+    subprocess.run(  # noqa: S603 - fixed path
+        [SYSTEMCTL, "--no-block", "reload", "haproxy"], check=False
+    )
 
 
 def new_worker(replacing: str) -> bool:
@@ -822,6 +860,42 @@ def haproxy_alerts(since: float) -> list[str]:
     return alerts[-MAX_ALERTS:]
 
 
+def reload_once() -> tuple[int, bool]:
+    """One reload with the kept states put back: its exit code, and whether to make another."""
+
+    try:
+        before = worker_pid(ask(["show info"]))
+    except Unavailable:
+        before = None
+    started = time.time()
+    reload = subprocess.run([SYSTEMCTL, "reload", "haproxy"], check=False)  # noqa: S603 - fixed path
+    if reload.returncode != 0:
+        return reload.returncode, False
+    #
+    # Unverifiable without a pid from before - the socket did not answer -
+    # and then the reload's own answer is all there is, as it was.
+    #
+    if before is not None and not new_worker(before):
+        log(
+            f"ERROR: HAProxy did not start a new worker within {WAIT_FOR_WORKER_SECONDS} s; "
+            "the old one still serves the previous configuration"
+        )
+        for line in haproxy_alerts(started):
+            log(f"HAProxy: {line}")
+        return 1, False
+    #
+    # The new worker answers, so the deploy worked: its exit stays 0. What
+    # did not take is in UNAPPLIED, which the node's status reports.
+    #
+    try:
+        put_back(before)
+    except (OSError, Unavailable) as error:
+        log(f"ERROR: kept states could not be put back: {error}")
+        record_unapplied(read_wanted())
+        WORKER_FILE.unlink(missing_ok=True)
+    return 0, drop_refused_counters()
+
+
 def command_reload() -> int:
     held = lock()
     try:
@@ -830,38 +904,15 @@ def command_reload() -> int:
         # `after-reload` among them; it finds this and leaves the work here.
         #
         RELOADING.write_text(f"{os.getpid()}\n", encoding="ascii")
-        try:
-            before = worker_pid(ask(["show info"]))
-        except Unavailable:
-            before = None
-        started = time.time()
-        reload = subprocess.run([SYSTEMCTL, "reload", "haproxy"], check=False)  # noqa: S603 - fixed path
-        if reload.returncode != 0:
-            return reload.returncode
-        #
-        # Unverifiable without a pid from before - the socket did not answer -
-        # and then the reload's own answer is all there is, as it was.
-        #
-        if before is not None and not new_worker(before):
-            log(
-                f"ERROR: HAProxy did not start a new worker within {WAIT_FOR_WORKER_SECONDS} s; "
-                "the old one still serves the previous configuration"
-            )
-            for line in haproxy_alerts(started):
-                log(f"HAProxy: {line}")
-            return 1
-        #
-        # The new worker answers, so the deploy worked: its exit stays 0. What
-        # did not take is in UNAPPLIED, which the node's status reports.
-        #
-        try:
-            put_back(before)
-        except (OSError, Unavailable) as error:
-            log(f"ERROR: kept states could not be put back: {error}")
-            record_unapplied(read_wanted())
-            WORKER_FILE.unlink(missing_ok=True)
-        drop_refused_counters()
-        return 0
+        code, recount = reload_once()
+        if recount:
+            #
+            # Here and not left to systemd, so a deploy is told its reloads
+            # are done when they are. The first one took the configuration
+            # into use; this one is for the counters and its failure is logged.
+            #
+            reload_once()
+        return code
     finally:
         RELOADING.unlink(missing_ok=True)
         os.close(held)
@@ -869,9 +920,10 @@ def command_reload() -> int:
 
 def command_reapply() -> int:
     held = lock()
+    recount = False
     try:
         kept = put_back(None)
-        drop_refused_counters()
+        recount = drop_refused_counters()
         return 0 if kept else 1
     except (OSError, Unavailable) as error:
         log(f"ERROR: kept states could not be put back: {error}")
@@ -879,6 +931,8 @@ def command_reapply() -> int:
         return 1
     finally:
         os.close(held)
+        if recount:
+            ask_for_a_reload()
 
 
 def command_after_reload() -> int:
@@ -900,6 +954,7 @@ def command_after_reload() -> int:
         return 1
     if held is None:
         return 0
+    recount = False
     try:
         if saved is None:
             #
@@ -917,7 +972,7 @@ def command_after_reload() -> int:
         else:
             replacing = saved
         kept = put_back(replacing, accept_old=True)
-        drop_refused_counters()
+        recount = drop_refused_counters()
         return 0 if kept else 1
     except (OSError, Unavailable) as error:
         log(f"ERROR: kept states could not be put back: {error}")
@@ -926,6 +981,8 @@ def command_after_reload() -> int:
         return 1
     finally:
         os.close(held)
+        if recount:
+            ask_for_a_reload()
 
 
 def command_unapplied() -> int:

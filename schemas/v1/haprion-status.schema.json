@@ -228,7 +228,7 @@
             "version": { "type": ["string", "null"], "maxLength": 255 },
             "uptime_sec": { "type": ["integer", "null"], "minimum": 0 },
             "shared_counters": {
-              "description": "Whether the HAProxy worker answering keeps its counters in the file shm-stats-file names, so that frontend and server counters carry over a reload while uptime_sec starts again. Read from the running release's global section and the worker's own mappings; null when either could not be read, absent from a node installed before it was reported.",
+              "description": "Whether the HAProxy worker answering keeps its counters in the file shm-stats-file names, so that frontend and server counters carry over a reload while uptime_sec starts again. Read from the running release's global section and the worker's own mappings; null when either could not be read, absent from a node installed before it was reported. A worker that refused the file, made by another branch of HAProxy, answers with counters that are not the objects' own: this is false and every counter is null until the reload that follows.",
               "type": ["boolean", "null"]
             }
           },

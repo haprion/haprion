@@ -24,6 +24,7 @@ import psycopg
 
 from haprion import atomic_file, exit_codes, file_state, labels, node_ssh
 from haprion.config import file_separator_free, valid_cluster_id
+from haprion.crs import COLLECTED
 from haprion.proxy_model import NAME as OBJECT_NAME
 from haprion.proxy_model import (
     PATCH_NAME,
@@ -1836,14 +1837,14 @@ WAF_MATCHED_WITHIN = " found within "
 WAF_MATCHED_VARS = "MATCHED_VARS:"
 #
 # A chain's last link may read a variable the rule (931130) or a counter
-# named after the member, `rfi_parameter_%{MATCHED_VAR_NAME}`, and the engine
-# keeps a variable's name in lower case: `TX:rfi_parameter_args:b`,
-# `TX:hc331130_v0_args:b`. The member is what stands after the name's own
-# words, a collection of `WAF_KEYED_FIELDS` and its key, with the collection
-# in the case the rule set writes it (a key is matched without case).
+# named after the member, `rfi_parameter_%{MATCHED_VAR_NAME}`:
+# `TX:rfi_parameter_ARGS:b`, `TX:hc331130_v0_ARGS:b`, all in lower case from an
+# engine before 0.9.2. The member is what stands after the name's own words, a
+# collection of `WAF_KEYED_FIELDS` and its key, with the collection in the case
+# the rule set writes it (a key is matched without case).
 #
 _WAF_NAMED_AFTER = re.compile(
-    r"TX:[a-z0-9]+(?:_[a-z0-9]+)*?_(?=(?:"
+    r"TX:[a-z0-9]+(?:_[a-z0-9]+)*?_(?=(?i:"
     + "|".join(sorted((c.lower() for c in WAF_KEYED_FIELDS), key=len, reverse=True))
     + "):)"
 )
@@ -1984,7 +1985,50 @@ def _storable(text: str, maximum: int) -> str:
     return text.replace("\0", "").encode("utf-8", "replace").decode("utf-8")[:maximum]
 
 
-def _waf_data(item: Any) -> tuple[str, str]:
+#
+# What a rule that judges collected pairs writes (`crs.COLLECTED`), each pair
+# the member and the two sides of a comparison in it: 942133 numbers them and
+# names the one it found, 942134 lists them.
+#   `Matched Data: TX:942130_pair_1_x in pairs: #0 ARGS:a 1/2 #1 ARGS:b x/x`
+#   `Matched Data: pairs: ARGS:a 1/1 ARGS:b x/y`
+#
+_WAF_NUMBERED_PAIR = re.compile(
+    r"Matched Data: TX:942130_pair_([0-9]{1,6})_\w* in pairs:(.*)", re.S
+)
+_WAF_LISTED_PAIRS = re.compile(r"Matched Data: pairs:(.*)", re.S)
+_WAF_PAIR = re.compile(r" (.+?) (\w+)/(\w+)(?= |$)", re.S)
+
+
+def _collected_pair(text: str) -> tuple[str, str]:
+    """The field and the comparison a judging rule found, or neither where the text does not settle it.
+
+    A parameter's name is the requester's and can be made to look like another
+    pair; more than one reading is no field. The other pairs are what the
+    request held and no finding, so they are not kept.
+    """
+
+    numbered = _WAF_NUMBERED_PAIR.fullmatch(text)
+    if numbered is not None:
+        listed, mark = f"{numbered[2]} ", f" #{numbered[1]} "
+        if listed.count(mark) != 1:
+            return "", ""
+        after = listed[listed.index(mark) + len(mark) - 1 :]
+        own = after.partition(f" #{int(numbered[1]) + 1} ")[0].rstrip(" ")
+        pairs = {(p[1], p[2], p[3]) for p in _WAF_PAIR.finditer(own) if p[2] == p[3]}
+    else:
+        plain = _WAF_LISTED_PAIRS.fullmatch(text)
+        if plain is None:
+            return "", ""
+        pairs = {(p[1], p[2], p[3]) for p in _WAF_PAIR.finditer(plain[1]) if p[2] != p[3]}
+    if len({name for name, _, _ in pairs}) != 1:
+        return "", ""
+    name, left, right = min(pairs)
+    if _secret_name(left):
+        return _waf_field_and_value(name, "")[0], WAF_MASKED
+    return _waf_field_and_value(name, f"{left}/{right}")
+
+
+def _waf_data(item: Any, rule: int = 0) -> tuple[str, str]:
     """The field and the value out of a rule's log data, as far as they can be told.
 
     The rule set writes the field in one of two forms. Most attack rules write
@@ -2013,6 +2057,8 @@ def _waf_data(item: Any) -> tuple[str, str]:
 
     if not isinstance(item, str):
         return "", ""
+    if rule in COLLECTED:
+        return _collected_pair(item)
     doubled = _doubled_name(item)
     if doubled is not None:
         if doubled[0]:
@@ -2302,7 +2348,7 @@ def _waf_row(cluster: str, node: str, at: int, cursor: str, message: str) -> tup
     observed = level is not None and _rule_level(match.get("tags")) > int(level.group(1))
     if not 0 <= at <= MAX_WAF_MICROSECONDS:
         raise CollectorError("WAF match time is invalid")
-    field, matched = _waf_data(match.get("data"))
+    field, matched = _waf_data(match.get("data"), rule)
     uri = match.get("uri")
     path = _storable(uri.partition("?")[0], MAX_WAF_PATH) if isinstance(uri, str) else ""
     #

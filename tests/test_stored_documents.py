@@ -139,7 +139,7 @@ class EveryDocumentATargetReadsIsAsked(Fixture):
         done = self.check(self.committed({**TREE, PROXY + "shop.yaml": shop}), rows_json())
         self.assertRefused(done, "shop in cluster alpha:")
         self.assertIn("'FILES:upload' cannot be named", done.stdout)
-        self.assertIn("does not name the field of an upload", done.stdout)
+        self.assertIn("does not reach the field of an upload", done.stdout)
 
     def test_a_stored_object_with_two_spellings_of_one_field_is_refused(self) -> None:
         """O1-P3-1: `ARGS:Q` and `ARGS:q` on one scope are one exception twice."""

@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import unittest
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from haprion import crs
@@ -40,6 +41,13 @@ SecRule REQUEST_HEADERS_NAMES "@rx ." \\
     msg:'HTTP header is restricted by policy (%{MATCHED_VAR})',\\
     severity:'CRITICAL'"
 SecAction "id:920000,phase:1,pass,nolog,msg:'Score %{TX.x} now'"
+"""
+PAIRS = b"""
+SecRule ARGS "@rx (a)=(b)" \\
+    "id:942130,phase:2,pass,capture,t:none,nolog,setvar:'tx.942130_pair_%{TX.1}=1'"
+
+SecRule TX:/^942130_pair_/ "@eq 2" \\
+    "id:942133,phase:2,block,t:none,msg:'A comparison',tag:'paranoia-level/2',severity:'CRITICAL'"
 """
 
 
@@ -246,6 +254,49 @@ class EachRuleAsItIsWritten(unittest.TestCase):
         ].links
         self.assertEqual(link.operator, '@rx a\\"b')
         self.assertEqual(link.actions, ("id:941999", "phase:1", "pass"))
+
+    def test_a_collecting_rule_and_its_judge_are_read_as_one(self) -> None:
+        """An exception names a field, and a counter counts, by the rule that reads the request."""
+
+        name = "rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf"
+        found = crs.definitions(rule_set({name: SQLI + PAIRS}))
+        for rule in (942130, 942133):
+            with self.subTest(rule):
+                self.assertEqual((found[rule].phase, found[rule].paranoia), (2, 2))
+                self.assertEqual(crs.first_link_reads(found[rule]), {"ARGS": None})
+                self.assertEqual(
+                    [(link.variables, link.operator) for link in found[rule].links],
+                    [("ARGS", "@rx (a)=(b)"), ("TX:1", "@streq %{TX.2}")],
+                )
+                self.assertIn("capture", found[rule].links[0].actions)
+                self.assertNotIn("nolog", found[rule].links[0].actions)
+        told = crs.catalog(rule_set({name: SQLI + PAIRS}))
+        self.assertEqual(told[942130], replace(told[942133], id=942130))
+        self.assertEqual(told[942133].message, "A comparison")
+        self.assertEqual([crs.collected_by(rule) for rule in (942133, 942100)], [942130, 942100])
+        # Without the judge, as before 4.25.3, the rule is its own.
+        alone = crs.definitions(rule_set({name: PAIRS.partition(b"SecRule TX:")[0]}))
+        self.assertEqual(len(alone[942130].links), 1)
+
+    @unittest.skipUnless(crs.ROOT.is_dir(), "the rule set is not installed here")
+    def test_every_rule_that_judges_what_another_collected_is_on_the_list(self) -> None:
+        """A rule of the installed set that blocks on a variable another rule numbers as its own."""
+
+        installed = crs.installed()
+        assert installed is not None
+        written = {
+            int(rule): int(collector)
+            for name, content in installed.files.items()
+            if name.startswith("rules/REQUEST-") and name.endswith(".conf")
+            for collector, rule in re.findall(
+                r"^SecRule TX:/?\^?(9[0-9]{5})_[^\n]*?\bid:([0-9]{6}),[^\n]*?\bblock\b",
+                content.decode().replace("\\\n", " "),
+                re.MULTILINE,
+            )
+            if collector != rule
+        }
+        listed = {judge: collector for judge, (collector, _) in crs.COLLECTED.items()}
+        self.assertLessEqual(written.items(), listed.items())
 
     @unittest.skipUnless(crs.ROOT.is_dir(), "the rule set is not installed here")
     def test_the_installed_rule_set_reads_whole(self) -> None:

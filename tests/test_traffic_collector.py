@@ -2017,6 +2017,15 @@ class WafJournalCollectorTests(unittest.TestCase):
                 ("ARGS:b", ".evil.example.net"),
             ),
             ("TX:rfi_parameter_args_get:q=TX:rfi_parameter_args_get:q=.x", ("ARGS_GET:q", ".x")),
+            # The member as the request wrote it, from engine 0.9.2 on.
+            (
+                "TX:hc331130_v0_ARGS:MyParam=TX:hc331130_v0_ARGS:MyParam=.x",
+                ("ARGS:MyParam", ".x"),
+            ),
+            (
+                "TX:rfi_parameter_REQUEST_COOKIES:r=TX:rfi_parameter_REQUEST_COOKIES:r=.x",
+                ("REQUEST_COOKIES:r", "(masked)"),
+            ),
             (
                 "TX:rfi_parameter_request_cookies:ref=TX:rfi_parameter_request_cookies:ref=.x",
                 ("REQUEST_COOKIES:ref", "(masked)"),
@@ -2033,6 +2042,41 @@ class WafJournalCollectorTests(unittest.TestCase):
         ):
             with self.subTest(data=data):
                 self.assertEqual(_waf_data(data), wanted)
+
+    def test_a_rule_that_judges_collected_pairs_names_the_pair_it_found(self) -> None:
+        """CRS 4.25.3: 942133 and 942134 log every comparison of the request, and one is the finding."""
+
+        numbered, listed = "Matched Data: TX:942130_pair_", "Matched Data: pairs:"
+        for rule, data, wanted in (
+            (942133, f"{numbered}0_1 in pairs: #0 ARGS:Aa 1/1", ("ARGS:Aa", "1/1")),
+            (942133, f"{numbered}0_1 in pairs: #0 ARGS:a 1/1 #1 ARGS:b 1/2", ("ARGS:a", "1/1")),
+            (942133, f"{numbered}1_x in pairs: #0 ARGS:a 1/2 #1 ARGS:b x/x", ("ARGS:b", "x/x")),
+            (942134, f"{listed} ARGS:c x/y", ("ARGS:c", "x/y")),
+            (942134, f"{listed} ARGS:a 1/1 ARGS:c x/y ARGS:c x/y", ("ARGS:c", "x/y")),
+            # Two that differ: the text does not say which.
+            (942134, f"{listed} ARGS:a 1/2 ARGS:c x/y", ("", "")),
+            # A name made to look like another pair, and a text cut short.
+            (942133, f"{numbered}1_1 in pairs: #0 ARGS:a #1 ARGS:z 2/3 #1 ARGS:b 1/1", ("", "")),
+            (942133, f"{numbered}0_1 in pairs: #0 ARGS:a 1", ("", "")),
+            (942133, "Matched Data: something else", ("", "")),
+            # What an exception cannot name is no field; the pair is still the finding.
+            (942133, f"{numbered}0_1 in pairs: #0 XML:/* 1/1", ("", "1/1")),
+            # A credential is masked by the field's name and by the comparison's own.
+            (
+                942133,
+                f"{numbered}0_a in pairs: #0 ARGS:password a/a",
+                ("ARGS:password", "(masked)"),
+            ),
+            (942134, f"{listed} ARGS:q password/abc", ("ARGS:q", "(masked)")),
+            # Another pair of the request is never kept.
+            (
+                942133,
+                f"{numbered}1_1 in pairs: #0 ARGS:q password/abc #1 ARGS:b 1/1",
+                ("ARGS:b", "1/1"),
+            ),
+        ):
+            with self.subTest(data):
+                self.assertEqual(_waf_data(data, rule), wanted)
 
     @unittest.skipUnless(RULE_SET.is_dir(), "the rule set is not installed here")
     def test_a_name_with_an_equals_sign_or_a_colon_in_every_log_form_of_the_rule_set(self) -> None:

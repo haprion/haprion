@@ -2993,6 +2993,8 @@ not take apart would pass as clean. The engine therefore judges these as it judg
 
 - a body it could not parse (broken JSON or XML);
 - a malformed multipart upload;
+- an upload whose file name the rules would not see: written in a character set other than UTF-8, ISO-8859-1
+  or US-ASCII, or placed inside the name of the form field;
 - more than 1000 arguments from one source - the query, the path or the body - since the rest would go
   uninspected;
 - an address it could not parse.
@@ -7615,11 +7617,9 @@ in the section linked.
   has them for Drupal, DokuWiki, phpBB, XenForo and cPanel too, but those have no tests of their own, so
   nothing shows they work through this engine. Each is added once it has tests that pass
   ([The WAF engine](#the-waf-engine)).
-- **A few of an application's requests are still found with its exceptions.** With Nextcloud, a WebDAV
-  search is found by rule 942432 at paranoia 4: attribute values in XML bodies are inspected too, and the
-  plugin does not expect that. With phpMyAdmin, importing a compressed SQL dump (`.sql.gz`, `.sql.zip` and the
-  like) is found by rule 932180 at every level: the engine does not name an upload by its field, so the plugin's exception for that field never
-  applies. Let them through with an exception on *WAF logs* ([The WAF engine](#the-waf-engine)).
+- **An application's request can still be found with its exceptions.** With Nextcloud, a WebDAV search is
+  found by rule 942432 at paranoia 4: attribute values in XML bodies are inspected too, and the plugin does
+  not expect that. Let it through with an exception on *WAF logs* ([The WAF engine](#the-waf-engine)).
 - **A request the WAF engine could not read cannot be excepted.** A broken body, a malformed upload or
   arguments past the limit are judged by the object's mode, like a rule set match. But no exception lets
   one through: what was not read cannot be narrowed to a field

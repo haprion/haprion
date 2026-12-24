@@ -390,8 +390,8 @@ class ObjectsFromFiles(unittest.TestCase):
 
         self.assertEqual((code, coded), (65, 65))
         self.assertIn("'FILES:upload' cannot be named", err)
-        self.assertIn("does not name the field of an upload", err)
-        self.assertIn("does not name the field of an upload", answer)
+        self.assertIn("does not reach the field of an upload", err)
+        self.assertIn("does not reach the field of an upload", answer)
         self.assertEqual(fakes.published, [])
 
     @unittest.skipIf(crs.installed_reads() is None, "the rule set is not installed here")

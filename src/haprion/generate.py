@@ -360,7 +360,8 @@ RETRIES = 3
 #
 # 9: behind a trusted proxy the traffic record carries the visitor's address
 # (`visitor`), and the WAF engines are given it, where both had the proxy's. A
-# cluster that trusts no proxy is written as before.
+# cluster that trusts no proxy is written as before. And the WAF engines refuse
+# an upload whose file name the rules would not see (190007, 190016).
 #
 GENERATOR_LEVEL = 9
 
@@ -948,7 +949,8 @@ def _waf_backend_file(*, guarded: bool, patched: bool) -> str:
 # to what HAProxy hands over (its buffer) and a longer one is inspected as far
 # as it goes rather than refused; responses are not inspected; nothing is
 # written to an audit log. The two body processors make a JSON or XML body
-# something the rules can read. Coraza's own body-parse refusals are left out:
+# something the rules can read, also when the type has a mark ahead of it that a
+# lenient application reads past. Coraza's own body-parse refusals are left out:
 # the CRS judges what a request carries, and a refusal outside its rule range
 # would leave no rule ID on the traffic record.
 #
@@ -961,11 +963,11 @@ WAF_BASE = (
     "SecRequestBodyJsonDepthLimit 1024",
     "SecResponseBodyAccess Off",
     "SecAuditEngine Off",
-    'SecRule REQUEST_HEADERS:Content-Type "^(?:application(?:/soap\\+|/)|text/)xml" '
+    'SecRule REQUEST_HEADERS:Content-Type "^[^a-z]*(?:application(?:/soap\\+|/)|text/)xml" '
     '"id:200000,phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=XML"',
-    'SecRule REQUEST_HEADERS:Content-Type "^application/json" '
+    'SecRule REQUEST_HEADERS:Content-Type "^[^a-z]*application/json" '
     '"id:200001,phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=JSON"',
-    'SecRule REQUEST_HEADERS:Content-Type "^application/[a-z0-9.-]+[+]json" '
+    'SecRule REQUEST_HEADERS:Content-Type "^[^a-z]*application/[^\\s;,]*[+]json" '
     '"id:200006,phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=JSON"',
 )
 #
@@ -1028,13 +1030,15 @@ def _waf_exception_directives(exceptions: Sequence[WafException]) -> tuple[list[
     after: list[str] = []
     number = WAF_EXCEPTION_FIRST_ID
     for exception in exceptions:
+        # The field is taken from the rule that reads it (`crs.COLLECTED`).
+        reader = crs.collected_by(exception.rule)
         if exception.field:
-            action = f"ctl:ruleRemoveTargetById={exception.rule};{exception.field}"
+            action = f"ctl:ruleRemoveTargetById={reader};{exception.field}"
         else:
             action = f"ctl:ruleRemoveById={exception.rule}"
         if not exception.paths:
             after.append(
-                f'SecRuleUpdateTargetById {exception.rule} "!{exception.field}"'
+                f'SecRuleUpdateTargetById {reader} "!{exception.field}"'
                 if exception.field
                 else f"SecRuleRemoveById {exception.rule}"
             )

@@ -51,6 +51,7 @@ from haprion.cluster_settings import ClusterSettings, Metrics
 from haprion.config import AbuseProtection, Vip
 from haprion.generate import (
     NODE_CERTIFICATE_DIR,
+    WAF_BASE,
     WAF_COUNTER_SLOTS,
     WAF_NAMED_LOGDATA,
     WAF_RULES_AFTER_COUNTERS,
@@ -4076,6 +4077,27 @@ MULTIPART_TWICE = (
 )
 
 
+def counter_of(rule: int, slot: int = 0) -> int:
+    return (3 + slot) * 100000 + rule % 100000
+
+
+def comparison_rule(judge: int) -> int:
+    """The rule that finds a comparison: the judge, or in a rule set before 4.25.3 the one it replaced."""
+
+    installed = crs.installed(WAF_RULES)
+    assert installed is not None
+    return judge if judge in crs.definitions(installed) else crs.collected_by(judge)
+
+
+def upload(name: str, more: str) -> bytes:
+    """One file part, its field's name and what follows it as they are given."""
+
+    return (
+        f'--b\r\nContent-Disposition: form-data; name="{name}"; {more}\r\n'
+        "Content-Type: text/plain\r\n\r\nx\r\n--b--\r\n"
+    ).encode()
+
+
 @unittest.skipUnless(
     shutil.which("haproxy") and WAF_ENGINE.is_file() and WAF_RULES.is_dir(),
     "haproxy, the WAF engine or the rule set is not installed here",
@@ -4137,6 +4159,11 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             "chain": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n  exceptions:\n"
             "    - rule: 942440\n      paths: [/whole]\n    - rule: 920450\n      paths: [/hx]\n"
             "    - rule: 942130\n      paths: [/whole]\n    - rule: 932200\n      paths: [/whole]",
+            # CRS 4.25.3: the rule that finds a comparison reads what another collected.
+            "pairs": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n  exceptions:\n"
+            f"    - rule: {comparison_rule(942133)}\n      field: ARGS:a\n"
+            f"    - rule: {comparison_rule(942134)}\n      field: ARGS:c\n"
+            f"    - rule: {comparison_rule(942133)}\n      paths: [/whole]",
             # B602: a field with capitals in its key, in the collection that selects by case.
             "mixed": "  mode: block\n  paranoia: 2\n  on_engine_error: allow\n  exceptions:\n"
             "    - rule: 932260\n      field: ARGS_NAMES:Base64_Decode",
@@ -4645,7 +4672,7 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             (f"b={foreign}&zz={own}", "ARGS:b"),
             (f"b={foreign}&x1={own}&x2={own}&x3={own}&x4={own}", "ARGS:b"),
             (f"x1={own}&x2={own}&x3={own}&x4={own}&b={foreign}", "ARGS:b"),
-            (f"MyParam={foreign}", "ARGS:myparam"),
+            (f"MyParam={foreign}", "ARGS:MyParam"),
             # A name that holds an `=` is no field an exception could name.
             (f"a%3Db={foreign}", ""),
         ):
@@ -4658,7 +4685,9 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
                     marker = uuid.uuid4().hex[:12]
                     self.ask(f"/whole?{query}&m={marker}", name="rfi", headers=CLIENT_HEADERS)
                     [row] = self.collected(marker, counters=True)
-                    self.assertEqual((row[6], row[7]), (431130, field))
+                    # The member as the request wrote it; in lower case from an engine before 0.9.2.
+                    self.assertEqual(row[6], 431130)
+                    self.assertIn(row[7], (field, field.replace("MyParam", "myparam")))
 
     def test_the_rule_set_s_own_931130_names_the_member_that_made_it_hit(self) -> None:
         foreign = "http%3A%2F%2Fevil.example.net%2Fx"
@@ -4711,6 +4740,35 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
         self.assertEqual(row[7], "")
         [(_, data)] = [d for d in self.counted(marker) if d[0] == 320450]
         self.assertEqual(data, "TX:hc320450_v0_proxy=TX:hc320450_v0_proxy=/proxy/")
+
+    def test_a_rule_that_judges_what_another_collected_is_named_excepted_and_counted(self) -> None:
+        equal, unequal = comparison_rule(942133), comparison_rule(942134)
+
+        def findings(query: str, name: str, *, counters: bool, path: str = "/") -> object:
+            marker = uuid.uuid4().hex[:12]
+            answer = self.ask(f"{path}?{query}&m={marker}", name=name, headers=CLIENT_HEADERS)
+            rows = self.collected(marker, counters=counters)
+            return answer[0], sorted({(row[6], row[7]) for row in rows})
+
+        for query, rule, field in (
+            ("a=1=1", equal, "ARGS:a"),
+            ("Aa=1=2&b=1=1", equal, "ARGS:b"),
+            ("c=x+is+not+y", unequal, "ARGS:c"),
+        ):
+            with self.subTest(query):
+                self.assertEqual(findings(query, "named", counters=False), (403, [(rule, field)]))
+        for query, path, status, counted in (
+            ("a=1=1", "/", 200, [(counter_of(equal), "ARGS:a")]),
+            ("c=x+is+not+y", "/", 200, [(counter_of(unequal), "ARGS:c")]),
+            ("b=1=1", "/whole", 200, [(counter_of(equal, 1), "ARGS:b")]),
+            # What the rule would not have found is not counted, and another field is refused.
+            ("a=1=2", "/", 200, []),
+            ("b=1=1", "/", 403, []),
+        ):
+            with self.subTest(query, path=path):
+                self.assertEqual(
+                    findings(query, "pairs", counters=True, path=path), (status, counted)
+                )
 
     def test_a_counter_selects_a_key_with_capitals_in_every_spelling_of_it(self) -> None:
         """B602: `ARGS_NAMES:Base64_Decode` selected nothing in the counter, and the exception took both."""
@@ -4929,6 +4987,21 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             ("arguments past the limit", "/form", many.encode(), FORM, "190005"),
             ("arguments past the limit in the query", f"/q?{many}", None, FORM, "190004"),
             ("malformed upload", "/form", MULTIPART_TWICE, MULTIPART, "190003"),
+            (
+                "a file name in a character set the rules do not read",
+                "/form",
+                upload("a", "filename=\"a.txt\"; filename*=ibm037''%81"),
+                MULTIPART,
+                "190007",
+            ),
+            (
+                "a file name inside the field's name",
+                "/form",
+                upload("a; filename=b.txt; ", 'filename="a.txt"'),
+                MULTIPART,
+                "190016",
+            ),
+            ("broken JSON, a mark ahead", "/api", b'{"a":', ";application/json", "190002"),
         ):
             with self.subTest(label):
                 status, verdict, rules = self.ask(
@@ -4941,7 +5014,12 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
                 )
                 self.assertEqual((status, verdict), (200, "crs:log"))
                 self.assertIn(rule, rules.split(","))
-        for body, content_type in ((b'{"a": 1}', "application/json"), (b"a=1", FORM)):
+        for body, content_type in (
+            (b'{"a": 1}', "application/json"),
+            (b"a=1", FORM),
+            (upload("a", 'filename="a.txt"'), MULTIPART),
+            (upload("a", "filename=\"a.txt\"; filename*=UTF-8''%C3%A5.txt"), MULTIPART),
+        ):
             with self.subTest(body=body):
                 self.assertEqual(
                     self.ask("/api", name="blocks", body=body, content_type=content_type),
@@ -5037,6 +5115,9 @@ class WafEngineThatDoesNotAnswer(WafEngineAnswersInTheRealHaproxy):
     """The same layer with no engine: `on_engine_error` decides (B232)."""
 
     engine_running = False
+
+    def test_a_rule_that_judges_what_another_collected_is_named_excepted_and_counted(self) -> None:
+        self.skipTest("the engine is not running")
 
     def test_what_the_engine_could_not_read_is_judged_as_the_rule_set_judges(self) -> None:
         self.skipTest("the engine is not running")
@@ -5646,7 +5727,7 @@ class ARuleThatNamesNoFieldIsGivenLogTextThatDoes(unittest.TestCase):
         cls.definitions = crs.definitions(installed)
 
     def test_the_rules_are_those_the_installed_rule_set_defines_without_a_name(self) -> None:
-        """CRS 4.25.2: each over a collection an exception can name, whose text does not name a member.
+        """CRS 4.25.2 and 4.25.3: each over a collection an exception can name, whose text does not name a member.
 
         931130, 932200 and 932240 name it through a variable the first link
         set, which is the first link's last match and not the one the later
@@ -5826,6 +5907,37 @@ class TheWafLayerIsWrittenOnlyWhereItIsUsed(unittest.TestCase):
         self.assertNotIn("1000-waf.cfg", layer.configuration)
         self.assertNotIn("spoe", layer.configuration["1000-frontends.cfg"])
         self.assertNotIn("coraza", layer.configuration["1000-frontends.cfg"])
+
+    def test_a_body_is_read_as_what_a_lenient_application_takes_it_for(self) -> None:
+        """Coraza 3.9's recommendations: a mark ahead of the type, or an odd one before `+json`."""
+
+        parsers = [
+            (found[1], found[2])
+            for line in WAF_BASE
+            if (
+                found := re.fullmatch(
+                    r'SecRule REQUEST_HEADERS:Content-Type "(.+?)" '
+                    r'".*ctl:requestBodyProcessor=(\w+)"',
+                    line,
+                )
+            )
+        ]
+        for content_type, parser in (
+            ("application/json", "JSON"),
+            (";application/json; charset=utf-8", "JSON"),
+            ("application/problem+json", "JSON"),
+            ("application/x_y!z+json", "JSON"),
+            ('"application/x+json', "JSON"),
+            ("text/xml", "XML"),
+            (" ;text/xml", "XML"),
+            ("application/soap+xml; charset=utf-8", "XML"),
+            ("application/x-www-form-urlencoded", None),
+            ("multipart/form-data; boundary=application/json", None),
+            ("text/plain; a=application/x+json", None),
+        ):
+            with self.subTest(content_type):
+                chosen = [name for pattern, name in parsers if re.search(pattern, content_type)]
+                self.assertEqual(chosen[-1:], [parser] if parser else [])
 
     @unittest.skipUnless(WAF_RULES.is_dir(), "the rule set is not installed here")
     def test_the_globs_take_every_rule_file_once_in_order(self) -> None:

@@ -193,7 +193,7 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
         with self.assertRaises(ModelError) as raised:
             load_written("shop", document.encode())
         self.assertIn("'FILES:upload' cannot be named", str(raised.exception))
-        self.assertIn("does not name the field of an upload", str(raised.exception))
+        self.assertIn("does not reach the field of an upload", str(raised.exception))
 
     def test_exceptions_the_form_cannot_read_are_refused(self) -> None:
         for carried in ("{", '{"rule": 1}', "[1"):

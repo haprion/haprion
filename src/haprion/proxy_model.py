@@ -3996,8 +3996,8 @@ def waf_field_refusal(value: str) -> str:
         return ""
     if value.partition(":")[0] in WAF_UPLOAD_FIELDS:
         return (
-            f"{value!r} cannot be named: the engine does not name the field of an upload, so "
-            "such an exception would change nothing; allow the whole rule or a path instead"
+            f"{value!r} cannot be named: an exception does not reach the field of an upload; "
+            "allow the whole rule or a path instead"
         )
     return "must name a part of the request such as ARGS:q or REQUEST_HEADERS:User-Agent"
 

@@ -162,7 +162,7 @@ class ANoteForWhoeverComesNext(unittest.TestCase):
                     load_proxy("shop", document)
                 said = str(raised.exception)
                 self.assertIn(field, said)
-                self.assertIn("does not name the field of an upload", said)
+                self.assertIn("does not reach the field of an upload", said)
                 self.assertIn("whole rule or a path", said)
 
     def test_every_collection_an_exception_can_name_was_measured(self) -> None:

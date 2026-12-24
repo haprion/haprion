@@ -12,7 +12,7 @@ import re
 import stat
 import subprocess
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from haprion import file_state
@@ -221,14 +221,34 @@ class EngineRule:
     message: str
 
 
+#
+# In the order they are asked: since Coraza 3.9 arguments past the limit are a
+# body error too, and the refusal is named by what it was. The last two are
+# names of files the rule set would not see: one in a character set the engine
+# hands on undecoded, and one written inside the field's name, which some
+# upload libraries read as the file's.
+#
 ENGINE_RULES = (
     EngineRule(190009, 1, 'URI_PARSE_ERROR "@eq 1"', "The address could not be parsed"),
     EngineRule(190004, 1, 'ARGUMENTS_LIMIT_REACHED "@eq 1"', "More arguments than are inspected"),
+    EngineRule(190005, 2, 'ARGUMENTS_LIMIT_REACHED "@eq 1"', "More arguments than are inspected"),
     EngineRule(190002, 2, 'REQBODY_ERROR "!@eq 0"', "The request body could not be parsed"),
     EngineRule(
         190003, 2, 'MULTIPART_STRICT_ERROR "!@eq 0"', "The upload is not well-formed multipart"
     ),
-    EngineRule(190005, 2, 'ARGUMENTS_LIMIT_REACHED "@eq 1"', "More arguments than are inspected"),
+    EngineRule(
+        190007,
+        2,
+        'MULTIPART_FILENAME_CHARSET "!@rx (?i)^(?:utf-8|iso-8859-1|us-ascii)$"',
+        "A file's name is in a character set that is not inspected",
+    ),
+    EngineRule(
+        190016,
+        2,
+        r'MULTIPART_PART_HEADERS "@rx (?i)\bname\s*=\s*\x22(?:[^\x22\x5c]|\x5c.)*?\x5c?'
+        r'\bfilename\*?\s*="',
+        "A file's name is written inside the name of its field",
+    ),
 )
 ENGINE_RULE_FILE = 190
 #
@@ -247,6 +267,24 @@ def engine_catalog() -> dict[int, Rule]:
         )
         for rule in ENGINE_RULES
     }
+
+
+#
+# A rule that judges what another one collected (CRS 4.25.3): 942130 reads the
+# request, keeps both sides of every comparison it finds in variables and says
+# nothing; 942133 reads those variables and is the finding. To an exception and
+# its counter the two are one rule: the field is the collecting rule's to leave
+# out, and what the exception let through is a comparison the judge would have
+# found. The judge and its collector, and how one collected pair is judged.
+# `tests/test_crs_catalog.py` holds the list to the installed rule set.
+#
+COLLECTED = {942133: (942130, "@streq %{TX.2}"), 942134: (942131, "!@streq %{TX.2}")}
+
+
+def collected_by(rule: int) -> int:
+    """The rule that reads the request for `rule`: another for one that judges, else itself."""
+
+    return COLLECTED[rule][0] if rule in COLLECTED else rule
 
 
 def catalog(rule_set: RuleSet) -> dict[int, Rule]:
@@ -282,6 +320,13 @@ def catalog(rule_set: RuleSet) -> dict[int, Rule]:
                 paranoia=int(paranoia.group(1)) if paranoia else 0,
             )
             rules.setdefault(rule.id, rule)
+    #
+    # A collecting rule says nothing of itself; an exception on it is one on
+    # what its judge finds.
+    #
+    for judge, (collector, _) in COLLECTED.items():
+        if judge in rules and collector in rules and not rules[collector].message:
+            rules[collector] = replace(rules[judge], id=collector)
     return rules
 
 
@@ -408,7 +453,24 @@ def definitions(rule_set: RuleSet) -> dict[int, Definition]:
             if is_digits(first):
                 found.setdefault(int(first), Definition(id=int(first), links=tuple(links)))
             links = []
+    for judge, (collector, operator) in COLLECTED.items():
+        if judge in found and collector in found:
+            links = list(_one_rule(found[collector], found[judge], operator))
+            found[collector] = Definition(id=collector, links=tuple(links))
+            found[judge] = Definition(id=judge, links=tuple(links))
     return found
+
+
+def _one_rule(collector: Definition, judge: Definition, operator: str) -> tuple[Link, Link]:
+    """A collecting rule and its judge as the chain they replaced: each match, then its two sides."""
+
+    first = collector.links[0]
+    kept = [a for a in first.actions if a.startswith(("phase:", "t:", "capture", "multiMatch"))]
+    level = f"tag:'paranoia-level/{judge.paranoia}'"
+    return (
+        Link(first.variables, first.operator, (*kept, level, "chain")),
+        Link("TX:1", operator, ("t:none",)),
+    )
 
 
 _TARGET = re.compile(

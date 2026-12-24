@@ -10263,14 +10263,17 @@ class WhenAPoolWasLastAsked(unittest.TestCase):
         self.assertIsNone(self.known("c", "log"))
 
     def test_two_publishes_written_down_together_are_two(self) -> None:
-        self.log((3, "192.0.2.3", "a", "s1", "--"))
         with self.connect("WORKER") as connection:
             for renamed, introduced in (({"a": "b"}, ["b"]), ({"b": "c"}, ["c"]), ({}, ["a"])):
+                if not renamed:
+                    # After both renames, so that neither of them took it along.
+                    self.log((3, "192.0.2.3", "a", "s1", "--"))
                 db.record_backend_renames(
                     connection, cluster=self.cluster, renamed=renamed, introduced=introduced
                 )
         self.assertEqual(self.known("c", "log"), (3, 3, "192.0.2.3"))
         self.assertIsNone(self.known("a", "log"))
+        self.assertIsNone(self.known("b", "log"))
 
     def test_a_pool_that_gets_its_old_name_back_keeps_both_names_times(self) -> None:
         self.log((1, "192.0.2.1", "a", "s1", "--"))

@@ -322,8 +322,9 @@ def record_backend_renames(
             # tell them from the next publish's (`_name_now`).
             #
             cursor.execute(
-                "update metric_backend_alias set renamed_at = now(), "
-                "       reused_at = case when old_name = any(%(introduced)s) then now() end "
+                "update metric_backend_alias set renamed_at = statement_timestamp(), "
+                "       reused_at = case when old_name = any(%(introduced)s) "
+                "                        then statement_timestamp() end "
                 " where cluster = %(cluster)s and old_name = any(%(followed)s)",
                 {"cluster": cluster, "introduced": brought, "followed": list(followed)},
             )

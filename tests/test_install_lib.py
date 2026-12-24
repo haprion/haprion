@@ -347,6 +347,150 @@ class ThePackagesOwnEmptyDirectory(unittest.TestCase):
         self.assertFalse(self.packaged("haproxy"))
 
 
+class TheRepositoryFollowsTheBranch(unittest.TestCase):
+    """follow_haproxy_branch: the floor's branch exchanged for the product's (26-12-25)."""
+
+    SYSTEMS = (("debian", "13", "trixie"), ("ubuntu", "26.04", "resolute"))
+    TRAFFIC = (
+        "    log /var/lib/haproxy/dev/haprion-traffic len 8192 profile mgd-traffic-json local1\n"
+    )
+
+    def setUp(self) -> None:
+        self.work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.work)
+        self.apt = self.work / "etc/apt"
+        self.system(*self.SYSTEMS[1])
+
+    def system(self, os_id: str, version: str, codename: str) -> None:
+        self.release = {"ID": os_id, "VERSION_ID": version, "VERSION_CODENAME": codename}
+        (self.work / "os-release").write_text(f"ID={os_id}\nVERSION_CODENAME={codename}\n")
+        shutil.rmtree(self.apt, ignore_errors=True)
+        for written in self.made("3.4").items():
+            path = self.apt / written[0]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(written[1])
+
+    def made(self, branch: str) -> dict[str, bytes]:
+        """What a restore writes for the branch: the same bytes, from the other implementation."""
+
+        from haprion import haproxy_repository
+
+        return {
+            written.path.removeprefix("/etc/apt/"): written.data
+            for written in haproxy_repository.repository_files(self.release, branch)
+        }
+
+    def serve(self, text: str) -> None:
+        release = self.work / "20261225-120000"
+        (release / "conf.d").mkdir(parents=True, exist_ok=True)
+        (release / "haproxy.cfg").write_text("global\n    daemon\n")
+        (release / "conf.d" / "1000-cluster.cfg").write_text(text)
+        current = self.work / "current"
+        current.unlink(missing_ok=True)
+        current.symlink_to(release)
+
+    def follow(self, role: str = "", before: str = "") -> tuple[int, str]:
+        done = subprocess.run(  # fixed interpreter, the repository's library
+            [
+                "/bin/bash",
+                "-c",
+                f'source "$0"; cd "$(dirname "$0")"; {before} follow_haproxy_branch "$1" || exit 1',
+                str(LIB),
+                role,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                **os.environ,
+                "APT_ROOT": str(self.work),
+                "OS_RELEASE": str(self.work / "os-release"),
+                "HAPROXY_CURRENT": str(self.work / "current"),
+            },
+        )
+        return done.returncode, done.stdout + done.stderr
+
+    def files(self) -> dict[str, bytes]:
+        return {
+            path.relative_to(self.apt).as_posix(): path.read_bytes()
+            for path in self.apt.rglob("*")
+            if path.is_file()
+        }
+
+    def test_haprions_own_files_are_exchanged_for_the_new_branch_s(self) -> None:
+        for system in self.SYSTEMS:
+            with self.subTest(system=system):
+                self.system(*system)
+                code, output = self.follow()
+                self.assertEqual((code, self.files()), (0, self.made(BRANCH)), output)
+                self.assertIn(f"from 3.4 to {BRANCH}", output)
+                for path in self.apt.rglob(f"haproxy-{BRANCH}.*"):
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+                self.assertEqual(self.follow(), (0, ""))
+
+    def test_a_source_from_before_ubuntu_had_a_pin_is_haprions(self) -> None:
+        (self.apt / "preferences.d/haproxy-3.4.pref").unlink()
+        code, output = self.follow()
+        self.assertEqual((code, self.files()), (0, self.made(BRANCH)), output)
+
+    def test_a_file_changed_by_hand_is_left_and_named(self) -> None:
+        for name in ("sources.list.d/haproxy-3.4.sources", "preferences.d/haproxy-3.4.pref"):
+            with self.subTest(name=name):
+                self.system(*self.SYSTEMS[1])
+                with (self.apt / name).open("a") as stream:
+                    stream.write("# stays on 3.4\n")
+                before = self.files()
+                code, output = self.follow()
+                self.assertEqual((code, self.files()), (0, before), output)
+                self.assertIn("changed by hand", output)
+
+    def test_a_source_of_the_new_branch_that_is_somebody_elses_is_not_written_over(self) -> None:
+        (self.apt / f"sources.list.d/haproxy-{BRANCH}.sources").write_text("Types: deb\n")
+        before = self.files()
+        code, output = self.follow()
+        self.assertEqual((code, self.files()), (0, before), output)
+        self.assertIn("is not Haprion's", output)
+
+    def test_a_machine_without_the_old_source_or_of_another_system_is_left(self) -> None:
+        (self.work / "os-release").write_text("ID=fedora\nVERSION_CODENAME=\n")
+        before = self.files()
+        self.assertEqual(self.follow(), (0, ""))
+        self.assertEqual(self.files(), before)
+        shutil.rmtree(self.apt)
+        self.assertEqual(self.follow(), (0, ""))
+
+    def test_a_node_waits_for_a_release_the_new_branch_can_log_from(self) -> None:
+        self.serve(f"global\n{self.TRAFFIC}    # chroot /var/lib/haproxy\n")
+        before = self.files()
+        code, output = self.follow("node")
+        self.assertEqual((code, self.files()), (0, before), output)
+        self.assertIn("after the next deploy", output)
+        self.serve(f"global\n    chroot /var/lib/haproxy\n{self.TRAFFIC}")
+        code, output = self.follow("node")
+        self.assertEqual((code, self.files()), (0, self.made(BRANCH)), output)
+
+    def test_a_node_with_no_release_or_no_traffic_log_does_not_wait(self) -> None:
+        self.assertEqual(self.follow("node")[0], 0)
+        self.assertEqual(self.files(), self.made(BRANCH))
+        self.system(*self.SYSTEMS[1])
+        self.serve("global\n    log /dev/log local0\n")
+        self.assertEqual(self.follow("node")[0], 0)
+        self.assertEqual(self.files(), self.made(BRANCH))
+
+    def test_a_run_cut_short_keeps_the_old_source_and_the_next_finishes(self) -> None:
+        old = self.made("3.4")
+        for call in ("mv", "rm"):
+            with self.subTest(call=call):
+                self.system(*self.SYSTEMS[1])
+                code, output = self.follow(before=f"{call}() {{ return 1; }};")
+                self.assertEqual(code, 1, output)
+                for name, data in old.items():
+                    self.assertEqual(self.files().get(name), data)
+                self.assertEqual(self.follow()[0], 0)
+                left = {k: v for k, v in self.files().items() if not k.endswith(".new")}
+                self.assertEqual(left, self.made(BRANCH))
+
+
 if __name__ == "__main__":
     unittest.main()
 

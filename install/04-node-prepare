@@ -195,6 +195,7 @@ log "  applied  ${WAF_JOURNAL_TMPFILES}"
 
 step "HAProxy"
 ensure_haproxy node
+follow_haproxy_branch node || warn "HAProxy's repository could not be changed; run  sudo haprion-node-prepare  again"
 
 step "System bus"
 ensure_system_bus

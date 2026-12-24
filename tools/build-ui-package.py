@@ -292,6 +292,12 @@ if [ "$1" = configure ]; then
         echo "haprion-ui: release $RELEASE_ID is prepared in $release"
         echo "haprion-ui: a first installation continues with: sudo haprion-setup"
     fi
+    #
+    # HAProxy's repository follows the branch this release is made for, and the
+    # next apt upgrade takes it (node-lib.sh). Never a reason for the update to fail.
+    #
+    bash -c 'cd /{SHARE}/install && . ./node-lib.sh && follow_haproxy_branch || exit 1' \
+        || echo "haprion-ui: WARNING: HAProxy's repository could not be changed; run  sudo dpkg-reconfigure haprion-ui" >&2
 fi
 """
 #

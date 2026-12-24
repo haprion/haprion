@@ -450,8 +450,9 @@ ensure_dnsdist() {
 #
 # The branch - the repository's name for it - is what a machine without a
 # HAProxy of a supported branch gets, `haproxy_versions.BRANCH`. A machine on
-# the floor's branch and below the floor stays on that branch: a manager is
-# never moved past its nodes by a step (`haproxy_branch`).
+# the floor's branch and below the floor is brought up on that branch
+# (`haproxy_branch`): a step installs no other branch. Moving the repository is
+# follow_haproxy_branch's, and the upgrade itself stays with `apt upgrade`.
 #
 HAPROXY_FLOOR="3.4.8"
 HAPROXY_BRANCH="3.5"
@@ -544,8 +545,12 @@ haproxy_branch() {
 # has none, with only HAPROXY_DISTRIBUTION set, to name it.
 #
 haproxy_source() {
-    local id codename branch
-    branch="$(haproxy_branch "$@")"
+    haproxy_repository "$(haproxy_branch "$@")"
+}
+
+# The same five for a branch named by the caller.
+haproxy_repository() {
+    local id codename branch="$1"
     HAPROXY_FROM="$branch"
     id="$(sed -n 's/^ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
     codename="$(sed -n 's/^VERSION_CODENAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$OS_RELEASE")"
@@ -574,8 +579,14 @@ haproxy_source() {
     esac
 }
 
+# The source file's text for the repository haproxy_repository named last.
+haproxy_source_text() {
+    printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nSigned-By: %s' \
+        "$HAPROXY_URI" "$HAPROXY_SUITE" "/etc/apt/keyrings/${HAPROXY_KEY}"
+}
+
 ensure_haproxy() {
-    local role="${1:-}" installed key keyring suite uri pin release candidate version
+    local role="${1:-}" installed key keyring uri pin release candidate version
     installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
     if ! haproxy_wanted "$installed"; then
         log "  ok       haproxy ${installed}"
@@ -591,13 +602,12 @@ ensure_haproxy() {
     fi
     haproxy_source "$installed" \
         || die "HAProxy: ${HAPROXY_DISTRIBUTION} is not a supported distribution (Ubuntu 26.04, Debian 13)"
-    key="$HAPROXY_KEY" uri="$HAPROXY_URI" suite="$HAPROXY_SUITE" pin="$HAPROXY_PIN"
+    key="$HAPROXY_KEY" uri="$HAPROXY_URI" pin="$HAPROXY_PIN"
     keyring="/etc/apt/keyrings/${key}"
     install -d -o root -g root -m 755 /etc/apt/keyrings
     install_file "$keyring" root:root 644 "$(cat "$(haproxy_key "$key")")"
     install_file "/etc/apt/sources.list.d/haproxy-${HAPROXY_FROM}.sources" root:root 644 \
-        "$(printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nSigned-By: %s' \
-            "$uri" "$suite" "$keyring")"
+        "$(haproxy_source_text)"
     [[ -z "$pin" ]] \
         || install_file "/etc/apt/preferences.d/haproxy-${HAPROXY_FROM}.pref" root:root 644 "$pin"
     apt_update || die "HAProxy: apt-get update failed"
@@ -641,6 +651,84 @@ ensure_haproxy() {
         systemctl restart haproxy
         log "  restarted haproxy from the new package's unit"
     fi
+}
+
+#
+# The repository moved from the floor's branch to HAPROXY_BRANCH, so that the
+# machine's next `apt upgrade` takes the new branch (26-12-25). Nothing is
+# installed here, and HAProxy is not touched.
+#
+# Only Haprion's own files, byte for byte: a source or a pin somebody has
+# changed is that person's choice of branch, and is left with a line that says
+# so. A missing pin is taken as Haprion's: Ubuntu's had none before 26-10-23.
+#
+# On a node (`node`), only when the release in service has what the new branch
+# needs: HAProxy 3.5 finds the traffic log's socket by the release's `chroot`
+# line, which an older release may lack. The next deploy brings the line, and
+# haprion-pull-deploy asks again after it.
+#
+# The new files are written before the old ones go, each in one move, so a run
+# cut short leaves apt with a source and the next run finishes. Non-zero when a
+# file could not be written. Called in a condition, where `set -e` does not
+# reach: every step says itself what a failure does.
+#
+# Empty but in a test, which gives a directory of its own.
+APT_ROOT="${APT_ROOT:-}"
+follow_haproxy_branch() {
+    local role="${1:-}" from="${HAPROXY_FLOOR%.*}" key source pin old_source old_pin
+    old_source="${APT_ROOT}/etc/apt/sources.list.d/haproxy-${from}.sources"
+    old_pin="${APT_ROOT}/etc/apt/preferences.d/haproxy-${from}.pref"
+    [[ "$from" != "$HAPROXY_BRANCH" ]] || return 0
+    [[ -e "$old_source" ]] || return 0
+    haproxy_repository "$from" || return 0
+    if ! haproxy_file_is "$old_source" "$(haproxy_source_text)" \
+        || { [[ -e "$old_pin" ]] && ! haproxy_file_is "$old_pin" "$HAPROXY_PIN"; }; then
+        log "  kept     HAProxy ${from}: ${old_source} or its pin was changed by hand"
+        return 0
+    fi
+    if [[ "$role" == node ]] && ! release_takes_haproxy_branch; then
+        log "  waiting  HAProxy ${HAPROXY_BRANCH}: the repository is changed after the next deploy"
+        return 0
+    fi
+    haproxy_repository "$HAPROXY_BRANCH" || return 0
+    source="${APT_ROOT}/etc/apt/sources.list.d/haproxy-${HAPROXY_BRANCH}.sources"
+    pin="${APT_ROOT}/etc/apt/preferences.d/haproxy-${HAPROXY_BRANCH}.pref"
+    if { [[ -e "$source" ]] && ! haproxy_file_is "$source" "$(haproxy_source_text)"; } \
+        || { [[ -e "$pin" ]] && ! haproxy_file_is "$pin" "$HAPROXY_PIN"; }; then
+        log "  kept     HAProxy ${from}: ${source} or its pin is there already and is not Haprion's"
+        return 0
+    fi
+    key="$(haproxy_key "$HAPROXY_KEY")" || return 1
+    write_apt_file "${APT_ROOT}/etc/apt/keyrings/${HAPROXY_KEY}" "$(cat "$key")" || return 1
+    write_apt_file "$pin" "$HAPROXY_PIN" || return 1
+    write_apt_file "$source" "$(haproxy_source_text)" || return 1
+    rm -f "$old_source" "$old_pin" || return 1
+    log "  changed  HAProxy's repository from ${from} to ${HAPROXY_BRANCH}; the next apt update and apt upgrade take it"
+}
+
+haproxy_file_is() {
+    [[ -f "$1" && "$(cat "$1")" == "$2" ]]
+}
+
+write_apt_file() {
+    local path="$1" text="$2"
+    ! haproxy_file_is "$path" "$text" || return 0
+    install -d -m 755 "${path%/*}" || return 1
+    # A name apt does not read, so half a file is never one.
+    printf '%s\n' "$text" > "${path}.new" || return 1
+    chmod 644 "${path}.new" || return 1
+    mv -fT "${path}.new" "$path"
+}
+
+# No release yet, one with a `chroot` line, or one that logs no traffic.
+release_takes_haproxy_branch() {
+    local release
+    release="$(readlink -e "$HAPROXY_CURRENT" 2>/dev/null)" || return 0
+    if grep -rqsE '^[[:space:]]*chroot[[:space:]]' "$release/haproxy.cfg" "$release/conf.d"; then
+        return 0
+    fi
+    ! grep -rqsE '^[[:space:]]*log[[:space:]].*profile[[:space:]]+mgd-traffic-json' \
+        "$release/haproxy.cfg" "$release/conf.d"
 }
 
 #

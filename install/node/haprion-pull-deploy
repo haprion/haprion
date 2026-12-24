@@ -688,6 +688,20 @@ new_release() {
 }
 
 #
+# A release that has what HAProxy's next branch needs is in service: the
+# repository follows, and the node's next `apt upgrade` takes the branch
+# (follow_haproxy_branch in the package's node-lib.sh). Never a reason for a
+# deploy to fail: HAProxy serves the release whatever apt reads.
+#
+NODE_INSTALL="/usr/share/haprion-node/install"
+let_repository_follow() {
+    [[ -r "${NODE_INSTALL}/node-lib.sh" ]] || return 0
+    # shellcheck source=../node-lib.sh
+    ( cd "$NODE_INSTALL" && source ./node-lib.sh && follow_haproxy_branch node ) 2>&1 \
+        || log "WARNING: HAProxy's repository could not be changed; run  sudo haprion-node-prepare  on this node."
+}
+
+#
 # The releases a node keeps (review 26-10-08, R4): the newest KEEP_RELEASES,
 # and always the one `current` names, the one HAProxy ran before this deploy
 # and the one an interrupted run left behind - whatever their age. Run only
@@ -1225,6 +1239,7 @@ if (( ! REJOINING )) && diff -qr "$OLD_RELEASE" "$STAGE" >/dev/null; then
         sync_rsyslog_forward
         rm -f "$INCOMPLETE"
         log "Deploy complete."
+        let_repository_follow
         prune_releases
         exit 0
     fi
@@ -1249,6 +1264,7 @@ if (( ! REJOINING )) && diff -qr "$OLD_RELEASE" "$STAGE" >/dev/null; then
     fi
     sync_rsyslog_forward || exit 1
     rm -f "$INCOMPLETE"
+    let_repository_follow
     exit 0
 fi
 
@@ -1453,6 +1469,7 @@ if take_release; then
     fi
     rm -f "$INCOMPLETE"
     log "Deploy complete."
+    let_repository_follow
     prune_releases
 elif (( REJOINING )); then
     log "ERROR: HAProxy did not start on the new configuration. Rolling back to ${OLD_RELEASE}; the node stays out of service."

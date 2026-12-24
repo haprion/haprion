@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from haprion import crs, geo, ipvs_config
+from haprion import crs, geo, ipvs_config, traffic_stream
 from haprion.config import Cluster, ConfigError, Node, UnknownHost
 from haprion.managed_publish import managed_files
 from haprion.object_manifest import REPOSITORY_PATH as MANIFEST_PATH
@@ -346,6 +346,80 @@ class TheDiffieHellmanParametersTravelWithTheRelease(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheChrootIsWrittenWhereNothingHandwrittenNamesOne(unittest.TestCase):
+    """26-12-24: a core from before the line had to be edited by hand before it could publish."""
+
+    CORE = b"global\n    daemon\n    user haproxy\n    group haproxy\n"
+    LINE = b"    chroot /var/lib/haproxy\n"
+
+    def tree(
+        self, core: bytes | None, more: dict[str, bytes] | None = None, *, logged: bool = True
+    ) -> dict[str, bytes]:
+        from dataclasses import replace
+
+        base = {
+            "managed/network.yaml": NETWORK,
+            "managed/proxies/shop.yaml": PROXY,
+            "manual/reservations.yaml": b"{}\n",
+            **({} if core is None else {"core/haproxy.cfg": core}),
+            **(more or {}),
+        }
+        made = managed_files(
+            base, network_document=NETWORK, cluster=replace(cluster(), traffic_logging=logged)
+        )
+        kept = {path: data for path, data in base.items() if not path.startswith("managed/")}
+        return {**kept, **made}
+
+    def generated(self, files: dict[str, bytes]) -> bytes:
+        return b"".join(
+            content for path, content in files.items() if path.startswith("managed/generated/")
+        )
+
+    def refusal(self, files: dict[str, bytes]) -> str | None:
+        return traffic_stream.problem(files, cluster="alpha", config_path="/config")
+
+    def test_a_core_without_the_line_gets_it_and_reaches_the_socket(self) -> None:
+        files = self.tree(self.CORE)
+        cluster_file = files["managed/generated/1000-cluster.cfg"]
+        self.assertIn(b"global\n" + self.LINE, cluster_file)
+        self.assertEqual(self.generated(files).count(self.LINE), 1)
+        self.assertIsNone(self.refusal(files))
+
+    def test_a_handwritten_line_stands_alone_wherever_it_is(self) -> None:
+        own = b"global\n" + self.LINE
+        places: tuple[tuple[str, bytes, dict[str, bytes]], ...] = (
+            ("core", self.CORE + self.LINE, {}),
+            ("core fragment", self.CORE, {"core/conf.d/0100-global.cfg": own}),
+            ("manual fragment", self.CORE, {"manual/conf.d/9000-global.cfg": own}),
+        )
+        for name, core, more in places:
+            with self.subTest(name):
+                files = self.tree(core, more)
+                self.assertNotIn(b"chroot", self.generated(files))
+                self.assertIsNone(self.refusal(files))
+
+    def test_a_handwritten_line_that_names_another_directory_is_still_refused(self) -> None:
+        files = self.tree(self.CORE + b"    chroot /srv/haproxy\n")
+        self.assertNotIn(b"chroot", self.generated(files))
+        self.assertIn("chroots HAProxy in /srv/haproxy", self.refusal(files) or "")
+
+    def test_the_line_an_earlier_version_generated_is_not_read_as_handwritten(self) -> None:
+        first = self.tree(self.CORE)
+        again = self.tree(
+            self.CORE,
+            {path: data for path, data in first.items() if path.startswith("managed/generated/")},
+        )
+        self.assertEqual(again, first)
+
+    def test_a_comment_and_another_section_are_not_the_line(self) -> None:
+        core = self.CORE + b"    # chroot /var/lib/haproxy\ndefaults\n    mode http\n"
+        self.assertIn(self.LINE, self.generated(self.tree(core)))
+
+    def test_nothing_is_written_where_no_traffic_is_logged_or_no_core_is_known(self) -> None:
+        self.assertNotIn(b"chroot", self.generated(self.tree(self.CORE, logged=False)))
+        self.assertNotIn(b"chroot", self.generated(self.tree(None)))
 
 
 class CountriesReachTheNodesAsMaps(unittest.TestCase):

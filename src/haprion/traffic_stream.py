@@ -10,14 +10,16 @@ chrooted in /var/lib/haproxy looks that path up inside its chroot, where step 4
 has put a link to the same socket (TRAFFIC_LOG_LINK), so the line is the same
 for a HAProxy with that chroot and for one without a chroot.
 
-A core has to write the chroot out. HAProxy 3.5 without a `chroot` line uses
+The chroot has to be written out. HAProxy 3.5 without a `chroot` line uses
 an anonymous one, where nothing is found by its path (`chroot auto`; measured
-2026-12-23 on 3.5.2: no line reached the socket), and 3.4 uses none. A core
-without the line, one that chroots somewhere else, and one that runs HAProxy
-as an account that may not write the socket would have every traffic line
-dropped on every node with nothing said, so a publish that logs the stream
-refuses such a core instead (review 2026-10-30-igen, R2). `chroot
-/var/lib/haproxy` does the same in both branches.
+2026-12-23 on 3.5.2: no line reached the socket), and 3.4 uses none. The
+generator writes `chroot /var/lib/haproxy` where `core/` and `manual/` have no
+line of their own (26-12-24); it does the same in both branches.
+
+A release that logs the stream and still has no line, a core that chroots
+somewhere else, and one that runs HAProxy as an account that may not write the
+socket would have every traffic line dropped on every node with nothing said,
+so a publish refuses them instead (review 2026-10-30-igen, R2).
 """
 
 from __future__ import annotations
@@ -96,6 +98,19 @@ def global_settings(texts: Iterable[str]) -> dict[str, str]:
                 taken.add(slot)
                 found[words[0]] = words[1]
     return found
+
+
+def handwritten_chroot(files: Mapping[str, bytes]) -> bool:
+    """Whether `core/` or `manual/` has a `chroot` line of its own, whatever it names.
+
+    The generator writes the line where they have none. A tree without a core
+    says True: there is nothing to add the line to.
+    """
+
+    if CORE_FILE not in files:
+        return True
+    own = {path: content for path, content in files.items() if not path.startswith(GENERATED)}
+    return "chroot" in global_settings(node_order(own))
 
 
 def traffic_log_targets(texts: Iterable[str]) -> list[str]:

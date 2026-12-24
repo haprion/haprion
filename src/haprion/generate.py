@@ -114,7 +114,7 @@ from haprion.tls_policy import (
     profile_terms,
     serves_key,
 )
-from haprion.traffic_stream import TRAFFIC_LOG_SOCKET
+from haprion.traffic_stream import HAPROXY_CHROOT, TRAFFIC_LOG_SOCKET
 
 #
 # Marks everything this module writes. A generated section can then never
@@ -363,7 +363,10 @@ RETRIES = 3
 # cluster that trusts no proxy is written as before. And the WAF engines refuse
 # an upload whose file name the rules would not see (190007, 190016).
 #
-GENERATOR_LEVEL = 9
+# 10 (26-12-24): the generated `global` names HAProxy's chroot where the traffic
+# is logged and nothing handwritten does.
+#
+GENERATOR_LEVEL = 10
 
 # A second, opt-in stream. The ordinary `option httplog` output is deliberately
 # untouched: this profile applies only to the additional per-frontend log
@@ -663,6 +666,7 @@ def generate(
     waf_plugins: Mapping[str, crs.Plugin] | None = None,
     blocklists: Collection[str] = (),
     path_lists: Mapping[str, Patterns] | None = None,
+    handwritten_chroot: bool = True,
 ) -> GeneratedLayer:
     """Every file the generated layer consists of.
 
@@ -836,7 +840,11 @@ def generate(
     }
     serves_tls = any(proxy.listen.protocol == "https" for _vip, proxy in placed)
     structured = traffic_logging or bool(settings.log_targets)
-    globals_ = _global_lines(serves_tls=serves_tls, structured=structured)
+    globals_ = _global_lines(
+        serves_tls=serves_tls,
+        structured=structured,
+        chroot=structured and not handwritten_chroot,
+    )
     if settings.metrics is not None or peers or globals_:
         files[CLUSTER_FILE] = _cluster_file(settings, peers, node_addresses, globals_)
     guarded = [proxy for proxy in ordered if proxy.inspected is not None]
@@ -1717,7 +1725,7 @@ def _waf_application(name: str, directives: Sequence[str]) -> str:
     )
 
 
-def _global_lines(*, serves_tls: bool, structured: bool) -> list[str]:
+def _global_lines(*, serves_tls: bool, structured: bool, chroot: bool) -> list[str]:
     """The generated `global` section, or nothing (B576).
 
     The Diffie-Hellman parameters where something listens with TLS (B571), and
@@ -1727,9 +1735,16 @@ def _global_lines(*, serves_tls: bool, structured: bool) -> list[str]:
     line, so a `global` after them leaves DHE unoffered (measured 26-12-10).
     The file is reached from `conf.d` by a relative path, as the certificate
     lists are (`default-path config`, which the core is held to).
+
+    And the chroot HAProxy finds the traffic log's socket from, where the
+    stream is logged and nothing handwritten names one (26-12-24): HAProxy 3.5
+    without the line runs in an empty directory of its own and drops every
+    record. A line in `core/` or `manual/` is the operator's and stands alone,
+    since HAProxy keeps the first and warns of the next; one that names another
+    directory is refused by `traffic_stream.problem`.
     """
 
-    lines = []
+    lines = [f"    chroot {HAPROXY_CHROOT}"] if chroot else []
     if serves_tls:
         lines.append(f"    ssl-dh-param-file ../{TLS_TARGET}/{tls_policy.DH_PARAMS_FILE}")
         if structured:

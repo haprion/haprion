@@ -14,7 +14,15 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import PurePosixPath
 
-from haprion import cluster_settings, crs, geo, ipvs_config, keepalived_conf, path_lists
+from haprion import (
+    cluster_settings,
+    crs,
+    geo,
+    ipvs_config,
+    keepalived_conf,
+    path_lists,
+    traffic_stream,
+)
 from haprion.config import Cluster, ConfigError
 from haprion.generate import GENERATOR_LEVEL, countries_named, generate
 from haprion.keepalived_fragment import NAME as KEEPALIVED_NAME
@@ -290,6 +298,12 @@ def managed_files(
         #
         blocklists=blocklists,
         path_lists=lists,
+        #
+        # Whether the handwritten half says where HAProxy is chrooted. Only a
+        # core that is there can leave the line out: a tree without one is a
+        # part of a cluster, and nothing is known about it.
+        #
+        handwritten_chroot=traffic_stream.handwritten_chroot(base_files),
         rule_definitions=crs.definitions(rules) if rules is not None else None,
         #
         # The applications' plugins this rule set carries; an object that

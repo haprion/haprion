@@ -526,8 +526,9 @@ is dropped. Step 4 writes `48-haprion-traffic.conf` whenever the traffic log is 
 collector's key, and when the rule is already there, as on a node prepared again. A route turned off with
 `haprion-traffic-log-enable --disable` stays off. rsyslogd's AppArmor profile gets a rule for the traffic socket in
 `/etc/apparmor.d/rsyslog.d/haprion-haproxy-log`. HAProxy logs the stream to the socket's full path; for a HAProxy
-chrooted in `/var/lib/haproxy`, step 4 links the same path inside the chroot to the socket. A publish that logs the
-stream refuses a core that does not have `chroot /var/lib/haproxy`, or that runs HAProxy as an account that may not
+chrooted in `/var/lib/haproxy`, step 4 links the same path inside the chroot to the socket. The generated
+configuration has `chroot /var/lib/haproxy` where the cluster's handwritten files have no `chroot` line. A publish that
+logs the stream refuses a core that chroots HAProxy anywhere else, or that runs it as an account that may not
 write the socket (`traffic_log_unreachable`). The manager's deploy refuses such a release for a node whose package is too old to
 report `traffic_stream`, before anything is sent. `haprion-pull-deploy` refuses a release that logs to the traffic socket on a node
 where the socket or its link is missing, or the socket is not `haproxy:haproxy` mode `0660`. The node's status

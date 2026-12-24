@@ -349,6 +349,18 @@ class TheComparison(unittest.TestCase):
         )
 
 
+class AVersionWithoutAChrootIsUpdatedNotRefused(unittest.TestCase):
+    """26-12-24: 1.5.0 answered `cannot publish` for a core from before the line."""
+
+    def test_the_line_is_a_change_to_publish(self) -> None:
+        on = dataclasses.replace(cluster(), traffic_logging=True)
+        with core_is_current():
+            files = published_tree(on=on)
+            result = regenerated(files, on=on)
+        self.assertEqual(result["outcome"], "changed", result["message"])
+        self.assertIn("chroot /var/lib/haproxy", json.dumps(result["diff"]))
+
+
 class AnUpdateIsRequiredOnlyWhenTheLevelSaysSo(unittest.TestCase):
     """B493: a difference asks for a deploy only when the generator level rose
     above the published version's, or the rule set is another."""

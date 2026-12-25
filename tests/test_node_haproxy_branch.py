@@ -163,10 +163,21 @@ echo "tried $*" >> "%s/calls"
 
     def test_a_manager_has_no_conf_d_and_may_not_run_haproxy(self) -> None:
         (self.work / "haproxy/conf.d").rmdir()
-        (self.work / "stopped").write_text("")
         code, output = self.take()
         self.assertEqual((code, self.installed()), (0, f"{BRANCH}.2-1"), output)
+        self.assertIn("tried -c", self.calls())
         self.assertNotIn("conf.d", self.calls())
+        #
+        # Not in service, the package's own configuration has no listener, and
+        # `haproxy -c` fails on that: it says nothing about the move.
+        #
+        for name in ("stopped", "refuses"):
+            (self.work / name).write_text("")
+        (self.work / "installed").write_text("3.4.11-1")
+        (self.work / "calls").write_text("")
+        code, output = self.take()
+        self.assertEqual((code, self.installed()), (0, f"{BRANCH}.2-1"), output)
+        self.assertNotIn("tried", self.calls())
 
     def test_a_node_on_the_branch_asks_apt_nothing(self) -> None:
         (self.work / "installed").write_text(f"{BRANCH}.0-1")
@@ -194,12 +205,34 @@ echo "tried $*" >> "%s/calls"
         code, output = self.take()
         self.assertEqual((code, self.installed()), (0, "3.4.11-1"), output)
         self.assertIn("could not be installed", output)
+        self.assertNotIn("  ok ", output)
 
     def test_an_haproxy_that_does_not_run_afterwards_is_a_failure(self) -> None:
         (self.work / "down").write_text("")
         code, output = self.take()
         self.assertEqual(code, 1, output)
         self.assertIn("does not run", output)
+
+
+class TheRepositoryIsMovedOnlyWhereTheBranchIsTaken(unittest.TestCase):
+    """Moved by a package or a setup step, any `apt upgrade` took the new branch out of turn."""
+
+    def test_nothing_else_moves_it(self) -> None:
+        root = SCRIPT.parents[2]
+        named = {
+            str(path.relative_to(root))
+            for directory in ("install", "tools")
+            for path in (root / directory).rglob("*")
+            if path.is_file() and b"follow_haproxy_branch" in path.read_bytes()
+        }
+        self.assertEqual(
+            named,
+            {
+                "install/node-lib.sh",
+                "install/node/haprion-pull-deploy",
+                "install/platform/take-haproxy-branch",
+            },
+        )
 
 
 class TheManagerFollowsLast(unittest.TestCase):
@@ -214,7 +247,7 @@ class TheManagerFollowsLast(unittest.TestCase):
         shutil.copy(SCRIPT.parents[1] / "platform/take-haproxy-branch", self.work / "platform")
         (self.work / "node-lib.sh").write_text(
             f'HAPROXY_BRANCH="{BRANCH}"\nlog() {{ echo "$*"; }}\ndie() {{ echo "$*"; exit 1; }}\n'
-            "take_haproxy_branch() { echo took it; }\n"
+            "follow_haproxy_branch() { echo followed; }\ntake_haproxy_branch() { echo took it; }\n"
         )
         self.command("dpkg-query", "printf 3.4.11-1")
         self.command("haprion-cluster-config", "echo alpha; echo beta")
@@ -251,7 +284,7 @@ class TheManagerFollowsLast(unittest.TestCase):
         return done.returncode, done.stdout + done.stderr
 
     def test_it_follows_when_every_node_runs_the_branch(self) -> None:
-        self.assertEqual(self.run_it(), (0, "took it\n"))
+        self.assertEqual(self.run_it(), (0, "followed\ntook it\n"))
 
     def test_it_waits_for_a_node_on_the_old_branch_or_unreadable(self) -> None:
         for running, package in (("3.4.11", self.new), (self.new, "3.4.11-1"), (None, None)):
@@ -260,6 +293,7 @@ class TheManagerFollowsLast(unittest.TestCase):
                 code, output = self.run_it()
                 self.assertEqual(code, 0, output)
                 self.assertIn("waiting for beta's beta-b", output)
+                self.assertNotIn("followed", output)
                 self.assertNotIn("took it", output)
 
     def test_an_answer_that_cannot_be_read_moves_nothing(self) -> None:

@@ -451,8 +451,8 @@ ensure_dnsdist() {
 # The branch - the repository's name for it - is what a machine without a
 # HAProxy of a supported branch gets, `haproxy_versions.BRANCH`. A machine on
 # the floor's branch and below the floor is brought up on that branch
-# (`haproxy_branch`): a step installs no other branch. Moving the repository is
-# follow_haproxy_branch's, and the upgrade itself stays with `apt upgrade`.
+# (`haproxy_branch`): a step installs no other branch. A machine in service is
+# moved by follow_haproxy_branch and take_haproxy_branch.
 #
 HAPROXY_FLOOR="3.4.8"
 HAPROXY_BRANCH="3.5"
@@ -654,9 +654,10 @@ ensure_haproxy() {
 }
 
 #
-# The repository moved from the floor's branch to HAPROXY_BRANCH, so that the
-# machine's next `apt upgrade` takes the new branch (26-12-25). Nothing is
-# installed here, and HAProxy is not touched.
+# The repository moved from the floor's branch to HAPROXY_BRANCH (26-12-25).
+# Nothing is installed here, and HAProxy is not touched. Only right before
+# take_haproxy_branch: a repository moved earlier lets any `apt upgrade` take
+# the new branch out of turn, the manager's before the nodes'.
 #
 # Only Haprion's own files, byte for byte: a source or a pin somebody has
 # changed is that person's choice of branch, and is left with a line that says
@@ -664,8 +665,7 @@ ensure_haproxy() {
 #
 # On a node (`node`), only when the release in service has what the new branch
 # needs: HAProxy 3.5 finds the traffic log's socket by the release's `chroot`
-# line, which an older release may lack. The next deploy brings the line, and
-# haprion-pull-deploy asks again after it.
+# line, which an older release may lack. The next deploy brings the line.
 #
 # The new files are written before the old ones go, each in one move, so a run
 # cut short leaves apt with a source and the next run finishes. Non-zero when a
@@ -703,7 +703,7 @@ follow_haproxy_branch() {
     write_apt_file "$pin" "$HAPROXY_PIN" || return 1
     write_apt_file "$source" "$(haproxy_source_text)" || return 1
     rm -f "$old_source" "$old_pin" || return 1
-    log "  changed  HAProxy's repository from ${from} to ${HAPROXY_BRANCH}; the next apt update and apt upgrade take it"
+    log "  changed  HAProxy's repository from ${from} to ${HAPROXY_BRANCH}"
 }
 
 #
@@ -732,12 +732,12 @@ take_haproxy_branch() {
     [[ -n "$installed" ]] && dpkg --compare-versions "$installed" lt "${HAPROXY_BRANCH}~" || return 0
     [[ -e "${APT_ROOT}/etc/apt/sources.list.d/haproxy-${HAPROXY_BRANCH}.sources" ]] || return 0
     if ! timeout 60 apt-get update -q >/dev/null 2>&1; then
-        warn "HAProxy stays on ${installed}: apt-get update failed; the next deploy tries again"
+        warn "HAProxy stays on ${installed}: apt-get update failed; it will be tried again"
         return 0
     fi
     version="$(haproxy_installable "$(apt_candidate haproxy)")"
     if [[ -z "$version" ]] || ! dpkg --compare-versions "$version" ge "${HAPROXY_BRANCH}~"; then
-        warn "HAProxy stays on ${installed}: no ${HAPROXY_BRANCH} can be installed here; the next deploy tries again"
+        warn "HAProxy stays on ${installed}: no ${HAPROXY_BRANCH} can be installed here; it will be tried again"
         return 0
     fi
     work="$(mktemp -d)" || return 0
@@ -750,30 +750,33 @@ take_haproxy_branch() {
 
 # The package `version` downloaded to `work`, tried against the configuration in service, and installed.
 install_haproxy_tried() {
-    local work="$1" installed="$2" version="$3" refused ran=0
+    local work="$1" installed="$2" version="$3" refused ran=0 done=1
     local -a files=(-f "${HAPROXY_ETC}/haproxy.cfg")
-    # A manager has no conf.d, and need not run HAProxy at all.
+    # A manager has no conf.d, and need not run HAProxy at all: then no
+    # configuration is in service, and the package's own names no listener,
+    # which HAProxy answers with a failure.
     [[ ! -d "${HAPROXY_ETC}/conf.d" ]] || files+=(-f "${HAPROXY_ETC}/conf.d")
     ! systemctl is-active --quiet haproxy || ran=1
     if ! ( cd "$work" && timeout 60 apt-get -q download "haproxy=${version}" >/dev/null 2>&1 \
             && mv ./haproxy_*.deb haproxy.deb && dpkg-deb -x haproxy.deb unpacked ); then
-        warn "HAProxy stays on ${installed}: ${version} could not be downloaded; the next deploy tries again"
+        warn "HAProxy stays on ${installed}: ${version} could not be downloaded; it will be tried again"
         return 0
     fi
-    if ! refused="$("$work/unpacked/usr/sbin/haproxy" -c -q "${files[@]}" 2>&1)"; then
+    if (( ran )) && ! refused="$("$work/unpacked/usr/sbin/haproxy" -c -q "${files[@]}" 2>&1)"; then
         warn "HAProxy stays on ${installed}: ${version} refuses the configuration in service: ${refused}"
         return 0
     fi
     if ! DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 \
             -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
             install -y -q --only-upgrade "$work/haproxy.deb" >/dev/null 2>&1; then
-        warn "HAProxy ${version} could not be installed; the next deploy tries again"
+        warn "HAProxy ${version} could not be installed; it will be tried again"
+        done=0
     fi
     if (( ran )) && ! systemctl is-active --quiet haproxy; then
         echo "ERROR: HAProxy does not run after the upgrade to ${version}" >&2
         return 1
     fi
-    log "  ok       haproxy $(dpkg-query -W -f='${Version}' haproxy), it was ${installed}"
+    (( done == 0 )) || log "  ok       haproxy ${version}, it was ${installed}"
 }
 
 haproxy_file_is() {

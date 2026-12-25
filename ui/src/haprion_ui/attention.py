@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
-from haprion import address_ranges, log_forwarding, vpatch_store
+from haprion import address_ranges, haproxy_versions, log_forwarding, vpatch_store
 from haprion.cluster_status import traffic_stream_problem, traffic_stream_unguarded
 from haprion.node_package import short_version
 
@@ -254,6 +254,7 @@ PAGES = {
     "manager": "Dashboard",
     "preparation": "Dashboard",
     "node_package": "Dashboard",
+    "haproxy_branch": "Dashboard",
     "host_name": "Dashboard",
     "traffic_stream": "Dashboard",
     "api_token": "Settings",
@@ -407,7 +408,11 @@ def _distributed_since(
 
 
 def from_dashboard(
-    clusters: Iterable[Any], *, drift_label: str, cluster_faults: frozenset[str] = frozenset()
+    clusters: Iterable[Any],
+    *,
+    drift_label: str,
+    cluster_faults: frozenset[str] = frozenset(),
+    publishing: Collection[str] = (),
 ) -> list[Item]:
     """Nodes that are down, clusters whose status reading has stopped, and a cluster's own faults.
 
@@ -415,6 +420,11 @@ def from_dashboard(
     publish waiting for its deploy is a choice, as a drain is, and the cluster
     card and Versions already say it. A deploy that failed is listed as its
     job; a node down while it ran, as the node.
+
+    Nodes on an older HAProxy branch are one row for the cluster, since one
+    deploy moves them all (26-12-25). Not for a cluster in `publishing`, which
+    is asked for a publish and deploy already, nor for a node whose own package
+    is to be updated first.
     """
 
     items: list[Item] = []
@@ -465,6 +475,22 @@ def from_dashboard(
                     # What kind of fault, so that acknowledging "no owner" does
                     # not hide "split brain" (review 2026-10-30, R7).
                     variant=f"{cluster.label} · {cluster.detail}",
+                )
+            )
+        older = [node for node in cluster.nodes if node.older_haproxy and not node.package_message]
+        if older and cluster.cluster not in publishing:
+            named = " and ".join(f"{node.name} ({node.older_haproxy})" for node in older)
+            items.append(
+                Item(
+                    kind="haproxy_branch",
+                    severity="warning",
+                    cluster=cluster.cluster,
+                    subject=cluster.cluster,
+                    message=f"Deploy configuration to move HAProxy to {haproxy_versions.BRANCH}"
+                    f" on {named}",
+                    since=None,
+                    link=card_link(cluster.cluster),
+                    variant=haproxy_versions.BRANCH,
                 )
             )
         for node in cluster.nodes:
@@ -1802,7 +1828,7 @@ def unacknowledged(
 # The kinds of row a cluster's status reading makes, and so the acknowledgements
 # that only a whole, fresh reading can say are done with (review 2026-10-30, E2).
 #
-READ_PER_CLUSTER = frozenset({"cluster", "service"})
+READ_PER_CLUSTER = frozenset({"cluster", "service", "haproxy_branch"})
 READ_PER_NODE = frozenset(
     {"node", "preparation", "node_package", "host_name", "forwarding", "traffic_stream"}
 )

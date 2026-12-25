@@ -854,10 +854,10 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
         items += attention.from_blocklist_timer(blocklist_rows, blocklist_states, now=now)
         items += attention.from_virtual_patching(db.vpatch_state(connection), now=now)
         by_hand = attention.from_handwritten(handwritten_rows)
-        items += attention.from_regeneration(
+        to_publish = by_hand + attention.from_regeneration(
             regeneration_rows, waiting={item.cluster for item in by_hand if item.cluster}
         )
-        items += by_hand
+        items += to_publish
         if config.traffic_logs.enabled:
             items += attention.from_waf(
                 waf_not_working(waf_objects_read, config, connection, clusters),
@@ -876,6 +876,7 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
         board.clusters,
         drift_label=dashboard.VERSION_DRIFT,
         cluster_faults=dashboard.CLUSTER_FAULTS,
+        publishing={item.cluster for item in to_publish if item.cluster},
     )
     items += attention.from_services(
         _service_lamps(request, config, board.clusters, status_rows),

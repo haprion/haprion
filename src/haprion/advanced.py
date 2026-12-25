@@ -60,17 +60,22 @@ import re
 import string
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from haprion.config import CERTIFICATE_ID
 from haprion.digits import is_digits
 from haprion.haproxy_sections import SECTIONS
 
 #
-# The two branches a cluster may run, together too: the nodes change branch one
-# at a time and the manager last (2026-12-23). The text holds to what both
-# have, and what only the newer has is refused with that said.
+# The words are those of `haproxy_versions.BRANCH` (26-12-25). While an
+# installation is moved to it the manager is moved last, so a word the older
+# branch lacks is refused by the manager's own `haproxy -c` until every node
+# has it.
 #
-ONLY_NEWER = "{word} is new in HAProxy 3.5; a node may run 3.4, so the text holds to what both have"
+FILTER_MODES = (
+    "HAProxy takes no `filter` in a section that has it, and the interface writes `filter` for the "
+    "WAF engine; write `filter`"
+)
 
 #
 # Sections whose lines are the object's own rows: the header is read as "what
@@ -339,11 +344,11 @@ def cache_megabytes(section: Section) -> int:
 
 
 #
-# HAProxy 3.4's proxy keyword matrix, configuration.txt section 4.1, as it is
+# HAProxy 3.5's proxy keyword matrix, configuration.txt section 4.1, as it is
 # printed: keyword, then defaults, frontend, listen and backend. Kept as the
 # manual's own rows so a test can hold this against the installed manual line
-# for line - a hand-kept list of keywords is the kind that drifts. 3.5 lacks
-# the three marked deprecated, which REFUSED has, and adds NEWER_KEYWORDS.
+# for line - a hand-kept list of keywords is the kind that drifts. The three
+# OLDER_KEYWORDS are 3.4's, kept for the reason REFUSED gives.
 #
 # The manual leaves some directives out of the matrix on purpose ("one more way
 # to discourage anyone to use it"); a keyword that is not here is refused.
@@ -364,6 +369,7 @@ compression                               X          X         X         X
 cookie                                    X          -         X         X
 crt                                       -          X         X         -
 declare capture                           -          X         X         -
+decompression                             X          X         X         X
 default-server                            X          -         X         X
 default_backend                           X          X         X         -
 description                               -          X         X         X
@@ -386,6 +392,10 @@ external-check path                       X          -         X         X
 force-persist                             -          -         X         X
 force-be-switch                           -          X         X         -
 filter                                    -          X         X         X
+filter-config                             X (!)      X         X         X
+filter-disable                            X (!)      X         X         X
+filter-enable                             X (!)      X         X         X
+filter-sequence                           X (!)      X         X         X
 fullconn                                  X          -         X         X
 guid                                      -          X         X         X
 hash-balance-factor                       X          -         X         X
@@ -578,25 +588,15 @@ def parse_matrix(rows: Iterable[str]) -> dict[tuple[str, ...], Keyword]:
 
 KEYWORDS = parse_matrix(MATRIX.splitlines())
 _LONGEST = max(len(words) for words in KEYWORDS)
-NEWER_KEYWORDS = frozenset(
-    {"decompression", "filter-config", "filter-disable", "filter-enable", "filter-sequence"}
-)
 #
 # What 3.5 took away.
 #
 OLDER_KEYWORDS = frozenset({("dispatch",), ("option", "transparent"), ("transparent",)})
-
-
-def _unknown_keyword(tokens: Sequence[str]) -> str:
-    """Why a line that begins with no keyword of the matrix is refused."""
-
-    if tokens[0] in NEWER_KEYWORDS:
-        return ONLY_NEWER.format(word=tokens[0])
-    return "not a proxy keyword in HAProxy's keyword matrix"
+UNKNOWN_KEYWORD = "not a proxy keyword in HAProxy's keyword matrix"
 
 
 #
-# Every action HAProxy 3.4 documents (configuration.txt 4.3), by its first
+# Every action HAProxy 3.5 documents (configuration.txt 4.3), by its first
 # word. A test holds the list to the installed manual, and to what the
 # installed HAProxy says it takes. A new action is read against this module's
 # refusals - does it open a file, or change a list, a table, a counter or a
@@ -623,6 +623,7 @@ ACTIONS = frozenset(
         "dgram-drop",
         "disable-l7-retry",
         "do-log",
+        "do-ocsp-request",
         "do-resolve",
         "early-hint",
         "expect-netscaler-cip",
@@ -687,15 +688,13 @@ ACTIONS = frozenset(
     }
 )
 #
-# The ones HAProxy has besides, with why they are refused: `ot-group`, which
-# 3.4's matrix leaves out and 3.5 has not, and what 3.5 adds.
+# The ones HAProxy has besides, with why they are refused. `ot-group` is 3.4's,
+# whose matrix leaves it out.
 #
 ACTIONS_REFUSED = {
     "ot-group": "the opentracing filter reads its configuration from a file on the node",
-    "do-ocsp-request": ONLY_NEWER.format(word="do-ocsp-request"),
     "set-vars-from-map": "it sets variables by the names a map file holds, which are not checked",
 }
-NEWER_ACTIONS = frozenset({"do-ocsp-request", "set-vars-from-map"})
 #
 # The rules whose next word is an action.
 #
@@ -753,6 +752,10 @@ REFUSED = {
     ("dispatch",): "a deprecated way of naming the destination; routing is the interface's",
     ("transparent",): "a deprecated form of source, which the interface sets",
     ("option", "transparent"): "a deprecated form of source, which the interface sets",
+    ("filter-config",): FILTER_MODES,
+    ("filter-disable",): FILTER_MODES,
+    ("filter-enable",): FILTER_MODES,
+    ("filter-sequence",): FILTER_MODES,
     #
     # Keywords that name a file or a program on the node (E1). A server state
     # file is read as root at load from any path it is given, and state across
@@ -1474,7 +1477,8 @@ GENERATED_VARIABLES = frozenset(
 #
 # What writes a variable: the actions and the converter of the same names, and
 # `do-resolve`, which stores the address it finds. The name is read as HAProxy
-# reads a converter's argument, without quotes.
+# reads a converter's argument, without quotes. `do-ocsp-request` names its two
+# as words of their own.
 #
 _VARIABLE_WRITER = re.compile(
     r"(?<![A-Za-z0-9_.-])(?:set-var|set-var-fmt|unset-var|do-resolve)\((?P<name>[^,)]*)"
@@ -1482,11 +1486,13 @@ _VARIABLE_WRITER = re.compile(
 
 
 def _variable_problem(tokens: Sequence[str]) -> str:
-    for word in tokens:
-        for match in _VARIABLE_WRITER.finditer(word):
-            written = "".join(char for char in match["name"] if char not in "'\"\\ \t")
-            if written in GENERATED_VARIABLES:
-                return f"{written} is the generator's; the text may read it but not set it"
+    named = [match["name"] for word in tokens for match in _VARIABLE_WRITER.finditer(word)]
+    if "do-ocsp-request" in tokens:
+        named += [name for word, name in pairwise(tokens) if word in ("status-var", "reason-var")]
+    for name in named:
+        written = "".join(char for char in name if char not in "'\"\\ \t")
+        if written in GENERATED_VARIABLES:
+            return f"{written} is the generator's; the text may read it but not set it"
     return ""
 
 
@@ -1544,7 +1550,7 @@ def _waf_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:
 
 
 #
-# A server's parameters, with how many words each takes: HAProxy 3.4.7's own
+# A server's parameters, with how many words each takes: HAProxy 3.5.2's own
 # list as `haproxy -dKcfg` prints it after `server <name> <addr>`, where `+1`
 # is one word of value. A test holds it against the installed binary. A
 # server line is read parameter by parameter, so a value is never mistaken for
@@ -1555,8 +1561,8 @@ def _waf_problem(tokens: Sequence[str], keyword: tuple[str, ...]) -> str:
 # (the generator's), `crt` (a certificate and its key, files on the node),
 # `crl-file` (a file the node reads as root) and `namespace` (a network
 # namespace is a file under /var/run/netns, and with it the address the pool
-# is reached from). So are the ones only 3.5 has: `from` (it copies another
-# line's settings, `source` with them), `http-hardening`, `pha` and `no-pha`.
+# is reached from), and `from` (it copies another line's settings, `source`
+# with them).
 # `ca-file` is held to the trust store and the cluster's
 # authorities below; `addr`, `agent-addr` and `socks4` to network addresses.
 #
@@ -1600,6 +1606,7 @@ force-tlsv12
 force-tlsv13
 hash-key +1
 healthcheck +1
+http-hardening +1
 id +1
 idle-ping +1
 init-addr +1
@@ -1619,6 +1626,7 @@ no-check-reuse-pool
 no-check-send-proxy
 no-check-sni-auto
 no-check-ssl
+no-pha
 no-renegotiate
 no-send-proxy
 no-send-proxy-v2
@@ -1640,6 +1648,7 @@ observe +1
 on-error +1
 on-marked-down +1
 on-marked-up +1
+pha
 pool-conn-name +1
 pool-low-conn +1
 pool-max-conn +1
@@ -1699,7 +1708,6 @@ SERVER_PARAMETERS = parse_server_list(SERVER_LIST.splitlines())
 # Written `set-proxy-v2-tlv-fmt(<id>) <fmt>`: the keyword carries its TLV type
 # in the same word, and the format follows.
 #
-NEWER_SERVER_PARAMETERS = frozenset({"from", "http-hardening", "no-pha", "pha"})
 _TLV_PARAMETER = re.compile(r"^set-proxy-v2-tlv-fmt\([^)]*\)$")
 SERVER_REFUSED = {
     "source": "the address a pool is reached from is set by the interface",
@@ -1708,7 +1716,7 @@ SERVER_REFUSED = {
     "crt": "a certificate and its key are files on the node; the form chooses them",
     "crl-file": "a revocation list is a file the node reads as root",
     "namespace": "a network namespace is a file on the node, and sets where the pool is reached from",
-    **{word: ONLY_NEWER.format(word=word) for word in sorted(NEWER_SERVER_PARAMETERS)},
+    "from": "it copies another server's settings, which are not read here",
 }
 #
 # A network address, with the prefixes that keep it one: no `/path`, `unix@`,
@@ -1965,15 +1973,24 @@ def _log_problem(tokens: Sequence[str], keyword: tuple[str, ...], own: Own) -> s
 
 
 #
-# The filters the text may add (`haproxy -dKflt` on 3.4.7, held against it by
-# a test). Left out: `decomp-req` and `decomp-res`, which only 3.5 has; `spoe`
-# and `opentracing`, which read a configuration file on the node as root (the
-# WAF engine's own SPOE is the form's); and `fcgi-app`, whose section is refused.
+# The filters the text may add (`haproxy -dKflt` on 3.5.2, held against it by
+# a test). Left out: `spoe` and `opentracing`, which read a configuration file
+# on the node as root (the WAF engine's own SPOE is the form's), and
+# `fcgi-app`, whose section is refused.
 #
 FILTERS = frozenset(
-    {"bwlim-in", "bwlim-out", "cache", "comp-req", "comp-res", "compression", "trace"}
+    {
+        "bwlim-in",
+        "bwlim-out",
+        "cache",
+        "comp-req",
+        "comp-res",
+        "compression",
+        "decomp-req",
+        "decomp-res",
+        "trace",
+    }
 )
-NEWER_FILTERS = frozenset({"decomp-req", "decomp-res"})
 
 
 #
@@ -2025,8 +2042,6 @@ def _filter_problem(
         return _bwlim_problem(tokens, own, own_table=own_table)
     if tokens[1] in FILTERS:
         return ""
-    if tokens[1] in NEWER_FILTERS:
-        return ONLY_NEWER.format(word=f"the {tokens[1]} filter")
     if tokens[1] in ("spoe", "opentracing"):
         return f"the {tokens[1]} filter reads its configuration from a file on the node"
     return f"{tokens[1]} is not a filter the text may add"
@@ -2373,7 +2388,7 @@ def place(
             keyword, found = keyword_of(tokens)
             problem = ""
             if found is None or keyword is None:
-                problem = _unknown_keyword(tokens)
+                problem = UNKNOWN_KEYWORD
             elif not found.backend:
                 problem = "HAProxy does not take this in a backend"
             elif keyword in REFUSED:
@@ -2409,7 +2424,7 @@ def place(
         # The object's rows.
         keyword, found = keyword_of(tokens)
         if found is None or keyword is None:
-            record(REFUSED_FATE, reason=_unknown_keyword(tokens))
+            record(REFUSED_FATE, reason=UNKNOWN_KEYWORD)
             continue
         if keyword in REFUSED:
             record(REFUSED_FATE, reason=REFUSED[keyword])

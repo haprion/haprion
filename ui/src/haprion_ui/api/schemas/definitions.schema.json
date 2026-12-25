@@ -132,6 +132,7 @@
             "manager",
             "preparation",
             "node_package",
+            "haproxy_branch",
             "host_name",
             "traffic_stream",
             "api_token",

@@ -4522,7 +4522,6 @@ def failed_activation_then_failed_restore(
 # 3.5, with the newest 3.4 the repository's index offers: files named by
 # version leave its pool with every new release (26-12-23).
 #
-MOVE_HEADING = "#### Moving from HAProxy 3.4 to 3.5"
 #
 # The admin socket asked from a node: the answer to one command.
 #
@@ -4555,14 +4554,15 @@ def haproxy_sources(run: Run, role: str) -> list[str]:
     return sorted(set(re.findall(r"^haproxy-(\d+\.\d+)\.(?:sources|pref)$", listed, re.MULTILINE)))
 
 
-def manual_move() -> list[str]:
-    """The commands the manual gives for moving a machine to 3.5, without `sudo`."""
+def haproxy_moved(run: Run, role: str) -> str:
+    """The 3.5 release a machine runs, from the repository of that branch, with nobody running apt there."""
 
-    manual = (TREE / "docs/user-manual.md").read_text(encoding="utf-8")
-    chapter = manual[manual.index(MOVE_HEADING) :]
-    block = chapter[chapter.index("```bash\n") + len("```bash\n") :]
-    lines = (line.strip() for line in block[: block.index("```")].splitlines())
-    return [line.replace("sudo ", "") for line in lines if line]
+    if haproxy_sources(run, role) != ["3.5"]:
+        raise Failed(f"{role}'s HAProxy repositories: {haproxy_sources(run, role)}")
+    _, version = run.on(role, "haproxy -v | head -1")
+    if "version 3.5." not in version:
+        raise Failed(f"{role} runs {version.strip()}, not 3.5")
+    return version.split()[2]
 
 
 def drain_steps(scenario: Scenario) -> None:
@@ -4667,43 +4667,29 @@ def drain_steps(scenario: Scenario) -> None:
     step("a server put in drain through the manager, on both nodes", drained)
 
     def moved() -> None:
-        """The node's preparation changes the repository, and the manual's `apt` takes 3.5, on each node in turn.
+        """One deploy takes 3.5 on each node in turn, though both already run the published version."""
 
-        The update runs the preparation; a deploy would pass over nodes that
-        already run the published version.
-        """
-
-        commands = " && ".join(manual_move())
+        before = {role: worker(role) for role in NODES}
+        output = run.deploy()
+        if "RESULT: OK" not in output or "still runs HAProxy" in output:
+            raise Failed(f"the deploy did not move the nodes to 3.5:\n{output}")
         for role in NODES:
-            run.on(role, "haprion-node-prepare")
-            if haproxy_sources(run, role) != ["3.5"]:
-                raise Failed(
-                    f"{role}'s repositories after its preparation: {haproxy_sources(run, role)}"
-                )
-        for role in NODES:
-            before = worker(role)
-            run.on(
-                role,
-                f"export DEBIAN_FRONTEND=noninteractive; {commands}",
-            )
-            _, version = run.on(role, "haproxy -v | head -1")
-            if "version 3.5." not in version:
-                raise Failed(f"{role} runs {version.strip()}, not 3.5")
-            if worker(role) == before:
-                raise Failed(f"{role}: the move did not replace the worker ({before})")
+            version = haproxy_moved(run, role)
+            if worker(role) == before[role]:
+                raise Failed(f"{role}: the move did not replace the worker ({before[role]})")
             if admin_flags(role) != 8:
                 raise Failed(f"{role}: the drain did not survive the move ({admin_flags(role)})")
             if reading(role)["traffic_stream"]["found"] is not True:
                 raise Failed(f"{role}: HAProxy 3.5 does not find the traffic log's socket")
             shares_counters_again(role)
-            print(f"({role}: {version.split()[2]})", end=" ")
+            print(f"({role}: {version})", end=" ")
         if unapplied() != {role: {} for role in NODES}:
             raise Failed(f"the status reports lost states after the move: {unapplied()}")
         output = run.deploy()
         if "RESULT: OK" not in output:
             raise Failed(f"a deploy to nodes on 3.5 did not succeed:\n{output}")
 
-    step("HAProxy 3.4 -> 3.5 with the manual's commands: the drain is kept", moved)
+    step("HAProxy 3.4 -> 3.5 with one deploy: the drain is kept", moved)
 
     def lost() -> None:
         ask(NODES[1], f"set server web/{shop_server(NODES[1])[0]} state ready")
@@ -5016,25 +5002,49 @@ def run_upgrade(
             return f"no migration ran: the schema stayed at {schema_before}"
         return f"the schema moved from {schema_before} to {schema_after}"
 
-    def the_manager_serves_after_it() -> None:
+    def the_manager_serves_after_it() -> str:
+        """The deploy takes HAProxy 3.5 on the nodes, and the manager follows only then (26-12-25)."""
+
         the_web_answers("the update")
         compatible("the update")
+        for role in (*NODES, "mgr"):
+            run.on(role, "rm -f /usr/sbin/policy-rc.d")
+
+        def manager_asks() -> str:
+            run.on("mgr", "systemctl start haprion-haproxy-branch.service")
+            _, said = run.on(
+                "mgr", "journalctl -u haprion-haproxy-branch.service --no-pager -o cat"
+            )
+            return said
+
+        run.on("mgr", "systemctl is-active haprion-haproxy-branch.timer")
+        said = manager_asks()
+        _, version = run.on("mgr", "haproxy -v | head -1")
+        if "version 3.4." not in version or f"waiting for {CLUSTER}'s" not in said:
+            raise Failed(f"the manager did not wait for the nodes: {version.strip()}\n{said}")
         output = run.deploy()
-        if "RESULT: OK" not in output:
+        if "RESULT: OK" not in output or "still runs HAProxy" in output:
             raise Failed(f"a deploy after the update did not succeed:\n{output}")
+        versions = [haproxy_moved(run, role) for role in NODES]
+        said = manager_asks()
+        try:
+            versions.append(haproxy_moved(run, "mgr"))
+        except Failed as failure:
+            raise Failed(f"{failure}\n{said}") from failure
         run.wait_for_one_holder()
         run.answers_on_the_vip()
+        return f"one deploy: HAProxy {', '.join(versions)}"
 
     def published_and_deployed() -> None:
         run.publish()
         run.deploy()
 
-    def one_deploy_and_haproxy_follows() -> str:
-        """What an update asks of an installation on HAProxy 3.4: one publish, one deploy, and `apt`.
+    def one_version_holds_the_update() -> str:
+        """What an update asks of an installation: one publish and one deploy.
 
         The core is one from before the `chroot` line and has a change by hand
         waiting, which is what a real installation met (26-12-24): it took two
-        deploys, a line to write by hand and a repository to edit.
+        deploys and a line to write by hand.
         """
 
         core = f"{CONFIG_ROOT}/{CLUSTER}/core/haproxy.cfg"
@@ -5047,22 +5057,6 @@ def run_upgrade(
         _, left = run.on("mgr", f"haprion-publish -c {CLUSTER} --regenerate --check")
         if "Publishing again would not change" not in left:
             raise Failed(f"the update was not all in the first version:\n{said}\n{left}")
-        for role in (*NODES, "mgr"):
-            if haproxy_sources(run, role) != ["3.5"]:
-                raise Failed(f"{role}'s HAProxy repositories: {haproxy_sources(run, role)}")
-        versions = []
-        for role in (*NODES, "mgr"):
-            run.on(role, "rm -f /usr/sbin/policy-rc.d")
-            run.on(
-                role,
-                "export DEBIAN_FRONTEND=noninteractive;"
-                " echo 'APT::Get::Assume-Yes \"true\";' > /etc/apt/apt.conf.d/99install-test; "
-                + " && ".join(manual_move()),
-            )
-            _, version = run.on(role, "haproxy -v | head -1")
-            if "version 3.5." not in version:
-                raise Failed(f"{role} runs {version.strip()}, not 3.5")
-            versions.append(version.split()[2])
         for role in NODES:
             shares_counters_by_itself(run, role)
             nodes = run.status()["result"]["nodes"]
@@ -5071,7 +5065,7 @@ def run_upgrade(
                 raise Failed(f"{role}: HAProxy 3.5 does not find the traffic log's socket")
         run.wait_for_one_holder()
         run.answers_on_the_vip()
-        return f"one version, one deploy, then apt: HAProxy {', '.join(versions)}"
+        return "nothing is left to publish"
 
     released: list[str] = []
 
@@ -5192,8 +5186,12 @@ def run_upgrade(
                 functools.partial(node_updated, role, new_node),
             )
             print(f"      {said}")
-        step("the manager serves, deploys, and the object answers", the_manager_serves_after_it)
-        said = step("one deploy, and HAProxy follows with apt", one_deploy_and_haproxy_follows)
+        said = step(
+            "the manager serves, a deploy takes HAProxy 3.5, and the object answers",
+            the_manager_serves_after_it,
+        )
+        print(f"      {said}")
+        said = step("one version and one deploy hold the update", one_version_holds_the_update)
         print(f"      {said}")
         step(f"haprion-rollback to {before}'s interface and forward again", rolled_back_and_forward)
         said = step(

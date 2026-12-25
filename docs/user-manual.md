@@ -1832,7 +1832,7 @@ Write each as a plain number; `size` also takes `k`, `m` or `g`.
 - **The generator's variables.** `txn.rule`, `txn.traffic_method`, `txn.traffic_host`, `txn.traffic_path`, `txn.client`,
   `txn.access_path`, `txn.hsts` and `txn.waf_body` carry what the traffic log records and the HSTS header the frontend
   writes. The pool runs after the frontend, so a value set there would win. The text may read them;
-  `set-var`, `set-var-fmt`, `unset-var` and `do-resolve` on them are refused.
+  `set-var`, `set-var-fmt`, `unset-var`, `do-resolve` and `do-ocsp-request` on them are refused.
 - **Files.** A file HAProxy is told to serve - `errorfile`, and `file`, `lf-file` or `errorfile` in a
   `return` or `http-error` - must be one of the packaged error pages under `/etc/haproxy/errors/`. HAProxy
   reads such a file as root and hands it to whoever asks, so any other path is refused.
@@ -1851,7 +1851,7 @@ its configuration, during the check before a publish too. So the text may not na
   `addr`, `agent-addr` and `socks4`;
 - an `addr` in `tcp-check connect` or `http-check connect`. A health check connects to its own server,
   on another port if need be (`port 8081`, a plain number); a different address is the server's `addr`;
-- a server's `crt`, `crl-file` or `namespace`, or a parameter HAProxy does not have. A server's
+- a server's `crt`, `crl-file`, `namespace` or `from`, or a parameter HAProxy does not have. A server's
   `ca-file` must be `@system-ca` or one of the cluster's authorities under `/etc/haproxy/certs/ca/`,
   named `<ID>.pem`, and the publish is refused while the cluster does not carry that CA. A CA named
   here counts as named like a pool's own: it cannot be deleted or taken off the cluster;
@@ -1861,7 +1861,9 @@ its configuration, during the check before a publish too. So the text may not na
 - `external-check command`, `external-check path` and `option external-check`, which run a program;
 - `set-vars-from-map` in `http-check` and `tcp-check`, which reads a file on the node;
 - the `spoe` and `opentracing` filters, which read a configuration file, and the `fcgi-app` filter.
-  The text may add `compression`, `comp-req`, `comp-res`, `cache`, `bwlim-in`, `bwlim-out` and `trace`;
+  The text may add `compression`, `comp-req`, `comp-res`, `decomp-req`, `decomp-res`, `cache`, `bwlim-in`,
+  `bwlim-out` and `trace`, each with `filter`. `filter-config`, `filter-enable`, `filter-disable` and
+  `filter-sequence` are refused: HAProxy does not take them beside the `filter` lines the interface writes;
 - an environment variable in double quotes, such as `"${HOME}"`, or read by the `env` fetch, such as
   `%[env(HOME)]`, anywhere in a line. HAProxy fills it in from the node, and what it holds is not checked.
 
@@ -5845,7 +5847,7 @@ makes it a different server, which starts again. Reordering a pool changes nothi
 
 - **A pool's own figures need HAProxy 3.4.8 or newer.** Older 3.4 releases attach a pool's own counters
   to the other of two places in the file on each reload, so its totals show the figures of the process
-  before last. A deploy to such a node warns (`haproxy_below_floor`). The interface leaves the pool's own
+  before last. A deploy moves such a node to HAProxy 3.5. The interface leaves the pool's own
   figures out for the first readings after each reload there: its graph has a short gap, not a false
   peak. The exporter's pool row still alternates
   ([Keeping HAProxy current](#keeping-haproxy-current)).
@@ -6074,7 +6076,7 @@ haprion_status_age_seconds{cluster="beta"} 14
 haprion_fresh 1
 ```
 
-`kind` is one of `api_token`, `backup`, `blocklist`, `certificate`, `cluster`, `forwarding`, `host_name`, `job`, `logs`, `manager`,
+`kind` is one of `api_token`, `backup`, `blocklist`, `certificate`, `cluster`, `forwarding`, `haproxy_branch`, `host_name`, `job`, `logs`, `manager`,
 `node`, `node_package`, `preparation`, `reading`, `regeneration`, `service`, `traffic_stream` and `waf`. Every kind and
 severity pair is present, even at 0, so an alert expression never meets a missing series.
 
@@ -7093,17 +7095,16 @@ still exits 0.
 
 ### Keeping HAProxy current
 
-Haprion is made for **HAProxy 3.5**. An installation that still runs 3.4 is moved to it as part of an update
-([Moving from HAProxy 3.4 to 3.5](#moving-from-haproxy-34-to-35)), and HAProxy 3.4.8 or newer works while you move
-its machines one at a time. Debian 13 ships 3.0, and Ubuntu 26.04 ships 3.2. 3.4.8 is the first release that
+Haprion is made for **HAProxy 3.5**. An installation that still runs 3.4 is moved to it by Haprion itself, as part of
+an update ([Moving from HAProxy 3.4 to 3.5](#moving-from-haproxy-34-to-35)). HAProxy 3.4.8 or newer works until its
+machines are moved. Debian 13 ships 3.0, and Ubuntu 26.04 ships 3.2. 3.4.8 is the first release that
 keeps a pool's own counters across a reload ([Counters across a reload](#counters-across-a-reload)).
 
 Where a host has an older HAProxy, the installation steps (step 1 on the management host, step 4 on a
 node) add the HAProxy maintainer's repository and install the 3.5 branch from it: Vincent Bernat's PPA on Ubuntu, or
 `haproxy.debian.net` on Debian, with a pin. A restored node gets the same key, source and pin, for the branch
 its backup was made on. A host that already runs 3.4, older than 3.4.8, gets the newest 3.4 instead: a step never
-installs another branch. The repository moves to the next branch as part of an update of Haprion, and `apt upgrade` then
-takes HAProxy from it, when you run it.
+installs another branch.
 They install the newest release of the branch that the repository offers. If apt cannot install that one, because the repository
 has published a build whose dependencies the distribution does not have, they install the newest older one
 that apt can install, and say so in a warning. They never install one older than 3.4.8. Nothing is held: `apt upgrade` takes the newer one as soon as
@@ -7111,15 +7112,11 @@ the repository mends it. The steps leave alone a host already on HAProxy 3.4.8 o
 node that already serves a release. A publish on a management host older than 3.4.8 is refused with a
 sentence saying so, rather than with HAProxy's own error.
 
-After that, which HAProxy version runs, and when it is upgraded, is up to you. That is a boundary in the
-design rather than an omission, and it is worth knowing why before it matters.
-
-Upgrading the package restarts the data plane. The whole privilege model here exists so that this tool
-cannot do that on its own. Every management identity is a forced command that can ask a node to *pull*
-something, and nothing else. There is no push path, and a tool that could silently restart HAProxy on a
-live node would need one. Package upkeep belongs to whatever already patches these hosts - unattended
-upgrades, a configuration-management run, your own maintenance window - on a schedule you choose and can
-pause.
+**The branch follows Haprion; the releases within it are yours.** When Haprion moves to a new branch, each node takes it
+as the last part of a deploy, and only then. A fix within the branch, such as 3.5.2 to 3.5.3, is never installed by
+Haprion. Package upkeep belongs to whatever already patches these hosts - unattended upgrades, a configuration-management
+run, your own maintenance window - on a schedule you choose and can pause. The package reloads HAProxy, and open
+connections finish on the old process.
 
 Two things this project does depend on:
 
@@ -7145,8 +7142,8 @@ host last. Then the checker is never the newer of the two.
 
 **One node at a time is fine, and it is shown.** You can patch one node and leave the other a day or two -
 to try a release before the second node gets it, with the old one still there to go back to. Nothing
-here refuses a deploy over it. A node whose HAProxy is older than 3.4.8 gets a warning in the deploy
-(`haproxy_below_floor`), since a pool's own counters are not carried there. The dashboard shows it on
+here refuses a deploy over it. A node that still runs 3.4 after its deploy gets a warning there
+(`haproxy_below_floor`), and the node's own output says what kept it. The dashboard shows it on
 the node that is behind, in its *Runtime* cell, until both match. `haprion-status` shows the same on
 that node's `HAProxy ver:` line. The notes are:
 
@@ -7170,42 +7167,48 @@ Package sources and pinning are described under
 
 #### Moving from HAProxy 3.4 to 3.5
 
-Haprion changes HAProxy's repository itself, as part of the update. After that HAProxy 3.5 is an ordinary package
-upgrade: `apt` on each machine, and nothing to edit. Both branches work until you are done, so the machines are
-upgraded one at a time and the sites stay up. A node that still runs 3.4 says `Older than 3.5` in the dashboard's
-*Runtime* cell.
+Haprion moves the machines itself. You update Haprion and deploy; there is no second `apt upgrade` to run.
 
 1. **Update Haprion** on the manager and the nodes ([Updating Haprion](#updating-haprion)).
-2. **Publish and deploy each cluster that *Needs attention* lists.** One deploy applies everything the update
-   brings. It includes the `chroot` line that HAProxy 3.5 needs to find the traffic log.
-3. **Upgrade the nodes, one at a time,** the one without the virtual address first. On the node:
+2. **Deploy each cluster that *Needs attention* lists.** Where the update also changes the configuration, the row asks
+   for *Publish & deploy* instead, and that one deploy does both.
 
-   ```bash
-   sudo apt update && sudo apt upgrade
-   ```
+The deploy takes the nodes one at a time, the one with the virtual address last. On each node, after the release is in
+service, it:
 
-4. **Look at the node before you take the next one.** The dashboard's *Runtime* cell shows 3.5, *Needs
-   attention* says nothing about the traffic log, and no server is down there that is up on the other node.
-   *Traffic logs* has new lines from the node once it carries the address.
-5. **Upgrade the manager last,** with the same command.
+1. changes HAProxy's repository to the 3.5 branch;
+2. downloads HAProxy 3.5 and lets it check the configuration the node runs, before anything is installed;
+3. installs it. The package reloads HAProxy, so open connections finish on the old process, and drain and maintenance stay.
 
-The manager's repository changes when its package is updated. A node's changes when the node prepares itself after
-the update. If the configuration it runs lacks the `chroot` line, it changes after the next deploy instead. The
-output of the update or the deploy says so.
+If a node cannot take 3.5 - the repository does not answer, or 3.5 refuses the configuration - it keeps the HAProxy it
+has and goes on serving. The deploy says why, and the next deploy tries again. If HAProxy does not run after the
+upgrade, the deploy stops there, and the nodes after it are not touched.
+
+**The manager is moved last, by itself.** Every 15 minutes it asks whether every node of every cluster runs 3.5, and
+then takes it too. Until then it checks configurations with the older HAProxy, so its check is never the newer one. To
+see what it waits for:
+
+```bash
+journalctl -u haprion-haproxy-branch.service
+```
+
+A node that still runs 3.4 says `Older than 3.5` in the dashboard's *Runtime* cell.
 
 **Only files that are exactly as Haprion wrote them are changed:** `haproxy-3.4.sources` and `haproxy-3.4.pref`. If
 you have changed them, or have a source or pin of your own, change `3.4` to `3.5` there yourself. To stay on 3.4 for
-a while, add a comment line to `/etc/apt/sources.list.d/haproxy-3.4.sources`.
+a while, add a comment line to `/etc/apt/sources.list.d/haproxy-3.4.sources` on every machine before the update.
 
-The package reloads HAProxy, so open connections finish on the old process. Drain and maintenance stay.
 **The counters start over once on each node:** the two branches keep them in different formats. The node removes
 the old file and reloads HAProxy once more to get a new one. The figures are missing for that moment, not wrong.
 
-To go back, change `3.5` to `3.4` inside the two files, keep their names, and install the version that
-`apt-cache policy haproxy` shows for 3.4:
+To go back on a machine, move the two files to 3.4 and install the version that `apt-cache policy haproxy` shows. The
+comment line keeps the next deploy from moving the machine again:
 
 ```bash
 sudo sed -i 's/3\.5/3.4/g' /etc/apt/sources.list.d/haproxy-3.5.sources /etc/apt/preferences.d/haproxy-3.5.pref
+sudo mv /etc/apt/sources.list.d/haproxy-3.5.sources /etc/apt/sources.list.d/haproxy-3.4.sources
+sudo mv /etc/apt/preferences.d/haproxy-3.5.pref /etc/apt/preferences.d/haproxy-3.4.pref
+echo '# stays on 3.4' | sudo tee -a /etc/apt/sources.list.d/haproxy-3.4.sources
 sudo apt update
 apt-cache policy haproxy
 sudo apt install --allow-downgrades haproxy=<version>
@@ -7228,8 +7231,8 @@ sudo apt install --allow-downgrades haproxy=<version>
       delete-underscore-in-header-name off
   ```
 
-While a cluster has both, its nodes run the same configuration. That is why advanced configuration takes only
-what both branches have: a line only 3.5 understands is refused, with that said.
+While a cluster has both, its nodes run the same configuration. The manager checks it with 3.4 until the last node is
+moved, so a word only 3.5 has is refused in advanced configuration until then.
 
 A new node gets 3.5, also in a cluster whose other nodes still run 3.4.
 
@@ -7240,7 +7243,7 @@ on each machine: the manager first, then the nodes.
 A new HAProxy is the exception: when `apt list --upgradable` on the manager shows `haproxy`, the nodes go
 first and the manager last, so its check is never the newer
 ([Keeping HAProxy current](#keeping-haproxy-current)).
-An installation on HAProxy 3.4 is moved to 3.5 as the last part of the update
+That is about releases within a branch. An installation on HAProxy 3.4 is moved to 3.5 by the deploy after the update
 ([Moving from HAProxy 3.4 to 3.5](#moving-from-haproxy-34-to-35)).
 
 **The manager.**
@@ -7775,7 +7778,7 @@ haproxy.org announced it, and `apt` offers it only after its next list update af
 
 **The installation steps set this up themselves**, wherever a host's HAProxy is older than 3.4.8: step 1 on
 the manager, `04-node-prepare` on a node. A host that already runs HAProxy 3.4.8 or newer keeps the source it has,
-until an update moves Haprion's own files to the next branch ([Moving from HAProxy 3.4 to 3.5](#moving-from-haproxy-34-to-35)).
+until Haprion moves its own files to the next branch ([Moving from HAProxy 3.4 to 3.5](#moving-from-haproxy-34-to-35)).
 For the branch's repository, the step writes three files:
 
 - the repository's signing key, shipped beside the steps, as
@@ -7818,8 +7821,8 @@ What the numbers mean:
 (`o=`) that does not match the repository's own `Release` file matches nothing, and the pin then silently
 does nothing.
 
-**A node that already serves a release is not upgraded by the step.** Upgrading HAProxy restarts it, and
-`04-node-prepare` does not do that to a node that may carry traffic. On such a node with an older HAProxy
+**A node that already serves a release is not upgraded by the step.** `04-node-prepare` does not touch HAProxy on a
+node that may carry traffic; a deploy does, which takes one node at a time. On such a node with an older HAProxy
 the step stops and tells you to upgrade to HAProxy 3.4.8 or newer in a maintenance window, then run the step again.
 
 The dashboard's *Runtime* column shows the version each node's HAProxy process is running, read from its

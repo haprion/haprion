@@ -69,8 +69,9 @@ class HaproxyVersions(unittest.TestCase):
         self.assertEqual(cluster.label, "Healthy")
 
     def test_the_older_node_is_named(self) -> None:
-        notes, _ = self.view(("3.5.10-1", "3.4.8-1"), "3.4.8-1")
+        notes, cluster = self.view(("3.5.10-1", "3.4.8-1"), "3.4.8-1")
         self.assertEqual(notes, [None, "Older than 3.5.10"])
+        self.assertEqual([node.older_haproxy for node in cluster.nodes], [None, "3.4.8"])
 
     def test_a_newer_validator_is_named_on_every_node(self) -> None:
         notes, _ = self.view(("3.5.8-1", "3.5.8-1"), "3.5.10-1")

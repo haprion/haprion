@@ -65,6 +65,11 @@ class NodeView:
     runtime_note: str | None = None
     runtime_title: str | None = None
     #
+    # The HAProxy it runs, when that is an older branch than Haprion is made for
+    # (26-12-25): a deploy moves it, and Needs attention says so.
+    #
+    older_haproxy: str | None = None
+    #
     # Whether the release itself is the part behind, which is what the
     # Release column's *Behind target* says. False when the node runs the
     # target and a file the release activates afterwards is behind.
@@ -863,6 +868,9 @@ def _cluster_view(
                     for engine in node.engines
                 ),
                 runtime_note=behind.get(node.name),
+                older_haproxy=haproxy_versions.upstream(running.get(node.name))
+                if haproxy_versions.below_branch(running.get(node.name))
+                else None,
                 runtime_title=exact.get(node.name)
                 if exact.get(node.name) != behind.get(node.name)
                 else None,

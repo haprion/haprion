@@ -206,7 +206,7 @@ class TheTree(unittest.TestCase):
         return self.configured(current=current, marker=marker)[0].stdout
 
     def configured(
-        self, *, current: bool, marker: bool, missing: str | None = None, follows: int = 0
+        self, *, current: bool, marker: bool, missing: str | None = None
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         """The package's postinst run for real, its fixed paths moved into a directory.
 
@@ -253,9 +253,6 @@ class TheTree(unittest.TestCase):
             update.parent.mkdir(parents=True)
             update.write_text('#!/bin/sh\necho "updating to $1"\n')
             update.chmod(0o755)
-            (here / "share/install/node-lib.sh").write_text(
-                f"follow_haproxy_branch() {{ echo following >&2; return {follows}; }}\n"
-            )
             done = subprocess.run(  # fixed interpreter, the package's own script
                 ["/bin/sh", "-c", script, "postinst", "configure"],
                 capture_output=True,
@@ -267,15 +264,6 @@ class TheTree(unittest.TestCase):
                 for part in self.PARTS
             ]
         return done, parts
-
-    def test_haproxys_repository_follows_after_the_update_and_never_fails_it(self) -> None:
-        for follows in (0, 1):
-            with self.subTest(follows=follows):
-                done, _ = self.configured(current=False, marker=False, follows=follows)
-                self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertIn("updating to", done.stdout)
-                self.assertIn("following", done.stderr)
-                self.assertEqual("could not be changed" in done.stderr, follows == 1)
 
     def preinst(
         self,

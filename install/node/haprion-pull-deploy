@@ -699,7 +699,7 @@ let_repository_follow() {
     [[ -r "${NODE_INSTALL}/node-lib.sh" ]] || return 0
     # shellcheck source=../node-lib.sh
     ( cd "$NODE_INSTALL" && source ./node-lib.sh && follow_haproxy_branch node ) 2>&1 \
-        || { log "WARNING: HAProxy's repository could not be changed; run  sudo haprion-node-prepare  on this node."; return 0; }
+        || { log "WARNING: HAProxy's repository could not be changed; the next deploy tries again."; return 0; }
     # shellcheck source=../node-lib.sh
     ( cd "$NODE_INSTALL" && source ./node-lib.sh && take_haproxy_branch ) 2>&1
 }

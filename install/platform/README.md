@@ -515,6 +515,10 @@ certificate registry is written, and installs where one serves anything but the 
 release must carry `haprion-bmc-helper`, `haprion-bmc-install-helper` and
 `haprion-bmc-sweep`.
 
+And the manager's own HAProxy: `haprion-haproxy-branch.timer` runs `take-haproxy-branch` every 15 minutes. While the
+manager runs an older HAProxy branch than Haprion is made for, it reads every node's version, and takes the new branch
+once all of them run it. After that it asks nothing.
+
 ## Step 6 — backups that have been read back
 
 `./06-platform-backup` installs a daily dump timer and a weekly restore check for

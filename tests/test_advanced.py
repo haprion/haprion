@@ -22,16 +22,6 @@ from haprion.advanced import IGNORED, PLACED, REFUSED_FATE, SKIPPED, place
 MANUAL = Path("/usr/share/doc/haproxy/configuration.txt.gz")
 
 
-def manual_is_newer() -> bool:
-    """Whether the installed manual is 3.5's; the lists are held to either branch's."""
-
-    with gzip.open(MANUAL, "rt", encoding="utf-8") as manual:
-        head = "".join(manual.readline() for _ in range(8))
-    found = re.search(r"version (3\.[0-9]+)", head)
-    assert found is not None
-    return found[1] == "3.5"
-
-
 def fates(text: str, **options: object) -> list[tuple[int, str, str]]:
     arguments: dict[str, object] = {
         "name": "shop",
@@ -67,12 +57,8 @@ class TheKeywordTableIsTheManualS(unittest.TestCase):
         end = text.index("4.2. Alphabetically sorted keywords reference", start)
 
         found = advanced.parse_matrix(text[start:end])
-        if manual_is_newer():
-            newer = {(word,) for word in advanced.NEWER_KEYWORDS}
-            self.assertEqual(set(found) - set(advanced.KEYWORDS), newer)
-            self.assertEqual(set(advanced.KEYWORDS) - set(found), advanced.OLDER_KEYWORDS)
-            found = {words: row for words, row in found.items() if words not in newer}
-            found |= {words: advanced.KEYWORDS[words] for words in advanced.OLDER_KEYWORDS}
+        self.assertEqual(set(advanced.KEYWORDS) - set(found), advanced.OLDER_KEYWORDS)
+        found |= {words: advanced.KEYWORDS[words] for words in advanced.OLDER_KEYWORDS}
         self.assertEqual(found, advanced.KEYWORDS)
 
     def test_what_the_newer_branch_took_away_is_refused(self) -> None:
@@ -92,8 +78,8 @@ class TheKeywordTableIsTheManualS(unittest.TestCase):
         self.assertEqual(advanced.keyword_of(["no", "option", "httpchk"]), (None, None))
 
 
-class WhatOnlyTheNewerBranchHasIsRefused(unittest.TestCase):
-    """A cluster may run 3.4 on one node and 3.5 on the next (2026-12-23)."""
+class TheWordsOf35(unittest.TestCase):
+    """What HAProxy 3.5 added is taken like any other word (26-12-25), or refused for what it does."""
 
     def reason(self, text: str, line: int = 0) -> str:
         placement = place(
@@ -102,22 +88,45 @@ class WhatOnlyTheNewerBranchHasIsRefused(unittest.TestCase):
         self.assertEqual(placement.fate, REFUSED_FATE, text)
         return placement.reason
 
-    def test_a_line_only_3_5_takes_says_so(self) -> None:
+    def test_they_are_taken_among_the_object_s_rows_and_in_a_backend(self) -> None:
         for line in (
-            "decompression algo gzip",
-            "filter-sequence request cache",
-            "filter-enable x",
-            "filter decomp-req",
-            "http-request do-ocsp-request status-var txn.s",
-            "server s1 192.0.2.1:80 from other",
-            "server s1 192.0.2.1:443 ssl verify none pha",
-            "server s1 192.0.2.1:80 http-hardening strict",
+            "decompression algo-res gzip",
+            "filter decomp-res",
+            "http-request do-ocsp-request status-var txn.s reason-var txn.r",
+            "default-server http-hardening untrusted",
+            "default-server ssl verify none pha",
+            "default-server ssl verify none no-pha",
         ):
             with self.subTest(line):
-                self.assertIn("is new in HAProxy 3.5", self.reason(line + "\n"))
-                self.assertIn(
-                    "is new in HAProxy 3.5", self.reason(f"backend shop-t\n    {line}\n", 1)
-                )
+                # The object's servers are the form's, and their settings with them.
+                if not line.startswith("default-server"):
+                    self.assertEqual(fate(line), PLACED)
+                self.assertEqual(fates(f"backend shop-t\n    {line}\n")[1][1], PLACED)
+
+    def test_the_new_way_to_declare_filters_is_refused_with_the_one_to_use(self) -> None:
+        for line in (
+            "filter-config decomp-res enabled",
+            "filter-enable decomp-res",
+            "filter-disable decomp-res",
+            "filter-sequence request cache-store:after(decomp-req)",
+        ):
+            with self.subTest(line):
+                self.assertIn("write `filter`", self.reason(line + "\n"))
+                self.assertIn("write `filter`", self.reason(f"backend shop-t\n    {line}\n", 1))
+
+    def test_a_server_that_copies_another_s_settings_is_refused(self) -> None:
+        said = self.reason("backend shop-t\n    server s1 from be:other 192.0.2.1:80\n", 1)
+        self.assertTrue(said)
+        said = self.reason("backend shop-t\n    server s1 192.0.2.1:80 from be:other\n", 1)
+        self.assertIn("copies another server", said)
+
+    def test_an_ocsp_check_does_not_write_the_generator_s_variables(self) -> None:
+        for line in (
+            "http-request do-ocsp-request status-var txn.visitor",
+            "http-request do-ocsp-request status-var txn.s reason-var 'txn.visitor'",
+        ):
+            with self.subTest(line):
+                self.assertIn("is the generator's", self.reason(line + "\n"))
 
     def test_variables_from_a_map_file_are_refused_in_every_rule_set(self) -> None:
         for rules in RULE_SETS:
@@ -181,9 +190,7 @@ class TheActionListIsTheManualS(unittest.TestCase):
         rows = [line for line in text[start:end] if re.search(r"(?:\s+[X-]){8}\s*$", line)]
 
         self.assertGreater(len(rows), 70)
-        newer = advanced.NEWER_ACTIONS if manual_is_newer() else frozenset()
-        self.assertEqual({row.split()[0] for row in rows}, advanced.ACTIONS | newer)
-        self.assertLessEqual(advanced.NEWER_ACTIONS, set(advanced.ACTIONS_REFUSED))
+        self.assertEqual({row.split()[0] for row in rows}, advanced.ACTIONS | {"set-vars-from-map"})
 
     @unittest.skipUnless(shutil.which("haproxy"), "HAProxy is not installed here")
     def test_the_installed_haproxy_has_no_action_the_list_lacks(self) -> None:
@@ -1545,12 +1552,8 @@ class EveryAllowedKeywordIsHAProxyS(unittest.TestCase):
         for parameter, width in advanced.SERVER_PARAMETERS.items():
             with self.subTest(parameter):
                 self.assertEqual(registered.get(parameter), width)
-        newer = advanced.NEWER_SERVER_PARAMETERS
         left_out = set(registered) - set(advanced.SERVER_PARAMETERS)
-        self.assertEqual(
-            left_out - newer, {*advanced.SERVER_REFUSED, "set-proxy-v2-tlv-fmt"} - newer
-        )
-        self.assertIn(left_out & newer, (set(), newer))
+        self.assertEqual(left_out, {*advanced.SERVER_REFUSED, "set-proxy-v2-tlv-fmt"})
 
     @unittest.skipUnless(MANUAL.exists(), "the HAProxy manual is not installed here")
     def test_a_check_connect_s_parameters_are_the_manual_s_synopsis(self) -> None:
@@ -1576,7 +1579,6 @@ class EveryAllowedKeywordIsHAProxyS(unittest.TestCase):
                 break
             filters.add(line.split()[0])
         self.assertLessEqual(advanced.FILTERS, filters)
-        self.assertIn(filters & advanced.NEWER_FILTERS, (set(), advanced.NEWER_FILTERS))
 
         start = lines.index("userlist")
         userlist = set()

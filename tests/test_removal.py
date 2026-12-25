@@ -793,6 +793,7 @@ MANAGER_ACCOUNTED = {
     "/etc/apt/sources.list.d/haprion.sources": (
         "read by the source probe; the removal names it for the operator (SOURCES)"
     ),
+    "/etc/haproxy": "HAProxy's own: its configuration is read, and kept with the package",
     "/etc/haproxy/current": "read: a node's layout, never made on the manager",
     "/etc/letsencrypt": "certbot's; Haprion's lineages and hook are removed",
     "/etc/letsencrypt/renewal": "certbot's; Haprion's lineages are deleted with certbot",

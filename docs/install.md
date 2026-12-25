@@ -181,10 +181,10 @@ Publish a cluster again only once its nodes are updated. When an update changes 
 itself again as soon as `apt` has ended; it takes a minute or so. If that fails, *Needs attention* and `haprion-status`
 name the node and the command to run. A release that logs the traffic stream to HAProxy's
 socket is not sent to a node still on the old package. The deploy stops before it touches any node and names them
-(`traffic_stream_not_prepared`). A node whose HAProxy is older than 3.4.8 is deployed to with a warning
-(`haproxy_below_floor`): `sudo apt install --only-upgrade haproxy` on that node updates it. On a node that serves a
-release, `haprion-node-prepare` asks for that update first, in a maintenance window: it never restarts HAProxy under
-traffic itself.
+(`traffic_stream_not_prepared`). A node that still runs HAProxy 3.4 takes 3.5 as the last part of its deploy. What keeps
+it on 3.4 is a warning (`haproxy_below_floor`), and the next deploy tries again. On a node that serves a release with a
+HAProxy older than 3.4.8, `haprion-node-prepare` asks for `sudo apt install --only-upgrade haproxy` first, in a
+maintenance window: the preparation never upgrades HAProxy under traffic itself.
 
 A server in drain or maintenance stays there through that update, and through any other reload of HAProxy. The package
 reloads HAProxy when it is upgraded, which starts a worker with nothing set; the drop-in `04-node-prepare` writes
@@ -213,8 +213,8 @@ A new HAProxy is the exception. The manager checks each configuration with its o
 so the manager must not be the newer of the two. When `apt list --upgradable` on the manager shows `haproxy`, update
 the nodes first and the manager last ([Keeping HAProxy current](user-manual.md#keeping-haproxy-current)).
 
-An installation that still runs HAProxy 3.4 is moved to 3.5 as the last part of the update. Haprion changes the
-repository, and the next `sudo apt update && sudo apt upgrade` on each machine takes 3.5. The order is in the manual under
+An installation that still runs HAProxy 3.4 is moved to 3.5 by Haprion. Each node takes it as the last part of its next
+deploy, one node at a time, and the manager follows by itself once every node runs it. The manual describes it under
 [Moving from HAProxy 3.4 to 3.5](user-manual.md#moving-from-haproxy-34-to-35).
 
 An installation on Haprion 0.99.10 or older is updated to 0.99.13 first: later releases refuse an older database

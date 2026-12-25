@@ -51,4 +51,5 @@ for node in nodes:
         exit 0
     fi
 done <<<"$clusters"
+follow_haproxy_branch || die "HAProxy's repository could not be changed"
 take_haproxy_branch

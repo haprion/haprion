@@ -1102,7 +1102,16 @@ class TheNodesLibraryIsTheNodesAlone(unittest.TestCase):
     error trap.
     """
 
-    CALLERS = ("04-node-prepare", "node-installation.sh", "node/haprion-node-key")
+    CALLERS = (
+        "04-node-prepare",
+        "node-installation.sh",
+        "node/haprion-node-key",
+    )
+    #
+    # The deploy sources the library for this one function; the rest of the
+    # script has names of its own, a variable `node_name` among them.
+    #
+    DEPLOY = re.compile(r"^let_repository_follow\(\) \{\n.*?^\}", re.MULTILINE | re.DOTALL)
 
     @staticmethod
     def functions(*sourced: str) -> dict[str, str]:
@@ -1137,8 +1146,11 @@ class TheNodesLibraryIsTheNodesAlone(unittest.TestCase):
 
     def reached(self, defined: dict[str, str]) -> set[str]:
         names = set(defined) - {""}
+        deploy = self.DEPLOY.search((INSTALL / "node/haprion-pull-deploy").read_text())
+        assert deploy is not None
         todo = [
             *self.called(defined[""], names),
+            *self.called(deploy[0], names),
             *(
                 name
                 for caller in self.CALLERS

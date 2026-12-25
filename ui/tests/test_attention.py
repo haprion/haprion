@@ -50,6 +50,7 @@ def node(
     package_message: str | None = None,
     engines: tuple[EngineBehind, ...] = (),
     host_name_message: str | None = None,
+    older_haproxy: str | None = None,
 ) -> Any:
     return SimpleNamespace(
         name=name,
@@ -60,6 +61,7 @@ def node(
         package_message=package_message,
         engines=engines,
         host_name_message=host_name_message,
+        older_haproxy=older_haproxy,
     )
 
 
@@ -402,6 +404,33 @@ class EachKindComesAndGoes(unittest.TestCase):
             [("host_name", "node-a", "warning", said)],
         )
         self.assertEqual(items[0].link, "/#cluster-alpha")
+
+    def test_nodes_on_an_older_haproxy_branch_are_one_row_that_asks_for_a_deploy(self) -> None:
+        def rows(*nodes: Any, publishing: tuple[str, ...] = ()) -> list[tuple[str, str, str]]:
+            return [
+                (item.kind, item.subject, item.message)
+                for item in attention.from_dashboard(
+                    [cluster("alpha", nodes=nodes)], drift_label="Behind", publishing=publishing
+                )
+            ]
+
+        first = node("node-a", "healthy", "Online", older_haproxy="3.4.11")
+        second = node("node-b", "healthy", "Online", older_haproxy="3.4.8")
+        moved = node("node-b", "healthy", "Online")
+        asked = "Deploy configuration to move HAProxy to 3.5 on "
+        self.assertEqual(
+            rows(first, second),
+            [("haproxy_branch", "alpha", asked + "node-a (3.4.11) and node-b (3.4.8)")],
+        )
+        self.assertEqual(
+            rows(first, moved), [("haproxy_branch", "alpha", asked + "node-a (3.4.11)")]
+        )
+        self.assertEqual(rows(moved), [])
+        # A publish and deploy the cluster is asked for already moves it too.
+        self.assertEqual(rows(first, publishing=("alpha",)), [])
+        # The node's own package comes first: an older one cannot move HAProxy.
+        first.package_message = "haprion-node is older"
+        self.assertEqual([kind for kind, _, _ in rows(first)], ["node_package"])
 
     def test_a_node_on_another_node_package_than_the_managers_is_its_own_row(self) -> None:
         """26-10-29: which nodes an upgrade round has not reached yet."""

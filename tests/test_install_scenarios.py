@@ -90,11 +90,6 @@ class TheScenariosAreOptIn(unittest.TestCase):
         # A package file named by its version leaves the repository's pool (26-12-23).
         self.assertNotRegex(source, r"haproxy_\{|haproxy/haproxy_\d")
 
-    def test_the_move_to_the_next_branch_is_the_manuals_own_commands(self) -> None:
-        commands = self.install_test().manual_move()
-
-        self.assertEqual(commands, ["apt update && apt upgrade"])
-
     def test_the_admin_socket_snippet_the_drain_scenario_runs_on_the_nodes_answers(self) -> None:
         tool = self.install_test()
         with tempfile.TemporaryDirectory() as raw:

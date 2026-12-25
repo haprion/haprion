@@ -8,7 +8,7 @@
       "0143",
       "0144"
     ],
-    "engine_api": 60,
+    "engine_api": 61,
     "node_api": 1,
     "poller_helpers": [
       "haprion-status-helper",

@@ -176,8 +176,8 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
             "951120 inspects the response, which the engine is not given", str(raised.exception)
         )
 
-    def test_an_exception_for_an_uploaded_file_is_refused_with_the_models_reason(self) -> None:
-        """B604: the editor saves through the model, as the command line does."""
+    def test_an_exception_for_the_field_of_an_upload_is_saved(self) -> None:
+        """Pass 42: the engine names the field since 0.9.2; refused before that (B604)."""
 
         form = dict(
             DEFAULTS,
@@ -190,10 +190,9 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
         document = build_document(dict(form, redirect_http=False)).replace(
             "protocol: https", "protocol: http"
         )
-        with self.assertRaises(ModelError) as raised:
-            load_written("shop", document.encode())
-        self.assertIn("'FILES:upload' cannot be named", str(raised.exception))
-        self.assertIn("does not reach the field of an upload", str(raised.exception))
+        waf = load_written("shop", document.encode()).waf
+        exceptions = waf.exceptions if waf is not None else ()
+        self.assertEqual([(e.rule, e.field) for e in exceptions], [(933110, "FILES:upload")])
 
     def test_exceptions_the_form_cannot_read_are_refused(self) -> None:
         for carried in ("{", '{"rule": 1}', "[1"):

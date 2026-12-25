@@ -245,6 +245,8 @@ class TheWordsAreThePagesAndTheEngine(unittest.TestCase):
             ("ARGS_NAMES:q", ("parameter name", "q"), "field name q"),
             ("REQUEST_COOKIES:session", ("cookie", "session"), "cookie session"),
             ("REQUEST_HEADERS:User-Agent", ("header", "User-Agent"), "User-Agent"),
+            ("FILES:avatar", ("upload field", "avatar"), "upload avatar"),
+            ("FILES_NAMES:avatar", ("upload field name", "avatar"), "upload field name avatar"),
             ("REQUEST_FILENAME", ("", "path"), "path"),
             ("REQUEST_BODY", ("", "body"), "body"),
         ):
@@ -334,7 +336,7 @@ class AnExceptionNeedsARuleThatReadsItsCollection(unittest.TestCase):
         self.assertEqual(unread_field(942100, "ARGS_GET:q", None), "")
         self.assertEqual(unread_field(999999, "ARGS_GET:q", reads), "")
         self.assertEqual(unread_field(942100, "", reads), "")
-        self.assertEqual(unread_field(942100, "FILES:x", reads), "")
+        self.assertEqual(unread_field(942100, "XML:x", reads), "")
 
     def test_one_sentence_for_each_exception_that_lets_nothing_through(self) -> None:
         """B605: the one sentence every reader of an object's exceptions says, in the order they stand."""

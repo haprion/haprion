@@ -43,7 +43,6 @@ from haprion.proxy_model import (
     load_written,
     name_refusal,
     read_fragment,
-    waf_field,
 )
 
 MINIMAL = b"""
@@ -147,23 +146,31 @@ class ANoteForWhoeverComesNext(unittest.TestCase):
                 load_proxy("shop", with_lines(("listen:", f"description: {value}\nlisten:")))
             self.assertIn(word, str(raised.exception))
 
-    def test_an_exception_cannot_name_an_uploaded_file(self) -> None:
-        """B604: the engine names no upload field, so `FILES:x` would be taken and change nothing."""
-
-        for field in ("FILES:upload", "FILES_NAMES:photo.png"):
+    def test_an_exception_names_an_upload_by_its_field(self) -> None:
+        for field, taken in (
+            ("FILES:upload", True),
+            ("FILES:files[]", True),
+            ("FILES_NAMES:upload", True),
+            # A field without a name, and a collection the engine gives no key.
+            ("FILES", False),
+            ("FILES:", False),
+            ("FILES_COMBINED_SIZE:upload", False),
+        ):
             with self.subTest(field=field):
                 document = with_lines(
                     (
                         "routes:",
-                        f"waf:\n  exceptions:\n    - {{rule: 933110, field: {field}}}\nroutes:",
+                        f"waf:\n  exceptions:\n    - {{rule: 933110, field: '{field}'}}\nroutes:",
                     )
                 )
+                if taken:
+                    waf = load_proxy("shop", document).waf
+                    assert waf is not None
+                    self.assertEqual(waf.exceptions[0].field, field)
+                    continue
                 with self.assertRaises(ModelError) as raised:
                     load_proxy("shop", document)
-                said = str(raised.exception)
-                self.assertIn(field, said)
-                self.assertIn("does not reach the field of an upload", said)
-                self.assertIn("whole rule or a path", said)
+                self.assertIn("must name a part of the request", str(raised.exception))
 
     def test_every_collection_an_exception_can_name_was_measured(self) -> None:
         """B604: a collection joins the list only when the engine was seen to respect an exception for it."""
@@ -175,10 +182,11 @@ class ANoteForWhoeverComesNext(unittest.TestCase):
             "REQUEST_COOKIES",
             "REQUEST_COOKIES_NAMES",
             "REQUEST_HEADERS",
+            "FILES",
+            "FILES_NAMES",
         }
         unmeasured = {"ARGS_POST"}  # no rule of the rule set reads it in its first link
         self.assertEqual(set(WAF_KEYED_FIELDS), measured | unmeasured)
-        self.assertFalse(waf_field("FILES:x") or waf_field("FILES_NAMES:x"))
 
     def test_a_waf_exception_keeps_its_reason(self) -> None:
         waf = load_proxy(

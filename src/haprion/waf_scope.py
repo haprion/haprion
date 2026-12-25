@@ -213,6 +213,10 @@ def shown_field(field: str) -> str:
         return f"cookie {key}"
     if collection in ("ARGS_NAMES",):
         return f"field name {key}"
+    if collection == "FILES":
+        return f"upload {key}"
+    if collection == "FILES_NAMES":
+        return f"upload field name {key}"
     return key
 
 
@@ -236,6 +240,8 @@ def field_words(field: str) -> tuple[str, str]:
         "REQUEST_COOKIES_NAMES": "cookie name",
         "REQUEST_HEADERS": "header",
         "REQUEST_HEADERS_NAMES": "header name",
+        "FILES": "upload field",
+        "FILES_NAMES": "upload field name",
     }.get(collection, "field")
     return kind, key.removeprefix("json.") if kind == "parameter" else key
 

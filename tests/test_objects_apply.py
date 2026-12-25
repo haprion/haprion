@@ -376,8 +376,8 @@ class ObjectsFromFiles(unittest.TestCase):
         self.assertIn("not a usable object name - capital letters are not allowed", err)
         self.assertIn("not a usable object name - capital letters are not allowed", said)
 
-    def test_an_exception_for_an_uploaded_file_is_refused_with_the_models_reason(self) -> None:
-        """B604: `FILES:x` is taken by no engine, so it is refused here as any model error is."""
+    def test_an_exception_for_the_field_of_an_upload_is_published(self) -> None:
+        """Pass 42: the engine names the field since 0.9.2; refused before that (B604)."""
 
         upload = document("shop") + (
             "waf:\n  mode: block\n  exceptions:\n    - {rule: 933110, field: 'FILES:upload'}\n"
@@ -386,13 +386,8 @@ class ObjectsFromFiles(unittest.TestCase):
         fakes = Fakes({})
 
         code, _, err = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root))
-        coded, answer, _ = self.run_cli(fakes, "apply", "-c", "alpha", str(self.root), "--json")
 
-        self.assertEqual((code, coded), (65, 65))
-        self.assertIn("'FILES:upload' cannot be named", err)
-        self.assertIn("does not reach the field of an upload", err)
-        self.assertIn("does not reach the field of an upload", answer)
-        self.assertEqual(fakes.published, [])
+        self.assertEqual((code, len(fakes.published)), (0, 1), err)
 
     @unittest.skipIf(crs.installed_reads() is None, "the rule set is not installed here")
     def test_a_new_exception_on_a_collection_its_rule_does_not_read_is_refused(self) -> None:

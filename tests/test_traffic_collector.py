@@ -1941,6 +1941,9 @@ class WafJournalCollectorTests(unittest.TestCase):
                 "Matched Data: ../ found within REQUEST_FILENAME: /a/../b",
                 ("REQUEST_FILENAME", "/a/../b"),
             ),
+            # An upload by its form field; an engine before 0.9.2 gives none.
+            ("Matched Data: a.php found within FILES:files[]: a.php", ("FILES:files[]", "a.php")),
+            ("Matched Data: a.php found within FILES: a.php", ("", "a.php")),
             # The value keeps its own `: `; only the first one ends the field.
             ("Matched Data: x found within ARGS:q: a: b", ("ARGS:q", "a: b")),
             # A rule whose log data is the value alone, as the Host rule's is.

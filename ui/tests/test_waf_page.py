@@ -190,6 +190,7 @@ class TheFieldInWords(unittest.TestCase):
             ("ARGS_NAMES:c", ("parameter name", "c")),
             ("REQUEST_COOKIES:session", ("cookie", "session")),
             ("REQUEST_HEADERS:User-Agent", ("header", "User-Agent")),
+            ("FILES:avatar", ("upload field", "avatar")),
             ("XML:/*", ("field", "/*")),
             ("REQUEST_FILENAME", ("", "path")),
             ("REQUEST_BODY", ("", "body")),

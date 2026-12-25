@@ -3944,10 +3944,12 @@ MAX_WAF_EXCEPTION_PATHS = 20
 # `ARGS_GET:q`. That depends on the rule set's version, so it is not decided
 # here but where the rule set is read (`waf_scope.unread_field`, B605).
 # ARGS_POST stays on the list: no rule of 4.25.2 reads it, and one that does
-# later works without a change here. FILES and FILES_NAMES
-# are not here: the engine logs an upload without naming the field, and an
-# exception for `FILES:<name>` or `FILES_NAMES:<name>` let every rule through
-# unchanged (B604), so one that was accepted would do nothing.
+# later works without a change here. FILES holds a file's name under the form
+# field it was sent in, and FILES_NAMES the field's own name, since the engine's
+# 0.9.2 (measured 26-12-25 with each rule of 4.25.3 that can be let through on one). An older
+# engine takes the exception and goes on refusing the upload (0.9.1, B604): the
+# protection is never less than it says, and the page names a node whose engine
+# is behind.
 #
 WAF_KEYED_FIELDS = (
     "ARGS",
@@ -3957,8 +3959,9 @@ WAF_KEYED_FIELDS = (
     "REQUEST_HEADERS",
     "REQUEST_COOKIES",
     "REQUEST_COOKIES_NAMES",
+    "FILES",
+    "FILES_NAMES",
 )
-WAF_UPLOAD_FIELDS = ("FILES", "FILES_NAMES")
 WAF_KEYLESS_FIELDS = (
     "REQUEST_FILENAME",
     "REQUEST_BASENAME",
@@ -3994,11 +3997,6 @@ def waf_field_refusal(value: str) -> str:
 
     if waf_field(value):
         return ""
-    if value.partition(":")[0] in WAF_UPLOAD_FIELDS:
-        return (
-            f"{value!r} cannot be named: an exception does not reach the field of an upload; "
-            "allow the whole rule or a path instead"
-        )
     return "must name a part of the request such as ARGS:q or REQUEST_HEADERS:User-Agent"
 
 

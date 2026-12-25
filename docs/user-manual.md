@@ -2860,9 +2860,12 @@ own tests run through the engine before a new version is taken.
 - Without `field`, the rule is off for the whole request on those paths. Without `paths`, it is off on
   every path. Without either, it is off on the whole object.
 - An exception can name a parameter (`ARGS`, `ARGS_GET`, `ARGS_POST`, `ARGS_NAMES`), a cookie
-  (`REQUEST_COOKIES`, `REQUEST_COOKIES_NAMES`), a header (`REQUEST_HEADERS`) or one of the request's own
-  parts (the address, the path, the query string, the body). An uploaded file cannot be named ([What it does
-  not do](#what-it-does-not-do)).
+  (`REQUEST_COOKIES`, `REQUEST_COOKIES_NAMES`), a header (`REQUEST_HEADERS`), an upload (`FILES`,
+  `FILES_NAMES`) or one of the request's own parts (the address, the path, the query string, the body).
+- An upload is named by the form field it is sent in, not by the file: `FILES:avatar` lets the rule through
+  for whatever file is sent in the field `avatar`, and an upload in any other field is still refused.
+  `FILES_NAMES` is the name of the field itself. This needs `haprion-coraza-spoa` 0.9.2 on the node; an older
+  engine goes on refusing the upload. The dashboard says when a node's engine is behind.
 - The part must be one the rule reads, and for a header, a cookie or a parameter its name too. Rule 942100
   reads `ARGS`, so `ARGS:q` lets it through and `ARGS_GET:q` does not; rule 921151 reads `ARGS_GET`. Rule
   942100 reads only the headers `User-Agent` and `Referer`, so `REQUEST_HEADERS:User-Agent` lets it through
@@ -7463,9 +7466,8 @@ in the section linked.
   its exceptions let through is not counted ([Virtual patching](#virtual-patching)).
 - **The WAF does not inspect responses.** The engine is given the request only, so the rule set's response
   rules (950xxx to 956xxx: data leaks, web shells) never run, and an exception for one is refused.
-- **An exception cannot name an uploaded file.** The engine logs an upload without saying which field it
-  came in, and an exception for `FILES` or `FILES_NAMES` lets nothing through, so it is refused. Allow the
-  rule on a path, or for the whole request, instead.
+- **An exception cannot name one uploaded file.** It names the form field, and lets the rule through for
+  every file sent in it.
 - **An exception is not checked against what its rule reads where the rule set cannot be read.** Without an
   installed rule set, or with one that cannot be read, or for a rule it does not define, every exception on
   a part of the request is saved, and the page does not mark one *Not read*.

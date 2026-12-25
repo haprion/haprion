@@ -4059,6 +4059,22 @@ EXAMPLE_PLUGIN_FILES = {
         '"id:9599010,phase:1,pass,nolog,ctl:ruleEngine=Off"\n'
     ),
 }
+#
+# Each rule of the rule set that reads the name of an uploaded file, and a name it
+# finds. 932171 reads the field's name only, in characters no exception can hold.
+#
+UPLOAD_RULES = {
+    920120: "a;b.txt",
+    920121: "a=b.txt",
+    930100: "..%2f..%2fetc",
+    930110: "../../x",
+    932180: ".htaccess",
+    933110: "shell.php",
+    933111: "a.php.txt",
+    933220: "sess_abcdefghijklmnopqrstuvwxyz",
+    944140: "a.jsp",
+}
+SESSION_NAME = "Sess_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 DAV = """  mode: block
   on_engine_error: deny
   exceptions:
@@ -4185,6 +4201,10 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
             "keyless": "  mode: block\n  on_engine_error: allow\n  exceptions:\n"
             "    - rule: 942100\n      field: QUERY_STRING\n    - rule: 942100\n"
             "      field: REQUEST_URI\n    - rule: 931110\n      field: QUERY_STRING",
+            # Pass 42: an upload by its form field, and by the field's own name.
+            "uploads": "  mode: block\n  paranoia: 3\n  on_engine_error: allow\n  exceptions:\n"
+            + "".join(f"    - rule: {rule}\n      field: FILES:Avatar\n" for rule in UPLOAD_RULES)
+            + f"    - rule: 933220\n      field: FILES_NAMES:{SESSION_NAME}",
             # B608: a header works where the rule reads that header (942100 reads User-Agent and
             # Referer), not another; a counted target (920320 counts User-Agent) is no reading.
             "headerua": "  mode: block\n  on_engine_error: allow\n  exceptions:\n"
@@ -5026,6 +5046,63 @@ class WafEngineAnswersInTheRealHaproxy(unittest.TestCase):
                     (200, "", ""),
                 )
 
+    def test_an_exception_for_an_uploads_field_lets_that_field_through_and_no_other(self) -> None:
+        def sent(name: str, field: str, file: str) -> tuple[int, set[int]]:
+            status, _verdict, rules = self.ask(
+                "/form",
+                name=name,
+                body=upload(field, f'filename="{file}"'),
+                headers=CLIENT_HEADERS,
+                content_type=MULTIPART,
+            )
+            return status, {int(rule) for rule in rules.split(",") if rule}
+
+        for rule, file in UPLOAD_RULES.items():
+            with self.subTest(rule=rule):
+                # A key is matched without regard to case, as for every collection.
+                for field in ("Avatar", "avatar"):
+                    self.assertEqual(sent("uploads", field, file), (200, set()))
+                status, rules = sent("uploads", "other", file)
+                self.assertEqual(status, 403)
+                self.assertIn(rule, rules)
+        self.assertEqual(sent("uploads", SESSION_NAME, "a.txt"), (200, set()))
+        self.assertEqual(sent("uploads", f"{SESSION_NAME}2", "a.txt")[0], 403)
+
+    def test_an_upload_is_logged_and_counted_by_its_field(self) -> None:
+        for name, field, file, counters, rules in (
+            ("named", "Avatar", "shell.php", False, {933110}),
+            # 920120 names no field in its own text; the generator gives it one that does.
+            ("named", "Avatar", "a=b.txt", False, {920120, 920121}),
+            ("uploads", "Avatar", "shell.php", True, {counter_of(933110)}),
+            ("uploads", "Avatar", "a=b.txt", True, {counter_of(920120), counter_of(920121)}),
+        ):
+            with self.subTest(name=name, file=file):
+                marker = uuid.uuid4().hex[:12]
+                self.ask(
+                    f"/form?m={marker}",
+                    name=name,
+                    body=upload(field, f'filename="{file}"'),
+                    headers=CLIENT_HEADERS,
+                    content_type=MULTIPART,
+                )
+                rows = [
+                    row
+                    for row in self.collected(marker, counters=counters)
+                    if counters or row[6] in UPLOAD_RULES
+                ]
+                self.assertEqual({row[6] for row in rows}, rules)
+                self.assertEqual({(row[7], row[8]) for row in rows}, {(f"FILES:{field}", file)})
+        marker = uuid.uuid4().hex[:12]
+        self.ask(
+            f"/form?m={marker}",
+            name="uploads",
+            body=upload(SESSION_NAME, 'filename="a.txt"'),
+            headers=CLIENT_HEADERS,
+            content_type=MULTIPART,
+        )
+        [row] = self.collected(marker, counters=True)
+        self.assertEqual((row[6], row[7]), (counter_of(933220, 1), f"FILES_NAMES:{SESSION_NAME}"))
+
     def test_a_body_cut_on_a_large_body_path_is_not_refused_as_unreadable(self) -> None:
         cut = b'{"a": "' + b"x" * 20_000 + b'"}'
         self.assertEqual(
@@ -5243,6 +5320,12 @@ class WafEngineThatDoesNotAnswer(WafEngineAnswersInTheRealHaproxy):
         self.skipTest("the engine is not running")
 
     def test_a_counter_carries_the_level_of_its_rule(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_an_exception_for_an_uploads_field_lets_that_field_through_and_no_other(self) -> None:
+        self.skipTest("the engine is not running")
+
+    def test_an_upload_is_logged_and_counted_by_its_field(self) -> None:
         self.skipTest("the engine is not running")
 
     def test_a_rule_that_names_no_field_logs_the_one_it_found(self) -> None:

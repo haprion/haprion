@@ -64,7 +64,7 @@ class AListIsReadFromItsFile(unittest.TestCase):
             _lines(files, "    acl mgd-shop-deny-from"),
             [
                 "    acl mgd-shop-deny-from src 192.0.2.7/32 198.51.100.0/24",
-                f"    acl mgd-shop-deny-from-crowdsec src -f {BLOCKLISTS_DIRECTORY}/crowdsec.lst",
+                f"    acl mgd-shop-deny-from:crowdsec src -f {BLOCKLISTS_DIRECTORY}/crowdsec.lst",
             ],
         )
         self.assertTrue(_lines(files, "    http-request deny deny_status 403 if mgd-shop-host"))
@@ -74,7 +74,23 @@ class AListIsReadFromItsFile(unittest.TestCase):
 
         self.assertEqual(
             _lines(files, "    acl mgd-shop-deny-from"),
-            [f"    acl mgd-shop-deny-from-crowdsec src -f {BLOCKLISTS_DIRECTORY}/crowdsec.lst"],
+            [f"    acl mgd-shop-deny-from:crowdsec src -f {BLOCKLISTS_DIRECTORY}/crowdsec.lst"],
+        )
+
+    def test_a_list_s_condition_is_no_other_object_s(self) -> None:
+        """26-12-25: two ACLs of one name are an OR, so the list would have let addresses in."""
+
+        files = _layer(
+            [
+                _https("web", "deny_from:\n  sources: [office-allow]\n"),
+                _https("web-deny-from-office", "allow_from: [192.0.2.0/24]\n"),
+            ],
+            ("office-allow",),
+        )
+
+        self.assertEqual(
+            _lines(files, "    acl mgd-web-deny-from-office-allow"),
+            ["    acl mgd-web-deny-from-office-allow src 192.0.2.0/24"],
         )
 
     def test_a_tcp_object_rejects_the_connection(self) -> None:

@@ -4176,7 +4176,12 @@ def _access_rules(
             *([("deny-from", own)] if own else []),
             *((f"deny-from/{entry}", [entry]) for entry in lists),
         ):
-            acl = _acl_name(proxy.name, name.replace("/", "-"))
+            #
+            # With a colon, which no object's name has: a list's name may be
+            # anything, and `web` with the list `office-allow` would otherwise
+            # share its ACL with the `allow_from` of `web-deny-from-office`.
+            #
+            acl = _acl_name(proxy.name, name.replace("/", ":"))
             lines.extend(_address_acl(acl, fetch, entries, networks))
             lines.extend(_verdict(f"{host} {acl}", name, proxy.deny_from.mode))
     lines.extend(_access_path_rules(proxy, host))

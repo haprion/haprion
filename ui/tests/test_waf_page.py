@@ -90,6 +90,37 @@ class RemovedExceptions(unittest.TestCase):
         )
 
 
+class APatchChangedSinceItWasLetThrough(unittest.TestCase):
+    """26-12-25: the change may be the fault the exception is there for, put right."""
+
+    MADE = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    LATER = MADE + timedelta(days=3)
+
+    def changed(self, exceptions: str, at: datetime | None, document: str = PATCHING) -> Any:
+        rule = VpatchRule(PATCH, "Example", "", [], at)
+        return waf.changed_patches(
+            {("alpha", "shop"): f"{document}  patch_exceptions: [{exceptions}]\n"}, {PATCH: rule}
+        )
+
+    def test_only_a_change_after_the_exception_counts(self) -> None:
+        dated = f"{{patch: {PATCH}, at: '2026-12-01T10:00:00Z'}}"
+        self.assertEqual(self.changed(dated, self.LATER), {("alpha", "shop", PATCH): self.LATER})
+        self.assertEqual(self.changed(dated, self.MADE), {})
+        self.assertEqual(self.changed(dated, None), {}, "one of the first version")
+        self.assertEqual(self.changed(f"{{patch: {PATCH}}}", self.LATER), {}, "no date")
+        self.assertEqual(
+            self.changed(dated.replace(PATCH, "vpatch-gone"), self.LATER), {}, "no longer a rule"
+        )
+        self.assertEqual(self.changed(dated, self.LATER, LOGGING), {}, "patching is off")
+
+    def test_two_exceptions_on_one_patch_are_one_row(self) -> None:
+        both = ", ".join(
+            f"{{patch: {PATCH}, paths: [/{path}], at: '2026-12-0{day}T10:00:00Z'}}"
+            for path, day in (("a", 1), ("b", 9))
+        )
+        self.assertEqual(self.changed(both, self.LATER), {("alpha", "shop", PATCH): self.LATER})
+
+
 class WhatIsShownAsAFinding(unittest.TestCase):
     def build(
         self, *rows: WafFinding, stored: str = LOGGING, draft: str | None = None
@@ -715,6 +746,31 @@ class ThePage(EditorTestCase):
                 self.assertEqual(
                     item, {**expected, "paths": ["/orders/*"]} if scope == "paths" else expected
                 )
+
+    def test_a_changed_patch_is_listed_and_marked(self) -> None:
+        """26-12-25: the row on the dashboard leads to the exception it is about."""
+
+        made = f"{{patch: {PATCH}, at: '2026-12-01T10:00:00Z'}}"
+        changed = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+        for at, listed in ((changed, True), (None, False)):
+            with (
+                self.subTest(changed=at),
+                mock.patch(
+                    "haprion_ui.db.cluster_objects",
+                    return_value=objects(PATCHING + f"  patch_exceptions: [{made}]\n"),
+                ),
+                mock.patch(
+                    "haprion_ui.db.vpatch_rules",
+                    return_value=[VpatchRule(PATCH, "Example", "", [], at)],
+                ),
+            ):
+                client = self.editor()
+                self.assertEqual(
+                    "Patch changed since" in client.get("/waf?view=exceptions").text, listed
+                )
+                board = html.unescape(client.get("/").text)
+                self.assertEqual(f"{PATCH} was changed" in board, listed)
+                self.assertEqual('href="/waf?view=exceptions&cluster=alpha"' in board, listed)
 
     def test_patch_remove_and_undo(self) -> None:
         document = (

@@ -2141,6 +2141,40 @@ class AcknowledgementsAcrossAGapInReading(unittest.TestCase):
         self.assertEqual(self.forgotten(self.reading(), key, certificates_read=False), set())
         self.assertEqual(self.forgotten(self.reading(), key, certificates_read=True), {key})
 
+    def test_a_kept_patch_exception_stays_kept_while_the_objects_are_unread(self) -> None:
+        since = NOW - timedelta(days=1)
+        rows = [
+            attention.from_changed_patches({("alpha", "shop", patch): at})[0]
+            for patch, at in (
+                ("vpatch-one", since),
+                ("vpatch-two", since),
+                ("vpatch-one", since + timedelta(hours=1)),
+            )
+        ]
+        self.assertEqual(len({row.key for row in rows}), 3, "another patch, or changed again")
+        for row in rows:
+            self.assertLessEqual(len(row.variant), 128, "what the form's field takes")
+        for outcome, error, forgotten in (
+            ("done", None, {rows[0].key}),
+            ("done", "sudo: timed out", set()),
+            ("failed", None, set()),
+        ):
+            with self.subTest(outcome=outcome, error=error):
+                self.assertEqual(
+                    attention.held_through_gaps(
+                        {rows[0].key},
+                        [self.reading()],
+                        now=NOW,
+                        stale_after=timedelta(seconds=100),
+                        certificates_read=True,
+                        regeneration_rows=(),
+                        object_rows=[
+                            SimpleNamespace(cluster="alpha", outcome=outcome, poll_error=error)
+                        ],
+                    ),
+                    forgotten,
+                )
+
     def test_a_regeneration_row_keeps_its_acknowledgement_while_its_reading_failed(self) -> None:
         key = ("regeneration", "alpha", "alpha", "warning", "")
         failed = SimpleNamespace(cluster="alpha", outcome="failed")

@@ -3253,6 +3253,11 @@ is listed under *Exceptions* and in the object's form, where it can be removed. 
 counted, so the list shows a dash, and *Edit* is greyed: remove it and use *Allow…* again to change it. An
 exception that another one on the same patch includes is marked *Covered*.
 
+**When a patch you let through is changed,** the change may have put right what the exception is there for. *Needs
+attention* names the object and the patch, and *WAF logs* there opens the exceptions, where the patch is marked *Patch
+changed since*. Either *Remove* the exception, or keep it: *Acknowledge* hides the row until the patch is changed
+again. An exception without a date, which only a document written by hand can have, is not compared.
+
 **Is this CVE covered?** *Rules* on the card lists every patch in force: the CVE, the product, what it stops
 and when it last changed. The search takes a CVE number or a product. *Changed* is the day this manager
 got the patch or a change to it; the first ones fetched have no date.
@@ -5977,6 +5982,8 @@ box is not shown.
   release would refuse the published configuration. The row's **Versions** button opens the difference.
   Acknowledging it holds until the difference is another one.
 - **A WAF exception** marked *Not working*.
+- **A virtual patch changed since an object let it through,** as a warning
+  ([Virtual patching](#virtual-patching)).
 - **A blocklist, or a source of virtual patches,** as a warning: a version is held until somebody accepts it, the source
   has not answered for more than two intervals and at least 24 hours, nothing has ever been fetched, the manager
   has stopped asking, the sources' patches could not be put together, or a node does not have the current ones

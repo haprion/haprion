@@ -659,6 +659,40 @@ def exception_moment(exception: ObjectException) -> datetime | None:
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
+def patch_changed(exception: ObjectException, patches: Mapping[str, VpatchRule]) -> datetime | None:
+    """When the patch this lets through was changed after it was let through; None where it was not.
+
+    None too where the exception has no date, as a document written by hand may
+    have: nothing says which came first.
+    """
+
+    rule = patches.get(exception.patch) if exception.patch else None
+    made = exception_moment(exception)
+    if rule is None or rule.changed_at is None or made is None or rule.changed_at <= made:
+        return None
+    return rule.changed_at
+
+
+def changed_patches(
+    stored: Mapping[tuple[str, str], str], patches: Mapping[str, VpatchRule]
+) -> dict[tuple[str, str, str], datetime]:
+    """Every patch changed since a published object let it through, by cluster, object and patch.
+
+    Only where the object is asked about patches at all: one with virtual
+    patching off keeps its exceptions, and they decide nothing.
+    """
+
+    found: dict[tuple[str, str, str], datetime] = {}
+    for (cluster, name), document in stored.items():
+        if "patch_exceptions" not in document or object_modes(document)[1] == "off":
+            continue
+        for exception in object_exceptions(document) or ():
+            changed = patch_changed(exception, patches)
+            if changed is not None:
+                found[(cluster, name, exception.patch)] = changed
+    return found
+
+
 def _covering(row: Any, published: Iterable[ObjectException]) -> list[ObjectException]:
     """The published exceptions that let this finding through wherever it was found.
 
@@ -875,6 +909,8 @@ class ExceptionRow:
     """Whether *Edit* has anything to narrow it to: its own paths, or what its counter saw."""
     removed: bool = False
     """Still published, but removed in the draft."""
+    patch_changed: datetime | None = None
+    """When the virtual patch was changed, where that was after it was let through."""
 
     @property
     def added(self) -> datetime | None:
@@ -1028,6 +1064,7 @@ def build_exceptions(
                     runs_to=max(blocking, observe or 0),
                     edit_href="" if removed or exception.patch else _edit_href(key, exception),
                     removed=removed,
+                    patch_changed=patch_changed(exception, patches or {}),
                     editable=not removed
                     and not exception.patch
                     and not unread

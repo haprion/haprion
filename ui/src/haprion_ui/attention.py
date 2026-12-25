@@ -249,6 +249,7 @@ PAGES = {
     "service": "Proxies",
     "dns_tcp": "Proxies",
     "waf": "WAF logs",
+    "patch_exception": "WAF logs",
     "backup": "Node backups",
     "logs": "Traffic logs",
     "forwarding": "Logs & metrics",
@@ -788,6 +789,39 @@ def from_waf(ineffective: Iterable[tuple[str, str, Any]], *, describe: Any) -> l
         for cluster, name, exception in sorted(
             ineffective, key=lambda found: (found[0], found[1], str(found[2]))
         )
+    ]
+
+
+def from_changed_patches(changed: Mapping[tuple[str, str, str], datetime]) -> list[Item]:
+    """A virtual patch changed since an object let it through (26-12-25).
+
+    The change may be the very fault the exception is there for, put right, and
+    nobody looks at the exceptions to find out. The day it changed is in the
+    variant, so an acknowledged row - the exception kept - comes back when the
+    patch is changed again.
+    """
+
+    return [
+        Item(
+            kind="patch_exception",
+            severity="warning",
+            cluster=cluster,
+            subject=name,
+            message=(
+                f"{patch} was changed {moments.moment(since)}, after it was let through; "
+                "the exception may no longer be needed"
+            ),
+            since=since,
+            link=f"/waf?view=exceptions&cluster={cluster}",
+            #
+            # Digested: a patch's name may be as long as the field the variant
+            # is posted in.
+            #
+            variant=hashlib.sha256(
+                f"{patch} {since.astimezone(UTC).isoformat()}".encode()
+            ).hexdigest(),
+        )
+        for (cluster, name, patch), since in sorted(changed.items())
     ]
 
 
@@ -1882,6 +1916,10 @@ READ_PER_CLUSTER = frozenset({"cluster", "service", "haproxy_branch"})
 READ_PER_NODE = frozenset(
     {"node", "preparation", "node_package", "host_name", "forwarding", "traffic_stream", "dns_tcp"}
 )
+#
+# Made from the cluster's objects reading.
+#
+READ_PER_OBJECTS = frozenset({"waf", "patch_exception"})
 
 
 def held_through_gaps(
@@ -1893,6 +1931,7 @@ def held_through_gaps(
     certificates_read: bool,
     regeneration_rows: Iterable[Any],
     handwritten_rows: Iterable[Any] = (),
+    object_rows: Iterable[Any] = (),
 ) -> set[tuple[str, str, str, str, str]]:
     """Of the acknowledgements whose row is not listed, those it is right to forget.
 
@@ -1902,12 +1941,14 @@ def held_through_gaps(
     row out. The same holds for the certificates, which come from the manager's
     reading (`certificates_read`: it answered), and for a cluster's
     regeneration row, which comes from that cluster's own reading (D11-04), and
-    for its handwritten row (B529).
+    for its handwritten row (B529). A row about an object's exceptions waits for the
+    reading of the cluster's objects.
     """
 
     rows = {row.cluster: row for row in status_rows}
     regenerated = {row.cluster: row for row in regeneration_rows}
     handwritten = {row.cluster: row for row in handwritten_rows}
+    objects_read = {row.cluster: row for row in object_rows}
     forget: set[tuple[str, str, str, str, str]] = set()
     for key in gone:
         kind, cluster, named = key[:3]
@@ -1918,6 +1959,11 @@ def held_through_gaps(
             if reading is None or reading.outcome != "done":
                 continue
             forget.add(key)
+            continue
+        if kind in READ_PER_OBJECTS:
+            reading = objects_read.get(cluster)
+            if reading is None or (reading.outcome == "done" and not reading.poll_error):
+                forget.add(key)
             continue
         row = rows.get(cluster)
         if kind not in READ_PER_CLUSTER | READ_PER_NODE or row is None:

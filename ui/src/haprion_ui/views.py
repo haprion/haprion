@@ -77,7 +77,7 @@ from haprion_ui.reading import (
 )
 from haprion_ui.saved_work import reading_head, saved_network_rows, settled_changes
 from haprion_ui.templates import TEMPLATES
-from haprion_ui.waf_work import waf_not_working, waf_objects
+from haprion_ui.waf_work import patches_changed, waf_not_working, waf_objects
 
 logger = logging.getLogger("haprion_ui")
 
@@ -826,7 +826,7 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
     #
     # Read before the connection is taken: a read holds one at a time (26-11-01).
     #
-    waf_objects_read = waf_objects(request, config) if config.traffic_logs.enabled else []
+    waf_objects_read = waf_objects(request, config)
     _, regeneration_rows = read_source(request, config, REGENERATION_SOURCE)
     regeneration_rows = list(regeneration_rows)
     _, handwritten_rows = read_source(request, config, HANDWRITTEN_SOURCE)
@@ -853,6 +853,10 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
         items += attention.from_blocklists(blocklist_rows, blocklist_states, now=now)
         items += attention.from_blocklist_timer(blocklist_rows, blocklist_states, now=now)
         items += attention.from_virtual_patching(db.vpatch_state(connection), now=now)
+        if features.is_on(features.VIRTUAL_PATCHING):
+            items += attention.from_changed_patches(
+                patches_changed(waf_objects_read, connection, clusters)
+            )
         by_hand = attention.from_handwritten(handwritten_rows)
         to_publish = by_hand + attention.from_regeneration(
             regeneration_rows, waiting={item.cluster for item in by_hand if item.cluster}
@@ -914,6 +918,7 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
             certificates_read=certificate_view.registry_state != "unreadable",
             regeneration_rows=regeneration_rows,
             handwritten_rows=handwritten_rows,
+            object_rows=waf_objects_read,
         )
         if gone:
             db.forget_attention_acks(connection, gone)

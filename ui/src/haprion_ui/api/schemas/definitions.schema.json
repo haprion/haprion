@@ -126,6 +126,7 @@
             "reading",
             "service",
             "waf",
+            "patch_exception",
             "backup",
             "logs",
             "forwarding",

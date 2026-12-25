@@ -167,6 +167,17 @@ def waf_not_working(
     return waf.ineffective_exceptions(rows, stored, reached)
 
 
+def patches_changed(
+    object_rows: Sequence[Any], connection: Any, chosen: Sequence[str]
+) -> dict[tuple[str, str, str], datetime]:
+    """The virtual patches changed since a published object let them through, for the attention list."""
+
+    stored, _drafted = _waf_documents(object_rows, connection, chosen, drafts=False)
+    if not any("patch_exceptions" in document for document in stored.values()):
+        return {}
+    return waf.changed_patches(stored, {rule.name: rule for rule in db.vpatch_rules(connection)})
+
+
 def waf_overview(
     request: Request,
     config: Config,

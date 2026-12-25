@@ -1111,7 +1111,7 @@ class TheNodesLibraryIsTheNodesAlone(unittest.TestCase):
     # The deploy sources the library for this one function; the rest of the
     # script has names of its own, a variable `node_name` among them.
     #
-    DEPLOY = re.compile(r"^let_repository_follow\(\) \{\n.*?^\}", re.MULTILINE | re.DOTALL)
+    DEPLOY = re.compile(r"^let_haproxy_follow\(\) \{\n.*?^\}", re.MULTILINE | re.DOTALL)
 
     @staticmethod
     def functions(*sourced: str) -> dict[str, str]:

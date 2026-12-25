@@ -7181,7 +7181,7 @@ service, it:
 3. installs it. The package reloads HAProxy, so open connections finish on the old process, and drain and maintenance stay.
 
 If a node cannot take 3.5 - the repository does not answer, or 3.5 refuses the configuration - it keeps the HAProxy it
-has and goes on serving. The deploy says why, and the next deploy tries again. If HAProxy does not run after the
+has, and its repository, and goes on serving. The deploy says why, and the next deploy tries again. If HAProxy does not run after the
 upgrade, the deploy stops there, and the nodes after it are not touched.
 
 **The manager is moved last, by itself.** Every 15 minutes it asks whether every node of every cluster runs 3.5, and
@@ -7195,7 +7195,8 @@ journalctl -u haprion-haproxy-branch.service
 A node that still runs 3.4 says `Older than 3.5` in the dashboard's *Runtime* cell.
 
 **Only files that are exactly as Haprion wrote them are changed:** `haproxy-3.4.sources` and `haproxy-3.4.pref`. If
-you have changed them, or have a source or pin of your own, change `3.4` to `3.5` there yourself. To stay on 3.4 for
+you have changed them, or have a source or pin of your own, change `3.4` to `3.5` there yourself, and run
+`sudo apt update && sudo apt upgrade` on each node in turn, the manager last. To stay on 3.4 for
 a while, add a comment line to `/etc/apt/sources.list.d/haproxy-3.4.sources` on every machine before the update.
 
 **The counters start over once on each node:** the two branches keep them in different formats. The node removes

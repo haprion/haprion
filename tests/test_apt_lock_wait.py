@@ -41,11 +41,11 @@ PROBE_UPDATE = (
     '>"$PROBE_WORK/update.log" 2>&1 || true'
 )
 #
-# And take_haproxy_branch's install (26-12-25): inside a node's deploy, which
+# And move_haproxy_branch's install (26-12-25): inside a node's deploy, which
 # the manager gives 300 s, so it waits half a minute and the next deploy tries
 # again.
 #
-DEPLOY_INSTALL = "if ! DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 \\"
+DEPLOY_INSTALL = "if DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 \\"
 #
 # apt-get run as a command - at the start of one, after `$(`, a pipe or an
 # environment assignment - and not named in a message.

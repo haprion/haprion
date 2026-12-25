@@ -187,7 +187,7 @@ TRAFFIC_STREAM_NEXT_COMMAND = "sudo haprion-node-prepare"
 #
 # The warning a configuration deploy gives for a node that is still on an older
 # branch than `haproxy_versions.BRANCH` when its deploy is over (26-12-25). The
-# deploy ends by taking the new one (`take_haproxy_branch` in
+# deploy ends by taking the new one (`move_haproxy_branch` in
 # install/node-lib.sh), and what kept it is in the node's own output. A warning
 # and not a refusal (B548): the node serves the release, and a refusal held
 # certificates and every change, a revert included, behind HAProxy's repository.

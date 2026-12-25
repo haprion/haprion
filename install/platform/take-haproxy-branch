@@ -51,5 +51,6 @@ for node in nodes:
         exit 0
     fi
 done <<<"$clusters"
-follow_haproxy_branch || die "HAProxy's repository could not be changed"
-take_haproxy_branch
+# From where the repository's keys are: haproxy_key looks there.
+cd ..
+move_haproxy_branch || exit 1

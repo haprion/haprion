@@ -786,6 +786,8 @@ NODE_ACCOUNTED = {
 MANAGER_ACCOUNTED = {
     "/etc/apt/keyrings": "apt's directory",
     "/etc/apt/keyrings/dnsdist-21-pub.asc": "dnsdist's source: kept with the package (B372)",
+    "/etc/apt/preferences.d": "apt's directory",
+    "/etc/apt/sources.list.d": "apt's directory",
     "/etc/apt/preferences.d/dnsdist-21": "dnsdist's source: kept with the package (B372)",
     "/etc/apt/preferences.d/haproxy-": "HAProxy's source: kept with the package (B372)",
     "/etc/apt/sources.list.d/haproxy-": "HAProxy's source: kept with the package (B372)",

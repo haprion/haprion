@@ -688,20 +688,17 @@ new_release() {
 }
 
 #
-# A release that has what HAProxy's next branch needs is in service: the
-# repository follows (follow_haproxy_branch in the package's node-lib.sh) and
-# the node takes the branch (take_haproxy_branch). What keeps the node on the
-# HAProxy it has is a warning: it serves the release. An HAProxy that does not
-# run after the upgrade fails the deploy, so that the next node is not touched.
+# A release is in service: the node takes the HAProxy branch Haprion is made for,
+# its repository and the package in one (move_haproxy_branch in the package's
+# node-lib.sh). What keeps the node on the HAProxy it has is a warning: it
+# serves the release. An HAProxy that does not run after the upgrade fails the
+# deploy, so that the next node is not touched.
 #
 NODE_INSTALL="/usr/share/haprion-node/install"
-let_repository_follow() {
+let_haproxy_follow() {
     [[ -r "${NODE_INSTALL}/node-lib.sh" ]] || return 0
     # shellcheck source=../node-lib.sh
-    ( cd "$NODE_INSTALL" && source ./node-lib.sh && follow_haproxy_branch node ) 2>&1 \
-        || { log "WARNING: HAProxy's repository could not be changed; the next deploy tries again."; return 0; }
-    # shellcheck source=../node-lib.sh
-    ( cd "$NODE_INSTALL" && source ./node-lib.sh && take_haproxy_branch ) 2>&1
+    ( cd "$NODE_INSTALL" && source ./node-lib.sh && { move_haproxy_branch node || exit 1; } ) 2>&1
 }
 
 #
@@ -1242,7 +1239,7 @@ if (( ! REJOINING )) && diff -qr "$OLD_RELEASE" "$STAGE" >/dev/null; then
         sync_rsyslog_forward
         rm -f "$INCOMPLETE"
         log "Deploy complete."
-        let_repository_follow
+        let_haproxy_follow
         prune_releases
         exit 0
     fi
@@ -1267,7 +1264,7 @@ if (( ! REJOINING )) && diff -qr "$OLD_RELEASE" "$STAGE" >/dev/null; then
     fi
     sync_rsyslog_forward || exit 1
     rm -f "$INCOMPLETE"
-    let_repository_follow
+    let_haproxy_follow
     exit 0
 fi
 
@@ -1472,7 +1469,7 @@ if take_release; then
     fi
     rm -f "$INCOMPLETE"
     log "Deploy complete."
-    let_repository_follow
+    let_haproxy_follow
     prune_releases
 elif (( REJOINING )); then
     log "ERROR: HAProxy did not start on the new configuration. Rolling back to ${OLD_RELEASE}; the node stays out of service."

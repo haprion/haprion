@@ -229,7 +229,7 @@ class ReleaseTarget:
 
     def moves_haproxy(self, node: NodeObservation) -> bool:
         #
-        # A node's deploy ends by taking the new branch (`take_haproxy_branch`
+        # A node's deploy ends by taking the new branch (`move_haproxy_branch`
         # in install/node-lib.sh), so a node on the old one is visited though
         # its release is the published one. Apart from `is_current`: a node
         # that could not take it - its repository does not answer, or its

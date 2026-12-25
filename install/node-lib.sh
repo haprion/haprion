@@ -452,7 +452,7 @@ ensure_dnsdist() {
 # HAProxy of a supported branch gets, `haproxy_versions.BRANCH`. A machine on
 # the floor's branch and below the floor is brought up on that branch
 # (`haproxy_branch`): a step installs no other branch. A machine in service is
-# moved by follow_haproxy_branch and take_haproxy_branch.
+# moved by move_haproxy_branch.
 #
 HAPROXY_FLOOR="3.4.8"
 HAPROXY_BRANCH="3.5"
@@ -655,8 +655,8 @@ ensure_haproxy() {
 
 #
 # The repository moved from the floor's branch to HAPROXY_BRANCH (26-12-25).
-# Nothing is installed here, and HAProxy is not touched. Only right before
-# take_haproxy_branch: a repository moved earlier lets any `apt upgrade` take
+# Nothing is installed here, and HAProxy is not touched. Only from
+# move_haproxy_branch, which installs next: a repository moved earlier lets any `apt upgrade` take
 # the new branch out of turn, the manager's before the nodes'.
 #
 # Only Haprion's own files, byte for byte: a source or a pin somebody has
@@ -707,30 +707,81 @@ follow_haproxy_branch() {
 }
 
 #
-# A node takes the new branch as the last part of its deploy (26-12-25), and the
-# manager from platform/take-haproxy-branch once every node has: nobody
-# has to run `apt upgrade` a second time. The deploy visits the nodes one at a
-# time, the one with the virtual address last, and goes on only from a node
-# that answers.
+# The files of the branch before again, when the machine did not take the new
+# one: left in place, the new repository let the next `apt upgrade` install the
+# very package that refused the configuration. Only Haprion's own files.
+#
+haproxy_branch_back() {
+    local from="${HAPROXY_FLOOR%.*}" lists="${APT_ROOT}/etc/apt/sources.list.d" pins="${APT_ROOT}/etc/apt/preferences.d"
+    haproxy_repository "$HAPROXY_BRANCH" || return 0
+    haproxy_file_is "${lists}/haproxy-${HAPROXY_BRANCH}.sources" "$(haproxy_source_text)" \
+        && haproxy_file_is "${pins}/haproxy-${HAPROXY_BRANCH}.pref" "$HAPROXY_PIN" || return 0
+    haproxy_repository "$from" || return 0
+    if write_apt_file "${pins}/haproxy-${from}.pref" "$HAPROXY_PIN" \
+        && write_apt_file "${lists}/haproxy-${from}.sources" "$(haproxy_source_text)" \
+        && rm -f "${lists}/haproxy-${HAPROXY_BRANCH}.sources" "${pins}/haproxy-${HAPROXY_BRANCH}.pref"; then
+        log "  kept     HAProxy's repository of ${from}, until ${HAPROXY_BRANCH} is taken"
+    else
+        warn "HAProxy's repository of ${from} could not be put back; an apt upgrade takes ${HAPROXY_BRANCH}"
+    fi
+}
+
+#
+# A machine in service moved to the new branch, its repository and HAProxy in
+# one (26-12-25), so that nobody runs `apt upgrade` a second time: a node as the
+# last part of its deploy (haprion-pull-deploy), the manager from
+# platform/take-haproxy-branch once every node has. The deploy visits the nodes
+# one at a time, the one with the virtual address last, and goes on only from a
+# node that answers.
 #
 # The new HAProxy reads the configuration in service before it is installed:
 # the package is unpacked beside the system and its own binary asked. Refused,
-# the node keeps the HAProxy it has. The package itself reloads HAProxy, so open
-# connections finish on the old process.
+# the machine keeps the HAProxy and the repository it has. The package itself
+# reloads HAProxy, so open connections finish on the old process.
 #
-# 0 when the node runs the branch or keeps the old one for a reason that is
-# said; 1 when HAProxy does not run after the upgrade, which stops the deploy.
+# 0 when the machine runs the branch or keeps the old one for a reason that is
+# said; 1 when HAProxy does not run afterwards, which stops the deploy.
 #
 # The manager gives a node's deploy 300 s, so nothing here waits as long as a
 # setup step does: what only reads is stopped after a minute, and the install
 # waits half of one for apt's lock and takes the very file that was tried.
 #
 HAPROXY_ETC="${HAPROXY_ETC:-/etc/haproxy}"
-take_haproxy_branch() {
-    local installed version work status=0
+HAPROXY_PROC="${HAPROXY_PROC:-/proc}"
+move_haproxy_branch() {
+    local role="${1:-}" installed work status=0
     installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
-    [[ -n "$installed" ]] && dpkg --compare-versions "$installed" lt "${HAPROXY_BRANCH}~" || return 0
+    [[ -n "$installed" ]] || return 0
+    if ! dpkg --compare-versions "$installed" lt "${HAPROXY_BRANCH}~"; then
+        haproxy_process_follows "$installed"
+        return
+    fi
+    if ! follow_haproxy_branch "$role"; then
+        warn "HAProxy's repository could not be changed; it will be tried again"
+        return 0
+    fi
+    # Still there: somebody's own choice, or a release to wait for, and it said which.
+    [[ ! -e "${APT_ROOT}/etc/apt/sources.list.d/haproxy-${HAPROXY_FLOOR%.*}.sources" ]] || return 0
     [[ -e "${APT_ROOT}/etc/apt/sources.list.d/haproxy-${HAPROXY_BRANCH}.sources" ]] || return 0
+    if [[ "$role" == node ]] && ! release_takes_haproxy_branch; then
+        log "  waiting  HAProxy ${HAPROXY_BRANCH}: the release in service logs traffic and has no chroot line"
+        haproxy_branch_back
+        return 0
+    fi
+    work="$(mktemp -d)" || return 0
+    # apt reads the file as _apt, which has to reach the directory.
+    chmod 755 "$work"
+    take_haproxy_branch "$work" "$installed" || status=1
+    rm -rf "$work"
+    installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
+    ! dpkg --compare-versions "$installed" lt "${HAPROXY_BRANCH}~" || haproxy_branch_back
+    return "$status"
+}
+
+# The branch's newest package downloaded to `work`, tried against the configuration in service, and installed.
+take_haproxy_branch() {
+    local work="$1" installed="$2" version refused ran=0
+    local -a files=(-f "${HAPROXY_ETC}/haproxy.cfg")
     if ! timeout 60 apt-get update -q >/dev/null 2>&1; then
         warn "HAProxy stays on ${installed}: apt-get update failed; it will be tried again"
         return 0
@@ -740,43 +791,54 @@ take_haproxy_branch() {
         warn "HAProxy stays on ${installed}: no ${HAPROXY_BRANCH} can be installed here; it will be tried again"
         return 0
     fi
-    work="$(mktemp -d)" || return 0
-    # apt reads the file as _apt, which has to reach the directory.
-    chmod 755 "$work"
-    install_haproxy_tried "$work" "$installed" "$version" || status=1
-    rm -rf "$work"
-    return "$status"
-}
-
-# The package `version` downloaded to `work`, tried against the configuration in service, and installed.
-install_haproxy_tried() {
-    local work="$1" installed="$2" version="$3" refused ran=0 done=1
-    local -a files=(-f "${HAPROXY_ETC}/haproxy.cfg")
-    # A manager has no conf.d, and need not run HAProxy at all: then no
-    # configuration is in service, and the package's own names no listener,
-    # which HAProxy answers with a failure.
-    [[ ! -d "${HAPROXY_ETC}/conf.d" ]] || files+=(-f "${HAPROXY_ETC}/conf.d")
-    ! systemctl is-active --quiet haproxy || ran=1
     if ! ( cd "$work" && timeout 60 apt-get -q download "haproxy=${version}" >/dev/null 2>&1 \
             && mv ./haproxy_*.deb haproxy.deb && dpkg-deb -x haproxy.deb unpacked ); then
         warn "HAProxy stays on ${installed}: ${version} could not be downloaded; it will be tried again"
         return 0
     fi
+    # A manager has no conf.d, and need not run HAProxy at all: then no
+    # configuration is in service, and the package's own names no listener,
+    # which HAProxy answers with a failure.
+    [[ ! -d "${HAPROXY_ETC}/conf.d" ]] || files+=(-f "${HAPROXY_ETC}/conf.d")
+    ! systemctl is-active --quiet haproxy || ran=1
     if (( ran )) && ! refused="$("$work/unpacked/usr/sbin/haproxy" -c -q "${files[@]}" 2>&1)"; then
         warn "HAProxy stays on ${installed}: ${version} refuses the configuration in service: ${refused}"
         return 0
     fi
-    if ! DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 \
+    if DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 \
             -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
             install -y -q --only-upgrade "$work/haproxy.deb" >/dev/null 2>&1; then
+        log "  ok       haproxy ${version}, it was ${installed}"
+    else
         warn "HAProxy ${version} could not be installed; it will be tried again"
-        done=0
     fi
-    if (( ran )) && ! systemctl is-active --quiet haproxy; then
-        echo "ERROR: HAProxy does not run after the upgrade to ${version}" >&2
-        return 1
+    (( ran == 0 )) || haproxy_runs "$version"
+}
+
+haproxy_runs() {
+    systemctl is-active --quiet haproxy && return 0
+    echo "ERROR: HAProxy does not run after the upgrade to $1" >&2
+    return 1
+}
+
+#
+# The package is of the branch and the process is not: the reload the package
+# asks for failed or was held back. The status names the process, so without
+# this every deploy visited the node and nothing moved. The unit's reload checks
+# the configuration first, and the node's drop-in puts drain back after it.
+#
+haproxy_process_follows() {
+    local pid running
+    systemctl is-active --quiet haproxy || return 0
+    pid="$(systemctl show haproxy -p MainPID --value)"
+    running="$("${HAPROXY_PROC}/${pid}/exe" -v 2>/dev/null | sed -n '1s/^HAProxy version \([0-9.]*\).*/\1/p')" || true
+    [[ -n "$running" ]] && dpkg --compare-versions "$running" lt "${HAPROXY_BRANCH}~" || return 0
+    if timeout 60 systemctl reload haproxy; then
+        log "  ok       haproxy reloaded from ${running} to the installed $1"
+    else
+        warn "HAProxy ${running} still runs though $1 is installed: its reload failed; journalctl -u haproxy says why"
     fi
-    (( done == 0 )) || log "  ok       haproxy ${version}, it was ${installed}"
+    haproxy_runs "$1"
 }
 
 haproxy_file_is() {

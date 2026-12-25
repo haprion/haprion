@@ -79,8 +79,8 @@ class TheFloorIsOneValue(unittest.TestCase):
 
     def test_the_installation_compares_with_the_floor_not_the_branch(self) -> None:
         lib = (BASE / "install" / "node-lib.sh").read_text()
-        # take_haproxy_branch moves a machine that runs one; every step before it installs by the floor.
-        steps, _, _ = lib.partition("\ntake_haproxy_branch() {")
+        # move_haproxy_branch moves a machine that runs one; every step before it installs by the floor.
+        steps, _, _ = lib.partition("\nmove_haproxy_branch() {")
         self.assertNotEqual(steps, lib)
         self.assertNotIn('ge "${HAPROXY_BRANCH}~"', steps)
         self.assertIn('ge "${HAPROXY_FLOOR}~"', lib)

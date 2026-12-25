@@ -400,7 +400,17 @@ systemctl daemon-reload
 systemctl enable --quiet --now haprion-bmc-sweep.timer
 log "  enabled  haprion-bmc-sweep.timer (every 15 minutes)"
 #
-# And whenever the certificate registry is written (pass Å): a certificate
+# The manager's HAProxy follows once every node runs the branch (26-12-25).
+#
+for kind in service timer; do
+    install_file "/etc/systemd/system/haprion-haproxy-branch.${kind}" root:root 644 \
+        "$(cat "examples/haprion-haproxy-branch.${kind}.example")"
+done
+systemctl daemon-reload
+systemctl enable --quiet --now haprion-haproxy-branch.timer
+log "  enabled  haprion-haproxy-branch.timer (every 15 minutes, until the manager runs the branch)"
+#
+# And the BMCs whenever the certificate registry is written (pass Å): a certificate
 # issued for a BMC, or chosen for one, is installed within seconds.
 #
 registry_path="$(policy_certificate_registry)" \

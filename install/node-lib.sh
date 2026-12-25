@@ -707,7 +707,8 @@ follow_haproxy_branch() {
 }
 
 #
-# A node takes the new branch as the last part of its deploy (26-12-25): nobody
+# A node takes the new branch as the last part of its deploy (26-12-25), and the
+# manager from platform/take-haproxy-branch once every node has: nobody
 # has to run `apt upgrade` a second time. The deploy visits the nodes one at a
 # time, the one with the virtual address last, and goes on only from a node
 # that answers.
@@ -749,14 +750,17 @@ take_haproxy_branch() {
 
 # The package `version` downloaded to `work`, tried against the configuration in service, and installed.
 install_haproxy_tried() {
-    local work="$1" installed="$2" version="$3" refused
+    local work="$1" installed="$2" version="$3" refused ran=0
+    local -a files=(-f "${HAPROXY_ETC}/haproxy.cfg")
+    # A manager has no conf.d, and need not run HAProxy at all.
+    [[ ! -d "${HAPROXY_ETC}/conf.d" ]] || files+=(-f "${HAPROXY_ETC}/conf.d")
+    ! systemctl is-active --quiet haproxy || ran=1
     if ! ( cd "$work" && timeout 60 apt-get -q download "haproxy=${version}" >/dev/null 2>&1 \
             && mv ./haproxy_*.deb haproxy.deb && dpkg-deb -x haproxy.deb unpacked ); then
         warn "HAProxy stays on ${installed}: ${version} could not be downloaded; the next deploy tries again"
         return 0
     fi
-    if ! refused="$("$work/unpacked/usr/sbin/haproxy" -c -q \
-            -f "${HAPROXY_ETC}/haproxy.cfg" -f "${HAPROXY_ETC}/conf.d" 2>&1)"; then
+    if ! refused="$("$work/unpacked/usr/sbin/haproxy" -c -q "${files[@]}" 2>&1)"; then
         warn "HAProxy stays on ${installed}: ${version} refuses the configuration in service: ${refused}"
         return 0
     fi
@@ -765,7 +769,7 @@ install_haproxy_tried() {
             install -y -q --only-upgrade "$work/haproxy.deb" >/dev/null 2>&1; then
         warn "HAProxy ${version} could not be installed; the next deploy tries again"
     fi
-    if ! systemctl is-active --quiet haproxy; then
+    if (( ran )) && ! systemctl is-active --quiet haproxy; then
         echo "ERROR: HAProxy does not run after the upgrade to ${version}" >&2
         return 1
     fi

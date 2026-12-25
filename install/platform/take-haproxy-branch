@@ -1,0 +1,54 @@
+#!/bin/bash
+#
+# The manager's HAProxy moves to the branch Haprion is made for, last of all
+# machines (26-12-25). Run by haprion-haproxy-branch.timer.
+#
+#     sudo ./take-haproxy-branch
+#
+# A node takes the new branch as the last part of its deploy. The manager only
+# checks configurations with its HAProxy, and that check must never be newer
+# than a node: so it waits until every node of every cluster says it runs the
+# new branch. A node that cannot be read is waited for as well. With no cluster
+# there is nothing to wait for.
+#
+# Nothing is asked of any node once the manager runs the branch.
+#
+set -Eeuo pipefail
+cd "$(dirname "$0")"
+# shellcheck source=../node-lib.sh
+source ../node-lib.sh
+
+installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
+[[ -n "$installed" ]] && dpkg --compare-versions "$installed" lt "${HAPROXY_BRANCH}~" || exit 0
+
+clusters="$(haprion-cluster-config --list)" || die "the clusters could not be read"
+while read -r cluster; do
+    [[ -n "$cluster" ]] || continue
+    # Its exit code says how the cluster is, not whether the answer can be read.
+    status="$(haprion-status -c "$cluster" --json < /dev/null || true)"
+    #
+    # The process that runs and the package it would start from again.
+    #
+    waiting="$(python3 -I -c '
+import json, re, sys
+
+def key(value):
+    found = re.match(r"\d+(?:\.\d+)*", value) if isinstance(value, str) else None
+    return tuple(map(int, found.group(0).split("."))) if found else ()
+
+branch = key(sys.argv[1])
+nodes = json.load(sys.stdin)["result"]["nodes"]
+if not nodes:
+    raise SystemExit("no node in the answer")
+for node in nodes:
+    status = node.get("status") or {}
+    versions = ((status.get("runtime") or {}).get("version"), (status.get("packages") or {}).get("haproxy"))
+    if any(key(version) < branch for version in versions):
+        print(node["name"])
+' "$HAPROXY_BRANCH" <<<"$status")" || die "${cluster}: its nodes could not be read"
+    if [[ -n "$waiting" ]]; then
+        log "HAProxy stays on ${installed}: waiting for ${cluster}'s ${waiting//$'\n'/, } to run ${HAPROXY_BRANCH}"
+        exit 0
+    fi
+done <<<"$clusters"
+take_haproxy_branch

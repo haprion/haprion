@@ -1,0 +1,15 @@
+[Unit]
+Description=Move the manager's HAProxy to the branch Haprion is made for
+Documentation=file:///opt/haprion/current
+After=network-online.target
+Wants=network-online.target
+# Once every node runs the branch, and only until the manager does: after that
+# it asks nobody anything. As root and without a sandbox, since it installs a
+# package.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/haprion-ui/install/platform/take-haproxy-branch
+MemoryMax=512M
+MemorySwapMax=0
+TimeoutStartSec=15min

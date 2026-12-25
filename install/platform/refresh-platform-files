@@ -61,7 +61,7 @@ declare -A TIMER_STEP=([haprion-retention-budget]=haprion-retention)
 # Timers step 07 always installs (B500), so an update installs them whether or
 # not they are there yet, as it does the sockets.
 #
-ALWAYS_TIMERS=(haprion-blocklist-refresh haprion-vpatch-refresh haprion-bmc-sweep)
+ALWAYS_TIMERS=(haprion-blocklist-refresh haprion-vpatch-refresh haprion-bmc-sweep haprion-haproxy-branch)
 
 usage() { die "usage: $(basename "$0") <release-id> <keep-dir> | --restore <keep-dir> [--from <line>]"; }
 

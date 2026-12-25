@@ -301,7 +301,9 @@ class TheRepositoryIsMovedOnlyWhereTheBranchIsTaken(unittest.TestCase):
                 str(path.relative_to(root))
                 for directory in ("install", "tools")
                 for path in (root / directory).rglob("*")
-                if path.is_file() and name.encode() in path.read_bytes()
+                if path.is_file()
+                and path.parent.name != "__pycache__"
+                and name.encode() in path.read_bytes()
             }
             with self.subTest(name):
                 self.assertEqual(

@@ -1,11 +1,11 @@
 {#
   The Proxies page's views (B517, 12): every proxy, the states that protect
-  them less, and those nobody has asked for anything in a while. The number is
+  them less, and when each was last asked for something. The number is
   the rows still to review in the clusters the review shows, in the warning
-  colour; with none left there is no number. *No traffic* never has one.
+  colour; with none left there is no number. *Last request* never has one.
 #}
 <div class="page-ranges-sticky waf-strip"><nav class="traffic-ranges page-ranges waf-views" aria-label="Proxy views">
-  {% for value, label, href in (('all', 'All proxies', '/proxies'), ('review', 'Protection review', '/proxies/review'), ('no-traffic', 'No traffic', '/proxies/no-traffic')) %}
+  {% for value, label, href in (('all', 'All proxies', '/proxies'), ('review', 'Protection review', '/proxies/review'), ('last-request', 'Last request', '/proxies/last-request')) %}
   {% set current = proxy_view == value %}
   {% set count = review_count if value == 'review' and review_count else none %}
   <a href="{{ href }}"{% if current %} class="is-current" aria-current="true"{% endif %}><span>{{ label }}{% if count is not none %} <b class="status-badge status-badge-warning">{{ count }}</b>{% endif %}</span><span class="segment-reserve" aria-hidden="true">{{ label }}{% if count is not none %} <b class="status-badge status-badge-warning">{{ count }}</b>{% endif %}</span></a>

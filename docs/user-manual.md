@@ -41,7 +41,7 @@ names used below, that is a bug in the software, not in this guide.
   - [Path lists](#path-lists)
   - [A sign-in or bot check in front of an application](#a-sign-in-or-bot-check-in-front-of-an-application)
   - [Protection review](#protection-review)
-  - [Proxies without traffic](#proxies-without-traffic)
+  - [When a proxy was last used](#when-a-proxy-was-last-used)
 - [Dynamic blocking](#dynamic-blocking)
 - [The WAF engine](#the-waf-engine)
   - [Using the WAF with a downstream IPS](#using-the-waf-with-a-downstream-ips)
@@ -2617,31 +2617,30 @@ the row one to review again: the new mark says *New*, and the accepted ones stay
 the first off, only the rows still to review are listed: accepted ones are left out too.
 The choice is the same for everybody who opens it, and only an admin changes it.
 
-### Proxies without traffic
+### When a proxy was last used
 
-*Proxies → No traffic* lists the proxies nobody has asked for anything in the last 30, 90 or 180 days, or in a
-year. It is a place to look when you wonder what is still in use. It is not a warning, and it proposes nothing.
+*Proxies → Last request* lists every proxy with the time of its last request, the one longest without a request
+first. It is a place to look when you wonder what is still in use. It is not a warning, and it proposes nothing. Click
+a heading to sort by that column, and again to turn the order round.
 
 *Last request* says how long ago somebody last used the proxy, *Time* when, and *From* which address. *None*
-means that nobody has, since the day beside it.
+means that nobody has, since the day beside it. A dash in *Last request* means that the proxy is new and not counted yet.
 
 What counts as a request:
 
 - one that got through to the proxy's servers, or would have if a server had been up. A proxy that only redirects
   counts too;
 - not one that was refused, by an access rule, a limit, the WAF or a dynamic block, and not one that got the
-  maintenance page. A proxy that has been in maintenance for long is therefore on the list, also when somebody asks
+  maintenance page. A proxy that has been in maintenance for long therefore looks unused, also when somebody asks
   for it;
 - not a health check;
 - one from a monitoring system does count, also when the proxy does not log it. A proxy that is watched through
-  its address is therefore never on the list.
+  its address therefore always looks used.
 
 *From* is a dash where the visitor is not in the [traffic log](#traffic-logs-and-metrics): for tcp, dns and syslog
 proxies, for a visitor under *Not logged from*, and in a cluster that does not send its log.
 
-The time is kept for good, also after the log's own days are removed, and a renamed pool keeps it. A proxy is
-listed only when it has been counted for the whole time you chose. When a cluster has been counted for a shorter time,
-the page says from which day it counts and when your choice is reached.
+The time is kept for good, also after the log's own days are removed, and a renamed pool keeps it.
 
 ## Dynamic blocking
 

@@ -298,6 +298,8 @@ def page_link(
     cluster: str,
     page: int,
     used: UsedFilter | None = None,
+    *,
+    path: str = "/proxies",
 ) -> str:
     """The listing with one cluster's table on another page and the others where they were."""
 
@@ -312,7 +314,7 @@ def page_link(
             },
         }
     )
-    return f"/proxies?{query}" if query else "/proxies"
+    return f"{path}?{query}" if query else path
 
 
 #

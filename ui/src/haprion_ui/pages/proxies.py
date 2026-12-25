@@ -36,9 +36,9 @@ from haprion_ui import (
     health,
     job_payloads,
     jobs,
+    last_requests,
     metrics,
     network,
-    no_traffic,
     objects,
     operations,
     protection_review,
@@ -577,8 +577,8 @@ def build_router(config: Config) -> APIRouter:
             },
         )
 
-    @router.get("/proxies/no-traffic", response_class=HTMLResponse)
-    def no_traffic_page(request: Request) -> Response:
+    @router.get("/proxies/last-request", response_class=HTMLResponse)
+    def last_requests_page(request: Request) -> Response:
         session = current_session(request)
         if session is None:
             return RedirectResponse("/login", status_code=303)
@@ -592,29 +592,37 @@ def build_router(config: Config) -> APIRouter:
                 view.cluster: db.read_pool_requests(connection, cluster=view.cluster)
                 for view in clusters
             }
-        return TEMPLATES.TemplateResponse(
+        sort, chosen = last_requests.TABLE.chosen(request)
+        paging = proxies.pages_asked(request.query_params)
+        response = TEMPLATES.TemplateResponse(
             request,
-            "proxy-no-traffic.html",
+            "proxy-last-requests.html",
             {
                 "username": session.username,
                 "role": session.role,
                 "csrf_token": auth.csrf_token(token),
                 "section": "proxies",
-                "proxy_view": "no-traffic",
+                "proxy_view": "last-request",
                 "review_count": review.count,
-                "choices": no_traffic.CHOICES,
-                "quiet": no_traffic.view(
+                "clusters": last_requests.view(
                     [(view.cluster, view.accent, view.tone) for view in clusters],
                     stored,
                     unmanaged,
                     asked,
-                    days=no_traffic.chosen_days(request.query_params.get("days", "")),
                     now=datetime.now(UTC),
+                    sort=sort,
+                    paging=paging,
                 ),
+                "sorts": last_requests.TABLE.links(sort),
+                "paging": paging,
+                "path": last_requests.TABLE.path,
                 "management_writes": config.management_writes,
                 "demo_fixture": config.demo_fixture,
             },
         )
+        if chosen:
+            last_requests.TABLE.remember(response, sort, secure=config.session.cookie_secure)
+        return response
 
     def _review_write(request: Request, csrf_token: str) -> AuthenticatedSession | Response:
         gate = admin_write_gate(config, request)

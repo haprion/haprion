@@ -1,0 +1,44 @@
+{% extends "layout.html" %}
+{% import "_sort.html" as sort %}
+{% block title %}Last request — Haprion{% endblock %}
+{% block content %}
+<script defer src="{{ url_for('static', path='/proxy-rows.js') }}?v={{ asset_token }}"></script>
+<section class="page-heading">
+  <div><h1>Proxies</h1></div>
+  <div class="heading-badges">{% if not management_writes %}<span class="mode-badge"><span class="status-dot status-healthy"></span>Read-only mode</span>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
+</section>
+
+{% include "_proxy-views.html" %}
+
+<div class="cluster-list proxy-cluster-list">
+{% for cluster in clusters %}
+  <article class="cluster-card proxy-cluster-card {{ cluster.accent | accent_class }}">
+    <header class="cluster-header">
+      <div class="cluster-identity"><span class="status-orb status-{{ cluster.tone }}" aria-hidden="true"></span><div><h3>{{ cluster.cluster }}</h3><p>{{ cluster.detail }}</p></div></div>
+    </header>
+    {% if cluster.rows %}
+    <div class="table-scroll"><table class="node-table review-table last-request-table">
+      <colgroup><col class="col-proxy"><col><col class="col-last"><col class="col-time"><col class="col-from"></colgroup>
+      <thead><tr>{{ sort.heading(sorts.name, "Proxy") }}{{ sort.heading(sorts.hosts, "Hosts / ports") }}{{ sort.heading(sorts.last, "Last request") }}{{ sort.heading(sorts.time, "Time") }}{{ sort.heading(sorts.from, "From") }}</tr></thead>
+      <tbody>
+      {% for row in cluster.rows %}
+      <tr data-href="{{ row.href }}">
+        <td data-label="Proxy"><a class="proxy-link" href="{{ row.href }}"><strong>{{ row.name }}</strong></a></td>
+        <td data-label="Hosts / ports"><span class="last-request-hosts" title="{{ row.hosts }}">{{ row.hosts or "—" }}</span></td>
+        <td data-label="Last request">{% if row.last %}{{ row.last }}{% else %}<span class="table-empty">—</span>{% endif %}</td>
+        <td data-label="Time">{% if not row.known %}<span class="table-empty">—</span>{% elif row.known.at %}{{ row.known.at | shown_at }}{% else %}since {{ row.known.counted_from | shown_day }}{% endif %}</td>
+        <td data-label="From">{% if row.known and row.known.client %}{{ row.known.client }}{% else %}<span class="table-empty">—</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      {% if cluster.pages > 1 %}
+      <tr class="proxy-pager"><td colspan="5">{% if cluster.page > 1 %}<a class="secondary-button" href="{{ paging | proxy_page_link(cluster.cluster, cluster.page - 1, path=path) }}">Previous</a>{% endif %}<span>{{ cluster.first }}–{{ cluster.first + cluster.rows | length - 1 }} of {{ cluster.total }}</span>{% if cluster.page < cluster.pages %}<a class="secondary-button" href="{{ paging | proxy_page_link(cluster.cluster, cluster.page + 1, path=path) }}">Next</a>{% endif %}</td></tr>
+      {% endif %}
+      </tbody>
+    </table></div>
+    {% endif %}
+  </article>
+{% else %}
+  {% include "_no-clusters.html" %}
+{% endfor %}
+</div>
+{% endblock %}

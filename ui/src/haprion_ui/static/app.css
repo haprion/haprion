@@ -769,8 +769,8 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 .search-matched { color: var(--text-secondary); overflow-wrap: anywhere; }
 /* The pager row (B222): one cell across the table, its buttons inline rather
    than the first column's block links. */
-.proxy-table tr.proxy-pager td { text-align: center; white-space: nowrap; }
-.proxy-table tr.proxy-pager td a { display: inline-flex; overflow: visible; }
+:is(.proxy-table, .last-request-table) tr.proxy-pager td { text-align: center; white-space: nowrap; }
+:is(.proxy-table, .last-request-table) tr.proxy-pager td a { display: inline-flex; overflow: visible; }
 .proxy-pager span { margin: 0 14px; color: var(--text-secondary); font-size: 13px; }
 .search-pages { display: flex; align-items: center; justify-content: center; gap: 14px; color: var(--text-secondary); font-size: 13px; }
 .proxy-hosts { display: block; overflow: hidden; color: var(--text-primary); text-overflow: ellipsis; }
@@ -2683,7 +2683,7 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
   .proxy-table td:nth-child(n), .network-table td:nth-child(n) { padding-left: 112px; }
   /* A proxy's host names are its longest value; they take the card's width. */
   .proxy-table td:nth-child(3) { grid-column: 1 / -1; }
-  .proxy-table tr.proxy-pager td { grid-column: 1 / -1; padding-left: 8px; }
+  :is(.proxy-table, .last-request-table) tr.proxy-pager td { grid-column: 1 / -1; padding-left: 8px; }
   /* A sign-in time does not fit a third of a card beside its label. */
   .users-table tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -3106,18 +3106,15 @@ a.status-badge:hover { outline: 1px solid var(--line-strong); }
 .accepted-mark svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .review-cell-action { display: flex; align-items: center; gap: 10px; }
 
-/* No traffic (proposal 43): the review's table with columns of its own, under the choice of how long. */
-.no-traffic-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 16px; }
-.no-traffic-bar > span { color: var(--text-secondary); font-weight: 620; }
-.no-traffic-bar .traffic-ranges { margin: 0; }
-.review-table.no-traffic-table col.col-proxy { width: 22%; }
-.no-traffic-table col.col-last { width: 140px; }
-.no-traffic-table col.col-time { width: 170px; }
-.no-traffic-table col.col-from { width: 290px; }
-.no-traffic-hosts { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.no-traffic-table td[data-label="From"] { overflow-wrap: anywhere; }
+/* Last request (proposal 43): the review's table with columns of its own. */
+.review-table.last-request-table col.col-proxy { width: 22%; }
+.last-request-table col.col-last { width: 140px; }
+.last-request-table col.col-time { width: 170px; }
+.last-request-table col.col-from { width: 290px; }
+.last-request-hosts { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.last-request-table td[data-label="From"] { overflow-wrap: anywhere; }
 @media (min-width: 1050px) {
-  .review-table.no-traffic-table td:last-child, .review-table.no-traffic-table th:last-child { text-align: left; }
+  .review-table.last-request-table td[data-label="From"], .review-table.last-request-table th:last-child { text-align: left; }
 }
 
 /* A page that keeps itself current and could not reach the manager (review

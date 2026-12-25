@@ -122,7 +122,8 @@ class ChangesPublishTests(ObjectsPublishFixture):
             self.seed()
             document = proxy("shop", "shop.example.com", address="typo.example.com")
             with mock.patch(
-                "haprion.server_names.resolves", side_effect=lambda host: host != "typo.example.com"
+                "haprion.server_names.first_address",
+                side_effect=lambda host: None if host == "typo.example.com" else "192.0.2.99",
             ):
                 code, published, err = self.publish(
                     policy, self.changes(objects={"shop": document})
@@ -147,13 +148,14 @@ class ChangesPublishTests(ObjectsPublishFixture):
             )
             with mock.patch(
                 "haprion.server_names.first_address", side_effect=lambda host: "192.0.2.20"
-            ):
+            ) as asked:
                 code, published, err = self.publish(
                     policy, self.changes(objects={"shop": looping, "console": fine})
                 )
 
             self.assertEqual((code, err), (0, ""))
             assert_contract("haprion-changes-publish", json.dumps(published))
+            asked.assert_called_once_with("back.example.com")
             (sentence,) = published["result"]["own_listener_servers"]
             self.assertTrue(sentence.startswith("shop: The server back.example.com:80 points to"))
             self.assertTrue((self.repo / "managed/proxies/shop.yaml").exists())
@@ -185,7 +187,8 @@ class ChangesPublishTests(ObjectsPublishFixture):
             document = proxy("shop", "shop.example.com", address="typo.example.com")
             sent = self.changes(objects={"shop": document}).getvalue()
             with mock.patch(
-                "haprion.server_names.resolves", side_effect=lambda host: host != "typo.example.com"
+                "haprion.server_names.first_address",
+                side_effect=lambda host: None if host == "typo.example.com" else "192.0.2.99",
             ):
                 self.publish(policy, io.BytesIO(sent))
                 code, published, err = self.publish(policy, io.BytesIO(sent))

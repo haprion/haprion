@@ -22,8 +22,8 @@ import queue
 import socket
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 from haprion import address_ranges, labels
 from haprion.proxy_model import Proxy
@@ -45,12 +45,6 @@ def first_address(host: str) -> str | None:
         return None
     addresses = sorted({str(entry[4][0]) for entry in found})
     return addresses[0] if addresses else None
-
-
-def resolves(host: str) -> bool:
-    """By the resolver of this host."""
-
-    return first_address(host) is not None
 
 
 def _is_address(host: str) -> bool:
@@ -98,10 +92,12 @@ LOOKUP_THREADS = 16
 
 @dataclass(frozen=True)
 class Lookups:
-    """The names that did not resolve, and those the time ran out before."""
+    """The names that did not resolve, those the time ran out before, and the others' addresses."""
 
     unresolved: list[str]
     unasked: list[str]
+    addresses: Mapping[str, str] = field(default_factory=dict)
+    """One of each name that gave any, by this host's resolver."""
 
 
 def lookups(
@@ -114,12 +110,7 @@ def lookups(
 ) -> Lookups:
     """The servers' names by this host's resolver, in the order they appear, within `seconds`."""
 
-    return _ask(names(proxies), resolve or resolves, seconds=seconds, clock=clock, threads=threads)
-
-
-def addresses(hosts: Sequence[str]) -> dict[str, str]:
-    """One address of each name that gives any, within a publish's time for lookups."""
-
+    every = names(proxies)
     found: dict[str, str] = {}
 
     def ask(host: str) -> bool:
@@ -128,11 +119,13 @@ def addresses(hosts: Sequence[str]) -> dict[str, str]:
             found[host] = address
         return address is not None
 
-    _ask(hosts, ask)
+    said = _ask(every, resolve or ask, seconds=seconds, clock=clock, threads=threads)
     #
-    # A copy: a lookup still waiting when the time was up may answer later.
+    # A copy, of the names that answered in time: a lookup still waiting when
+    # the time was up may answer later.
     #
-    return {host: found[host] for host in hosts if host in found}
+    late = {*said.unresolved, *said.unasked}
+    return replace(said, addresses={h: found[h] for h in every if h in found and h not in late})
 
 
 def _ask(

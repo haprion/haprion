@@ -100,8 +100,9 @@ class AServerThatIsTheProxyItself(unittest.TestCase):
     def test_the_names_give_their_addresses(self) -> None:
         known = {"app.example.com": "198.51.100.10"}
         with mock.patch("haprion.server_names.first_address", side_effect=known.get):
-            self.assertEqual(server_names.addresses(["app.example.com", "typo.example.com"]), known)
-        self.assertEqual(server_names.addresses([]), {})
+            found = server_names.lookups([web(("app.example.com", 443), ("typo.example.com", 443))])
+        self.assertEqual((found.addresses, found.unresolved), (known, ["typo.example.com"]))
+        self.assertEqual(server_names.lookups([]).addresses, {})
 
 
 if __name__ == "__main__":

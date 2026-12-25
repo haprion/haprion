@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
@@ -396,22 +396,28 @@ def _read(
             "regenerate": regenerate,
         }
 
-        def unresolved_servers() -> dict[str, list[str]]:
-            #
-            # Within the publish's own time for lookups (B483); the names it
-            # did not reach are said beside the ones that did not resolve.
-            #
-            found = server_names.lookups(
+        def look_up() -> server_names.Lookups:
+            """The servers' names, once: within the publish's own time for lookups (B483)."""
+
+            return server_names.lookups(
                 load_proxy(name, document)
                 for name, document in objects.items()
                 if document is not None
             )
+
+        def unresolved_servers(found: server_names.Lookups) -> dict[str, list[str]]:
+            #
+            # The names it did not reach are said beside the ones that did not
+            # resolve.
+            #
             return {
                 "unresolved_servers": found.unresolved,
                 **({"unasked_servers": found.unasked} if found.unasked else {}),
             }
 
-        def own_listeners(network_document: bytes, silent: Collection[str]) -> dict[str, list[str]]:
+        def own_listeners(
+            network_document: bytes, found: server_names.Lookups
+        ) -> dict[str, list[str]]:
             """The servers that are the proxy's own VIP and port, by the network this publishes."""
 
             described = load_document(
@@ -422,13 +428,11 @@ def _read(
                 for name, document in objects.items()
                 if document is not None
             }
-            asked = [host for host in own_listener.names(written.values()) if host not in silent]
-            addresses = server_names.addresses(asked)
             said = [
                 f"{name}: {sentence}"
                 for name, proxy in written.items()
                 for sentence in own_listener.warnings(
-                    proxy, described.vips, described.default_vip, addresses
+                    proxy, described.vips, described.default_vip, found.addresses
                 )
             ]
             return {"own_listener_servers": said} if said else {}
@@ -439,7 +443,7 @@ def _read(
             # checked against the nodes; the server names are the request's own
             # and can be read again (review 26-10-30).
             #
-            return unresolved_servers() if objects else {}
+            return unresolved_servers(look_up()) if objects else {}
 
         def apply(base_files: Mapping[str, bytes]) -> Mapping[str, bytes]:
             #
@@ -586,10 +590,9 @@ def _read(
             # Read once the objects have been accepted above.
             #
             if objects:
-                looked_up = unresolved_servers()
-                named.update(looked_up)
-                silent = {name for names in looked_up.values() for name in names}
-                named.update(own_listeners(network_document, silent))
+                found = look_up()
+                named.update(unresolved_servers(found))
+                named.update(own_listeners(network_document, found))
             return files
 
         return Change(

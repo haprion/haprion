@@ -91,12 +91,15 @@ class Monitors:
         if not readings:
             return None
         counted_from = min(reading.counted_from for reading in readings)
-        logged = _newest(readings, "log")
-        if logged is None:
-            return LastRequest(max(counted_from, self.log_from))
-        _, at, client = logged
-        # Kept from before the address was named: what came earlier is not known.
-        return LastRequest(at) if self.names(client) else LastRequest(counted_from, at, client)
+        visited = _newest(self.visits(readings), "log")
+        if visited is not None:
+            return LastRequest(counted_from, *visited[1:])
+        # A monitor's, kept from before it was named: what came earlier is not known.
+        asked = _newest(readings, "log")
+        return LastRequest(max(counted_from, self.log_from) if asked is None else asked[1])
+
+    def visits(self, readings: Iterable[PoolRequest]) -> list[PoolRequest]:
+        return [reading for reading in readings if not self.names(reading.client)]
 
 
 def monitors(
@@ -106,10 +109,15 @@ def monitors(
 ) -> Monitors | None:
     networks = tuple(ipaddress.ip_network(source, strict=False) for source in not_logged_from)
     logged = [reading for known in pools.values() for reading in known if reading.source == "log"]
-    newest = _newest(logged, "log")
-    if not networks or newest is None or newest[1] < now - LOG_ARRIVES:
+    if not networks or not logged:
         return None
-    return Monitors(networks, min(reading.counted_from for reading in logged))
+    found = Monitors(networks, min(reading.counted_from for reading in logged))
+    #
+    # A monitor's request kept from before it was named says nothing about
+    # whether the visitors' arrive.
+    #
+    newest = _newest(found.visits(logged), "log")
+    return found if newest is not None and newest[1] >= now - LOG_ARRIVES else None
 
 
 def _newest(

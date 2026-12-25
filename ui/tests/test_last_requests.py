@@ -205,6 +205,18 @@ class AMonitorIsNotAVisitor(EditorTestCase):
 
         self.assertEqual(self.row(pools).known, last_requests.LastRequest(ago(12)))
 
+    def test_a_visitor_to_one_pool_is_not_hidden_by_a_monitor_of_another(self) -> None:
+        pools = {"web": (log(12, self.MONITOR), log(40)), "other": (log(0.2),)}
+
+        self.assertEqual(
+            self.row(pools).known, last_requests.LastRequest(START, ago(40), "198.51.100.23")
+        )
+
+    def test_a_monitor_s_request_is_no_sign_that_the_log_arrives(self) -> None:
+        pools = {"web": (log(40), counter(0)), "other": (log(0.2, self.MONITOR),)}
+
+        self.assertEqual(self.row(pools).last, "Today")
+
     def test_a_log_that_stopped_leaves_it_to_the_counters(self) -> None:
         """Nobody at all in the cluster's log for a day: a proxy in use must not look unused."""
 
@@ -252,7 +264,8 @@ class ThePage(EditorTestCase):
 
     def test_a_row_opens_its_proxy_and_says_when_and_who(self) -> None:
         now = datetime.now(UTC)
-        at = now - timedelta(days=97, hours=1)
+        # By the calendar, as the page counts: an hour more was 98 days just after midnight.
+        at = now.astimezone().replace(hour=12) - timedelta(days=97)
         known = PoolRequest("log", now - timedelta(days=300), None, at, "203.0.113.77")
         page = self.page({"web": (known,)})
 

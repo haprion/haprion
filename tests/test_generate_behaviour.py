@@ -5814,13 +5814,14 @@ class ARuleThatNamesNoFieldIsGivenLogTextThatDoes(unittest.TestCase):
 
         931130, 932200 and 932240 name it through a variable the first link
         set, which is the first link's last match and not the one the later
-        links accepted (B602).
+        links accepted (B602). 920120 and 920121 read an upload's names, which
+        an exception can name by the form field.
         """
 
         listed = waf_unnamed_rules(self.definitions)
         self.assertEqual(
             listed,
-            (920230, 921170, 931130, 932200, 932240, 944150, 944151, 944152),
+            (920120, 920121, 920230, 921170, 931130) + (932200, 932240, 944150, 944151, 944152),
         )
         for rule in (920450, 920451, 922120, 922130, 922150, 931130, 942440, 920272, 942100):
             with self.subTest(rule=rule):

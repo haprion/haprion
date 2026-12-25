@@ -2128,7 +2128,10 @@ removing the last rule with that time, ends the blocks in its table when the cha
 one time share their blocks.
 
 - The first logged rule a request meets is the one recorded. A refusal always names itself.
-- *Denied* (`deny_from`) is recorded as `deny-from`.
+- *Denied* (`deny_from`) is recorded as `deny-from`, and an address on a [blocklist](#blocklists) as
+  `deny-from/` and the list's name, such as `deny-from/crowdsec:deny`. The object's own addresses and groups
+  are asked first, then the lists in alphabetical order, and the first that holds the address is recorded. To
+  let the visitor in, add the address to *Except* on that list. A search for `deny-from` finds both forms.
 - A tcp object has no traffic record for a logged match to appear on, so *Denied — mode* there must be
   *deny*.
 
@@ -2264,7 +2267,8 @@ and a cluster whose network description cannot be read is left out of the pass a
 
 **Is this address on a list?** *Check address* on *Settings → Blocklists* looks it up in the lists kept
 now, without fetching. The answer names the list, the entry that holds the address, when the list was
-fetched, and the clusters whose *Except* keeps it off.
+fetched, and the clusters whose *Except* keeps it off. What refused a request that has already been made is in
+its row in *Traffic logs*, with the list's name (`deny-from/<name>`).
 
 **Limits.** A list is at most 8 MiB and 100 000 addresses; a larger one is refused as a failed fetch. The
 *Network* page shows each list among the groups, with its size and when it was fetched. The bytes guard

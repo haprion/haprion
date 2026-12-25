@@ -61,10 +61,10 @@ class AListIsReadFromItsFile(unittest.TestCase):
         )
 
         self.assertEqual(
-            _lines(files, "    acl mgd-shop-deny-from "),
+            _lines(files, "    acl mgd-shop-deny-from"),
             [
                 "    acl mgd-shop-deny-from src 192.0.2.7/32 198.51.100.0/24",
-                f"    acl mgd-shop-deny-from src -f {BLOCKLISTS_DIRECTORY}/crowdsec.lst",
+                f"    acl mgd-shop-deny-from-crowdsec src -f {BLOCKLISTS_DIRECTORY}/crowdsec.lst",
             ],
         )
         self.assertTrue(_lines(files, "    http-request deny deny_status 403 if mgd-shop-host"))
@@ -73,8 +73,8 @@ class AListIsReadFromItsFile(unittest.TestCase):
         files = _layer([_https("shop", "deny_from:\n  sources: [crowdsec]\n")])
 
         self.assertEqual(
-            _lines(files, "    acl mgd-shop-deny-from "),
-            [f"    acl mgd-shop-deny-from src -f {BLOCKLISTS_DIRECTORY}/crowdsec.lst"],
+            _lines(files, "    acl mgd-shop-deny-from"),
+            [f"    acl mgd-shop-deny-from-crowdsec src -f {BLOCKLISTS_DIRECTORY}/crowdsec.lst"],
         )
 
     def test_a_tcp_object_rejects_the_connection(self) -> None:

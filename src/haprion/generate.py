@@ -369,7 +369,8 @@ RETRIES = 3
 # is logged and nothing handwritten does.
 #
 # 11 (26-12-25): the session cookie holds a value of the server's own, where it
-# held the row's name.
+# held the row's name; and an address a blocklist holds is recorded with the
+# list's name.
 #
 GENERATOR_LEVEL = 11
 
@@ -4161,9 +4162,23 @@ def _access_rules(
     lines: list[str] = []
     fetch = _client_fetch(trusted)
     if proxy.deny_from is not None:
-        acl = _acl_name(proxy.name, "deny-from")
-        lines.extend(_address_acl(acl, fetch, proxy.deny_from.sources, networks))
-        lines.extend(_verdict(f"{host} {acl}", "deny-from", proxy.deny_from.mode))
+        #
+        # A blocklist is a condition of its own and names itself on the record,
+        # so that whoever looks for why a visitor was refused knows which list
+        # to make the exception in (26-12-25). What the object names itself
+        # comes first; then the lists by name, and the first that holds the
+        # address is the one recorded.
+        #
+        sources = proxy.deny_from.sources
+        lists = sorted({e for e in sources if isinstance(networks.get(e), BlocklistGroup)})
+        own = [entry for entry in sources if entry not in lists]
+        for name, entries in (
+            *([("deny-from", own)] if own else []),
+            *((f"deny-from/{entry}", [entry]) for entry in lists),
+        ):
+            acl = _acl_name(proxy.name, name.replace("/", "-"))
+            lines.extend(_address_acl(acl, fetch, entries, networks))
+            lines.extend(_verdict(f"{host} {acl}", name, proxy.deny_from.mode))
     lines.extend(_access_path_rules(proxy, host))
     rule_conditions = [
         _rule_condition(proxy, rule, index, host, fetch, networks)

@@ -50,6 +50,7 @@ from haprion import cluster_definition, crs, geo, safe_yaml, tls_policy, waf_sco
 from haprion.cluster_settings import ClusterSettings, Metrics
 from haprion.config import AbuseProtection, Vip
 from haprion.generate import (
+    BLOCKLISTS_DIRECTORY,
     NODE_CERTIFICATE_DIR,
     WAF_BASE,
     WAF_NAMED_LOGDATA,
@@ -3351,6 +3352,13 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
             ),
             ("closedall", "maintenance:\n  message: Åter snart\n"),
             ("observe", "deny_rules:\n  - name: watch\n    query: {contains: token}"),
+            *(
+                (
+                    f"lists{mode}",
+                    f"deny_from:\n  mode: {mode}\n  sources: [scanners, 203.0.113.9, botnets]\n",
+                )
+                for mode in ("deny", "log")
+            ),
             (
                 "blocking",
                 """deny_rules:
@@ -3379,6 +3387,7 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
             vips={"main": Vip(name="main", address="127.0.0.1")},
             default_vip="main",
             networks={"office": ("198.51.100.0/24",)},
+            blocklists=("botnets", "scanners"),
             ports={"http": cls.port},
             trusted_proxies=("127.0.0.1",),
             #
@@ -3398,9 +3407,18 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
         anchor = "    timeout client "
         window = "    http-after-response set-header X-Rule %[var(txn.rule)]\n" + anchor
         assert any(anchor in text for text in layer.configuration.values())
+        (root / "blocklists").mkdir()
+        for name, held in (
+            ("botnets", "203.0.113.0/28\n"),
+            ("scanners", "203.0.113.9\n203.0.113.10\n203.0.113.200\n"),
+        ):
+            (root / "blocklists" / f"{name}.lst").write_text(held)
         layer = GeneratedLayer(
             configuration={
-                name: text.replace(anchor, window) for name, text in layer.configuration.items()
+                name: text.replace(anchor, window).replace(
+                    BLOCKLISTS_DIRECTORY, str(root / "blocklists")
+                )
+                for name, text in layer.configuration.items()
             },
             certificate_lists=layer.certificate_lists,
             map_files=layer.map_files,
@@ -3706,6 +3724,22 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
 
     def test_a_visitor_no_rule_names_is_served_and_named_by_nothing(self) -> None:
         self.assertEqual(self.ask(), (200, ""))
+
+    def test_a_blocklist_names_itself_and_the_objects_own_addresses_do_not(self) -> None:
+        """26-12-25: `deny-from` alone left whoever looked to find out which list it was."""
+
+        for mode, status in (("deny", 403), ("log", 200)):
+            for visitor, name in (
+                ("203.0.113.9", "deny-from"),
+                ("203.0.113.10", "deny-from/botnets"),
+                ("203.0.113.200", "deny-from/scanners"),
+            ):
+                with self.subTest(mode=mode, visitor=visitor):
+                    self.assertEqual(
+                        self.ask(host=f"lists{mode}.example.com", visitor=visitor),
+                        (status, f"{name}:{mode}"),
+                    )
+            self.assertEqual(self.ask(host=f"lists{mode}.example.com"), (200, ""))
 
     def test_deny_from_refuses_the_forwarded_address_not_the_proxy(self) -> None:
         self.assertEqual(self.ask(visitor="203.0.113.9"), (403, "deny-from:deny"))

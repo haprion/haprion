@@ -258,7 +258,8 @@ def rule_label(name: str, short: bool = False, mode: str = "") -> str:
 def rule_setting(rule: str, editable: bool) -> tuple[str, str] | None:
     """The link from a log row to the setting its rule answers to (B550): label, and path below the object.
 
-    A form group is offered to whoever may change the object; *Blocked
+    A path that starts with `/` is a page of its own: a blocklist's, where the
+    address can be put under *Except* (26-12-25). A form group is offered to whoever may change the object; *Blocked
     addresses* is on the object page every role reads.
     """
 
@@ -267,6 +268,9 @@ def rule_setting(rule: str, editable: bool) -> tuple[str, str] | None:
         return ("Blocked addresses", "#blocked")
     if not group or not editable:
         return None
+    family, _, listed = rule.partition(":")[0].partition("/")
+    if family == "deny-from" and listed:
+        return ("Edit blocklist", f"/settings/blocklists/{listed}/edit")
     return (f"Edit {GROUPS[group].title}", f"/edit?open={group}")
 
 

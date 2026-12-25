@@ -1997,6 +1997,12 @@ class EveryRuleTheGeneratorNamesHasItsSetting(unittest.TestCase):
         self.assertEqual(group(""), "")
         self.assertEqual(group("admin-only:deny"), "access")
         self.assertEqual(group("deny-from:log"), "access")
+        self.assertEqual(group("deny-from/crowdsec:deny"), "access")
+        self.assertEqual(
+            rule_setting("deny-from/crowdsec:deny", True),
+            ("Edit blocklist", "/settings/blocklists/crowdsec/edit"),
+        )
+        self.assertIsNone(rule_setting("deny-from/crowdsec:deny", False))
         self.assertEqual(group("body-limit:deny"), "limits")
         self.assertEqual(group("crs:deny"), "waf")
         self.assertEqual(group(f"{WAF_INTERRUPTED}:deny"), "waf")

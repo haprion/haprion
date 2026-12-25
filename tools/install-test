@@ -5002,45 +5002,32 @@ def run_upgrade(
             return f"no migration ran: the schema stayed at {schema_before}"
         return f"the schema moved from {schema_before} to {schema_after}"
 
-    def the_manager_serves_after_it() -> str:
-        """The deploy takes HAProxy 3.5 on the nodes, and the manager follows only then (26-12-25)."""
-
+    def the_manager_serves_after_it() -> None:
         the_web_answers("the update")
         compatible("the update")
-        for role in (*NODES, "mgr"):
-            run.on(role, "rm -f /usr/sbin/policy-rc.d")
-
-        def manager_asks() -> str:
-            run.on("mgr", "systemctl start haprion-haproxy-branch.service")
-            _, said = run.on(
-                "mgr", "journalctl -u haprion-haproxy-branch.service --no-pager -o cat"
-            )
-            return said
-
-        run.on("mgr", "systemctl is-active haprion-haproxy-branch.timer")
-        said = manager_asks()
-        _, version = run.on("mgr", "haproxy -v | head -1")
-        if "version 3.4." not in version or f"waiting for {CLUSTER}'s" not in said:
-            raise Failed(f"the manager did not wait for the nodes: {version.strip()}\n{said}")
         output = run.deploy()
-        if "RESULT: OK" not in output or "still runs HAProxy" in output:
+        if "RESULT: OK" not in output:
             raise Failed(f"a deploy after the update did not succeed:\n{output}")
-        versions = [haproxy_moved(run, role) for role in NODES]
-        said = manager_asks()
-        try:
-            versions.append(haproxy_moved(run, "mgr"))
-        except Failed as failure:
-            raise Failed(f"{failure}\n{said}") from failure
         run.wait_for_one_holder()
         run.answers_on_the_vip()
-        return f"one deploy: HAProxy {', '.join(versions)}"
+
+    def manager_asks() -> str:
+        """The manager's own turn, as its timer gives it, and what it has said so far."""
+
+        run.on("mgr", "systemctl is-active haprion-haproxy-branch.timer")
+        run.on("mgr", "systemctl start haprion-haproxy-branch.service")
+        _, said = run.on("mgr", "journalctl -u haprion-haproxy-branch.service --no-pager -o cat")
+        return said
 
     def published_and_deployed() -> None:
         run.publish()
         run.deploy()
 
     def one_version_holds_the_update() -> str:
-        """What an update asks of an installation: one publish and one deploy.
+        """What an update asks of an installation on HAProxy 3.4: one publish and one deploy.
+
+        That deploy takes 3.5 on the nodes, and the manager follows by itself
+        and only then (26-12-25). Nobody runs apt a second time.
 
         The core is one from before the `chroot` line and has a change by hand
         waiting, which is what a real installation met (26-12-24): it took two
@@ -5052,8 +5039,20 @@ def run_upgrade(
             "mgr",
             f"sed -i '/^ *chroot /d' {core} && printf '\\n# install test: changed by hand\\n' >> {core}",
         )
+        waited = manager_asks()
+        _, version = run.on("mgr", "haproxy -v | head -1")
+        if "version 3.4." not in version or f"waiting for {CLUSTER}'s" not in waited:
+            raise Failed(f"the manager did not wait for the nodes: {version.strip()}\n{waited}")
         _, said = run.on("mgr", f"haprion-publish -c {CLUSTER} 'install test: the update'")
-        run.deploy()
+        output = run.deploy()
+        if "RESULT: OK" not in output or "still runs HAProxy" in output:
+            raise Failed(f"the deploy did not move the nodes to 3.5:\n{output}")
+        versions = [haproxy_moved(run, role) for role in NODES]
+        asked = manager_asks()
+        try:
+            versions.append(haproxy_moved(run, "mgr"))
+        except Failed as failure:
+            raise Failed(f"{failure}\n{asked}") from failure
         _, left = run.on("mgr", f"haprion-publish -c {CLUSTER} --regenerate --check")
         if "Publishing again would not change" not in left:
             raise Failed(f"the update was not all in the first version:\n{said}\n{left}")
@@ -5065,7 +5064,7 @@ def run_upgrade(
                 raise Failed(f"{role}: HAProxy 3.5 does not find the traffic log's socket")
         run.wait_for_one_holder()
         run.answers_on_the_vip()
-        return "nothing is left to publish"
+        return f"HAProxy {', '.join(versions)}, and nothing is left to publish"
 
     released: list[str] = []
 
@@ -5186,12 +5185,11 @@ def run_upgrade(
                 functools.partial(node_updated, role, new_node),
             )
             print(f"      {said}")
+        step("the manager serves, deploys, and the object answers", the_manager_serves_after_it)
         said = step(
-            "the manager serves, a deploy takes HAProxy 3.5, and the object answers",
-            the_manager_serves_after_it,
+            "one version and one deploy hold the update, HAProxy 3.5 with it",
+            one_version_holds_the_update,
         )
-        print(f"      {said}")
-        said = step("one version and one deploy hold the update", one_version_holds_the_update)
         print(f"      {said}")
         step(f"haprion-rollback to {before}'s interface and forward again", rolled_back_and_forward)
         said = step(

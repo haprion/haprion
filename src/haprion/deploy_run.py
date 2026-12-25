@@ -972,7 +972,7 @@ def _haproxy_branch_warning(
     warning = (
         f"{node_name} still runs HAProxy {haproxy_versions.upstream(node.haproxy_version)}; Haprion is "
         f"made for {haproxy_versions.BRANCH}. What kept it is said in {node_name}'s part of the "
-        "output, and its next deploy tries again"
+        "output"
     )
     writer.write(f"WARNING: {warning}\n")
     report.warnings.append(Message(code=HAPROXY_BELOW_FLOOR, message=warning, node=node_name))

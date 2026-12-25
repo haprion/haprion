@@ -665,7 +665,7 @@ ensure_haproxy() {
 #
 # On a node (`node`), only when the release in service has what the new branch
 # needs: HAProxy 3.5 finds the traffic log's socket by the release's `chroot`
-# line, which an older release may lack. The next deploy brings the line.
+# line, which an older release may lack. A new version of the cluster brings it.
 #
 # The new files are written before the old ones go, each in one move, so a run
 # cut short leaves apt with a source and the next run finishes. Non-zero when a
@@ -687,7 +687,7 @@ follow_haproxy_branch() {
         return 0
     fi
     if [[ "$role" == node ]] && ! release_takes_haproxy_branch; then
-        log "  waiting  HAProxy ${HAPROXY_BRANCH}: the repository is changed after the next deploy"
+        haproxy_waits_for_release
         return 0
     fi
     haproxy_repository "$HAPROXY_BRANCH" || return 0
@@ -764,7 +764,7 @@ move_haproxy_branch() {
     [[ ! -e "${APT_ROOT}/etc/apt/sources.list.d/haproxy-${HAPROXY_FLOOR%.*}.sources" ]] || return 0
     [[ -e "${APT_ROOT}/etc/apt/sources.list.d/haproxy-${HAPROXY_BRANCH}.sources" ]] || return 0
     if [[ "$role" == node ]] && ! release_takes_haproxy_branch; then
-        log "  waiting  HAProxy ${HAPROXY_BRANCH}: the release in service logs traffic and has no chroot line"
+        haproxy_waits_for_release
         haproxy_branch_back
         return 0
     fi
@@ -853,6 +853,10 @@ write_apt_file() {
     printf '%s\n' "$text" > "${path}.new" || return 1
     chmod 644 "${path}.new" || return 1
     mv -fT "${path}.new" "$path"
+}
+
+haproxy_waits_for_release() {
+    log "  waiting  HAProxy ${HAPROXY_BRANCH}: the version in service has no chroot line; publish the cluster again and deploy it"
 }
 
 # No release yet, one with a `chroot` line, or one that logs no traffic.

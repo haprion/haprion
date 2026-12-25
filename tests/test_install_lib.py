@@ -464,7 +464,7 @@ class TheRepositoryFollowsTheBranch(unittest.TestCase):
         before = self.files()
         code, output = self.follow("node")
         self.assertEqual((code, self.files()), (0, before), output)
-        self.assertIn("after the next deploy", output)
+        self.assertIn("publish the cluster again", output)
         self.serve(f"global\n    chroot /var/lib/haproxy\n{self.TRAFFIC}")
         code, output = self.follow("node")
         self.assertEqual((code, self.files()), (0, self.made(BRANCH)), output)

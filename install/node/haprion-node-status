@@ -681,7 +681,12 @@ def dns_counters() -> dict[str, Any] | None:
 DNS_CONFIG = Path("/etc/haproxy/current/dns/dnsdist.conf")
 DNS_TYPES = {"A": 1, "NS": 2, "SOA": 6, "MX": 15, "TXT": 16, "AAAA": 28}
 DNS_TCP_TIMEOUT = 2.0
-MAX_DNS_TCP_ASKED = 64
+#
+# So many are asked at a time, and none is begun after this many seconds: the
+# status is read every minute, and has a time of its own to answer in.
+#
+DNS_TCP_AT_ONCE = 64
+DNS_TCP_BUDGET = 6.0
 DNS_OBJECT = re.compile(r"^-- ([a-z][a-z0-9_-]*)$")
 DNS_NOT_OVER_TCP = "-- not asked over TCP"
 DNS_SERVER = re.compile(r"^newServer\(\{(.*)\}\)(?: -- looked up from (\S+))?$")
@@ -789,7 +794,7 @@ def dns_tcp_targets(text: str) -> list[dict[str, Any]]:
                     "must_resolve": "mustResolve=true" in found[1],
                 }
             )
-    return targets[:MAX_DNS_TCP_ASKED]
+    return targets
 
 
 def dns_over_tcp(vip_held: bool) -> list[dict[str, Any]] | None:
@@ -806,8 +811,11 @@ def dns_over_tcp(vip_held: bool) -> list[dict[str, Any]] | None:
     targets = [target for target in targets if vip_held or not target["source"]]
     if not targets:
         return []
+    until = time.monotonic() + DNS_TCP_BUDGET
 
-    def ask(target: dict[str, Any]) -> dict[str, Any]:
+    def ask(target: dict[str, Any]) -> dict[str, Any] | None:
+        if time.monotonic() > until:
+            return None
         rcode, problem = dns_ask_tcp(target, DNS_TCP_TIMEOUT, target["source"])
         if problem is None and target["must_resolve"] and rcode in DNS_UNRESOLVED:
             problem = DNS_UNRESOLVED[rcode]
@@ -817,8 +825,8 @@ def dns_over_tcp(vip_held: bool) -> list[dict[str, Any]] | None:
             "error": problem,
         }
 
-    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
-        return list(pool.map(ask, targets))
+    with ThreadPoolExecutor(max_workers=min(DNS_TCP_AT_ONCE, len(targets))) as pool:
+        return [row for row in pool.map(ask, targets) if row is not None]
 
 
 def read_dns_listener() -> dict[str, Any]:

@@ -426,6 +426,23 @@ class TheServersOverTcp(unittest.TestCase):
             ("resolvers", "127.0.0.1", ports[0]),
         )
 
+    def test_every_server_is_asked_however_many_there_are(self) -> None:
+        """26-12-25: the 65th and on were left out for good, and nothing said so."""
+
+        port = self.server()
+        self.written(port)
+        line = next(
+            each for each in self.config.read_text().splitlines() if each.startswith("newServer(")
+        )
+        self.config.write_text("-- resolvers\n" + f"{line}\n" * 70)
+        self.namespace["DNS_TCP_AT_ONCE"] = 8
+        self.assertEqual([row["ok"] for row in self.asked()], [True] * 70)
+        #
+        # One not begun in time is not said to be silent.
+        #
+        self.namespace["DNS_TCP_BUDGET"] = -1.0
+        self.assertEqual(self.asked(), [])
+
     def test_nxdomain_fails_where_the_object_says_so(self) -> None:
         port = self.server(rcode=3)
         self.written(port)

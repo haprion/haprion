@@ -1122,6 +1122,10 @@ def from_dns_over_tcp(
                         f" ({server.get('error') or 'no answer'})",
                         since=since,
                         link=f"/proxies/{row.cluster}/{obj}#servers" if obj else "/proxies",
+                        #
+                        # Two objects may ask the same server different things.
+                        #
+                        variant=obj,
                     )
                 )
     return items

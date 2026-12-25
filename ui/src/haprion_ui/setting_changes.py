@@ -432,9 +432,14 @@ def _exceptions(form: Form, field: str) -> dict[str, str]:
             paths = [str(path) for path in entry.get("paths") or ()]
             place = ", ".join((str(entry.get("field") or ""), *paths)).strip(", ")
             name = str(entry.get(EXCEPTIONS[field], ""))
-            found[f"{name} ({place})" if place else name] = ", ".join(
-                str(entry.get(note) or "") for note in ("by", "at", "reason")
-            )
+            notes = [str(entry.get(note) or "") for note in ("by", "at", "reason")]
+            #
+            # The first counter goes unsaid where the exception is alone on its
+            # rule and is said beside another: the same number, so no change.
+            #
+            if entry.get("counter") not in (None, 1):
+                notes.append(f"counter {entry['counter']}")
+            found[f"{name} ({place})" if place else name] = ", ".join(notes)
     return found
 
 

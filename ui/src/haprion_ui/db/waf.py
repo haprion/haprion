@@ -202,17 +202,15 @@ WAF_RULE_FIRST = 900000
 class CounterScope:
     """What one exception covers, as its counter is read (review 26-10-11).
 
-    Its counter's number is its place among the object's exceptions on the
-    same rule, so a number can pass to another exception when one is removed;
-    reading only within what this one covers - its field where it names one,
-    its paths where it names any - keeps another's matches off its row.
+    An exception keeps its counter's number, and a number left free by one that
+    was removed goes to the next one made (`waf_counter_numbers`); reading only
+    within what this one covers - its field where it names one, its paths where
+    it names any - keeps the earlier one's matches off its row.
 
     It is read from when the exception was made (`at`) where that is later than
     the window, so one that was edited, merged or put in another's place
     starts at 0. What stays is the counts' own grain: they are kept per hour,
-    so the hour it was made in counts whole, and a number that moved to an
-    exception made earlier still shows what an exception that went on that
-    number let through inside the overlap of the two scopes.
+    so the hour it was made in counts whole.
     """
 
     cluster: str

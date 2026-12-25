@@ -52,7 +52,6 @@ from haprion.config import AbuseProtection, Vip
 from haprion.generate import (
     NODE_CERTIFICATE_DIR,
     WAF_BASE,
-    WAF_COUNTER_SLOTS,
     WAF_NAMED_LOGDATA,
     WAF_RULES_AFTER_COUNTERS,
     WAF_RULES_BEFORE_COUNTERS,
@@ -66,7 +65,14 @@ from haprion.generate import (
     waf_unnamed_rules,
 )
 from haprion.path_lists import MAX_LISTS, Patterns, path_list
-from haprion.proxy_model import WAF_KEYED_FIELDS, Proxy, WafException, load_proxy
+from haprion.proxy_model import (
+    WAF_COUNTER_SLOTS,
+    WAF_KEYED_FIELDS,
+    ModelError,
+    Proxy,
+    WafException,
+    load_proxy,
+)
 from haprion.route_match import order_routes, redirect_target, rewrite, select
 from haprion.traffic_collector import _waf_row
 from tests import spawned
@@ -5674,6 +5680,49 @@ class EachExceptionHasACounter(unittest.TestCase):
         assert waf is not None
         self.assertEqual(waf_counter_ids(waf.exceptions)[-1], None)
         self.assertEqual(waf_counter_rule(842100), 942100)
+
+    def test_a_number_said_is_kept_and_the_others_take_the_first_free(self) -> None:
+        """26-12-25: the counter was the place in the list, so removing one exception
+        gave every later one on its rule another's counts, or none."""
+
+        written = self.counters(
+            "  exceptions:\n"
+            "    - {rule: 942100, field: 'ARGS:new'}\n"
+            "    - {rule: 942100, field: 'ARGS:b', counter: 2}\n"
+            "    - {rule: 942100, field: 'ARGS:c', counter: 1}\n"
+            "    - {rule: 942100, field: 'ARGS:d'}\n"
+        )
+        ids = [
+            (line.split('"id:', 1)[1].split(",", 1)[0], line.split(" ")[1])
+            for line in written
+            if '"id:' in line
+        ]
+        self.assertEqual(
+            ids,
+            [
+                ("542100", "ARGS:new"),
+                ("442100", "ARGS:b"),
+                ("342100", "ARGS:c"),
+                ("642100", "ARGS:d"),
+            ],
+        )
+
+    def test_a_number_outside_the_six_or_said_twice_is_refused(self) -> None:
+        for listed, why in (
+            ("    - {rule: 942100, counter: 7}\n", "counter must be 1 to 6"),
+            ("    - {rule: 942100, counter: 0}\n", "counter must be 1 to 6"),
+            ("    - {rule: 942100, counter: true}\n", "counter must be 1 to 6"),
+            (
+                "    - {rule: 942100, field: 'ARGS:a', counter: 2}\n"
+                "    - {rule: 942100, field: 'ARGS:b', counter: 2}\n",
+                "the same counter",
+            ),
+        ):
+            with self.subTest(listed=listed), self.assertRaisesRegex(ModelError, why):
+                self.counters("  exceptions:\n" + listed)
+        self.counters(
+            "  exceptions:\n    - {rule: 942100, counter: 2}\n    - {rule: 930120, counter: 2}\n"
+        )
 
     def test_a_chain_its_list_file_its_level_and_what_a_later_link_reads(self) -> None:
         written = self.counters("  exceptions:\n    - {rule: 930120}")

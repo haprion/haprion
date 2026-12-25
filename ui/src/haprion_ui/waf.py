@@ -391,6 +391,7 @@ def _exceptions_from(block: Mapping[str, Any]) -> tuple[ObjectException, ...]:
                     by=str(item.get("by", "") or ""),
                     at=str(item.get("at", "") or ""),
                     reason=str(item.get("reason", "") or ""),
+                    counter=item.get("counter") if isinstance(item.get("counter"), int) else None,
                 )
             )
     return tuple(found)
@@ -1634,7 +1635,14 @@ def _written(name: str, document: str, listed: list[Any], patch: str = "") -> st
         block[_list_key(patch)] = listed
     else:
         block.pop(_list_key(patch), None)
-    data["waf"] = block
+    #
+    # Again, so that one new to the list has a counter of its own.
+    #
+    rewritten = canonical_waf(block)
+    if rewritten is None:
+        data.pop("waf", None)
+    else:
+        data["waf"] = rewritten
     return dump_document(data)
 
 

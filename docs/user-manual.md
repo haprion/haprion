@@ -2796,6 +2796,7 @@ waf:
       reason: SQL examples in the docs  # optional: why, one line of at most 200 characters
       by: admin            # who made it, and when (the WAF page fills these in)
       at: 2026-10-03T09:10:00Z
+      counter: 2           # which of the rule's six counters is its own; the pages write it
   large_bodies: [/upload]  # optional: paths where a body past the buffer is expected
 ```
 
@@ -2974,16 +2975,18 @@ itself, as the installed rule set writes it, narrowed to the exception's field a
 scoring nothing. It counts every request the rule would have matched there, including requests that other
 rules refuse.
 
-- Up to six exceptions on the same rule in one object are counted. A seventh shows a dash.
+- Up to six exceptions on the same rule in one object are counted. A seventh shows a dash until one of the
+  six is removed.
+- An exception keeps its counter for as long as it is there, so removing another on the same rule does not
+  touch its figures. The number is the exception's `counter` in the YAML, 1 to 6. The pages write it; in a file
+  of your own, leave the numbers as they are, or leave them out to have the exceptions numbered in order.
 - An exception on a rule the installed rule set does not define shows a dash, and so does one still in a
   draft.
 - The counter is written when the cluster is published, so an exception counts from the publish that
   carries its counter.
 - What an exception shows starts when it was made or changed, so one that was edited, added to or put in
   another's place shows 0 and counts from there. The counts are kept per hour, so the hour it was made in
-  counts whole. The counter's number is the exception's place among those on its rule, so when one is
-  removed every one after it takes the number before it, and what the removed one let through in the hours
-  both cover shows on the next one's row too, within the next one's own part of the request and paths.
+  counts whole.
 
 **A body longer than the engine reads.** HAProxy hands the engine as much of the body as its buffer holds:
 about 15 kB of 16 kB (`tune.bufsize`). The rest would reach the backend unread, so an attack hidden after

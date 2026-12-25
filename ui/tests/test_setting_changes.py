@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import json
 import re
 import unittest
 from collections.abc import Iterator, Mapping
@@ -50,7 +51,8 @@ waf:
   application: wordpress
   virtual_patching: block
   exceptions:
-    - {rule: 942100, paths: [/search], by: admin, at: '2026-12-01T10:00:00Z', reason: Ours}
+    - {rule: 942100, paths: [/search], by: admin, at: '2026-12-01T10:00:00Z', reason: Ours,
+       counter: 2}
   patch_exceptions:
     - {patch: vpatch-CVE-2026-0001, by: admin, at: '2026-12-01T10:00:00Z', reason: Ours}
 routes:
@@ -162,6 +164,19 @@ class EveryFieldIsNamed(unittest.TestCase):
             if kind is not proxy_model.CertificateUse
         }
         self.assertEqual(model - said, set(), "say it in FULL, and see that the page names it")
+
+    def test_an_exception_beside_a_new_one_is_not_a_change(self) -> None:
+        """Its first counter is written down when another joins it on the rule (26-12-25)."""
+
+        entry = {"rule": 942100, "field": "ARGS:a", "by": "admin", "at": "2026-12-01T10:00:00Z"}
+        other = {**entry, "field": "ARGS:b", "counter": 2}
+        forms = [
+            {"waf_exceptions": json.dumps(listed)}
+            for listed in ([entry], [{**entry, "counter": 1}, other])
+        ]
+        alone, beside = (setting_changes._exceptions(form, "waf_exceptions") for form in forms)
+        self.assertEqual(alone["942100 (ARGS:a)"], beside["942100 (ARGS:a)"])
+        self.assertIn("counter 2", beside["942100 (ARGS:b)"])
 
     def test_whatever_is_taken_out_of_a_document_is_named(self) -> None:
         tried = 0

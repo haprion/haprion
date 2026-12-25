@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -59,6 +60,7 @@ from haprion.proxy_model import (
     dump_document,
     pool_written_by_hand,
     read_document,
+    waf_counter_numbers,
 )
 from haprion.tls_policy import DEFAULT_BACKEND_POLICY
 
@@ -1221,7 +1223,7 @@ def build_document(form: dict[str, object]) -> str:
     return dump_document(document)
 
 
-WAF_EXCEPTION_KEYS = ("rule", "field", "paths", "reason", "by", "at")
+WAF_EXCEPTION_KEYS = ("rule", "field", "paths", "reason", "by", "at", "counter")
 PATCH_EXCEPTION_KEYS = ("patch", "paths", "reason", "by", "at")
 
 
@@ -1258,6 +1260,34 @@ def canonical_waf_exception(value: Any, keys: tuple[str, ...] = WAF_EXCEPTION_KE
     return out
 
 
+def _with_counters(listed: list[Any]) -> list[Any]:
+    """The exceptions, each with the number of its counter where that is not plain (26-12-25).
+
+    An exception keeps its counter when another on the same rule is removed, so
+    the numbers are written down before anything is: every reader and writer of
+    the list comes through `canonical_waf`. One alone on its rule has the first
+    without saying so.
+    """
+
+    placed = [
+        place
+        for place, item in enumerate(listed)
+        if isinstance(item, Mapping)
+        and isinstance(item.get("rule"), int)
+        and (item.get("counter") is None or isinstance(item["counter"], int))
+    ]
+    rules = Counter(listed[place]["rule"] for place in placed)
+    numbers = waf_counter_numbers(
+        (listed[place]["rule"], listed[place].get("counter")) for place in placed
+    )
+    out = list(listed)
+    for place, number in zip(placed, numbers, strict=True):
+        rest = {key: item for key, item in listed[place].items() if key != "counter"}
+        said = number is not None and (number != 1 or rules[rest["rule"]] > 1)
+        out[place] = canonical_waf_exception({**rest, "counter": number} if said else rest)
+    return out
+
+
 def canonical_waf(value: Any) -> Any:
     """`waf` with every setting written out, as the form writes it, or None for none.
 
@@ -1278,7 +1308,7 @@ def canonical_waf(value: Any) -> Any:
     listed = value.get("exceptions", [])
     if isinstance(listed, list):
         if listed:
-            out["exceptions"] = [canonical_waf_exception(item) for item in listed]
+            out["exceptions"] = _with_counters([canonical_waf_exception(item) for item in listed])
     else:
         out["exceptions"] = listed
     large = value.get("large_bodies", [])

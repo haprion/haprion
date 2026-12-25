@@ -100,6 +100,7 @@ from haprion.proxy_model import (
     is_wildcard,
     path_is_every_path,
     server_name,
+    waf_counter_numbers,
     wildcard_expression,
     wildcard_matches,
 )
@@ -1071,11 +1072,11 @@ def _waf_exception_directives(exceptions: Sequence[WafException]) -> tuple[list[
 # logging and scoring nothing. Its ID is six digits, which the engine, the
 # collector and the tables all require, and unique within the object, which
 # the engine requires (a repeated ID stops it starting - measured 26-10-11):
-# (3 + slot) x 100000 + the rule's last five digits, the slot counting the
-# object's earlier exceptions on the same rule. Six per rule and object are
-# counted; 300000-899999 meets neither the rule set's 9xxxxx nor our 2xxxxx.
+# (3 + slot) x 100000 + the rule's last five digits, the slot being the
+# exception's own number on its rule less one (`waf_counter_numbers`). Six per
+# rule and object are counted (`WAF_COUNTER_SLOTS`); 300000-899999 meets neither
+# the rule set's 9xxxxx nor our 2xxxxx.
 #
-WAF_COUNTER_SLOTS = 6
 WAF_COUNTER_MESSAGE = "Allowed by exception"
 #
 # The rule files around the counters, together `*.conf` in its order: the
@@ -1099,15 +1100,11 @@ _FROM_FILE = re.compile(r"^(!?@(?:pmFromFile|pmf|ipMatchFromFile|ipMatchF)\s+)(.
 def waf_counter_ids(exceptions: Sequence[WafException]) -> tuple[int | None, ...]:
     """Each exception's counter ID in the engine, None past the slots (B273)."""
 
-    seen: Counter[int] = Counter()
-    ids: list[int | None] = []
-    for exception in exceptions:
-        slot = seen[exception.rule]
-        seen[exception.rule] += 1
-        ids.append(
-            (3 + slot) * 100000 + exception.rule % 100000 if slot < WAF_COUNTER_SLOTS else None
-        )
-    return tuple(ids)
+    numbers = waf_counter_numbers((e.rule, e.counter) for e in exceptions)
+    return tuple(
+        None if number is None else (2 + number) * 100000 + exception.rule % 100000
+        for exception, number in zip(exceptions, numbers, strict=True)
+    )
 
 
 def waf_counter_rule(counter: int) -> int:

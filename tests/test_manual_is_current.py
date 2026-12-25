@@ -53,15 +53,16 @@ class TheManualIsCurrent(unittest.TestCase):
             with self.subTest(said=said):
                 self.assertIn(said, limits)
 
-    def test_the_manual_says_a_moved_counter_number_and_the_parts_a_rule_reads(self) -> None:
+    def test_the_manual_says_an_exception_keeps_its_counter_and_the_parts_a_rule_reads(
+        self,
+    ) -> None:
         """O1-P3-2 and O1-P3-6: the corners the code has, in the present tense."""
 
         text = " ".join(MANUAL.read_text(encoding="utf-8").split())
         waf = text[text.index("## The WAF engine") : text.index("## Certificates")]
         for said in (
-            "every one after it takes the number before it, and what the removed one let through "
-            "in the hours both cover shows on the next one's row too, within the next one's own "
-            "part of the request and paths",
+            "An exception keeps its counter for as long as it is there, so removing another on the "
+            "same rule does not touch its figures.",
             "It reads at most the 500 busiest combinations of a part of the request and a path.",
             "the dialog says *At least N of M* instead: M is all the requests the counter saw, "
             "and N is what the choice keeps of the combinations read, so a lower bound",

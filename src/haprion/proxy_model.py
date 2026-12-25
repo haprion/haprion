@@ -26,6 +26,7 @@ import re
 import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any
@@ -1335,6 +1336,11 @@ class WafException:
     at: str = ""
     reason: str = ""
     """Why the traffic is let through, as whoever let it through wrote it."""
+    counter: int | None = dataclass_field(default=None, compare=False)
+    """Which of the rule's counters is its own, 1 to 6 (26-12-25); None takes the first free one.
+
+    Not part of what the exception is: two that differ in it let through the same.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -4072,9 +4078,51 @@ def waf_rule_refusal(rule: int) -> str:
     )
 
 
+#
+# How many exceptions on one rule an object counts (B273): the counters' IDs
+# have six digits, and the first is the slot (`generate.waf_counter_ids`).
+#
+WAF_COUNTER_SLOTS = 6
+
+
+def waf_counter_numbers(exceptions: Iterable[tuple[int, Any]]) -> tuple[int | None, ...]:
+    """Each exception's counter, 1 to 6 within its rule; None where the six are taken.
+
+    Given as (rule, the number it says). A number said is kept, so an exception
+    keeps its counts when another on its rule is removed; the first of two that
+    say the same keeps it. The others take the first number free, in order,
+    which is their place where nobody says one.
+    """
+
+    listed = list(exceptions)
+    taken: dict[int, set[int]] = {}
+    numbers: list[int | None] = []
+    for rule, said in listed:
+        used = taken.setdefault(rule, set())
+        mine = (
+            said
+            if isinstance(said, int)
+            and not isinstance(said, bool)
+            and 1 <= said <= WAF_COUNTER_SLOTS
+            and said not in used
+            else None
+        )
+        if mine is not None:
+            used.add(mine)
+        numbers.append(mine)
+    for place, (rule, _said) in enumerate(listed):
+        if numbers[place] is None:
+            used = taken[rule]
+            free = next((n for n in range(1, WAF_COUNTER_SLOTS + 1) if n not in used), None)
+            if free is not None:
+                used.add(free)
+            numbers[place] = free
+    return tuple(numbers)
+
+
 def _waf_exception(value: Any, location: str) -> WafException:
     data = _mapping(value, location)
-    _only_keys(data, {"rule", "field", "paths", "by", "at", "reason"}, location)
+    _only_keys(data, {"rule", "field", "paths", "by", "at", "reason", "counter"}, location)
     rule = data.get("rule")
     if isinstance(rule, bool) or not isinstance(rule, int) or rule not in WAF_RULE_IDS:
         raise ModelError(f"{location}.rule must be a CRS rule ID, 900000 to 999999")
@@ -4086,8 +4134,17 @@ def _waf_exception(value: Any, location: str) -> WafException:
         raise ModelError(f"{location}.field must be text such as ARGS:q")
     if field and (why := waf_field_refusal(field)):
         raise ModelError(f"{location}.field {why}")
+    counter = data.get("counter")
+    if counter is not None and (
+        isinstance(counter, bool)
+        or not isinstance(counter, int)
+        or not 1 <= counter <= WAF_COUNTER_SLOTS
+    ):
+        raise ModelError(f"{location}.counter must be 1 to {WAF_COUNTER_SLOTS}")
     paths, by, at, reason = _exception_scope(data, location)
-    return WafException(rule=rule, field=field, paths=paths, by=by, at=at, reason=reason)
+    return WafException(
+        rule=rule, field=field, paths=paths, by=by, at=at, reason=reason, counter=counter
+    )
 
 
 def _patch_exception(value: Any, location: str) -> PatchException:
@@ -4203,6 +4260,9 @@ def _waf(value: Any, location: str) -> Waf | None:
         raise ModelError(
             f"{location}.exceptions lets the same rule through on the same scope twice"
         )
+    numbered = [(e.rule, e.counter) for e in exceptions if e.counter is not None]
+    if len(set(numbered)) != len(numbered):
+        raise ModelError(f"{location}.exceptions gives two exceptions on one rule the same counter")
     listed = data.get("patch_exceptions", [])
     if not isinstance(listed, list) or len(listed) > MAX_WAF_EXCEPTIONS:
         raise ModelError(

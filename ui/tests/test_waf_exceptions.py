@@ -28,7 +28,7 @@ from haprion.proxy_model import (
 )
 
 from haprion_ui import editor as editor_module
-from haprion_ui import waf
+from haprion_ui import preview, waf
 from haprion_ui.db import CounterScope, WafCounted, WafCountedPart, WafCountedParts
 from tests.test_editor_page import SHOP, EditorTestCase
 from tests.test_waf_page import CATALOG, finding, objects
@@ -288,6 +288,80 @@ class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
     def test_an_object_without_the_engine_takes_none(self) -> None:
         with self.assertRaises(ValueError):
             waf.with_exception("shop", SHOP, exception(**NEW))
+
+
+class AnExceptionKeepsItsCounter(unittest.TestCase):
+    """26-12-25: the counter was the place in the list, so removing one exception left the
+    others on its rule showing 0, and they looked unused."""
+
+    THREE = (
+        exception(field="ARGS:a", **OLD),
+        exception(field="ARGS:b", **OLD),
+        exception(field="ARGS:c", **OLD),
+    )
+
+    def counters(self, text: str) -> dict[str, int]:
+        scopes = waf.counter_scopes({("alpha", "shop"): text}, {942100: object(), 941100: object()})
+        return {scope.field: scope.counter for scope in scopes}
+
+    def without(self, text: str, field: str) -> str:
+        return waf.without_exception("shop", text, rule=942100, field=field, paths=())
+
+    def test_removing_one_leaves_the_others_theirs(self) -> None:
+        before = self.counters(document(*self.THREE))
+        self.assertEqual(before, {"ARGS:a": 342100, "ARGS:b": 442100, "ARGS:c": 542100})
+
+        text = self.without(document(*self.THREE), "ARGS:a")
+        self.assertEqual(self.counters(text), {"ARGS:b": 442100, "ARGS:c": 542100})
+
+        text = self.without(text, "ARGS:b")
+        self.assertEqual(self.counters(text), {"ARGS:c": 542100})
+
+    def test_the_next_one_made_takes_the_number_left_free(self) -> None:
+        text = self.without(document(*self.THREE), "ARGS:b")
+        text = waf.with_exception("shop", text, exception(field="ARGS:d", **NEW))
+
+        self.assertEqual(
+            self.counters(text), {"ARGS:a": 342100, "ARGS:c": 542100, "ARGS:d": 442100}
+        )
+        self.assertEqual([item["counter"] for item in listed(text)], [1, 3, 2])
+
+    def test_one_put_back_beside_the_one_that_took_its_number_moves_nobody(self) -> None:
+        published = document(*self.THREE)
+        text = self.without(published, "ARGS:b")
+        text = waf.with_exception("shop", text, exception(field="ARGS:d", **NEW))
+        text = waf.restore_exception("shop", text, published, rule=942100, field="ARGS:b", paths=())
+
+        found = self.counters(text)
+        self.assertEqual((found["ARGS:a"], found["ARGS:c"]), (342100, 542100))
+        self.assertEqual(len(set(found.values())), 4)
+
+    def test_removing_and_putting_back_leaves_nothing_to_publish(self) -> None:
+        published = document(*self.THREE)
+        for field in ("ARGS:a", "ARGS:b", "ARGS:c"):
+            with self.subTest(field=field):
+                text = self.without(published, field)
+                self.assertEqual(
+                    waf.restore_exception(
+                        "shop", text, published, rule=942100, field=field, paths=()
+                    ),
+                    published,
+                )
+
+    def test_the_form_keeps_them_too(self) -> None:
+        fields = preview.waf_fields(yaml.safe_load(document(*self.THREE)))
+        left = waf.without_form_exception(fields["waf_exceptions"], 0)
+        block = preview.waf_block("block", "deny", "1", left)
+
+        self.assertIsNotNone(block)
+        self.assertEqual([item["counter"] for item in (block or {})["exceptions"]], [2, 3])
+
+    def test_one_alone_on_its_rule_says_no_number(self) -> None:
+        text = waf.with_exception(
+            "shop", document(exception(field="ARGS:a", **OLD)), exception(rule=941100, **NEW)
+        )
+
+        self.assertFalse([item for item in listed(text) if "counter" in item])
 
 
 class WhatEachChoiceOfAllowSays(unittest.TestCase):

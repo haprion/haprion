@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from stat import S_ISREG, S_ISSOCK
 from typing import Any
@@ -667,6 +668,159 @@ def dns_counters() -> dict[str, Any] | None:
     return parse_dns_metrics(text.decode("utf-8", errors="replace"))
 
 
+#
+# The dns servers' answers over TCP (26-12-25). dnsdist has one check per
+# server and it is over UDP, so a server or a firewall that no longer lets TCP
+# through shows nowhere, and only the long answers fail. The node asks dnsdist's
+# own question over TCP as well, of the servers and from the address its running
+# configuration names. It takes nothing out of use: the manager says it.
+#
+# The question and the judgement are `haprion-health-probe`'s, word for word (a
+# test holds the two equal): each script is installed on its own.
+#
+DNS_CONFIG = Path("/etc/haproxy/current/dns/dnsdist.conf")
+DNS_TYPES = {"A": 1, "NS": 2, "SOA": 6, "MX": 15, "TXT": 16, "AAAA": 28}
+DNS_TCP_TIMEOUT = 2.0
+MAX_DNS_TCP_ASKED = 64
+DNS_OBJECT = re.compile(r"^-- ([a-z][a-z0-9_-]*)$")
+DNS_NOT_OVER_TCP = "-- not asked over TCP"
+DNS_SERVER = re.compile(r"^newServer\(\{(.*)\}\)(?: -- looked up from (\S+))?$")
+DNS_FIELD = re.compile(r'(\w+)="([^"]*)"')
+DNS_UNRESOLVED = {3: "answered NXDOMAIN", 5: "answered REFUSED"}
+
+
+def dns_query(target: dict[str, Any]) -> tuple[bytes, bytes]:
+    """The query dnsdist's health check sends (2.1), and the question part of it.
+
+    RD set and no EDNS, class IN, with an ID of its own.
+    """
+
+    labels = [label for label in target["query_name"].rstrip(".").split(".") if label]
+    question = b"".join(bytes([len(label)]) + label.encode("ascii") for label in labels) + b"\0"
+    question += DNS_TYPES[target["query_type"]].to_bytes(2, "big") + (1).to_bytes(2, "big")
+    header = os.urandom(2) + (0x0100).to_bytes(2, "big") + (1).to_bytes(2, "big") + bytes(6)
+    return header + question, question
+
+
+def dns_judged(answer: bytes, question: bytes) -> tuple[int, str | None]:
+    """An answer's code, and why it does not count - None when it does.
+
+    It counts when it is a response, the question comes back unchanged and the
+    code is not SERVFAIL. The answer's records are never read or returned.
+    """
+
+    flags = int.from_bytes(answer[2:4], "big")
+    rcode = flags & 0x0F
+    if not flags & 0x8000:
+        return rcode, "the answer is not a response"
+    if answer[12 : 12 + len(question)].lower() != question.lower():
+        return rcode, "the answer is about another question"
+    if rcode == 2:
+        return rcode, "answered SERVFAIL"
+    return rcode, None
+
+
+def dns_ask_tcp(
+    target: dict[str, Any], timeout: float, source: str | None
+) -> tuple[int | None, str | None]:
+    """The same question over TCP (RFC 7766), and the answer judged the same way.
+
+    A connection alone proves nothing: a firewall may take one that no
+    resolver ever answers. Never raises; what went wrong is the sentence.
+    """
+
+    query, question = dns_query(target)
+    deadline = time.monotonic() + timeout
+    try:
+        with socket.create_connection(
+            (target["address"], target["port"]),
+            timeout=timeout,
+            source_address=(source, 0) if source else None,
+        ) as stream:
+            stream.sendall(len(query).to_bytes(2, "big") + query)
+            answer = b""
+            wanted = 2
+            while len(answer) < wanted:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError
+                stream.settimeout(left)
+                chunk = stream.recv(65536)
+                if not chunk:
+                    return None, "closed without an answer"
+                answer += chunk
+                if len(answer) >= 2:
+                    wanted = 2 + int.from_bytes(answer[:2], "big")
+    except TimeoutError:
+        return None, "no answer"
+    except OSError as error:
+        return None, (error.strerror or str(error)).lower()
+    answer = answer[2:wanted]
+    if len(answer) < 12 or answer[:2] != query[:2]:
+        return None, "the answer is about another question"
+    return dns_judged(answer, question)
+
+
+def dns_tcp_targets(text: str) -> list[dict[str, Any]]:
+    """The servers a configuration asks a question of, less those not to be asked over TCP."""
+
+    targets: list[dict[str, Any]] = []
+    name, skipped = "", False
+    for line in text.splitlines():
+        if found := DNS_OBJECT.match(line):
+            name, skipped = found[1], False
+        elif line == DNS_NOT_OVER_TCP:
+            skipped = True
+        elif (found := DNS_SERVER.match(line)) and not skipped:
+            fields = dict(DNS_FIELD.findall(found[1]))
+            address, _, port = fields.get("address", "").rpartition(":")
+            if fields.get("checkType") not in DNS_TYPES or not port.isdigit():
+                continue
+            targets.append(
+                {
+                    "object": name,
+                    "server": fields.get("name", ""),
+                    "host": found[2] or address.strip("[]"),
+                    "address": address.strip("[]"),
+                    "port": int(port),
+                    "query_name": fields.get("checkName", "."),
+                    "query_type": fields["checkType"],
+                    "source": fields.get("source"),
+                    "must_resolve": "mustResolve=true" in found[1],
+                }
+            )
+    return targets[:MAX_DNS_TCP_ASKED]
+
+
+def dns_over_tcp(vip_held: bool) -> list[dict[str, Any]] | None:
+    """What each dns server answers over TCP; None when the configuration cannot be read.
+
+    A server asked from a VIP's source address is asked by the node that holds
+    the VIP: the answer to the other node's question would not come back to it.
+    """
+
+    try:
+        targets = dns_tcp_targets(DNS_CONFIG.read_text())
+    except (OSError, UnicodeDecodeError):
+        return None
+    targets = [target for target in targets if vip_held or not target["source"]]
+    if not targets:
+        return []
+
+    def ask(target: dict[str, Any]) -> dict[str, Any]:
+        rcode, problem = dns_ask_tcp(target, DNS_TCP_TIMEOUT, target["source"])
+        if problem is None and target["must_resolve"] and rcode in DNS_UNRESOLVED:
+            problem = DNS_UNRESOLVED[rcode]
+        return {
+            **{key: target[key] for key in ("object", "server", "host", "port")},
+            "ok": problem is None,
+            "error": problem,
+        }
+
+    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+        return list(pool.map(ask, targets))
+
+
 def read_dns_listener() -> dict[str, Any]:
     active = service_active(DNS_UNIT)
     return {
@@ -677,6 +831,7 @@ def read_dns_listener() -> dict[str, Any]:
         # could not be read is never reported as one that counted nothing.
         #
         "counters": dns_counters() if active else None,
+        "tcp": dns_over_tcp(vip_owner is True) if active else None,
     }
 
 

@@ -1142,6 +1142,13 @@ NXDOMAIN and REFUSED* to take such a server out of the pool, for example one tha
 longer accepts questions from the nodes. Ask for a name that is always there: if it is removed from the
 zone, every server fails its check at once and the pool has none left.
 
+dnsdist's check is over UDP, and it alone decides whether a server is used. Long answers go over TCP, which a
+firewall can stop on its own. The nodes therefore ask the same question over TCP as well, each time their
+status is read. A server that is up but has not answered over TCP for three minutes is a warning in *Needs
+attention*; it stays in use. *Test health check* shows both answers. Untick *Also check over TCP*
+(`over_tcp: false` under `health`) for a server that is not meant to answer there. When the object leaves from
+a VIP's source address, only the node holding the VIP asks.
+
 **Who may ask.** *Reachable from* is who may ask; anybody else is answered REFUSED.
 
 What belongs to HAProxy - TLS, rate limits, deny lists, the WAF engine, maintenance, headers, advanced
@@ -5990,6 +5997,8 @@ box is not shown.
 - **A traffic log receiver** whose queue on the node has neither emptied nor shrunk for three minutes, or
   holds 10 000 lines or more - with the reason the node's rsyslog gave, when it gave one. One that dropped
   lines in the last hour is critical.
+- **A DNS server that answers over UDP but not over TCP**, for three minutes or more, as a warning, with the
+  node that asked and what went wrong ([DNS objects](#dns-objects)).
 - **The manager's own services**, judged by what they leave in the database:
   - the poller has not run its cycle for two poll intervals (at least five minutes), or never has -
     critical; `systemctl status haprion-poller` says why. This says the poller itself is stopped or stuck; each cluster is read on its own, so one

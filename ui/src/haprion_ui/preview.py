@@ -194,6 +194,7 @@ DEFAULTS = {
     "health_query_name": "",
     "health_query_type": "",
     "health_must_resolve": False,
+    "health_over_tcp": True,
     "health_interval": "",
     "health_fast_interval": "",
     "health_down_interval": "",
@@ -909,6 +910,8 @@ def _pool_document(
             health["query_type"] = text("health_query_type")
         if pool.get("health_must_resolve"):
             health["must_resolve"] = True
+        if not pool.get("health_over_tcp", True):
+            health["over_tcp"] = False
 
     backend: dict[str, object] = {
         "balance": text("balance"),
@@ -2627,6 +2630,7 @@ def _pool_fields(backend: Mapping[str, Any], backend_name: str) -> dict[str, Any
         "health_query_name": str(health.get("query_name", "") or ""),
         "health_query_type": str(health.get("query_type", "") or ""),
         "health_must_resolve": bool(health.get("must_resolve")),
+        "health_over_tcp": health.get("over_tcp") is not False,
         #
         # Empty when the object does not say, rather than filled in with the
         # default. The three carry HAProxy's own values when nobody writes

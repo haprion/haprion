@@ -135,6 +135,7 @@
             "haproxy_branch",
             "host_name",
             "traffic_stream",
+            "dns_tcp",
             "api_token",
             "regeneration",
             "handwritten",

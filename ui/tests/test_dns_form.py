@@ -81,6 +81,11 @@ class WritingADnsObject(unittest.TestCase):
         self.assertEqual(
             health(health_type="disabled", health_must_resolve=True), {"type": "disabled"}
         )
+        #
+        # Asked over TCP too unless the box is unticked, which is what is written.
+        #
+        self.assertNotIn("over_tcp", health(health_type="dns", health_over_tcp=True))
+        self.assertIs(health(health_type="dns", health_over_tcp=False)["over_tcp"], False)
 
     def test_hostnames_left_from_another_protocol_are_not_sent(self) -> None:
         """The field is hidden for dns, so its old text cannot refuse the object (26-10-06)."""
@@ -200,6 +205,7 @@ class OpeningADnsObject(unittest.TestCase):
                 health_query_name="example.com.",
                 health_query_type="A",
                 health_must_resolve=True,
+                health_over_tcp=False,
             )
         )
         form = form_from_document(written)

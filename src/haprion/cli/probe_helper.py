@@ -99,6 +99,11 @@ def _dns_question(
         raise HelperProtocolError(
             "a target's must_resolve must be true or false", exit_code=exit_codes.REFUSED
         )
+    over_tcp = entry.get("over_tcp", False)
+    if not isinstance(over_tcp, bool):
+        raise HelperProtocolError(
+            "a target's over_tcp must be true or false", exit_code=exit_codes.REFUSED
+        )
     #
     # A name that gives no single address raises `Unresolved`, which `main`
     # answers with an envelope: the sentence is the generator's, and the form
@@ -110,6 +115,7 @@ def _dns_question(
         "query_type": str(kind),
         "address": address,
         "must_resolve": must_resolve,
+        "over_tcp": over_tcp,
     }
 
 
@@ -457,6 +463,7 @@ def main(
                         "certificate": (
                             entry.certificate.as_dict() if entry.certificate is not None else None
                         ),
+                        **({"tcp": entry.tcp.as_dict()} if entry.tcp is not None else {}),
                     }
                     for entry in answer.results
                 ],

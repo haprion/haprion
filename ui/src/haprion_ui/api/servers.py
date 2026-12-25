@@ -188,6 +188,8 @@ def _result(
                             row.certificate.as_dict() if row.certificate is not None else None
                         ),
                         "verified": row.verified,
+                        # A dns server's answer over TCP; null where it was not asked.
+                        "tcp": row.tcp.as_dict() if row.tcp is not None else None,
                     }
                     for row in node.results
                 ],

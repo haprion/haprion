@@ -48,6 +48,16 @@
                     "status": { "type": ["integer", "null"] },
                     "error": { "type": ["string", "null"] },
                     "ms": { "type": ["integer", "null"], "minimum": 0 },
+                    "tcp": {
+                      "description": "What a dns server answered to the same question over TCP; absent when it was not asked.",
+                      "type": "object",
+                      "required": ["ok", "status", "error"],
+                      "properties": {
+                        "ok": { "type": "boolean" },
+                        "status": { "type": ["integer", "null"] },
+                        "error": { "type": ["string", "null"] }
+                      }
+                    },
                     "certificate": {
                       "description": "The certificate the server presented to the node over TLS (B496 nr 9); null without TLS, when the handshake failed, or from a node older than the field.",
                       "oneOf": [

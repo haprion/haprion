@@ -493,6 +493,7 @@ ALWAYS_SHOWN = (
     "health_query_name",
     "health_query_type",
     "health_must_resolve",
+    "health_over_tcp",
 )
 
 #

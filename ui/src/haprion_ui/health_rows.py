@@ -199,7 +199,11 @@ def health_rows(backend: BackendHealth | None, probe: ProbeReport | None) -> lis
                     node=report.node,
                     server=server,
                     up=entry.ok,
-                    tone="healthy" if entry.ok else "critical",
+                    tone="critical"
+                    if not entry.ok
+                    else "warning"
+                    if entry.tcp is not None and not entry.tcp.ok
+                    else "healthy",
                     state="UP" if entry.ok else "DOWN",
                     #
                     # A udp check that was not refused waited out its whole time

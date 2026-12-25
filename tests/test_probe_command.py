@@ -558,6 +558,7 @@ class ADnsTarget(HelperFixture):
             ({"query_name": 'x"y'}, "query_name"),
             ({"query_type": "ANY"}, "query_type"),
             ({"must_resolve": "yes"}, "must_resolve"),
+            ({"over_tcp": "yes"}, "over_tcp"),
         )
         for fields, said in refused:
             with self.subTest(fields=fields):
@@ -596,6 +597,34 @@ class ADnsTarget(HelperFixture):
                 )
         self.assertEqual(judged(0, True, must_resolve=True), (True, None))
         self.assertFalse(judged(2, False, must_resolve=True)[0])
+
+    def test_the_answer_over_tcp_comes_beside_and_is_held_to_the_same_rule(self) -> None:
+        """26-12-25: only a node that was asked says anything of TCP."""
+
+        asked: list[dict[str, object]] = []
+
+        def run(**fields: object) -> dict[str, object]:
+            tcp = {"ok": True, "status": 3, "error": None}
+            entry = {"host": "198.51.100.10", "port": 53, "ok": True, "status": 0, "tcp": tcp}
+
+            def ask(
+                node: Node, identity: DeployIdentity, body: bytes
+            ) -> subprocess.CompletedProcess[str]:
+                asked.append(json.loads(body)["targets"][0])
+                return answer([entry])
+
+            code, out, err = self.run_helper(
+                {"targets": [self.target(type="dns", port=53, over_tcp=True, **fields)]}, ask=ask
+            )
+            self.assertEqual(code, 0, err)
+            found: dict[str, object] = json.loads(out)["result"]["nodes"][0]["results"][0]
+            return found
+
+        self.assertEqual(run()["tcp"], {"ok": True, "status": 3, "error": None})
+        self.assertIs(asked[0]["over_tcp"], True)
+        strict = run(must_resolve=True)
+        self.assertEqual(strict["tcp"], {"ok": False, "status": 3, "error": "answered NXDOMAIN"})
+        self.assertIs(strict["ok"], True)
 
     def test_one_server_asked_twice_is_judged_by_each_question(self) -> None:
         targets = [

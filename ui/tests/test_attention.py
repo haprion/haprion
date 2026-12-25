@@ -943,6 +943,56 @@ class AQueueThatIsNotEmptied(unittest.TestCase):
         )
         self.assertEqual(self.reading(0, earlier)["nodes"][0]["forward_waiting_since"], {})
 
+    def test_a_dns_server_silent_over_tcp_is_a_row_after_three_minutes(self) -> None:
+        """26-12-25: one missed answer is not a fault, and a server that is down is not this one's."""
+
+        from haprion_ui.db import _with_dns_tcp_failing
+
+        def reading(ok: bool = False, status: str = "UP", *, answers: bool = True) -> Any:
+            tcp = {"object": "resolvers", "server": "ad/s1", "host": "ns1.example.com", "port": 53}
+            tcp |= {"ok": ok, "error": None if ok else "no answer"}
+            counters = {"servers": [{"pool": "ad", "server": "s1", "status": status}]}
+            listener = {"tcp": [tcp], "counters": counters}
+            node = {"name": "node-a", "status_ok": answers, "status": {"dns_listener": listener}}
+            return {"nodes": [node if answers else {**node, "status": None}]}
+
+        def after(minutes: int, result: Any, previous: Any) -> Any:
+            return _with_dns_tcp_failing(result, previous, self.NOW + timedelta(minutes=minutes))
+
+        def listed(minutes: int, result: Any) -> list[Any]:
+            row = SimpleNamespace(cluster="alpha", result=result)
+            now = self.NOW + timedelta(minutes=minutes)
+            return attention.from_dns_over_tcp([row], now=now)
+
+        first = after(0, reading(), None)
+        self.assertEqual(listed(0, first), [])
+        #
+        # Through a node that says nothing and a reading that failed.
+        #
+        third = after(4, reading(), after(2, {}, after(1, reading(answers=False), first)))
+        (item,) = listed(4, third)
+        self.assertEqual(
+            (item.kind, item.severity, item.subject, item.message, item.since, item.link),
+            (
+                "dns_tcp",
+                "warning",
+                "node-a → ns1.example.com:53",
+                "resolvers: answers over UDP but not over TCP (no answer)",
+                self.NOW,
+                "/proxies/alpha/resolvers#servers",
+            ),
+        )
+        self.assertEqual(
+            attention.from_dns_over_tcp(
+                [SimpleNamespace(cluster="alpha", result=third)], now=self.NOW, unread={"alpha"}
+            ),
+            [],
+        )
+        for name, result in (("answers", reading(ok=True)), ("down", reading(status="DOWN"))):
+            with self.subTest(name):
+                self.assertEqual(listed(9, after(9, result, third)), [])
+                self.assertNotIn("dns_tcp_failing_since", after(9, result, third)["nodes"][0])
+
     def test_a_queue_that_shrank_is_a_receiver_reached(self) -> None:
         """A far receiver always has lines on their way (review 26-10-12 F3)."""
 

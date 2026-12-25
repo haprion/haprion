@@ -12,12 +12,22 @@ the file through its group. That is measured on the first node.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
+
+from haprion import dnsdist_config
+from haprion.config import Vip
+from haprion.proxy_model import load_proxy
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install" / "node" / "haprion-pull-deploy"
 FUNCTIONS = ("validate_dns_candidate", "dns_listening", "sync_dns_listener")
@@ -253,6 +263,8 @@ class TheStatusReport(unittest.TestCase):
             "run": lambda *argv: subprocess.CompletedProcess(argv, dpkg[0], dpkg[1], ""),
             "service_active": lambda name: active,
             "dns_counters": counters,
+            "dns_over_tcp": lambda held: [{"asked_with_the_vip": held}],
+            "vip_owner": True,
         }
         exec(helper.group(0) + reader.group(0), namespace)  # noqa: S102 - the script's own functions
         reading = namespace["read_dns_listener"]
@@ -267,13 +279,15 @@ class TheStatusReport(unittest.TestCase):
                 "version": "2.1.2-1pdns.debian13",
                 "active": True,
                 "counters": {"uptime_sec": 9, "pools": [], "servers": []},
+                "tcp": [{"asked_with_the_vip": True}],
             },
         )
         self.assertEqual(self.asked, 1)
 
     def test_a_missing_package_reports_none(self) -> None:
         self.assertEqual(
-            self.report((1, ""), False), {"version": None, "active": False, "counters": None}
+            self.report((1, ""), False),
+            {"version": None, "active": False, "counters": None, "tcp": None},
         )
 
     def test_a_stopped_dnsdist_is_not_asked_for_its_counters(self) -> None:
@@ -282,6 +296,154 @@ class TheStatusReport(unittest.TestCase):
         report = self.report((0, "install ok installed\t2.1.2-1pdns.debian13"), False)
         self.assertIsNone(report["counters"])
         self.assertEqual(self.asked, 0)
+
+
+SHARED = ("dns_query", "dns_judged", "dns_ask_tcp")
+PROBE = STATUS.with_name("haprion-health-probe")
+
+
+def function(name: str, text: str) -> str:
+    found = re.search(rf"^def {name}\(.*?(?=^\S(?!\)))", text, re.DOTALL | re.MULTILINE)
+    assert found, f"{name} is no longer where the test extracts it from"
+    return found.group(0).rstrip()
+
+
+class TcpServer:
+    """A resolver over TCP: answers with a code, in pieces, or takes the connection and is silent."""
+
+    def __init__(self, mode: str = "answer", rcode: int = 0) -> None:
+        self.mode, self.rcode = mode, rcode
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.port = int(self.sock.getsockname()[1])
+        self.held: list[socket.socket] = []
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self) -> None:
+        while True:
+            try:
+                stream, _ = self.sock.accept()
+            except OSError:
+                return
+            self.held.append(stream)
+            query = stream.recv(4096)[2:]
+            if self.mode == "silent":
+                continue
+            if self.mode == "closes":
+                stream.close()
+                continue
+            answer = query[:2] + (0x8180 | self.rcode).to_bytes(2, "big") + query[4:]
+            sent = len(answer).to_bytes(2, "big") + answer
+            for start in range(0, len(sent), 7):
+                stream.sendall(sent[start : start + 7])
+
+    def close(self) -> None:
+        for stream in (self.sock, *self.held):
+            stream.close()
+
+
+class TheServersOverTcp(unittest.TestCase):
+    """26-12-25: dnsdist's check is over UDP alone; the node asks the same over TCP."""
+
+    def setUp(self) -> None:
+        text = STATUS.read_text()
+        section = re.search(
+            r"^DNS_CONFIG = .*?(?=^def read_dns_listener)", text, re.DOTALL | re.MULTILINE
+        )
+        assert section, "the TCP questions are no longer where the test extracts them from"
+        self.namespace: dict[str, Any] = {
+            "Any": Any, "Path": Path, "ThreadPoolExecutor": ThreadPoolExecutor,
+            "os": os, "re": re, "socket": socket, "time": time,
+        }  # fmt: skip
+        exec(section.group(0), self.namespace)  # noqa: S102 - the script's own functions
+        self.namespace["DNS_TCP_TIMEOUT"] = 0.3
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        self.config = directory / "dnsdist.conf"
+        self.namespace["DNS_CONFIG"] = self.config
+
+    def server(self, mode: str = "answer", rcode: int = 0) -> int:
+        server = TcpServer(mode, rcode)
+        self.addCleanup(server.close)
+        return server.port
+
+    def written(self, *ports: int, health: str = "", source: str | None = None) -> None:
+        """The configuration as the generator writes it, for servers on this machine."""
+
+        servers = "".join(f"      - {{host: 127.0.0.1, port: {port}}}\n" for port in ports)
+        proxy = load_proxy(
+            "resolvers",
+            (
+                "schema: 1\nname: resolvers\nlisten: {protocol: dns, port: 53}\nbackend: ad\n"
+                "backends:\n  ad:\n    balance: roundrobin\n"
+                f"    health: {{type: dns{health}}}\n    servers:\n{servers}"
+            ).encode(),
+        )
+        vip = Vip(name="main", address="192.0.2.53")
+        self.config.write_text(
+            dnsdist_config.render([(vip, proxy, source)], {}).files[dnsdist_config.FILE]
+        )
+
+    def asked(self, *, vip_held: bool = True) -> Any:
+        return self.namespace["dns_over_tcp"](vip_held)
+
+    def test_the_question_is_the_probe_s_word_for_word(self) -> None:
+        for name in SHARED:
+            with self.subTest(name):
+                self.assertEqual(
+                    function(name, STATUS.read_text()), function(name, PROBE.read_text())
+                )
+        types = [re.search(r"^DNS_TYPES = .*$", p.read_text(), re.M) for p in (STATUS, PROBE)]
+        assert types[0] and types[1]
+        self.assertEqual(types[0].group(0), types[1].group(0))
+        self.assertEqual(self.namespace["DNS_NOT_OVER_TCP"], dnsdist_config.NOT_OVER_TCP)
+
+    def test_each_server_says_what_it_answered(self) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as closed:
+            refused = int(closed.getsockname()[1])
+        ports = [
+            self.server(),
+            self.server(rcode=2),
+            self.server("silent"),
+            self.server("closes"),
+            refused,
+        ]
+        self.written(*ports)
+
+        rows = self.asked()
+
+        self.assertEqual(
+            [(row["server"], row["ok"], row["error"]) for row in rows],
+            [
+                ("ad/s1", True, None),
+                ("ad/s2", False, "answered SERVFAIL"),
+                ("ad/s3", False, "no answer"),
+                ("ad/s4", False, "closed without an answer"),
+                ("ad/s5", False, "connection refused"),
+            ],
+        )
+        self.assertEqual(
+            (rows[0]["object"], rows[0]["host"], rows[0]["port"]),
+            ("resolvers", "127.0.0.1", ports[0]),
+        )
+
+    def test_nxdomain_fails_where_the_object_says_so(self) -> None:
+        port = self.server(rcode=3)
+        self.written(port)
+        self.assertTrue(self.asked()[0]["ok"])
+        self.written(port, health=", must_resolve: true")
+        self.assertEqual(self.asked()[0]["error"], "answered NXDOMAIN")
+
+    def test_an_object_that_says_not_to_is_not_asked(self) -> None:
+        self.written(self.server("silent"), health=", over_tcp: false")
+        self.assertEqual(self.asked(), [])
+
+    def test_only_the_node_with_the_vip_asks_from_the_vip_s_source(self) -> None:
+        self.written(self.server(), source="127.0.0.1")
+        self.assertEqual(self.asked(vip_held=False), [])
+        self.assertTrue(self.asked(vip_held=True)[0]["ok"])
+
+    def test_no_configuration_is_not_no_servers(self) -> None:
+        self.assertIsNone(self.asked())
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@
             "description": "One row per server tried.",
             "items": {
               "type": "object",
-              "required": ["host", "port", "ok", "status", "error", "ms", "summary", "certificate", "verified"],
+              "required": ["host", "port", "ok", "status", "error", "ms", "summary", "certificate", "verified", "tcp"],
               "properties": {
                 "host": { "type": "string", "description": "Value. The server's host." },
                 "port": { "type": "integer", "description": "Value. The port tried." },
@@ -54,7 +54,18 @@
                   },
                   "additionalProperties": true
                 },
-                "verified": { "type": ["boolean", "null"], "description": "Value. Whether the pool holds the server's certificate to a CA; null for a check without TLS." }
+                "verified": { "type": ["boolean", "null"], "description": "Value. Whether the pool holds the server's certificate to a CA; null for a check without TLS." },
+                "tcp": {
+                  "type": ["object", "null"],
+                  "description": "Value. What the server answered to the same dns question over TCP; null where it was not asked.",
+                  "required": ["ok", "status", "error"],
+                  "properties": {
+                    "ok": { "type": "boolean", "description": "Value. Whether it gave a good answer over TCP." },
+                    "status": { "type": ["integer", "null"], "description": "Value. The response code; null where there was none." },
+                    "error": { "type": ["string", "null"], "description": "Text. Why the answer over TCP was not good; null where it was." }
+                  },
+                  "additionalProperties": true
+                }
               },
               "additionalProperties": true
             }

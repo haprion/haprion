@@ -254,6 +254,12 @@ def _check(health: Health) -> str:
 
 def _servers(proxy: Proxy, pool: Backend, source: str | None) -> list[str]:
     lines = []
+    #
+    # Read by the node's status script, which asks dnsdist's question over TCP
+    # too unless the object says not to (26-12-25).
+    #
+    if pool.health.type != "disabled" and not pool.health.over_tcp:
+        lines.append(NOT_OVER_TCP)
     for index, server in enumerate(pool.servers):
         named = not is_address(server.host)
         if named and not HOSTNAME.fullmatch(server.host):
@@ -344,6 +350,7 @@ def _webserver(scrapers: Sequence[str], nodes: Sequence[str]) -> list[str]:
 # What precedes a looked-up server's name in its comment.
 #
 NAMED = "looked up from "
+NOT_OVER_TCP = "-- not asked over TCP"
 
 
 def render(

@@ -37,7 +37,14 @@ from typing import Any
 from uuid import uuid4
 
 from haprion.check_policy import EffectiveCheck, effective_checks
-from haprion.health_probe import DEFAULT_TIMEOUT_MS, UDP_WAIT_MS, Certificate, read_certificate
+from haprion.health_probe import (
+    DEFAULT_TIMEOUT_MS,
+    UDP_WAIT_MS,
+    Certificate,
+    OverTcp,
+    read_certificate,
+    read_over_tcp,
+)
 from haprion.probe_socket import ProbeUnavailable, ask, build_request
 from haprion.proxy_model import (
     DEFAULT_EXPECT_STATUS,
@@ -63,6 +70,12 @@ MAX_TARGETS = 20
 # resolver tool name it.
 #
 RCODES = {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
+
+
+def _rcode(status: int) -> str:
+    return RCODES.get(status, f"code {status}")
+
+
 #
 # What a 400 to an http check that names no Host header adds (26-11-03). HAProxy
 # sends such a check as HTTP/1.0 with no headers at all, and a backend that
@@ -103,6 +116,11 @@ class Reached:
     certificate: Certificate | None = None
     verified: bool | None = None
     authority: str = ""
+    #
+    # A dns server's answer over TCP (26-12-25). UDP decides whether dnsdist
+    # uses the server, so `ok` is UDP's alone.
+    #
+    tcp: OverTcp | None = None
 
     @property
     def phrase(self) -> str:
@@ -116,14 +134,22 @@ class Reached:
         if self.udp and self.ok:
             return "not refused"
         if self.status is not None and self.dns:
-            return f"answered {RCODES.get(self.status, f'code {self.status}')}"
+            return f"answered {_rcode(self.status)}{self._over_tcp}"
         if self.status == 400 and self.hostless:
             return f"answered 400 · {NO_HOST_SENT}"
         if self.status is not None:
             return f"answered {self.status}"
         if self.error:
-            return self.error
+            return f"{self.error}{self._over_tcp}"
         return "answered" if self.asked else "connected"
+
+    @property
+    def _over_tcp(self) -> str:
+        if self.tcp is None:
+            return ""
+        if self.tcp.status is None:
+            return f" · over TCP {self.tcp.error or 'no answer'}"
+        return f" · over TCP {_rcode(self.tcp.status)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,6 +282,7 @@ def targets_from(checks: Sequence[EffectiveCheck]) -> list[dict[str, Any]]:
                     "query_name": check.query_name or "",
                     "query_type": check.query_type or "",
                     "must_resolve": check.must_resolve,
+                    "over_tcp": check.over_tcp,
                 }
                 if check.type == "dns"
                 else {}
@@ -369,6 +396,7 @@ def _read(payload: Any) -> tuple[str, tuple[NodeReport, ...]]:
                         error=str(row.get("error")) if row.get("error") else None,
                         ms=row.get("ms") if isinstance(row.get("ms"), int) else None,
                         certificate=read_certificate(row.get("certificate")),
+                        tcp=read_over_tcp(row.get("tcp")),
                     )
                     for row in (rows if isinstance(rows, list) else ())
                     if isinstance(row, Mapping)

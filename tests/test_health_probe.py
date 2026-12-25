@@ -701,6 +701,16 @@ class ADnsCheck(unittest.TestCase):
         self.assertEqual(query[2:4], b"\x01\x00", "RD set, nothing else")
         self.assertEqual(query[12:], b"\x07example\x03com\x00\x00\x06\x00\x01")
 
+    def test_the_same_question_over_tcp_is_answered_beside_and_decides_nothing(self) -> None:
+        """26-12-25: UDP answers, and nothing listens on TCP."""
+
+        silent = self.probe(DnsServer())
+        both = self.probe(DnsServer(), over_tcp=True)
+
+        self.assertNotIn("tcp", silent)
+        self.assertTrue(both["ok"])
+        self.assertEqual(both["tcp"], {"ok": False, "status": None, "error": "connection refused"})
+
     def test_nxdomain_and_refused_count_as_dnsdist_counts_them(self) -> None:
         for rcode in (3, 5):
             with self.subTest(rcode=rcode):

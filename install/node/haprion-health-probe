@@ -41,7 +41,7 @@ import stat
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import IO, Any, NoReturn
 
 
@@ -242,7 +242,7 @@ DNS_TYPES = {"A": 1, "NS": 2, "SOA": 6, "MX": 15, "TXT": 16, "AAAA": 28}
 RCODES = {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
 
 
-def dns_question(entry: dict[str, Any]) -> dict[str, str]:
+def dns_question(entry: dict[str, Any]) -> dict[str, Any]:
     """The question and the address it is asked of, refused unless each is exactly that."""
 
     name = entry.get("query_name")
@@ -262,7 +262,12 @@ def dns_question(entry: dict[str, Any]) -> dict[str, str]:
         ipaddress.ip_address(address)
     except ValueError:
         refuse("a dns target's address must be an IP address")
-    return {"query_name": name, "query_type": kind, "address": address}
+    return {
+        "query_name": name,
+        "query_type": kind,
+        "address": address,
+        "over_tcp": flag(entry, "over_tcp"),
+    }
 
 
 def server_host(entry: dict[str, Any]) -> str:
@@ -1110,36 +1115,26 @@ def ldap_bind(stream: socket.socket, timeout: float, deadline: float) -> None:
         raise Failed(f"anonymous bind refused (LDAP result {code})")
 
 
-def dns_ask(target: dict[str, Any], timeout: float, source: str | None) -> tuple[int, str | None]:
-    """One question, as dnsdist's health check asks it, and the answer's code.
+def dns_query(target: dict[str, Any]) -> tuple[bytes, bytes]:
+    """The query dnsdist's health check sends (2.1), and the question part of it.
 
-    dnsdist 2.1 (`dnsdist-healthchecks.cc`): a query with RD set and no EDNS,
-    over UDP, class IN; the answer counts when its ID matches, QR is set, the
-    question comes back unchanged and the code is not SERVFAIL. NXDOMAIN and
-    REFUSED count here; the manager fails them for an object that asks
-    `mustResolve`, from the code this returns. Anything else is a sentence.
-    The answer's records are never read or returned.
+    RD set and no EDNS, class IN, with an ID of its own.
     """
 
-    query_id = int.from_bytes(os.urandom(2), "big")
     labels = [label for label in target["query_name"].rstrip(".").split(".") if label]
     question = b"".join(bytes([len(label)]) + label.encode("ascii") for label in labels) + b"\0"
     question += DNS_TYPES[target["query_type"]].to_bytes(2, "big") + (1).to_bytes(2, "big")
-    header = query_id.to_bytes(2, "big") + (0x0100).to_bytes(2, "big") + (1).to_bytes(2, "big")
-    header += bytes(6)
-    family = socket.AF_INET6 if ":" in target["address"] else socket.AF_INET
-    sock = socket.socket(family, socket.SOCK_DGRAM)
-    try:
-        sock.settimeout(timeout)
-        if source:
-            sock.bind((source, 0))
-        sock.sendto(header + question, (target["address"], target["port"]))
-        while True:
-            answer, _sender = sock.recvfrom(4096)
-            if len(answer) >= 12 and int.from_bytes(answer[:2], "big") == query_id:
-                break
-    finally:
-        sock.close()
+    header = os.urandom(2) + (0x0100).to_bytes(2, "big") + (1).to_bytes(2, "big") + bytes(6)
+    return header + question, question
+
+
+def dns_judged(answer: bytes, question: bytes) -> tuple[int, str | None]:
+    """An answer's code, and why it does not count - None when it does.
+
+    It counts when it is a response, the question comes back unchanged and the
+    code is not SERVFAIL. The answer's records are never read or returned.
+    """
+
     flags = int.from_bytes(answer[2:4], "big")
     rcode = flags & 0x0F
     if not flags & 0x8000:
@@ -1149,6 +1144,73 @@ def dns_ask(target: dict[str, Any], timeout: float, source: str | None) -> tuple
     if rcode == 2:
         return rcode, "answered SERVFAIL"
     return rcode, None
+
+
+def dns_ask_tcp(
+    target: dict[str, Any], timeout: float, source: str | None
+) -> tuple[int | None, str | None]:
+    """The same question over TCP (RFC 7766), and the answer judged the same way.
+
+    A connection alone proves nothing: a firewall may take one that no
+    resolver ever answers. Never raises; what went wrong is the sentence.
+    """
+
+    query, question = dns_query(target)
+    deadline = time.monotonic() + timeout
+    try:
+        with socket.create_connection(
+            (target["address"], target["port"]),
+            timeout=timeout,
+            source_address=(source, 0) if source else None,
+        ) as stream:
+            stream.sendall(len(query).to_bytes(2, "big") + query)
+            answer = b""
+            wanted = 2
+            while len(answer) < wanted:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError
+                stream.settimeout(left)
+                chunk = stream.recv(65536)
+                if not chunk:
+                    return None, "closed without an answer"
+                answer += chunk
+                if len(answer) >= 2:
+                    wanted = 2 + int.from_bytes(answer[:2], "big")
+    except TimeoutError:
+        return None, "no answer"
+    except OSError as error:
+        return None, (error.strerror or str(error)).lower()
+    answer = answer[2:wanted]
+    if len(answer) < 12 or answer[:2] != query[:2]:
+        return None, "the answer is about another question"
+    return dns_judged(answer, question)
+
+
+def dns_ask(target: dict[str, Any], timeout: float, source: str | None) -> tuple[int, str | None]:
+    """One question over UDP, as dnsdist's health check asks it, and the answer's code.
+
+    dnsdist 2.1 (`dnsdist-healthchecks.cc`) judges the answer as `dns_judged`
+    does. NXDOMAIN and REFUSED count here; the manager fails them for an object
+    that asks `mustResolve`, from the code this returns. Anything else is a
+    sentence.
+    """
+
+    query, question = dns_query(target)
+    family = socket.AF_INET6 if ":" in target["address"] else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(timeout)
+        if source:
+            sock.bind((source, 0))
+        sock.sendto(query, (target["address"], target["port"]))
+        while True:
+            answer, _sender = sock.recvfrom(4096)
+            if len(answer) >= 12 and answer[:2] == query[:2]:
+                break
+    finally:
+        sock.close()
+    return dns_judged(answer, question)
 
 
 def udp_refused(target: dict[str, Any], timeout: float, source: str | None) -> str | None:
@@ -1200,6 +1262,7 @@ def probe(target: dict[str, Any], timeout_ms: int, source: str | None) -> dict[s
         "ms": 0,
     }
     stream: socket.socket | None = None
+    over_tcp: Future[Any] | None = None
     try:
         if target["type"] == "udp":
             problem = udp_refused(target, timeout, source)
@@ -1208,12 +1271,20 @@ def probe(target: dict[str, Any], timeout_ms: int, source: str | None) -> dict[s
             result["ms"] = int((time.monotonic() - started) * 1000)
             return result
         if target["type"] == "dns":
+            #
+            # Both at once, and TCP's answer beside UDP's: it is UDP that
+            # decides whether dnsdist uses the server.
+            #
+            if target["over_tcp"]:
+                asking = ThreadPoolExecutor(max_workers=1)
+                over_tcp = asking.submit(dns_ask_tcp, target, timeout, source)
+                asking.shutdown(wait=False)
             rcode, problem = dns_ask(target, timeout, source)
             result["status"] = rcode
             result["ok"] = problem is None
             result["error"] = problem
             result["ms"] = int((time.monotonic() - started) * 1000)
-            return result
+            return answered_over_tcp(result, over_tcp)
         if target["type"] == "http" and target["http2"]:
             result.update(http2_check(target, timeout_ms, source))
             result["ms"] = int((time.monotonic() - started) * 1000)
@@ -1282,6 +1353,15 @@ def probe(target: dict[str, Any], timeout_ms: int, source: str | None) -> dict[s
             with contextlib.suppress(OSError):
                 stream.close()
     result["ms"] = int((time.monotonic() - started) * 1000)
+    return answered_over_tcp(result, over_tcp)
+
+
+def answered_over_tcp(result: dict[str, Any], asked: Future[Any] | None) -> dict[str, Any]:
+    """The result with what the same question gave over TCP, where it was asked."""
+
+    if asked is not None:
+        rcode, problem = asked.result()
+        result["tcp"] = {"ok": problem is None, "status": rcode, "error": problem}
     return result
 
 

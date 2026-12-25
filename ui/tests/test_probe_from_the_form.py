@@ -20,7 +20,7 @@ from haprion.check_policy import EffectiveCheck, effective_checks
 from haprion.probe_socket import ProbeUnavailable
 from haprion.proxy_model import ModelError, load_proxy
 
-from haprion_ui.health_rows import UNREAD, UNVERIFIED, TlsLine, tls_line
+from haprion_ui.health_rows import UNREAD, UNVERIFIED, TlsLine, health_rows, tls_line
 from haprion_ui.preview import build_document
 from haprion_ui.probe import (
     MAX_TARGETS,
@@ -677,6 +677,7 @@ class ADnsObjectsCheck(unittest.TestCase):
             [
                 (t["host"], t["type"], t["query_name"], t["query_type"], t["must_resolve"])
                 for t in targets
+                if t["over_tcp"]
             ],
             [
                 ("ns1.example.com", "dns", "example.com.", "SOA", True),
@@ -715,6 +716,25 @@ class ADnsObjectsCheck(unittest.TestCase):
         self.assertEqual(rows[0].phrase, "answered NXDOMAIN")
         self.assertEqual(rows[1].phrase, "answered SERVFAIL")
         self.assertEqual(report.caveats, ())
+
+    def test_the_answer_over_tcp_is_said_beside_and_warns(self) -> None:
+        """26-12-25: UDP decides whether the server is up."""
+
+        def row(status: int | None, error: str | None) -> dict[str, object]:
+            udp = {"host": "ns1.example.com", "port": 53, "ok": True, "status": 0, "error": None}
+            return {**udp, "ms": 4, "tcp": {"ok": error is None, "status": status, "error": error}}
+
+        for answer, phrase, tone in (
+            (row(0, None), "answered NOERROR · over TCP NOERROR", "healthy"),
+            (row(None, "no answer"), "answered NOERROR · over TCP no answer", "warning"),
+            (row(2, "answered SERVFAIL"), "answered NOERROR · over TCP SERVFAIL", "warning"),
+        ):
+            node = {"node": "node-a", "reachable": True, "source_held": True, "results": [answer]}
+            report = run("alpha", self.dns(), CHOICES, call=lambda *a, n=node, **k: answered([n]))
+            with self.subTest(phrase):
+                self.assertEqual(report.nodes[0].results[0].phrase, phrase)
+                (shown,) = health_rows(None, report)
+                self.assertEqual((shown.tone, shown.state), (tone, "UP"))
 
 
 if __name__ == "__main__":

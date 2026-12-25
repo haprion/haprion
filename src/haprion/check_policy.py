@@ -111,6 +111,7 @@ class EffectiveCheck:
     query_name: str | None = None
     query_type: str | None = None
     must_resolve: bool = False
+    over_tcp: bool = False
 
     @property
     def runs(self) -> bool:
@@ -194,6 +195,7 @@ def effective_check(backend: Backend, server: Server) -> EffectiveCheck:
         query_name=health.query_name,
         query_type=health.query_type,
         must_resolve=health.must_resolve,
+        over_tcp=health.type == "dns" and health.over_tcp,
     )
 
 

@@ -467,6 +467,7 @@ class TheHealthCheck(HealthCheckCase):
                                 "summary": "answered 200",
                                 "certificate": None,
                                 "verified": None,
+                                "tcp": None,
                             },
                             {
                                 "host": "192.0.2.11",
@@ -478,6 +479,7 @@ class TheHealthCheck(HealthCheckCase):
                                 "summary": "answered 503",
                                 "certificate": None,
                                 "verified": None,
+                                "tcp": None,
                             },
                         ],
                     },

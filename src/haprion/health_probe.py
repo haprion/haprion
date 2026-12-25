@@ -129,6 +129,13 @@ class Target:
     the same rule.
     """
 
+    over_tcp: bool = False
+    """For a dns check, whether the node asks over TCP too (26-12-25).
+
+    A node on an older package does not know the field, and answers for UDP
+    alone.
+    """
+
     send: str = ""
     expect: str = ""
     helo: str = ""
@@ -185,6 +192,8 @@ class Target:
             request.update(
                 query_name=self.query_name, query_type=self.query_type, address=self.address
             )
+            if self.over_tcp:
+                request["over_tcp"] = True
         return request
 
 
@@ -215,6 +224,28 @@ class Certificate:
 
 
 @dataclass(frozen=True, slots=True)
+class OverTcp:
+    """What a dns server answered over TCP, beside the check's own answer over UDP."""
+
+    ok: bool
+    status: int | None
+    error: str | None
+
+    def as_dict(self) -> dict[str, object]:
+        return {"ok": self.ok, "status": self.status, "error": self.error}
+
+
+def read_over_tcp(value: object) -> OverTcp | None:
+    if not isinstance(value, Mapping):
+        return None
+    return OverTcp(
+        ok=value.get("ok") is True,
+        status=_count(value.get("status")),
+        error=_text(value.get("error")),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class Reached:
     """What one node said about one server."""
 
@@ -226,6 +257,8 @@ class Reached:
     ms: int | None
     certificate: Certificate | None = None
     """None for a check without TLS, a handshake that failed, or a node older than the field."""
+    tcp: OverTcp | None = None
+    """None for a check that is not dns, or not asked over TCP."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,6 +439,7 @@ def read_answer(node: str, completed: subprocess.CompletedProcess[str]) -> NodeA
                 error=_text(entry.get("error")),
                 ms=_count(entry.get("ms")),
                 certificate=read_certificate(entry.get("certificate")),
+                tcp=read_over_tcp(entry.get("tcp")),
             )
         )
     held = payload.get("source_held")
@@ -434,6 +468,10 @@ def _held_to(answer: NodeAnswer, targets: Sequence[Target]) -> NodeAnswer:
             if target.must_resolve and entry.ok and entry.status in UNRESOLVED_RCODES:
                 said = f"answered {UNRESOLVED_RCODES[entry.status]}"
                 entry = replace(entry, ok=False, error=said)
+            tcp = entry.tcp
+            if target.must_resolve and tcp and tcp.ok and tcp.status in UNRESOLVED_RCODES:
+                said = f"answered {UNRESOLVED_RCODES[tcp.status]}"
+                entry = replace(entry, tcp=replace(tcp, ok=False, error=said))
         results.append(entry)
     return replace(answer, results=tuple(results))
 

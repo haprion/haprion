@@ -29,7 +29,7 @@ from haprion import address_ranges, haproxy_versions, log_forwarding, vpatch_sto
 from haprion.cluster_status import traffic_stream_problem, traffic_stream_unguarded
 from haprion.node_package import short_version
 
-from haprion_ui import api_tokens, labels, moments
+from haprion_ui import api_tokens, dns_tcp, labels, moments
 from haprion_ui import jobs as jobs_module
 from haprion_ui.cluster_identity import card_link as cluster_card_link
 from haprion_ui.db import (
@@ -247,6 +247,7 @@ PAGES = {
     "cluster": "Dashboard",
     "reading": "Dashboard",
     "service": "Proxies",
+    "dns_tcp": "Proxies",
     "waf": "WAF logs",
     "backup": "Node backups",
     "logs": "Traffic logs",
@@ -1047,6 +1048,55 @@ def from_log_forwarding(
 
 
 #
+# One reading a minute: a few in a row, as a receiver's queue is given.
+#
+DNS_TCP_FAILING = FORWARD_WAITING
+
+
+def from_dns_over_tcp(
+    status_rows: Iterable[Any], *, now: datetime, unread: Collection[str] = ()
+) -> list[Item]:
+    """The dns servers that answer over UDP and not over TCP (26-12-25).
+
+    A warning: dnsdist goes on using the server, and most answers fit in UDP.
+    The long ones, which the client asks for again over TCP, are lost.
+    """
+
+    items: list[Item] = []
+    for row in status_rows:
+        result = row.result if isinstance(getattr(row, "result", None), Mapping) else {}
+        for entry in result.get("nodes") or () if row.cluster not in unread else ():
+            status = entry.get("status") if isinstance(entry, Mapping) else None
+            if not isinstance(status, Mapping) or not entry.get("status_ok"):
+                continue
+            stamps = entry.get("dns_tcp_failing_since")
+            for name, server in sorted(dns_tcp.failing(status).items()):
+                stamp = stamps.get(name) if isinstance(stamps, Mapping) else None
+                try:
+                    since = datetime.fromisoformat(str(stamp))
+                except ValueError:
+                    continue
+                if now - since < DNS_TCP_FAILING:
+                    continue
+                obj = str(server.get("object") or "")
+                items.append(
+                    Item(
+                        kind="dns_tcp",
+                        severity="warning",
+                        cluster=row.cluster,
+                        subject=_receiver_subject(
+                            str(entry.get("name", "")), f"{server.get('host')}:{server.get('port')}"
+                        ),
+                        message=f"{obj}: answers over UDP but not over TCP"
+                        f" ({server.get('error') or 'no answer'})",
+                        since=since,
+                        link=f"/proxies/{row.cluster}/{obj}#servers" if obj else "/proxies",
+                    )
+                )
+    return items
+
+
+#
 # How long a receiver may leave a newly written copy unfetched before it is a
 # row (B496, 10): a week, so a receiver that fetches weekly is never one.
 #
@@ -1830,7 +1880,7 @@ def unacknowledged(
 #
 READ_PER_CLUSTER = frozenset({"cluster", "service", "haproxy_branch"})
 READ_PER_NODE = frozenset(
-    {"node", "preparation", "node_package", "host_name", "forwarding", "traffic_stream"}
+    {"node", "preparation", "node_package", "host_name", "forwarding", "traffic_stream", "dns_tcp"}
 )
 
 

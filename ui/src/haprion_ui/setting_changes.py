@@ -230,6 +230,7 @@ WHILE: dict[str, Callable[[Form], bool]] = {
     "health_query_name": _DNS_CHECK,
     "health_query_type": _DNS_CHECK,
     "health_must_resolve": _DNS_CHECK,
+    "health_over_tcp": _DNS_CHECK,
     **dict.fromkeys(
         (
             "health_port",

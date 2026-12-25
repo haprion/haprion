@@ -783,6 +783,11 @@ class Health:
     # Off is dnsdist's own, where only SERVFAIL does.
     #
     must_resolve: bool = False
+    #
+    # Whether the nodes ask the question over TCP as well (26-12-25). dnsdist's
+    # own check is over UDP and decides alone whether the server is used.
+    #
+    over_tcp: bool = True
     interval: str = DEFAULT_INTERVAL
     #
     # HAProxy's `fastinter` and `downinter`: the interval while a server is on
@@ -1630,7 +1635,7 @@ def _server(value: Any, location: str) -> Server:
 _HTTP_ONLY = ("path", "host", "expect_status", "expect_body", "method")
 _TCP_ONLY = ("send", "expect")
 _SMTP_ONLY = ("helo",)
-_DNS_ONLY = ("query_name", "query_type", "must_resolve")
+_DNS_ONLY = ("query_name", "query_type", "must_resolve", "over_tcp")
 _TIMING = ("tls", "port", "interval", "fast_interval", "down_interval", "rise", "fall")
 #
 # What only some checks have a use for, and what each check HAProxy runs takes
@@ -1797,6 +1802,7 @@ def _dns_health(data: Mapping[str, Any], location: str) -> Health:
             else DEFAULT_QUERY_TYPE
         ),
         must_resolve=_boolean(data, "must_resolve", location, default=False),
+        over_tcp=_boolean(data, "over_tcp", location, default=True),
         interval=interval,
         rise=_count(data, "rise", location, DEFAULT_DNS_RISE),
         fall=_count(data, "fall", location, DEFAULT_DNS_FALL),

@@ -13,7 +13,7 @@ from psycopg import Connection, sql
 from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 
-from haprion_ui import search_index
+from haprion_ui import dns_tcp, search_index
 from haprion_ui.traffic_logs import like_pattern
 
 
@@ -322,6 +322,55 @@ def _with_forward_waiting(
     return {**result, "nodes": carried}
 
 
+def _with_dns_tcp_failing(
+    result: Mapping[str, Any], previous: Any, now: datetime
+) -> Mapping[str, Any]:
+    """Per node, since when each dns server that is up has not answered over TCP (26-12-25).
+
+    One missed answer is not a fault, so *Needs attention* waits for readings
+    in a row. Carried as `dns_tcp_failing_since`, as a log receiver's waiting
+    is: a node that said nothing keeps what it had, and a failed reading, which
+    has no node list, keeps every node's under `dns_tcp_failing_carried`. A
+    server dnsdist holds as down is out of use already, and is not timed.
+    """
+
+    before: dict[str, Mapping[str, Any]] = {}
+    if isinstance(previous, Mapping):
+        kept = previous.get("dns_tcp_failing_carried")
+        entries = previous.get("nodes")
+        before = {
+            str(name): since
+            for name, since in [
+                *(kept.items() if isinstance(kept, Mapping) else ()),
+                *(
+                    (node.get("name"), node.get("dns_tcp_failing_since"))
+                    for node in (entries if isinstance(entries, list) else ())
+                    if isinstance(node, Mapping)
+                ),
+            ]
+            if isinstance(since, Mapping) and since
+        }
+    nodes = result.get("nodes")
+    if not isinstance(nodes, list):
+        return {**result, "dns_tcp_failing_carried": before} if before else result
+    carried: list[Any] = []
+    for node in nodes:
+        earlier = before.get(str(node.get("name")), {}) if isinstance(node, Mapping) else {}
+        if not isinstance(node, Mapping):
+            carried.append(node)
+            continue
+        status = node.get("status")
+        if not node.get("status_ok") or not isinstance(status, Mapping):
+            since = dict(earlier)
+        else:
+            since = {
+                name: earlier[name] if isinstance(earlier.get(name), str) else now.isoformat()
+                for name in dns_tcp.failing(status)
+            }
+        carried.append({**node, "dns_tcp_failing_since": since} if since else node)
+    return {**result, "nodes": carried}
+
+
 def record_cluster_status(
     connection: Connection[Any],
     *,
@@ -358,6 +407,7 @@ def record_cluster_status(
         recent = previous[0] if previous and previous[1] else None
         result = _with_cpu_shares(result, recent)
         result = _with_forward_waiting(result, recent, datetime.now(UTC))
+        result = _with_dns_tcp_failing(result, recent, datetime.now(UTC))
         cursor.execute(
             "insert into cluster_status (cluster, outcome, result, warnings, error, poll_error) "
             "values (%(cluster)s, %(outcome)s, %(result)s, %(warnings)s, %(error)s, %(poll)s) "

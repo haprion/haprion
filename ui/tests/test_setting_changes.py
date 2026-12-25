@@ -74,7 +74,7 @@ backend: ns
 backends:
   ns:
     balance: leastOutstanding
-    health: {type: dns, must_resolve: true}
+    health: {type: dns, must_resolve: true, over_tcp: false}
     servers: [{host: ns.example.net, port: 53, address: 192.0.2.53}]
 """
 SITE = """\

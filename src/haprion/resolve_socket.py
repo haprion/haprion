@@ -81,8 +81,15 @@ def unresolved(hosts: list[str], *, path: str = SOCKET_PATH) -> list[str] | None
     the editor then says nothing about the names rather than something wrong.
     """
 
+    found = addresses(hosts, path=path)
+    return None if found is None else [host for host, address in found.items() if address is None]
+
+
+def addresses(hosts: list[str], *, path: str = SOCKET_PATH) -> dict[str, str | None] | None:
+    """One address of each name, None for a name that gives none; None as `unresolved` has it."""
+
     if not hosts:
-        return []
+        return {}
     request = {
         "schema_version": 1,
         "operation": "resolve",
@@ -101,10 +108,8 @@ def unresolved(hosts: list[str], *, path: str = SOCKET_PATH) -> list[str] | None
     names = result.get("names") if isinstance(result, dict) else None
     if not isinstance(names, list):
         return None
-    return [
-        str(entry["name"])
+    return {
+        entry["name"]: address if isinstance(address := entry.get("address"), str) else None
         for entry in names
-        if isinstance(entry, dict)
-        and isinstance(entry.get("name"), str)
-        and entry.get("address") is None
-    ]
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+    }

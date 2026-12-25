@@ -114,8 +114,35 @@ def lookups(
 ) -> Lookups:
     """The servers' names by this host's resolver, in the order they appear, within `seconds`."""
 
-    ask = resolve or resolves
-    every = names(proxies)
+    return _ask(names(proxies), resolve or resolves, seconds=seconds, clock=clock, threads=threads)
+
+
+def addresses(hosts: Sequence[str]) -> dict[str, str]:
+    """One address of each name that gives any, within a publish's time for lookups."""
+
+    found: dict[str, str] = {}
+
+    def ask(host: str) -> bool:
+        address = first_address(host)
+        if address is not None:
+            found[host] = address
+        return address is not None
+
+    _ask(hosts, ask)
+    #
+    # A copy: a lookup still waiting when the time was up may answer later.
+    #
+    return {host: found[host] for host in hosts if host in found}
+
+
+def _ask(
+    every: Sequence[str],
+    ask: Resolves,
+    *,
+    seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    threads: int = LOOKUP_THREADS,
+) -> Lookups:
     until = clock() + (LOOKUP_SECONDS if seconds is None else seconds)
     waiting: queue.SimpleQueue[str] = queue.SimpleQueue()
     for name in every:

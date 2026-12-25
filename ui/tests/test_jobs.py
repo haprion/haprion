@@ -838,6 +838,11 @@ class ANodeChangeThatWasNotPublished(unittest.TestCase):
             alone, result={"result": {"unresolved_servers": [], "unasked_servers": ["late.x"]}}
         )
         self.assertIn("1 server name was not looked up (late.x)", jobs.unresolved_note(late) or "")
+        own = {"unresolved_servers": [], "own_listener_servers": ["shop: The server is itself"]}
+        self.assertEqual(
+            jobs.unresolved_note(replace(alone, result={"result": own})),
+            "shop: The server is itself.",
+        )
 
     def test_a_great_many_unresolved_names_are_not_a_wall_of_text(self) -> None:
         names = [f"app-{number}.example.com" for number in range(300)]

@@ -1117,6 +1117,12 @@ def unresolved_note(job: Job) -> str | None:
         reached := [name for name in unasked if isinstance(name, str) and name]
     ):
         said.append(server_names.unasked_warning(reached))
+    #
+    # And the servers that are the proxy's own listener, whole sentences.
+    #
+    own = body.get("own_listener_servers") if isinstance(body, dict) else None
+    if isinstance(own, list):
+        said += [sentence for sentence in own if isinstance(sentence, str) and sentence]
     return ". ".join(said) + "." if said else None
 
 

@@ -730,6 +730,13 @@ the editor so the warning is seen, and `haprion-objects apply` prints it as a `W
 spends at most 10 seconds on the lookups; when the resolver is slower than that, the names it did not reach
 are one warning of their own, and the publish goes on.
 
+**The proxy's own address.** A server that is the VIP and port the proxy itself listens on sends the traffic
+back to HAProxy instead of to an application, and a TCP check of it still passes. The editor and the publish
+warn about it for HTTP, HTTPS and TCP proxies, whether the server is written as the address or as a name that
+points to it, and *Save* stays in the editor. When only some nodes resolve the name to the VIP, the editor
+names them. Another port on the VIP is another service and gives no warning. Nothing is refused, and
+`haprion-objects apply` prints a `WARNING:` line.
+
 ### A pool over TLS
 
 *Backend TLS* says how the pool is reached:

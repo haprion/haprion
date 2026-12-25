@@ -94,6 +94,11 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1, "maxLength": 253 }
         },
+        "own_listener_servers": {
+          "description": "The servers of the published objects that are the proxy's own VIP and port, so its traffic comes back to it, one sentence each; absent when none. A warning.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
         "unasked_servers": {
           "description": "B483: server names not looked up because the publish's time for lookups ran out; absent when none. A warning, as an unresolved name is.",
           "type": "array",

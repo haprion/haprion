@@ -46,6 +46,7 @@ from haprion_ui.api.caller import Caller, in_scope, needs
 from haprion_ui.editor_flow import (
     EditorState,
     editor_state,
+    own_listener_servers,
     save_object_change,
     save_removal,
     state_reading,
@@ -328,13 +329,15 @@ def checked_document(
     return document, preview
 
 
-def _check(request: Request, preview: Preview, name: str, text: str) -> dict[str, Any]:
-    """What the answer says of how the object fits its cluster, and which server names do not resolve."""
+def _check(state: EditorState, preview: Preview, name: str) -> dict[str, Any]:
+    """What the answer says of how the object fits its cluster, and what is wrong with its servers."""
 
-    del request
     warnings = []
     if _protocol_of(preview.document, name) != "dns":
-        warnings = unresolved_servers(name, preview.document)
+        warnings = [
+            *unresolved_servers(name, preview.document),
+            *own_listener_servers(state.choices, name, preview.document),
+        ]
     return {
         # None where the cluster is not described well enough to judge by.
         "fits": True if preview.beside_others else (False if preview.problem else None),
@@ -465,7 +468,7 @@ def object_create(
                 name,
                 changed=False,
                 removal=False,
-                check=_check(request, preview, name, text),
+                check=_check(state, preview, name),
             ),
             cluster=cluster,
             status=201,
@@ -500,9 +503,7 @@ def object_create(
     )
     response = answer(
         request,
-        _saved(
-            saved, name, changed=True, removal=False, check=_check(request, preview, name, text)
-        ),
+        _saved(saved, name, changed=True, removal=False, check=_check(state, preview, name)),
         cluster=cluster,
         status=201,
     )
@@ -567,7 +568,7 @@ def object_replace(
         saved.yaml if saved is not None and not saved.deleted else None,
         stored.document if stored else None,
     )
-    check = _check(request, preview, name, text)
+    check = _check(state, preview, name)
     if work.draft is not None:
         raise Refusal(
             409,

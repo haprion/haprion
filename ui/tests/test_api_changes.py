@@ -113,7 +113,11 @@ class ChangesTestCase(ApiTestCase, EditorTestCase):
             patch.start()
             self.addCleanup(patch.stop)
         # The manager's lookup service is no part of these.
-        for target, answer in (("lookup", "192.0.2.53"), ("unresolved", [])):
+        for target, answer in (
+            ("lookup", "192.0.2.53"),
+            ("unresolved", []),
+            ("addresses", {}),
+        ):
             patch = mock.patch(f"haprion.resolve_socket.{target}", return_value=answer)
             patch.start()
             self.addCleanup(patch.stop)

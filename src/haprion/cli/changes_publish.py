@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
@@ -29,6 +29,7 @@ from haprion import (
     geo,
     held_ports,
     managed_remake,
+    own_listener,
     server_names,
 )
 from haprion.candidate_validation import (
@@ -410,6 +411,28 @@ def _read(
                 **({"unasked_servers": found.unasked} if found.unasked else {}),
             }
 
+        def own_listeners(network_document: bytes, silent: Collection[str]) -> dict[str, list[str]]:
+            """The servers that are the proxy's own VIP and port, by the network this publishes."""
+
+            described = load_document(
+                network_document, ownership_vip=cluster.vip, location=network_location()
+            )
+            written = {
+                name: load_proxy(name, document)
+                for name, document in objects.items()
+                if document is not None
+            }
+            asked = [host for host in own_listener.names(written.values()) if host not in silent]
+            addresses = server_names.addresses(asked)
+            said = [
+                f"{name}: {sentence}"
+                for name, proxy in written.items()
+                for sentence in own_listener.warnings(
+                    proxy, described.vips, described.default_vip, addresses
+                )
+            ]
+            return {"own_listener_servers": said} if said else {}
+
         def on_retry() -> Mapping[str, Any]:
             #
             # A retry applies nothing, so nothing was looked up and nothing was
@@ -563,7 +586,10 @@ def _read(
             # Read once the objects have been accepted above.
             #
             if objects:
-                named.update(unresolved_servers())
+                looked_up = unresolved_servers()
+                named.update(looked_up)
+                silent = {name for names in looked_up.values() for name in names}
+                named.update(own_listeners(network_document, silent))
             return files
 
         return Change(

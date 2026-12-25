@@ -20,6 +20,8 @@ from unittest import mock
 from uuid import uuid4
 
 import yaml
+from haprion.cluster_status import ServerHealth
+from haprion.config import Vip
 from haprion.generate import GeneratorError, runtime_backends
 from haprion.health_probe import Certificate
 from haprion.proxy_model import ModelError, load_proxy
@@ -2222,6 +2224,57 @@ class SavingSaysSo(EditorTestCase):
         #
         self.assertIn('class="preview-notice notice-warning" data-unresolved', page.text)
         self.assertNotIn("data-unresolved", clean.text)
+
+    def test_a_server_that_is_the_proxy_itself_keeps_the_save_in_the_editor(self) -> None:
+        """26-12-25: the VIP and port the proxy listens on, as an address or a name."""
+
+        back = {"app.example.com": "192.0.2.20"}
+        with (
+            mock.patch("haprion.resolve_socket.unresolved", side_effect=lambda hosts: []),
+            mock.patch(
+                "haprion.resolve_socket.addresses",
+                side_effect=lambda hosts: {host: back.get(host) for host in hosts},
+            ),
+        ):
+            answer = self.save("/proxies/alpha/shop/edit", action="save", servers="192.0.2.20:80")
+            named = self.save(
+                "/proxies/alpha/shop/edit", action="check", servers="app.example.com:80"
+            )
+            other = self.save("/proxies/alpha/shop/edit", action="check", servers="192.0.2.20:8080")
+
+        self.assertEqual(answer.headers["location"], "/proxies/alpha/shop/edit?saved=1")
+        self.assertIn("data-own-listener", named.text)
+        self.assertIn("app.example.com:80 points to 192.0.2.20", named.text)
+        self.assertNotIn("data-own-listener", other.text)
+
+    def test_a_name_one_node_points_back_is_said_for_that_node(self) -> None:
+        """The nodes resolve for themselves; the manager's answer is not theirs."""
+
+        def node(name: str, address: str) -> health.NodeMembers:
+            member = ServerHealth("web", "s1", "UP", None, None, None, None, address=address)
+            return health.NodeMembers(name, (member,), said=True)
+
+        nodes = (node("node-a", "198.51.100.10"), node("node-b", "192.0.2.20"))
+        document = SHOP.replace("192.0.2.10", "app.example.com").replace("port: 8080", "port: 80")
+        choices = cast(
+            "editor_module.EditorCluster",
+            SimpleNamespace(vips={"main": Vip("main", "192.0.2.20")}, default_vip="main"),
+        )
+
+        def said(*addresses: str) -> list[str]:
+            reading = health.BackendHealth("web", nodes, None, addresses=addresses)
+            with mock.patch(
+                "haprion.resolve_socket.addresses",
+                side_effect=lambda hosts: dict.fromkeys(hosts, "198.51.100.10"),
+            ):
+                return editor_flow.own_listener_servers(choices, "shop", document, (reading,))
+
+        (sentence,) = said("app.example.com:80")
+        self.assertIn("points on node-b to 192.0.2.20", sentence)
+        #
+        # Not the servers the nodes run, so nothing is said of them.
+        #
+        self.assertEqual(said(), [])
 
     def test_a_renamed_object_s_unresolved_server_keeps_the_save_in_the_editor(self) -> None:
         """Code review 26-10-30 again, R14: the check read the document under the old

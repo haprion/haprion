@@ -23,6 +23,7 @@ from haprion import (
     check_policy,
     crs,
     dnsdist_config,
+    own_listener,
     proxy_model,
     resolve_socket,
     server_names,
@@ -468,6 +469,53 @@ def unresolved_servers(name: str, document: str) -> list[str]:
     return [server_names.warning(host) for host in missing]
 
 
+def own_listener_servers(
+    choices: editor_module.EditorCluster,
+    name: str,
+    document: str,
+    backends: Iterable[health.BackendHealth] = (),
+) -> list[str]:
+    """The servers that are the proxy's own VIP and port, as warnings (26-12-25).
+
+    Never a refusal, and silent where the lookup service cannot be asked, as
+    `unresolved_servers`. `backends` are the pools' newest readings: a name
+    only some nodes point back is said for those.
+    """
+
+    try:
+        proxy = load_proxy(name or "editor", document.encode())
+    except proxy_model.ModelError:
+        return []
+    asked = own_listener.names([proxy])
+    addresses = resolve_socket.addresses(asked) if asked else {}
+    return own_listener.warnings(
+        proxy,
+        choices.vips,
+        choices.default_vip,
+        addresses or {},
+        _addresses_by_node(proxy, backends) if asked else {},
+    )
+
+
+def _addresses_by_node(
+    proxy: proxy_model.Proxy, backends: Iterable[health.BackendHealth]
+) -> dict[str, dict[str, str]]:
+    """Per server name, the address each node sends to, where the nodes run these servers."""
+
+    found: dict[str, dict[str, str]] = {}
+    for reading in backends:
+        pool = proxy.backends.get(reading.backend)
+        if pool is None or len(reading.addresses) != len(pool.servers):
+            continue
+        runtime = {f"s{number}": server.host for number, server in enumerate(pool.servers, 1)}
+        for node in reading.nodes:
+            for member in node.members:
+                host = runtime.get(member.server)
+                if host is not None and member.address is not None:
+                    found.setdefault(host, {})[node.node] = member.address
+    return found
+
+
 def check_tls_mismatches(name: str, document: str) -> list[str]:
     """Where the check and the traffic disagree about TLS on one port (26-11-03).
 
@@ -774,6 +822,16 @@ def editor_page(
         if result.document and not dns_form
         else []
     )
+    own = (
+        own_listener_servers(
+            state.choices,
+            str(fields.get("name", "") or name),
+            result.document,
+            (backend, *pool_health.values()),
+        )
+        if result.document and not dns_form
+        else []
+    )
     mismatched = (
         check_tls_mismatches(str(fields.get("name", "") or name), result.document)
         if result.document and not dns_form
@@ -848,6 +906,7 @@ def editor_page(
             "syslog_offered": health.syslog_everywhere(status_rows, cluster=cluster),
             "check_protocols": preview_module.CHECK_PROTOCOLS,
             "unresolved_servers": unresolved,
+            "own_listener_servers": own,
             "check_tls_mismatches": mismatched,
             "covered_exceptions": covered,
             "unread_exceptions": unread,
@@ -1571,6 +1630,7 @@ def editor_submit(
         and form.fields().get("protocol") != "dns"
         and (
             unresolved_servers(object_id, result.document)
+            or own_listener_servers(state.choices, object_id, result.document)
             or check_tls_mismatches(object_id, result.document)
             or covered_exceptions(object_id, result.document)
             or unread_exceptions(object_id, result.document)

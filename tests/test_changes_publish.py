@@ -133,6 +133,31 @@ class ChangesPublishTests(ObjectsPublishFixture):
             self.assertEqual(published["result"]["unresolved_servers"], ["typo.example.com"])
             self.assertTrue((self.repo / "managed/proxies/shop.yaml").exists())
 
+    def test_a_server_that_is_the_proxy_s_own_listener_is_said_not_refused(self) -> None:
+        """26-12-25: the public address in place of the application's sends traffic round."""
+
+        with tempfile.TemporaryDirectory() as raw:
+            policy = self.runtime(Path(raw))
+            self.seed()
+            looping = proxy("shop", "shop.example.com", address="back.example.com").replace(
+                "port: 8080", "port: 80"
+            )
+            fine = proxy("console", "console.example.com", address="back.example.com").replace(
+                "web", "console"
+            )
+            with mock.patch(
+                "haprion.server_names.first_address", side_effect=lambda host: "192.0.2.20"
+            ):
+                code, published, err = self.publish(
+                    policy, self.changes(objects={"shop": looping, "console": fine})
+                )
+
+            self.assertEqual((code, err), (0, ""))
+            assert_contract("haprion-changes-publish", json.dumps(published))
+            (sentence,) = published["result"]["own_listener_servers"]
+            self.assertTrue(sentence.startswith("shop: The server back.example.com:80 points to"))
+            self.assertTrue((self.repo / "managed/proxies/shop.yaml").exists())
+
     def test_names_the_lookups_had_no_time_for_are_said_not_refused(self) -> None:
         """B483: the publish's time for lookups ran out; the names are a warning."""
 

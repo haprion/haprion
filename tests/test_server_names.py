@@ -151,6 +151,8 @@ class TheTerminalSaysIt(unittest.TestCase):
             {"version": 4, "hash": "a" * 40, "changed": True, "unresolved_servers": ["typo.x"]},
             {"version": 5, "hash": "b" * 40, "changed": True, "unresolved_servers": ["typo.x"]},
         ]
+        for version in versions:
+            version["own_listener_servers"] = ["shop: The server is itself"]
         summary = objects_apply._summary(plan, check=False, versions=versions)
         out = io.StringIO()
 
@@ -158,6 +160,7 @@ class TheTerminalSaysIt(unittest.TestCase):
 
         self.assertEqual(summary["unresolved_servers"], ["typo.x"])
         self.assertEqual(out.getvalue().count("WARNING: typo.x is not in DNS"), 1)
+        self.assertEqual(out.getvalue().count("WARNING: shop: The server is itself\n"), 1)
         self.assertNotIn("not looked up", out.getvalue())
 
     def test_the_names_not_looked_up_are_a_warning_once(self) -> None:

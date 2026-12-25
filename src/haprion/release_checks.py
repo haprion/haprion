@@ -2,8 +2,8 @@
 
 A release that HAProxy accepts can still be one the nodes serve wrongly: a core
 that allows fewer stick counters than the objects use, a core that chroots
-HAProxy away from the traffic log's socket, a core whose TLS defaults have
-drifted from the generator's. Three publishing loops and the regeneration read
+HAProxy away from the traffic log's socket, a core that limits the variables the
+rules decide by, a core whose TLS defaults have drifted from the generator's. Three publishing loops and the regeneration read
 asked these by hand, each with its own copy, and the copies drifted (a revert
 asked none of them). This is the one list.
 
@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 
-from haprion import tls_policy, traffic_stream
+from haprion import tls_policy, traffic_stream, variable_limits
 
 CORE = "core/haproxy.cfg"
 
@@ -40,6 +40,7 @@ type Check = Callable[..., str | None]
 BEFORE_THE_SANDBOX: tuple[tuple[str, Check], ...] = (
     ("stick_counters_short", tls_policy.stick_counters_problem),
     ("traffic_log_unreachable", traffic_stream.problem),
+    ("variables_limited", variable_limits.problem),
 )
 
 
@@ -72,7 +73,7 @@ def _run(
 def before_the_sandbox(
     files: Mapping[str, bytes], *, cluster: str, config_path: str
 ) -> Problem | None:
-    """Stick counters, then the traffic stream; the first that is wrong."""
+    """Stick counters, the traffic stream, then the variables; the first that is wrong."""
 
     return next(_run(BEFORE_THE_SANDBOX, files, cluster, config_path), None)
 

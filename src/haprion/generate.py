@@ -3906,7 +3906,8 @@ def _refusal(condition: str, name: str, status: int) -> list[str]:
     (measured on 3.4.11 and 3.5.2, 26-12-25).
 
     The name can only be there from that line: a request that met it earlier
-    was refused then.
+    was refused then. And it is always there: a limit on the variables' memory is
+    refused at the publish (`variable_limits`).
     """
 
     return [
@@ -4245,7 +4246,14 @@ def _access_rules(
                     exempt_forwarded,
                 )
             )
-        lines.extend(_verdict(" ".join(condition), rule.name, rule.mode, reads_request=True))
+        lines.extend(
+            _verdict(
+                " ".join(condition),
+                rule.name,
+                rule.mode,
+                reads_request=rule.path_match == "contains" or rule.query_contains is not None,
+            )
+        )
     if proxy.max_request_body is not None:
         #
         # `req.body_size` is the declared length, or what has arrived of a

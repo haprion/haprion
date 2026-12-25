@@ -811,7 +811,12 @@ class TheErrorCodeReachesThePage(LoginTestCase):
     def test_a_revert_shows_the_warnings_of_the_core_s_checks(self) -> None:
         """A revert is not refused for them (B443, D02), so the page is where they are said."""
 
-        for code in ("stick_counters_short", "traffic_log_unreachable", "tls_defaults_stale"):
+        for code in (
+            "stick_counters_short",
+            "traffic_log_unreachable",
+            "variables_limited",
+            "tls_defaults_stale",
+        ):
             with self.subTest(code=code):
                 said = {"warnings": [{"code": code, "message": "the core is behind"}]}
                 body = self.page(

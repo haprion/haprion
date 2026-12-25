@@ -2743,6 +2743,10 @@ maintenance (`stats socket /run/haproxy/manager.sock mode 600 level admin`). Bef
 a publish is refused, with the missing line, when it needs more counter slots than the core allows, or
 when an object blocks on a cluster whose core has no such socket.
 
+A core that limits the memory of HAProxy's variables (`tune.vars.global-max-size`, `proc`, `sess` or `txn`) is
+refused too. The access rules and the WAF keep what they read and decide in variables, and HAProxy drops one
+that does not fit without a word, so a request the rules refuse could be let through.
+
 **What the nodes report.** Each node reports its blocked addresses in its status (`blocked`): per object,
 how many, and the first 100 with the time left, read on the admin socket `/run/haproxy/manager.sock`. An
 address that both a deny rule and dynamic blocking hold is counted and listed once for each, with its own

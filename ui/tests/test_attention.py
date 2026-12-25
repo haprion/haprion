@@ -955,8 +955,15 @@ class AQueueThatIsNotEmptied(unittest.TestCase):
             answers: bool = True,
             host: str = "ns1.example.com",
             obj: str = "resolvers",
+            address: str = "192.0.2.53",
         ) -> Any:
-            tcp: dict[str, Any] = {"object": obj, "server": "ad/s1", "host": host, "port": 53}
+            tcp: dict[str, Any] = {
+                "object": obj,
+                "server": "ad/s1",
+                "host": host,
+                "port": 53,
+                "address": address,
+            }
             tcp |= {"ok": ok, "error": None if ok else "no answer"}
             counters = {"servers": [{"pool": "ad", "server": "s1", "status": status}]}
             listener = {"tcp": [tcp], "counters": counters}
@@ -999,8 +1006,8 @@ class AQueueThatIsNotEmptied(unittest.TestCase):
         # Another server in the same place in the pool has its own three
         # minutes, and another object that asks the same one its own row.
         #
-        moved = after(5, reading(host="ns2.example.com"), third)
-        self.assertEqual(listed(5, moved), [])
+        for new in (reading(host="ns2.example.com"), reading(address="192.0.2.54")):
+            self.assertEqual(listed(5, after(5, new, third)), [])
         (other,) = listed(9, after(9, reading(obj="guests"), third))
         self.assertNotEqual(other.key, item.key)
         for name, result in (("answers", reading(ok=True)), ("down", reading(status="DOWN"))):

@@ -422,7 +422,7 @@ class TheServersOverTcp(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            (rows[0]["object"], rows[0]["host"], rows[0]["port"]),
+            (rows[0]["object"], rows[0]["address"], rows[0]["port"]),
             ("resolvers", "127.0.0.1", ports[0]),
         )
 

@@ -57,11 +57,11 @@ def _public_web(sessions: tuple[int, int, int]) -> list[dict[str, Any]]:
 
 
 PACKAGES = {
-    "haproxy": "3.4.6-1ppa1~resolute",
+    "haproxy": "3.5.2-1ppa1~resolute",
     "keepalived": "2.3.4-1",
     "dnsdist": "2.1.10-1pdns.ubuntu26.04",
-    "waf_engine": "0.9.0-4",
-    "vpatch_engine": "0.9.0-4",
+    "waf_engine": "0.9.2-1",
+    "vpatch_engine": "0.9.2-1",
     "openssl": "3.5.5-1ubuntu3.10",
 }
 
@@ -70,8 +70,8 @@ PACKAGES = {
 # The haprion-node the manager's release carries, and the one service-b was
 # left on: an upgrade round that has not reached it yet (26-10-29).
 #
-NODE_PACKAGE = "0.99.6+git20261029120000.0123abcd4567"
-OLDER_NODE_PACKAGE = "0.99.5+git20261028210223.49d2aeb20207"
+NODE_PACKAGE = "1.5.1+git20261225093000.0123abcd4567"
+OLDER_NODE_PACKAGE = "1.5.0+git20261223181500.49d2aeb20207"
 
 
 def _node(
@@ -117,7 +117,7 @@ def _node(
             "release": {"version": version},
             "config_validation": {"valid": True},
             "stats_ok": True,
-            "runtime": {"version": "3.2", "uptime_sec": 272_400},
+            "runtime": {"version": "3.5.2", "uptime_sec": 272_400},
             "installation": {
                 "node_api": 1,
                 "scripts_current": True,
@@ -410,7 +410,9 @@ def _certificate(
         "fingerprint_sha256": sha256(identifier.encode("utf-8")).hexdigest(),
         "common_name": common_name,
         "sans": sans,
-        "not_before": (not_after - timedelta(days=90)).isoformat().replace("+00:00", "Z"),
+        "not_before": (not_after - timedelta(days=90 if lifecycle == "acme" else 365))
+        .isoformat()
+        .replace("+00:00", "Z"),
         "not_after": not_after.isoformat().replace("+00:00", "Z"),
         "issuer": "Demo Let's Encrypt" if lifecycle == "acme" else "Demo Internal CA",
         "lifecycle": lifecycle,
@@ -1140,10 +1142,10 @@ def regeneration_rows(now: datetime | None = None) -> tuple[ClusterRegeneration,
                 "fingerprint": "e" * 64,
                 "published_commit": f"{24:040d}",
                 "published_version": 24,
-                "installed_version": "0.99.11",
+                "installed_version": "1.5.1",
                 "managed": True,
                 "message": None,
-                "causes": [{"kind": "rule_set", "published": "4.25.1", "installed": "4.25.2"}],
+                "causes": [{"kind": "rule_set", "published": "4.25.2", "installed": "4.25.3"}],
                 "required": True,
                 "objects": [{"name": "public-web", "change": "changed", "parts": ["listener"]}],
                 "files_changed": 1,
@@ -1162,8 +1164,8 @@ def regeneration_rows(now: datetime | None = None) -> tuple[ClusterRegeneration,
                             "lines": [
                                 "@@ -41,7 +41,7 @@ frontend public-web",
                                 " bind 192.0.2.10:443 ssl crt-list /etc/haproxy/public-web.crtlist",
-                                "-    http-request set-var(txn.rule_set) str(4.25.1)",
-                                "+    http-request set-var(txn.rule_set) str(4.25.2)",
+                                "-    http-request set-var(txn.rule_set) str(4.25.2)",
+                                "+    http-request set-var(txn.rule_set) str(4.25.3)",
                                 " default_backend public-web",
                             ],
                         }
@@ -1183,7 +1185,7 @@ def regeneration_rows(now: datetime | None = None) -> tuple[ClusterRegeneration,
                 "fingerprint": "f" * 64,
                 "published_commit": f"{12:040d}",
                 "published_version": 12,
-                "installed_version": "0.99.11",
+                "installed_version": "1.5.1",
                 "managed": True,
                 "message": None,
                 "causes": [],

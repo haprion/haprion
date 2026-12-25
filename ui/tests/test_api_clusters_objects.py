@@ -110,7 +110,7 @@ class TheClusters(ReadingTestCase):
                         "holds_vip": True,
                         "release_version": 24,
                         "on_published_version": True,
-                        "haproxy_version": "3.2",
+                        "haproxy_version": "3.5.2",
                         "node_package_version": demo.NODE_PACKAGE,
                     },
                     {
@@ -121,7 +121,7 @@ class TheClusters(ReadingTestCase):
                         "holds_vip": False,
                         "release_version": 23,
                         "on_published_version": False,
-                        "haproxy_version": "3.2",
+                        "haproxy_version": "3.5.2",
                         "node_package_version": demo.OLDER_NODE_PACKAGE,
                     },
                 ],
@@ -138,7 +138,7 @@ class TheClusters(ReadingTestCase):
                 ],
             },
         )
-        self.assertIn("haprion-node 0.99.5", message)
+        self.assertIn("haprion-node 1.5.0", message)
 
     def test_the_time_of_the_reading_is_iso_8601_with_its_offset(self) -> None:
         rows = renamed(demo.status_rows())

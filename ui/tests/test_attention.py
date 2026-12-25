@@ -406,7 +406,7 @@ class EachKindComesAndGoes(unittest.TestCase):
     def test_a_node_on_another_node_package_than_the_managers_is_its_own_row(self) -> None:
         """26-10-29: which nodes an upgrade round has not reached yet."""
 
-        said = "haprion-node 0.99.5 (49d2aeb2) is installed; the manager's is 0.99.6 (0123abcd)"
+        said = "haprion-node 1.5.0 (49d2aeb2) is installed; the manager's is 1.5.1 (0123abcd)"
         items = attention.from_dashboard(
             [
                 cluster(
@@ -428,7 +428,7 @@ class EachKindComesAndGoes(unittest.TestCase):
 
     def test_a_node_on_an_older_waf_engine_is_its_own_row_beside_the_package_row(self) -> None:
         engine = "WAF engine 0.9.1-2 is installed; 0.9.1-3 is published - run sudo apt upgrade on the node"
-        package = "haprion-node is older than the manager's 0.99.6 (0123abcd)"
+        package = "haprion-node is older than the manager's 1.5.1 (0123abcd)"
         items = attention.from_dashboard(
             [
                 cluster(
@@ -1735,7 +1735,7 @@ class TheDashboardBox(LoginTestCase):
         client = self.client(replace(configuration(), demo_fixture=True, clusters=demo.CLUSTERS))
         self.sign_in(client)
         page = client.get("/").text
-        said = "haprion-node 0.99.5 (49d2aeb2) is installed; the manager&#39;s is 0.99.6 (0123abcd) - run sudo apt upgrade on the node"
+        said = "haprion-node 1.5.0 (49d2aeb2) is installed; the manager&#39;s is 1.5.1 (0123abcd) - run sudo apt upgrade on the node"
         self.assertEqual(page.count(f'<small class="warning-text" title="{said}">'), 1)
         self.assertIn("Older node package</small>", page)
         self.assertIn(f"service-b · {said}", page)

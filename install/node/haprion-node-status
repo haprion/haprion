@@ -1716,7 +1716,11 @@ def runtime_info() -> tuple[bool, dict[str, Any], int | None]:
         )
 
     except Exception:
-        return False, {"version": None, "uptime_sec": None, "shared_counters": None, "pid": None}, None
+        return (
+            False,
+            {"version": None, "uptime_sec": None, "shared_counters": None, "pid": None},
+            None,
+        )
 
 
 #

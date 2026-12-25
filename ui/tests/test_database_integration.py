@@ -10166,6 +10166,35 @@ class WhenAPoolWasLastAsked(unittest.TestCase):
         self.log((0, "192.0.2.77", "web", "s1", "--"))
         self.assertEqual(self.known("web", "log"), (0, 5, "192.0.2.5"))
 
+    def test_a_monitor_s_failed_check_does_not_take_the_visitor_s_place(self) -> None:
+        """0145: its answered checks are not in the log, the failed ones are."""
+
+        self.log((1, "192.0.2.1", "web", "s1", "--"), (2, "192.0.2.200", "web", "s1", "--"))
+        self.assertEqual(self.known("web", "log"), (1, 2, "192.0.2.200"), "nobody is named yet")
+        with self.connect("POLLER") as connection:
+            db.record_cluster_settings(
+                connection,
+                cluster=self.cluster,
+                outcome="done",
+                result={"not_logged_from": ["192.0.2.200/29", "2001:db8::/64"]},
+            )
+        self.log(
+            (3, "192.0.2.3", "web", "s1", "--"),
+            (4, "192.0.2.201", "web", "s1", "--"),
+            (5, "2001:db8::7", "web", "s1", "--"),
+            (5, "192.0.2.201", "watched", "s1", "--"),
+        )
+        self.assertEqual(self.known("web", "log"), (1, 3, "192.0.2.3"))
+        self.assertIsNone(self.known("watched", "log"))
+
+        # A reading that failed names nobody, and stops nothing.
+        with self.connect("POLLER") as connection:
+            db.record_cluster_settings(
+                connection, cluster=self.cluster, outcome="refused", result={}
+            )
+        self.log((6, "192.0.2.6", "web", "s1", "--"))
+        self.assertEqual(self.known("web", "log"), (1, 6, "192.0.2.6"))
+
     def test_the_time_stays_when_the_log_s_day_is_dropped(self) -> None:
         self.log((5, "192.0.2.5", "web", "s1", "--"))
         with self.connect("MIGRATION") as connection:
@@ -15559,6 +15588,10 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
     def test_a_dump_at_0143_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0144 empties a copy of the clusters' repositories; it grants nothing.
         self.restored_from("0143", grants_differ=None)
+
+    def test_a_dump_at_0144_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0145 writes a trigger's function again; it grants nothing.
+        self.restored_from("0144", grants_differ=None)
 
     def test_0144_has_every_version_s_diff_fetched_again(self) -> None:
         """Those kept before it hold no documents, and a kept diff is never replaced."""

@@ -12,6 +12,7 @@ same question with no choice to make (26-12-25).
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -29,6 +30,17 @@ from haprion_ui.proxies import ProxyView
 # time when the cluster sent no log.
 #
 SAME_REQUEST = timedelta(hours=1)
+
+#
+# In a cluster with addresses under *Not logged from*, a pool the counters saw
+# and the log did not was asked by a monitor - while the log arrives. The log is
+# taken at its word only when some visitor to some proxy of the cluster is in it
+# within this time; otherwise the counters count, monitors and all, so that a
+# log that stopped never makes a proxy in use look unused.
+#
+LOG_ARRIVES = timedelta(days=1)
+
+LOGGED = frozenset({"http", "https"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +67,49 @@ def last_request(pools: Iterable[Sequence[PoolRequest]]) -> LastRequest | None:
         return None
     at, client = max(found, key=lambda request: request[0], default=(None, None))
     return LastRequest(min(counted), at, client)
+
+
+@dataclass(frozen=True, slots=True)
+class Monitors:
+    """Whose requests are not a visitor's, in a cluster whose log arrives."""
+
+    networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
+    log_from: datetime
+    """The first request the cluster's log is known to hold."""
+
+    def names(self, client: str | None) -> bool:
+        try:
+            address = ipaddress.ip_address(client or "")
+        except ValueError:
+            return False
+        return any(address in network for network in self.networks)
+
+    def last_visit(self, pools: Iterable[Sequence[PoolRequest]]) -> LastRequest | None:
+        """The newest logged request of a proxy's pools; with none, since when there was none."""
+
+        readings = [reading for known in pools for reading in known]
+        if not readings:
+            return None
+        counted_from = min(reading.counted_from for reading in readings)
+        logged = _newest(readings, "log")
+        if logged is None:
+            return LastRequest(max(counted_from, self.log_from))
+        _, at, client = logged
+        # Kept from before the address was named: what came earlier is not known.
+        return LastRequest(at) if self.names(client) else LastRequest(counted_from, at, client)
+
+
+def monitors(
+    not_logged_from: Iterable[str],
+    pools: Mapping[str, Sequence[PoolRequest]],
+    now: datetime,
+) -> Monitors | None:
+    networks = tuple(ipaddress.ip_network(source, strict=False) for source in not_logged_from)
+    logged = [reading for known in pools.values() for reading in known if reading.source == "log"]
+    newest = _newest(logged, "log")
+    if not networks or newest is None or newest[1] < now - LOG_ARRIVES:
+        return None
+    return Monitors(networks, min(reading.counted_from for reading in logged))
 
 
 def _newest(
@@ -157,6 +212,7 @@ def view(
     asked: Mapping[str, Mapping[str, Sequence[PoolRequest]]],
     *,
     now: datetime,
+    not_logged_from: Mapping[str, Sequence[str]] | None = None,
     sort: str = TABLE.default,
     paging: Mapping[str, int] | None = None,
 ) -> tuple[Cluster, ...]:
@@ -166,10 +222,12 @@ def view(
             *stored.get(cluster, ()),
             *unmanaged.get(cluster, ()),
         ]
+        pools = asked.get(cluster, {})
+        watching = monitors((not_logged_from or {}).get(cluster, ()), pools, now)
         # By name first: what ties keeps it.
         rows = TABLE.ordered(
             sorted(
-                (_row(cluster, proxy, asked.get(cluster, {}), now) for proxy in listed),
+                (_row(cluster, proxy, pools, watching, now) for proxy in listed),
                 key=lambda row: row.name.casefold(),
             ),
             sort,
@@ -185,10 +243,17 @@ def _row(
     cluster: str,
     proxy: ObjectView | ProxyView,
     pools: Mapping[str, Sequence[PoolRequest]],
+    watching: Monitors | None,
     now: datetime,
 ) -> Row:
     names = proxy.runtime_backends if isinstance(proxy, ObjectView) else proxy.backends
-    known = last_request(pools[name] for name in names or () if name in pools)
+    own = [pools[name] for name in names or () if name in pools]
+    #
+    # Only what Haprion generates for http and https is in the log: a tcp proxy
+    # and one written by hand have the counters alone.
+    #
+    logged = isinstance(proxy, ObjectView) and proxy.protocol in LOGGED
+    known = watching.last_visit(own) if watching and logged else last_request(own)
     return Row(
         name=proxy.name,
         href=f"/proxies/{cluster}/{proxy.name}",

@@ -2634,11 +2634,13 @@ What counts as a request:
   maintenance page. A proxy that has been in maintenance for long therefore looks unused, also when somebody asks
   for it;
 - not a health check;
-- one from a monitoring system does count, also when the proxy does not log it. A proxy that is watched through
-  its address therefore always looks used.
+- not one from an address under *Not logged from* in the cluster's settings, on an http or https proxy. Put your
+  monitoring system there, or a proxy that it asks through its address always looks used. On a tcp, dns or syslog
+  proxy it counts.
 
 *From* is a dash where the visitor is not in the [traffic log](#traffic-logs-and-metrics): for tcp, dns and syslog
-proxies, for a visitor under *Not logged from*, and in a cluster that does not send its log.
+proxies, and in a cluster that does not send its log. In a cluster whose log has shown no visitor at all for a day,
+the addresses under *Not logged from* count again, so that a log that stopped does not make a proxy look unused.
 
 The time is kept for good, also after the log's own days are removed, and a renamed pool keeps it.
 

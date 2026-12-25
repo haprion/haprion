@@ -592,6 +592,10 @@ def build_router(config: Config) -> APIRouter:
                 view.cluster: db.read_pool_requests(connection, cluster=view.cluster)
                 for view in clusters
             }
+            not_logged_from = {
+                row.cluster: [str(source) for source in row.result.get("not_logged_from") or ()]
+                for row in db.cluster_settings(connection)
+            }
         sort, chosen = last_requests.TABLE.chosen(request)
         paging = proxies.pages_asked(request.query_params)
         response = TEMPLATES.TemplateResponse(
@@ -610,6 +614,7 @@ def build_router(config: Config) -> APIRouter:
                     unmanaged,
                     asked,
                     now=datetime.now(UTC),
+                    not_logged_from=not_logged_from,
                     sort=sort,
                     paging=paging,
                 ),

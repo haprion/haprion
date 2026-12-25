@@ -71,7 +71,6 @@ HOW: dict[tuple[str, str], str] = {
     ("pages/dashboard.py", "who"): "filter",
     ("pages/profiles.py", "removed"): "looked up",
     ("pages/proxies.py", "blocked"): "looked up",
-    ("pages/proxies.py", "days"): "choice",
     ("pages/proxies.py", "discarded"): "looked up",
     ("pages/proxies.py", "focus"): "looked up",
     ("pages/proxies.py", "from"): "looked up",

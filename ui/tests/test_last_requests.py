@@ -8,8 +8,9 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest import TestCase, mock
 
-from haprion_ui import last_requests, proxies
+from haprion_ui import last_requests, objects, proxies
 from haprion_ui.db import ClusterObjects, PoolRequest, ReviewView
+from haprion_ui.db.clusters import ClusterSettingsRow
 from haprion_ui.proxies import ProxyView
 from tests.test_editor_page import OBJECTS, EditorTestCase
 from tests.test_protection_review_page import inventory
@@ -154,9 +155,85 @@ class TheList(TestCase):
         self.assertEqual(seen([], {}).detail, "No proxies")
 
 
+class AMonitorIsNotAVisitor(EditorTestCase):
+    """An address under *Not logged from*: its checks are not what a proxy is used for."""
+
+    MONITOR = "192.0.2.200"
+
+    def row(
+        self,
+        pools: Mapping[str, Sequence[PoolRequest]],
+        *,
+        protocol: str = "https",
+        named: Sequence[str] = ("192.0.2.200/29",),
+    ) -> last_requests.Row:
+        entry = {**OBJECTS.result["objects"][0], "runtime_backends": ["web"]}
+        reading = replace(OBJECTS, result={**OBJECTS.result, "objects": [entry]})
+        (shop,) = objects.cluster_object_views(reading)
+        ((row,),) = [
+            cluster.rows
+            for cluster in last_requests.view(
+                [("alpha", 0, "healthy")],
+                {"alpha": [replace(shop, protocol=protocol)]},
+                {},
+                {"alpha": pools},
+                now=NOW,
+                not_logged_from={"alpha": named},
+            )
+        ]
+        return row
+
+    def test_the_last_visitor_stands_though_the_counters_see_the_monitor(self) -> None:
+        pools = {"web": (log(40), counter(0)), "other": (log(0.2),)}
+
+        self.assertEqual(self.row(pools).last, "40 days ago")
+        self.assertEqual(
+            self.row(pools).known, last_requests.LastRequest(START, ago(40), "198.51.100.23")
+        )
+        self.assertEqual(self.row(pools, named=()).last, "Today")
+
+    def test_a_proxy_only_a_monitor_asks_has_none_since_the_log_began(self) -> None:
+        began = PoolRequest("log", ago(60), None, ago(0.2), "198.51.100.9")
+
+        self.assertEqual(
+            self.row({"web": (counter(0),), "other": (began,)}).known,
+            last_requests.LastRequest(ago(60)),
+        )
+
+    def test_a_monitor_kept_from_before_it_was_named_says_since_when(self) -> None:
+        pools = {"web": (log(12, self.MONITOR), counter(0)), "other": (log(0.2),)}
+
+        self.assertEqual(self.row(pools).known, last_requests.LastRequest(ago(12)))
+
+    def test_a_log_that_stopped_leaves_it_to_the_counters(self) -> None:
+        """Nobody at all in the cluster's log for a day: a proxy in use must not look unused."""
+
+        pools = {"web": (log(40), counter(0)), "other": (log(1.1),)}
+
+        self.assertEqual(self.row(pools).last, "Today")
+        self.assertEqual(self.row({"web": (counter(0),)}).last, "Today")
+
+    def test_what_is_not_in_the_log_has_the_counters_alone(self) -> None:
+        pools = {"web": (counter(0),), "other": (log(0.2),)}
+
+        self.assertEqual(self.row(pools, protocol="tcp").last, "Today")
+
+    def test_a_proxy_nobody_has_counted_is_not_said_to_be_unused(self) -> None:
+        self.assertIsNone(self.row({"other": (log(0.2),)}).known)
+
+
 class ThePage(EditorTestCase):
-    def page(self, pools: Mapping[str, Sequence[PoolRequest]], address: str = "") -> str:
+    def page(
+        self,
+        pools: Mapping[str, Sequence[PoolRequest]],
+        address: str = "",
+        named: Sequence[str] = (),
+    ) -> str:
+        settings = ClusterSettingsRow(
+            "alpha", datetime.now(UTC), "done", {"not_logged_from": list(named)}, [], None, None
+        )
         with (
+            mock.patch("haprion_ui.db.cluster_settings", return_value=[settings]),
             mock.patch("haprion_ui.db.review_state", return_value=({}, ReviewView())),
             mock.patch("haprion_ui.db.cluster_inventories", return_value=[inventory("by-hand")]),
             mock.patch("haprion_ui.db.cluster_objects", return_value=[self.stored()]),
@@ -204,3 +281,13 @@ class ThePage(EditorTestCase):
         for column in ("name", "hosts", "time", "from"):
             self.assertIn(f'href="/proxies/last-request?sort={column}"', page)
         self.assertIn('aria-sort="ascending"', self.page({}, "?sort=name"))
+
+    def test_the_cluster_s_own_monitors_are_passed_over(self) -> None:
+        now = datetime.now(UTC)
+        pools = {
+            "web": (PoolRequest("counter", now - timedelta(days=60), now, now),),
+            "other": (PoolRequest("log", now - timedelta(days=50), None, now, "198.51.100.9"),),
+        }
+
+        self.assertIn('data-label="Last request">Today<', self.page(pools))
+        self.assertIn('data-label="Last request">None<', self.page(pools, named=("192.0.2.200",)))

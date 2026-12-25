@@ -2275,6 +2275,22 @@ class SavingSaysSo(EditorTestCase):
         # Not the servers the nodes run, so nothing is said of them.
         #
         self.assertEqual(said(), [])
+        #
+        # And a save stays where it is said, as for the manager's own answer.
+        #
+        reading = health.BackendHealth("web", nodes, None, addresses=("app.example.com:80",))
+        with (
+            mock.patch("haprion.resolve_socket.unresolved", side_effect=lambda hosts: []),
+            mock.patch(
+                "haprion.resolve_socket.addresses",
+                side_effect=lambda hosts: dict.fromkeys(hosts, "198.51.100.10"),
+            ),
+            mock.patch("haprion_ui.editor_flow.object_backend", return_value=reading),
+        ):
+            answer = self.save(
+                "/proxies/alpha/shop/edit", action="save", servers="app.example.com:80"
+            )
+        self.assertEqual(answer.headers["location"], "/proxies/alpha/shop/edit?saved=1")
 
     def test_a_renamed_object_s_unresolved_server_keeps_the_save_in_the_editor(self) -> None:
         """Code review 26-10-30 again, R14: the check read the document under the old

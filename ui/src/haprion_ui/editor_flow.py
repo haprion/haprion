@@ -423,6 +423,27 @@ def object_backend(
     )
 
 
+def further_pools(
+    status_rows: Iterable[Any],
+    state: EditorState,
+    stored: objects.ObjectView | None,
+    fields: dict[str, Any],
+    name: str,
+) -> dict[str, health.BackendHealth]:
+    """The same for each further pool of the form, by its key (B578)."""
+
+    pools = fields.get("pools", ())
+    found: dict[str, health.BackendHealth] = {}
+    for pool in pools if isinstance(pools, (list, tuple)) else ():
+        if not isinstance(pool, Mapping):
+            continue
+        key = str(pool.get("key", ""))
+        view = pool_view(fields, key)
+        if view is not None:
+            found[key] = object_backend(status_rows, state, stored, view, name)
+    return found
+
+
 def probe_report(
     state: EditorState, fields: dict[str, Any], backend: health.BackendHealth
 ) -> probe_module.ProbeReport:
@@ -787,25 +808,15 @@ def editor_page(
     report = probe_report(state, fields, backend) if probe_pool == "0" else None
     #
     # Each further pool's reading, and the probe of the one whose button was
-    # pressed (B578): the same two calls, given that pool's view of the form.
+    # pressed (B578). The whole form, as the first pool's test sends it: the
+    # object is read as written, and the pool named is the one tried.
     #
-    pool_health: dict[str, health.BackendHealth] = {}
-    pool_probes: dict[str, probe_module.ProbeReport] = {}
-    pools = fields.get("pools", ())
-    for pool in pools if isinstance(pools, (list, tuple)) else ():
-        if not isinstance(pool, Mapping):
-            continue
-        key = str(pool.get("key", ""))
-        view = pool_view(fields, key)
-        if view is None:
-            continue
-        pool_health[key] = object_backend(status_rows, state, stored, view, name)
-        if probe_pool == key:
-            #
-            # The whole form, as the first pool's test sends it: the object is
-            # read as written, and the pool named is the one tried.
-            #
-            pool_probes[key] = probe_report(state, fields, pool_health[key])
+    pool_health = further_pools(status_rows, state, stored, fields, name)
+    pool_probes = {
+        key: probe_report(state, fields, reading)
+        for key, reading in pool_health.items()
+        if probe_pool == key
+    }
     result = editor_module.check(
         fields,
         state.choices,
@@ -1627,6 +1638,7 @@ def editor_submit(
             detail=detail,
         )
         connection.commit()
+
     #
     # 303 rather than a rendered page, as everywhere else that writes: a
     # refresh of this response must not save a second time under a revision
@@ -1643,12 +1655,24 @@ def editor_submit(
     # not - found before the deploy that a node would stop. So too a check and
     # traffic that disagree about TLS (26-11-03): the list shows the check up.
     #
+    # The nodes' readings with it, as the editor reads them: a name that only a
+    # node points back at the proxy is said there too.
+    #
+    def loops() -> list[str]:
+        _, status_rows = read_source(request, config, STATUS_SOURCE)
+        fields = form.fields()
+        readings = (
+            object_backend(status_rows, state, shown, fields, key),
+            *further_pools(status_rows, state, shown, fields, key).values(),
+        )
+        return own_listener_servers(state.choices, object_id, result.document, readings)
+
     if form.action == "draft" or (
         result.document
         and form.fields().get("protocol") != "dns"
         and (
             unresolved_servers(object_id, result.document)
-            or own_listener_servers(state.choices, object_id, result.document)
+            or loops()
             or check_tls_mismatches(object_id, result.document)
             or shadowed_rules(object_id, result.document)
             or covered_exceptions(object_id, result.document)

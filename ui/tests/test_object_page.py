@@ -17,7 +17,7 @@ from typing import Any
 from unittest import mock
 from uuid import UUID, uuid4
 
-from haprion_ui import auth, demo, metrics, search_index
+from haprion_ui import auth, demo, metrics, objects, search_index
 from haprion_ui.db import Job, ProxyDraft
 from tests.test_busy_clusters import held_job, workerless_job
 from tests.test_cluster_traffic import measurement
@@ -93,6 +93,38 @@ class OpeningAnObject(DraftReading):
 
         self.assertNotIn("managed/proxies/", card)
         self.assertNotRegex(card, r"\b[0-9a-f]{12}\b")
+
+    def publication_line(self, *, closed: tuple[str, ...], label: str = "Serving") -> str:
+        said = objects.Publication(label, "v7 is the published version", "healthy", "v7")
+        with (
+            mock.patch("haprion_ui.health.out_of_service", return_value=closed),
+            mock.patch("haprion_ui.objects.publication", return_value=said),
+        ):
+            page = self.demo_client().get("/proxies/edge-demo/public-web")  # type: ignore[attr-defined]
+        self.assertEqual(page.status_code, 200)
+        line = page.text.split('<p class="publication-line">', 1)[1].split("</p>", 1)[0]
+        return str(line)
+
+    def test_a_site_in_maintenance_says_so_where_it_said_serving(self) -> None:
+        """26-12-25: the list said Maintenance and the proxy's own page a green Serving."""
+
+        line = self.publication_line(closed=("public-web",))
+
+        self.assertIn('status-badge-warning">Maintenance</span>', line)
+        self.assertIn("Visitors get the maintenance page · v7 is the published version", line)
+        self.assertNotIn("Serving", line)
+
+    def test_a_site_in_maintenance_keeps_the_state_it_waits_in(self) -> None:
+        line = self.publication_line(closed=("public-web",), label="Waiting for deploy")
+
+        self.assertLess(line.index(">Maintenance<"), line.index(">Waiting for deploy<"))
+        self.assertEqual(line.count("v7 is the published version"), 1)
+
+    def test_another_site_in_maintenance_changes_nothing_here(self) -> None:
+        line = self.publication_line(closed=("shop",))
+
+        self.assertIn(">Serving<", line)
+        self.assertNotIn("Maintenance", line)
 
     def test_the_demo_fixture_finds_the_same_server_in_memory(self) -> None:
         """26-10-18: no database rows in demo mode; the search's builders make them."""

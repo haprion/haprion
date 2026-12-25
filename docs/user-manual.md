@@ -433,8 +433,8 @@ while the box is ticked. The answer is not cached.
 
 The object, its routing and its pool stay as they are, and its servers go on being health-checked. Publish
 it with the box unticked, and the site is back with nothing to rebuild. This is the site's own switch,
-published and deployed like any other field. Once it is deployed, *Proxies* shows *Maintenance* for the
-object, and the cluster's *Operations* row names it among the sites out of service, until the site is
+published and deployed like any other field. Once it is deployed, *Proxies* and the object's own page show
+*Maintenance*, and the cluster's *Operations* row names it among the sites out of service, until the site is
 deployed as open again; `haprion-status` says the same. It is not listed under *Needs attention*, not even
 while its servers are down. To take one server out of its pool instead, use the
 *Maintenance* button on the object's *Servers* card ([Drain and maintenance](#drain-and-maintenance)).

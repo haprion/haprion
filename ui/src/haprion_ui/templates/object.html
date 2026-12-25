@@ -67,8 +67,14 @@
   <p class="refusal">This version cannot read the document: <code>{{ object.stored.problem }}</code></p>
   <p class="table-note">It is shown as stored. A publish would refuse it with the same sentence.</p>
   {% endif %}
-  {% if object.publication %}
-  <p class="publication-line"><span class="status-badge status-badge-{{ object.publication.tone }}">{{ object.publication.label }}</span><span>{{ object.publication.detail }}</span></p>
+  {#
+    A site in maintenance says so first, in the list's words (26-12-25). It
+    stands in for *Serving*, which a visitor met by the maintenance page would
+    not call it; any other state keeps its own badge after it.
+  #}
+  {% set serving = object.publication and object.publication.label == 'Serving' %}
+  {% if object.publication or in_maintenance %}
+  <p class="publication-line">{% if in_maintenance %}<span class="status-badge status-badge-warning">{{ maintenance_label }}</span><span>Visitors get the maintenance page{% if serving %} · {{ object.publication.detail }}{% endif %}</span>{% endif %}{% if object.publication and not (in_maintenance and serving) %}<span class="status-badge status-badge-{{ object.publication.tone }}">{{ object.publication.label }}</span><span>{{ object.publication.detail }}</span>{% endif %}</p>
   {% endif %}
   {#
     Test a path (B496, 7): which route a path takes on the stored object and

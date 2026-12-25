@@ -1553,6 +1553,8 @@ def build_router(config: Config) -> APIRouter:
             "object.html",
             {
                 "dns_moved": moved,
+                "in_maintenance": name in health.out_of_service(status_rows, cluster=cluster),
+                "maintenance_label": health.MAINTENANCE_LABEL,
                 "servers": servers,
                 "server_set_by": server_set_by,
                 "server_shared": server_shared,

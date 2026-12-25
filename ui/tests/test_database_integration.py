@@ -10190,7 +10190,7 @@ class WhenAPoolWasLastAsked(unittest.TestCase):
         # A reading that failed names nobody, and stops nothing.
         with self.connect("POLLER") as connection:
             db.record_cluster_settings(
-                connection, cluster=self.cluster, outcome="refused", result={}
+                connection, cluster=self.cluster, outcome="failed", result={}
             )
         self.log((6, "192.0.2.6", "web", "s1", "--"))
         self.assertEqual(self.known("web", "log"), (1, 6, "192.0.2.6"))

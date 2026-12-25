@@ -142,12 +142,12 @@ echo "tried $*" >> "%s/calls"
             self.assertIn(path.stem.removeprefix("haproxy-"), path.read_text())
         return [path.stem.removeprefix("haproxy-") for path in found]
 
-    def take(self, role: str = "node") -> tuple[int, str]:
+    def take(self, role: str = "node", before: str = "") -> tuple[int, str]:
         done = subprocess.run(  # fixed interpreter, the repository's library
             [
                 "/bin/bash",
                 "-c",
-                f'source "$0"; cd "$(dirname "$0")"; {self.STUBS}\n'
+                f'source "$0"; cd "$(dirname "$0")"; {self.STUBS}\n{before}\n'
                 'move_haproxy_branch "$1" || exit 1',
                 str(SCRIPT.parents[1] / "node-lib.sh"),
                 role,
@@ -223,6 +223,41 @@ echo "tried $*" >> "%s/calls"
         self.assertEqual(code, 0, output)
         self.assertIn("HAProxy 3.4.11 still runs", output)
 
+    def old_release(self) -> None:
+        """A release in service that logs traffic and has no `chroot` line."""
+
+        release = self.work / "20261225-120000"
+        (release / "conf.d").mkdir(parents=True)
+        (release / "haproxy.cfg").write_text(
+            "    log /var/lib/haproxy/dev/haprion-traffic profile mgd-traffic-json local1\n"
+        )
+        (self.work / "current").symlink_to(release)
+
+    def test_a_process_is_not_reloaded_into_a_release_it_cannot_log_from(self) -> None:
+        self.on(BRANCH)
+        self.running("3.4.11")
+        self.old_release()
+        code, output = self.take()
+        self.assertEqual((code, self.calls()), (0, ""), output)
+        self.assertIn("waiting", output)
+
+    def test_a_pin_of_the_operators_own_outlives_the_way_back(self) -> None:
+        self.on("3.4", BRANCH)
+        pin = self.work / "etc/apt/preferences.d/haproxy-3.4.pref"
+        pin.write_text("# mine\n")
+        (self.work / "refuses").write_text("")
+        code, output = self.take()
+        self.assertEqual((code, self.installed()), (0, "3.4.1-1"), output)
+        self.assertEqual(pin.read_text(), "# mine\n")
+        self.assertTrue((self.work / "etc/apt/sources.list.d/haproxy-3.4.sources").exists())
+        self.assertFalse((self.work / f"etc/apt/preferences.d/haproxy-{BRANCH}.pref").exists())
+
+    def test_no_room_for_the_download_puts_the_repository_back(self) -> None:
+        code, output = self.take(before="mktemp() { return 1; }")
+        self.assertEqual((code, self.installed()), (0, "3.4.1-1"), output)
+        self.assertIn("no temporary directory", output)
+        self.assertEqual(self.branches(), ["3.4", "3.4"])
+
     def test_a_source_of_the_operators_own_is_left(self) -> None:
         source = self.work / "etc/apt/sources.list.d/haproxy-3.4.sources"
         source.write_text(source.read_text() + "# stays\n")
@@ -241,12 +276,7 @@ echo "tried $*" >> "%s/calls"
         self.assertEqual((self.take(), self.calls()), ((0, ""), ""))
 
     def test_a_release_without_the_chroot_line_is_waited_for(self) -> None:
-        release = self.work / "20261225-120000"
-        (release / "conf.d").mkdir(parents=True)
-        (release / "haproxy.cfg").write_text(
-            "    log /var/lib/haproxy/dev/haprion-traffic profile mgd-traffic-json local1\n"
-        )
-        (self.work / "current").symlink_to(release)
+        self.old_release()
         # The second is a machine whose repository was moved before the release went back.
         for files in ("3.4", BRANCH):
             with self.subTest(files):

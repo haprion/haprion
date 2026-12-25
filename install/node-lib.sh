@@ -709,7 +709,8 @@ follow_haproxy_branch() {
 #
 # The files of the branch before again, when the machine did not take the new
 # one: left in place, the new repository let the next `apt upgrade` install the
-# very package that refused the configuration. Only Haprion's own files.
+# very package that refused the configuration. Only Haprion's own files: a pin
+# of the old branch that is there already is somebody's, or is the same.
 #
 haproxy_branch_back() {
     local from="${HAPROXY_FLOOR%.*}" lists="${APT_ROOT}/etc/apt/sources.list.d" pins="${APT_ROOT}/etc/apt/preferences.d"
@@ -717,7 +718,7 @@ haproxy_branch_back() {
     haproxy_file_is "${lists}/haproxy-${HAPROXY_BRANCH}.sources" "$(haproxy_source_text)" \
         && haproxy_file_is "${pins}/haproxy-${HAPROXY_BRANCH}.pref" "$HAPROXY_PIN" || return 0
     haproxy_repository "$from" || return 0
-    if write_apt_file "${pins}/haproxy-${from}.pref" "$HAPROXY_PIN" \
+    if { [[ -e "${pins}/haproxy-${from}.pref" ]] || write_apt_file "${pins}/haproxy-${from}.pref" "$HAPROXY_PIN"; } \
         && write_apt_file "${lists}/haproxy-${from}.sources" "$(haproxy_source_text)" \
         && rm -f "${lists}/haproxy-${HAPROXY_BRANCH}.sources" "${pins}/haproxy-${HAPROXY_BRANCH}.pref"; then
         log "  kept     HAProxy's repository of ${from}, until ${HAPROXY_BRANCH} is taken"
@@ -753,7 +754,7 @@ move_haproxy_branch() {
     installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
     [[ -n "$installed" ]] || return 0
     if ! dpkg --compare-versions "$installed" lt "${HAPROXY_BRANCH}~"; then
-        haproxy_process_follows "$installed"
+        haproxy_process_follows "$installed" "$role"
         return
     fi
     if ! follow_haproxy_branch "$role"; then
@@ -768,7 +769,11 @@ move_haproxy_branch() {
         haproxy_branch_back
         return 0
     fi
-    work="$(mktemp -d)" || return 0
+    if ! work="$(mktemp -d)"; then
+        warn "HAProxy stays on ${installed}: no temporary directory could be made; it will be tried again"
+        haproxy_branch_back
+        return 0
+    fi
     # apt reads the file as _apt, which has to reach the directory.
     chmod 755 "$work"
     take_haproxy_branch "$work" "$installed" || status=1
@@ -825,7 +830,8 @@ haproxy_runs() {
 # The package is of the branch and the process is not: the reload the package
 # asks for failed or was held back. The status names the process, so without
 # this every deploy visited the node and nothing moved. The unit's reload checks
-# the configuration first, and the node's drop-in puts drain back after it.
+# the configuration first, and the node's drop-in puts drain back after it. On
+# a node only with a release the branch can log from, as the move itself.
 #
 haproxy_process_follows() {
     local pid running
@@ -833,6 +839,10 @@ haproxy_process_follows() {
     pid="$(systemctl show haproxy -p MainPID --value)"
     running="$("${HAPROXY_PROC}/${pid}/exe" -v 2>/dev/null | sed -n '1s/^HAProxy version \([0-9.]*\).*/\1/p')" || true
     [[ -n "$running" ]] && dpkg --compare-versions "$running" lt "${HAPROXY_BRANCH}~" || return 0
+    if [[ "${2:-}" == node ]] && ! release_takes_haproxy_branch; then
+        haproxy_waits_for_release
+        return 0
+    fi
     if timeout 60 systemctl reload haproxy; then
         log "  ok       haproxy reloaded from ${running} to the installed $1"
     else

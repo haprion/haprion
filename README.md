@@ -12,12 +12,18 @@ and a WAF in front of them - while staying reasonably easy to use for someone wh
 with networks, proxies or load balancers on a daily basis. In practice that means a home lab, and
 possibly a smaller company.
 
-It is useful to me, and I hope it may be useful to others too, but expectations should be adjusted
-accordingly. This is not a commercial product: there is no SLA, no support agreement and no
-guaranteed response time, and maintenance is best-effort. There will be bugs.
+Haprion carries my own network's traffic around the clock: two clusters of two nodes each, thousands
+of hours by now, without any major problems. Every release passes more than 12,000 automated tests,
+and is installed and upgraded on clean Ubuntu and Debian systems before it is published.
 
-Haprion has reached 1.0. The [release notes](https://github.com/haprion/haprion/releases) say what
-each release changed.
+The parts that age fastest are looked after automatically. Every night the project looks for new
+versions of the WAF engine and its rule set, and for known vulnerabilities in the libraries it uses.
+Smaller updates are tested and published without waiting for me, and reach you with `apt upgrade`.
+Major ones wait for my decision.
+
+It is still a hobby project, not a commercial product: there is no SLA, no support agreement and no
+guaranteed response time. There will be bugs, and I fix the ones I find or hear about as time allows.
+The [release notes](https://github.com/haprion/haprion/releases) say what each release changed.
 
 **Built with AI.** The code is written by [Claude](https://claude.ai) and
 [Codex](https://openai.com/codex/). The design, the product decisions and the direction are mine -
@@ -79,7 +85,7 @@ configuration from it.
 **Certificates.** Issued or imported once, used by every cluster that needs them, with the expiry
 dates in view.
 
-<img src="docs/images/screenshot-certificates-dark.png" width="900" alt="The certificate list: one renewed by certbot and two imported, the clusters using each, when each expires, and one expired certificate marked.">
+<img src="docs/images/screenshot-certificates-dark.png" width="900" alt="The certificate list: one renewed by certbot and three imported, where each is used, when each expires, and one expired certificate marked.">
 
 **The traffic log.** Every request from every node, searchable, with the rule that stopped it.
 

@@ -350,11 +350,13 @@ class TheServersOverTcp(unittest.TestCase):
             r"^DNS_CONFIG = .*?(?=^def read_dns_listener)", text, re.DOTALL | re.MULTILINE
         )
         assert section, "the TCP questions are no longer where the test extracts them from"
+        digits = re.search(r"^def _digits\(.*?(?=^\S)", text, re.DOTALL | re.MULTILINE)
+        assert digits, "the script no longer defines _digits"
         self.namespace: dict[str, Any] = {
             "Any": Any, "Path": Path, "ThreadPoolExecutor": ThreadPoolExecutor,
             "os": os, "re": re, "socket": socket, "time": time,
         }  # fmt: skip
-        exec(section.group(0), self.namespace)  # noqa: S102 - the script's own functions
+        exec(digits.group(0) + section.group(0), self.namespace)  # noqa: S102 - the script's own functions
         self.namespace["DNS_TCP_TIMEOUT"] = 0.3
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory, True)

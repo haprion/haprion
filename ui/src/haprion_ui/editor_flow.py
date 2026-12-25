@@ -529,7 +529,9 @@ def _addresses_by_node(
         pool = proxy.backends.get(reading.backend)
         if pool is None or len(reading.addresses) != len(pool.servers):
             continue
-        runtime = {f"s{number}": server.host for number, server in enumerate(pool.servers, 1)}
+        runtime = {
+            proxy_model.server_name(index): server.host for index, server in enumerate(pool.servers)
+        }
         for node in reading.nodes:
             for member in node.members:
                 host = runtime.get(member.server)

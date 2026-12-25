@@ -779,7 +779,7 @@ def dns_tcp_targets(text: str) -> list[dict[str, Any]]:
         elif (found := DNS_SERVER.match(line)) and not skipped:
             fields = dict(DNS_FIELD.findall(found[1]))
             address, _, port = fields.get("address", "").rpartition(":")
-            if fields.get("checkType") not in DNS_TYPES or not port.isdigit():
+            if fields.get("checkType") not in DNS_TYPES or not _digits(port):
                 continue
             targets.append(
                 {

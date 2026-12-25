@@ -694,7 +694,14 @@ def _index(pool: Any, source: Source, *, cluster: str, reading: Mapping[str, Any
     if result.get("unchanged") is True:
         return True
     try:
-        entries = search_index.entries_for(source.operation, cluster, result)
+        #
+        # A node says which pool a server is in; the objects say whose it is.
+        #
+        pools: list[dict[str, Any]] = []
+        if source.operation == "status":
+            with pool.connection() as connection:
+                pools = db.object_pools(connection, cluster)
+        entries = search_index.entries_for(source.operation, cluster, result, objects=pools)
         if entries is None:
             return True
         with pool.connection() as connection:

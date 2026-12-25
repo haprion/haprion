@@ -766,10 +766,10 @@ class ThePage(EditorTestCase):
             ):
                 client = self.editor()
                 self.assertEqual(
-                    "Patch changed since" in client.get("/waf?view=exceptions").text, listed
+                    ">Changed</span>" in client.get("/waf?view=exceptions").text, listed
                 )
                 board = html.unescape(client.get("/").text)
-                self.assertEqual(f"{PATCH} was changed" in board, listed)
+                self.assertEqual(f"{PATCH} has changed since it was let through" in board, listed)
                 self.assertEqual('href="/waf?view=exceptions&cluster=alpha"' in board, listed)
 
     def test_patch_remove_and_undo(self) -> None:

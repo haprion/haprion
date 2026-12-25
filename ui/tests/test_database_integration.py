@@ -10551,6 +10551,18 @@ class AnUnchangedObjectsListing(unittest.TestCase):
         self.assertEqual(after.result, listing)
         self.assertGreater(after.observed_at, before.observed_at)
 
+    def test_the_poller_reads_whose_the_pools_are_without_the_documents(self) -> None:
+        poller = f"{DSN} user={os.environ['HAPRION_UI_TEST_POLLER_ROLE']}"
+        shop = {"name": "shop", "runtime_backends": ["web"], "servers": ["app.example.net:8443"]}
+        with psycopg.connect(poller) as connection:
+            for cluster, objects in (("fp-b", [{**shop, "document": "x"}, "odd"]), ("fp-c", None)):
+                db.record_cluster_objects(
+                    connection, cluster=cluster, outcome="done", result={"objects": objects}
+                )
+            self.assertEqual(db.object_pools(connection, "fp-b"), [shop])
+            self.assertEqual(db.object_pools(connection, "fp-c"), [])
+            self.assertEqual(db.object_pools(connection, "fp-none"), [])
+
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")
 class TheStoredDifferencesAnswerAsThePairingDid(unittest.TestCase):

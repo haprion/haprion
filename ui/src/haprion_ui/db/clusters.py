@@ -10,7 +10,7 @@ from typing import Any
 
 from haprion import node_resources
 from psycopg import Connection, sql
-from psycopg.rows import class_row
+from psycopg.rows import class_row, dict_row
 from psycopg.types.json import Jsonb
 
 from haprion_ui import dns_tcp, search_index
@@ -1424,6 +1424,22 @@ def cluster_regeneration(
                 "select cluster, observed_at, outcome, result, warnings, error, poll_error "
                 "from cluster_regeneration {scope} order by observed_at asc"
             ).format(scope=sql.SQL("where cluster = %(cluster)s" if cluster is not None else "")),
+            {"cluster": cluster},
+        )
+        return cursor.fetchall()
+
+
+def object_pools(connection: Connection[Any], cluster: str) -> list[dict[str, Any]]:
+    """Each object's name, pools and servers, without its document: the poller asks every round."""
+
+    with connection.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(
+            "select entry -> 'name' as name, entry -> 'runtime_backends' as runtime_backends, "
+            "       entry -> 'servers' as servers "
+            "  from cluster_objects, jsonb_array_elements("
+            "       case jsonb_typeof(result -> 'objects') when 'array' then result -> 'objects' "
+            "            else '[]'::jsonb end) entry "
+            " where cluster = %(cluster)s and jsonb_typeof(entry) = 'object'",
             {"cluster": cluster},
         )
         return cursor.fetchall()

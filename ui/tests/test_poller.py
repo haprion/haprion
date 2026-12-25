@@ -881,6 +881,20 @@ class TheSearchIndexIsKeptBesideTheReadings(unittest.TestCase):
         self.assertEqual([(w["cluster"], w["source"]) for w in written], [("alpha", "objects")])
         self.assertEqual({e.value for e in written[0]["entries"]}, {"shop", "shop.example.com"})
 
+    def test_a_status_reading_asks_whose_the_pools_are(self) -> None:
+        servers = [{"backend": "web", "server": "s1", "address": "203.0.113.7"}]
+        pools = [{"name": "shop", "runtime_backends": ["web"], "servers": ["app.example.net:8443"]}]
+        with unittest.mock.patch("haprion_ui.db.object_pools", return_value=pools) as asked:
+            written = self.index(
+                "status",
+                {
+                    "outcome": "done",
+                    "result": {"nodes": [{"name": "lb-01", "status": {"servers": servers}}]},
+                },
+            )
+        self.assertEqual(asked.call_args.args[1], "alpha")
+        self.assertIn(("shop", "203.0.113.7"), {(e.title, e.value) for e in written[0]["entries"]})
+
     def test_a_cluster_list_that_was_not_read_prunes_nothing(self) -> None:
         # D11-03: the fallback may be ui.toml's empty list, and pruning against
         # it removed every cluster's rows.

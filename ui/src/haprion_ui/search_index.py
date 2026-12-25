@@ -2,10 +2,11 @@
 
 Each reading the poller makes is turned into the values somebody might search
 for - an object's name, hostnames, description, VIP and backends, a VIP's address, a
-certificate's names, a node's name - one row per value. The search page is then
-one query against an index rather than a pass over every document in Python,
-which at ten thousand objects was the difference between milliseconds and most
-of ten seconds (measured 2026-10-01).
+certificate's names, a node's name, the address a node found for a server's
+name - one row per value. The search page is then one query against an index
+rather than a pass over every document in Python, which at ten thousand objects
+was the difference between milliseconds and most of ten seconds (measured
+2026-10-01).
 
 Nothing here reads a document. The objects helper reports each object's VIP,
 source and servers, worked out by the generator's own rule (B222), so this is a
@@ -22,6 +23,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote, urlencode
+
+from haprion.cluster_status import server_address
 
 from haprion_ui.cluster_identity import card_link
 
@@ -139,7 +142,7 @@ def object_entries(cluster: str, result: Mapping[str, Any]) -> list[Entry]:
             "objects",
             "proxy",
             name,
-            f"/proxies/{quote(cluster, safe='')}/{quote(name, safe='')}",
+            _proxy_link(cluster, name),
             [
                 *values,
                 *((BACKEND_LABEL, _text(server)) for server in _sequence(entry.get("servers"))),
@@ -252,6 +255,55 @@ def node_entries(cluster: str, result: Mapping[str, Any]) -> list[Entry]:
     return rows
 
 
+def runtime_entries(
+    cluster: str, result: Mapping[str, Any], objects: Iterable[Mapping[str, Any]]
+) -> list[Entry]:
+    """The address each node sends to for a server given by name, on the proxy that has it (26-12-25).
+
+    A server written as an address is found by it already, on its *Backend*
+    row, and is left out here. `objects` are the cluster's entries as the
+    objects reading has them: they say whose a pool is, and a pool of an object
+    the repository no longer has is nobody's to open.
+    """
+
+    owners: dict[str, tuple[str, frozenset[str]]] = {}
+    for entry in objects:
+        name = _text(entry.get("name"))
+        if not name:
+            continue
+        written = frozenset(
+            _text(server).rpartition(":")[0].strip("[]")
+            for server in _sequence(entry.get("servers"))
+        )
+        for backend in _sequence(entry.get("runtime_backends")):
+            owners[_text(backend)] = (name, written)
+    found: dict[str, set[str]] = {}
+    for node in _sequence(result.get("nodes")):
+        status = _mapping(_mapping(node).get("status"))
+        for server in _sequence(status.get("servers")):
+            server = _mapping(server)
+            address = server_address(server.get("address"))
+            name, written = owners.get(_text(server.get("backend")), ("", frozenset()))
+            if name and address is not None and address not in written:
+                found.setdefault(name, set()).add(address)
+    return [
+        row
+        for name, addresses in sorted(found.items())
+        for row in _entries(
+            cluster,
+            "status",
+            "proxy",
+            name,
+            _proxy_link(cluster, name),
+            [("Server address", address) for address in sorted(addresses)],
+        )
+    ]
+
+
+def _proxy_link(cluster: str, name: str) -> str:
+    return f"/proxies/{quote(cluster, safe='')}/{quote(name, safe='')}"
+
+
 def cluster_entries(clusters: Iterable[str]) -> list[Entry]:
     return [
         entry
@@ -268,11 +320,24 @@ BUILDERS = {
 }
 
 
-def entries_for(source: str, cluster: str, result: Mapping[str, Any]) -> list[Entry] | None:
-    """This reading's rows; None for a source the search does not read."""
+def entries_for(
+    source: str,
+    cluster: str,
+    result: Mapping[str, Any],
+    *,
+    objects: Iterable[Mapping[str, Any]] = (),
+) -> list[Entry] | None:
+    """This reading's rows; None for a source the search does not read.
+
+    `objects` are the cluster's own entries, which a status reading needs to
+    say whose a server is.
+    """
 
     build = BUILDERS.get(source)
-    return None if build is None else build(cluster, result)
+    if build is None:
+        return None
+    rows = build(cluster, result)
+    return rows + runtime_entries(cluster, result, objects) if source == "status" else rows
 
 
 #

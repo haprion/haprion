@@ -140,6 +140,46 @@ class TheRowsFromAReading(unittest.TestCase):
         # A node's row opens the cluster's card, not the top of the dashboard.
         self.assertEqual({row.href for row in nodes}, {"/#cluster-alpha"})
 
+    def test_a_server_given_by_name_is_found_by_the_address_the_nodes_use(self) -> None:
+        """26-12-25: only the name is in the document, and only the nodes know the address."""
+
+        objects = [
+            entry("shop", servers=["app.example.net:8443", "192.0.2.10:8080"],
+                  runtime_backends=["web", "shop_api"]),
+            entry("api", servers=["[2001:db8::10]:443"], runtime_backends=["api"]),
+        ]  # fmt: skip
+
+        def node(*servers: tuple[str, Any]) -> dict[str, Any]:
+            rows = [{"backend": pool, "server": "s1", "address": at} for pool, at in servers]
+            return {"name": "lb-01", "status": {"servers": rows}}
+
+        rows = search_index.entries_for(
+            "status",
+            "alpha",
+            {
+                "nodes": [
+                    node(("web", "203.0.113.7"), ("web", "192.0.2.10"), ("api", "2001:db8::10")),
+                    node(("shop_api", "203.0.113.7"), ("web", "203.0.113.8")),
+                    node(("gone", "203.0.113.9"), ("web", None), ("web", "not an address")),
+                    {"name": "lb-03", "status": None},
+                ]
+            },
+            objects=objects,
+        )
+
+        self.assertEqual(
+            [
+                (row.title, row.label, row.value, row.href)
+                for row in rows or []
+                if row.kind == "proxy"
+            ],
+            [
+                ("shop", "Server address", "203.0.113.7", "/proxies/alpha/shop"),
+                ("shop", "Server address", "203.0.113.8", "/proxies/alpha/shop"),
+            ],
+            "one written as an address, or of an object that is gone, gives no row",
+        )
+
     def test_certificates_are_the_ones_the_certificates_page_lists(self) -> None:
         reading = demo.certificate_rows()[0]
 

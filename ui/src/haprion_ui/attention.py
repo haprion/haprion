@@ -807,10 +807,7 @@ def from_changed_patches(changed: Mapping[tuple[str, str, str], datetime]) -> li
             severity="warning",
             cluster=cluster,
             subject=name,
-            message=(
-                f"{patch} was changed {moments.moment(since)}, after it was let through; "
-                "the exception may no longer be needed"
-            ),
+            message=f"{patch} has changed since it was let through",
             since=since,
             link=f"/waf?view=exceptions&cluster={cluster}",
             #

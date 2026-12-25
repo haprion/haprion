@@ -313,12 +313,21 @@ def build_router(config: Config) -> APIRouter:
             #
             clusters = listed_clusters(request, config)
             entries = search_index.cluster_entries(clusters)
+            stored: dict[str, Any] = {}
             for operation, source in SEARCHED_SOURCES:
                 _, rows = read_source(request, config, source)
                 for row in rows:
                     if row.outcome in ("done", "partial") and isinstance(row.result, Mapping):
+                        if operation == "objects":
+                            stored[row.cluster] = row.result.get("objects") or ()
                         entries += (
-                            search_index.entries_for(operation, row.cluster, row.result) or []
+                            search_index.entries_for(
+                                operation,
+                                row.cluster,
+                                row.result,
+                                objects=stored.get(row.cluster, ()),
+                            )
+                            or []
                         )
             results = search_index.matching(entries, query, clusters=clusters, page=page)
         elif query:

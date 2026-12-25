@@ -880,6 +880,7 @@ otherwise `UP` or `DOWN` from the health check.
   for itself, so the two may differ for a while after a move, and a name with several addresses may give each
   node its own. A cluster with `resolvers` follows the name without a deploy; without it, a node keeps the
   address it found when HAProxy last started or reloaded.
+  The search at the top of every page finds the proxy by that address too.
 - `DNS FAILED` in red is a name that node cannot look up. HAProxy sends the server nothing until the name
   answers again. For a server in drain or maintenance, *DNS failed* stands beside that state instead.
 - While the nodes are not yet on the object's newest version, the states are not shown. A pool edited
@@ -3254,8 +3255,8 @@ counted, so the list shows a dash, and *Edit* is greyed: remove it and use *Allo
 exception that another one on the same patch includes is marked *Covered*.
 
 **When a patch you let through is changed,** the change may have put right what the exception is there for. *Needs
-attention* names the object and the patch, and *WAF logs* there opens the exceptions, where the patch is marked *Patch
-changed since*. Either *Remove* the exception, or keep it: *Acknowledge* hides the row until the patch is changed
+attention* names the object and the patch, and *WAF logs* there opens the exceptions, where the patch is marked
+*Changed*. Either *Remove* the exception, or keep it: *Acknowledge* hides the row until the patch is changed
 again. An exception without a date, which only a document written by hand can have, is not compared.
 
 **Is this CVE covered?** *Rules* on the card lists every patch in force: the CVE, the product, what it stops

@@ -545,7 +545,9 @@ is the object's only one.
 - *Session cookie* keeps one visitor on one server. HAProxy adds the cookie to its answers and takes it off
   each request before the server sees it. It also marks the answer so that a shared cache does not hand one
   visitor's cookie to another. Empty means no persistence. The field suggests `hap_<name>`; a name is
-  letters, digits, `_` and `-`, at most 32 characters. Unlike `source` balancing, the cookie follows the
+  letters, digits, `_` and `-`, at most 32 characters. The visitor stays on the same server when the servers
+  are put in another order, or one of them is added or removed; a server given another address or port is a
+  new one. Unlike `source` balancing, the cookie follows the
   session rather than the address, so visitors behind one NAT address are still spread over the servers.
 - *Connections per server*, 1 to 65535, is how many connections one server is given at once. The rest wait
   in the pool's queue for up to 5 seconds, instead of making every server slow at once.

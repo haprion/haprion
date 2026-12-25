@@ -2513,6 +2513,94 @@ class HowOldAPoolMayBe(unittest.TestCase):
         self.assertEqual(self.reach(policy="intermediate"), 503)
 
 
+STICKY_POOL = """
+schema: 1
+name: sticky
+hostnames: [sticky.example.com]
+listen:
+  protocol: http
+routes:
+  - path: /
+    backend: web
+backends:
+  web:
+    balance: roundrobin
+    cookie: SRV
+    health:
+      type: disabled
+    servers:
+"""
+
+
+@unittest.skipUnless(shutil.which("haproxy"), "haproxy is not installed here")
+class AVisitorStaysWhenThePoolIsReordered(unittest.TestCase):
+    """The session cookie names the server, not its row in the list (26-12-25)."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+
+    @spawned.retry_on_taken_port
+    def ask(self, order: list[int], cookie: str | None = None) -> tuple[str, str | None]:
+        """Who answers, and the cookie set, from a process of its own with the servers so listed."""
+
+        port = free_port()
+        root = Path(tempfile.mkdtemp(dir=self.directory.name))
+        rows = "".join(f"      - host: 127.0.0.1\n        port: {web}\n" for web in order)
+        layer = generate(
+            [load_proxy("sticky", (STICKY_POOL + rows).encode())],
+            vips={"main": Vip(name="main", address="127.0.0.1")},
+            default_vip="main",
+            ports={"http": port},
+        )
+        binary = shutil.which("haproxy")
+        assert binary is not None
+        process = start_haproxy(binary, write_release(root, layer), port)
+        connection = HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            headers = {"Host": "sticky.example.com"}
+            if cookie is not None:
+                headers["Cookie"] = cookie
+            connection.request("GET", "/", headers=headers)
+            answer = connection.getresponse()
+            given = answer.getheader("Set-Cookie")
+            return answer.read().decode().split()[0], given.split(";")[0] if given else None
+        finally:
+            connection.close()
+            process.terminate()
+            process.wait(timeout=5)
+
+    def test_the_same_server_answers_wherever_it_stands(self) -> None:
+        ports = {}
+        for name in ("a", "b", "c"):
+            port = free_port()
+            server = echo_server(name, port)
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            ports[name] = port
+        a, b, c = ports["a"], ports["b"], ports["c"]
+
+        first, cookie = self.ask([a, b])
+        self.assertEqual(first, "a")
+        assert cookie is not None
+
+        for order in ([b, a], [c, a, b], [b, c, a]):
+            with self.subTest(order=order):
+                self.assertEqual(self.ask(order, cookie), ("a", None))
+
+        #
+        # And where the server is gone, another takes the visitor, with a cookie of its own.
+        #
+        answered, given = self.ask([b, c], cookie)
+        self.assertIn(answered, {"b", "c"})
+        self.assertNotIn(given, {None, cookie})
+
+        #
+        # A cookie from before the change (`s1`) is one no server has.
+        #
+        self.assertNotIn(self.ask([a, b], "SRV=s1")[1], {None, "SRV=s1"})
+
+
 LISTENER_POLICY = """
 schema: 1
 name: {name}

@@ -57,6 +57,7 @@ from haprion.guid import (
     frontend_guid,
     listener_guid_prefix,
     redirect_suffixes,
+    server_cookie,
     server_guid,
 )
 
@@ -366,7 +367,10 @@ RETRIES = 3
 # 10 (26-12-24): the generated `global` names HAProxy's chroot where the traffic
 # is logged and nothing handwritten does.
 #
-GENERATOR_LEVEL = 10
+# 11 (26-12-25): the session cookie holds a value of the server's own, where it
+# held the row's name.
+#
+GENERATOR_LEVEL = 11
 
 # A second, opt-in stream. The ordinary `option httplog` output is deliberately
 # untouched: this profile applies only to the additional per-frontend log
@@ -5880,7 +5884,12 @@ def _backend(
     named = Counter(server.host.lower() for server in backend.servers)
     for index, server in enumerate(backend.servers):
         name = server_name(index)
-        cookie = f" cookie {name}" if backend.cookie is not None else ""
+        #
+        # The server's own value, not the row's name: a visitor stays on the
+        # server they were given when the list is put in another order.
+        #
+        stays = server_cookie(proxy.name, backend.name, server)
+        cookie = f" cookie {stays}" if backend.cookie is not None else ""
         backup = " backup" if server.backup else ""
         weight = f" weight {server.weight}" if server.weight is not None else ""
         limit = f" maxconn {backend.max_connections}" if backend.max_connections else ""

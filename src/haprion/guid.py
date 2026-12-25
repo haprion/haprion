@@ -81,6 +81,11 @@ BACKEND = "be"
 #
 REDIRECT = "redirect"
 SERVER = "srv"
+#
+# The identity space of the session cookie's values: a server's own, so that
+# what a visitor holds is not the name of a statistics object.
+#
+COOKIE = "cookie"
 
 #
 # 64 bits of digest. The whole configuration is a few hundred objects, so this
@@ -210,6 +215,19 @@ def server_guid(proxy: str, backend: str, server: Server) -> str:
     """
 
     return _guid(SERVER, proxy, backend, server.host, str(server.port))
+
+
+def server_cookie(proxy: str, backend: str, server: Server) -> str:
+    """What the session cookie holds for one pool member: the server, not its row.
+
+    It was the row's name (`s1`, `s2`) until 26-12-25, so moving a server in the
+    list, or taking out one above it, sent the visitors bound to it to another
+    server, where they were not signed in. From the same identity as the GUID,
+    so every node writes the same value and none depends on what a name
+    resolves to there. A digest, so a visitor is not told the server's address.
+    """
+
+    return _digest(COOKIE, proxy, backend, server.host, str(server.port))
 
 
 def guid_is_usable(value: str) -> bool:

@@ -25,6 +25,7 @@ from haprion.guid import (
     listener_guid_prefix,
     redirect_name,
     redirect_suffixes,
+    server_cookie,
     server_guid,
 )
 from haprion.proxy_model import Server, load_proxy
@@ -52,6 +53,11 @@ class TheDerivationIsFrozen(unittest.TestCase):
 
     def test_the_server_guid_has_not_moved(self) -> None:
         self.assertEqual(server_guid("shop", "web", MEMBER), "srv:shop.df076618bf1c6c86")
+
+    def test_the_session_cookies_value_has_not_moved(self) -> None:
+        """Every visitor holding one is sent to another server when it does."""
+
+        self.assertEqual(server_cookie("shop", "web", MEMBER), "961f5ec97dcc137f")
 
 
 class TheSameObjectKeepsTheSameGuid(unittest.TestCase):

@@ -5002,15 +5002,6 @@ def run_upgrade(
             return f"no migration ran: the schema stayed at {schema_before}"
         return f"the schema moved from {schema_before} to {schema_after}"
 
-    def the_manager_serves_after_it() -> None:
-        the_web_answers("the update")
-        compatible("the update")
-        output = run.deploy()
-        if "RESULT: OK" not in output:
-            raise Failed(f"a deploy after the update did not succeed:\n{output}")
-        run.wait_for_one_holder()
-        run.answers_on_the_vip()
-
     def manager_asks() -> str:
         """The manager's own turn, as its timer gives it, and what it has said so far."""
 
@@ -5019,6 +5010,23 @@ def run_upgrade(
         _, said = run.on("mgr", "journalctl -u haprion-haproxy-branch.service --no-pager -o cat")
         return said
 
+    def the_manager_serves_after_it() -> None:
+        the_web_answers("the update")
+        compatible("the update")
+        #
+        # Asked before any deploy: the first one moves the nodes already where
+        # the version in service has the `chroot` line, as 1.5.1 writes it.
+        #
+        waited = manager_asks()
+        _, version = run.on("mgr", "haproxy -v | head -1")
+        if "version 3.4." not in version or f"waiting for {CLUSTER}'s" not in waited:
+            raise Failed(f"the manager did not wait for the nodes: {version.strip()}\n{waited}")
+        output = run.deploy()
+        if "RESULT: OK" not in output:
+            raise Failed(f"a deploy after the update did not succeed:\n{output}")
+        run.wait_for_one_holder()
+        run.answers_on_the_vip()
+
     def published_and_deployed() -> None:
         run.publish()
         run.deploy()
@@ -5026,8 +5034,8 @@ def run_upgrade(
     def one_version_holds_the_update() -> str:
         """What an update asks of an installation on HAProxy 3.4: one publish and one deploy.
 
-        That deploy takes 3.5 on the nodes, and the manager follows by itself
-        and only then (26-12-25). Nobody runs apt a second time.
+        The nodes run 3.5 after that deploy at the latest, and the manager
+        follows by itself (26-12-25). Nobody runs apt a second time.
 
         The core is one from before the `chroot` line and has a change by hand
         waiting, which is what a real installation met (26-12-24): it took two
@@ -5039,10 +5047,6 @@ def run_upgrade(
             "mgr",
             f"sed -i '/^ *chroot /d' {core} && printf '\\n# install test: changed by hand\\n' >> {core}",
         )
-        waited = manager_asks()
-        _, version = run.on("mgr", "haproxy -v | head -1")
-        if "version 3.4." not in version or f"waiting for {CLUSTER}'s" not in waited:
-            raise Failed(f"the manager did not wait for the nodes: {version.strip()}\n{waited}")
         _, said = run.on("mgr", f"haprion-publish -c {CLUSTER} 'install test: the update'")
         output = run.deploy()
         if "RESULT: OK" not in output or "still runs HAProxy" in output:

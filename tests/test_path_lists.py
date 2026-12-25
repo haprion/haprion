@@ -180,7 +180,11 @@ class TheGenerator(unittest.TestCase):
                 ]
                 self.assertTrue(any(f"str(path-chars:{verdict})" in line for line in refused))
                 self.assertEqual(
-                    any("deny deny_status 400" in line for line in refused), mode != "log"
+                    any(
+                        "deny deny_status 400 if { var(txn.rule) -m str path-chars:deny }" in line
+                        for line in lines
+                    ),
+                    mode != "log",
                 )
 
     def test_a_list_named_by_a_thousand_objects_is_written_once(self) -> None:

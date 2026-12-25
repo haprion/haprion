@@ -350,6 +350,8 @@ class HaproxyAcceptsWhatWeGenerate(unittest.TestCase):
                 )
 
                 self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+                # HAProxy 3.5's notice for a refusal that reads the path (`_refusal`).
+                self.assertNotIn("may be bypassed", result.stderr + result.stdout)
                 #
                 # A warning on a line of an object's advanced config is HAProxy
                 # saying it will ignore the line, which `-c` lets through. The

@@ -3433,9 +3433,9 @@ class AccessRulesAnswerAndNameThemselvesInTheRealHaproxy(unittest.TestCase):
         setters = [line for line in mine if "set-var(txn.query_unreadable)" in line]
         guards = [line for line in mine if "var(txn.query_unreadable) -m found" in line]
         self.assertEqual(len(setters), 1)
-        # Two lines for each of the twelve rules: the name it leaves, and the refusal.
-        self.assertEqual(len(guards), 2 * 12)
-        self.assertEqual(len([line for line in mine if "url_dec(1) -m found" in line]), 1)
+        # One line for each of the twelve rules, the name it leaves: the refusal goes by that name.
+        self.assertEqual(len(guards), 12)
+        self.assertEqual(len([line for line in mine if "query,url_dec(1) -m found" in line]), 1)
         self.assertLess(self.written.index(setters[0]), self.written.index(guards[0]))
         for query in ("?a=%zz", "?a=50%off"):
             for path, expected in (
@@ -6335,6 +6335,48 @@ def new_cluster_core(root: Path) -> str:
     return core.replace("/run/haproxy/stats.shm", str(root / "stats.shm"))
 
 
+# Every access rule that refuses on the path or the query of a request. The body
+# paths of the WAF are in the golden case `virtual-patching`.
+SPELLED = """schema: 1
+name: spelled
+hostnames: [spelled.example.com]
+listen:
+  protocol: http
+routes:
+  - path: /
+    backend: web
+max_path_length: 9000
+max_query_length: 9000
+path_limits:
+  - path: /login
+    max_requests: 100
+    window: 1m
+deny_paths:
+  mode: deny
+  paths: [/listed]
+  lists: [fragments]
+deny_rules:
+  - name: prefixed
+    mode: deny
+    path: /admin
+  - name: within
+    mode: deny
+    match: contains
+    path: /secret/
+  - name: asked
+    mode: deny
+    query: {{contains: token}}
+backends:
+  web:
+    balance: roundrobin
+    health:
+      type: disabled
+    servers:
+      - host: 127.0.0.1
+        port: {web}
+"""
+
+
 @unittest.skipUnless(shutil.which("haproxy"), "haproxy is not installed here")
 class AReleaseLoadsWithoutWarnings(unittest.TestCase):
     """What a node's `haproxy -c` prints for a new cluster's core and several objects.
@@ -6345,6 +6387,10 @@ class AReleaseLoadsWithoutWarnings(unittest.TestCase):
     not what it does, and both are only visible in HAProxy's own output. A
     third on every frontend of a cluster without the traffic log: the
     template's `defaults` named a log format and nothing gave it an address.
+
+    And HAProxy 3.5's notice for each refusal that reads the path or the query
+    itself (26-12-25), ten on every deploy of a cluster with a few path rules.
+    3.4 has no such notice, so there the objects prove only that they load.
     """
 
     def test_the_check_prints_nothing(self) -> None:
@@ -6361,9 +6407,11 @@ class AReleaseLoadsWithoutWarnings(unittest.TestCase):
                 load_apart(name, GUARDED.format(web=web).replace("guarded", name).encode())
                 for name in ("second", "third")
             ),
+            load_apart("spelled", SPELLED.format(web=web).encode()),
         ]
         layer = generate(
             objects,
+            path_lists={"fragments": path_list("fragments", ["/.git/"], match="contains").patterns},
             vips={"main": Vip(name="main", address="127.0.0.1")},
             default_vip="main",
             networks={"office": ("198.51.100.0/24",)},
@@ -6386,4 +6434,8 @@ class AReleaseLoadsWithoutWarnings(unittest.TestCase):
                 [binary, "-c", *arguments], capture_output=True, text=True, timeout=30
             )
         self.assertEqual(done.returncode, 0, done.stderr)
-        return [line for line in done.stderr.splitlines() if "WARNING" in line]
+        return [
+            line
+            for line in done.stderr.splitlines()
+            if "WARNING" in line or "may be bypassed" in line
+        ]

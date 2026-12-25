@@ -3893,12 +3893,38 @@ def _rule_block(
     ]
 
 
-def _verdict(condition: str, name: str, mode: str, *, status: int = 403) -> list[str]:
+def _refusal(condition: str, name: str, status: int) -> list[str]:
+    """The refusal of a condition that reads the path or the query of a request.
+
+    By the name the line before it has just written, not by the condition a
+    second time. HAProxy 3.5 writes a notice for every `http-request deny`
+    whose condition reads `path` or `query`, on each start and each check: such
+    a rule may be passed by another spelling of the same request. That is what
+    `_access_path_rules` and the query guards are for, and a page of notices on
+    every deploy would hide the one that says something. Its own word against
+    them, `no-warn`, is refused by 3.4 as unknown; this reads the same on both
+    (measured on 3.4.11 and 3.5.2, 26-12-25).
+
+    The name can only be there from that line: a request that met it earlier
+    was refused then.
+    """
+
+    return [
+        f"    http-request set-var(txn.rule) str({name}:deny) if {condition}",
+        f"    http-request deny deny_status {status} if {{ var(txn.rule) -m str {name}:deny }}",
+    ]
+
+
+def _verdict(
+    condition: str, name: str, mode: str, *, status: int = 403, reads_request: bool = False
+) -> list[str]:
     """What a matched rule does, and the name it leaves on the traffic record.
 
     A logged match keeps the first rule that met the request, so the record
     names the rule that would have refused it first; a refusal names itself
     whatever was logged before, since that is the rule that answered.
+    `reads_request` says that the condition can look at the path or the query
+    (`_refusal`).
     """
 
     if mode == "log":
@@ -3911,6 +3937,8 @@ def _verdict(condition: str, name: str, mode: str, *, status: int = 403) -> list
     # this request was refused by the rule. The block is told by the record
     # of the requests after it, `dynamic-block/rule:deny` (B517, 10).
     #
+    if reads_request:
+        return _refusal(condition, name, status)
     return [
         f"    http-request set-var(txn.rule) str({name}:deny) if {condition}",
         f"    http-request deny deny_status {status} if {condition}",
@@ -4014,10 +4042,7 @@ def _access_path_rules(proxy: Proxy, host: str) -> list[str]:
             or any(rule.mode in ("deny", "block") for rule in rules)
             or (denied is not None and denied.mode in ("deny", "block"))
         ):
-            lines += [
-                f"    http-request set-var(txn.rule) str({name}:deny) if {condition}",
-                f"    http-request deny deny_status 400 if {condition}",
-            ]
+            lines += _refusal(condition, name, 400)
         else:
             lines += _verdict(condition, name, "log")
     return lines
@@ -4166,7 +4191,7 @@ def _access_rules(
         lines.extend(found.lines)
         malformed = f"{{ var({QUERY_UNREADABLE}) -m found }}"
         guard = " ".join(malformed if part == found.query else part for part in found.parts)
-        lines.extend(_verdict(guard, "query-chars", rule.mode, status=400))
+        lines.extend(_verdict(guard, "query-chars", rule.mode, status=400, reads_request=True))
     exempt_source = exempt_forwarded = ""
     if proxy.blocks_on_match:
         exempt, exempt_source, exempt_forwarded = _block_exempt(proxy, networks, forwarded=trusted)
@@ -4204,7 +4229,7 @@ def _access_rules(
                     reason="paths",
                 )
             )
-        lines.extend(_verdict(matched, "deny-paths", denied.mode))
+        lines.extend(_verdict(matched, "deny-paths", denied.mode, reads_request=True))
     for index, rule in enumerate(proxy.deny_rules):
         condition = rule_conditions[index].parts
         if index not in declared:
@@ -4220,7 +4245,7 @@ def _access_rules(
                     exempt_forwarded,
                 )
             )
-        lines.extend(_verdict(" ".join(condition), rule.name, rule.mode))
+        lines.extend(_verdict(" ".join(condition), rule.name, rule.mode, reads_request=True))
     if proxy.max_request_body is not None:
         #
         # `req.body_size` is the declared length, or what has arrived of a
@@ -4240,7 +4265,9 @@ def _access_rules(
     for fetch, maximum in (("path", proxy.max_path_length), ("query", proxy.max_query_length)):
         if maximum is not None:
             too_long = f"{host} {{ {fetch},length gt {maximum} }}"
-            lines.extend(_verdict(too_long, f"{fetch}-length", "deny", status=414))
+            lines.extend(
+                _verdict(too_long, f"{fetch}-length", "deny", status=414, reads_request=True)
+            )
     lines.extend(_path_limit_rules(proxy, host, trusted))
     return lines
 
@@ -4366,10 +4393,7 @@ def _waf_body_rules(waf: Waf, host: str, large: str | None) -> list[str]:
     lines: list[str] = []
     for condition in conditions:
         if waf.refusing:
-            lines += [
-                f"    http-request set-var(txn.rule) str(waf-body:deny) if {condition}",
-                f"    http-request deny deny_status 413 if {condition}",
-            ]
+            lines += _refusal(condition, "waf-body", 413)
         else:
             lines += _verdict(condition, "waf-body", "log")
     return lines

@@ -532,8 +532,8 @@ class AddingAndRemovingRulesInTheBrowser(EditorTestCase):
         cls.browser.close()
         cls.playwright.stop()
 
-    def open_form(self) -> Any:
-        form_page = self.editor().get("/proxies/alpha/shop/edit").text
+    def open_form(self, form_page: str = "") -> Any:
+        form_page = form_page or self.editor().get("/proxies/alpha/shop/edit").text
         page = self.browser.new_page()
         self.addCleanup(page.close)
         page.route(
@@ -563,6 +563,35 @@ class AddingAndRemovingRulesInTheBrowser(EditorTestCase):
             )
             button = add.evaluate("e => e.getBoundingClientRect().top")
             self.assertGreaterEqual(button, last)
+
+    def test_a_rule_that_never_applies_is_marked_until_a_rule_changes(self) -> None:
+        """26-12-25: the first rule ends the request, so the second blocks nobody."""
+
+        sent = {
+            "rule_index": ["0", "1"],
+            "rule_name": ["admin", "export"],
+            "rule_mode": ["deny", "block"],
+            "rule_block_for": ["", "30m"],
+            "rule_path": ["/admin", "/admin/export"],
+            "rule_match": ["prefix", "prefix"],
+        }
+        client = self.editor()
+        url = "/proxies/alpha/shop/edit"
+        saved = self.submit(client, url, action="save", **sent)
+        checked = self.submit(client, url, action="check", **sent).text
+        page = self.open_form(checked)
+
+        self.assertEqual(saved.headers["location"], f"{url}?saved=1")
+        self.assertIn(
+            "The rule export never applies: admin, before it, already denies every request it matches.",
+            page.locator("[data-shadowed-rule]").inner_text(),
+        )
+        cards = page.locator("[data-rule]")
+        self.assertEqual(cards.nth(0).locator("[data-rule-covered]").count(), 0)
+        self.assertEqual(cards.nth(1).locator("[data-rule-covered]").inner_text(), "Covered")
+        cards.nth(0).locator("summary").click()
+        cards.nth(0).locator("select[name=rule_mode]").select_option("log")
+        self.assertEqual(page.locator("[data-rule-covered]").count(), 0)
 
     def test_a_rule_s_line_follows_its_name_and_mode(self) -> None:
         page = self.open_form()

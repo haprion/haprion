@@ -63,6 +63,9 @@
 {% for warning in check_tls_mismatches %}
 <p class="preview-notice notice-warning" data-check-tls><span class="status-orb status-warning" aria-hidden="true"></span>{{ warning }}.</p>
 {% endfor %}
+{% for warning in shadowed_sentences %}
+<p class="preview-notice notice-warning" data-shadowed-rule><span class="status-orb status-warning" aria-hidden="true"></span>{{ warning }}.</p>
+{% endfor %}
 {% for warning in covered_exceptions %}
 <p class="preview-notice notice-warning" data-covered-exception><span class="status-orb status-warning" aria-hidden="true"></span>{{ warning }}</p>
 {% endfor %}

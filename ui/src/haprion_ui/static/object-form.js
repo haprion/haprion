@@ -503,9 +503,17 @@
       const remove = event.target.closest("[data-remove-rule]");
       if (remove) {
         remove.closest("[data-rule]").remove();
+        dropCovered();
         countRules();
       }
     });
+    //
+    // *Covered* is the server's comparison of the rules as they were; a change
+    // to any of them can end it, so it goes until the next Validate.
+    //
+    const dropCovered = () => {
+      for (const badge of list.querySelectorAll("[data-rule-covered]")) badge.remove();
+    };
     //
     // The Access group's badges count what the rules and the deny list do, as
     // the server does: logging, denying and blocking apart.
@@ -575,6 +583,7 @@
       const match = rule.querySelector("select[name='rule_header_match']");
       idle(match, !header);
       idle(rule.querySelector("input[name='rule_header_value']"), !header || match.value === "present");
+      dropCovered();
       countRules();
       if (!["rule_name", "rule_mode", "rule_block_for"].includes(event.target.name)) {
         const line = rule.querySelector("[data-rule-summary]");

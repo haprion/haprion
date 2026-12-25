@@ -201,6 +201,28 @@ class ObjectsFromFiles(unittest.TestCase):
         result = assert_contract("haprion-objects-apply", answer)["result"]
         self.assertEqual(len(result["check_tls_mismatches"]), 1)
 
+    def test_a_rule_that_never_applies_is_a_warning_and_the_object_is_applied(self) -> None:
+        self.write(
+            "shop",
+            document("shop") + "deny_rules:\n"
+            "  - {name: admin, mode: deny, path: /admin}\n"
+            "  - {name: export, mode: block, path: /admin/export}\n",
+        )
+        sentence = (
+            "shop: The rule export never applies: admin, before it, already denies every request "
+            "it matches"
+        )
+
+        code, out, _ = self.run_cli(Fakes({}), "apply", "-c", "alpha", str(self.root), "--check")
+        _, answer, _ = self.run_cli(
+            Fakes({}), "apply", "-c", "alpha", str(self.root), "--check", "--json"
+        )
+
+        self.assertEqual(code, 0)
+        self.assertIn(f"WARNING: {sentence}\n", out)
+        result = assert_contract("haprion-objects-apply", answer)["result"]
+        self.assertEqual(result["shadowed_rules"], [sentence])
+
     def test_an_exception_another_covers_is_a_warning_and_the_object_is_applied(self) -> None:
         """B601: the model reads such an object as before; the terminal says it can be trimmed."""
 

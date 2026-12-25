@@ -83,6 +83,11 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
+        "shadowed_rules": {
+          "description": "The applied objects' deny rules that never apply, because one earlier rule of the object denies every request they match, one sentence each. A warning.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
         "covered_exceptions": {
           "description": "The applied objects' WAF exceptions that another exception of the same object covers, one sentence each: they let nothing more through and can be removed. A warning.",
           "type": "array",

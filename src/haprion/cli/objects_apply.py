@@ -34,6 +34,7 @@ from haprion import (
     file_state,
     held_ports,
     labels,
+    rule_order,
     safe_yaml,
     server_names,
     waf_scope,
@@ -476,6 +477,10 @@ def _summary(
         #
         "unread_exceptions": _unread_exceptions(plan),
         #
+        # A deny rule an earlier one leaves nothing to (26-12-25).
+        #
+        "shadowed_rules": _shadowed_rules(plan),
+        #
         # Nodes that were not asked what an object now needs from them (W05).
         #
         "unchecked_nodes": _unchecked(versions, checked, "unchecked_nodes"),
@@ -512,6 +517,19 @@ def _tls_mismatches(plan: Plan) -> list[str]:
         except ModelError:
             continue
         said.extend(f"{name}: {sentence}" for sentence in check_policy.tls_mismatches(proxy))
+    return said
+
+
+def _shadowed_rules(plan: Plan) -> list[str]:
+    said: list[str] = []
+    for name, document in plan.documents.items():
+        if document is None:
+            continue
+        try:
+            proxy = load_proxy(name, document.encode())
+        except ModelError:
+            continue
+        said.extend(f"{name}: {sentence}" for sentence in rule_order.warnings(proxy))
     return said
 
 
@@ -581,6 +599,8 @@ def _render(cluster: str, plan: Plan, summary: Mapping[str, Any], writer: TextIO
     for sentence in summary["covered_exceptions"]:
         writer.write(f"WARNING: {sentence}\n")
     for sentence in summary["unread_exceptions"]:
+        writer.write(f"WARNING: {sentence}\n")
+    for sentence in summary["shadowed_rules"]:
         writer.write(f"WARNING: {sentence}\n")
     if summary["unchecked_nodes"]:
         writer.write(

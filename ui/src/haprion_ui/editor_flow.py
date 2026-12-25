@@ -26,6 +26,7 @@ from haprion import (
     own_listener,
     proxy_model,
     resolve_socket,
+    rule_order,
     server_names,
     status_collect,
     waf_scope,
@@ -531,6 +532,16 @@ def check_tls_mismatches(name: str, document: str) -> list[str]:
     return check_policy.tls_mismatches(proxy)
 
 
+def shadowed_rules(name: str, document: str) -> dict[str, str]:
+    """Per deny rule that never applies, the earlier rule that denies all it matches (26-12-25)."""
+
+    try:
+        proxy = load_proxy(name or "editor", document.encode())
+    except proxy_model.ModelError:
+        return {}
+    return rule_order.shadowed(proxy)
+
+
 def covered_exceptions(name: str, document: str) -> list[str]:
     """The WAF exceptions another of the object covers, as warnings (B597).
 
@@ -837,6 +848,11 @@ def editor_page(
         if result.document and not dns_form
         else []
     )
+    shadowed = (
+        shadowed_rules(str(fields.get("name", "") or name), result.document)
+        if result.document and not dns_form
+        else {}
+    )
     covered = (
         covered_exceptions(str(fields.get("name", "") or name), result.document)
         if result.document and not dns_form
@@ -908,6 +924,8 @@ def editor_page(
             "unresolved_servers": unresolved,
             "own_listener_servers": own,
             "check_tls_mismatches": mismatched,
+            "shadowed_rules": shadowed,
+            "shadowed_sentences": [rule_order.sentence(*pair) for pair in shadowed.items()],
             "covered_exceptions": covered,
             "unread_exceptions": unread,
             "result": result,
@@ -1632,6 +1650,7 @@ def editor_submit(
             unresolved_servers(object_id, result.document)
             or own_listener_servers(state.choices, object_id, result.document)
             or check_tls_mismatches(object_id, result.document)
+            or shadowed_rules(object_id, result.document)
             or covered_exceptions(object_id, result.document)
             or unread_exceptions(object_id, result.document)
         )

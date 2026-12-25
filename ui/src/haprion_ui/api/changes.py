@@ -26,7 +26,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from haprion import digits, dnsdist_config, proxy_model, resolve_socket
+from haprion import digits, dnsdist_config, proxy_model, resolve_socket, rule_order
 from haprion.proxy_model import ModelError
 from haprion.version_history import comment_problem
 from pydantic import (
@@ -49,6 +49,7 @@ from haprion_ui.editor_flow import (
     own_listener_servers,
     save_object_change,
     save_removal,
+    shadowed_rules,
     state_reading,
     unresolved_servers,
 )
@@ -337,6 +338,10 @@ def _check(state: EditorState, preview: Preview, name: str) -> dict[str, Any]:
         warnings = [
             *unresolved_servers(name, preview.document),
             *own_listener_servers(state.choices, name, preview.document),
+            *(
+                rule_order.sentence(*pair)
+                for pair in shadowed_rules(name, preview.document).items()
+            ),
         ]
     return {
         # None where the cluster is not described well enough to judge by.

@@ -2002,6 +2002,12 @@ path begins with it and holds it, and only *exact* `/`, the root alone, is one. 
 text, never as patterns, and in the case they are written. HAProxy compares the header without the spaces at its ends, so *equals* may not begin or end with a space and *prefix* may not begin
 with one; a *prefix* of `Bearer ` is fine, and meets `Bearer token` but not `BearerX`. *contains* may keep spaces anywhere. A header value may hold no control character (the C1 ones, `U+0080` to `U+009F`, included) and no invisible character: a no-break space, a zero-width space or another space or format character copied from a web page is refused by its code point (`U+00A0`), as in *Path* with *contains* below. *is present* refuses a request that carries the header at all, empty or not.
 
+A rule never applies when one earlier rule denies every request it matches: a rule that denies `/admin` leaves
+nothing to a later one that blocks whoever posts to `/admin/export`, and the address is never blocked. The
+editor warns, *Save* stays in it, and the later rule is marked *Covered*. `haprion-objects apply` prints a
+`WARNING:` line. Put the narrower rule first. An earlier rule in *log only* covers nothing, and two rules that
+only partly overlap are not mentioned.
+
 **A rule's path is read the way the least strict backend would read it.** Different web servers read the
 same path differently, and an attacker picks the spelling that slips past the rule. So before matching, the
 path is:

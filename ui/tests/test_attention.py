@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import re
 import unittest
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 from haprion import address_ranges
@@ -1346,6 +1347,187 @@ class ThePageListsWhatPublishingAgainWouldChange(LoginTestCase):
 
         self.assertNotIn("to apply the update", page)
         self.assertNotIn("/history/alpha/regenerated", page)
+
+
+class ARowBeingPutRightSaysSo(LoginTestCase):
+    """26-12-25: the row kept its buttons all through the publish that applied the update."""
+
+    PUBLISH: ClassVar[dict[str, Any]] = {
+        "operation": "changes_publish",
+        "payload": {"deploy": True, "regenerate": True},
+    }
+
+    def rows(
+        self, *jobs: db.Job, catching_up: Sequence[str] = (), role: str = "admin"
+    ) -> list[str]:
+        """The rows of a page with an update to apply in both clusters, in the clusters' order."""
+
+        self.account = replace(self.account, role=role)
+        client = self.client(
+            replace(configuration(), clusters=("alpha", "beta"), management_writes=True)
+        )
+        self.sign_in(client)
+        with (
+            mock.patch(
+                "haprion_ui.db.cluster_regeneration",
+                return_value=[regeneration(), regeneration("beta")],
+            ),
+            mock.patch("haprion_ui.db.recent_jobs", return_value=list(jobs)),
+            mock.patch("haprion_ui.db.clusters_catching_up", return_value=list(catching_up)),
+        ):
+            page = client.get("/").text
+        listed = page.split('aria-label="Needs attention"', 1)[1].split("</section>", 1)[0]
+        return [
+            row for row in listed.split("<li>")[1:] if "Publish &amp; deploy to apply the" in row
+        ]
+
+    def assert_offered(self, row: str) -> None:
+        self.assertIn(">Review changes</a>", row)
+        self.assertNotIn("data-busy", row)
+
+    def assert_under_way(self, row: str, label: str, cluster: str = "alpha") -> None:
+        self.assertNotIn("Review changes", row)
+        self.assertNotIn("attention-ack", row)
+        self.assertIn(f'data-busy="{cluster}"', row)
+        self.assertIn(f"</span>{label}</span>", row)
+
+    def test_the_cluster_being_published_has_the_badge_and_the_other_its_buttons(self) -> None:
+        for state in ("pending", "running"):
+            with self.subTest(state):
+                alpha, beta = self.rows(job(state=state, **self.PUBLISH))
+                self.assert_under_way(alpha, "Publishing and deploying")
+                self.assert_offered(beta)
+
+    def test_a_reader_sees_it_too(self) -> None:
+        alpha, _ = self.rows(job(state="running", **self.PUBLISH), role="reader")
+
+        self.assert_under_way(alpha, "Publishing and deploying")
+
+    def test_a_publish_that_worked_counts_until_the_cluster_is_read(self) -> None:
+        done = job(state="done", outcome="done", **self.PUBLISH)
+
+        alpha, beta = self.rows(done, catching_up=["alpha"])
+        self.assert_under_way(alpha, "Reading the nodes")
+        self.assert_offered(beta)
+
+        alpha, _ = self.rows(done)
+        self.assert_offered(alpha)
+
+    def test_a_publish_that_failed_gives_the_buttons_back_at_once(self) -> None:
+        alpha, _ = self.rows(
+            job(state="failed", outcome="failed", **self.PUBLISH), catching_up=["alpha"]
+        )
+
+        self.assert_offered(alpha)
+
+    def test_a_job_that_does_not_put_the_row_right_leaves_it_alone(self) -> None:
+        for operation in ("backup_run", "deploy", "revert"):
+            with self.subTest(operation):
+                alpha, _ = self.rows(job(state="running", operation=operation))
+                self.assert_offered(alpha)
+
+    def test_each_kind_has_the_job_that_puts_it_right(self) -> None:
+        for given, kinds in (
+            (self.PUBLISH, {"regeneration", "handwritten", "haproxy_branch"}),
+            ({"operation": "changes_publish"}, {"regeneration", "handwritten"}),
+            ({"operation": "deploy"}, {"haproxy_branch"}),
+        ):
+            with self.subTest(given):
+                under_way = attention.being_put_right(
+                    [job(state="running", **given)], catching_up=(), writes=True
+                )
+                self.assertEqual(set(under_way), {(kind, "alpha") for kind in kinds})
+
+    def test_only_a_clusters_newest_job_is_asked(self) -> None:
+        rows = [
+            job(state="failed", outcome="failed", **self.PUBLISH),
+            job(state="done", outcome="done", **self.PUBLISH),
+        ]
+
+        self.assertEqual(
+            attention.being_put_right(rows, catching_up=["alpha"], writes=True),
+            {},
+        )
+
+
+class ARowAfterAnUpgradeCannotBeAcknowledged(LoginTestCase):
+    """26-12-25: hidden, it left the nodes on the old configuration with nothing saying so."""
+
+    UPGRADES: ClassVar[tuple[list[dict[str, Any]], ...]] = (
+        [],
+        [{"kind": "generator", "published": "8", "installed": "9"}],
+        [{"kind": "rule_set", "published": "4.25.1", "installed": "4.25.2"}],
+        [
+            {"kind": "path_lists", "lists": ["admin"]},
+            {"kind": "generator", "published": "8", "installed": "9"},
+        ],
+    )
+    CHANGED_HERE: ClassVar[tuple[list[dict[str, Any]], ...]] = (
+        [{"kind": "path_lists", "lists": ["admin"]}],
+        [{"kind": "addresses", "files": ["keepalived.conf"]}],
+    )
+
+    def row(self, reading: db.ClusterRegeneration) -> attention.Item:
+        (item,) = attention.from_regeneration([reading])
+        return item
+
+    def test_only_a_difference_an_upgrade_made_is_without_the_choice(self) -> None:
+        for causes in self.UPGRADES:
+            with self.subTest(causes):
+                self.assertFalse(self.row(regeneration(causes=causes)).acknowledgeable)
+        for causes in self.CHANGED_HERE:
+            with self.subTest(causes):
+                self.assertTrue(self.row(regeneration(causes=causes)).acknowledgeable)
+        self.assertTrue(self.row(regeneration(outcome="refused", message="no")).acknowledgeable)
+
+    def test_nor_is_the_move_to_a_newer_haproxy(self) -> None:
+        (item,) = attention.from_dashboard(
+            [
+                cluster(
+                    "alpha", nodes=(node("node-a", "healthy", "Online", older_haproxy="3.4.11"),)
+                )
+            ],
+            drift_label="Behind",
+        )
+
+        self.assertEqual((item.kind, item.acknowledgeable), ("haproxy_branch", False))
+
+    def test_one_acknowledged_before_is_shown_again_and_forgotten(self) -> None:
+        item = self.row(regeneration())
+
+        shown, forgotten = attention.unacknowledged([item], {item.key})
+
+        self.assertEqual((shown, forgotten), ([item], {item.key}))
+
+    def test_the_page_offers_it_only_where_it_can_be_and_a_made_up_answer_is_ignored(self) -> None:
+        for causes, offered in ((self.UPGRADES[1], False), (self.CHANGED_HERE[0], True)):
+            reading = regeneration(causes=causes)
+            client = self.client(
+                replace(configuration(), clusters=("alpha",), management_writes=True)
+            )
+            self.sign_in(client)
+            kind, name, subject, severity, variant = self.row(reading).key
+            with (
+                self.subTest(causes),
+                mock.patch("haprion_ui.db.cluster_regeneration", return_value=[reading]),
+                mock.patch("haprion_ui.db.acknowledge_attention", return_value=True) as stored,
+            ):
+                page = client.get("/").text
+                self.assertIn(">Review changes</a>", page)
+                self.assertEqual(f'name="variant" value="{variant}"' in page, offered)
+                client.post(
+                    "/attention/acknowledge",
+                    data={
+                        "csrf_token": auth.csrf_token(client.cookies[auth.SESSION_COOKIE]),
+                        "kind": kind,
+                        "cluster": name,
+                        "subject": subject,
+                        "severity": severity,
+                        "variant": variant,
+                    },
+                    follow_redirects=False,
+                )
+                self.assertEqual(stored.called, offered)
 
 
 class EveryKindHasALabel(unittest.TestCase):

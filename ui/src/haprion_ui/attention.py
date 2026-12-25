@@ -102,6 +102,12 @@ class Item:
     # empty for every other row.
     #
     install: str = ""
+    #
+    # Whether an admin can acknowledge the row (26-12-25). Not one that asks
+    # for the deploy an upgrade needs: that is always there to be done, and
+    # hidden, the nodes ran the old configuration with nothing saying so.
+    #
+    acknowledgeable: bool = True
 
     @property
     def page(self) -> str:
@@ -493,6 +499,7 @@ def from_dashboard(
                     since=None,
                     link=card_link(cluster.cluster),
                     variant=haproxy_versions.BRANCH,
+                    acknowledgeable=False,
                 )
             )
         for node in cluster.nodes:
@@ -1241,6 +1248,25 @@ def regeneration_cause(cause: Mapping[str, Any]) -> str | None:
     return None
 
 
+#
+# The causes an upgrade brings. The others are something somebody changed here.
+#
+UPGRADE_CAUSES = frozenset({"generator", "rule_set"})
+
+
+def after_an_upgrade(result: Mapping[str, Any]) -> bool:
+    """Whether an upgrade made the difference (26-12-25).
+
+    A difference with no cause named is one too: the installed release writes
+    the same configuration in another form.
+    """
+
+    kinds = {
+        cause.get("kind") for cause in result.get("causes") or () if isinstance(cause, Mapping)
+    }
+    return not kinds or bool(kinds & UPGRADE_CAUSES)
+
+
 def regeneration_variant(result: Mapping[str, Any]) -> str:
     """A short digest of the answer, so a later, different difference is a new row.
 
@@ -1324,6 +1350,8 @@ def from_regeneration(rows: Iterable[Any], *, waiting: Collection[str] = ()) -> 
                 since=None,
                 link=regeneration_page(row.cluster),
                 variant=regeneration_variant(result),
+                # A refusal can need a release to put right, and can be left.
+                acknowledgeable=outcome != "changed" or not after_an_upgrade(result),
             )
         )
     return items
@@ -1894,6 +1922,53 @@ def from_manager(
     return items
 
 
+#
+# The rows a publish or a deploy of the cluster puts right, and whether a job
+# is one that does. Read before the job has ended and after.
+#
+PUBLISHED_AWAY = frozenset({"regeneration", "handwritten"})
+DEPLOYED_AWAY = frozenset({"haproxy_branch"})
+
+
+def being_put_right(
+    rows: Iterable[Job], *, catching_up: Collection[str], writes: bool
+) -> dict[tuple[str, str], jobs_module.InFlight]:
+    """What is already being done about a row, by its kind and cluster (26-12-25).
+
+    A row stands until the poller has read what the job did, so *Publish &
+    deploy to apply the update* kept its buttons all through the publish that
+    applied it, and somebody with several clusters could not tell which they
+    had pressed. The row stays and its buttons give way to the job's badge, as
+    the cluster card's do; the job that fails gives them back.
+
+    A job that worked counts until its cluster has been read (`catching_up`):
+    the row is then older than the job, and its buttons would offer what was
+    just done. Only a cluster's newest job is asked, since one runs at a time,
+    and only one that puts the row right: a backup changes nothing about it.
+    """
+
+    under_way: dict[tuple[str, str], jobs_module.InFlight] = {}
+    seen: set[str] = set()
+    for job in rows:
+        if job.cluster is None or job.cluster in seen:
+            continue
+        seen.add(job.cluster)
+        if job.state in {"pending", "running"}:
+            publishes, deploys = job.operation == "changes_publish", jobs_module.deploys(job)
+            state = jobs_module.busy_with(job, writes=writes)
+        elif job.cluster in catching_up:
+            publishes = job.operation == "changes_publish" and jobs_module.published(job)
+            deploys = jobs_module.deployed(job)
+            state = jobs_module.InFlight("Reading the nodes")
+        else:
+            continue
+        kinds = (PUBLISHED_AWAY if publishes else frozenset()) | (
+            DEPLOYED_AWAY if deploys else frozenset()
+        )
+        under_way.update({(kind, job.cluster): state for kind in kinds})
+    return under_way
+
+
 def unacknowledged(
     items: Iterable[Item], acknowledged: set[tuple[str, str, str, str, str]]
 ) -> tuple[list[Item], set[tuple[str, str, str, str, str]]]:
@@ -1902,11 +1977,14 @@ def unacknowledged(
     An acknowledgement lasts as long as its row: when what the row says is put
     right, or a later run of a job's operation works, the row goes, and so
     does the acknowledgement - the same trouble coming back is a row again.
+
+    A row that cannot be acknowledged is shown whatever is stored, and an
+    acknowledgement of it from an earlier release is among those to forget.
     """
 
     listed = list(items)
-    present = {item.key for item in listed}
-    return [item for item in listed if item.key not in acknowledged], acknowledged - present
+    held = {item.key for item in listed if item.acknowledgeable} & acknowledged
+    return [item for item in listed if item.key not in held], acknowledged - held
 
 
 #

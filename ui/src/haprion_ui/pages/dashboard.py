@@ -123,6 +123,11 @@ def build_router(config: Config) -> APIRouter:
         )  # before the connection: a read holds one at a time
         with request.app.state.pool.connection() as connection:
             recent = db.recent_jobs(connection)
+            catching_up = db.clusters_catching_up(
+                connection,
+                traffic_clusters,
+                within=timedelta(seconds=config.poller.interval_seconds * 2),
+            )
             #
             # Per cluster, for its own header (B220, moved off a row of tiles
             # on 2026-10-01: traffic is a fact about a cluster's VIPs).
@@ -213,6 +218,9 @@ def build_router(config: Config) -> APIRouter:
                 # What needs doing, under the four cards (B274).
                 #
                 "attention": attention_items(request, config),
+                "being_put_right": attention.being_put_right(
+                    recent, catching_up=catching_up, writes=config.management_writes
+                ),
                 "getting_started": checklist,
                 "show_getting_started": checklist is None
                 and session.role == "admin"
@@ -493,13 +501,14 @@ def build_router(config: Config) -> APIRouter:
             return forbidden_page(request, config)
         #
         # Only a row the list shows now: a key made up, or one that has gone
-        # since the page was drawn, is acknowledged by nothing.
+        # since the page was drawn, is acknowledged by nothing. Nor is a row
+        # that is drawn without the button.
         #
         shown = next(
             (
                 item
                 for item in attention_items(request, config).items
-                if item.key == (kind, cluster, subject, severity, variant)
+                if item.acknowledgeable and item.key == (kind, cluster, subject, severity, variant)
             ),
             None,
         )

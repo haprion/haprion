@@ -2939,7 +2939,8 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .attention-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
 .attention-list li { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
 .attention-list li > .attention-row { flex: 1 1 auto; min-width: 0; }
-.attention-actions { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 16px 6px 8px; }
+/* The buttons' height also for the badge of a running job, so the rows below stay where they are. */
+.attention-actions { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 16px 6px 8px; min-height: 44px; }
 .attention-ack { margin: 0; }
 .attention-actions > a.secondary-button { min-width: 124px; justify-content: center; text-align: center; }
 .attention-list li:last-child { border-bottom: 0; }
@@ -2950,7 +2951,7 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 @media (max-width: 680px) {
   .attention-list li { flex-wrap: wrap; }
   .attention-list li > .attention-row { flex-basis: 100%; }
-  .attention-actions { padding: 0 16px 10px 36px; }
+  .attention-actions { padding: 0 16px 10px 36px; min-height: 42px; }
 }
 
 /* The guide through the first cluster (B315, mock approved 26-10-15): its steps,

@@ -6034,6 +6034,10 @@ yet deployed - those are on the cluster's card and *Operations* line, and on *Ve
 The rows for WAF exceptions and traffic log collection appear only while traffic logging is on. The rows
 for node backups appear only while the *Node backups* feature is on.
 
+**While a row is being put right.** When you publish or deploy a cluster, the row that asked for it shows the
+running job, such as *Publishing and deploying*, where its buttons were. The row goes when the job has worked and
+the manager has read the cluster again. If the job fails, the buttons come back.
+
 **Acknowledging a row.** Some things are known and left as they are - a restore given up, a receiver down
 on purpose. An admin can **acknowledge** such a row (with `management_writes` on). The row is then left
 out of the list, and out of what monitors are told, until it has gone: when what it says is put right, or
@@ -6042,7 +6046,9 @@ operation failing again, makes a row again. A row that becomes worse - critical 
 node in another state, a cluster fault of another kind - is a new row and shows again. An acknowledgement
 of a log receiver holds for that receiver only. It also holds while its cluster cannot be read, and goes
 when a whole reading no longer has the row. Each acknowledgement is in *Audit*, with who made it and what
-the row said.
+the row said. After an upgrade, *Publish & deploy to apply the update* and *Deploy
+configuration to move HAProxy* cannot be acknowledged: they stay until the cluster is deployed. When the first of them
+is there only because a path list or the nodes' addresses changed, it can be.
 
 **The same list for a monitor.** A monitor can read the list without signing in:
 

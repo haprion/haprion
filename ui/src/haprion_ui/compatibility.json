@@ -2,11 +2,12 @@
   "schema_version": 1,
   "requires": {
     "database_baseline": "0115",
-    "database_head": "0145",
+    "database_head": "0146",
     "rollback_safe_from": "0115",
     "database_revisions": [
       "0144",
-      "0145"
+      "0145",
+      "0146"
     ],
     "engine_api": 61,
     "node_api": 1,

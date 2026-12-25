@@ -260,6 +260,60 @@ class WhatChanged(unittest.TestCase):
         self.assertEqual(changes, [])
 
 
+class AnOutageBetweenTwoReadings(unittest.TestCase):
+    """26-12-25: HAProxy counts a server's transitions to DOWN; the states alone show none."""
+
+    @staticmethod
+    def at(status: str, downs: int | None, *, pid: int = 100, holder: str = "node-a") -> Any:
+        counters = {} if downs is None else {"counters": {"chkdown": downs}}
+        entry = node(holder, owner=True, servers=[server("shop", "s1", status, **counters)])
+        entry["status"]["runtime"] = {"pid": pid}
+        return reading(entry)
+
+    def said(self, before: Any, after: Any) -> list[tuple[str, dict[str, str]]]:
+        return [(change.event, dict(change.detail)) for change in compared(before, after)]
+
+    def test_what_the_states_do_not_show_is_said_with_how_many_times(self) -> None:
+        for before, after, wanted in (
+            (("UP", 3), ("UP", 5), [("server_dipped", {"times": "2", "now": "up"})]),
+            (("DOWN", 3), ("DOWN", 4), [("server_dipped", {"times": "1", "now": "down"})]),
+            (("UP", 3), ("DOWN", 4), [("server_down", {})]),
+            (
+                ("UP", 3),
+                ("DOWN", 5),
+                [("server_dipped", {"times": "1", "now": "down"}), ("server_down", {})],
+            ),
+            (("DOWN", 3), ("UP", 3), [("server_up", {})]),
+            (("UP", 3), ("UP", 3), []),
+        ):
+            with self.subTest(before=before, after=after):
+                self.assertEqual(self.said(self.at(*before), self.at(*after)), wanted)
+
+    def test_counts_that_do_not_compare_say_nothing(self) -> None:
+        for name, after in (
+            ("another worker", self.at("UP", 5, pid=101)),
+            ("another holder", self.at("UP", 5, holder="node-b")),
+            ("a count set to nought", self.at("UP", 0)),
+            ("a node that does not say", self.at("UP", None)),
+        ):
+            with self.subTest(name):
+                events = [event for event, _ in self.said(self.at("UP", 3), after)]
+                self.assertNotIn("server_dipped", events)
+
+    def test_a_reading_missed_or_a_server_held_in_between_starts_the_count_again(self) -> None:
+        silent = reading(node("node-a", owner=None, servers=[], ok=False))
+        for name, between in (("silent", silent), ("held", self.at("MAINT", 3))):
+            with self.subTest(name):
+                _, state, _ = node_events.compare({}, node_events.observe(self.at("UP", 3)))
+                _, kept, gone = node_events.compare(state, node_events.observe(between))
+                self.assertIn(("downs", "shop/s1"), gone)
+                remaining = {k: v for k, v in {**state, **kept}.items() if k not in gone}
+                changes, _, _ = node_events.compare(
+                    remaining, node_events.observe(self.at("UP", 9))
+                )
+                self.assertNotIn("server_dipped", [change.event for change in changes])
+
+
 class TheSentences(unittest.TestCase):
     def test_each_event_reads_as_a_sentence(self) -> None:
         self.assertEqual(
@@ -269,6 +323,10 @@ class TheSentences(unittest.TestCase):
         self.assertEqual(
             node_events.described("server_up", "shop/s1", {}, "node-a"),
             "Server s1 in shop came back up",
+        )
+        self.assertEqual(
+            node_events.described("server_dipped", "shop/s1", {"times": "2", "now": "up"}, "n"),
+            "Server s1 in shop went down twice between two readings · Up now",
         )
         self.assertEqual(
             node_events.described("vip_moved", "", {"from": "node-a"}, "node-b"),

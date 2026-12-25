@@ -12364,6 +12364,32 @@ class WhatTheNodesDidIsWrittenByThePollerAndReadByTheWeb(unittest.TestCase):
             #
             self.assertGreaterEqual(float(_first(cursor)), 12)
 
+    def test_an_outage_between_two_readings_is_a_row_and_a_missed_reading_forgets_the_count(
+        self,
+    ) -> None:
+        """0146: the count is kept with the state, and goes when a reading has none."""
+
+        cluster = "dipped"
+
+        def record(downs: int | None) -> int:
+            result = self.reading("node-a", "UP")
+            holder = result["nodes"][0]["status"]
+            holder["runtime"] = {"pid": 100}
+            if downs is not None:
+                holder["servers"][0]["counters"] = {"chkdown": downs}
+            with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as connection:
+                written = db.record_node_events(connection, cluster=cluster, result=result)
+                connection.commit()
+            return written.events
+
+        self.assertEqual([record(downs) for downs in (1, 3, 3, None, 9)], [0, 1, 0, 0, 0])
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            (dipped,) = db.node_event_page(connection, cluster=cluster)
+        self.assertEqual(
+            (dipped.event, dipped.subject, dipped.detail),
+            ("server_dipped", "shop/s1", {"times": "2", "now": "up"}),
+        )
+
     def test_a_node_taken_out_is_forgotten_and_joins_again_without_an_event(self) -> None:
         """Review 2026-10-30, E7."""
 
@@ -15592,6 +15618,10 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
     def test_a_dump_at_0144_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0145 writes a trigger's function again; it grants nothing.
         self.restored_from("0144", grants_differ=None)
+
+    def test_a_dump_at_0145_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0146 lets two checks take one more value each; it grants nothing.
+        self.restored_from("0145", grants_differ=None)
 
     def test_0144_has_every_version_s_diff_fetched_again(self) -> None:
         """Those kept before it hold no documents, and a kept diff is never replaced."""

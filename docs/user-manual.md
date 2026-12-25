@@ -6205,6 +6205,7 @@ record. Each job that failed has its diagnostics under it.
 **Nodes** shows what the nodes did on their own:
 
 - a server that went down or came back up, with the check's reason;
+- a server that went down and came back between two readings, and how many times;
 - the VIP moving from one node to the other;
 - a node that stopped reporting its status, or reports it again.
 
@@ -6218,7 +6219,11 @@ days.
 The poller writes this view by comparing each status reading with the one before:
 
 - A server's change is dated by HAProxy's own count of how long ago it changed, so the time is right to
-  the second. But a server that went down and came back between two readings leaves no row.
+  the second.
+- A server that went down and came back between two readings is found by HAProxy's count of how often it
+  has gone down. The row carries the time of the reading that found it; when the outage began and how long
+  it lasted is not known. The count is compared only while the same HAProxy process answers on the same
+  node, so an outage in the same minute as a deploy or a VIP move can be missed.
 - Servers are read from the node holding the VIP, as the metrics are. The other node's health checks
   leave from an address it does not have.
 - A server in drain or maintenance keeps its last state until it is checked again.

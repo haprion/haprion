@@ -234,7 +234,12 @@ class TheThreeCounterLists(unittest.TestCase):
     """
 
     def test_the_node_reads_exactly_what_the_reader_keeps(self) -> None:
-        self.assertEqual(_tuple_named(NODE_SCRIPT.read_text(), "COUNTER_COLUMNS"), METRIC_COUNTERS)
+        #
+        # `chkdown` is not a series: *Events → Nodes* reads it (`node_events`).
+        #
+        self.assertEqual(
+            _tuple_named(NODE_SCRIPT.read_text(), "COUNTER_COLUMNS"), (*METRIC_COUNTERS, "chkdown")
+        )
 
 
 class TheDnsCounterLists(unittest.TestCase):

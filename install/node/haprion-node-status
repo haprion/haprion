@@ -1546,12 +1546,14 @@ def runtime_info() -> tuple[bool, dict[str, Any], int | None]:
                     int(info["Uptime_sec"]) if _digits(info.get("Uptime_sec", "")) else None
                 ),
                 "shared_counters": shared_counters(worker, running_release_file()),
+                # Another pid is another worker: a reload or a restart in between.
+                "pid": worker,
             },
             worker,
         )
 
     except Exception:
-        return False, {"version": None, "uptime_sec": None, "shared_counters": None}, None
+        return False, {"version": None, "uptime_sec": None, "shared_counters": None, "pid": None}, None
 
 
 #
@@ -1823,6 +1825,10 @@ BLOCK_TABLE = re.compile(r"^mgd-.+-(?:dynblock(?:-rate)?|pathlimit-[0-9]+|rulebl
 # `req_tot` - and `value` already answers None for an empty cell. Two hand-kept
 # lists would be two things to keep in step for no gain.
 #
+# `chkdown` is how many times a server went from UP to DOWN, not how many of
+# its checks failed (`chkfail`): an outage that began and ended between two
+# readings shows nowhere else.
+#
 COUNTER_COLUMNS = (
     "scur",
     "stot",
@@ -1841,6 +1847,7 @@ COUNTER_COLUMNS = (
     "hrsp_3xx",
     "hrsp_4xx",
     "hrsp_5xx",
+    "chkdown",
 )
 
 

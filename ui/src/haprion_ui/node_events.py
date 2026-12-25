@@ -16,6 +16,10 @@ last state until it is checked again.
 A key seen for the first time is a starting point, not an event: a new
 server, a new installation and the first reading after this table existed
 say nothing happened.
+
+An outage that began and ended between two readings leaves the state as it
+was. HAProxy's own count of a server's transitions to DOWN tells it, and only
+the transitions no other event tells of are written, as `server_dipped`.
 """
 
 from __future__ import annotations
@@ -28,8 +32,18 @@ from haprion import node_join
 
 from haprion_ui import health, moments
 
-type Event = Literal["server_down", "server_up", "vip_moved", "node_silent", "node_back"]
-EVENTS: tuple[Event, ...] = ("server_down", "server_up", "vip_moved", "node_silent", "node_back")
+type Event = Literal[
+    "server_down", "server_up", "server_dipped", "vip_moved", "node_silent", "node_back"
+]
+EVENTS: tuple[Event, ...] = (
+    "server_down",
+    "server_up",
+    "server_dipped",
+    "vip_moved",
+    "node_silent",
+    "node_back",
+)
+SERVER_EVENTS = frozenset({"server_down", "server_up", "server_dipped"})
 
 #
 # The state kept per cluster, by kind and subject. A server's subject is its
@@ -38,6 +52,12 @@ EVENTS: tuple[Event, ...] = ("server_down", "server_up", "vip_moved", "node_sile
 SERVER = "server"
 VIP = "vip"
 NODE = "node"
+#
+# How many times a server had gone down when it was last read (26-12-25), with
+# the node and the worker that counted: only a count by the same two says
+# anything about the time between.
+#
+DOWNS = "downs"
 VIP_SUBJECT = ""
 
 #
@@ -125,6 +145,43 @@ def _verdict(member: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _worker(status: Any) -> int | None:
+    """The pid of the HAProxy worker that answered; None from a node that does not say."""
+
+    runtime = status.get("runtime") if isinstance(status, Mapping) else None
+    pid = runtime.get("pid") if isinstance(runtime, Mapping) else None
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) else None
+
+
+def _went_down(before: str | None, now: str) -> int:
+    """The transitions to DOWN between two kept counts, 0 where they do not compare."""
+
+    if before is None:
+        return 0
+    *counted_by, earlier = before.split(" ")
+    *counts_now, later = now.split(" ")
+    return max(0, int(later) - int(earlier)) if counted_by == counts_now else 0
+
+
+def _missed(
+    previous: Mapping[tuple[str, str], str], observed: Observed, subject: str
+) -> Change | None:
+    """The times a server went down that the states before and now do not show."""
+
+    downs = _went_down(previous.get((DOWNS, subject)), observed.state[(DOWNS, subject)])
+    verdict = observed.state[(SERVER, subject)]
+    if verdict == "down" and previous.get((SERVER, subject)) == "up":
+        downs -= 1
+    if downs < 1:
+        return None
+    return Change(
+        "server_dipped",
+        observed.holder or "",
+        subject,
+        detail={"times": str(downs), "now": verdict},
+    )
+
+
 def observe(result: Mapping[str, Any]) -> Observed:
     state: dict[tuple[str, str], str] = {}
     listed: set[str] | None = None
@@ -147,6 +204,7 @@ def observe(result: Mapping[str, Any]) -> Observed:
         if not said:
             continue
         listed = set()
+        worker = _worker(entry.get("status"))
         for member in members:
             backend, server = _text(member.get("backend")), _text(member.get("server"))
             if not backend or not server or not health.is_member(member):
@@ -157,6 +215,9 @@ def observe(result: Mapping[str, Any]) -> Observed:
             if verdict is None:
                 continue
             state[(SERVER, subject)] = verdict
+            downs = health.member_health(member).counters.get("chkdown")
+            if worker is not None and downs is not None:
+                state[(DOWNS, subject)] = f"{name} {worker} {downs}"
             ago = member.get("last_change_sec")
             changed_ago[subject] = (
                 ago
@@ -179,7 +240,7 @@ def observe(result: Mapping[str, Any]) -> Observed:
         state[(VIP, VIP_SUBJECT)] = holder
     else:
         listed = None
-        state = {key: value for key, value in state.items() if key[0] != SERVER}
+        state = {key: value for key, value in state.items() if key[0] not in (SERVER, DOWNS)}
     return Observed(
         state=state,
         listed=frozenset(listed) if listed is not None else None,
@@ -212,6 +273,11 @@ def compare(
     changes: list[Change] = []
     state = dict(observed.state)
     for key, value in sorted(observed.state.items()):
+        if key[0] == DOWNS:
+            missed = _missed(previous, observed, key[1])
+            if missed is not None:
+                changes.append(missed)
+            continue
         before = previous.get(key)
         if key[0] == NODE and before in (None, JOINING, NEVER_ANSWERED):
             if value != "answering":
@@ -246,6 +312,11 @@ def compare(
         for key in previous
         if (key[0] == SERVER and observed.listed is not None and key[1] not in observed.listed)
         or (key[0] == NODE and observed.nodes is not None and key[1] not in observed.nodes)
+        #
+        # A count says something only of two readings in a row: one missed, or
+        # a server held or unchecked in between, and it starts again.
+        #
+        or (key[0] == DOWNS and key not in observed.state)
     ]
     return changes, state, gone
 
@@ -274,6 +345,12 @@ def described(event: str, subject: str, detail: Mapping[str, Any], node: str) ->
         why = health.check_phrase(status, _text(detail.get("check_code"))) if status else ""
         verb = "went down" if event == "server_down" else "came back up"
         return f"Server {server} in {backend} {verb}" + (f" · {why}" if why else "")
+    if event == "server_dipped":
+        backend, server = split(subject)
+        count = _text(detail.get("times"))
+        times = {"1": "once", "2": "twice"}.get(count, f"{count} times")
+        now = "Down now" if detail.get("now") == "down" else "Up now"
+        return f"Server {server} in {backend} went down {times} between two readings · {now}"
     if event == "vip_moved":
         source = _text(detail.get("from"))
         return f"The VIP moved to {node}" + (f" from {source}" if source else "")
@@ -303,7 +380,7 @@ def rows(events: Iterable[Any], owners: Mapping[str, Mapping[str, str]]) -> tupl
     built: list[Row] = []
     for event in events:
         detail = event.detail if isinstance(event.detail, Mapping) else {}
-        server = event.event in ("server_down", "server_up")
+        server = event.event in SERVER_EVENTS
         built.append(
             Row(
                 id=event.id,

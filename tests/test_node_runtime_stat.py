@@ -55,7 +55,7 @@ def state_reader() -> Any:
 HEADER = (
     "# pxname,svname,scur,stot,bin,bout,dreq,dresp,ereq,econ,eresp,wretr,wredis,"
     "status,weight,chkfail,lastchg,check_status,check_code,check_duration,"
-    "hrsp_2xx,hrsp_3xx,hrsp_4xx,hrsp_5xx,req_tot,qcur"
+    "hrsp_2xx,hrsp_3xx,hrsp_4xx,hrsp_5xx,req_tot,qcur,chkdown"
 )
 
 
@@ -141,6 +141,8 @@ class ReadingShowStat(unittest.TestCase):
                 lastchg="900",
                 stot="7",
                 econ="0",
+                chkfail="6",
+                chkdown="2",
             )
         )
 
@@ -152,6 +154,10 @@ class ReadingShowStat(unittest.TestCase):
         self.assertEqual(member["last_change_sec"], 900)
         self.assertEqual(member["counters"]["stot"], 7)
         self.assertEqual(member["counters"]["econ"], 0)
+        #
+        # The times it went down, not the checks that failed (26-12-25).
+        #
+        self.assertEqual(member["counters"]["chkdown"], 2)
 
     def test_zero_is_not_the_same_answer_as_nothing(self) -> None:
         """A column with no value is None; a column with `0` is a real zero.

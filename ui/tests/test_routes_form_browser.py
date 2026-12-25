@@ -128,6 +128,85 @@ class RoutesAndPools(EditorTestCase):
             )
             self.assertEqual(page.input_value("textarea[name='pool-1-servers']"), "192.0.2.30:3000")
 
+    def paste(self, page: Any, pool: str, text: str, *, before: str = "") -> tuple[str, str, str]:
+        """The servers, *Backend TLS* and the line under the field after a paste behind `before`."""
+
+        servers = page.locator(f"textarea[name='{pool}servers']")
+        servers.fill(text)
+        servers.press("Control+a")
+        servers.press("Control+x")
+        servers.press_sequentially(before)
+        servers.press("Control+v")
+        note = page.locator(f"[data-pool-prefix='{pool}'] [data-pasted-address]")
+        return (
+            servers.input_value(),
+            page.input_value(f"select[name='{pool}backend_tls']"),
+            note.inner_text() if note.is_visible() else "",
+        )
+
+    def test_a_pasted_web_address_becomes_a_server(self) -> None:
+        """26-12-25: `https://app.example.net:8443/` was refused, and TLS a field of its own."""
+
+        verified = "Backend TLS now verifies the certificate"
+        for text, written, tls, said in (
+            ("https://app.example.net:8443/", "app.example.net:8443", "system", f"{verified}."),
+            ("https://app.example.net", "app.example.net:443", "system", f"{verified}."),
+            ("http://app.example.net/", "app.example.net:80", "", ""),
+            ("http://192.0.2.7:8080 weight 5", "192.0.2.7:8080 weight 5", "", ""),
+            (
+                "https://192.0.2.7/",
+                "192.0.2.7:443",
+                "system",
+                f"{verified}, which needs the server's name instead of its address.",
+            ),
+            (
+                "http://someone:hunter2@app.example.net:81/app?token=x#top",
+                "app.example.net:81",
+                "",
+                "The path /app was left out: a route's Rewrite sets it.",
+            ),
+            ("app.example.net:8443", "app.example.net:8443", "", ""),
+            ("https://", "https://", "", ""),
+            (
+                "https://a.example.net\nhttps://b.example.net:444",
+                "a.example.net:443\nb.example.net:444",
+                "system",
+                f"{verified}.",
+            ),
+        ):
+            with self.subTest(text=text), self.form_page() as page:
+                self.assertEqual(self.paste(page, "", text), (written, tls, said))
+
+    def test_a_pasted_address_changes_no_choice_and_no_other_server(self) -> None:
+        with self.form_page() as page:
+            page.eval_on_selector_all("details", "all => all.forEach(d => { d.open = true; })")
+            page.select_option("select[name='backend_tls']", "none")
+            self.assertEqual(
+                self.paste(page, "", "https://app.example.net"), ("app.example.net:443", "none", "")
+            )
+            self.assertEqual(
+                self.paste(page, "pool-1-", "https://app.example.net", before="192.0.2.30:3000\n"),
+                (
+                    "192.0.2.30:3000\napp.example.net:443",
+                    "",
+                    "Backend TLS holds for every server here and is still off.",
+                ),
+            )
+            page.click("[data-add-pool]")
+            self.assertEqual(
+                self.paste(page, "pool-2-", "https://app.example.net")[:2],
+                ("app.example.net:443", "system"),
+            )
+
+    def test_an_address_typed_out_is_taken_when_the_field_is_left(self) -> None:
+        with self.form_page() as page:
+            servers = page.locator("textarea[name='servers']")
+            servers.fill("")
+            servers.press_sequentially("https://app.example.net")
+            self.assertEqual(servers.input_value(), "https://app.example.net")
+            page.locator("input[name='name']").focus()
+            self.assertEqual(servers.input_value(), "app.example.net:443")
+
     def test_every_card_has_the_form_s_gap_to_the_next_an_added_pool_s_too(self) -> None:
         #
         # A pool's two cards share a wrapper, which the form's grid gap does not

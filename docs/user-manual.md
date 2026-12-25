@@ -698,8 +698,12 @@ as a wildcard certificate does: `shop.apps.example.com`, but not `apps.example.c
 
 ### A pool's servers
 
-The *Servers* field takes one `address:port` or `hostname:port` per line. Up to two words may follow it, in
-either order:
+The *Servers* field takes one `address:port` or `hostname:port` per line. The address the application has in a
+browser can be pasted as it is: `https://app.example.net:8443/` becomes `app.example.net:8443`, with 443 or 80
+where it names no port, and *Backend TLS* becomes *TLS, verify the certificate* for `https` if nothing was chosen
+and no other server is listed without TLS. A path in it is left out, and the form says so; a route's rewrite sets it.
+
+Up to two words may follow the server, in either order:
 
 ```
 198.51.100.10:8080 weight 50

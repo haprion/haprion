@@ -857,7 +857,77 @@
   // What a pool needs once its cards are on the page: the first pool's at
   // load, a further pool's again when *Add backend* draws it.
   //
+  //
+  // The address that works in a browser, pasted as it is (26-12-25): the line
+  // becomes `host:port` at once, 443 or 80 where the address says no port. A
+  // user name, a query and a fragment go with the rest of the address, so none
+  // of them reaches a draft. `https` turns *Backend TLS* on, verified, where
+  // nothing is chosen and no other server in the list was there without it; a
+  // choice is never changed, and verification never turned off. What a reader
+  // could not see happen is said under the field.
+  //
+  const wirePastedAddress = (root) => {
+    const servers = poolField(root, "servers");
+    const note = root.querySelector("[data-pasted-address]");
+    const protocol = document.querySelector("select[name='protocol']");
+    if (!servers || !note) return;
+    const tls = poolField(root, "backend_tls");
+    const read = (word) => {
+      if (!/^https?:\/\//i.test(word)) return null;
+      try {
+        return new URL(word);
+      } catch {
+        return null;
+      }
+    };
+    const apply = () => {
+      const lines = servers.value.split("\n");
+      const said = [];
+      let secure = false;
+      let plain = false;
+      let numeric = false;
+      let pasted = false;
+      const written = lines.map((line) => {
+        const [word, ...rest] = line.trim().split(/\s+/);
+        const url = read(word);
+        if (!url || !url.hostname) {
+          if (word) plain = true;
+          return line;
+        }
+        pasted = true;
+        if (url.protocol === "https:") {
+          secure = true;
+          if (/^\[|^[\d.]+$/.test(url.hostname)) numeric = true;
+        } else plain = true;
+        if (url.pathname !== "/") said.push(`The path ${url.pathname} was left out: a route's Rewrite sets it.`);
+        const port = url.port || (url.protocol === "https:" ? "443" : "80");
+        return [`${url.hostname}:${port}`, ...rest].join(" ");
+      });
+      if (!pasted) return;
+      servers.value = written.join("\n");
+      if (secure && tls && !tls.value && protocol && ["http", "https"].includes(protocol.value)) {
+        if (plain) said.unshift("Backend TLS holds for every server here and is still off.");
+        else {
+          tls.value = "system";
+          tls.dispatchEvent(new Event("change", { bubbles: true }));
+          said.unshift(
+            numeric
+              ? "Backend TLS now verifies the certificate, which needs the server's name instead of its address."
+              : "Backend TLS now verifies the certificate.",
+          );
+        }
+      }
+      note.textContent = said.join(" ");
+      note.hidden = !said.length;
+    };
+    servers.addEventListener("input", (event) => {
+      if (["insertFromPaste", "insertFromDrop"].includes(event.inputType)) apply();
+    });
+    servers.addEventListener("change", apply);
+  };
+
   const wirePool = (root) => {
+    wirePastedAddress(root);
     wireBalanceKey(root);
     wireBackendTlsPolicy(root);
     wireCheckProposal(root);

@@ -396,7 +396,7 @@
       {% if first and form.handwritten_pool %}
       <div class="field"><span class="field-title">Servers</span><small>Written in the advanced config, with balancing and checks.</small></div>
       {% else %}
-      <label>Servers<textarea name="{{ p }}servers" rows="3" placeholder="198.51.100.10:8080">{{ pool.servers }}</textarea><small{{ when('protocol', 'http https tcp') }}>One <code>address</code> or <code>hostname:port</code> per line. Add <code>weight N</code> (1–256) or <code>backup</code> after one.</small><small{{ when('protocol', 'dns') }}>One <code>address</code> or <code>hostname:port</code> per line. Names are looked up when saved.</small><small{{ when('protocol', 'syslog') }}>One <code>address:port</code> per line.</small></label>
+      <label>Servers<textarea name="{{ p }}servers" rows="3" placeholder="198.51.100.10:8080">{{ pool.servers }}</textarea><small{{ when('protocol', 'http https tcp') }}>One <code>address</code> or <code>hostname:port</code> per line. Add <code>weight N</code> (1–256) or <code>backup</code> after one.</small><small{{ when('protocol', 'dns') }}>One <code>address</code> or <code>hostname:port</code> per line. Names are looked up when saved.</small><small{{ when('protocol', 'syslog') }}>One <code>address:port</code> per line.</small><small data-pasted-address role="status" hidden></small></label>
       <label>Balancing
         <select name="{{ p }}balance">
           {% for algorithm, protocols in choices.balances %}<option value="{{ algorithm }}"{{ when('protocol', protocols) }}{% if pool.balance == algorithm %} selected{% endif %}>{{ algorithm }}</option>{% endfor %}

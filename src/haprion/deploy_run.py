@@ -185,18 +185,14 @@ TRAFFIC_STREAM_NOT_PREPARED = "traffic_stream_not_prepared"
 TRAFFIC_STREAM_NEXT_COMMAND = "sudo haprion-node-prepare"
 
 #
-# The warning a configuration deploy gives for a readable node whose HAProxy is
-# older than `haproxy_versions.FLOOR` (26-12-04). Every backend has a GUID, and
-# below 3.4.8 HAProxy hangs a backend's own counters on the wrong one of two
-# places after a reload (haproxy/haproxy#3527): the pool's row then shows the
-# figures of the process before last. A warning and not a refusal (B548, after
-# the review): what is wrong is a figure, and a refusal held certificates and
-# every change, a revert included, behind a HAProxy upgrade this tool never
-# makes. The poller leaves the pool's counters out on such a node just after a
-# reload (`metrics.samples`), so the interface shows a gap, not a false peak.
+# The warning a configuration deploy gives for a node that is still on an older
+# branch than `haproxy_versions.BRANCH` when its deploy is over (26-12-25). The
+# deploy ends by taking the new one (`take_haproxy_branch` in
+# install/node-lib.sh), and what kept it is in the node's own output. A warning
+# and not a refusal (B548): the node serves the release, and a refusal held
+# certificates and every change, a revert included, behind HAProxy's repository.
 #
 HAPROXY_BELOW_FLOOR = "haproxy_below_floor"
-HAPROXY_FLOOR_NEXT_COMMAND = "sudo apt install --only-upgrade haproxy"
 
 #
 # The code a configuration deploy blocks with when the release names a blocklist
@@ -258,6 +254,9 @@ def _initial_reports(status: ClusterStatus, target: Target | None) -> dict[str, 
         current = (
             None if target is None or not node.status_ok else target.is_current(observed[node.name])
         )
+        # On the release and still on HAProxy's old branch: the deploy has a part left to do there.
+        if current and target is not None and target.moves_haproxy(observed[node.name]):
+            current = False
         reports[node.name] = NodeReport(
             name=node.name,
             reachable=node.reachable,
@@ -355,7 +354,6 @@ def run(
     first_deploy = served_nothing(status.observation())
     certificates_checked = preflight is None
     traffic_checked = not logs_traffic_stream
-    floor_checked = operation != OPERATION
 
     while True:
         #
@@ -417,14 +415,6 @@ def run(
             blocked = _traffic_stream_preflight(writer, status, report)
             if blocked is not None:
                 return blocked
-
-        #
-        # Once, before the first node is asked, and only when one will be: a
-        # run with nothing to deploy has nothing to warn about (review 26-12-04).
-        #
-        if not floor_checked and step.action is Action.DEPLOY:
-            floor_checked = True
-            _haproxy_floor_warnings(writer, status, report, target)
 
         if step.action is Action.FINISHED:
             if any(entry.outcome == "updated" for entry in report.nodes.values()):
@@ -563,6 +553,8 @@ def run(
         else:
             entry.outcome = "updated"
             entry.verified = bool(landed)
+            if operation == OPERATION:
+                _haproxy_branch_warning(writer, status, report, node_name)
             try:
                 status = _await_peers(
                     status,
@@ -965,33 +957,25 @@ def _traffic_stream_preflight(
     return DeployRun(exit_codes.BLOCKED, report)
 
 
-def _haproxy_floor_warnings(
-    writer: TextIO, status: ClusterStatus, report: DeployReport, target: Target | None
+def _haproxy_branch_warning(
+    writer: TextIO, status: ClusterStatus, report: DeployReport, node_name: str
 ) -> None:
-    """A warning for each readable node below the floor that this run will deploy to.
+    """A warning when a node just deployed to is still on HAProxy's old branch.
 
-    The running process's version where the node reports it, else its
-    package's (`NodeStatus.haproxy_version`). A node that says neither is not
-    judged - an older status script, or an unreadable node - and neither is
-    one already on the target, which this run leaves alone (re-review 26-12-04).
+    The running process's version where the node reports it, else its package's
+    (`NodeStatus.haproxy_version`). A node that says neither is not judged.
     """
 
-    current = {
-        node.name
-        for node in status.observation().nodes
-        if target is not None and node.status_ok and target.is_current(node)
-    }
-    for node in status.nodes:
-        found = haproxy_versions.below_floor(node.haproxy_version) if node.status_ok else None
-        if found is None or node.name in current:
-            continue
-        warning = (
-            f"{node.name} runs HAProxy {found}, older than {haproxy_versions.FLOOR}: a pool's own "
-            f"counters are not carried across a reload there. Update HAProxy on it "
-            f"({HAPROXY_FLOOR_NEXT_COMMAND}) and check that haprion-status shows it running"
-        )
-        writer.write(f"WARNING: {warning}\n")
-        report.warnings.append(Message(code=HAPROXY_BELOW_FLOOR, message=warning, node=node.name))
+    node = next((node for node in status.nodes if node.name == node_name), None)
+    if node is None or not haproxy_versions.below_branch(node.haproxy_version):
+        return
+    warning = (
+        f"{node_name} still runs HAProxy {haproxy_versions.upstream(node.haproxy_version)}; Haprion is "
+        f"made for {haproxy_versions.BRANCH}. What kept it is said in {node_name}'s part of the "
+        "output, and its next deploy tries again"
+    )
+    writer.write(f"WARNING: {warning}\n")
+    report.warnings.append(Message(code=HAPROXY_BELOW_FLOOR, message=warning, node=node_name))
 
 
 def _released(

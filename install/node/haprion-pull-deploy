@@ -689,16 +689,19 @@ new_release() {
 
 #
 # A release that has what HAProxy's next branch needs is in service: the
-# repository follows, and the node's next `apt upgrade` takes the branch
-# (follow_haproxy_branch in the package's node-lib.sh). Never a reason for a
-# deploy to fail: HAProxy serves the release whatever apt reads.
+# repository follows (follow_haproxy_branch in the package's node-lib.sh) and
+# the node takes the branch (take_haproxy_branch). What keeps the node on the
+# HAProxy it has is a warning: it serves the release. An HAProxy that does not
+# run after the upgrade fails the deploy, so that the next node is not touched.
 #
 NODE_INSTALL="/usr/share/haprion-node/install"
 let_repository_follow() {
     [[ -r "${NODE_INSTALL}/node-lib.sh" ]] || return 0
     # shellcheck source=../node-lib.sh
     ( cd "$NODE_INSTALL" && source ./node-lib.sh && follow_haproxy_branch node ) 2>&1 \
-        || log "WARNING: HAProxy's repository could not be changed; run  sudo haprion-node-prepare  on this node."
+        || { log "WARNING: HAProxy's repository could not be changed; run  sudo haprion-node-prepare  on this node."; return 0; }
+    # shellcheck source=../node-lib.sh
+    ( cd "$NODE_INSTALL" && source ./node-lib.sh && take_haproxy_branch ) 2>&1
 }
 
 #

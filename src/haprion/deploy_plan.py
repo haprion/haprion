@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
 
-from haprion import exit_codes
+from haprion import exit_codes, haproxy_versions
 
 
 class VipState(StrEnum):
@@ -97,6 +97,10 @@ class NodeObservation:
     # keepalived configuration among them, which no other field measures.
     #
     release_complete: bool | None = True
+    #
+    # The HAProxy the node runs, None when it did not say (26-12-25).
+    #
+    haproxy_version: str | None = None
     #
     # Whether keepalived runs on the node (B320). None when the node did not
     # say, which orders it as before the field existed.
@@ -171,6 +175,9 @@ class Target(Protocol):
         so it is neither skipped as current nor confirmed as verified.
         """
 
+    def moves_haproxy(self, node: NodeObservation) -> bool:
+        """Whether a visit to this node brings it to the HAProxy branch Haprion is made for."""
+
     def skip_reason(self, node: NodeObservation) -> str:
         """What to say when the node is passed over as already current."""
 
@@ -219,6 +226,17 @@ class ReleaseTarget:
         if None in parts:
             return None
         return True
+
+    def moves_haproxy(self, node: NodeObservation) -> bool:
+        #
+        # A node's deploy ends by taking the new branch (`take_haproxy_branch`
+        # in install/node-lib.sh), so a node on the old one is visited though
+        # its release is the published one. Apart from `is_current`: a node
+        # that could not take it - its repository does not answer, or its
+        # source is somebody's own - serves the release all the same, and the
+        # deploy is not a failure for it.
+        #
+        return haproxy_versions.below_branch(node.haproxy_version)
 
     def skip_reason(self, node: NodeObservation) -> str:
         return f"{node.name} already runs this version; nothing to do"
@@ -320,6 +338,10 @@ class CertificateTarget:
                 or all(patches.get(ref.id) == ref.fingerprint for ref in self.vpatch_rules)
             )
         )
+
+    def moves_haproxy(self, node: NodeObservation) -> bool:
+        del node  # certificates alone: HAProxy moves with a configuration deploy
+        return False
 
     def skip_reason(self, node: NodeObservation) -> str:
         return f"{node.name} already has the referenced certificates; nothing to do"
@@ -782,7 +804,7 @@ def next_step(
                 warnings=(f"{node.name} could not be read; its state is unverified",),
             )
 
-        if target is not None and target.is_current(node):
+        if target is not None and target.is_current(node) and not target.moves_haproxy(node):
             return Step(
                 action=Action.SKIP,
                 node=node.name,

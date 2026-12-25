@@ -287,6 +287,7 @@ class ClusterStatus:
                     ipvs_current=node.ipvs_current,
                     forwarding_current=node.forwarding_current,
                     release_complete=node.release_complete,
+                    haproxy_version=node.haproxy_version,
                     keepalived_active=node.keepalived_active,
                     certificates=node.certificates,
                     authorities=node.authorities,

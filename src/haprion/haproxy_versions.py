@@ -62,6 +62,7 @@ __all__ = [
     "PACKAGES",
     "NodePackageStanding",
     "against_carried",
+    "below_branch",
     "below_floor",
     "compare",
     "engine_behind",
@@ -111,6 +112,13 @@ def below_floor(version: object) -> str | None:
     if found is None or _key(found) >= _key(FLOOR):
         return None
     return found
+
+
+def below_branch(version: object) -> bool:
+    """Whether a version is of an older branch than `BRANCH`. One that cannot be read is not judged."""
+
+    found = upstream(version)
+    return found is not None and _key(found) < _key(BRANCH)
 
 
 NON_DIGITS = re.compile(r"\D*")

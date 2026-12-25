@@ -20,6 +20,7 @@ from haprion import deploy_run, exit_codes
 from haprion.cluster_status import ClusterStatus, NodeStatus, StatusError, parse_status
 from haprion.deploy_plan import CertificateRef, CertificateTarget, Outcome, ReleaseTarget
 from haprion.deploy_run import CertificatePreflight, DeployReport
+from haprion.haproxy_versions import BRANCH
 from tests.node_harness import OLD_HASH, TARGET_HASH, FakeCluster, FakeNode, pair
 
 TARGET = ReleaseTarget(version=8, hash=TARGET_HASH)
@@ -1075,111 +1076,93 @@ class TrafficStreamPreflightTests(unittest.TestCase):
         self.assertEqual(sorted(cluster.triggered), ["node-a", "node-b"])
 
 
-class HaproxyFloorWarningTests(unittest.TestCase):
-    """26-12-04: a node below `haproxy_versions.FLOOR` is deployed to, with a warning.
+class ADeployMovesHaproxy(unittest.TestCase):
+    """26-12-25: a node on the branch before `haproxy_versions.BRANCH` takes the new one in its deploy.
 
-    Every backend has a GUID, and below 3.4.8 HAProxy attaches a backend's own
-    counters to the wrong one of two places after a reload (haproxy/haproxy#3527).
-    A refusal held certificates and reverts behind a HAProxy upgrade (review
-    26-12-04, P2-1; B548).
+    One that could not is deployed to all the same, with a warning: a refusal
+    held certificates and reverts behind a HAProxy upgrade (review 26-12-04,
+    P2-1; B548).
     """
 
-    def floor_warnings(self) -> list[tuple[str | None, str]]:
+    def warned(self) -> list[str | None]:
         return [
-            (warning.node, warning.message)
+            warning.node
             for warning in LAST_REPORT[0].warnings
             if warning.code == "haproxy_below_floor"
         ]
 
-    def test_a_node_below_the_floor_is_deployed_to_and_named(self) -> None:
-        cluster = pair()
-        cluster.node("node-b").haproxy_version = "3.4.7-1ppa1~resolute"
+    def old(self, *names: str, moves: bool = False) -> FakeCluster:
+        """Both nodes on the release, those named on 3.4; `moves` as their deploy does it."""
 
-        code, shown = deploy(cluster)
+        def take(cluster: FakeCluster, node: FakeNode) -> None:
+            if moves:
+                node.haproxy_version = f"{BRANCH}.2-1"
 
-        self.assertEqual(code, 0)
-        self.assertEqual(sorted(cluster.triggered), ["node-a", "node-b"])
-        self.assertIn("WARNING: node-b runs HAProxy 3.4.7, older than 3.4.8", shown)
-        self.assertIn("sudo apt install --only-upgrade haproxy", shown)
-        self.assertIn("haprion-status shows it running", shown)
-        self.assertEqual([node for node, _ in self.floor_warnings()], ["node-b"])
+        cluster = pair(on_deploy=take)
+        for node in cluster.nodes:
+            node.release_hash = TARGET_HASH
+        for name in names:
+            cluster.node(name).haproxy_version = "3.4.11-1ppa1~resolute"
+        return cluster
 
-    def test_once_per_node_however_many_rounds_the_run_takes(self) -> None:
-        cluster = pair()
-        cluster.node("node-a").haproxy_version = "3.4.6-1"
-        cluster.node("node-b").haproxy_version = "3.4.7-1"
+    def test_a_node_on_the_release_and_the_old_branch_is_visited_the_vip_owner_last(self) -> None:
+        cluster = self.old("node-a", "node-b", moves=True)
 
-        deploy(cluster)
+        code, shown = deploy(cluster, expected_hash=TARGET_HASH)
 
-        self.assertEqual([node for node, _ in self.floor_warnings()], ["node-a", "node-b"])
+        self.assertEqual((code, cluster.triggered), (0, ["node-b", "node-a"]), shown)
+        self.assertEqual(self.warned(), [])
+        reconcile_semantics()(LAST_REPORT[0].as_envelope("alpha"), Path("deploy"))
+        cluster.triggered.clear()
+        deploy(cluster, expected_hash=TARGET_HASH)
+        self.assertEqual(cluster.triggered, [], "once it runs the branch it is left alone")
 
-    def test_nodes_on_the_floor_or_newer_say_nothing(self) -> None:
-        cluster = pair()
-        cluster.node("node-a").haproxy_version = "3.4.8-1ppa1~resolute"
-        cluster.node("node-b").haproxy_version = "3.5.0-1"
+    def test_a_node_that_stays_is_named_once_and_the_deploy_goes_on(self) -> None:
+        cluster = self.old("node-a", "node-b")
 
-        code, _ = deploy(cluster)
+        code, shown = deploy(cluster, expected_hash=TARGET_HASH)
 
-        self.assertEqual(code, 0)
-        self.assertEqual(self.floor_warnings(), [])
+        self.assertEqual((code, cluster.triggered), (0, ["node-b", "node-a"]), shown)
+        self.assertIn(f"node-b still runs HAProxy 3.4.11; Haprion is made for {BRANCH}", shown)
+        self.assertEqual(self.warned(), ["node-b", "node-a"])
+
+    def test_the_second_node_is_not_touched_when_the_first_one_s_haproxy_is_down(self) -> None:
+        cluster = self.old("node-a", "node-b")
+        cluster.node("node-b").reload_fails = True
+
+        code, shown = deploy(cluster, expected_hash=TARGET_HASH)
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual(cluster.triggered, ["node-b"], shown)
+
+    def test_a_node_on_the_branch_or_silent_about_it_is_left(self) -> None:
+        cluster = self.old()
+        cluster.node("node-b").haproxy_version = None
+
+        code, shown = deploy(cluster, expected_hash=TARGET_HASH)
+
+        self.assertEqual((code, cluster.triggered, self.warned()), (0, [], []), shown)
 
     def test_a_stopped_haproxy_is_judged_by_its_package(self) -> None:
         """Review 26-12-04, P3-7: a stopped HAProxy starts on the package it has."""
 
-        cluster = pair()
+        cluster = self.old()
         node = cluster.node("node-b")
         node.haproxy_version = None
-        node.haproxy_package = "3.4.7-1ppa1~resolute"
-
-        deploy(cluster)
-
-        self.assertEqual([node for node, _ in self.floor_warnings()], ["node-b"])
-
-    def test_a_node_that_says_neither_is_not_judged(self) -> None:
-        cluster = pair()
-        cluster.node("node-b").haproxy_version = None
-
-        deploy(cluster)
-
-        self.assertEqual(self.floor_warnings(), [])
-
-    def test_a_certificate_deploy_says_nothing_of_it(self) -> None:
-        """Review 26-12-04, P2-1: certbot's hook, NDES renewals and *Add node* run it."""
-
-        cluster = pair()
-        cluster.node("node-b").haproxy_version = "3.4.7-1"
-
-        code, shown = deploy(cluster, operation=deploy_run.CERT_OPERATION)
-
-        self.assertEqual(code, 0)
-        self.assertNotIn("haproxy_below_floor", shown)
-        self.assertNotIn("older than 3.4.8", shown)
-
-    def test_a_node_already_on_the_target_is_left_out_of_it(self) -> None:
-        """Re-review 26-12-04: this run sends that node nothing."""
-
-        cluster = pair()
-        cluster.node("node-a").haproxy_version = "3.4.7-1"
-        cluster.node("node-b").haproxy_version = "3.4.7-1"
-        cluster.node("node-a").release_hash = TARGET_HASH
+        node.haproxy_package = "3.4.11-1ppa1~resolute"
 
         deploy(cluster, expected_hash=TARGET_HASH)
 
-        self.assertEqual(cluster.triggered, ["node-b"])
-        self.assertEqual([node for node, _ in self.floor_warnings()], ["node-b"])
+        self.assertEqual((cluster.triggered, self.warned()), (["node-b"], ["node-b"]))
 
-    def test_a_run_with_nothing_to_deploy_says_nothing_of_it(self) -> None:
-        """Review 26-12-04, P3-8."""
+    def test_a_certificate_deploy_moves_nothing_and_says_nothing(self) -> None:
+        """Review 26-12-04, P2-1: certbot's hook, NDES renewals and *Add node* run it."""
 
-        cluster = pair()
-        cluster.node("node-b").haproxy_version = "3.4.7-1"
-        for node in cluster.nodes:
-            node.release_hash = TARGET_HASH
+        cluster = self.old("node-b")
 
-        code, shown = deploy(cluster, expected_hash=TARGET_HASH)
+        code, _ = deploy(cluster, operation=deploy_run.CERT_OPERATION)
 
-        self.assertEqual((code, cluster.triggered), (0, []))
-        self.assertNotIn("older than 3.4.8", shown)
+        self.assertEqual((code, self.warned()), (0, []))
 
 
 class CertificatePreflightTests(unittest.TestCase):

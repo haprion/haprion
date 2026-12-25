@@ -706,6 +706,72 @@ follow_haproxy_branch() {
     log "  changed  HAProxy's repository from ${from} to ${HAPROXY_BRANCH}; the next apt update and apt upgrade take it"
 }
 
+#
+# A node takes the new branch as the last part of its deploy (26-12-25): nobody
+# has to run `apt upgrade` a second time. The deploy visits the nodes one at a
+# time, the one with the virtual address last, and goes on only from a node
+# that answers.
+#
+# The new HAProxy reads the configuration in service before it is installed:
+# the package is unpacked beside the system and its own binary asked. Refused,
+# the node keeps the HAProxy it has. The package itself reloads HAProxy, so open
+# connections finish on the old process.
+#
+# 0 when the node runs the branch or keeps the old one for a reason that is
+# said; 1 when HAProxy does not run after the upgrade, which stops the deploy.
+#
+# The manager gives a node's deploy 300 s, so nothing here waits as long as a
+# setup step does: what only reads is stopped after a minute, and the install
+# waits half of one for apt's lock and takes the very file that was tried.
+#
+HAPROXY_ETC="${HAPROXY_ETC:-/etc/haproxy}"
+take_haproxy_branch() {
+    local installed version work status=0
+    installed="$(dpkg-query -W -f='${Version}' haproxy 2>/dev/null || true)"
+    [[ -n "$installed" ]] && dpkg --compare-versions "$installed" lt "${HAPROXY_BRANCH}~" || return 0
+    [[ -e "${APT_ROOT}/etc/apt/sources.list.d/haproxy-${HAPROXY_BRANCH}.sources" ]] || return 0
+    if ! timeout 60 apt-get update -q >/dev/null 2>&1; then
+        warn "HAProxy stays on ${installed}: apt-get update failed; the next deploy tries again"
+        return 0
+    fi
+    version="$(haproxy_installable "$(apt_candidate haproxy)")"
+    if [[ -z "$version" ]] || ! dpkg --compare-versions "$version" ge "${HAPROXY_BRANCH}~"; then
+        warn "HAProxy stays on ${installed}: no ${HAPROXY_BRANCH} can be installed here; the next deploy tries again"
+        return 0
+    fi
+    work="$(mktemp -d)" || return 0
+    # apt reads the file as _apt, which has to reach the directory.
+    chmod 755 "$work"
+    install_haproxy_tried "$work" "$installed" "$version" || status=1
+    rm -rf "$work"
+    return "$status"
+}
+
+# The package `version` downloaded to `work`, tried against the configuration in service, and installed.
+install_haproxy_tried() {
+    local work="$1" installed="$2" version="$3" refused
+    if ! ( cd "$work" && timeout 60 apt-get -q download "haproxy=${version}" >/dev/null 2>&1 \
+            && mv ./haproxy_*.deb haproxy.deb && dpkg-deb -x haproxy.deb unpacked ); then
+        warn "HAProxy stays on ${installed}: ${version} could not be downloaded; the next deploy tries again"
+        return 0
+    fi
+    if ! refused="$("$work/unpacked/usr/sbin/haproxy" -c -q \
+            -f "${HAPROXY_ETC}/haproxy.cfg" -f "${HAPROXY_ETC}/conf.d" 2>&1)"; then
+        warn "HAProxy stays on ${installed}: ${version} refuses the configuration in service: ${refused}"
+        return 0
+    fi
+    if ! DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+            install -y -q --only-upgrade "$work/haproxy.deb" >/dev/null 2>&1; then
+        warn "HAProxy ${version} could not be installed; the next deploy tries again"
+    fi
+    if ! systemctl is-active --quiet haproxy; then
+        echo "ERROR: HAProxy does not run after the upgrade to ${version}" >&2
+        return 1
+    fi
+    log "  ok       haproxy $(dpkg-query -W -f='${Version}' haproxy), it was ${installed}"
+}
+
 haproxy_file_is() {
     [[ -f "$1" && "$(cat "$1")" == "$2" ]]
 }

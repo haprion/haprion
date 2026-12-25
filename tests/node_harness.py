@@ -35,7 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from haprion.haproxy_versions import FLOOR
+from haprion.haproxy_versions import BRANCH
 
 TARGET_HASH = "1" * 40
 OLD_HASH = "0" * 40
@@ -121,10 +121,10 @@ class FakeNode:
     reports_traffic_stream: bool = True
     #
     # The running HAProxy's version, `runtime.version`; None leaves it out, as
-    # a node does whose status script could not read it. The floor by default,
-    # so a raised floor moves every scenario with it.
+    # a node does whose status script could not read it. The branch by default,
+    # so a new branch moves every scenario with it.
     #
-    haproxy_version: str | None = f"{FLOOR}-1"
+    haproxy_version: str | None = f"{BRANCH}.2-1"
     #
     # HAProxy's package as the node lists it; None leaves `packages` out.
     #

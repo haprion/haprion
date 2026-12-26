@@ -31,7 +31,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -809,12 +809,14 @@ def read_cluster_list(
 class _Reader:
     """One cluster's reading thread and what it is told."""
 
-    __slots__ = ("last_read", "retired", "thread", "wake")
+    __slots__ = ("heads", "last_read", "retired", "thread", "wake")
 
     def __init__(self) -> None:
         self.wake = threading.Event()
         self.retired = False
         self.last_read: bool | None = None
+        # The newest version seen, by cluster (`_newest_version_diff`).
+        self.heads: dict[str, str] = {}
         self.thread: threading.Thread | None = None
 
 
@@ -949,6 +951,7 @@ class ClusterReaders:
                     self._sources,
                     discard=lambda: self._stopped or self._stop_requested(),
                     interval_seconds=self._interval,
+                    heads=reader.heads,
                 )
                 #
                 # Read is read, whatever it found: a node down is the node's
@@ -1477,8 +1480,12 @@ def _poll_cluster_sources(
     *,
     discard: Callable[[], bool] = lambda: False,
     interval_seconds: int = DEFAULT_POLL_INTERVAL_SECONDS,
+    heads: dict[str, str] | None = None,
 ) -> str | None:
     """One cluster's sources in order; the status reading's outcome, None without one.
+
+    `heads` is what the caller keeps from one pass to the next: the newest
+    version seen, so that a new one has its changes fetched at once.
 
     `DROPPED` when `discard()` turned true: the poller is leaving, and a reading
     that ended after that is not written - it may have been cut short by the
@@ -1490,6 +1497,7 @@ def _poll_cluster_sources(
     """
 
     status: str | None = None
+    listing: Mapping[str, Any] = {}
     joining_seconds = node_events.joining_limit(interval_seconds)
 
     def dropped() -> bool:
@@ -1574,6 +1582,8 @@ def _poll_cluster_sources(
             continue
         if source.operation == "status":
             status = reading["outcome"]
+        if source.operation == "list" and reading["outcome"] == "done":
+            listing = reading["result"]
         if reading["outcome"] == "done":
             continue
         logger.warning(
@@ -1584,7 +1594,58 @@ def _poll_cluster_sources(
             f" ({reading['poll_error']})" if reading.get("poll_error") else "",
         )
     _mark_pass(pool, db.settle_cluster_pass, cluster)
+    if heads is not None and not discard():
+        _newest_version_diff(pool, cluster, listing, heads, discard)
     return status
+
+
+def _newest_version_diff(
+    pool: Any,
+    cluster: str,
+    listing: Mapping[str, Any],
+    heads: dict[str, str],
+    discard: Callable[[], bool],
+) -> None:
+    """Fetch what a version changed in the pass that first listed it (26-12-26).
+
+    A listing is asked for the diffs the listing before it was missing, so the
+    changes of a version just published came one interval after the version. The
+    first time a newest version is seen, its own are asked for alone.
+
+    After the pass is settled, so nobody waits for it, and only the diff is
+    kept: the listing in this answer is newer than the pass's other readings.
+    Asked once for a version, whatever comes of it; the next passes ask for
+    what is still missing as before.
+    """
+
+    versions = listing.get("versions")
+    newest = versions[0] if isinstance(versions, list) and versions else None
+    head = newest.get("hash") if isinstance(newest, Mapping) else None
+    if not isinstance(head, str) or heads.get(cluster) == head:
+        return
+    heads[cluster] = head
+    source = next(source for source in SOURCES if source.operation == "list")
+    alone = replace(source, asks=None, reading=lambda _extra: {"limit": 1, "diffs": [head]})
+    try:
+        with pool.connection() as connection:
+            if db.versions_without_diff(connection, cluster=cluster, limit=1) != (head,):
+                return
+        asked, answered = _local_readings(pool, cluster, (alone,))
+        reading = poll_cluster(
+            cluster, answered[alone.operation], operation=alone.operation, request_id=asked
+        )
+    except Exception as exc:  # noqa: BLE001 - the next pass asks for it again
+        reading = {"outcome": "unavailable", "poll_error": _why(exc)}
+    if discard():
+        return
+    if reading["outcome"] == "done":
+        _sample(pool, alone, cluster=cluster, result=reading["result"])
+        return
+    logger.warning(
+        "cluster %s: the newest version's changes were not read: %s",
+        cluster,
+        reading.get("poll_error") or reading["outcome"],
+    )
 
 
 def _mark_pass(pool: Any, mark: Callable[[Any, str], None], cluster: str) -> None:

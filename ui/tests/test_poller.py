@@ -12,9 +12,11 @@ import contextlib
 import inspect
 import json
 import subprocess
+import time
 import unittest
 import unittest.mock
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -1209,6 +1211,159 @@ class TheLocalReadingsComeFromOneCall(unittest.TestCase):
             "alpha", runs["cert_list"], operation="cert_list", request_id=asked_id
         )
         self.assertIn("ERROR: no policy", reading["poll_error"])
+
+
+class ANewVersionsChangesAreFetchedAtOnce(unittest.TestCase):
+    """The pass that first lists a version asks for its diff, instead of the next one."""
+
+    OLD, NEW, NEWER = "a" * 40, "b" * 40, "c" * 40
+
+    class Pool:
+        def connection(self) -> Any:
+            return contextlib.nullcontext(unittest.mock.MagicMock())
+
+    def setUp(self) -> None:
+        self.did: list[Any] = []
+        self.kept = {self.OLD}
+        self.listed = [self.OLD]
+        self.heads: dict[str, str] = {}
+        self.leaving = False
+        self.answer: Any = self.readings
+        source = next(one for one in poller.SOURCES if one.operation == "list")
+        self.source = replace(source, record=lambda *_a, **k: self.did.append("listing"))
+        real = poller._local_readings
+        for patch in (
+            unittest.mock.patch.object(
+                poller,
+                "_local_readings",
+                lambda pool, cluster, sources: real(
+                    pool, cluster, sources, lambda *a: self.answer(*a)
+                ),
+            ),
+            unittest.mock.patch.object(
+                poller,
+                "SOURCES",
+                (replace(self.source, sample=lambda *_a, **k: self.keep(k["result"])),),
+            ),
+            unittest.mock.patch.object(db, "begin_cluster_pass", lambda *_a: None),
+            unittest.mock.patch.object(
+                db, "settle_cluster_pass", lambda *_a: self.did.append("settled")
+            ),
+            unittest.mock.patch.object(db, "versions_without_diff", self.missing),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def missing(self, _connection: Any, *, cluster: str, limit: int) -> tuple[str, ...]:
+        return tuple(one for one in self.listed if one not in self.kept)[:limit]
+
+    def keep(self, result: Mapping[str, Any]) -> int:
+        diffs = result.get("diffs") or {}
+        self.kept |= set(diffs)
+        self.did.extend(("kept", one) for one in diffs)
+        return len(diffs)
+
+    def readings(self, _cluster: str | None, _request: str, reads: Mapping[str, Any]) -> Any:
+        parameters = reads["list"]
+        wanted = parameters.get("diffs", [])
+        self.did.append(("asked", parameters["limit"], tuple(wanted)))
+        result = {
+            "versions": [{"hash": one} for one in self.listed[: parameters["limit"]]],
+            "diffs": {one: {"files": []} for one in wanted},
+        }
+        answers = {
+            "list": {"exit_code": 0, "envelope": document("list", result=result), "stderr": ""}
+        }
+        return subprocess.CompletedProcess(
+            [], 0, json.dumps(document("readings", result={"reads": answers})), ""
+        )
+
+    def one_pass(self) -> list[Any]:
+        """A pass whose own listing asks for no diff, as one begun before the publish."""
+
+        self.did.clear()
+        poller._poll_cluster_sources(
+            self.Pool(),
+            "alpha",
+            (replace(self.source, asks=None, sample=None),),
+            discard=lambda: self.leaving,
+            heads=self.heads,
+        )
+        return list(self.did)
+
+    ORDINARY = (("asked", MAX_LIST_LIMIT, ()), "listing", "settled")
+
+    def test_only_a_version_first_seen_without_its_changes_is_asked_for(self) -> None:
+        self.assertEqual(self.one_pass(), [*self.ORDINARY])
+        self.listed.insert(0, self.NEW)
+        #
+        # Alone and after the pass is settled, and only its diff is kept: the
+        # second listing is never recorded.
+        #
+        self.assertEqual(
+            self.one_pass(), [*self.ORDINARY, ("asked", 1, (self.NEW,)), ("kept", self.NEW)]
+        )
+        self.assertEqual(self.one_pass(), [*self.ORDINARY])
+
+    def test_one_published_meanwhile_waits_for_its_own_pass(self) -> None:
+        self.listed.insert(0, self.NEW)
+        whole = self.readings
+
+        def published_between(*asked: Any) -> Any:
+            answer = whole(*asked)
+            if self.NEWER not in self.listed:
+                self.listed.insert(0, self.NEWER)
+            return answer
+
+        self.answer = published_between
+        self.kept.add(self.NEW)
+        self.assertEqual(self.one_pass(), [*self.ORDINARY])
+        self.answer = whole
+        self.assertEqual(self.one_pass()[-1], ("kept", self.NEWER))
+
+    def test_a_failure_is_said_once_and_left_to_the_next_ordinary_reading(self) -> None:
+        self.listed.insert(0, self.NEW)
+        whole = self.readings
+
+        def refused(cluster: str | None, request: str, reads: Mapping[str, Any]) -> Any:
+            if reads["list"].get("diffs"):
+                raise OSError("no helper")
+            return whole(cluster, request, reads)
+
+        self.answer = refused
+        with self.assertLogs("haprion_ui.poller", "WARNING") as logged:
+            self.assertEqual(self.one_pass(), [*self.ORDINARY])
+            self.assertEqual(self.one_pass(), [*self.ORDINARY])
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn("newest version's changes were not read", logged.output[0])
+
+    def test_nothing_is_kept_once_the_poller_is_leaving(self) -> None:
+        self.listed.insert(0, self.NEW)
+        whole = self.readings
+
+        def stopped(cluster: str | None, request: str, reads: Mapping[str, Any]) -> Any:
+            self.leaving = bool(reads["list"].get("diffs"))
+            return whole(cluster, request, reads)
+
+        self.answer = stopped
+        self.assertEqual(self.one_pass(), [*self.ORDINARY, ("asked", 1, (self.NEW,))])
+
+    def test_every_cluster_s_reader_remembers_between_its_passes(self) -> None:
+        given: list[Any] = []
+
+        def one_pass(*_a: Any, heads: Any, **_k: Any) -> str:
+            given.append(heads)
+            return "done"
+
+        with unittest.mock.patch.object(poller, "_poll_cluster_sources", one_pass):
+            readers = poller.ClusterReaders(self.Pool(), interval_seconds=0)
+            readers.follow(("alpha",))
+            deadline = time.monotonic() + 5
+            while len(given) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            readers.stop(5)
+        self.assertGreaterEqual(len(given), 2)
+        self.assertIs(given[0], given[1])
 
 
 class ThePackagesWaitingAreKeptWhenTheyChange(unittest.TestCase):

@@ -497,8 +497,9 @@ def versions_without_diff(
 ) -> tuple[str, ...]:
     """The newest listed versions of a cluster whose diff is not kept yet.
 
-    Read from the listing the previous pass stored: the first pass after a
-    publish lists the new version, and the next one asks for its diff.
+    Read from the listing stored last. An ordinary pass asks before it has read
+    its own, so the newest version's diff is asked for once more after it
+    (`poller._newest_version_diff`).
     """
 
     with connection.cursor() as cursor:

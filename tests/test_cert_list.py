@@ -25,7 +25,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 
 from haprion import cert_inventory, config, exit_codes, ui_interface
-from haprion.certificates import leaf_fingerprint
+from haprion.certificates import CertificateError, leaf_fingerprint
 from haprion.cli import cert_list, cert_list_helper
 from haprion.config import ConfigError
 from tests.contract_schema import assert_contract
@@ -119,6 +119,23 @@ class DescribeTests(unittest.TestCase):
         self.assertEqual(facts.sans, ("example.test", "www.example.test"))
         self.assertIn("example.test", facts.issuer)
         self.assertLess(facts.not_before, facts.not_after)
+
+    def test_one_leaf_costs_one_openssl_however_many_targets_hold_it(self) -> None:
+        from haprion.certificates import leaf_block
+
+        leaf = leaf_block(_pem("example.test"))
+        other = leaf_block(_pem("example.test"))
+        real = subprocess.run
+        with mock.patch("haprion.cert_inventory.subprocess.run", side_effect=OSError("no openssl")):
+            self.assertRaises(CertificateError, cert_inventory.describe, leaf)
+        with mock.patch("haprion.cert_inventory.subprocess.run", side_effect=real) as run:
+            # The failure was not kept: asked again, and then no more.
+            first = cert_inventory.describe(leaf)
+            self.assertEqual(cert_inventory.describe(leaf), first)
+            self.assertEqual(run.call_count, 1)
+            # The same name on another certificate is another certificate.
+            self.assertNotEqual(cert_inventory.describe(other), None)
+            self.assertEqual(run.call_count, 2)
 
     def test_the_key_s_kind_is_read_in_the_same_run(self) -> None:
         """What a TLS profile's TLS 1.2 ciphers are held to (26-12-10)."""

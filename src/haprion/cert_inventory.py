@@ -28,6 +28,7 @@ See B27.
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import re
@@ -204,6 +205,9 @@ def _openssl_time(text: str) -> datetime:
     return datetime.strptime(text.strip(), "%b %d %H:%M:%S %Y %Z").replace(tzinfo=UTC)
 
 
+# Kept by the text: a listing meets the same leaf at its source and at every
+# target. A failure raises, so it is not kept and the next caller tries again.
+@functools.lru_cache(maxsize=64)
 def describe(leaf: str) -> Facts:
     """Subject, SAN, issuer and validity for one leaf certificate."""
 

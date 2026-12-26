@@ -1227,7 +1227,7 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
     if session is None:
         return RedirectResponse("/login", status_code=303)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
-    clusters, object_rows = read_source(request, config, OBJECTS_SOURCE)
+    clusters = listed_clusters(request, config)
     if cluster not in clusters:
         raise HTTPException(status_code=404)
     reading = read_object(request, config, clusters, cluster, name)

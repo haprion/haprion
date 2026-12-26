@@ -8,6 +8,7 @@ with an exception that becomes a draft of the object.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from collections import Counter
@@ -357,6 +358,8 @@ class ObjectException(WafException):
         return self.patch == other.patch and waf_scope.covers_exception(self, other)
 
 
+# Kept by the text: every finding of an object asks for the same document's.
+@functools.lru_cache(maxsize=64)
 def object_exceptions(document: str) -> tuple[ObjectException, ...] | None:
     """The exceptions in a stored or drafted object; None when it has no WAF settings."""
 

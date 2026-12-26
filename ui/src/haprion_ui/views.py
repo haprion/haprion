@@ -723,7 +723,7 @@ def _database_jobs(rows: list[Any]) -> Mapping[str, Any] | None:
 
 
 def _service_lamps(
-    request: Request, config: Config, clusters: Iterable[Any], status_rows: Sequence[Any]
+    clusters: Iterable[Any], status_rows: Sequence[Any], object_rows: Iterable[Any]
 ) -> dict[str, dict[str, health.ObjectHealth]]:
     """Each object's *Proxies* lamp, for the clusters whose reading is current.
 
@@ -739,7 +739,6 @@ def _service_lamps(
     ]
     if not current:
         return {}
-    _, object_rows = read_source(request, config, OBJECTS_SOURCE)
     rows = {reading.cluster: reading for reading in object_rows}
     lamps: dict[str, dict[str, health.ObjectHealth]] = {}
     for cluster in current:
@@ -878,7 +877,7 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
         publishing={item.cluster for item in to_publish if item.cluster},
     )
     items += attention.from_services(
-        _service_lamps(request, config, board.clusters, status_rows),
+        _service_lamps(board.clusters, status_rows, waf_objects_read),
         chosen=health.CHOSEN_LABELS,
     )
     items += attention.from_certificates(

@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import yaml
 from haprion import crs
 from haprion.crs import Rule
+from haprion.proxy_model import read_document
 
 from haprion_ui import features, metrics, waf
 from haprion_ui.db import (
@@ -61,6 +62,26 @@ REMOVABLE = LOGGING + (
     "  - {rule: 920350, paths: [/middle], by: admin, reason: example}\n"
     "  - {rule: 920350, paths: [/last]}\n"
 )
+
+
+class ADocumentIsReadOnce(unittest.TestCase):
+    """However many findings ask for an object's exceptions, its text is read once."""
+
+    def test_the_findings_do_not_multiply_the_reading(self) -> None:
+        waf.object_exceptions.cache_clear()
+        rows = [finding(field=f"ARGS:q{number}") for number in range(50)]
+        stored = {("alpha", "shop"): REMOVABLE}
+        with mock.patch("haprion_ui.waf.read_document", side_effect=read_document) as read:
+            waf.exception_moments(rows, stored)
+            waf.ineffective_exceptions(rows, stored, {})
+            self.assertEqual(read.call_count, 1)
+            changed = REMOVABLE.replace("920350", "942100")
+            self.assertEqual(
+                [found.rule for found in waf.object_exceptions(changed) or ()], [942100] * 3
+            )
+        self.assertEqual(
+            [found.rule for found in waf.object_exceptions(REMOVABLE) or ()], [920350] * 3
+        )
 
 
 class RemovedExceptions(unittest.TestCase):

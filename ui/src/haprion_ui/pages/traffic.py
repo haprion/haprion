@@ -42,7 +42,6 @@ from haprion_ui.config import Config, cluster_id_of
 from haprion_ui.editor_flow import earlier_names
 from haprion_ui.reading import (
     OBJECTS_SOURCE,
-    STATUS_SOURCE,
     cluster_creations,
     listed_clusters,
     read_concurrently,
@@ -154,7 +153,7 @@ def _cluster_traffic(request: Request, config: Config, only: str | None) -> Resp
     if session is None:
         return RedirectResponse("/login", status_code=303)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
-    clusters, _rows = read_source(request, config, STATUS_SOURCE)
+    clusters = listed_clusters(request, config)
     if only is not None and only not in clusters:
         raise HTTPException(status_code=404)
     wanted = [only] if only is not None else list(clusters)
@@ -164,7 +163,7 @@ def _cluster_traffic(request: Request, config: Config, only: str | None) -> Resp
     # made it, which is right for counters that must survive an edit and
     # unreadable on a page.
     #
-    _, object_rows = read_source(request, config, OBJECTS_SOURCE)
+    _, object_rows = read_source(request, config, OBJECTS_SOURCE, cluster=only)
 
     chosen = metrics.window(request.query_params.get("traffic"))
     #

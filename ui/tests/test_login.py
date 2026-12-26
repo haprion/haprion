@@ -191,6 +191,17 @@ class LoginTestCase(unittest.TestCase):
         self.pool = FakePool()
         self.addCleanup(self._no_connection_was_nested)
         self.addCleanup(self._no_connection_was_held_across_threads)
+        #
+        # A traffic card's readings are asked for on two threads, each with a
+        # connection of its own. Whether they overlap is the scheduler's: alone
+        # they rarely do, under the gate's load they did, and the guard above
+        # failed a test that had done nothing wrong (26-12-26). One reader makes
+        # the peak what the page itself decides.
+        #
+        if not self.concurrent_connections:
+            readers = mock.patch("haprion_ui.reading.TRAFFIC_READERS", 1)
+            readers.start()
+            self.addCleanup(readers.stop)
         self.saved_changes: list[dict[str, Any]] = []
         self.sessions: dict[bytes, AuthenticatedSession] = {}
         self.attempts: list[tuple[str, str, bool]] = []

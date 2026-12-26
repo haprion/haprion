@@ -286,9 +286,6 @@ class TheCardsDrawThem(LoginTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        readers = mock.patch("haprion_ui.reading.TRAFFIC_READERS", 1)
-        readers.start()
-        self.addCleanup(readers.stop)
         now = datetime.now(UTC)
         self.deploys = [
             deploy_job(

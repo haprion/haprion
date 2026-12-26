@@ -48,6 +48,10 @@ The repository has complementary gates. No single scanner replaces the others.
    the module's session, as a daemon does. A ResourceWarning that a test catches itself, with
    `catch_warnings(record=True)` or `assertWarns`, is not counted. A plain `python -m unittest` has
    none of these checks. The engine's modules run under coverage, combined before the report.
+   The interface's page tests borrow one application per configuration (`ui/tests/shared_app.py`)
+   instead of building it anew each time. A test that leaves its state, its semaphores, its routes
+   or its handlers changed fails, and one that patches a function the routes were built with is
+   refused and builds its own.
    `run-checks` then runs the interface's migrations and database tests against a disposable
    PostgreSQL cluster (`ui/tools/test-database`, below), and fails without PostgreSQL installed.
 7. `install/platform/03-verify` checks the database privilege surface against the running database,

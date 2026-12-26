@@ -11,8 +11,6 @@ sentence; each change is audited without the secret.
 from __future__ import annotations
 
 import re
-import shutil
-import tempfile
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +22,7 @@ from haprion import oidc
 from haprion.dns_profile_keys import read_private_key, write_key_pair
 
 from haprion_ui import auth, db, oidc_web
+from tests import shared_app
 from tests.test_login import LoginTestCase, configuration
 
 ISSUER = "https://id.example.com/application/o/manager/"
@@ -105,8 +104,7 @@ FORM = {
 class SettingsOidc(LoginTestCase):
     def setUp(self) -> None:
         super().setUp()
-        keys = Path(tempfile.mkdtemp(prefix="oidc-web-keys-"))
-        self.addCleanup(shutil.rmtree, keys, True)
+        keys = shared_app.directory(self)
         self.public = write_key_pair(keys / "k.key", keys / "k.pub")
         self.private = read_private_key(keys / "k.key", require_secure=False)
         self.public_path = keys / "k.pub"

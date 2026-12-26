@@ -9,10 +9,8 @@ from __future__ import annotations
 
 import base64
 import json
-import tempfile
 import unittest
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 from unittest import mock
 from uuid import uuid4
@@ -22,6 +20,7 @@ from haprion.certificates import DELIMITER
 from haprion.dns_profile_keys import generate, render_public_key
 
 from haprion_ui import auth, certificate_import_form, db, operations
+from tests import shared_app
 from tests.test_certificates import reading as certificate_reading
 from tests.test_certificates import registered, with_registry
 from tests.test_login import LoginTestCase, configuration
@@ -49,9 +48,7 @@ class ImportPageTestCase(LoginTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.private, self.public = generate()
-        self.key_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.key_dir.cleanup)
-        self.public_path = Path(self.key_dir.name) / "public.key"
+        self.public_path = shared_app.directory(self) / "public.key"
         self.public_path.write_text(render_public_key(self.public), encoding="utf-8")
         self.queued: list[dict[str, Any]] = []
         self.audited: list[dict[str, Any]] = []

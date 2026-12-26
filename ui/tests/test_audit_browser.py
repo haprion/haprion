@@ -17,9 +17,8 @@ from unittest import mock
 
 from playwright.sync_api import Browser, Playwright, sync_playwright
 
-from haprion_ui.app import create_app
 from haprion_ui.db import AuditEvent
-from tests import browser_policy, live_server
+from tests import browser_policy, live_server, shared_app
 from tests.test_audit import AT
 from tests.test_login import PASSWORD, LoginTestCase, configuration
 
@@ -60,7 +59,7 @@ class AnAuditRowInABrowser(LoginTestCase):
             patch.start()
             self.addCleanup(patch.stop)
         config = replace(configuration(cookie_secure=False), clusters=("alpha",))
-        self.port = live_server.serve(self, create_app(config))
+        self.port = live_server.serve(self, shared_app.borrow(self, config))
 
     @contextlib.contextmanager
     def signed_in(self) -> Iterator[Any]:

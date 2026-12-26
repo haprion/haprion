@@ -8,11 +8,9 @@ response, any stored row, any job payload or any audit record.
 
 from __future__ import annotations
 
-import tempfile
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
-from pathlib import Path
 from time import monotonic
 from typing import Any
 from unittest import mock
@@ -22,6 +20,7 @@ from haprion.dns_profile_keys import generate, render_public_key
 from haprion.dns_profiles import open_profile
 
 from haprion_ui import auth, db, dns_profile_form, jobs
+from tests import shared_app
 from tests.test_api_contract import secrets_in_page
 from tests.test_busy_clusters import held_job, workerless_job
 from tests.test_login import LoginTestCase, configuration
@@ -212,9 +211,7 @@ class ProfileRouteTestCase(LoginTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.private_key, self.public_key = generate()
-        self.key_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.key_dir.cleanup)
-        self.public_path = Path(self.key_dir.name) / f"{self.public_key.key_id}.pub"
+        self.public_path = shared_app.directory(self) / "public.key"
         self.public_path.write_text(render_public_key(self.public_key))
         self.queued: list[dict[str, Any]] = []
         self.created: list[dict[str, Any]] = []

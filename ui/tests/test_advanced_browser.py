@@ -16,9 +16,8 @@ from uuid import uuid4
 
 from playwright.sync_api import Browser, Playwright
 
-from haprion_ui.app import create_app
 from haprion_ui.db import ProxyDraft
-from tests import browser_policy, live_server
+from tests import browser_policy, live_server, shared_app
 from tests.test_editor_page import OBSERVED
 from tests.test_login import PASSWORD, configuration
 from tests.test_object_page import DraftReading
@@ -84,7 +83,7 @@ class TheDialogInABrowser(DraftReading):
         config = replace(
             configuration(cookie_secure=False), demo_fixture=True, management_writes=True
         )
-        self.port = live_server.serve(self, create_app(config))
+        self.port = live_server.serve(self, shared_app.borrow(self, config))
 
     def _save(self, _c: object, **values: Any) -> ProxyDraft:
         self.saved.append(values)

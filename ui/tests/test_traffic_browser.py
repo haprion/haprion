@@ -33,8 +33,7 @@ from typing import Any, ClassVar
 from unittest import mock
 from urllib.parse import urlsplit
 
-from haprion_ui.app import create_app
-from tests import browser_policy, live_server
+from tests import browser_policy, live_server, shared_app
 from tests.test_cluster_traffic import ReadingACluster, measurement
 from tests.test_login import PASSWORD, configuration
 
@@ -97,7 +96,7 @@ class TheChartInABrowser(ReadingACluster):
         # suite.
         #
         config = replace(configuration(cookie_secure=False), demo_fixture=True)
-        self.port = live_server.serve(self, create_app(config))
+        self.port = live_server.serve(self, shared_app.borrow(self, config))
 
     @contextlib.contextmanager
     def signed_in(self) -> Iterator[Any]:

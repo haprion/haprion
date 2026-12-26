@@ -15,6 +15,7 @@ from starlette.routing import Mount
 from haprion_ui import api, db
 from haprion_ui.api import writing
 from haprion_ui.api.caller import Caller, needs
+from haprion_ui.app import create_app
 from tests.test_api import NOW, ApiTestCase
 from tests.test_login import configuration
 
@@ -66,10 +67,11 @@ class QueueingAChange(ApiTestCase):
         self.events.append(values)
 
     def writing_client(self, *, writes: bool = True) -> Any:
-        client = self.client(
+        # Its own application, for the route it adds below.
+        app = create_app(
             replace(configuration(), clusters=("alpha", "beta"), management_writes=writes)
         )
-        app: Any = client.app
+        client = self.client(app=app)
         mounted: Any = next(r for r in app.routes if isinstance(r, Mount) and r.path == api.PREFIX)
 
         def change(request: Request, caller: Caller = Depends(needs("write"))) -> JSONResponse:  # noqa: B008

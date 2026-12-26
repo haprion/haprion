@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import base64
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from unittest import mock
 
 from haprion_ui.config import TrafficLogs
 from haprion_ui.traffic_logs import MAX_NODE_ID, FailedConnection, Reading
+from tests import shared_app
 from tests.test_api import ApiTestCase
 from tests.test_api_traffic import NODE, SERVED, entry
 from tests.test_login import configuration
@@ -74,8 +73,7 @@ EXPECTED_ROW = {
 class TheConnectionErrorRoute(ApiTestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
+        self.directory = shared_app.directory(self)
         self.read = mock.Mock(
             return_value=Reading((), (NODE,), 0, False, errors=(failed(),), dropped=12)
         )
@@ -90,9 +88,7 @@ class TheConnectionErrorRoute(ApiTestCase):
         config = replace(
             configuration(),
             clusters=("alpha", "beta"),
-            traffic_logs=TrafficLogs(
-                enabled=True, directory=Path(self.directory.name), max_lines=500
-            ),
+            traffic_logs=TrafficLogs(enabled=True, directory=self.directory, max_lines=500),
         )
         secret = self.issue(**token)
         return self.client(config).get(
@@ -231,8 +227,7 @@ class BothLogRoutesReadOneWindow(ApiTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
+        self.directory = shared_app.directory(self)
         for patch in (
             mock.patch("haprion_ui.db.cluster_objects", side_effect=lambda _c, **_kw: [SERVED]),
             mock.patch("haprion_ui.api.traffic._now", return_value=NOON),
@@ -252,9 +247,7 @@ class BothLogRoutesReadOneWindow(ApiTestCase):
         config = replace(
             configuration(),
             clusters=("alpha", "beta"),
-            traffic_logs=TrafficLogs(
-                enabled=True, directory=Path(self.directory.name), max_lines=500
-            ),
+            traffic_logs=TrafficLogs(enabled=True, directory=self.directory, max_lines=500),
         )
         return self.client(config).get(
             f"/api/v1/clusters/alpha/{route.path}{query}",

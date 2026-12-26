@@ -14,9 +14,8 @@ from dataclasses import replace
 from typing import Any, ClassVar
 from unittest import mock
 
-from haprion_ui.app import create_app
 from haprion_ui.templates import STATIC_DIRECTORY
-from tests import browser_policy, live_server
+from tests import browser_policy, live_server, shared_app
 from tests.test_editor_page import EditorTestCase, writing_configuration
 from tests.test_history import reading
 from tests.test_login import PASSWORD, LoginTestCase, configuration
@@ -244,7 +243,7 @@ class APendingChangeSavedAgainstAnOlderVersion(EditorTestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.account = replace(self.account, role="admin")
-        self.port = live_server.serve(self, create_app(writing_configuration()))
+        self.port = live_server.serve(self, shared_app.borrow(self, writing_configuration()))
 
     @contextlib.contextmanager
     def versions(self, width: int) -> Iterator[Any]:

@@ -20,8 +20,7 @@ from unittest import mock
 
 from playwright.sync_api import Browser, Playwright
 
-from haprion_ui.app import create_app
-from tests import browser_policy, live_server
+from tests import browser_policy, live_server, shared_app
 from tests.test_editor_page import OBJECTS, SHOP, EditorTestCase, writing_configuration
 from tests.test_login import PASSWORD
 from tests.test_traffic_browser import sync_playwright
@@ -95,7 +94,7 @@ class RoutesAndPools(EditorTestCase):
         patcher = mock.patch("haprion_ui.db.cluster_objects", lambda _c, **_kw: [objects])
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.port = live_server.serve(self, create_app(writing_configuration()))
+        self.port = live_server.serve(self, shared_app.borrow(self, writing_configuration()))
 
     @contextlib.contextmanager
     def form_page(self) -> Iterator[Any]:

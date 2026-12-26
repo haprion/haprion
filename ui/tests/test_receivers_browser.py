@@ -15,8 +15,7 @@ from typing import Any, ClassVar
 
 from playwright.sync_api import Browser, Playwright, sync_playwright
 
-from haprion_ui.app import create_app
-from tests import browser_policy, live_server
+from tests import browser_policy, live_server, shared_app
 from tests.test_certificate_receivers import ReceiverRouteTestCase, record
 from tests.test_login import PASSWORD, configuration
 
@@ -55,7 +54,7 @@ class TheTableFitsInABrowser(ReceiverRouteTestCase):
         config = replace(
             configuration(cookie_secure=False), management_writes=True, clusters=("alpha",)
         )
-        self.port = live_server.serve(self, create_app(config))
+        self.port = live_server.serve(self, shared_app.borrow(self, config))
 
     @contextlib.contextmanager
     def signed_in(self) -> Iterator[Any]:

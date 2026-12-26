@@ -8,7 +8,6 @@ six, and nothing moves until the pool's own timeout.
 
 from __future__ import annotations
 
-import tempfile
 import traceback
 import unittest
 from contextlib import contextmanager
@@ -19,6 +18,7 @@ from unittest import mock
 
 from haprion_ui.config import TrafficLogs
 from haprion_ui.traffic_logs import Reading
+from tests import shared_app
 from tests.test_api_clusters_objects import ReadingTestCase
 from tests.test_editor_page import EditorTestCase
 from tests.test_login import configuration
@@ -62,9 +62,9 @@ def forbid_nesting(case: Any) -> list[str]:
 def with_traffic_log(case: Any) -> None:
     """Make the test's clients read a configuration with the traffic log on, which is where the reads nest."""
 
-    directory = tempfile.TemporaryDirectory()
-    case.addCleanup(directory.cleanup)
-    log = TrafficLogs(enabled=True, directory=Path(directory.name), max_lines=500)
+    log = TrafficLogs(
+        enabled=True, directory=shared_app.directory(case, "traffic-log"), max_lines=500
+    )
     original = case.client
 
     def client(config: Any = None) -> Any:

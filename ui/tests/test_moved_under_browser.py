@@ -19,8 +19,7 @@ from typing import Any, ClassVar
 
 from playwright.sync_api import Browser, Playwright
 
-from haprion_ui.app import create_app
-from tests import browser_policy, live_server
+from tests import browser_policy, live_server, shared_app
 from tests.test_editor_page import SHOP, EditorTestCase, writing_configuration
 from tests.test_login import PASSWORD
 from tests.test_moved_under import draft
@@ -60,7 +59,7 @@ class WhatMovedFitsItsBox(EditorTestCase):
             base_document=SHOP.replace("shop.example.com", "storefront-archive.example.com")
         )
         self.account = replace(self.account, role="admin")
-        self.port = live_server.serve(self, create_app(writing_configuration()))
+        self.port = live_server.serve(self, shared_app.borrow(self, writing_configuration()))
 
     @contextlib.contextmanager
     def editor_at(self, width: int) -> Iterator[Any]:

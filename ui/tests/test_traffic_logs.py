@@ -29,6 +29,7 @@ from haprion_ui.traffic_logs import (
     read_freshness,
     resolve_server_addresses,
 )
+from tests import shared_app
 from tests.stored_entries import entry_of as parse
 from tests.test_login import LoginTestCase, configuration
 
@@ -653,9 +654,7 @@ class TheTrafficLogPage(LoginTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = shared_app.directory(self)
         # What zone.js would have written; None is a browser that has not yet.
         self.browser_zone: str | None = None
         # What each page asked `read_database` for, in order.
@@ -2031,9 +2030,7 @@ class TheConnectionErrorView(LoginTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = shared_app.directory(self)
         self.asked: list[dict[str, Any]] = []
 
     def page(self, query: str = "?show=errors", *, reading: Reading | None = None) -> str:

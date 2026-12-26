@@ -15,8 +15,7 @@ from unittest import mock
 from playwright.sync_api import Browser, Playwright
 
 from haprion_ui import demo
-from haprion_ui.app import create_app
-from tests import browser_policy, live_server
+from tests import browser_policy, live_server, shared_app
 from tests.test_login import PASSWORD, LoginTestCase, configuration
 from tests.test_traffic_browser import sync_playwright
 
@@ -63,7 +62,7 @@ class TheTokensPage(LoginTestCase):
             management_writes=True,
             clusters=("edge-demo", "service-demo"),
         )
-        self.port = live_server.serve(self, create_app(config))
+        self.port = live_server.serve(self, shared_app.borrow(self, config))
 
     @contextlib.contextmanager
     def signed_in(self, width: int, path: str) -> Iterator[Any]:

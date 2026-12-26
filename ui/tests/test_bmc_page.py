@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import base64
 import json
-import tempfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any, ClassVar
 from unittest import mock
 
@@ -22,6 +20,7 @@ from haprion.dns_profile_keys import generate, open_sealed, render_public_key
 
 from haprion_ui import auth, bmc_page, db
 from haprion_ui.pages import certificate_bmc
+from tests import shared_app
 from tests.test_certificate_form import KEY, CertificateFormRouteTestCase
 from tests.test_certificates import reading as certificate_reading
 from tests.test_certificates import registered, with_registry
@@ -66,9 +65,7 @@ class BmcPageTestCase(CertificateFormRouteTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.private_key, self.public_key = generate()
-        keys = tempfile.TemporaryDirectory()
-        self.addCleanup(keys.cleanup)
-        self.public_path = Path(keys.name) / f"{self.public_key.key_id}.pub"
+        self.public_path = shared_app.directory(self) / "public.key"
         self.public_path.write_text(render_public_key(self.public_key))
         self.asked: list[tuple[str, str, dict[str, Any]]] = []
         self.change: db.AuditEvent | None = None

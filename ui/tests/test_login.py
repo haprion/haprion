@@ -28,11 +28,11 @@ import psycopg
 from fastapi.testclient import TestClient
 
 from haprion_ui import attention, auth, db, metrics
-from haprion_ui.app import create_app
 from haprion_ui.config import Config, Database, Poller, Throttle
 from haprion_ui.config import Session as SessionPolicy
 from haprion_ui.db import Account, AuthenticatedSession, ReviewView
 from haprion_ui.templates import STATIC_DIRECTORY
+from tests import shared_app
 from tests.registry_fixture import manager_of
 
 PASSWORD = "a sufficiently long password"
@@ -498,9 +498,12 @@ class LoginTestCase(unittest.TestCase):
 
     # - helpers -----------------------------------------------------------
 
-    def client(self, config: Config | None = None) -> TestClient:
+    def client(self, config: Config | None = None, *, app: Any = None) -> TestClient:
+        """A client of the application tests share, or of `app`: one the test built to change."""
+
         client = ForwardedClient(
-            create_app(config or configuration()), base_url="https://manager.example.com"
+            app or shared_app.borrow(self, config or configuration()),
+            base_url="https://manager.example.com",
         )
         client.__enter__()
         self.addCleanup(client.__exit__, None, None, None)
@@ -801,7 +804,8 @@ class SigningIn(LoginTestCase):
 
     def test_signing_in_over_plain_http_omits_secure_only_when_configured(self) -> None:
         client = ForwardedClient(
-            create_app(configuration(cookie_secure=False)), base_url="http://localhost"
+            shared_app.borrow(self, configuration(cookie_secure=False)),
+            base_url="http://localhost",
         )
         with client:
             client.get("/login")
@@ -819,7 +823,8 @@ class SigningIn(LoginTestCase):
 
     def test_over_plain_http_the_plain_named_session_is_the_session(self) -> None:
         client = ForwardedClient(
-            create_app(configuration(cookie_secure=False)), base_url="http://localhost"
+            shared_app.borrow(self, configuration(cookie_secure=False)),
+            base_url="http://localhost",
         )
         with client:
             client.get("/login")

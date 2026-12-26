@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import re
-import tempfile
 import tomllib
 import unittest
 from dataclasses import replace
@@ -39,6 +38,7 @@ from haprion_ui.config import TrafficLogs
 from haprion_ui.db import ProxyDraft, WafCounted
 from haprion_ui.jobs import OPERATION_LABELS, RETIRED_OPERATIONS
 from haprion_ui.traffic_logs import Reading
+from tests import shared_app
 from tests.test_api import ApiTestCase
 from tests.test_api_blocks import BLOCKING, SHOP, held, status, stored
 from tests.test_api_boundary import api_routes
@@ -629,8 +629,7 @@ class TheTrafficRoute(Checked):
 
     def setUp(self) -> None:
         super().setUp()
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
+        self.directory = shared_app.directory(self)
         rows = (
             traffic_entry(),
             traffic_entry(rule="admin-post:deny", termination="SH", status=403),
@@ -649,9 +648,7 @@ class TheTrafficRoute(Checked):
         config = replace(
             configuration(),
             clusters=("alpha", "beta"),
-            traffic_logs=TrafficLogs(
-                enabled=True, directory=Path(self.directory.name), max_lines=500
-            ),
+            traffic_logs=TrafficLogs(enabled=True, directory=self.directory, max_lines=500),
         )
         return self.client(config).get(
             "/api/v1" + path, headers={"Authorization": f"Bearer {secret}"}
@@ -663,8 +660,7 @@ class TheConnectionErrorRoute(Checked):
 
     def setUp(self) -> None:
         super().setUp()
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
+        self.directory = shared_app.directory(self)
         rows = (
             failed_connection(),
             failed_connection(error="Success", error_code=0, tls_error="", status=400, name=""),
@@ -683,9 +679,7 @@ class TheConnectionErrorRoute(Checked):
         config = replace(
             configuration(),
             clusters=("alpha", "beta"),
-            traffic_logs=TrafficLogs(
-                enabled=True, directory=Path(self.directory.name), max_lines=500
-            ),
+            traffic_logs=TrafficLogs(enabled=True, directory=self.directory, max_lines=500),
         )
         return self.client(config).get(
             "/api/v1" + path, headers={"Authorization": f"Bearer {secret}"}

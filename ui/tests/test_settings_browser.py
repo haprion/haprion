@@ -20,8 +20,7 @@ from unittest import mock
 from playwright.sync_api import Browser, Playwright
 
 from haprion_ui import demo, features
-from haprion_ui.app import create_app
-from tests import browser_policy, live_server
+from tests import browser_policy, live_server, shared_app
 from tests.test_feature_switches import switch
 from tests.test_login import PASSWORD, configuration
 from tests.test_queue_route import QueueRouteTestCase
@@ -104,7 +103,7 @@ class TheLogsAndMetricsForm(QueueRouteTestCase):
             management_writes=True,
             clusters=("edge-demo", "service-demo"),
         )
-        self.port = live_server.serve(self, create_app(config))
+        self.port = live_server.serve(self, shared_app.borrow(self, config))
 
     @contextlib.contextmanager
     def signed_in(self, width: int) -> Iterator[Any]:

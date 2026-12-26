@@ -42,6 +42,7 @@ from haprion_ui import (
     preview,
 )
 from haprion_ui.templates import STATIC_DIRECTORY
+from tests import shared_app
 from tests.test_login import LoginTestCase, configuration
 from tests.test_poller import document
 from tests.test_queue_route import queued
@@ -498,8 +499,7 @@ class BlocklistRouteTestCase(LoginTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.private_key, self.public_key = generate()
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.public_path = directory / f"{self.public_key.key_id}.pub"
+        self.public_path = shared_app.directory(self) / "public.key"
         self.public_path.write_text(render_public_key(self.public_key))
         self.saved: list[dict[str, Any]] = []
         self.queued: list[dict[str, Any]] = []

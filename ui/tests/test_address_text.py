@@ -21,8 +21,8 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from haprion_ui import auth, db, features
-from haprion_ui.app import create_app
 from haprion_ui.db import AuditEvent
+from tests import shared_app
 from tests.test_bmc_page import BmcPageTestCase
 from tests.test_editor_page import EditorTestCase
 from tests.test_login import ForwardedClient, LoginTestCase, configuration
@@ -249,7 +249,7 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
             dns_profiles_public_key=self.public_path,
         )
         client = ForwardedClient(
-            create_app(config),
+            shared_app.borrow(self, config),
             base_url="https://manager.example.com",
             raise_server_exceptions=False,
         )

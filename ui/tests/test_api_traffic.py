@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import re
-import tempfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +16,7 @@ from haprion_ui import traffic_logs
 from haprion_ui.api.traffic import PLACE_LENGTH, moment
 from haprion_ui.config import TrafficLogs
 from haprion_ui.traffic_logs import Entry, Freshness, Reading
+from tests import shared_app
 from tests.test_api import ApiTestCase
 from tests.test_editor_page import OBJECTS
 from tests.test_login import configuration
@@ -102,8 +102,7 @@ SERVED = replace(
 class TheTrafficRoute(ApiTestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
+        self.directory = shared_app.directory(self)
         self.read = mock.Mock(return_value=Reading((entry(),), (NODE,), 0, False))
         for patch in (
             mock.patch("haprion_ui.db.cluster_objects", side_effect=lambda _c, **_kw: [SERVED]),
@@ -116,9 +115,7 @@ class TheTrafficRoute(ApiTestCase):
         config = replace(
             configuration(),
             clusters=("alpha", "beta"),
-            traffic_logs=TrafficLogs(
-                enabled=True, directory=Path(self.directory.name), max_lines=500
-            ),
+            traffic_logs=TrafficLogs(enabled=True, directory=self.directory, max_lines=500),
         )
         secret = self.issue(**token)
         return self.client(config).get(
@@ -154,7 +151,7 @@ class TheTrafficRoute(ApiTestCase):
             },
         )
         asked = self.read.call_args
-        self.assertEqual(asked.args[1], Path(self.directory.name))
+        self.assertEqual(asked.args[1], self.directory)
         self.assertEqual(
             {name: asked.kwargs[name] for name in ("limit", "cluster", "status", "substring")},
             {"limit": 101, "cluster": "alpha", "status": "", "substring": ""},

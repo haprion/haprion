@@ -403,6 +403,7 @@ class TheApiAnswers(ApiTestCase):
         with self.assertLogs("haprion_ui.api"):
             self.assertEqual(client.get("/api/v1/clusters").status_code, 401)
         self.assertTrue(slots.acquire(blocking=False), "answered calls gave their places back")
+        slots.release(caller.CONCURRENT_CALLS)
 
     def test_calls_in_flight_hold_their_places(self) -> None:
         # Concurrent requests by design: each holds its connection while it waits.

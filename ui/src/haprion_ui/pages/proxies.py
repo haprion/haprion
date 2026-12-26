@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID, uuid4
@@ -26,25 +26,22 @@ from haprion.proxy_model import (
 
 from haprion_ui import (
     advanced_dialog,
-    audit,
     auth,
     blocked,
     db,
-    deploy_bands,
     features,
     form_groups,
     health,
     job_payloads,
-    jobs,
     last_requests,
     metrics,
     network,
+    object_page,
     objects,
     operations,
     protection_review,
     proxies,
     refusals,
-    search_index,
     server_card,
 )
 from haprion_ui import editor as editor_module
@@ -54,7 +51,6 @@ from haprion_ui.db import AuthenticatedSession
 from haprion_ui.editor_flow import (
     SAVED_NOTICE,
     advanced_submit,
-    earlier_names,
     editor_page,
     editor_state,
     editor_submit,
@@ -72,7 +68,6 @@ from haprion_ui.reading import (
     OBJECTS_SOURCE,
     STATUS_SOURCE,
     listed_clusters,
-    read_concurrently,
     read_source,
 )
 from haprion_ui.refusals import refusal_page
@@ -80,7 +75,6 @@ from haprion_ui.saved_work import objects_reading_of, settled_drafts, settled_wo
 from haprion_ui.templates import TEMPLATES
 from haprion_ui.views import (
     BLOCKED_NOTICES,
-    OBJECT_FIGURES,
     SERVER_NOTICES,
     posted_form,
     traffic_marks,
@@ -111,22 +105,6 @@ def _discarded_by(request: Request, actor: str, asked: str) -> str:
         event.action == "discard_draft" and event.detail.get("object") == asked for event in events
     )
     return asked if done else ""
-
-
-def _held(recent: Sequence[db.Job], name: str, operation: str, key: str) -> frozenset[str]:
-    """What a pending or running job on this object is about, by `key` in its payload."""
-
-    for job in recent:
-        if (
-            job.operation == operation
-            and job.payload.get("object") == name
-            and job.state in {"pending", "running"}
-        ):
-            chosen = job.payload.get(key)
-            return (
-                frozenset(str(one) for one in chosen) if isinstance(chosen, list) else frozenset()
-            )
-    return frozenset()
 
 
 def _nodes_reported(rows: Iterable[Any], cluster: str) -> bool:
@@ -1297,308 +1275,52 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
     )
     advanced = advanced_dialog.opened(base) if base else None
     #
-    # What has actually gone through this object's backends lately. Read from
-    # the samples the poller stores rather than from the nodes, so opening
-    # the page reaches nothing: it is history, and history is the one thing
-    # a node cannot be asked for.
+    # Read with the engine's own reader, so nothing here holds a second
+    # opinion about what the file says.
     #
-    # Which backends this page can ask about, from both places a name can come
-    # from - and it needs both.
-    #
-    # The inventory knows proxies by the name the runtime serves them under,
-    # which for a managed object is the shared VIP frontend and never the
-    # object. So `published` is None for every managed object, and keying
-    # the card off it alone removed the card from exactly the pages it was
-    # built for. It stays because it is the only name an *unmanaged* proxy
-    # has: nobody wrote a document for it here.
-    #
-    # The stored document answers for the other half, through the same
-    # naming rule the generator uses. Read with the engine's own reader, so
-    # nothing here holds a second opinion about what the file says.
-    #
-    traffic: list[metrics.BackendTraffic] = []
-    bands: tuple[deploy_bands.DeployBand, ...] = ()
-    chosen = metrics.window(request.query_params.get("traffic"))
-    #
-    # One moment for every backend on the page, so the cards share an axis and
-    # can be compared against each other rather than each against the
-    # instant its own query ran. Taken before the marked range is read,
-    # because a range only means anything inside the window it was marked
-    # in and is checked against these two.
-    #
-    now = datetime.now(UTC)
-    since = now - chosen.span
-    marked = metrics.selection(
-        request.query_params.get("from"),
-        request.query_params.get("to"),
-        start=since,
-        end=now,
-        bucket=chosen.bucket,
-    )
-    #
-    # The figures answer for the marked range where there is one, while the
-    # drawing keeps the whole window. That is the point of marking: the
-    # shape says where to look and the numbers say what was there, and a
-    # graph that redrew itself to the marks would throw away the context
-    # that made them worth marking.
-    #
-    counted_since, counted_until = marked.counted(since, now)
-    served: list[str] = list(detail.published.backends if detail.published else ())
-    targets: dict[str, metrics.BackendTarget] = {}
-    #
-    # A dns object's pool is counted by dnsdist (Fas 19a B4) and drawn with
-    # a resolver's figures rather than HAProxy's.
-    #
-    figures = metrics.HTTP_FIGURES
-    servers: server_card.ServerCard | None = None
-    server_set_by: dict[str, str] = {}
-    server_shared: dict[str, tuple[search_index.Sharer, ...]] = {}
     proxy: proxy_model.Proxy | None = None
     if detail.stored is not None:
         try:
             proxy = load_proxy(name, detail.stored.document.encode())
         except ModelError:
             proxy = None
-        if proxy is not None:
-            figures = OBJECT_FIGURES.get(proxy.listen.protocol, metrics.HTTP_FIGURES)
-            #
-            # Drain, maintenance and ready (B263), under the stored object.
-            #
-            servers = server_card.build(
-                proxy,
-                status_rows,
-                cluster=cluster,
-                current=served_as_written(reading),
-                sourced=written is not None and written.sourced,
-            )
-            #
-            # Who took a server out, and when (B275): the newest queue that
-            # asked for the state it is in now.
-            #
-            held = [
-                (row.target, state)
-                for row in (servers.rows if servers is not None else ())
-                for state in ("drain", "maint")
-                if any(cell.label.startswith(state.upper()) for cell in row.cells)
-            ]
-            if held:
-                with request.app.state.pool.connection() as connection:
-                    asked = audit.set_by(
-                        db.server_state_events(connection, cluster=cluster, object_name=name)
-                    )
-                for target, state in held:
-                    found = asked.get((target, state))
-                    if found is not None and target not in server_set_by:
-                        server_set_by[target] = f"Set by {found.actor} · {found.shown_at}"
-            #
-            # The same server in other objects (26-10-18): a drain here
-            # leaves them sending to it. From the search's rows, which the
-            # demo fixture builds in memory as the search page does.
-            #
-            if servers is not None and servers.rows:
-                addresses = sorted({row.target.rsplit("/", 1)[1] for row in servers.rows})
-                if config.demo_fixture:
-                    _, object_rows = read_source(request, config, OBJECTS_SOURCE)
-                    backend_rows = search_index.backend_rows(
-                        (
-                            entry
-                            for row in object_rows
-                            if row.cluster == cluster
-                            and row.outcome in ("done", "partial")
-                            and isinstance(row.result, Mapping)
-                            for entry in search_index.entries_for(
-                                "objects", row.cluster, row.result
-                            )
-                            or []
-                        ),
-                        cluster,
-                    )
-                else:
-                    with request.app.state.pool.connection() as connection:
-                        backend_rows = db.backend_rows(
-                            connection, cluster=cluster, addresses=addresses
-                        )
-                shared = search_index.shared_servers(backend_rows, name, addresses)
-                server_shared = {
-                    row.target: shared[row.target.rsplit("/", 1)[1]]
-                    for row in servers.rows
-                    if row.target.rsplit("/", 1)[1] in shared
-                }
-        if proxy is not None:
-            #
-            # One card per backend the object has now, each reading the
-            # names it had before as well: the generator's older form
-            # (B250) and any rename recorded at a publish.
-            #
-            targets = metrics.backend_targets({name: proxy})
-            served.extend(
-                dict.fromkeys(
-                    target.current for target in targets.values() if target.current not in served
-                )
-            )
-    if served:
-        with request.app.state.pool.connection() as connection:
-            aliases = db.read_backend_aliases(connection, cluster=cluster)
-
-        def samples(backend: str) -> Callable[[Any], list[metrics.Interval]]:
-            return lambda connection: db.read_backend_series(
-                connection,
-                cluster=cluster,
-                backend=backend,
-                since=since,
-                until=now,
-                width=chosen.bucket,
-                earlier=earlier_names(backend, targets, aliases),
-            )
-
-        def totals(backend: str) -> Callable[[Any], metrics.BackendMeasurement]:
-            def read(connection: Any) -> metrics.BackendMeasurement:
-                found = db.read_backend_totals(
-                    connection,
-                    cluster=cluster,
-                    backend=backend,
-                    since=counted_since,
-                    until=counted_until,
-                    earlier=earlier_names(backend, targets, aliases),
-                    counters=metrics.summed(figures),
-                )
-                return metrics.measured(figures, found)
-
-            return read
-
-        reads: list[Callable[[Any], Any]] = [
-            read for backend in served for read in (samples(backend), totals(backend))
-        ]
-        #
-        # The cluster's deploys in the same window, as bands behind every
-        # card (B496, 8): asked beside the readings, after them in the list.
-        #
-        reads.append(
-            lambda connection: db.deploy_jobs(
-                connection, clusters=[cluster], since=since, until=now
-            )
-        )
-        answers = read_concurrently(request.app.state.pool, reads)
-        bands = deploy_bands.bands(answers[-1], start=since, end=now, bucket=chosen.bucket, now=now)
-        traffic = [
-            metrics.backend_traffic(
-                metrics.backend_label(backend, targets),
-                answers[index * 2],
-                tick_format=chosen.tick,
-                start=since,
-                end=now,
-                bucket=chosen.bucket,
-                chosen=marked,
-                measurement=answers[index * 2 + 1],
-                figures=figures,
-                note=targets[backend].description if backend in targets else "",
-            )
-            for index, backend in enumerate(served)
-        ]
-    moved = moved_dns_servers(status_rows, cluster=cluster, pools=served)
+    servers = (
+        object_page.servers_of(request, cluster, name, proxy, reading)
+        if proxy is not None
+        else object_page.Servers()
+    )
+    traffic = object_page.traffic_of(
+        request, cluster, name, proxy, detail.published.backends if detail.published else ()
+    )
+    window = traffic.window
     #
-    # The card's buttons give way to whatever the cluster is busy with, as
-    # on every page that queues a job; and the last drain or maintenance of
-    # this object that not every node took is said until the next one.
-    #
-    servers_busy: jobs.InFlight | None = None
-    blocked_busy: jobs.InFlight | None = None
-    servers_held: frozenset[str] = frozenset()
-    blocked_held: frozenset[str] = frozenset()
-    cluster_busy: jobs.InFlight | None = None
-    servers_missed = ""
-    #
-    # The addresses the object blocks, by dynamic blocking or a rule (B271, B525), with the
-    # last unblock that not every node took said until the next one.
+    # The addresses the object blocks, by dynamic blocking or a rule (B271, B525).
     #
     blocked_card = blocked.object_card(status_rows, cluster=cluster, name=name)
-    #
-    # A block comes and goes on its own time, so a page that can show one
-    # draws itself again once per poll; other objects' pages stay still,
-    # since each drawing reads their traffic again.
-    #
-    blocking = blocked_card is not None or (
-        proxy is not None and (proxy.dynamic_block is not None or proxy.blocks_on_match)
+    blocking = object_page.is_blocking(blocked_card, proxy)
+    work_now = (
+        object_page.work_on(request, cluster, name)
+        if servers.card is not None or blocking
+        else object_page.Work()
     )
-    blocked_missed = ""
-    if servers is not None or blocking:
-        with request.app.state.pool.connection() as connection:
-            recent = db.recent_jobs(connection, cluster=cluster)
-        cluster_busy = jobs.in_flight(recent, writes=config.management_writes).get(cluster)
-        #
-        # The queue takes one job per cluster, so while any runs both
-        # cards lose their buttons; the spinner says what runs on the card
-        # it belongs to, and a job for the whole cluster on both (26-10-10).
-        #
-        in_progress: str | None = next(
-            (
-                job.operation
-                for job in recent
-                if job.cluster == cluster and job.state in {"pending", "running"}
-            ),
-            None,
-        )
-        servers_busy = cluster_busy if in_progress != server_state.UNBLOCK_OPERATION else None
-        blocked_busy = cluster_busy if in_progress != server_state.OPERATION else None
-        #
-        # The rows the running change is about stay ticked, and cannot be
-        # unticked, until it ends: the page draws itself again when the
-        # job is queued, and an empty box read as "nothing was chosen"
-        # (2026-10-31).
-        #
-        servers_held = _held(recent, name, server_state.OPERATION, "servers")
-        blocked_held = _held(recent, name, server_state.UNBLOCK_OPERATION, "addresses")
-        unblocked = next(
-            (
-                job
-                for job in recent
-                if job.operation == server_state.UNBLOCK_OPERATION
-                and job.payload.get("object") == name
-            ),
-            None,
-        )
-        if unblocked is not None and unblocked.state not in {"pending", "running"}:
-            if unblocked.outcome == "partial":
-                blocked_missed = "Not every node lifted the last unblock."
-            elif unblocked.outcome != "done":
-                blocked_missed = "The last unblock was not made."
-        last = next(
-            (
-                job
-                for job in recent
-                if job.operation == server_state.OPERATION and job.payload.get("object") == name
-            ),
-            None,
-        )
-        #
-        # What the last one did, in its own words (review 26-10-09, F7):
-        # `partial` is a node that did not take it, anything else that is
-        # not `done` is a change that was not made at all - a refusal before
-        # any node was asked among them.
-        #
-        if last is not None and last.state not in {"pending", "running"}:
-            if last.outcome == "partial":
-                servers_missed = "Not every node took the last change."
-            elif last.outcome != "done":
-                servers_missed = "The last change was not made."
     return TEMPLATES.TemplateResponse(
         request,
         "object.html",
         {
-            "dns_moved": moved,
+            "dns_moved": moved_dns_servers(status_rows, cluster=cluster, pools=traffic.served),
             "in_maintenance": name in health.out_of_service(status_rows, cluster=cluster),
             "maintenance_label": health.MAINTENANCE_LABEL,
-            "servers": servers,
-            "server_set_by": server_set_by,
-            "server_shared": server_shared,
+            "servers": servers.card,
+            "server_set_by": servers.set_by,
+            "server_shared": servers.shared,
             "servers_notice": SERVER_NOTICES.get(request.query_params.get("servers", "")),
             "servers_notice_tone": refusals.BUSY_TONES.get(request.query_params.get("servers", "")),
-            "servers_busy": servers_busy,
-            "blocked_busy": blocked_busy,
-            "servers_held": servers_held,
-            "blocked_held": blocked_held,
-            "cluster_busy": cluster_busy,
-            "servers_missed": servers_missed,
+            "servers_busy": work_now.servers_busy,
+            "blocked_busy": work_now.blocked_busy,
+            "servers_held": work_now.servers_held,
+            "blocked_held": work_now.blocked_held,
+            "cluster_busy": work_now.cluster_busy,
+            "servers_missed": work_now.servers_missed,
             "blocked": blocked_card,
             "blocking": blocking,
             "blocked_read": blocked.is_read(
@@ -1606,7 +1328,7 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
             ),
             "blocked_notice": BLOCKED_NOTICES.get(request.query_params.get("blocked", "")),
             "blocked_notice_tone": refusals.BUSY_TONES.get(request.query_params.get("blocked", "")),
-            "blocked_missed": blocked_missed,
+            "blocked_missed": work_now.blocked_missed,
             "time_left": blocked.time_left,
             "live_seconds": (
                 blocked.live_seconds(
@@ -1623,10 +1345,6 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
             "section": "proxies",
             "object": detail,
             #
-            # The exact names other objects answer under this one's
-            # subdomain (B278): theirs, wholly, and said here.
-            #
-            #
             # HTTP/3 is the VIP's (B280); an https object served on one that
             # has it says so, since nothing in the object does.
             #
@@ -1641,6 +1359,10 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
                 ),
                 None,
             ),
+            #
+            # The exact names other objects answer under this one's
+            # subdomain (B278): theirs, wholly, and said here.
+            #
             "answered_elsewhere": objects.answered_elsewhere(
                 name,
                 detail.stored.hostnames if detail.stored is not None else (),
@@ -1682,14 +1404,14 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
             #
             "saved": request.query_params.get("saved") == "1",
             "discarded": request.query_params.get("discarded") == "1",
-            "traffic": traffic,
-            "deploy_bands": bands,
-            "traffic_window": chosen.label,
-            "traffic_bucket": chosen.bucket_label,
-            "traffic_rate_unit": chosen.rate_unit,
+            "traffic": traffic.cards,
+            "deploy_bands": traffic.bands,
+            "traffic_window": window.label,
+            "traffic_bucket": window.bucket_label,
+            "traffic_rate_unit": window.rate_unit,
             "traffic_windows": metrics.WINDOWS,
-            "traffic_chosen": chosen.key,
-            **traffic_marks(request, marked),
+            "traffic_chosen": window.key,
+            **traffic_marks(request, traffic.marked),
             #
             # The object's own traffic and WAF requests are one link away
             # (26-10-10), where there is a traffic log to open.
@@ -1700,7 +1422,7 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
             # With one, the name is the object's own backend written twice
             # in a row and answers nothing the page has not said.
             #
-            "traffic_named": len(traffic) > 1,
+            "traffic_named": len(traffic.cards) > 1,
             "spark_width": metrics.SPARK_WIDTH,
             "spark_height": metrics.SPARK_HEIGHT,
             "management_writes": config.management_writes,

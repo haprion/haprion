@@ -9,16 +9,16 @@ refusal to render a page for a name that does not exist.
 from __future__ import annotations
 
 import re
-import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from unittest import mock
 from uuid import UUID, uuid4
 
-from haprion_ui import auth, demo, metrics, objects, search_index
-from haprion_ui.db import Job, ProxyDraft
+from haprion.proxy_model import load_proxy
+
+from haprion_ui import auth, demo, metrics, object_page, objects, search_index
+from haprion_ui.db import AuditEvent, Job, ProxyDraft
 from tests.test_busy_clusters import held_job, workerless_job
 from tests.test_cluster_traffic import measurement
 from tests.test_login import LoginTestCase, configuration
@@ -918,7 +918,7 @@ class OneObjectIsOneRow(DraftReading):
         self.assertIn("public-web", self.listing())
 
 
-class WhichPoolsTheTrafficCardAsksAbout(unittest.TestCase):
+class WhichPoolsTheTrafficCardAsksAbout(DraftReading):
     """Both sources, because each answers for a kind the other cannot.
 
     A managed object is served under the shared VIP frontend's name, so the
@@ -929,16 +929,100 @@ class WhichPoolsTheTrafficCardAsksAbout(unittest.TestCase):
     production after it had been working there.
     """
 
-    def test_the_view_reads_both_and_neither_hides_the_other(self) -> None:
-        source = (
-            Path(__file__).resolve().parents[1] / "src" / "haprion_ui" / "pages" / "proxies.py"
-        ).read_text()
-        block = source.split("# Which backends this page can ask about", 1)[1].split(
-            "if served:", 1
-        )[0]
-        self.assertIn("detail.published.backends", block)
-        self.assertIn("metrics.backend_targets({name: proxy})", block)
-        self.assertIn("not in served", block)
+    DOCUMENT = b"""schema: 1
+name: console
+listen: {protocol: syslog, port: 514}
+backend: receivers
+backends:
+  receivers:
+    balance: roundrobin
+    servers: [{host: 192.0.2.71, port: 514}]
+    health: {type: udp}
+"""
+
+    def asked(self, *, stored: bool, published: tuple[str, ...]) -> tuple[str, ...]:
+        request = mock.MagicMock(query_params={})
+        proxy = load_proxy("console", self.DOCUMENT) if stored else None
+        with mock.patch(
+            "haprion_ui.object_page.read_concurrently",
+            side_effect=lambda _pool, reads: [read(mock.MagicMock()) for read in reads],
+        ):
+            traffic = object_page.traffic_of(request, "alpha", "console", proxy, published)
+        self.assertEqual(len(traffic.cards), len(traffic.served))
+        return traffic.served
+
+    def test_it_reads_both_and_neither_hides_the_other(self) -> None:
+        (own,) = self.asked(stored=True, published=())
+        for stored, published, served in (
+            (False, (), ()),
+            (False, ("handwritten",), ("handwritten",)),
+            (True, ("handwritten",), ("handwritten", own)),
+            (True, (own,), (own,)),
+        ):
+            with self.subTest(stored=stored, published=published):
+                self.assertEqual(self.asked(stored=stored, published=published), served)
+
+
+class TheWindowAndTheMarkedRange(DraftReading):
+    """The drawing keeps the chosen window, and the figures answer for what is marked in it."""
+
+    def test_each_is_read_for_its_own_time(self) -> None:
+        drawn: list[dict[str, Any]] = []
+        counted: list[dict[str, Any]] = []
+
+        def series(*_a: Any, **asked: Any) -> list[Any]:
+            drawn.append(asked)
+            return []
+
+        def totals(*_a: Any, **asked: Any) -> metrics.BackendMeasurement:
+            counted.append(asked)
+            return measurement()
+
+        client = self.client(replace(configuration(), demo_fixture=True))
+        self.sign_in(client)
+        until = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+        since = until - timedelta(hours=1)
+        marks = f"from={int(since.timestamp())}&to={int(until.timestamp())}"
+        with (
+            mock.patch("haprion_ui.db.read_backend_series", side_effect=series),
+            mock.patch("haprion_ui.db.read_backend_totals", side_effect=totals),
+        ):
+            page = client.get(f"/proxies/edge-demo/public-web?traffic=24h&{marks}")
+
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('<a href="?traffic=24h" class="is-current"', page.text)
+        self.assertEqual(drawn[0]["until"] - drawn[0]["since"], timedelta(hours=24))
+        self.assertEqual(drawn[0]["width"], timedelta(minutes=10))
+        self.assertLessEqual(abs(counted[0]["since"] - since), timedelta(minutes=10))
+        self.assertLessEqual(abs(counted[0]["until"] - until), timedelta(minutes=10))
+
+
+class WhoTookAServerOut(DraftReading):
+    """B275: a server that is out says who asked for it, and only for the state it is in."""
+
+    def page(self, state: str) -> str:
+        # The pool as the fixture has it; its third server is the drained one.
+        servers = [f"web/192.0.2.{number}:8080" for number in (10, 11, 12)]
+        asked = AuditEvent(
+            id=1,
+            at=CAPTURED,
+            actor="operator",
+            action="queue_job",
+            cluster="edge-demo",
+            request_id=None,
+            detail={"operation": "server_state", "state": state, "servers": servers},
+        )
+        client = self.client(replace(configuration(), demo_fixture=True))
+        self.sign_in(client)
+        with mock.patch("haprion_ui.db.server_state_events", return_value=[asked]):
+            return str(client.get("/proxies/edge-demo/public-web").text)
+
+    def test_the_drained_server_names_who_drained_it(self) -> None:
+        text = self.page("drain")
+        self.assertEqual(text.count('<span class="server-set-by">Set by operator · '), 1)
+
+    def test_a_request_for_another_state_is_not_the_reason(self) -> None:
+        self.assertNotIn("server-set-by", self.page("maint"))
 
 
 class OneCardPerBackendAcrossTheRename(DraftReading):
@@ -1024,8 +1108,6 @@ backends:
 """
 
     def test_the_figures_are_messages_and_bytes(self) -> None:
-        from haprion.proxy_model import load_proxy
-
         totals: list[Any] = []
 
         def read_totals(*_a: Any, **k: Any) -> metrics.BackendMeasurement:
@@ -1072,8 +1154,6 @@ backends:
 """
 
     def page(self) -> str:
-        from haprion.proxy_model import load_proxy
-
         totals: list[Any] = []
 
         def read_totals(*_a: Any, **k: Any) -> metrics.BackendMeasurement:

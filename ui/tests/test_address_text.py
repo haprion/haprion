@@ -41,6 +41,9 @@ SOURCE = Path(__file__).resolve().parents[1] / "src" / "haprion_ui"
 # started it.
 #
 HOW: dict[tuple[str, str], str] = {
+    ("object_page.py", "from"): "filter",
+    ("object_page.py", "to"): "filter",
+    ("object_page.py", "traffic"): "choice",
     ("pages/certificate_bmc.py", "do"): "choice",
     ("pages/certificates.py", "bmc"): "filter",
     ("pages/certificates.py", "domain"): "filter",
@@ -78,8 +81,6 @@ HOW: dict[tuple[str, str], str] = {
     ("pages/proxies.py", "path"): "filter",
     ("pages/proxies.py", "saved"): "flag",
     ("pages/proxies.py", "servers"): "looked up",
-    ("pages/proxies.py", "to"): "filter",
-    ("pages/proxies.py", "traffic"): "choice",
     ("pages/proxies.py", "variant"): "choice",
     ("pages/settings.py", "address"): "filter",
     ("pages/settings.py", "creating"): "looked up",
@@ -114,6 +115,8 @@ HOW: dict[tuple[str, str], str] = {
     ("waf_work.py", "saved"): "looked up",
     ("waf_work.py", "show"): "choice",
 }
+# Modules beside `pages/` that read the address on a page's behalf.
+WITH_THE_PAGES = {"object_page.py", "sorting.py", "waf_work.py"}
 KINDS = {"looked up", "choice", "number", "flag", "filter", "state"}
 
 READ = re.compile(
@@ -126,7 +129,7 @@ def read_by_the_pages() -> set[tuple[str, str]]:
     found = set()
     for path in sorted(SOURCE.rglob("*.py")):
         relative = path.relative_to(SOURCE).as_posix()
-        if not (relative.startswith("pages/") or relative in ("sorting.py", "waf_work.py")):
+        if not (relative.startswith("pages/") or relative in WITH_THE_PAGES):
             continue
         for name in READ.findall(path.read_text()):
             found.add((relative, name))

@@ -59,6 +59,13 @@ def parsing() -> dict[str, Any]:
     return namespace
 
 
+def blocked_counts(node_status: dict[str, Any], text: str) -> dict[str, int]:
+    """`show table` as {object: blocked count}, summed over the object's tables."""
+
+    found = node_status["blocked_tables_by_object"](text)
+    return {name: sum(tables.values()) for name, tables in found.items()}
+
+
 class ReadingTheBlockedTables(unittest.TestCase):
     def setUp(self) -> None:
         self.parsing = parsing()
@@ -69,7 +76,7 @@ class ReadingTheBlockedTables(unittest.TestCase):
         self.assertEqual(self.parsing["BLOCK_REASONS"], BLOCK_REASONS)
 
     def test_only_the_blocked_tables_count_by_object(self) -> None:
-        self.assertEqual(self.parsing["parse_blocked_tables"](TABLES), {"shop": 2, "db": 0})
+        self.assertEqual(blocked_counts(self.parsing, TABLES), {"shop": 2, "db": 0})
 
     def test_an_entry_is_an_address_and_its_time_left(self) -> None:
         self.assertEqual(
@@ -102,7 +109,7 @@ class ReadingTheBlockedTables(unittest.TestCase):
             f"# table: {counted}, type: ipv6, size:1, used:9\n"
             f"# table: {blocked}, type: ipv6, size:1, used:1\n"
         )
-        self.assertEqual(self.parsing["parse_blocked_tables"](text), {"a-b_c": 1})
+        self.assertEqual(blocked_counts(self.parsing, text), {"a-b_c": 1})
 
     def test_a_rule_s_tables_count_with_the_dynamic_block_s(self) -> None:
         """B525: one table per time the object's deny rules block for, summed per object."""
@@ -118,7 +125,7 @@ class ReadingTheBlockedTables(unittest.TestCase):
             f"# table: {rule_block_table('probe', '1h')}, type: ipv6, size:1, used:4\n"
             "# table: mgd-shop-pathlimit-0, type: ipv6, size:1, used:7\n"
         )
-        self.assertEqual(self.parsing["parse_blocked_tables"](text), {"shop": 6, "probe": 4})
+        self.assertEqual(blocked_counts(self.parsing, text), {"shop": 6, "probe": 4})
         self.assertEqual(
             self.parsing["blocked_tables_by_object"](text)["shop"],
             {blocked: 2, "mgd-shop-ruleblock-30m": 3, "mgd-shop-ruleblock-120m": 1},

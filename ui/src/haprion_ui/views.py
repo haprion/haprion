@@ -22,7 +22,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import anyio
-from fastapi import File, Form, Request, Response
+from fastapi import File, Request, Response
 from fastapi.responses import (
     RedirectResponse,
 )
@@ -81,12 +81,6 @@ from haprion_ui.waf_work import patches_changed, waf_not_working, waf_objects
 
 logger = logging.getLogger("haprion_ui")
 
-#
-# A multi-select arrives as repeated fields, so its default has to be a list -
-# and a list built in an argument default would be one list shared by every
-# request. Named here so there is exactly one, and it is never mutated.
-#
-NETWORK_SELECTION = Form(default=[])
 #
 # The one file input the interface has (B165): optional at the parameter so a
 # submission without a file is the form's refusal, not a 422 from the

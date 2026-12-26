@@ -100,12 +100,6 @@ def installed_version(name: str, status: Path = DPKG_STATUS) -> str | None:
         return None
 
 
-def newest_known(name: str, status: Path | None = None, lists: Path | None = None) -> str | None:
-    """`newest_of` for one package."""
-
-    return newest_of((name,), status, lists)[name]
-
-
 def newest_of(
     names: Sequence[str], status: Path | None = None, lists: Path | None = None
 ) -> dict[str, str | None]:

@@ -62,7 +62,6 @@ from haprion.generate import (
     counter_variables,
     generate,
     waf_counter_ids,
-    waf_counter_rule,
     waf_unnamed_rules,
 )
 from haprion.path_lists import MAX_LISTS, Patterns, path_list
@@ -5713,7 +5712,6 @@ class EachExceptionHasACounter(unittest.TestCase):
         ).waf
         assert waf is not None
         self.assertEqual(waf_counter_ids(waf.exceptions)[-1], None)
-        self.assertEqual(waf_counter_rule(842100), 942100)
 
     def test_a_number_said_is_kept_and_the_others_take_the_first_free(self) -> None:
         """26-12-25: the counter was the place in the list, so removing one exception

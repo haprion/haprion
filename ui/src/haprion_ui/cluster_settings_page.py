@@ -306,27 +306,6 @@ def sentence(message: str) -> str:
     return text[:1].upper() + text[1:] + ("" if text.endswith(".") else ".")
 
 
-def comment_for(settings: cluster_settings.ClusterSettings) -> str:
-    """The version's comment, said from what the settings now are."""
-
-    logs = (
-        "logs to " + ", ".join(target.name for target in settings.log_targets)
-        if settings.log_targets
-        else "no external logs"
-    )
-    if settings.not_logged_from:
-        logs += ", not from " + ", ".join(settings.not_logged_from)
-    metrics = (
-        f"metrics on {settings.metrics.port}" if settings.metrics is not None else "metrics off"
-    )
-    counters = (
-        f"counters shared on {settings.peers.port}"
-        if settings.peers is not None
-        else "counters not shared"
-    )
-    return f"Logs & metrics: {logs}; {metrics}; {counters}"
-
-
 @dataclass(frozen=True, slots=True)
 class DeliveryRow:
     """One receiver as one node sends to it, on the cluster's page (26-10-12)."""

@@ -1214,24 +1214,6 @@ def rule_group(rule: str) -> str:
     return "access"
 
 
-def resolve_server_addresses(
-    reading: Reading, addresses: Mapping[tuple[str, str, str], str]
-) -> Reading:
-    """Replace a generated ``sN`` alias with today's configured destination.
-
-    Prefer the configured name and port, which may have changed since the request.
-    Fall back to the stored address when the alias has no mapping.
-
-    A named server from unmanaged HAProxy configuration remains useful and is
-    left alone.  An unresolved generated alias is omitted: ``s3`` without the
-    configuration that gave it meaning is not a destination and must not be
-    presented as one.
-    """
-
-    entries = tuple(_resolved_server(entry, addresses) for entry in reading.entries)
-    return replace(reading, entries=entries)
-
-
 def _resolved_server(entry: Entry, addresses: Mapping[tuple[str, str, str], str]) -> Entry:
     # Prefer configured DNS names for display. Searches still use the logged address.
     if not POSITIONAL_SERVER.fullmatch(entry.server):

@@ -22,6 +22,7 @@ from haprion.proxy_model import load_proxy
 from haprion_ui import auth, db, demo, health, refusals, server_card
 from haprion_ui.db import ClusterStatus
 from tests.test_login import configuration
+from tests.test_object_health import object_health
 from tests.test_object_page import DraftReading
 from tests.test_queue_route import queued
 
@@ -306,7 +307,7 @@ class TheLamp(unittest.TestCase):
     """A server taken out on purpose is not a fault (B263)."""
 
     def lamp(self, *servers: dict[str, Any]) -> health.ObjectHealth:
-        return health.object_health(
+        return object_health(
             [reading(("node-a", list(servers)))],
             cluster="alpha",
             obj="shop",

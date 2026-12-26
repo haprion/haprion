@@ -161,7 +161,6 @@ PATH = re.compile(r"^/[!-~]{0,1023}$")
 # side effect, since the probe is a check sent on someone's behalf.
 #
 METHODS = ("GET", "HEAD", "OPTIONS")
-HEADER_VALUE = re.compile(r"^[!-~]([ -~]{0,253}[!-~])?$")
 #
 # What a check sends and looks for (the engine's PROBE): one short word, with
 # `\r` and `\n` as the only escapes.

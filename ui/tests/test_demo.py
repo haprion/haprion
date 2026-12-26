@@ -23,11 +23,8 @@ class DemoFixtureTests(unittest.TestCase):
         )
         self.assertEqual(len(dashboard.clusters), 2)
         #
-        # The second cluster is behind, which the fixture exists to show - and
-        # being behind is not something to investigate, so it is counted there
-        # and not here.
+        # The second cluster is behind, which the fixture exists to show.
         #
-        self.assertEqual(dashboard.attention_clusters, 0)
         self.assertEqual(dashboard.behind_clusters, 1)
         self.assertEqual(tuple(len(cluster.proxies) for cluster in proxies.clusters), (2, 2))
         #

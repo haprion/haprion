@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from haprion.deploy_plan import ReleaseTarget
-from haprion.history import history_result, summary_line
+from haprion.history import history_result
 from haprion.version_history import LIST_LIMIT, VersionSummary
 
 WHEN = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
@@ -51,7 +51,6 @@ class PublishedMarkingTests(unittest.TestCase):
 
         self.assertEqual([row["current"] for row in result["versions"]], [True, False, False])
         self.assertIsNone(result["unpublished"])
-        self.assertIn("older than this listing", summary_line(result))
 
     def test_the_newest_saved_version_is_the_current_one_not_the_published_one(self) -> None:
         #
@@ -83,7 +82,6 @@ class PublishedMarkingTests(unittest.TestCase):
         )
 
         self.assertEqual(result["unpublished"], 0)
-        self.assertIn("is the newest saved", summary_line(result))
 
 
 class EmptyAndBoundaryTests(unittest.TestCase):
@@ -93,7 +91,6 @@ class EmptyAndBoundaryTests(unittest.TestCase):
         self.assertIsNone(result["published_version"])
         self.assertIsNone(result["published_hash"])
         self.assertEqual(result["unpublished"], 2)
-        self.assertEqual(summary_line(result), "No version has been published yet.")
 
     def test_a_repository_without_a_single_version_is_a_result_not_an_error(self) -> None:
         result: dict[str, Any] = history_result((), None, generated_at=WHEN)

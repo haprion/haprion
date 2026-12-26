@@ -39,7 +39,7 @@ from haprion.generate import generate
 from haprion.proxy_model import load_proxy
 from haprion.traffic_stream import TRAFFIC_LOG_SOCKET
 from tests import spawned
-from tests.test_node_blocked import parsing
+from tests.test_node_blocked import blocked_counts, parsing
 from tests.test_node_server_state import load_helper
 
 NODES = (("node-a", "127.0.0.1"), ("node-b", "127.0.0.2"))
@@ -357,7 +357,7 @@ backends:
         node_status = parsing()
 
         def read() -> tuple[int | None, list[dict[str, Any]]]:
-            counts = node_status["parse_blocked_tables"](self.runtime(node, "show table"))
+            counts = blocked_counts(node_status, self.runtime(node, "show table"))
             return counts.get(name), self.entries(node, name)
 
         #

@@ -103,7 +103,6 @@ class CertificateClusterView:
     age_label: str
     stale: bool
     referenced_count: int
-    available_count: int
     certificates: tuple[CertificateView, ...]
     #
     # The CA certificates the registry sends this cluster (B276), by ID: what
@@ -980,7 +979,6 @@ def _empty(
         age_label="Never",
         stale=False,
         referenced_count=0,
-        available_count=0,
         certificates=(),
         authorities=authorities,
     )
@@ -1076,7 +1074,6 @@ def _cluster_view(
         age_label=observation_label(reading.observed_at, now),
         stale=stale,
         referenced_count=sum(entry.referenced for entry in certificates),
-        available_count=sum(not entry.referenced for entry in certificates),
         certificates=certificates,
         authorities=authorities,
         read=reading.outcome == "done" and not reading.poll_error,

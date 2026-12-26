@@ -188,11 +188,6 @@ svg { fill: none; stroke: currentcolor; stroke-linecap: round; stroke-linejoin: 
  */
 :focus-visible { outline: 2px solid var(--brand-strong); outline-offset: 2px; }
 
-/* Reuse these semantic levels in all future views and controls. */
-.text-primary { color: var(--text-primary); font-weight: var(--font-weight-regular); }
-.text-secondary { color: var(--text-secondary); font-weight: var(--font-weight-regular); }
-.text-status { color: var(--text-status); font-weight: var(--font-weight-regular); }
-
 .page {
   width: min(1500px, calc(100% - 48px));
   margin: 0 auto;
@@ -250,7 +245,7 @@ svg { fill: none; stroke: currentcolor; stroke-linecap: round; stroke-linejoin: 
 .primary-nav { background: var(--panel-soft); }
 /* One row where it fits; a second row rather than a page pushed sideways where it does not. */
 .nav-inner { min-height: 42px; gap: 3px; flex-wrap: wrap; padding-block: 6px; }
-.primary-nav a, .nav-item {
+.primary-nav a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -263,12 +258,9 @@ svg { fill: none; stroke: currentcolor; stroke-linecap: round; stroke-linejoin: 
   white-space: nowrap;
 }
 .primary-nav svg { width: 16px; height: 16px; stroke-width: 1.9; }
-.primary-nav a, .nav-item { border-radius: 5px; }
+.primary-nav a { border-radius: 5px; }
 .primary-nav a:hover { color: var(--text-strong); background: color-mix(in srgb, var(--panel-raised) 72%, transparent); }
 .primary-nav a.active { color: var(--text-primary); background: transparent; font-weight: var(--font-weight-regular); }
-.nav-item { cursor: default; opacity: 0.85; }
-
-.activity-note { margin: -10px 0 18px; color: var(--text-secondary); font-size: 14px; }
 
 .header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 /* The search (B221): centred between the name and the actions, never wider than a hostname needs. */
@@ -447,8 +439,8 @@ svg { fill: none; stroke: currentcolor; stroke-linecap: round; stroke-linejoin: 
    around the circle and neighbours differ in lightness too. What keeps them
    from reading as a status is chroma, not hue: green, amber, blue and red are
    vivid here, so a muted rule does not compete with one. */
-.cluster-card, .activity-entry { position: relative; }
-.cluster-card::before, .activity-entry::before {
+.cluster-card { position: relative; }
+.cluster-card::before {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -1097,10 +1089,6 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 .certificate-sans { display: block; overflow: hidden; color: var(--text-primary); text-overflow: ellipsis; white-space: nowrap; }
 .lifecycle-badge { display: inline-flex; align-items: center; min-height: 20px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 650; letter-spacing: 0.025em; color: var(--text-primary); background: var(--unknown-soft); }
 .lifecycle-acme { color: var(--info-text); background: var(--info-soft); }
-/* Rows for certificates this cluster does not serve are held back rather than
-   hidden: they are what a later phase picks from, and an operator looking for
-   one that is missing needs to see that it exists. */
-.certificate-available td { color: var(--muted); }
 
 /* The view switch. Traffic's segmented control at Traffic's size reads as a
    caption above a page rather than as two things to press, and on this page it
@@ -1224,9 +1212,6 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 .registry-detail-targets { grid-column: 1 / -1; }
 /* Named by (B551's 23): work not yet published is said in the warning colour. */
 .registry-detail-names .named-stage { color: var(--warning-text); }
-/* The row's renewal upload (B165): a file, a button and one sentence, on
-   one line where the row is wide enough and folded where it is not. */
-.registry-detail-upload { grid-column: 1 / -1; }
 .ndes-authority { padding: 14px 20px; border-top: 1px solid var(--line); }
 /* The Export… page (B255, two zips 2026-10-07): file, contents, button. Its
    own column widths - `.node-table` is fixed-layout and would lend its own. */
@@ -1254,8 +1239,6 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 .certificate-export-table td:nth-child(1) strong { overflow-wrap: anywhere; }
 .certificate-export-table td:nth-child(3) { text-align: right; }
 .certificate-export-table form { margin: 0; }
-.certificate-upload-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.certificate-upload-form input[type="file"] { max-width: 100%; font-size: 12.5px; }
 /* A cluster and a receiver are different kinds of destination, and the word
    says which rather than a separator the reader has to learn. */
 .target-kind { display: inline-block; padding: 1px 6px; border-radius: 999px; background: var(--unknown-soft); color: var(--muted-strong); font-size: 10px; font-weight: 650; letter-spacing: 0.03em; text-transform: uppercase; }
@@ -1311,9 +1294,7 @@ a.login-sso, a.login-action { display: flex; align-items: center; justify-conten
   .update-available { display: none; }
   .header-search { margin: 0 8px 0 0; }
   .header-search + .header-actions { margin-left: auto; }
-  .primary-nav a, .nav-item { padding: 0 10px; }
-  .activity-entry { padding: 13px 14px 13px 11px; }
-  .activity-copy { grid-template-columns: 1fr; gap: 2px; }
+  .primary-nav a { padding: 0 10px; }
   .theme-toggle span { display: none; }
   .icon-button { width: 36px; padding: 0; }
   .page-heading { align-items: flex-start; flex-direction: column; gap: 13px; }
@@ -1380,8 +1361,6 @@ a.login-sso, a.login-action { display: flex; align-items: center; justify-conten
  * Configuration preview. A form beside the configuration it produces, so the
  * consequence of a field is visible in the same scroll as the field itself.
  */
-.preview-heading { margin-bottom: 10px; }
-.preview-heading p { margin: 4px 0 0; }
 .preview-notice {
   margin: 0 0 16px; padding: 11px 16px; border-left: 3px solid var(--info);
   border-radius: var(--radius-sm); background: var(--info-soft); color: var(--text);
@@ -1428,8 +1407,6 @@ a.login-sso, a.login-action { display: flex; align-items: center; justify-conten
 .form-grid-pair { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; }
 /* Five rows: the whole of a short list, without a scrollbar to find it in. */
 .form-grid-pair select, .form-grid-pair textarea { min-height: 0; height: 124px; }
-/* A rule instead of a heading: these belong with the card, one step apart. */
-.form-grid-ruled { border-top: 2px solid var(--line-strong); margin: 18px 20px 0; padding: 14px 0 4px; }
 .form-grid .field { display: flex; flex-direction: column; gap: 6px; }
 .form-grid .field > label { color: var(--text-secondary); font-weight: 620; }
 /* Label and its "(optional)" on one line, above the control the label opens. */
@@ -1444,10 +1421,6 @@ a.login-sso, a.login-action { display: flex; align-items: center; justify-conten
 /* Tracks kept at the size the card's other rows use, empty ones included. */
 .form-grid-fixed { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .form-grid .field-wide { grid-column: span 3; }
-.field-row { display: flex; align-items: flex-end; gap: 12px; }
-.field-row .sub-field { display: flex; flex: 1 1 0; flex-direction: column; gap: 4px; min-width: 0; }
-.field-row .sub-field span { color: var(--muted); font-size: 13px; font-weight: var(--font-weight-regular); }
-.field-row .sub-field:has(select) { flex: 0 0 110px; }
 /*
  * A group inside a card, with a rule above it. The heading is small and the
  * word beside it is quieter still: "optional" is a fact about the fields, not
@@ -1557,52 +1530,17 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 /* A field or group the chosen shape has no use for. The form's grids set
    `display` on their labels, which would otherwise outrank the attribute. */
 .preview-form [hidden] { display: none !important; }
-.form-subsection { border-top: 2px solid var(--line-strong); margin: 18px 20px 0; padding-top: 4px; }
-/*
- * Two columns, the same two the rows below use: the heading over the inputs,
- * the switch over their explanations. A flex row cannot do this - `margin-left`
- * there is measured from the heading's own end, so the switch moved with every
- * change to the words beside it.
- */
-.form-subsection h4 {
-  display: grid; grid-template-columns: var(--field-column) 1fr; column-gap: 10px;
-  align-items: center; margin: 10px 0 0;
-  color: var(--text-secondary); font-size: 0.95rem; font-weight: 660;
-}
 .subsection-title { display: flex; align-items: baseline; gap: 8px; }
-/*
- * The words begin at the column edge and the box hangs outside it, in the
- * column gap, the way a bullet does.
- *
- * Taken out of the flow rather than pulled back by a measured margin. The box
- * is drawn by the browser and carries its own margin on top of its width, so
- * every number written here was a guess about someone else's stylesheet - and
- * it was wrong by exactly that margin. Positioned against the text, the
- * alignment holds whatever the box turns out to be.
- */
-.maintenance-switch {
-  position: relative; display: block;
-  color: var(--text-secondary); font-size: var(--font-size-ui); font-weight: 620;
-}
-.maintenance-switch input {
-  position: absolute; right: calc(100% + 8px); top: 50%;
-  margin: 0; transform: translateY(-50%);
-}
 /*
  * One input per row, all of one width, so every explanation beside them starts
  * at the same place.
  */
-/*
- * No side padding: the group already sits inside `.form-subsection`, which
- * carries the card's own 20px. Adding it again indented the inputs past the
- * heading they belong to, so they read as a second, nested group.
- */
+/* No side padding: what holds the group carries the card's own. */
 .field-rows { display: grid; gap: 12px; padding: 14px 0 0; }
 .field-rows .check-value input { width: var(--field-column); }
-.form-subsection h4 .optional, .form-grid .optional { color: var(--muted); font-size: 0.85rem; font-weight: var(--font-weight-regular); }
+.form-grid .optional { color: var(--muted); font-size: 0.85rem; font-weight: var(--font-weight-regular); }
 /* Its smaller size made its line 0.4 px taller, and a field below a title with it sat a pixel lower than one without (26-12-12). */
 .form-grid .field-title .optional { line-height: 1; }
-.form-subsection .form-checks { padding-left: 0; padding-right: 0; }
 /*
  * A field the shape above has no use for. Greyed rather than removed, so the
  * page does not change height when a protocol is chosen and the reader keeps
@@ -1654,11 +1592,6 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 /* A warning under a card's fields (HTTP-01), with the card's own side margin. */
 .form-warning { display: block; margin: 14px 20px 0; }
 .warning-mark { width: 13px; height: 13px; margin-right: 5px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-/* A checkbox that needs a sentence under it rather than beside it. The row
-   stacks instead of running along, so the note belongs to the box above it and
-   not to whatever the flex row wrapped next. */
-.form-checks-noted { flex-direction: column; align-items: flex-start; gap: 6px; border-top: 2px solid var(--line-strong); margin: 18px 20px 0; padding: 14px 0 4px; }
-.check-note { margin: 0; max-width: 68ch; color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
 
 .preview-form .warning-text { margin: 12px 20px 0; }
 
@@ -2112,7 +2045,6 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
   border-radius: var(--radius-sm); background: var(--panel); color: var(--text);
   font: inherit; font-weight: var(--font-weight-regular);
 }
-.editor-note { padding-top: 6px; grid-template-columns: minmax(260px, 520px); }
 .network-editor .warning-text { margin: 12px 20px 0; font-size: 12px; }
 /*
  * Adding a row is the rare visit. The blank rows stay in the form - a closed
@@ -2336,7 +2268,7 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
    sets its fill is drawn with a pale outline around each bucket - and a marked
    range is one band per bucket, which turns the whole range into a picket
    fence of white bars. Seen on a marked range on 2026-09-07. */
-.traffic-marked, .traffic-picked { fill: color-mix(in srgb, var(--info) 22%, transparent); stroke: none; }
+.traffic-marked { fill: color-mix(in srgb, var(--info) 22%, transparent); stroke: none; }
 /* The click target itself carries no decoration - the band is the feedback,
    and an underline inside a chart is a line the reader has to learn to ignore. */
 .traffic-pick { cursor: pointer; outline: none; }

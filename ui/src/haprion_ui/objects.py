@@ -157,7 +157,6 @@ class ObjectDetail:
     #
     published: ProxyView | None
     commit: str | None
-    short_commit: str | None
     observed_at: datetime | None
     observed_iso: str | None
     age_label: str
@@ -486,7 +485,6 @@ def build_object_detail(
         vip_is_default=vip_is_default,
         published=running,
         commit=commit,
-        short_commit=commit[:12] if commit else None,
         observed_at=reading.observed_at if reading is not None else None,
         observed_iso=reading.observed_at.astimezone(UTC).isoformat()
         if reading is not None
@@ -495,29 +493,6 @@ def build_object_detail(
         stale=stale,
         available=available,
         detail=detail,
-    )
-
-
-def stored_only(
-    reading: ClusterObjects | None, published: Iterable[ProxyView] = ()
-) -> tuple[ObjectView, ...]:
-    """Objects that exist in the repository but in no published frontend.
-
-    These are the ones the overview would otherwise hide, because it is built
-    from the published inventory - and they are exactly the objects somebody is
-    working on. An edit that cannot be reached from the listing until it has
-    been deployed is unreachable during the only period it needs reaching.
-
-    Matched on hostname rather than on name: an object is served through a
-    shared frontend named after the address, never after itself, so a name
-    comparison would report every object as unpublished.
-    """
-
-    serving = {hostname for proxy in published for hostname in proxy.hostnames}
-    return tuple(
-        view
-        for view in cluster_object_views(reading)
-        if not view.hostnames or not set(view.hostnames) <= serving
     )
 
 

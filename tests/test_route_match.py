@@ -14,8 +14,6 @@ from collections.abc import Sequence
 
 from haprion.proxy_model import Redirect, Route, load_proxy
 from haprion.route_match import (
-    header_name_is_usable,
-    header_value_is_usable,
     matches,
     order_routes,
     redirect_target,
@@ -228,28 +226,6 @@ class ThePathModesAreTheFourCombinations(unittest.TestCase):
         for target in ("/api/v1", "/api/v1/", "/api/v1/orders", "/api/v1//x?y=/z"):
             with self.subTest(target):
                 self.assertEqual(rewrite(whole, target), rewrite(part, target))
-
-
-class AHeaderNameIsATokenAndAValueHasNoLineEnding(unittest.TestCase):
-    def test_a_name_outside_the_token_set_is_not_usable(self) -> None:
-        self.assertTrue(header_name_is_usable("X-Request-Id"))
-        self.assertFalse(header_name_is_usable("X Request Id"))
-        self.assertFalse(header_name_is_usable("X-Request-Id:"))
-        self.assertFalse(header_name_is_usable(""))
-        self.assertFalse(header_name_is_usable("X-Request-Id\n"))
-
-    def test_a_value_carrying_cr_lf_or_nul_is_not_usable(self) -> None:
-        """A value with a line ending in it is a second header.
-
-        Checked where a value is accepted rather than where configuration is
-        written: a refusal at generation time arrives after the writer was told
-        their change was saved, and with no field to point at.
-        """
-
-        self.assertTrue(header_value_is_usable("no-store"))
-        self.assertFalse(header_value_is_usable("no-store\r\nX-Injected: yes"))
-        self.assertFalse(header_value_is_usable("no-store\nX-Injected: yes"))
-        self.assertFalse(header_value_is_usable("no\0store"))
 
 
 MINIMAL = b"""

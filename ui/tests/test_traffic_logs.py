@@ -27,7 +27,6 @@ from haprion_ui.traffic_logs import (
     configured_server_addresses,
     read_database,
     read_freshness,
-    resolve_server_addresses,
 )
 from tests import shared_app
 from tests.stored_entries import entry_of as parse
@@ -460,6 +459,12 @@ class StoredRows:
         return rows[:limit]
 
 
+def shown(reading: Reading, addresses: dict[tuple[str, str, str], str]) -> list[str]:
+    """The server each of the reading's rows is shown with."""
+
+    return [traffic_logs._resolved_server(row, addresses).server for row in reading.entries]
+
+
 class TrafficLogReadingTests(unittest.TestCase):
     """What the page reads beside the rows: the collector's files, and the records it parses."""
 
@@ -496,9 +501,7 @@ class TrafficLogReadingTests(unittest.TestCase):
             unavailable=False,
         )
 
-        resolved = resolve_server_addresses(reading, addresses)
-
-        self.assertEqual(resolved.entries[0].server, "app-three.example.net:8080")
+        self.assertEqual(shown(reading, addresses)[0], "app-three.example.net:8080")
 
     def test_configured_destination_is_preferred_to_the_stored_address(self) -> None:
         entry = replace(
@@ -510,11 +513,8 @@ class TrafficLogReadingTests(unittest.TestCase):
             malformed=0,
             unavailable=False,
         )
-        resolved = resolve_server_addresses(
-            reading, {("alpha", entry.backend, "s2"): "app.example.com:8006"}
-        )
         self.assertEqual(
-            [row.server for row in resolved.entries],
+            shown(reading, {("alpha", entry.backend, "s2"): "app.example.com:8006"}),
             ["app.example.com:8006", "192.0.2.31:8006", "named"],
         )
 
@@ -526,9 +526,7 @@ class TrafficLogReadingTests(unittest.TestCase):
             unavailable=False,
         )
 
-        resolved = resolve_server_addresses(reading, {})
-
-        self.assertEqual(resolved.entries[0].server, "")
+        self.assertEqual(shown(reading, {}), [""])
 
     def test_a_node_that_has_never_answered_is_still_listed(self) -> None:
         """The whole point of the strip: silence must not look like calm.

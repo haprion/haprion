@@ -75,7 +75,7 @@ class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
                 self.assertEqual(result, text)
                 self.assertEqual(plan.kind, "covered")
                 self.assertEqual(len(plan.others), 1)
-                self.assertEqual(waf.with_exception("shop", text, {**new, **NEW}), text)
+                self.assertEqual(waf.planned_exception("shop", text, {**new, **NEW})[0], text)
 
     def test_the_same_rule_and_field_on_paths_goes_into_the_list_in_its_place(self) -> None:
         text = document(
@@ -84,7 +84,7 @@ class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
             exception(942431, paths=("/z",)),
         )
         result = listed(
-            waf.with_exception("shop", text, exception(field="ARGS:q", paths=("/a",), **NEW))
+            waf.planned_exception("shop", text, exception(field="ARGS:q", paths=("/a",), **NEW))[0]
         )
         self.assertEqual([e["rule"] for e in result], [920350, 942100, 942431])
         merged = result[1]
@@ -92,14 +92,14 @@ class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
         # Made now: *Not working* is measured from `at`, and a hit before it is no sign.
         self.assertEqual((merged["by"], merged["at"]), ("new", NEW["at"]))
         self.assertEqual(merged["reason"], "old reason")
-        said = waf.with_exception(
+        said = waf.planned_exception(
             "shop", text, exception(field="ARGS:q", paths=("/a",), reason="new reason", **NEW)
-        )
+        )[0]
         self.assertEqual(listed(said)[1]["reason"], "new reason")
 
     def test_without_a_field_the_paths_merge_too(self) -> None:
         text = document(exception(paths=("/b",), **OLD))
-        [merged] = listed(waf.with_exception("shop", text, exception(paths=("/a",), **NEW)))
+        [merged] = listed(waf.planned_exception("shop", text, exception(paths=("/a",), **NEW))[0])
         self.assertEqual((merged["paths"], merged["by"]), (["/a", "/b"], "new"))
 
     def test_a_field_and_none_are_not_merged(self) -> None:
@@ -115,7 +115,7 @@ class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
         self.assertEqual([e["paths"] for e in listed(result)], [list(full), ["/z"]])
         # One path fewer in the list and it merges to exactly the most.
         text = document(exception(paths=full[:-1]))
-        [merged] = listed(waf.with_exception("shop", text, exception(paths=("/z",), **NEW)))
+        [merged] = listed(waf.planned_exception("shop", text, exception(paths=("/z",), **NEW))[0])
         self.assertEqual(len(merged["paths"]), MAX_WAF_EXCEPTION_PATHS)
 
     def test_a_full_list_is_passed_by_for_one_with_room(self) -> None:
@@ -241,7 +241,7 @@ class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
             exception(920350, field="ARGS:q"),
             exception(paths=("/a",)),
         )
-        result = listed(waf.with_exception("shop", text, exception(**NEW)))
+        result = listed(waf.planned_exception("shop", text, exception(**NEW))[0])
         self.assertEqual(
             [(e["rule"], e.get("field")) for e in result], [(942100, None), (920350, "ARGS:q")]
         )
@@ -265,7 +265,7 @@ class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
                 for third in kinds:
                     text = document(first)
                     for new in (second, third):
-                        text = waf.with_exception("shop", text, {**new, **NEW})
+                        text = waf.planned_exception("shop", text, {**new, **NEW})[0]
                     found = [
                         WafException(e["rule"], e.get("field", ""), tuple(e.get("paths", [])))
                         for e in listed(text)
@@ -280,14 +280,14 @@ class AddingOneExceptionMoreNeverLeavesOneCoveringAnother(unittest.TestCase):
             exception(920350),
             exception(field="ARGS:q", paths=("/c",)),
         )
-        result = listed(waf.with_exception("shop", text, exception(field="ARGS:q", **NEW)))
+        result = listed(waf.planned_exception("shop", text, exception(field="ARGS:q", **NEW))[0])
         ids = waf_counter_ids([WafException(e["rule"], e.get("field", "")) for e in result])
         # 942100 now has one exception, in the first slot; 920350 keeps its own.
         self.assertEqual(ids, (300000 + 42100, 300000 + 20350))
 
     def test_an_object_without_the_engine_takes_none(self) -> None:
         with self.assertRaises(ValueError):
-            waf.with_exception("shop", SHOP, exception(**NEW))
+            waf.planned_exception("shop", SHOP, exception(**NEW))[0]
 
 
 class AnExceptionKeepsItsCounter(unittest.TestCase):
@@ -319,7 +319,7 @@ class AnExceptionKeepsItsCounter(unittest.TestCase):
 
     def test_the_next_one_made_takes_the_number_left_free(self) -> None:
         text = self.without(document(*self.THREE), "ARGS:b")
-        text = waf.with_exception("shop", text, exception(field="ARGS:d", **NEW))
+        text = waf.planned_exception("shop", text, exception(field="ARGS:d", **NEW))[0]
 
         self.assertEqual(
             self.counters(text), {"ARGS:a": 342100, "ARGS:c": 542100, "ARGS:d": 442100}
@@ -329,7 +329,7 @@ class AnExceptionKeepsItsCounter(unittest.TestCase):
     def test_one_put_back_beside_the_one_that_took_its_number_moves_nobody(self) -> None:
         published = document(*self.THREE)
         text = self.without(published, "ARGS:b")
-        text = waf.with_exception("shop", text, exception(field="ARGS:d", **NEW))
+        text = waf.planned_exception("shop", text, exception(field="ARGS:d", **NEW))[0]
         text = waf.restore_exception("shop", text, published, rule=942100, field="ARGS:b", paths=())
 
         found = self.counters(text)
@@ -357,9 +357,9 @@ class AnExceptionKeepsItsCounter(unittest.TestCase):
         self.assertEqual([item["counter"] for item in (block or {})["exceptions"]], [2, 3])
 
     def test_one_alone_on_its_rule_says_no_number(self) -> None:
-        text = waf.with_exception(
+        text = waf.planned_exception(
             "shop", document(exception(field="ARGS:a", **OLD)), exception(rule=941100, **NEW)
-        )
+        )[0]
 
         self.assertFalse([item for item in listed(text) if "counter" in item])
 
@@ -527,7 +527,9 @@ class AFieldIsOneWhateverTheCaseOfItsKey(unittest.TestCase):
             with self.subTest(collection=collection):
                 text = document(exception(field=exact, paths=("/b",), **OLD))
                 [merged] = listed(
-                    waf.with_exception("shop", text, exception(field=lower, paths=("/a",), **NEW))
+                    waf.planned_exception(
+                        "shop", text, exception(field=lower, paths=("/a",), **NEW)
+                    )[0]
                 )
                 self.assertEqual((merged["field"], merged["paths"]), (exact, ["/a", "/b"]))
                 covering = document(exception(field=exact))

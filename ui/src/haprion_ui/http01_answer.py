@@ -60,10 +60,6 @@ def _answer(check: Check, sentence: str) -> Answer:
     return Answer(tone, _pieces(sentence, check.name))
 
 
-def of_check(check: Check, *, where_from: bool = True) -> Answer:
-    return _answer(check, check.sentence(where_from=where_from))
-
-
 def of_checks(checks: Sequence[Check]) -> tuple[Answer, ...]:
     """A line per name, and where it was checked from once when something was fetched.
 

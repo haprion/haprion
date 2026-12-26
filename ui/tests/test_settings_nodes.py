@@ -474,7 +474,6 @@ class AddingANode(NodesPage):
                     block="b",
                     name="edge-c",
                     host="edge-c.example.com",
-                    suggested_host="edge-c.example.com",
                     fingerprint="f",
                     certificates=True,
                     known_node=known_node,

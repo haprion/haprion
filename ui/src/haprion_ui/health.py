@@ -625,23 +625,6 @@ def served_objects(
     return frozenset(served)
 
 
-def object_health(
-    rows: Iterable[Any],
-    *,
-    cluster: str,
-    obj: str,
-    others: Iterable[str] = (),
-    checked: bool | None = True,
-    sourced: bool = False,
-    owners: Mapping[str, str] | None = None,
-) -> ObjectHealth:
-    """One object's lamp; see `object_healths`, which this asks for one name."""
-
-    known: dict[str, tuple[bool | None, bool]] = {name: (True, False) for name in others}
-    known[obj] = (checked, sourced)
-    return object_healths(rows, cluster=cluster, objects=known, owners=owners)[obj]
-
-
 def object_healths(
     rows: Iterable[Any],
     *,

@@ -2239,12 +2239,6 @@ def blocked_tables_by_object(text: str) -> dict[str, dict[str, int]]:
     return found
 
 
-def parse_blocked_tables(text: str) -> dict[str, int]:
-    """`show table` as {object: blocked count}, summed over the object's tables."""
-
-    return {name: sum(tables.values()) for name, tables in blocked_tables_by_object(text).items()}
-
-
 def parse_blocked_entries(text: str) -> list[dict[str, Any]]:
     """One table's entries as [{address, expires_in_ms, reason}], an IPv4 address written plainly."""
 

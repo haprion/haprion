@@ -107,12 +107,6 @@ WORKER_LOCK_KEY = 0x48415057
 #
 BORROW_SECONDS = execution.TICK_SECONDS
 
-#
-# The contract's cap on stored diagnostics, applied before the write rather than
-# discovered at the constraint.
-#
-STDERR_LIMIT = diagnostics.LIMIT_BYTES
-
 
 def worker_identity() -> str:
     """Who is holding a job, in a form that means something during an incident.

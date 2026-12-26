@@ -1306,7 +1306,7 @@ def allow_choices(
     paths: Sequence[str],
     patch: str = "",
 ) -> dict[str, AllowChoice]:
-    """What each choice of *Allow…* does to the exceptions the object has, by the rule `with_exception` uses.
+    """What each choice of *Allow…* does to the exceptions the object has, by the rule `planned_exception` uses.
 
     A path an exception already lets through is offered greyed and left out of
     what is made; a choice with none left, or that another exception covers
@@ -1683,16 +1683,10 @@ def _written(name: str, document: str, listed: list[Any], patch: str = "") -> st
     return dump_document(data)
 
 
-def with_exception(name: str, document: str, exception: Mapping[str, Any]) -> str:
-    """The object's document with one exception more, as `plan_exception` says; unchanged if covered."""
-
-    return planned_exception(name, document, exception)[0]
-
-
 def planned_exception(
     name: str, document: str, exception: Mapping[str, Any]
 ) -> tuple[str, ExceptionPlan]:
-    """`with_exception`, and what it did."""
+    """The object's document with one exception more, and what `plan_exception` said; unchanged if covered."""
 
     data: dict[str, Any] = dict(read_document(name, document.encode()))
     block = canonical_waf(data.get("waf"))

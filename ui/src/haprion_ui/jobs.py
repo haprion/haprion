@@ -157,7 +157,6 @@ class JobOverview:
     jobs: tuple[JobView, ...]
     active_count: int
     attention_count: int
-    completed_count: int
 
 
 def _stamp(moment: datetime | None, now: datetime) -> str:
@@ -1580,7 +1579,6 @@ def build_job_overview(
         jobs=jobs,
         active_count=sum(job.state in {"pending", "running"} for job in jobs),
         attention_count=_unresolved(rows if judged is None else judged),
-        completed_count=sum(job.state == "done" for job in jobs),
     )
 
 
@@ -2013,7 +2011,6 @@ def no_worker(job: Job, now: datetime, *, writes: bool) -> bool:
 # (Needs attention's row of the worker, and a node restore's page).
 #
 WORKER_WAITING = timedelta(minutes=10)
-NOT_TAKEN = "No worker has taken this job; see Events → Jobs."
 
 
 def not_taken(job: Job, now: datetime, *, writes: bool, pause: object | None) -> bool:

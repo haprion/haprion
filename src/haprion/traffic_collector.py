@@ -1832,7 +1832,6 @@ def _ingest_database(
 # else, and a mirror-only installation has no page to read them.
 #
 WAF_CURSOR = re.compile(r"[A-Za-z0-9=;_-]{1,512}")
-WAF_MATCHED_PREFIX = "Matched Data: "
 WAF_MATCHED_WITHIN = " found within "
 WAF_MATCHED_VARS = "MATCHED_VARS:"
 #

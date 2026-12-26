@@ -224,19 +224,6 @@ def open_profile(
     )
 
 
-def secret_values(provider: DNSProvider, fields: Mapping[str, object]) -> tuple[str, ...]:
-    """Every value the helper must strike from certbot's output (B147)."""
-
-    values: list[str] = []
-    for field in provider.fields:
-        if not field.secret:
-            continue
-        value = fields.get(field.id)
-        if isinstance(value, str) and value:
-            values.append(value)
-    return tuple(values)
-
-
 def _secure_directory(path: str, *, require_secure: bool) -> None:
     try:
         status = os.stat(path, follow_symlinks=False)

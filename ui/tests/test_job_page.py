@@ -74,7 +74,6 @@ class JobOverviewTests(unittest.TestCase):
         overview = jobs.build_job_overview(rows, now=datetime.now(UTC), writes=True)
 
         self.assertEqual(overview.active_count, 2)
-        self.assertEqual(overview.completed_count, 1)
         #
         # Zero, not four. The rows arrive newest first, every one of them is the
         # same cluster, and the newest finished row is `done` - so the four bad

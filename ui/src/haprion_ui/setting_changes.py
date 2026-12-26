@@ -36,7 +36,6 @@ type Form = Mapping[str, Any]
 
 ADDED, REMOVED, CHANGED = "Added", "Removed", "Changed"
 IN_RAW = "See Raw config"
-CHANGED_IN_RAW = "Changed · see Raw config"
 NOT_SHOWN = "Settings the form does not show"
 CLUSTER = "Cluster"
 NOT_SET = "Not set"

@@ -658,12 +658,6 @@ def renewal_method(conf: Path) -> Method:
     return "dns-01"
 
 
-def certbot_arguments(request: IssueRequest, policy: PathPolicy) -> list[str]:
-    """Compatibility view used by callers that only need to inspect argv."""
-
-    return list(certbot_invocation(request, policy, require_secure=False).arguments)
-
-
 def run_certbot(
     command: Sequence[str], environment: Mapping[str, str], timeout: int = CERTBOT_TIMEOUT
 ) -> CertbotResult:

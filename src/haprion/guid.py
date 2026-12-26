@@ -240,27 +240,3 @@ def guid_prefix_is_usable(value: str) -> bool:
     """Whether a bind line's prefix still fits once HAProxy adds its suffix."""
 
     return guid_is_usable(value) and len(value) + LISTENER_SUFFIX_BUDGET <= MAX_GUID
-
-
-def guids_for(proxy: Proxy) -> dict[str, str]:
-    """Every GUID one proxy object contributes, keyed by what it names.
-
-    The key is the object's place in the model - `frontend`, `listen`,
-    `backend:web`, `server:web:198.51.100.10:8080` - and exists so that the
-    generator and its tests can talk about "the GUID of this thing" without
-    rebuilding the identity by hand in two places. The mapping is also what
-    makes uniqueness testable: a duplicate GUID inside one object would collapse
-    to fewer values than there are keys.
-    """
-
-    guids = {
-        "frontend": frontend_guid(proxy.name),
-        "listen": listener_guid_prefix(proxy.name),
-    }
-    for name, backend in proxy.backends.items():
-        guids[f"backend:{name}"] = backend_guid(proxy.name, name)
-        for server in backend.servers:
-            guids[f"server:{name}:{server.host}:{server.port}"] = server_guid(
-                proxy.name, name, server
-            )
-    return guids

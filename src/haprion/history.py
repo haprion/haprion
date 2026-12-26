@@ -20,10 +20,9 @@ stamp, so an unpublished draft can never be shown as live.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from haprion import labels
 from haprion.deploy_plan import ReleaseTarget
 from haprion.version_history import LIST_LIMIT, VersionSummary
 
@@ -104,19 +103,3 @@ def history_result(
         "truncated": len(documents) >= limit,
         "generated_at": timestamp.isoformat().replace("+00:00", "Z"),
     }
-
-
-def summary_line(result: Mapping[str, object]) -> str:
-    """One sentence about publication state, for a human reading the listing."""
-
-    unpublished = result.get("unpublished")
-    if result.get("published_version") is None:
-        return "No version has been published yet."
-    if unpublished == 0:
-        return f"Version {result['published_version']} is published and is the newest saved."
-    if isinstance(unpublished, int):
-        return (
-            f"Version {result['published_version']} is published; "
-            f"{labels.counted(unpublished, 'newer version')} {'is' if unpublished == 1 else 'are'} saved but not published."
-        )
-    return f"Version {result['published_version']} is published; it is older than this listing."

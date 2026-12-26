@@ -16,6 +16,16 @@ class Reading:
 OWNERS = {"web": "shop", "backend": "shop-web"}
 
 
+def object_health(
+    rows: Any, *, cluster: str, obj: str, checked: bool | None = True, **asked: Any
+) -> health.ObjectHealth:
+    """One object's lamp, out of the reading the pages make of all of them."""
+
+    others = {name: (True, False) for name in asked.pop("others", ())}
+    known = {**others, obj: (checked, asked.pop("sourced", False))}
+    return health.object_healths(rows, cluster=cluster, objects=known, **asked)[obj]
+
+
 def node(
     name: str, *members: tuple[str, str, str], holds_vip: bool | None = None
 ) -> dict[str, Any]:
@@ -72,20 +82,20 @@ class TheLampInTheListing(unittest.TestCase):
 
     def test_every_member_up_is_green(self) -> None:
         rows = reading(node("n1", ("web", "a", "UP"), ("web", "b", "UP")))
-        lamp = health.object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
+        lamp = object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
         self.assertEqual(lamp.tone, "healthy")
         self.assertEqual(lamp.label, "2/2 up")
 
     def test_one_member_down_is_a_warning_and_not_a_failure(self) -> None:
         rows = reading(node("n1", ("web", "a", "UP"), ("web", "b", "DOWN")))
-        lamp = health.object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
+        lamp = object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
         self.assertEqual(lamp.tone, "warning")
         self.assertIn("1 of 2", lamp.detail)
 
     def test_no_member_up_is_red(self) -> None:
         rows = reading(node("n1", ("web", "a", "DOWN")))
         self.assertEqual(
-            health.object_health(rows, cluster="alpha", obj="shop", owners=OWNERS).tone, "critical"
+            object_health(rows, cluster="alpha", obj="shop", owners=OWNERS).tone, "critical"
         )
 
     def test_the_backends_own_summary_row_is_not_a_server(self) -> None:
@@ -99,7 +109,7 @@ class TheLampInTheListing(unittest.TestCase):
             node("n1", ("web", "s1", "UP"), ("web", "BACKEND", "UP")),
             node("n2", ("web", "s1", "UP"), ("web", "BACKEND", "UP")),
         )
-        lamp = health.object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
+        lamp = object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
         self.assertEqual(lamp.label, "1/1 up")
         self.assertEqual(lamp.tone, "healthy")
 
@@ -112,7 +122,7 @@ class TheLampInTheListing(unittest.TestCase):
             node("n1", ("web", "a", "UP")),
             node("n2", ("web", "a", "DOWN")),
         )
-        lamp = health.object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
+        lamp = object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
         self.assertEqual(lamp.tone, "warning")
         #
         # One server, so the count stays 1 - and amber rather than red, because
@@ -123,7 +133,7 @@ class TheLampInTheListing(unittest.TestCase):
         self.assertIn("reported down by n2", lamp.detail)
 
     def test_nothing_reported_is_grey_and_never_green(self) -> None:
-        lamp = health.object_health(reading(node("n1")), cluster="alpha", obj="shop", owners=OWNERS)
+        lamp = object_health(reading(node("n1")), cluster="alpha", obj="shop", owners=OWNERS)
         self.assertEqual(lamp.tone, "unknown")
         self.assertEqual(lamp.label, "")
 
@@ -133,7 +143,7 @@ class TheLampInTheListing(unittest.TestCase):
         # otherwise be green - a reachability nothing measured.
         #
         rows = reading(node("n1", ("web", "a", "UP")))
-        lamp = health.object_health(rows, cluster="alpha", obj="shop", checked=False, owners=OWNERS)
+        lamp = object_health(rows, cluster="alpha", obj="shop", checked=False, owners=OWNERS)
         self.assertEqual(lamp.tone, "unknown")
         self.assertEqual(lamp.label, "")
 
@@ -191,10 +201,10 @@ class TheLampInTheListing(unittest.TestCase):
         # one whose name it happens to start with.
         #
         rows = reading(node("n1", ("backend", "a", "DOWN")))
-        mine = health.object_health(
+        mine = object_health(
             rows, cluster="alpha", obj="shop", others=("shop", "shop-web"), owners=OWNERS
         )
-        theirs = health.object_health(
+        theirs = object_health(
             rows, cluster="alpha", obj="shop-web", others=("shop", "shop-web"), owners=OWNERS
         )
         self.assertEqual(mine.tone, "unknown")
@@ -203,7 +213,7 @@ class TheLampInTheListing(unittest.TestCase):
     def test_another_cluster_is_not_this_one(self) -> None:
         rows = reading(node("n1", ("web", "a", "UP")), cluster="beta")
         self.assertEqual(
-            health.object_health(rows, cluster="alpha", obj="shop", owners=OWNERS).tone, "unknown"
+            object_health(rows, cluster="alpha", obj="shop", owners=OWNERS).tone, "unknown"
         )
 
 
@@ -228,7 +238,7 @@ class OnlyTheNodeThatCarriesTheAddressAnswers(unittest.TestCase):
         )
 
     def test_the_node_without_the_address_does_not_vote(self) -> None:
-        lamp = health.object_health(
+        lamp = object_health(
             self.cluster(), cluster="alpha", obj="shop", sourced=True, owners=OWNERS
         )
 
@@ -242,7 +252,7 @@ class OnlyTheNodeThatCarriesTheAddressAnswers(unittest.TestCase):
         # can genuinely answer, so a member down on one of them is a real
         # fault - and hiding it would be the opposite mistake.
         #
-        lamp = health.object_health(
+        lamp = object_health(
             self.cluster(), cluster="alpha", obj="shop", sourced=False, owners=OWNERS
         )
 
@@ -256,9 +266,7 @@ class OnlyTheNodeThatCarriesTheAddressAnswers(unittest.TestCase):
         )
 
         self.assertEqual(
-            health.object_health(
-                rows, cluster="alpha", obj="shop", sourced=True, owners=OWNERS
-            ).tone,
+            object_health(rows, cluster="alpha", obj="shop", sourced=True, owners=OWNERS).tone,
             "warning",
         )
 
@@ -274,7 +282,7 @@ class AnUncheckedServerIsNotADownOne(unittest.TestCase):
     def test_it_is_skipped_rather_than_counted_either_way(self) -> None:
         rows = reading(node("node-a", ("web", "s1", "no check")))
 
-        lamp = health.object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
+        lamp = object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
 
         self.assertEqual(lamp.tone, "unknown")
         self.assertEqual(lamp.total, 0)
@@ -288,7 +296,7 @@ class AnUncheckedServerIsNotADownOne(unittest.TestCase):
             )
         )
 
-        lamp = health.object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
+        lamp = object_health(rows, cluster="alpha", obj="shop", owners=OWNERS)
 
         self.assertEqual(lamp.label, "1/1 up")
         self.assertEqual(lamp.tone, "healthy")

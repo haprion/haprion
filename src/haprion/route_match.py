@@ -30,21 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
-from haprion.proxy_model import FORBIDDEN_IN_VALUE, Route, redirect_destination
-from haprion.proxy_model import HEADER_NAME as MODEL_HEADER_NAME
-
-#
-# An HTTP field name, as RFC 9110 defines a token. Header names are generated
-# into configuration, so a name outside this set is not a header with an odd
-# spelling - it is something that would change what the surrounding
-# configuration line means.
-#
-# Taken from the model rather than written again here. The predicates below
-# were the frozen semantics before the model had header fields; now that it
-# does, one definition has to serve both or they will drift apart in the way
-# only a visitor notices.
-#
-HEADER_NAME = MODEL_HEADER_NAME
+from haprion.proxy_model import Route, redirect_destination
 
 
 def split_target(target: str) -> tuple[str, str]:
@@ -226,20 +212,3 @@ def redirect_hop(route: Route, request: str) -> tuple[str, str] | None:
     """
 
     return redirect_destination(redirect_target(route, request))
-
-
-def header_name_is_usable(name: str) -> bool:
-    """Whether a header name can be written into configuration at all."""
-
-    return bool(HEADER_NAME.fullmatch(name))
-
-
-def header_value_is_usable(value: str) -> bool:
-    """Whether a header value is a value rather than a way out of one.
-
-    Checked where the value is accepted, not where configuration is generated.
-    A refusal at generation time arrives after somebody has already been told
-    their change was saved, and it arrives without a field to point at.
-    """
-
-    return not any(character in value for character in FORBIDDEN_IN_VALUE)

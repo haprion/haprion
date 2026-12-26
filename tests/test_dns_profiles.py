@@ -13,9 +13,7 @@ from haprion.dns_profiles import (
     check_profile_id,
     open_profile,
     seal_profile,
-    secret_values,
 )
-from haprion.dns_provider_catalog import provider_by_id
 
 FIELDS = {"api_token": "token-example"}
 
@@ -150,13 +148,6 @@ class SealingTests(unittest.TestCase):
                 revision=1,
                 fields={"api_token": ""},
             )
-
-    def test_secret_values_lists_only_secret_fields_that_have_a_value(self) -> None:
-        provider = provider_by_id("rfc2136")
-        values = secret_values(
-            provider, {"server": "192.0.2.53", "name": "acme", "secret": "YWJj", "algorithm": ""}
-        )
-        self.assertEqual(values, ("YWJj",))
 
     def test_the_request_carries_the_box_and_its_binding_and_no_cluster(self) -> None:
         request = json.loads(

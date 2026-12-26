@@ -21,16 +21,28 @@ from haprion.guid import (
     frontend_guid,
     guid_is_usable,
     guid_prefix_is_usable,
-    guids_for,
     listener_guid_prefix,
     redirect_name,
     redirect_suffixes,
     server_cookie,
     server_guid,
 )
-from haprion.proxy_model import Server, load_proxy
+from haprion.proxy_model import Proxy, Server, load_proxy
 
 MEMBER = Server(host="198.51.100.10", port=8080)
+
+
+def guids_for(proxy: Proxy) -> dict[str, str]:
+    """Every GUID one object contributes, by what it names: a duplicate would leave fewer values than keys."""
+
+    guids = {"frontend": frontend_guid(proxy.name), "listen": listener_guid_prefix(proxy.name)}
+    for name, backend in proxy.backends.items():
+        guids[f"backend:{name}"] = backend_guid(proxy.name, name)
+        for server in backend.servers:
+            guids[f"server:{name}:{server.host}:{server.port}"] = server_guid(
+                proxy.name, name, server
+            )
+    return guids
 
 
 class TheDerivationIsFrozen(unittest.TestCase):

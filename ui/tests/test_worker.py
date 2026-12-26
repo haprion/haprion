@@ -24,7 +24,7 @@ from uuid import uuid4
 import psycopg
 from haprion import answer_receipt, exit_codes
 
-from haprion_ui import db, execution, operations, recovery, worker
+from haprion_ui import db, diagnostics, execution, operations, recovery, worker
 
 TOKEN = uuid4()
 WORKER = "mgr/4242"
@@ -1100,7 +1100,7 @@ class StoredDiagnosticsAreBounded(WorkerTestCase):
             worker.run_one_job(self.connection, job, worker=WORKER)
 
         excerpt = self.finished[0]["stderr_excerpt"]
-        self.assertLessEqual(len(excerpt.encode("utf-8")), worker.STDERR_LIMIT)
+        self.assertLessEqual(len(excerpt.encode("utf-8")), diagnostics.LIMIT_BYTES)
         self.assertTrue(excerpt.startswith("first"))
         self.assertTrue(excerpt.endswith("last"))
         self.assertIn("diagnostics truncated", excerpt)

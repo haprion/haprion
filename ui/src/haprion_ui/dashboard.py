@@ -210,7 +210,6 @@ class DashboardView:
     clusters: tuple[ClusterView, ...]
     healthy_clusters: int
     behind_clusters: int
-    attention_clusters: int
     online_nodes: int
     total_nodes: int
     #
@@ -1155,15 +1154,6 @@ def build_dashboard(
         clusters=clusters,
         healthy_clusters=healthy,
         behind_clusters=sum(cluster.behind for cluster in configured_views),
-        #
-        # A cluster that is only behind is not counted here. An undeployed
-        # release is a thing to finish, not a thing to investigate, and a
-        # counter that cannot tell them apart makes both easy to ignore.
-        #
-        attention_clusters=sum(
-            cluster.tone in {"critical", "warning"} and not cluster.behind
-            for cluster in configured_views
-        ),
         online_nodes=online_nodes,
         faulty_nodes=faulty_nodes,
         total_nodes=total_nodes,

@@ -37,12 +37,16 @@ from haprion import (
     exit_codes,
     ui_interface,
 )
-from haprion.cert_issue import CertbotResult, IssueError, certbot_arguments, parse_domain
+from haprion.cert_issue import CertbotResult, IssueError, certbot_invocation, parse_domain
 from haprion.cli import cert_issue as command
 from haprion.cli import cert_issue_helper, cert_renew
-from haprion.config import ConfigError, load_policy, load_runtime_config
+from haprion.config import ConfigError, PathPolicy, load_policy, load_runtime_config
 from tests.contract_schema import assert_contract
 from tests.test_cert_publish import Fixture, issue
+
+
+def certbot_arguments(request: cert_issue.IssueRequest, policy: PathPolicy) -> list[str]:
+    return list(certbot_invocation(request, policy, require_secure=False).arguments)
 
 
 class FakeCertbot:

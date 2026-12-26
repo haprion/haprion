@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from haprion_ui import dashboard
 from haprion_ui.db import ClusterObjects
 from haprion_ui.history import VersionView
-from haprion_ui.objects import ObjectDetail, build_object_detail, publication, stored_only
+from haprion_ui.objects import ObjectDetail, build_object_detail, publication
 from haprion_ui.proxies import ProxyView
 
 NOW = datetime(2026, 9, 2, 10, 0, tzinfo=UTC)
@@ -111,11 +111,10 @@ class AStoredObject(unittest.TestCase):
         self.assertEqual(described.stored.description, "The web shop")  # type: ignore[union-attr]
         self.assertEqual(described.detail, "Stored in the cluster's configuration")
 
-    def test_the_commit_is_shown_short_and_kept_whole(self) -> None:
+    def test_the_commit_is_kept_whole(self) -> None:
         view = detail()
 
         self.assertEqual(view.commit, "a" * 40)
-        self.assertEqual(view.short_commit, "a" * 12)
 
     def test_the_published_row_is_carried_beside_and_never_merged(self) -> None:
         view = detail()
@@ -395,34 +394,6 @@ class WhetherTheChangeReachedTheNodes(unittest.TestCase):
         """There is nothing to say about the travel of a file that does not exist."""
 
         self.assertIsNone(detail("legacy", published=[]).publication)
-
-
-class ReachingAnObjectNoFrontendServesYet(unittest.TestCase):
-    def test_an_object_whose_hostnames_are_unserved_is_listed(self) -> None:
-        """Otherwise the object somebody is working on is the one they cannot open."""
-
-        pending = stored_only(reading(), published=[])
-
-        self.assertEqual([view.name for view in pending], ["app"])
-
-    def test_an_object_already_carried_by_a_frontend_is_not_listed(self) -> None:
-        self.assertEqual(stored_only(reading(), published=[PUBLISHED]), ())
-
-    def test_matching_is_by_hostname_and_never_by_name(self) -> None:
-        """A shared frontend is named after the address, never after an object,
-        so comparing names would report every object as unpublished."""
-
-        frontend = ProxyView(
-            name="mgd-main-http",
-            protocol="http",
-            managed=True,
-            enabled=True,
-            hostnames=("app.example.com",),
-            ports=(80,),
-            backend_count=1,
-        )
-
-        self.assertEqual(stored_only(reading(), published=[frontend]), ())
 
 
 class ThePortAnObjectWillBeServedOn(unittest.TestCase):

@@ -58,6 +58,10 @@ Version: 1.0
 """
 
 
+def newest_known(name: str, status: Path, lists: Path) -> str | None:
+    return package_inventory.newest_of((name,), status, lists)[name]
+
+
 class Fixture(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -162,26 +166,22 @@ class TheNewestVersionKnown(Fixture):
 
     def test_a_newer_one_in_the_lists_wins_over_the_installed(self) -> None:
         self.assertEqual(
-            package_inventory.newest_known("haprion-cli", self.status, self.lists),
+            newest_known("haprion-cli", self.status, self.lists),
             "0.99.1+git20261108120000.89abcdef0123",
         )
 
     def test_an_installed_one_the_lists_do_not_beat_is_the_answer(self) -> None:
         self.assertEqual(
-            package_inventory.newest_known("haprion-ui", self.status, self.lists),
+            newest_known("haprion-ui", self.status, self.lists),
             "0.99.0+git20261101120000.0123456789ab~ubuntu26.04",
         )
 
     def test_one_only_the_lists_offer_is_the_answer(self) -> None:
-        self.assertEqual(
-            package_inventory.newest_known("haprion-certbot", self.status, self.lists), "5.9.0"
-        )
+        self.assertEqual(newest_known("haprion-certbot", self.status, self.lists), "5.9.0")
 
     def test_a_list_from_another_repository_is_not_read(self) -> None:
         self.assertIsNone(
-            package_inventory.newest_known(
-                "haprion-lookalike-from-elsewhere", self.root / "none", self.lists
-            )
+            newest_known("haprion-lookalike-from-elsewhere", self.root / "none", self.lists)
         )
 
     def test_without_a_list_from_the_project_s_repository_every_list_is_read(self) -> None:
@@ -190,29 +190,25 @@ class TheNewestVersionKnown(Fixture):
         ).unlink()
 
         self.assertEqual(
-            package_inventory.newest_known(
-                "haprion-lookalike-from-elsewhere", self.root / "none", self.lists
-            ),
+            newest_known("haprion-lookalike-from-elsewhere", self.root / "none", self.lists),
             "1.0",
         )
 
     def test_an_unreadable_status_leaves_what_the_lists_offer_and_never_raises(self) -> None:
         self.assertEqual(
-            package_inventory.newest_known("haprion-certbot", self.root / "none", self.lists),
+            newest_known("haprion-certbot", self.root / "none", self.lists),
             "5.9.0",
         )
-        self.assertIsNone(
-            package_inventory.newest_known("haprion-ui-none", self.root / "none", self.root / "x")
-        )
+        self.assertIsNone(newest_known("haprion-ui-none", self.root / "none", self.root / "x"))
 
     def test_unreadable_lists_leave_the_installed_version(self) -> None:
         self.assertEqual(
-            package_inventory.newest_known("haprion-ui", self.status, self.root / "none"),
+            newest_known("haprion-ui", self.status, self.root / "none"),
             "0.99.0+git20261101120000.0123456789ab~ubuntu26.04",
         )
         with mock.patch.object(package_inventory, "available", side_effect=ValueError("bad")):
             self.assertEqual(
-                package_inventory.newest_known("haprion-ui", self.status, self.lists),
+                newest_known("haprion-ui", self.status, self.lists),
                 "0.99.0+git20261101120000.0123456789ab~ubuntu26.04",
             )
 

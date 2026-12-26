@@ -895,23 +895,27 @@ def stripped(markup: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", markup))
 
 
+def answered(check: Check) -> http01_answer.Answer:
+    return http01_answer._answer(check, check.sentence())
+
+
 class TheAnswerIsTheEnginesSentence(unittest.TestCase):
     def test_stripped_of_markup_it_is_the_sentence_for_every_answer(self) -> None:
         for label, check in CHECKS.items():
             with self.subTest(label):
-                answer = http01_answer.of_check(check)
+                answer = answered(check)
                 self.assertEqual(answer.text, check.sentence())
 
     def test_the_name_and_its_address_are_code_and_nothing_else(self) -> None:
-        answer = http01_answer.of_check(CHECKS["reached"])
+        answer = answered(CHECKS["reached"])
         self.assertEqual(
             [text for text, code in answer.pieces if code], ["http://app.example.com/"]
         )
-        other = http01_answer.of_check(CHECKS["other with a problem"])
+        other = answered(CHECKS["other with a problem"])
         self.assertEqual([text for text, code in other.pieces if code], ["app.example.com"])
 
     def test_the_tone_is_healthy_only_for_reached(self) -> None:
-        tones = {label: http01_answer.of_check(check).tone for label, check in CHECKS.items()}
+        tones = {label: answered(check).tone for label, check in CHECKS.items()}
         self.assertEqual(tones.pop("reached"), "healthy")
         self.assertEqual(set(tones.values()), {"critical"})
 

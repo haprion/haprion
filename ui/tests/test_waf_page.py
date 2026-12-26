@@ -315,9 +315,9 @@ class AnExceptionThatDoesNotWork(unittest.TestCase):
         self.assertTrue(exception.ineffective)
         self.assertFalse(exception.counted)
         self.assertEqual(waf.counter_scopes({key: document}, CATALOG), [])
-        merged = waf.with_exception("shop", document, {"patch": PATCH, "paths": ["/orders"]})
+        merged = waf.planned_exception("shop", document, {"patch": PATCH, "paths": ["/orders"]})[0]
         self.assertEqual(waf.exceptions_in(merged, PATCH)[0]["paths"], ["/orders", "/search"])
-        wide = waf.with_exception("shop", merged, {"patch": PATCH})
+        wide = waf.planned_exception("shop", merged, {"patch": PATCH})[0]
         self.assertEqual(waf.exceptions_in(wide, PATCH), [{"patch": PATCH}])
         self.assertEqual(
             len(
@@ -440,9 +440,11 @@ class ChangingTheObject(unittest.TestCase):
                 "at": "2026-10-03T09:10:00Z",
             },
         )
-        added = waf.with_exception("shop", LOGGING, exception)
+        added = waf.planned_exception("shop", LOGGING, exception)[0]
         self.assertEqual(yaml.safe_load(added)["waf"]["exceptions"], [exception])
-        self.assertEqual(waf.with_exception("shop", added, dict(exception, by="other")), added)
+        self.assertEqual(
+            waf.planned_exception("shop", added, dict(exception, by="other"))[0], added
+        )
         removed = waf.without_exception(
             "shop", added, rule=942100, field="ARGS:q", paths=["/b", "/a"]
         )
@@ -463,7 +465,7 @@ class ChangingTheObject(unittest.TestCase):
 
     def test_an_object_without_the_engine_takes_no_exception(self) -> None:
         with self.assertRaises(ValueError):
-            waf.with_exception("shop", SHOP, {"rule": 942100})
+            waf.planned_exception("shop", SHOP, {"rule": 942100})[0]
 
     def test_a_rule_that_does_not_detect_cannot_be_allowed_from_the_dialog(self) -> None:
         # B450, X02: a hand-written rule= in the URL took any six-digit ID.

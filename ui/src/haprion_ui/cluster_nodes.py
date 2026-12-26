@@ -183,7 +183,6 @@ class Addition:
     block: str
     name: str
     host: str
-    suggested_host: str
     fingerprint: str
     certificates: bool
     # The node is one the cluster has, at this host: its block is for its keys (B592). Named so that
@@ -258,7 +257,6 @@ def read_addition(
         block="".join(block.split()),
         name=enrollment.name,
         host=chosen,
-        suggested_host=enrollment.host,
         fingerprint=node_enrollment.fingerprint(enrollment.host_key),
         certificates=enrollment.cert_pull_key is not None,
         known_node=known_node,

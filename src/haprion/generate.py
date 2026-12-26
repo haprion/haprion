@@ -1108,12 +1108,6 @@ def waf_counter_ids(exceptions: Sequence[WafException]) -> tuple[int | None, ...
     )
 
 
-def waf_counter_rule(counter: int) -> int:
-    """The rule a counter ID counts for."""
-
-    return 900000 + counter % 100000
-
-
 def _counter_operator(operator: str) -> str:
     """The operator, with a list file named where the engine can find it.
 

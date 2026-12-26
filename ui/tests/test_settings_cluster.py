@@ -267,7 +267,6 @@ class ThePage(SettingsClusterTestCase):
         (change,) = self.saved_changes
         settings = load_document(change["document"].encode())
         self.assertEqual(settings.peers.port, 10000)  # type: ignore[union-attr]
-        self.assertIn("counters shared on 10000", cluster_settings_page.comment_for(settings))
 
     def test_sources_not_logged_are_saved_and_read_back(self) -> None:
         response = self.save(self.client_for(), not_logged_from="192.0.2.40\n\n198.51.100.0/28\n")
@@ -276,7 +275,6 @@ class ThePage(SettingsClusterTestCase):
         (change,) = self.saved_changes
         settings = load_document(change["document"].encode())
         self.assertEqual(settings.not_logged_from, ("192.0.2.40/32", "198.51.100.0/28"))
-        self.assertIn("not from 192.0.2.40/32", cluster_settings_page.comment_for(settings))
         form = cluster_settings_page.form_from_result(
             {"log_targets": [], "not_logged_from": list(settings.not_logged_from)}
         )

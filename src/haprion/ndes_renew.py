@@ -43,8 +43,6 @@ from haprion.cert_inventory import IMPORT_STORE, LETSENCRYPT_LIVE, measure_regis
 from haprion.config import PathPolicy, RuntimeConfig
 from haprion.ndes_state import record_path, records_directory
 
-RENEW_DAYS_DEFAULT = 30
-
 
 @dataclass(frozen=True, slots=True)
 class Candidate:

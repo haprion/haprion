@@ -60,6 +60,13 @@ from haprion_ui.templates import INSTALLED_VERSION, TEMPLATES, ZONE_COOKIE
 TOUCH_AFTER = timedelta(minutes=1)
 
 
+def config_of(request: Request) -> Config:
+    """The configuration this application was built with."""
+
+    config: Config = request.app.state.config
+    return config
+
+
 def touch_after(inactivity_minutes: int) -> timedelta:
     return min(TOUCH_AFTER, timedelta(minutes=inactivity_minutes) / 2)
 
@@ -152,7 +159,7 @@ def current_session(request: Request) -> AuthenticatedSession | None:
     token = request.cookies.get(auth.SESSION_COOKIE)
     if not token:
         return None
-    config: Config = request.app.state.config
+    config = config_of(request)
     digest = auth.token_hash(token)
 
     with request.app.state.pool.connection() as connection:

@@ -140,7 +140,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     # The API beside the pages, never among them (B416, `haprion_ui.api`).
     #
     app.mount(api.PREFIX, api_app)
-    app.include_router(pages.build_router(settings))
+    app.include_router(pages.build_router())
 
     #
     # A form the framework refuses is answered as a page (CR-06); anything

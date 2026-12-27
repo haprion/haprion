@@ -5014,13 +5014,22 @@ def run_upgrade(
         the_web_answers("the update")
         compatible("the update")
         #
-        # Asked before any deploy: the first one moves the nodes already where
-        # the version in service has the `chroot` line, as 1.5.1 writes it.
+        # Asked before any deploy of this release: the first one moves the nodes
+        # already where the version in service has the `chroot` line, as 1.5.1
+        # writes it. From 1.5.2 the older release's own deploys have moved them
+        # before the update, and the manager follows at once.
         #
-        waited = manager_asks()
-        _, version = run.on("mgr", "haproxy -v | head -1")
-        if "version 3.4." not in version or f"waiting for {CLUSTER}'s" not in waited:
-            raise Failed(f"the manager did not wait for the nodes: {version.strip()}\n{waited}")
+        before_it = [run.on(role, "haproxy -v | head -1")[1] for role in NODES]
+        asked = manager_asks()
+        if all("version 3.5." in version for version in before_it):
+            try:
+                haproxy_moved(run, "mgr")
+            except Failed as failure:
+                raise Failed(f"{failure}, with every node on 3.5\n{asked}") from failure
+        else:
+            _, version = run.on("mgr", "haproxy -v | head -1")
+            if "version 3.4." not in version or f"waiting for {CLUSTER}'s" not in asked:
+                raise Failed(f"the manager did not wait for the nodes: {version.strip()}\n{asked}")
         output = run.deploy()
         if "RESULT: OK" not in output:
             raise Failed(f"a deploy after the update did not succeed:\n{output}")

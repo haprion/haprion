@@ -48,14 +48,20 @@ class Settings:
 
 
 def of(
-    document: str, *, vip: str, groups: Collection[str] | None, opened: str | None
+    document: str,
+    *,
+    vip: str,
+    groups: Collection[str] | None,
+    opened: str | None,
+    waf_offered: bool = True,
 ) -> Settings | None:
     """The settings of a stored document, or None for one the form cannot say in full.
 
     `groups` are the cluster's network groups, None where they are not read.
     `opened` is the draft the form opens instead of the stored document: its
     further pools are numbered on their own, so a pool is looked up there by
-    name.
+    name. `waf_offered` is whether either of the WAF's switches is on: without
+    one, the form has the group only where the proxy already uses it.
     """
 
     form = _read(document, groups)
@@ -66,6 +72,7 @@ def of(
     site = form["protocol"] in ("http", "https")
     listed = [] if groups is None else [n for n in form["deny_from"] if n not in groups]
     states = form_groups(form, blocklists=listed)
+    shown = [key for key in FRONTEND_GROUPS if key != "waf" or waf_offered or _uses_waf(form)]
     names = preview.pool_names(form)
     rest: list[Part] = []
     if site:
@@ -80,7 +87,10 @@ def of(
         )
     lines = [line for line in str(form["advanced"]).splitlines() if line.strip()]
     return Settings(
-        columns=((Part("Frontend", tuple(_frontend(form, states, vip))),), tuple(rest)),
+        columns=(
+            (Part("Frontend", tuple(_frontend(form, [states[key] for key in shown], vip))),),
+            tuple(rest),
+        ),
         advanced_lines=len(lines),
     )
 
@@ -108,7 +118,16 @@ def _read(document: str, groups: Collection[str] | None) -> dict[str, Any] | Non
     return form
 
 
-def _frontend(form: Mapping[str, Any], states: Mapping[str, GroupState], vip: str) -> list[Row]:
+def _uses_waf(form: Mapping[str, Any]) -> bool:
+    """Whether the form draws the *WAF* group with both switches off (`_object-form.html`)."""
+
+    modes = (form["waf_mode"], form["waf_patching"])
+    return any(mode != "off" for mode in modes) or bool(
+        form["waf_exceptions"] or form["waf_patch_exceptions"]
+    )
+
+
+def _frontend(form: Mapping[str, Any], states: Collection[GroupState], vip: str) -> list[Row]:
     protocol = str(form["protocol"])
     port = form["tcp_port"] or HTTP_PORTS.get(protocol) or preview.OWN_PORTS.get(protocol)
     said = " · ".join(
@@ -120,9 +139,7 @@ def _frontend(form: Mapping[str, Any], states: Mapping[str, GroupState], vip: st
     if protocol == "https":
         rows.append(Row("Certificate", form["certificate"], {"focus": "certificate"}))
     return rows + [
-        _group(states[key], states[key].key)
-        for key in FRONTEND_GROUPS
-        if protocol in states[key].protocols.split()
+        _group(state, state.key) for state in states if protocol in state.protocols.split()
     ]
 
 

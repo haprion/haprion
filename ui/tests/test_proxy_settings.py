@@ -163,6 +163,23 @@ class WhatTheLinesSay(unittest.TestCase):
                 )
                 self.assertTrue(rows["WAF"].said.endswith("office · 1 address only logged"))
 
+    def test_the_waf_line_is_there_where_the_form_has_the_group(self) -> None:
+        plain = document()
+        used = document(waf_mode="log")
+        kept = document(waf_exceptions='[{"rule": 942100}]')
+        for text, offered, shown in (
+            (plain, True, True),
+            (plain, False, False),
+            (used, False, True),
+            (kept, False, True),
+        ):
+            with self.subTest(offered=offered, shown=shown):
+                found = proxy_settings.of(
+                    text, vip=VIP, groups=(), opened=None, waf_offered=offered
+                )
+                drawn = found is not None and "WAF" in parts(found)["Frontend"]
+                self.assertEqual(drawn, shown)
+
     def test_each_protocol_has_the_lines_the_form_has_for_it(self) -> None:
         for protocol, port, expected in (
             (

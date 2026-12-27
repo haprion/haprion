@@ -1316,6 +1316,8 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
             else "",
             groups=None if described is None else [group.name for group in described.groups],
             opened=draft.yaml if draft is not None and not draft.deleted else None,
+            waf_offered=features.is_on(features.WAF_ENGINE)
+            or features.is_on(features.VIRTUAL_PATCHING),
         )
         if detail.stored is not None and proxy is not None
         else None

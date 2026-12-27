@@ -990,6 +990,20 @@
     return label !== "" && !label.includes(".");
   };
 
+  //
+  // An international name in the form it is stored in, and a certificate has it
+  // (`proxy_model.ascii_hostname`); one the browser cannot write is as typed.
+  //
+  const asciiHostname = (name) => {
+    if (!/[^\x00-\x7f]/.test(name)) return name;
+    const wildcard = name.startsWith("*.") ? "*." : "";
+    try {
+      return wildcard + new URL(`http://${name.slice(wildcard.length)}`).hostname;
+    } catch {
+      return name;
+    }
+  };
+
   const wireCertificate = () => {
     const field = document.querySelector("input[name='hostnames']");
     const select = document.querySelector("select[name='certificate']");
@@ -1003,7 +1017,7 @@
     );
     const known = offered.length > 0 && offered.every((option) => names.get(option).length > 0);
     const wanted = () => field.value.toLowerCase().split(/[\s,]+/).filter(Boolean);
-    const answers = (option, hostname) => names.get(option).some((name) => certificateCovers(name, hostname));
+    const answers = (option, hostname) => names.get(option).some((name) => certificateCovers(name, asciiHostname(hostname)));
     let proposed = null;
 
     const group = (label, options) => {
@@ -1014,7 +1028,7 @@
     };
     const follow = () => {
       const hostnames = protocol.value === "https" ? wanted() : [];
-      const exact = (option) => hostnames.filter((hostname) => names.get(option).includes(hostname)).length;
+      const exact = (option) => hostnames.filter((hostname) => names.get(option).includes(asciiHostname(hostname))).length;
       const fits = offered
         .filter((option) => hostnames.length > 0 && hostnames.every((hostname) => answers(option, hostname)))
         .sort((one, other) => exact(other) - exact(one));

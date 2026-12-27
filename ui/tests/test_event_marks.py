@@ -42,10 +42,10 @@ def moved(when: datetime, to: str, source: str, *, cluster: str = "alpha") -> No
     return NodeEvent(1, when, cluster, to, "vip_moved", "", {"from": source})
 
 
-def status(verdict: str, *, cluster: str = "alpha") -> Any:
+def status(verdict: str, *, cluster: str = "alpha", **fields: Any) -> Any:
     """The cluster's newest reading, with `web/s2` in that state."""
 
-    found = reading(node("node-a", owner=True, servers=[server("web", "s2", verdict)]))
+    found = reading(node("node-a", owner=True, servers=[server("web", "s2", verdict, **fields)]))
     return SimpleNamespace(cluster=cluster, result=found)
 
 
@@ -110,6 +110,25 @@ class WhatAnOutageSays(InUtc):
                 (gone,) = drawing(down, rows=rows).marks("alpha", "web")
                 self.assertEqual((gone.heading, gone.detail), ("s2 went down", "03:12:31"))
                 self.assertAlmostEqual(gone.width, 1000 / 144)
+
+    def test_a_server_that_took_the_place_over_ends_nobody_else_s_outage(self) -> None:
+        old, new = {"address": "192.0.2.11"}, {"address": "192.0.2.99"}
+        found = (
+            event("server_down", at("02:00:05"), **old),
+            event("server_up", at("03:00:05"), **new),
+            event("server_down", at("06:00:05"), **new),
+        )
+        gone = ("s2 (192.0.2.11) went down", "02:00:05")
+        self.assertEqual(said(*found), [gone, ("s2 (192.0.2.99) went down", "06:00:05")])
+        # The reading's `s2` is at 192.0.2.99 or at another address: whose outage it is follows.
+        for address, last in (
+            ("192.0.2.99", ("s2 (192.0.2.99) down", "since 06:00:05")),
+            ("192.0.2.12", ("s2 (192.0.2.99) went down", "06:00:05")),
+        ):
+            with self.subTest(address):
+                self.assertEqual(
+                    said(*found, rows=(status("DOWN", address=address),)), [gone, last]
+                )
 
     def test_a_server_that_goes_up_and_down_is_one_mark_with_a_count(self) -> None:
         flapping = [

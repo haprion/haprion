@@ -15,13 +15,17 @@ lasts until now only where the newest reading still says the server is down;
 otherwise the server was taken out, or is held by somebody, and only the moment
 it went down is known.
 
+**A place in the pool is not a server.** `s2` may be another machine tomorrow, so
+events with another address are another server's: its return does not end the
+first one's outage.
+
 **A server that goes up and down is one mark with a count.** Fourteen bands
 beside each other hide the line and say less than "went down 14 times".
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import groupby
@@ -88,16 +92,18 @@ def by_cluster(found: Iterable[NodeEvent]) -> Events:
     return listed
 
 
-def down_now(rows: Iterable[Any]) -> frozenset[tuple[str, str]]:
-    """The servers each cluster's newest reading says are down, by cluster and subject."""
+def down_now(rows: Iterable[Any]) -> dict[tuple[str, str], str]:
+    """The servers each cluster's newest reading says are down, by cluster and subject, with their address."""
 
-    return frozenset(
-        (row.cluster, subject)
-        for row in rows
-        if isinstance(row.result, Mapping)
-        for (kind, subject), value in node_events.observe(row.result).state.items()
-        if kind == node_events.SERVER and value == "down"
-    )
+    found: dict[tuple[str, str], str] = {}
+    for row in rows:
+        if not isinstance(row.result, Mapping):
+            continue
+        observed = node_events.observe(row.result)
+        for (kind, subject), value in observed.state.items():
+            if kind == node_events.SERVER and value == "down":
+                found[(row.cluster, subject)] = observed.checks.get(subject, {}).get("address", "")
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +111,7 @@ class Drawing:
     """One page's events and the window they are drawn in."""
 
     events: Events
-    down: Collection[tuple[str, str]]
+    down: Mapping[tuple[str, str], str]
     start: datetime
     end: datetime
     bucket: timedelta
@@ -176,8 +182,10 @@ class Drawing:
         for event in events:
             subjects.setdefault(event.subject, []).append(event)
         for subject, listed in subjects.items():
-            found = _outages(subject, listed, lasting=(cluster, subject) in self.down)
-            outages += self._merged(found)
+            now = self.down.get((cluster, subject))
+            for index, (address, own) in enumerate(_servers(listed)):
+                lasting = now is not None and own[-1] is listed[-1] and _same(address, now)
+                outages += self._merged(_outages(subject, own, lasting=lasting, first=index == 0))
         placed: dict[tuple[float, float, bool], list[_Outage]] = {}
         for outage in outages:
             place = self._place(self._from(outage), self._to(outage))
@@ -293,8 +301,35 @@ class Drawing:
         return marks
 
 
-def _outages(subject: str, events: Iterable[NodeEvent], *, lasting: bool) -> list[_Outage]:
-    """One server's events, oldest first, as the times it was down."""
+def _same(one: str, other: str) -> bool:
+    """Whether two addresses may be one server's: one that was not kept may be anybody's."""
+
+    return not one or not other or one == other
+
+
+def _servers(events: Iterable[NodeEvent]) -> list[tuple[str, list[NodeEvent]]]:
+    """One place's events, oldest first, by the server that held it, with its address."""
+
+    held: list[tuple[str, list[NodeEvent]]] = []
+    for event in events:
+        address = str(event.detail.get("address") or "")
+        if held and _same(held[-1][0], address):
+            held[-1][1].append(event)
+            held[-1] = (held[-1][0] or address, held[-1][1])
+        else:
+            held.append((address, [event]))
+    return held
+
+
+def _outages(
+    subject: str, events: Iterable[NodeEvent], *, lasting: bool, first: bool
+) -> list[_Outage]:
+    """One server's events, oldest first, as the times it was down.
+
+    Coming back with nothing before it is an outage from before the window for
+    the first server in the place; for one that took the place over it is its
+    arrival, and no outage.
+    """
 
     found: list[_Outage] = []
     down: _Outage | None = None
@@ -304,8 +339,9 @@ def _outages(subject: str, events: Iterable[NodeEvent], *, lasting: bool) -> lis
             if down is None:
                 down = _Outage(subject, event.at, None, name=name)
         elif event.event == "server_up":
-            before = down or _Outage(subject, None, None, name=name)
-            found.append(replace(before, ended=event.at))
+            if down is not None or (first and not found):
+                before = down or _Outage(subject, None, None, name=name)
+                found.append(replace(before, ended=event.at))
             down = None
         else:
             count = str(event.detail.get("times", ""))

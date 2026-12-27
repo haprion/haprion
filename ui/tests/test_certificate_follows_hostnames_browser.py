@@ -8,6 +8,7 @@ from html import escape
 from typing import Any, ClassVar
 
 from haprion.generate import covers
+from haprion.proxy_model import ascii_hostname
 
 from haprion_ui.templates import STATIC_DIRECTORY
 
@@ -100,6 +101,17 @@ class TheCertificateFollowsTheHostnames(unittest.TestCase):
         ):
             with self.subTest(hostnames=hostnames):
                 self.assertEqual(self.write(page, hostnames), expected)
+
+    def test_an_international_name_is_compared_as_it_is_stored(self) -> None:
+        page = self.page(
+            drawn(certificates={"a": f"*.{ascii_hostname('bücher.example')}", "b": "example.net"})
+        )
+        for typed in ("shop.bücher.example", "Shop.BÜCHER.example", "*.bücher.example"):
+            with self.subTest(typed):
+                self.assertEqual(self.write(page, typed), "a")
+                self.assertEqual(self.note(page), "")
+        self.write(page, "räksmörgås.example")
+        self.assertEqual(self.note(page), "No certificate covers räksmörgås.example.")
 
     def test_an_exact_name_goes_before_a_wildcard(self) -> None:
         page = self.page(drawn(certificates={"a-wild": "*.example.com", "b": "shop.example.com"}))

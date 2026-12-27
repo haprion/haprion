@@ -234,15 +234,15 @@ def _operation(value: str) -> str:
 def deploys(job: Job) -> bool:
     """Whether this job was asked to deploy a cluster's configuration.
 
-    A deploy, and the *Publish & deploy* that runs one after its publish in the
-    same job (B257). What a job that has not ended is called; whether one that
+    A deploy, and the *Publish & deploy* (B257) and the node change (B321) that
+    run one after their own step in the same job. What a job that has not ended is called; whether one that
     has did deploy is `deployed`.
     """
 
     if job.operation == "deploy":
         return True
     payload = job.payload if isinstance(job.payload, dict) else {}
-    return job.operation == "changes_publish" and payload.get("deploy") is True
+    return job.operation in _OWN_ANSWER and payload.get("deploy") is True
 
 
 def publish_answer(result: object) -> Mapping[str, Any] | None:

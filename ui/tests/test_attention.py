@@ -407,11 +407,11 @@ class EachKindComesAndGoes(unittest.TestCase):
         self.assertEqual(items[0].link, "/#cluster-alpha")
 
     def test_nodes_on_an_older_haproxy_branch_are_one_row_that_asks_for_a_deploy(self) -> None:
-        def rows(*nodes: Any, publishing: tuple[str, ...] = ()) -> list[tuple[str, str, str]]:
+        def rows(*nodes: Any) -> list[tuple[str, str, str]]:
             return [
                 (item.kind, item.subject, item.message)
                 for item in attention.from_dashboard(
-                    [cluster("alpha", nodes=nodes)], drift_label="Behind", publishing=publishing
+                    [cluster("alpha", nodes=nodes)], drift_label="Behind"
                 )
             ]
 
@@ -427,8 +427,6 @@ class EachKindComesAndGoes(unittest.TestCase):
             rows(first, moved), [("haproxy_branch", "alpha", asked + "node-a (3.4.11)")]
         )
         self.assertEqual(rows(moved), [])
-        # A publish and deploy the cluster is asked for already moves it too.
-        self.assertEqual(rows(first, publishing=("alpha",)), [])
         # The node's own package comes first: an older one cannot move HAProxy.
         first.package_message = "haprion-node is older"
         self.assertEqual([kind for kind, _, _ in rows(first)], ["node_package"])
@@ -1262,12 +1260,25 @@ class WhatPublishingAgainWouldChange(unittest.TestCase):
         )
         self.assertEqual(item.severity, "warning")
 
-    def test_a_cluster_whose_handwritten_files_wait_has_that_row_alone(self) -> None:
-        """26-12-24: their publish applies the update too, and two rows asked for one thing."""
+    def test_one_row_asks_for_what_one_publish_puts_right(self) -> None:
+        """26-12-24: two rows asked for one thing; 26-12-27: only a row that is shown answers for another."""
 
-        rows = [regeneration(), regeneration("beta"), regeneration("gamma", outcome="refused")]
-        items = attention.from_regeneration(rows, waiting={"alpha", "gamma"})
-        self.assertEqual([item.cluster for item in items], ["beta"])
+        def item(kind: str, name: str) -> attention.Item:
+            return attention.Item(kind, "warning", name, name, "", None, "/")
+
+        by_hand, update, branch = (
+            [item(kind, name) for name in ("alpha", "beta")]
+            for kind in ("handwritten", "regeneration", "haproxy_branch")
+        )
+        other = item("node", "alpha")
+        for shown, left in (
+            ([*branch, *update, *by_hand, other], [*by_hand, other]),
+            ([*update, *branch], update),
+            ([by_hand[0], *update, *branch], [by_hand[0], update[1]]),
+            ([*branch, other], [*branch, other]),
+        ):
+            with self.subTest([(one.kind, one.cluster) for one in shown]):
+                self.assertEqual(attention.without_covered(shown), left)
 
     def test_a_long_refusal_is_cut_to_one_line(self) -> None:
         (item,) = attention.from_regeneration([regeneration(outcome="refused", message="x" * 1000)])
@@ -1431,6 +1442,11 @@ class ARowBeingPutRightSaysSo(LoginTestCase):
             (self.PUBLISH, {"regeneration", "handwritten", "haproxy_branch"}),
             ({"operation": "changes_publish"}, {"regeneration", "handwritten"}),
             ({"operation": "deploy"}, {"haproxy_branch"}),
+            (
+                {"operation": "cluster_node", "payload": {"action": "remove", "deploy": True}},
+                {"haproxy_branch"},
+            ),
+            ({"operation": "cluster_node", "payload": {"action": "host"}}, set()),
         ):
             with self.subTest(given):
                 under_way = attention.being_put_right(
@@ -1498,6 +1514,47 @@ class ARowAfterAnUpgradeCannotBeAcknowledged(LoginTestCase):
         shown, forgotten = attention.unacknowledged([item], {item.key})
 
         self.assertEqual((shown, forgotten), ([item], {item.key}))
+
+    def test_an_acknowledged_row_that_covered_it_brings_it_forward(self) -> None:
+        """26-12-27: acknowledging the handwritten files hid that the upgrade waits, and from monitors too."""
+
+        by_hand = db.ClusterHandwritten(
+            cluster="alpha",
+            observed_at=NOW,
+            outcome="done",
+            result={"state": "pending", "fingerprint": "f" * 64, "pending": []},
+            warnings=[],
+            error=None,
+            poll_error=None,
+        )
+        (covering,) = attention.from_handwritten([by_hand])
+        for stored, shown in (
+            (set(), "Handwritten changes not published"),
+            ({covering.key}, "Publish &amp; deploy to apply the update"),
+        ):
+            client = self.client(
+                replace(configuration(), clusters=("alpha",), management_writes=True)
+            )
+            self.sign_in(client)
+            with (
+                self.subTest(shown),
+                mock.patch("haprion_ui.db.cluster_regeneration", return_value=[regeneration()]),
+                mock.patch("haprion_ui.db.cluster_handwritten", return_value=[by_hand]),
+                mock.patch("haprion_ui.db.attention_acks", return_value=stored),
+                mock.patch("haprion_ui.db.forget_attention_acks") as forgotten,
+            ):
+                page = client.get("/").text
+                listed = page.split('aria-label="Needs attention"', 1)[1].split("</section>", 1)[0]
+                said = [
+                    text
+                    for text in (
+                        "Handwritten changes not published",
+                        "Publish &amp; deploy to apply the update",
+                    )
+                    if text in listed
+                ]
+                self.assertEqual(said, [shown])
+                forgotten.assert_not_called()
 
     def test_the_page_offers_it_only_where_it_can_be_and_a_made_up_answer_is_ignored(self) -> None:
         for causes, offered in ((self.UPGRADES[1], False), (self.CHANGED_HERE[0], True)):

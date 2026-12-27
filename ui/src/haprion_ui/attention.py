@@ -421,7 +421,6 @@ def from_dashboard(
     *,
     drift_label: str,
     cluster_faults: frozenset[str] = frozenset(),
-    publishing: Collection[str] = (),
 ) -> list[Item]:
     """Nodes that are down, clusters whose status reading has stopped, and a cluster's own faults.
 
@@ -431,9 +430,8 @@ def from_dashboard(
     job; a node down while it ran, as the node.
 
     Nodes on an older HAProxy branch are one row for the cluster, since one
-    deploy moves them all (26-12-25). Not for a cluster in `publishing`, which
-    is asked for a publish and deploy already, nor for a node whose own package
-    is to be updated first.
+    deploy moves them all (26-12-25). Not for a node whose own package is to be
+    updated first.
     """
 
     items: list[Item] = []
@@ -487,7 +485,7 @@ def from_dashboard(
                 )
             )
         older = [node for node in cluster.nodes if node.older_haproxy and not node.package_message]
-        if older and cluster.cluster not in publishing:
+        if older:
             named = " and ".join(f"{node.name} ({node.older_haproxy})" for node in older)
             items.append(
                 Item(
@@ -1324,22 +1322,17 @@ def regeneration_changes(rows: Iterable[Any]) -> frozenset[str]:
     )
 
 
-def from_regeneration(rows: Iterable[Any], *, waiting: Collection[str] = ()) -> list[Item]:
+def from_regeneration(rows: Iterable[Any]) -> list[Item]:
     """Clusters where publishing again would change the files, or would be refused (0.99.11, B614).
 
     Only from a reading that was made: a failed one says nothing, and neither
     does an answer of unchanged or unpublished.
-
-    Nor does a cluster in `waiting`, whose files changed by hand are listed
-    (`from_handwritten`): their publish comes first and applies the update in
-    the same version, so two rows asked for one thing (26-12-24). What it
-    could not apply is a row again once the files are published.
     """
 
     items: list[Item] = []
     for row in sorted(rows, key=lambda reading: reading.cluster):
         result = row.result
-        if row.cluster in waiting or row.outcome != "done" or not isinstance(result, Mapping):
+        if row.outcome != "done" or not isinstance(result, Mapping):
             continue
         outcome = result.get("outcome")
         #
@@ -2017,6 +2010,35 @@ def unacknowledged(
     listed = list(items)
     held = {item.key for item in listed if item.acknowledgeable} & acknowledged
     return [item for item in listed if item.key not in held], acknowledged - held
+
+
+#
+# The rows one publish and deploy of a cluster puts right, the one that asks
+# for all of it first.
+#
+ONE_PUBLISH = ("handwritten", "regeneration", "haproxy_branch")
+
+
+def without_covered(items: Iterable[Item]) -> list[Item]:
+    """The rows without those another row of the same cluster already asks for.
+
+    Files changed by hand are published first and the publish applies the
+    update in the same version, and the deploy after either moves HAProxy, so
+    two rows asked for one thing (26-12-24). What it could not apply is a row
+    again after it. Asked of the rows left when the acknowledged ones are gone:
+    an acknowledged row asks for nothing, and hid that an upgrade was waiting
+    for its deploy (26-12-27).
+    """
+
+    listed = list(items)
+    first: dict[str | None, str] = {}
+    for kind in ONE_PUBLISH:
+        for item in listed:
+            if item.kind == kind:
+                first.setdefault(item.cluster, kind)
+    return [
+        item for item in listed if item.kind not in ONE_PUBLISH or first[item.cluster] == item.kind
+    ]
 
 
 #

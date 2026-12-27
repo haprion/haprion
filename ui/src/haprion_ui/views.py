@@ -851,11 +851,8 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
                 patches_changed(waf_objects_read, connection, clusters)
             )
         items += attention.from_log_only(log_only(waf_objects_read, connection, clusters))
-        by_hand = attention.from_handwritten(handwritten_rows)
-        to_publish = by_hand + attention.from_regeneration(
-            regeneration_rows, waiting={item.cluster for item in by_hand if item.cluster}
-        )
-        items += to_publish
+        items += attention.from_handwritten(handwritten_rows)
+        items += attention.from_regeneration(regeneration_rows)
         if config.traffic_logs.enabled:
             items += attention.from_waf(
                 waf_not_working(waf_objects_read, config, connection, clusters),
@@ -875,7 +872,6 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
         board.clusters,
         drift_label=dashboard.VERSION_DRIFT,
         cluster_faults=dashboard.CLUSTER_FAULTS,
-        publishing={item.cluster for item in to_publish if item.cluster},
     )
     items += attention.from_services(
         _service_lamps(board.clusters, status_rows, waf_objects_read),
@@ -904,6 +900,7 @@ def attention_items(request: Request, config: Config) -> attention.Attention:
         status_age.setdefault(cluster, None)
     with request.app.state.pool.connection() as connection:
         items, gone = attention.unacknowledged(items, db.attention_acks(connection))
+        items = attention.without_covered(items)
         gone = attention.held_through_gaps(
             gone,
             status_rows,

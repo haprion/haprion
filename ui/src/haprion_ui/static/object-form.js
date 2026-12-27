@@ -935,6 +935,77 @@
     servers.addEventListener("change", apply);
   };
 
+  //
+  // The certificate follows the hostnames (26-12-27): those that answer for
+  // every name are listed first, and the best of them is chosen while nobody
+  // has chosen one - exact names before a wildcard. A choice somebody made, or
+  // the page was drawn with, is never changed. The rule is the engine's
+  // `generate.covers`, where a wildcard stands for one label; a test holds the
+  // two together. That no certificate fits is said when the field is left, not
+  // while a name is half written.
+  //
+  const certificateCovers = (name, hostname) => {
+    if (!name.startsWith("*.")) return name === hostname;
+    const label = hostname.endsWith(name.slice(1)) ? hostname.slice(0, 1 - name.length) : "";
+    return label !== "" && !label.includes(".");
+  };
+
+  const wireCertificate = () => {
+    const field = document.querySelector("input[name='hostnames']");
+    const select = document.querySelector("select[name='certificate']");
+    const protocol = document.querySelector("select[name='protocol']");
+    const note = document.querySelector("[data-certificate-note]");
+    if (!field || !select || !protocol || !note) return;
+    const none = select.options[0];
+    const offered = Array.from(select.options).slice(1);
+    const names = new Map(
+      offered.map((option) => [option, (option.dataset.names || "").toLowerCase().split(" ").filter(Boolean)]),
+    );
+    const known = offered.length > 0 && offered.every((option) => names.get(option).length > 0);
+    const wanted = () => field.value.toLowerCase().split(/[\s,]+/).filter(Boolean);
+    const answers = (option, hostname) => names.get(option).some((name) => certificateCovers(name, hostname));
+    let proposed = null;
+
+    const group = (label, options) => {
+      const made = document.createElement("optgroup");
+      made.label = label;
+      made.append(...options);
+      return made;
+    };
+    const follow = () => {
+      const hostnames = protocol.value === "https" ? wanted() : [];
+      const exact = (option) => hostnames.filter((hostname) => names.get(option).includes(hostname)).length;
+      const fits = offered
+        .filter((option) => hostnames.length > 0 && hostnames.every((hostname) => answers(option, hostname)))
+        .sort((one, other) => exact(other) - exact(one));
+      const rest = offered.filter((option) => !fits.includes(option));
+      const chosen = select.value;
+      if (fits.length && rest.length) select.replaceChildren(none, group("Covers the hostnames", fits), group("Does not", rest));
+      else select.replaceChildren(none, ...offered);
+      select.value = chosen;
+      if (protocol.value === "https" && (!chosen || chosen === proposed)) {
+        proposed = fits.length ? fits[0].value : null;
+        select.value = proposed || "";
+      }
+      if (fits.length || !hostnames.length) note.hidden = true;
+      return { hostnames, fits };
+    };
+    const say = () => {
+      const { hostnames, fits } = follow();
+      if (!known || !hostnames.length || fits.length) return;
+      const alone = hostnames.filter((hostname) => !offered.some((option) => answers(option, hostname)));
+      note.textContent = `No certificate covers ${alone.length ? alone.join(", ") : "all of these hostnames"}.`;
+      note.hidden = false;
+    };
+    field.addEventListener("input", follow);
+    field.addEventListener("change", say);
+    protocol.addEventListener("change", say);
+    select.addEventListener("change", () => {
+      proposed = null;
+    });
+    follow();
+  };
+
   const wirePool = (root) => {
     wirePastedAddress(root);
     wireBalanceKey(root);
@@ -1243,5 +1314,6 @@
     wireObserveLevel();
     wireProtections();
     wireLetThrough();
+    wireCertificate();
   });
 })();

@@ -229,6 +229,13 @@ def choices(cluster: EditorCluster) -> dict[str, object]:
             cluster.vips[cluster.default_vip].address if cluster.default_vip in cluster.vips else ""
         ),
         "certificates": list(cluster.certificate_ids),
+        #
+        # The names each answers for, so the form can say which certificate
+        # goes with the hostnames before the check does (26-12-27).
+        #
+        "certificate_names": {
+            name: " ".join(sans) for name, sans in cluster.certificate_sans.items()
+        },
         "authorities": list(cluster.authority_ids),
         "sources": named_addresses(cluster.sources),
         "networks": sorted(cluster.networks),

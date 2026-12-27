@@ -126,8 +126,8 @@
       <label{{ when('protocol', 'https') }}>Certificate
         <select name="certificate">
           <option value="">Choose a certificate</option>
-          {% for certificate in choices.certificates %}<option value="{{ certificate }}"{% if form.certificate == certificate %} selected{% endif %}>{{ certificate }}</option>{% endfor %}
-        </select>
+          {% for certificate in choices.certificates %}<option value="{{ certificate }}" data-names="{{ choices.certificate_names.get(certificate, '') }}"{% if form.certificate == certificate %} selected{% endif %}>{{ certificate }}</option>{% endfor %}
+        </select><small data-certificate-note role="status" hidden></small>
       </label>
       <label class="field-note"><span>Description <span class="optional">(optional)</span></span><input name="description" value="{{ form.description }}" maxlength="200" placeholder="What it is for, and who to ask"></label>
     </div>

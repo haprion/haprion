@@ -396,7 +396,8 @@ Below are the fields in the order the form shows them.
 
 *Certificate* lists the certificates the cluster carries ([Certificates](#certificates)). An https object
 is refused without one. When the management host can read the certificate, a publish refuses a hostname
-the certificate does not cover.
+the certificate does not cover. The form follows *Hostnames*: certificates that cover every name are listed first,
+and the best of them is chosen, an exact name before a wildcard. A certificate you chose yourself is never changed.
 
 **TLS and HSTS** (https only):
 

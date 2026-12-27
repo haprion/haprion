@@ -1938,6 +1938,9 @@ def choices(cluster: Cluster) -> dict[str, object]:
             cluster.vips[cluster.default_vip].address if cluster.default_vip in cluster.vips else ""
         ),
         "certificates": sorted(cluster.certificate_ids),
+        "certificate_names": {
+            name: " ".join(sans) for name, sans in PREVIEW_CERTIFICATE_SANS.items()
+        },
         "authorities": sorted(cluster.authority_ids),
         "sources": named_addresses(cluster.sources),
         "networks": sorted(cluster.networks),

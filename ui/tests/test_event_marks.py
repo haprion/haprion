@@ -165,6 +165,27 @@ class WhatAnOutageSays(InUtc):
             [("s2 went down 4 times", "01:00:00–01:09:00")],
         )
 
+    def test_a_server_down_before_the_window_that_dipped_is_down_since_before(self) -> None:
+        """26-12-27: the return was dropped after a dip, and an outage of hours was one moment."""
+
+        dip = event("server_dipped", at("01:00:00"), times="1", now="down")
+        later = event("server_dipped", at("05:00:00"), times="2", now="down")
+        back = event("server_up", at("06:00:05"))
+        for found, rows, expected in (
+            ((dip, back), (), ("s2 went down 2 times", "until 06:00:05")),
+            ((dip,), (status("DOWN"),), ("s2 went down 2 times", "still down")),
+            ((dip,), (), ("s2 went down", "01:00:00")),
+            ((dip, later), (), ("s2 went down 3 times", "01:00:00–05:00:00")),
+            # The same reading's own `server_down` comes after the dip: it was up before.
+            (
+                (dip, event("server_down", at("01:00:00")), back),
+                (),
+                ("s2 went down 2 times", "01:00:00–06:00:05"),
+            ),
+        ):
+            with self.subTest(expected):
+                self.assertEqual(said(*found, rows=rows), [expected])
+
     def test_servers_down_over_the_same_buckets_are_one_mark(self) -> None:
         self.assertEqual(
             said(

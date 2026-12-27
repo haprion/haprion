@@ -330,12 +330,14 @@ def _outages(
 
     Coming back with nothing before it is an outage from before the window for
     the first server in the place; for one that took the place over it is its
-    arrival, and no outage.
+    arrival, and no outage. A dip that left it down, and is not the reading
+    that also saw it go down, says that it was down before the dip.
     """
 
     found: list[_Outage] = []
     down: _Outage | None = None
-    for event in events:
+    listed = list(events)
+    for index, event in enumerate(listed):
         name = node_events.named(subject, event.detail)[1]
         if event.event == "server_down":
             if down is None:
@@ -350,8 +352,25 @@ def _outages(
             times = int(count) if is_digits(count) else 1
             if down is not None:
                 down = replace(down, times=down.times + times)
+            elif (
+                event.detail.get("now") == "down"
+                and _next_turn(listed[index + 1 :]) != "server_down"
+            ):
+                earlier = first and not found
+                began = None if earlier else event.at
+                down = _Outage(subject, began, None, times=times + earlier, name=name)
+                dipped = event.at
             else:
                 found.append(_Outage(subject, event.at, event.at, times=times, name=name))
+    if down is not None and down.began is None and not lasting:
+        # Neither when it went down nor when it came back is known: only its dips are.
+        down = replace(down, began=dipped, ended=listed[-1].at, times=down.times - 1)
     if down is not None:
         found.append(replace(down, lasting=lasting))
     return found
+
+
+def _next_turn(events: Iterable[NodeEvent]) -> str:
+    """The next time the server is seen to go down or come back, if there is one."""
+
+    return next((event.event for event in events if event.event != "server_dipped"), "")

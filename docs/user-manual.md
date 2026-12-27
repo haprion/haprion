@@ -5714,7 +5714,8 @@ band is the time a server was down. Point at one to see the server, the times an
 - Servers that were down at the same time are one band, with their names.
 - Where nothing says when a server came back - it was taken out of the pool, or put in maintenance while it was
   down - only the moment it went down is marked.
-- A server that was down for the whole window has no band. *Needs attention* on the dashboard shows it.
+- A server that was down for the whole window, and never came back even for a moment, has no band. *Needs attention* on
+  the dashboard shows it.
 
 ### Sending the traffic log elsewhere, and metrics
 

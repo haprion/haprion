@@ -86,6 +86,7 @@ from haprion_ui.db.audit import (
     AUDIT_SEARCH_WINDOW_DAYS,
     JOB_EVENTS,
     NODE_EVENT_ORDER_COLUMNS,
+    TRAFFIC_EVENTS_BOUND,
     AuditEvent,
     NodeEvent,
     NodeEventsWritten,
@@ -103,6 +104,7 @@ from haprion_ui.db.audit import (
     record_node_events,
     requested_by,
     server_state_events,
+    traffic_events,
 )
 from haprion_ui.db.blocklists import (
     Blocklist,
@@ -429,6 +431,7 @@ from haprion_ui.db.waf import (
 )
 
 __all__ = [
+    "TRAFFIC_EVENTS_BOUND",
     "ACCOUNT_FAILURE_FACTOR",
     "AUDIT_ORDER_COLUMNS",
     "AUDIT_SEARCH_WINDOW_DAYS",
@@ -743,6 +746,7 @@ __all__ = [
     "replace_package_waiting",
     "replace_search_entries",
     "requested_by",
+    "traffic_events",
     "requeue_expired",
     "restore_jobs",
     "retention_completed",

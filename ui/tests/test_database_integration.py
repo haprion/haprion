@@ -12351,6 +12351,19 @@ class WhatTheNodesDidIsWrittenByThePollerAndReadByTheWeb(unittest.TestCase):
                 (down.event, down.node, down.subject), ("server_down", "node-a", "shop/s1")
             )
             self.assertEqual(down.detail, {"check_status": "L4CON"})
+            #
+            # The traffic graph's own reading: no silent node, oldest first.
+            #
+            now = datetime.now(UTC)
+            marked = db.traffic_events(
+                connection, clusters=[self.CLUSTER], since=now - timedelta(hours=1), until=now
+            )
+            self.assertEqual([one.event for one in marked], ["server_down", "vip_moved"])
+            for clusters, since in (([], timedelta(hours=1)), ([self.CLUSTER], timedelta(0))):
+                self.assertEqual(
+                    db.traffic_events(connection, clusters=clusters, since=now - since, until=now),
+                    [],
+                )
             with connection.cursor() as cursor:
                 cursor.execute(
                     "select event, node, detail from node_event "

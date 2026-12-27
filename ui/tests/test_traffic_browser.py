@@ -573,3 +573,96 @@ class ADeployAcrossABucketEdge(ADeployBehindTheLine):
     def began(now: datetime) -> datetime:
         edge = now.replace(minute=now.minute - now.minute % 10, second=0, microsecond=0)
         return edge - timedelta(minutes=41)
+
+
+class WhatHappenedBehindTheLine(TheChartInABrowser):
+    """26-12-27: an outage, the VIP moving in the middle of it, and a deploy, in one box."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from tests.test_deploy_bands import deploy_job, deployed
+        from tests.test_event_marks import event, moved
+
+        now = datetime.now(UTC)
+        edge = now.replace(minute=now.minute - now.minute % 10, second=0, microsecond=0)
+        self.down = [
+            event(what, when, "mgd-shop-web/s2", cluster="edge-demo", address="192.0.2.11")
+            for what, when in (
+                ("server_down", edge - timedelta(hours=9)),
+                ("server_up", edge - timedelta(hours=3, seconds=1)),
+            )
+        ]
+        during = edge - timedelta(hours=5, minutes=55)
+        happened = [*self.down, moved(during, "edge-b", "edge-a", cluster="edge-demo")]
+        deploy = deploy_job(
+            began=during,
+            result=deployed(("node-a", "updated")),
+            cluster="edge-demo",
+        )
+        for name, found in (("traffic_events", happened), ("deploy_jobs", [deploy])):
+            patch = mock.patch(
+                f"haprion_ui.db.{name}",
+                side_effect=lambda _c, *, clusters, found=found, **_k: found,
+            )
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    @staticmethod
+    def told(card: Any) -> list[str]:
+        return list(
+            card.eval_on_selector_all(
+                ".deploy-tip:not([hidden]) p:not([hidden]) strong",
+                "all => all.map(e => e.textContent)",
+            )
+        )
+
+    @contextlib.contextmanager
+    def marked(self, width: int = 1280) -> Iterator[tuple[Any, Any]]:
+        with self.signed_in() as page:
+            page.set_viewport_size({"width": width, "height": 900})
+            ADeployBehindTheLine.wired(page)
+            card = page.query_selector(".traffic-card:has(.down-bands)")
+            card.scroll_into_view_if_needed()
+            yield page, card
+
+    def test_the_box_lists_every_mark_over_the_bucket_and_can_be_reached(self) -> None:
+        with self.marked() as (page, card):
+            line = card.query_selector(".vip-line").bounding_box()
+            page.mouse.move(line["x"], line["y"] + 60)
+            page.wait_for_function("() => document.querySelector('.deploy-tip:not([hidden])')")
+            every = ["s2 (192.0.2.11) down", "Deploy v25", "VIP moved to edge-b"]
+            self.assertEqual(sorted(self.told(card)), sorted(every))
+            box = card.query_selector(".deploy-tip").bounding_box()
+            #
+            # On the way to it the pointer crosses buckets with only the outage:
+            # the box neither moves nor loses a line, and its link leads on.
+            #
+            link = card.query_selector(".deploy-tip a[href*='view=nodes']").bounding_box()
+            page.mouse.move(link["x"] + 5, link["y"] + 5, steps=25)
+            page.wait_for_timeout(700)
+            self.assertEqual(sorted(self.told(card)), sorted(every))
+            self.assertEqual(card.query_selector(".deploy-tip").bounding_box(), box)
+            with page.expect_navigation():
+                page.mouse.click(link["x"] + 5, link["y"] + 5)
+            self.assertIn("/jobs?view=nodes&cluster=edge-demo&from=", page.url)
+
+    def test_the_box_of_a_long_outage_stands_beside_the_pointer_inside_the_card(self) -> None:
+        for width in (1280, 390):
+            with self.subTest(width=width), self.marked(width) as (page, card):
+                band = card.query_selector(".down-bands rect").bounding_box()
+                at = band["x"] + band["width"] / 5
+                page.mouse.move(at, band["y"] + 60)
+                page.wait_for_function("() => document.querySelector('.deploy-tip:not([hidden])')")
+                self.assertEqual(self.told(card), ["s2 (192.0.2.11) down"])
+                box = card.query_selector(".deploy-tip").bounding_box()
+                plot = card.query_selector(".traffic-plot").bounding_box()
+                self.assertGreaterEqual(box["x"], plot["x"] - 1)
+                self.assertLessEqual(box["x"] + box["width"], plot["x"] + plot["width"] + 1)
+                self.assertLess(abs(box["x"] + box["width"] - at), 20)
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+
+    def test_a_frontend_s_card_has_the_vip_and_no_server(self) -> None:
+        with self.marked() as (page, _card):
+            first = self.card(page)
+            self.assertIsNone(first.query_selector(".down-bands"))
+            self.assertIsNotNone(first.query_selector(".vip-line"))

@@ -74,6 +74,7 @@ class DeployBand:
     left: float
     right: float
     tone: BandTone
+    began: datetime
     #
     # "Deploy v25", and what happened in the reader's clock:
     # "failed on node-b · 07:41:12–07:43:40".
@@ -175,7 +176,25 @@ def _outcome(job: Job) -> tuple[BandTone, str]:
     return "failed", "failed" + (f" on {', '.join(nodes)}" if nodes else "")
 
 
-def _span(began: datetime, ended: datetime | None, *, long_window: bool) -> str:
+def across(
+    began: datetime, ended: datetime, *, start: datetime, end: datetime, bucket: timedelta
+) -> tuple[float, float] | None:
+    """Where a stretch of time begins and ends in the window, 0 to 1, on the line's bucket edges.
+
+    None for one outside the window.
+    """
+
+    seconds = (end - start).total_seconds()
+    if seconds <= 0 or bucket <= timedelta(0) or ended < start or began > end:
+        return None
+    first_edge = metrics.BUCKET_EPOCH + bucket * metrics.bucket_of(began, bucket)
+    last_edge = metrics.BUCKET_EPOCH + bucket * (metrics.bucket_of(ended, bucket) + 1)
+    left = max((first_edge - start).total_seconds() / seconds, 0.0)
+    right = min((last_edge - start).total_seconds() / seconds, 1.0)
+    return (left, right) if right > left else None
+
+
+def span(began: datetime, ended: datetime | None, *, long_window: bool) -> str:
     """When, in the reader's clock and the app's one format: the day too once the window spans days."""
 
     start = moments.moment(began) if long_window else moments.time_of_day(began)
@@ -197,24 +216,16 @@ def bands(
 ) -> tuple[DeployBand, ...]:
     """The deploys among `found` that fall in the window, oldest first."""
 
-    seconds = (end - start).total_seconds()
-    if seconds <= 0 or bucket <= timedelta(0):
-        return ()
     long_window = end - start > timedelta(days=1)
     drawn: list[DeployBand] = []
     for job in sorted(found, key=lambda entry: (entry.started_at or now, entry.id)):
         if job.started_at is None or not is_deploy(job) or not touched_a_node(job):
             continue
         ended = job.finished_at if job.state != "running" else None
-        last = ended or now
-        if last < start or job.started_at > end:
+        place = across(job.started_at, ended or now, start=start, end=end, bucket=bucket)
+        if place is None:
             continue
-        first_edge = metrics.BUCKET_EPOCH + bucket * metrics.bucket_of(job.started_at, bucket)
-        last_edge = metrics.BUCKET_EPOCH + bucket * (metrics.bucket_of(last, bucket) + 1)
-        left = max((first_edge - start).total_seconds() / seconds, 0.0)
-        right = min((last_edge - start).total_seconds() / seconds, 1.0)
-        if right <= left:
-            continue
+        left, right = place
         tone, words = _outcome(job)
         number, commit = _version(job)
         cluster = job.cluster or ""
@@ -225,8 +236,9 @@ def bands(
                 left=round(left * 100, 2),
                 right=round(right * 100, 2),
                 tone=tone,
+                began=job.started_at,
                 heading=f"Deploy v{number}" if number is not None else "Deploy",
-                detail=f"{words} · {_span(job.started_at, ended, long_window=long_window)}",
+                detail=f"{words} · {span(job.started_at, ended, long_window=long_window)}",
                 job_link=f"/jobs?job={job.id}#job-{job.id}",
                 version_link=(
                     f"/history/{quote(cluster, safe='')}/versions/{quote(commit, safe='')}"

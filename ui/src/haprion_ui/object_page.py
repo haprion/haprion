@@ -9,7 +9,7 @@ when it returns; none of them changes what another one read.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,6 +21,7 @@ from haprion_ui import (
     blocked,
     db,
     deploy_bands,
+    event_marks,
     jobs,
     metrics,
     search_index,
@@ -144,6 +145,7 @@ def traffic_of(
     name: str,
     proxy: proxy_model.Proxy | None,
     published: Iterable[str],
+    status_rows: Iterable[Any] = (),
 ) -> Traffic:
     """What has actually gone through this object's backends lately.
 
@@ -245,19 +247,32 @@ def traffic_of(
     reads.append(
         lambda connection: db.deploy_jobs(connection, clusters=[cluster], since=since, until=now)
     )
+    #
+    # And what the nodes did on their own: the VIP moved, a server went down
+    # (26-12-27).
+    #
+    reads.append(
+        lambda connection: db.traffic_events(connection, clusters=[cluster], since=since, until=now)
+    )
     answers = read_concurrently(request.app.state.pool, reads)
+    drawing = event_marks.Drawing.of(
+        answers.pop(), status_rows, start=since, end=now, bucket=window.bucket
+    )
     cards = [
-        metrics.backend_traffic(
-            metrics.backend_label(backend, targets),
-            answers[index * 2],
-            tick_format=window.tick,
-            start=since,
-            end=now,
-            bucket=window.bucket,
-            chosen=marked,
-            measurement=answers[index * 2 + 1],
-            figures=figures,
-            note=targets[backend].description if backend in targets else "",
+        replace(
+            metrics.backend_traffic(
+                metrics.backend_label(backend, targets),
+                answers[index * 2],
+                tick_format=window.tick,
+                start=since,
+                end=now,
+                bucket=window.bucket,
+                chosen=marked,
+                measurement=answers[index * 2 + 1],
+                figures=figures,
+                note=targets[backend].description if backend in targets else "",
+            ),
+            marks=drawing.marks(cluster, backend, earlier_names(backend, targets, aliases)),
         )
         for index, backend in enumerate(served)
     ]

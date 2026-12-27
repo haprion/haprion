@@ -307,6 +307,38 @@ def node_event_page(
         return cursor.fetchall()
 
 
+#
+# How many rows a traffic page's marks are read from, newest first: a month of
+# one server going up and down every few minutes. What is older than the last
+# row read is not marked.
+#
+TRAFFIC_EVENTS_BOUND = 5000
+
+
+def traffic_events(
+    connection: Connection[Any], *, clusters: Collection[str], since: datetime, until: datetime
+) -> list[NodeEvent]:
+    """The VIP moves and the servers' outages in a window, oldest first (26-12-27)."""
+
+    if not clusters:
+        return []
+    with connection.cursor(row_factory=class_row(NodeEvent)) as cursor:
+        cursor.execute(
+            "select id, at, cluster, node, event, subject, detail "
+            "  from node_event "
+            " where cluster = any(%(clusters)s) and at >= %(since)s and at <= %(until)s "
+            "   and event in ('server_down', 'server_up', 'server_dipped', 'vip_moved') "
+            " order by at desc, id desc limit %(limit)s",
+            {
+                "clusters": sorted(clusters),
+                "since": since,
+                "until": until,
+                "limit": TRAFFIC_EVENTS_BOUND,
+            },
+        )
+        return cursor.fetchall()[::-1]
+
+
 def node_event_count(
     connection: Connection[Any],
     *,

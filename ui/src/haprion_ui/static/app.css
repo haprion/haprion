@@ -2305,7 +2305,12 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .deploy-cap-warning { fill: var(--warning); }
 .deploy-cap-failed { fill: var(--critical); }
 .deploy-cap-running { fill: var(--info); }
-/* What pointing at a band shows, beside it on the side with room. */
+/* A server that was down, and the VIP moving (26-12-27). */
+.down-bands { opacity: 0.2; pointer-events: none; }
+.down-bands rect { fill: var(--critical); stroke: none; }
+.down-cap { fill: var(--critical); stroke: none; pointer-events: none; }
+.vip-line { stroke: var(--text-strong); stroke-width: 1.5; stroke-dasharray: 4 3; pointer-events: none; }
+/* What pointing at a mark shows, beside it on the side with room. */
 .deploy-tip {
   position: absolute;
   top: 2px;
@@ -2316,10 +2321,12 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
   background: var(--panel-raised);
   color: var(--text-primary);
   font-size: 12px;
-  white-space: nowrap;
+  width: max-content;
   box-shadow: var(--shadow-menu);
 }
-.deploy-tip[hidden] { display: none; }
+.deploy-tip[hidden], .deploy-tip p[hidden] { display: none; }
+.deploy-tip p { margin: 0; line-height: 1.5; }
+.deploy-tip p:not([hidden]) ~ p { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--line); }
 .deploy-tip-before { transform: translateX(calc(-100% - 8px)); }
 .deploy-tip-after { transform: translateX(8px); }
 .deploy-tip a { color: var(--text-secondary); }

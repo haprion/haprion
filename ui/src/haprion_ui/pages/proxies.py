@@ -1297,7 +1297,12 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
         else object_page.Servers()
     )
     traffic = object_page.traffic_of(
-        request, cluster, name, proxy, detail.published.backends if detail.published else ()
+        request,
+        cluster,
+        name,
+        proxy,
+        detail.published.backends if detail.published else (),
+        status_rows,
     )
     window = traffic.window
     settings = (

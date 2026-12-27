@@ -28,6 +28,7 @@ from haprion_ui import (
     auth,
     db,
     deploy_bands,
+    event_marks,
     jobs,
     metrics,
     moments,
@@ -42,6 +43,7 @@ from haprion_ui.config import Config, cluster_id_of
 from haprion_ui.editor_flow import earlier_names
 from haprion_ui.reading import (
     OBJECTS_SOURCE,
+    STATUS_SOURCE,
     cluster_creations,
     listed_clusters,
     read_concurrently,
@@ -363,7 +365,19 @@ def _cluster_traffic(request: Request, config: Config, only: str | None) -> Resp
             connection, clusters=[entry[0] for entry in listed], since=since, until=now
         )
     )
+    #
+    # And the VIP's moves and the servers' outages (26-12-27), the same way.
+    #
+    reads.append(
+        lambda connection: db.traffic_events(
+            connection, clusters=[entry[0] for entry in listed], since=since, until=now
+        )
+    )
     answers = read_concurrently(pool, reads)
+    _, status_rows = read_source(request, config, STATUS_SOURCE, cluster=only)
+    drawing = event_marks.Drawing.of(
+        answers.pop(), status_rows, start=since, end=now, bucket=chosen.bucket
+    )
     deploys = deploy_bands.by_cluster(
         answers.pop(),
         [entry[0] for entry in listed],
@@ -415,18 +429,25 @@ def _cluster_traffic(request: Request, config: Config, only: str | None) -> Resp
             default=0,
         )
         return [
-            metrics.backend_traffic(
-                label(name),
-                answered[0],
-                tick_format=chosen.tick,
-                start=since,
-                end=now,
-                bucket=chosen.bucket,
-                measurement=answered[1],
-                ceiling=ceiling,
-                chosen=marked,
-                figures=figures_of(name),
-                note=_description(targets_of[cluster], name),
+            replace(
+                metrics.backend_traffic(
+                    label(name),
+                    answered[0],
+                    tick_format=chosen.tick,
+                    start=since,
+                    end=now,
+                    bucket=chosen.bucket,
+                    measurement=answered[1],
+                    ceiling=ceiling,
+                    chosen=marked,
+                    figures=figures_of(name),
+                    note=_description(targets_of[cluster], name),
+                ),
+                marks=drawing.marks(cluster)
+                if kind == "frontend"
+                else drawing.marks(
+                    cluster, name, earlier_names(name, targets_of[cluster], aliases[cluster])
+                ),
             )
             for name, answered in found
         ]

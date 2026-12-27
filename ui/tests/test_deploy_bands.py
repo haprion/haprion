@@ -330,7 +330,7 @@ class TheCardsDrawThem(LoginTestCase):
         self.assertEqual(self.asked["clusters"], ["edge-demo"])
         self.assertEqual(self.asked["until"] - self.asked["since"], timedelta(hours=24))
         self.assertIn('class="deploy-band deploy-band-failed"', page)
-        tips = re.findall(r'<div class="deploy-tip"[^>]*hidden>(.*?)</div>', page)
+        tips = re.findall(r"<p data-start=[^>]* hidden>(.*?)</p>", page)
         self.assertEqual(len(tips), 1)
         self.assertIn("<strong>Deploy v25</strong> · failed on node-b · ", tips[0])
         self.assertIn('<a href="/jobs?job=41#job-41">Job</a>', tips[0])

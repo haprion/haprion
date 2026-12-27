@@ -5675,6 +5675,19 @@ node already ran the version, or the deploy was refused before the first node - 
 are removed after seven days, with the exceptions in [What it removes](#what-it-removes-and-what-it-will-not),
 so a 30-day window shows bands mostly in its last week.
 
+### VIP moves and outages on the traffic line
+
+The same lines show what the nodes did on their own. A dashed line is where the VIP moved to another node. A red
+band is the time a server was down. Point at one to see the server, the times and a link to the same moment in
+*Events → Nodes*. When a deploy, a move and an outage share a place on the line, the box lists them all.
+
+- A backend's line shows the servers in that backend. A frontend's line shows only the VIP's moves.
+- A server that went down several times in a short while is one band, with the number of times.
+- Servers that were down at the same time are one band, with their names.
+- Where nothing says when a server came back - it was taken out of the pool, or put in maintenance while it was
+  down - only the moment it went down is marked.
+- A server that was down for the whole window has no band. *Needs attention* on the dashboard shows it.
+
 ### Sending the traffic log elsewhere, and metrics
 
 Each cluster has three optional settings:

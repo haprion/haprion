@@ -119,7 +119,7 @@ class Observed:
     listed: frozenset[str] | None
     holder: str | None
     changed_ago: dict[str, int | None]
-    checks: dict[str, Mapping[str, str]]
+    checks: dict[str, dict[str, str]]
     #
     # The nodes the reading listed, answering or not; None when it had no node
     # list. A node that is not among them has been taken out, and one added
@@ -174,11 +174,12 @@ def _missed(
         downs -= 1
     if downs < 1:
         return None
+    address = observed.checks.get(subject, {}).get("address")
     return Change(
         "server_dipped",
         observed.holder or "",
         subject,
-        detail={"times": str(downs), "now": verdict},
+        detail={"times": str(downs), "now": verdict} | ({"address": address} if address else {}),
     )
 
 
@@ -186,7 +187,7 @@ def observe(result: Mapping[str, Any]) -> Observed:
     state: dict[tuple[str, str], str] = {}
     listed: set[str] | None = None
     changed_ago: dict[str, int | None] = {}
-    checks: dict[str, Mapping[str, str]] = {}
+    checks: dict[str, dict[str, str]] = {}
     holders: list[str] = []
     entries = result.get("nodes")
     for entry in entries if isinstance(entries, list) else ():
@@ -231,6 +232,13 @@ def observe(result: Mapping[str, Any]) -> Observed:
                 for key in ("check_status", "check_code")
                 if _text(member.get(key))
             }
+            #
+            # A server's name is its place in the pool, and the place may be
+            # another server's tomorrow; the address says which it was (26-12-27).
+            #
+            address = health.member_health(member).address
+            if address:
+                checks[subject]["address"] = address
     #
     # Two nodes both saying they hold it is keepalived split in two; neither
     # is the holder until one of them stops.
@@ -336,17 +344,25 @@ def split(subject: str) -> tuple[str, str]:
     return backend, server
 
 
+def named(subject: str, detail: Mapping[str, Any]) -> tuple[str, str]:
+    """The pool and the server, with the address the server had where it was kept."""
+
+    backend, server = split(subject)
+    address = _text(detail.get("address"))
+    return backend, f"{server} ({address})" if address else server
+
+
 def described(event: str, subject: str, detail: Mapping[str, Any], node: str) -> str:
     """One event as a sentence, for the *Nodes* view."""
 
     if event in ("server_down", "server_up"):
-        backend, server = split(subject)
+        backend, server = named(subject, detail)
         status = _text(detail.get("check_status"))
         why = health.check_phrase(status, _text(detail.get("check_code"))) if status else ""
         verb = "went down" if event == "server_down" else "came back up"
         return f"Server {server} in {backend} {verb}" + (f" · {why}" if why else "")
     if event == "server_dipped":
-        backend, server = split(subject)
+        backend, server = named(subject, detail)
         count = _text(detail.get("times"))
         times = {"1": "once", "2": "twice"}.get(count, f"{count} times")
         now = "Down now" if detail.get("now") == "down" else "Up now"

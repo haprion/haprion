@@ -91,57 +91,59 @@
       };
 
       //
-      // A deploy band's box (B496, 8): shown while the pointer is on a bucket
-      // the band covers, beside the band on the side with room. The pointer
-      // has to cross the line to reach its links, so it stays a moment after
-      // leaving the band, and for as long as the pointer is on the box itself.
+      // The box of the marks (B496, 8; 26-12-27): shown while the pointer is
+      // on a bucket that a deploy, a VIP move or an outage covers, a line for
+      // each of them. It stands still beside the mark, on the side with room.
+      // The pointer has to cross the line to reach its links, so it stays a
+      // moment after leaving the mark, for as long as the pointer is on the
+      // box itself, and where the bucket crossed has only some of its lines.
       //
-      const bands = Array.from(svg.querySelectorAll(".deploy-band")).map((band) => {
-        const x = Number.parseFloat(band.getAttribute("x"));
-        return { from: x, to: x + Number.parseFloat(band.getAttribute("width")), key: band.dataset.band };
-      });
-      const tips = new Map(Array.from(card.querySelectorAll(".deploy-tip")).map((tip) => [tip.dataset.band, tip]));
-      let shownTip = null;
+      const tip = card.querySelector(".deploy-tip");
+      const lines = Array.from(tip ? tip.querySelectorAll("p") : []).map((line) => ({
+        line,
+        from: Number.parseFloat(line.dataset.start),
+        to: Number.parseFloat(line.dataset.end),
+      }));
+      const wide = svg.viewBox.baseVal.width || 1;
       let hiding = 0;
       const hideTip = () => {
         window.clearTimeout(hiding);
-        if (shownTip) shownTip.hidden = true;
-        shownTip = null;
+        tip.hidden = true;
       };
       const hideSoon = () => {
         window.clearTimeout(hiding);
         hiding = window.setTimeout(hideTip, 600);
       };
-      const showTip = (tip) => {
+      const showTip = (found, bucket) => {
         window.clearTimeout(hiding);
-        if (shownTip === tip) return;
-        hideTip();
-        const start = Number.parseFloat(tip.dataset.start);
-        const end = Number.parseFloat(tip.dataset.end);
+        if (!tip.hidden && found.every((mark) => !mark.line.hidden)) return;
+        for (const mark of lines) mark.line.hidden = !found.includes(mark);
+        //
+        // Beside the whole of a narrow mark; beside the bucket pointed at
+        // where the mark is wide, which has no side within reach.
+        //
+        let start = Math.min(...found.map((mark) => mark.from));
+        let end = Math.max(...found.map((mark) => mark.to));
+        if (end - start > 12) [start, end] = bucket;
         const before = start > 50;
         tip.style.left = `${before ? start : end}%`;
+        tip.style.maxWidth = `calc(${before ? start : 100 - end}% - 8px)`;
         tip.classList.toggle("deploy-tip-before", before);
         tip.classList.toggle("deploy-tip-after", !before);
         tip.hidden = false;
-        shownTip = tip;
-      };
-      const bandAt = (pick) => {
-        const hit = pick.querySelector("rect");
-        if (!hit || !bands.length) return null;
-        const middle = Number.parseFloat(hit.getAttribute("x")) + Number.parseFloat(hit.getAttribute("width")) / 2;
-        //
-        // The newest band over the bucket, when two deploys share one.
-        //
-        const found = bands.filter((band) => band.from <= middle && middle <= band.to).pop();
-        return found ? tips.get(found.key) || null : null;
       };
       const point = (pick) => {
         show(pick);
-        const tip = bandAt(pick);
-        if (tip) showTip(tip);
-        else if (shownTip) hideSoon();
+        const hit = pick.querySelector("rect");
+        if (!hit || !lines.length) return;
+        const left = (Number.parseFloat(hit.getAttribute("x")) / wide) * 100;
+        const right = left + (Number.parseFloat(hit.getAttribute("width")) / wide) * 100;
+        const middle = (left + right) / 2;
+        const found = lines.filter((mark) => mark.from <= middle && middle <= mark.to);
+        if (found.length) showTip(found, [left, right]);
+        else if (!tip.hidden) hideSoon();
       };
-      for (const tip of tips.values()) {
+      if (tip) {
         tip.addEventListener("pointerenter", () => window.clearTimeout(hiding));
         tip.addEventListener("pointerleave", hideSoon);
       }
@@ -152,7 +154,7 @@
       }
       svg.addEventListener("pointerleave", () => {
         restore();
-        if (shownTip) hideSoon();
+        if (tip && !tip.hidden) hideSoon();
       });
       svg.addEventListener("blur", restore, true);
 

@@ -80,6 +80,45 @@ class WhatChanged(unittest.TestCase):
         )
         self.assertEqual(change.detail, {"check_status": "L7TOUT"})
 
+    def test_the_address_is_kept_with_the_event(self) -> None:
+        """26-12-27: `s1` is a place in the pool, and tomorrow another server's."""
+
+        def at_address(status: str, downs: int) -> dict[str, Any]:
+            found = reading(
+                node(
+                    "node-a",
+                    owner=True,
+                    servers=[
+                        server(
+                            "shop",
+                            "s1",
+                            status,
+                            address="192.0.2.11",
+                            counters={"chkdown": downs},
+                        )
+                    ],
+                )
+            )
+            found["nodes"][0]["status"]["runtime"] = {"pid": 7}
+            return found
+
+        for before, after, event, said in (
+            (at_address("UP", 1), at_address("DOWN", 2), "server_down", "went down"),
+            (
+                at_address("UP", 1),
+                at_address("UP", 2),
+                "server_dipped",
+                "went down once between two readings · Up now",
+            ),
+        ):
+            with self.subTest(event=event):
+                (change,) = compared(before, after)
+                self.assertEqual((change.event, change.detail["address"]), (event, "192.0.2.11"))
+                self.assertEqual(
+                    node_events.described(change.event, change.subject, change.detail, "node-a"),
+                    f"Server s1 (192.0.2.11) in shop {said}",
+                )
+
     def test_only_the_vip_holder_speaks_for_the_servers(self) -> None:
         """The standby's check leaves from an address it does not have (B94)."""
 

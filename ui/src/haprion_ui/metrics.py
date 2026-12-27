@@ -22,7 +22,7 @@ from collections.abc import Collection, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -37,6 +37,9 @@ from haprion.generate import (
 )
 from haprion.guid import redirect_suffixes
 from haprion.proxy_model import Proxy
+
+if TYPE_CHECKING:
+    from haprion_ui.event_marks import EventMark
 
 #
 # HAProxy's own `show stat` column names. The same list appears in
@@ -1725,6 +1728,10 @@ class BackendTraffic:
     # One line under the title: what a redirect does (`BackendTarget.description`).
     #
     note: str = ""
+    #
+    # What happened to the servers behind it and to the VIP (`event_marks`).
+    #
+    marks: tuple[EventMark, ...] = ()
 
     #
     # There was a `quiet` property here, and the sentence it turned on -

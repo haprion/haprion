@@ -61,13 +61,14 @@ class HowManyTimesAPageReads(ReadingACluster):
         self.opened(f"/proxies/{CLUSTER}/public-web")
         self.assertEqual(self.read["objects", None], 1)
 
-    def test_one_cluster_s_metrics_read_its_objects_and_no_status(self) -> None:
+    def test_one_cluster_s_metrics_read_its_own_rows_only(self) -> None:
         text = self.opened(f"/clusters/{CLUSTER}/metrics")
-        self.assertEqual(self.read, {("objects", CLUSTER): 1})
+        # The status says which servers are still down, for the marks.
+        self.assertEqual(self.read, {("objects", CLUSTER): 1, ("status", CLUSTER): 1})
         # Every cluster is still offered.
         for cluster in demo.CLUSTERS:
             self.assertIn(f'href="/clusters/{cluster}/metrics', text)
 
-    def test_every_cluster_s_metrics_read_all_objects_at_once(self) -> None:
+    def test_every_cluster_s_metrics_read_all_rows_at_once(self) -> None:
         self.opened("/metrics")
-        self.assertEqual(self.read, {("objects", None): 1})
+        self.assertEqual(self.read, {("objects", None): 1, ("status", None): 1})

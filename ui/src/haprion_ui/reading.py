@@ -84,6 +84,7 @@ class Source:
 STATUS_SOURCE = Source(
     demo.status_rows,
     lambda connection: db.cluster_statuses(connection),
+    lambda connection, cluster: db.cluster_statuses(connection, cluster=cluster),
 )
 
 INVENTORY_SOURCE = Source(

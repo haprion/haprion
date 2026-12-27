@@ -32,6 +32,8 @@ from itertools import groupby
 from typing import Any, Literal
 from urllib.parse import urlencode
 
+from haprion.digits import is_digits
+
 from haprion_ui import metrics, moments, node_events
 from haprion_ui.db import TRAFFIC_EVENTS_BOUND, EarlierName, NodeEvent
 from haprion_ui.deploy_bands import across, span
@@ -345,7 +347,7 @@ def _outages(
             down = None
         else:
             count = str(event.detail.get("times", ""))
-            times = int(count) if count.isascii() and count.isdigit() else 1
+            times = int(count) if is_digits(count) else 1
             if down is not None:
                 down = replace(down, times=down.times + times)
             else:

@@ -2490,6 +2490,8 @@ class ARealDatabase(unittest.TestCase):
         with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
             (row,) = [row for row in db.cluster_statuses(connection) if row.cluster == "cpu-share"]
             self.assertEqual(row.result["nodes"][0]["cpu_percent"], 25)
+            self.assertEqual(db.cluster_statuses(connection, cluster="cpu-share"), [row])
+            self.assertEqual(db.cluster_statuses(connection, cluster="no-such-cluster"), [])
 
     def test_the_poller_records_cluster_settings_and_web_only_reads_them(self) -> None:
         # Fas 15: the cache the Settings card reads, written only by the poller.

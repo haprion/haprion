@@ -428,7 +428,9 @@ def record_cluster_status(
         )
 
 
-def cluster_statuses(connection: Connection[Any]) -> list[ClusterStatus]:
+def cluster_statuses(
+    connection: Connection[Any], *, cluster: str | None = None
+) -> list[ClusterStatus]:
     """Every cluster's newest reading, oldest observation first.
 
     Ordered by age rather than by name, so whatever has gone stale is what a
@@ -437,9 +439,11 @@ def cluster_statuses(connection: Connection[Any]) -> list[ClusterStatus]:
 
     with connection.cursor(row_factory=class_row(ClusterStatus)) as cursor:
         cursor.execute(
-            "select cluster, observed_at, outcome, result, warnings, error, poll_error "
-            "  from cluster_status "
-            " order by observed_at asc"
+            sql.SQL(
+                "select cluster, observed_at, outcome, result, warnings, error, poll_error "
+                "from cluster_status {scope} order by observed_at asc"
+            ).format(scope=sql.SQL("where cluster = %(cluster)s" if cluster is not None else "")),
+            {"cluster": cluster},
         )
         return cursor.fetchall()
 

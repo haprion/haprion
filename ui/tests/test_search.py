@@ -376,7 +376,7 @@ class ThePages(LoginTestCase):
     def test_the_object_page_names_the_vip_the_object_is_on(self) -> None:
         page = self.get("/proxies/alpha/api")
 
-        self.assertIn("Served on the VIP <code>partner</code> · 198.51.100.30", page.text)
+        self.assertIn(">HTTP · port 80 · VIP partner, 198.51.100.30</span>", page.text)
 
     def test_a_server_row_names_the_other_objects_that_reach_it(self) -> None:
         page = self.get("/proxies/alpha/shop")

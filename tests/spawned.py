@@ -105,6 +105,14 @@ NOREUSEPORT = "    noreuseport\n"
 
 _TRIES = 5
 
+#
+# How long a server a test started has to listen, in seconds. The WAF engine
+# takes 1.6 with the rules of `test_generate_behaviour` on an idle machine and
+# took more than 5 with the gate and two package builds beside it (26-12-27).
+# Only one that never comes up waits it out.
+#
+COMES_UP_WITHIN = 30.0
+
 
 class PortTaken(Exception):
     """A server the test started could not bind the port it was given."""
@@ -155,7 +163,7 @@ def start_haproxy(binary: str, arguments: list[str], port: int) -> sp.Popen[byte
             preexec_fn=die_with_the_test_run,
         )
         try:
-            deadline = time.monotonic() + 5.0
+            deadline = time.monotonic() + COMES_UP_WITHIN
             while time.monotonic() < deadline and process.poll() is None:
                 try:
                     with socket.create_connection(("127.0.0.1", port), timeout=0.2):
@@ -172,7 +180,7 @@ def start_haproxy(binary: str, arguments: list[str], port: int) -> sp.Popen[byte
                 if process.poll() is None:
                     return process
             if process.poll() is None:
-                raise AssertionError(f"nothing came up on port {port} within 5s")
+                raise AssertionError(f"nothing came up on port {port} within {COMES_UP_WITHIN}s")
             said.seek(0)
             output = said.read().decode(errors="replace")
             if "cannot bind" in output or "Address already in use" in output:
@@ -185,7 +193,7 @@ def start_haproxy(binary: str, arguments: list[str], port: int) -> sp.Popen[byte
             raise
 
 
-def wait_for(port: int, timeout: float = 5.0) -> None:
+def wait_for(port: int, timeout: float = COMES_UP_WITHIN) -> None:
     """Return once something is listening on `port`, or raise.
 
     A spawned server is not ready when `Popen` returns, and a test that probes
@@ -248,7 +256,7 @@ def old_tls_server(certificate: Path, key: Path, version: str) -> tuple[sp.Popen
             stderr=sp.DEVNULL,
             preexec_fn=die_with_the_test_run,
         )
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + COMES_UP_WITHIN
         while time.monotonic() < deadline and process.poll() is None:
             try:
                 with socket.create_connection(("127.0.0.1", port), timeout=0.2):

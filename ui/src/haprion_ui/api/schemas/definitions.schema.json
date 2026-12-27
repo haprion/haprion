@@ -127,6 +127,7 @@
             "service",
             "waf",
             "patch_exception",
+            "waf_log_only",
             "backup",
             "logs",
             "forwarding",

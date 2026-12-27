@@ -568,6 +568,8 @@ FIELD_LABELS: dict[str, str] = {
     "waf_application": "CRS application exceptions",
     "waf_exceptions": "CRS exceptions",
     "waf_large_bodies": "WAF large bodies",
+    "waf_log_only_from": "Log only from — groups",
+    "waf_log_only_ranges": "Log only from — addresses",
 }
 RULES = "Rules"
 LIMITS = "Path limits"
@@ -917,6 +919,10 @@ class ObjectForm(PoolFields):
     waf_application: Annotated[str, StringConstraints(max_length=32)] = ""
     waf_exceptions: Annotated[str, StringConstraints(max_length=MAX_TEXT)] = ""
     waf_large_bodies: Annotated[str, StringConstraints(max_length=MAX_TEXT)] = ""
+    waf_log_only_from: list[Annotated[str, StringConstraints(max_length=64)]] = Field(
+        default_factory=list
+    )
+    waf_log_only_ranges: Annotated[str, StringConstraints(max_length=FORM_TEXT)] = ""
     waf_patching: Annotated[str, StringConstraints(max_length=8)] = "off"
     waf_patch_exceptions: Annotated[str, StringConstraints(max_length=MAX_TEXT)] = ""
 
@@ -995,6 +1001,7 @@ class ObjectForm(PoolFields):
         values["maintenance_through_from"] = tuple(
             entry for entry in self.maintenance_through_from if entry
         )
+        values["waf_log_only_from"] = tuple(entry for entry in self.waf_log_only_from if entry)
         values["deny_rules"] = access_rules(values)
         values["path_limits"] = path_limits(values)
         values["routes"] = route_cards(values)

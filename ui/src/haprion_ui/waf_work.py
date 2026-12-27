@@ -178,6 +178,25 @@ def patches_changed(
     return waf.changed_patches(stored, {rule.name: rule for rule in db.vpatch_rules(connection)})
 
 
+def log_only(
+    object_rows: Sequence[Any], connection: Any, chosen: Sequence[str]
+) -> dict[tuple[str, str], tuple[str, ...]]:
+    """Whose requests a published object's WAF only logs while it blocks others', by cluster and object."""
+
+    stored, _drafted = _waf_documents(object_rows, connection, chosen, drafts=False)
+    found: dict[tuple[str, str], tuple[str, ...]] = {}
+    for key, document in stored.items():
+        if "log_only_from" not in document:
+            continue
+        try:
+            settings = proxy_model.load_proxy(key[1], document.encode()).waf
+        except proxy_model.ModelError:
+            continue
+        if settings is not None and settings.sparing:
+            found[key] = settings.sparing
+    return found
+
+
 def waf_overview(
     request: Request,
     config: Config,

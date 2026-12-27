@@ -674,6 +674,7 @@
     ["deny_from", "deny_ranges"],
     ["block_exempt_from", "block_exempt_ranges"],
     ["maintenance_through_from", "maintenance_through_ranges"],
+    ["waf_log_only_from", "waf_log_only_ranges"],
   ];
 
   const wireEmptyChoices = () => {
@@ -865,6 +866,38 @@
       idle("waf_paranoia", crs.value === "off");
       idle("waf_application", crs.value === "off");
     };
+    for (const mode of modes) mode.addEventListener("change", apply);
+    apply();
+  };
+
+  //
+  // Whose requests the WAF only logs: greyed while it refuses nobody's, and
+  // the reader's own address one click away, since whoever tunes the WAF is
+  // most often who is at the page. The button goes once the address is there.
+  //
+  const wireLogOnly = () => {
+    const groups = document.querySelector("select[name='waf_log_only_from']");
+    const ranges = document.querySelector("textarea[name='waf_log_only_ranges']");
+    if (!groups || !ranges) return;
+    const modes = Array.from(
+      document.querySelectorAll("select[name='waf_mode'], select[name='waf_patching']"),
+    );
+    const add = document.querySelector("[data-own-address]");
+    const written = () => ranges.value.split(/[\s,]+/).filter(Boolean);
+    const apply = () => {
+      const quiet = !modes.some((mode) => mode.value === "block");
+      idle(groups, quiet);
+      idle(ranges, quiet);
+      if (add) add.hidden = quiet || written().includes(add.dataset.ownAddress);
+    };
+    if (add) {
+      add.addEventListener("click", () => {
+        ranges.value = [...written(), add.dataset.ownAddress].join("\n");
+        ranges.dispatchEvent(new Event("input", { bubbles: true }));
+        ranges.focus();
+      });
+    }
+    ranges.addEventListener("input", apply);
     for (const mode of modes) mode.addEventListener("change", apply);
     apply();
   };
@@ -1321,6 +1354,7 @@
     wireObserveLevel();
     wireProtections();
     wireLetThrough();
+    wireLogOnly();
     wireCertificate();
   });
 })();

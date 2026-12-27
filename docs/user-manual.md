@@ -132,9 +132,9 @@ old name.
 
 **Duplicate.** *Duplicate* on a stored proxy's page opens the form for a new proxy in the same cluster,
 filled in from that proxy as it is stored - not from a draft of it. The name, host names, description and
-servers are empty. Its advanced config is not copied, nor are the WAF's exceptions and large-body paths:
-they were granted for the original's traffic, and the new proxy is inspected in full until it is given its
-own. The WAF's mode is copied. The new proxy is saved like any other, and nothing ties it to the one it came
+servers are empty. Its advanced config is not copied, nor are the WAF's exceptions, large-body paths and *Log
+only from*: they were granted for the original's traffic, and the new proxy is inspected in full until it is
+given its own. The WAF's mode is copied. The new proxy is saved like any other, and nothing ties it to the one it came
 from.
 
 **What a proxy is set to.** A proxy's page lists its settings in the *Stored proxy* card, under the form's own
@@ -2640,6 +2640,7 @@ A proxy's row names, as marks:
 
 - *Virtual patching off*, where the cluster offers it, or *Virtual patching log only*;
 - *CRS off*, where the cluster offers the WAF engine, or *CRS log only*;
+- *WAF logs only from*, while *Log only from* names somebody on a proxy whose WAF blocks;
 - *No rate limit*, also when the proxy has [path limits](#path-limits), which protect their own paths only;
 - *No HSTS*, on an https proxy;
 - *Backend TLS not verified*, when a pool speaks TLS and does not check the servers' certificate;
@@ -2836,6 +2837,7 @@ waf:
       at: 2026-10-03T09:10:00Z
       counter: 2           # which of the rule's six counters is its own; the pages write it
   large_bodies: [/upload]  # optional: paths where a body past the buffer is expected
+  log_only_from: [office]  # optional: whose requests are only logged where others' are blocked
 ```
 
 `off` keeps the settings and the exceptions while the engine inspects nothing. The release then carries no
@@ -2868,12 +2870,34 @@ requests served where only that level found something: a request that was blocke
 The card's *Blocked* figure counts the requests the WAF refused in the last seven days, and is a link to them on
 *Requests*. It counts what happened, so a request stays in it after an exception lets the same through; the
 finding leaves the list, and the card says how many did, under the proxy's name: *2 findings now excepted*. On an object that only logs, the
-figure is called *Would have blocked*.
+figure is called *Would have blocked*, and on one with *Log only from* filled in *Blocked or only logged*.
 
 Make exceptions for the false alarms there, with *Allow*, as for any finding. Then raise `paranoia` to that
 level and remove `observe`; nothing moves up by itself. A finding keeps the level it matched under, so the
 week before the change still reads as observed. Observing a level costs what blocking at it costs: the
 engine runs the same rules. In the form, *CRS observe level* offers only levels above *CRS strictness level*.
+
+**Tuning a site that already blocks.** *Log only from*, in the *WAF* group, is for whoever finds out what an
+application needs allowed. The WAF logs requests from these groups and addresses and never blocks them;
+everyone else's are blocked as before. You use the application all the way through, instead of being stopped at
+one rule at a time:
+
+1. Add your address under *Log only from — addresses*. The button under the box adds the one you have at this
+   page. The proxy may see another one, for instance when you reach the site from outside: *Client* on your
+   own requests in *Traffic logs* is the one that counts. Publish and deploy.
+2. Use the application as its users do, also what is seldom done: uploads, settings, exports.
+3. Read what it matched in *WAF logs*, and let the false alarms through with *Allow*. Publish and deploy.
+4. Clear *Log only from*, publish and deploy.
+
+Everyone behind the same address is covered. An office or a home usually shares one address on the internet
+(NAT), so everybody there, and anything harmful on that network, passes the WAF meanwhile. *Needs attention*
+has a row for the proxy, and [Protection review](#protection-review) a mark, until the list is cleared.
+
+It holds for CRS and virtual patching, wherever they block; where both only log, the fields are greyed and keep
+their values. It lifts what the WAF refuses, also a body that is too long and an engine that does not answer,
+and nothing else: *Reachable from*, deny rules, rate limits and dynamic blocking hold as for anyone. Behind a
+trusted proxy it is the visitor's address that counts. In the object's YAML it is `log_only_from`, with groups,
+addresses, ranges and countries as in *Reachable from*.
 
 **Ready-made exceptions for a known application.** Nextcloud, WordPress and phpMyAdmin send requests the
 rule set takes for attacks: file sync, calendars and contacts, editors, imports. The rule set's own project
@@ -3229,6 +3253,7 @@ waf:
   virtual_patching: block    # off (the default), log or block
   on_engine_error: deny      # shared with CRS
   large_bodies: [/upload]    # shared with CRS
+  log_only_from: [office]    # shared with CRS
   patch_exceptions:          # patches let through on this object
     - patch: vpatch-CVE-2026-0001   # the patch's name
       paths: [/plugins/upload]      # optional: exact paths, * for one whole segment; absent = every path
@@ -3239,7 +3264,7 @@ In `log`, a request a patch matches is served, and its traffic record says `vpat
 visitor gets a 403, and the record says `vpatch:deny`. Virtual patching is asked first: a request it refuses never
 reaches CRS.
 
-**What it shares with CRS.** Two fields in the *WAF* group hold for both protections:
+**What it shares with CRS.** Three settings in the *WAF* group hold for both protections:
 
 - *Large bodies on*. A body longer than the engines read is refused with a 413 when either protection blocks,
   except on the paths listed there ([A body longer than the engine reads](#the-waf-engine)).
@@ -3247,6 +3272,9 @@ reaches CRS.
   `waf-engine/virtual-patching`. In `log` the request is served. In `block` the field decides: *refuse (503)*
   or *let through*. Where CRS blocks on the same object, the request goes on to CRS either way, so it is still
   inspected.
+
+- *Log only from*. Requests from these groups and addresses are logged and never blocked by either
+  ([Tuning a site that already blocks](#the-waf-engine)).
 
 A request the engine cannot read - broken JSON, a malformed upload - is judged as [CRS judges
 it](#the-waf-engine), also on an object with virtual patching alone.
@@ -6005,6 +6033,8 @@ box is not shown.
   release would refuse the published configuration. The row's **Versions** button opens the difference.
   Acknowledging it holds until the difference is another one.
 - **A WAF exception** marked *Not working*.
+- **A proxy whose WAF never blocks somebody**, as a warning: *Log only from* is filled in, and the WAF blocks
+  everyone else ([The WAF engine](#the-waf-engine)).
 - **A virtual patch changed since an object let it through,** as a warning
   ([Virtual patching](#virtual-patching)).
 - **A blocklist, or a source of virtual patches,** as a warning: a version is held until somebody accepts it, the source

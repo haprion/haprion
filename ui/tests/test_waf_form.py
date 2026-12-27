@@ -12,8 +12,9 @@ from unittest import mock
 import yaml
 from haprion.proxy_model import ModelError, load_written
 
-from haprion_ui import waf
+from haprion_ui import waf, waf_work
 from haprion_ui.db import ClusterObjects, FeatureSwitch, ProxyDraft, VpatchRule
+from haprion_ui.editor_flow import duplicated
 from haprion_ui.form_groups import form_groups
 from haprion_ui.preview import DEFAULTS, build_document, form_from_document
 from haprion_ui.templates import TEMPLATES
@@ -98,6 +99,8 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
             waf_observe="3",
             waf_application="nextcloud",
             waf_large_bodies="/upload",
+            waf_log_only_from=("office",),
+            waf_log_only_ranges="192.0.2.7",
         )
         document = build_document(shown_only(form))
         self.assertNotIn("waf", yaml.safe_load(document))
@@ -156,6 +159,31 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
             "large_bodies", yaml.safe_load(build_document(dict(form, waf_large_bodies="")))["waf"]
         )
 
+    def test_whom_it_only_logs_survives_the_form_groups_apart_from_addresses(self) -> None:
+        document = stored(
+            "waf:\n  mode: block\n  log_only_from: [203.0.113.10, office, 'country:SE']\n"
+        )
+        form = form_from_document(document, networks=("office",))
+        self.assertEqual(form["waf_log_only_from"], ("office",))
+        self.assertEqual(form["waf_log_only_ranges"], "203.0.113.10\ncountry:SE")
+        self.assertEqual(
+            yaml.safe_load(build_document(form))["waf"]["log_only_from"],
+            ["office", "203.0.113.10", "country:SE"],
+        )
+        plain = form_from_document(stored("waf:\n  mode: block\n  log_only_from: []\n"))
+        self.assertNotIn("log_only_from", yaml.safe_load(build_document(plain))["waf"])
+        # Kept with nothing blocking, as the rest of the group is.
+        off = form_from_document(stored("waf:\n  mode: off\n  log_only_from: [192.0.2.7]\n"))
+        self.assertEqual(yaml.safe_load(build_document(off))["waf"]["log_only_from"], ["192.0.2.7"])
+
+    def test_a_copy_starts_with_nobody_only_logged(self) -> None:
+        form = form_from_document(
+            stored("waf:\n  mode: block\n  log_only_from: [office, 192.0.2.7]\n"),
+            networks=("office",),
+        )
+        copied = {**duplicated(form), "hostnames": "copy.example.com", "servers": "192.0.2.9:80"}
+        self.assertNotIn("log_only_from", yaml.safe_load(build_document(copied))["waf"])
+
     def test_an_exception_for_a_response_rule_is_refused_with_the_models_reason(self) -> None:
         """B609: the editor saves through the model; 950xxx to 956xxx never run."""
 
@@ -208,7 +236,7 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
                 )
 
     def test_the_closed_group_says_mode_strictness_and_exceptions_with_a_shield(self) -> None:
-        def line(**fields: str) -> tuple[str, tuple[tuple[str, str, str], ...]]:
+        def line(**fields: Any) -> tuple[str, tuple[tuple[str, str, str], ...]]:
             state = form_groups(dict(DEFAULTS, **fields))["waf"]
             return state.summary, tuple((b.text, b.kind, b.icon) for b in state.badges)
 
@@ -244,6 +272,13 @@ class TheFormSaysWhatTheObjectSays(unittest.TestCase):
                 (("Logging", "warning", "shield"),),
             ),
         )
+        # Whom it only logs, said while there is somebody it refuses.
+        spared = {"waf_log_only_from": ("office",), "waf_log_only_ranges": "192.0.2.7"}
+        self.assertEqual(
+            line(waf_mode="block", **spared)[0],
+            "CRS blocks, strictness 1 · office · 1 address only logged",
+        )
+        self.assertEqual(line(waf_mode="log", **spared)[0], "CRS logs, strictness 1")
         # B569, mock v3: the application by the name a person reads.
         self.assertEqual(
             line(waf_mode="log", waf_application="wordpress")[0],
@@ -449,18 +484,16 @@ class TheGroupOnTheEditor(EditorTestCase):
             names = (
                 *("waf_paranoia", "waf_observe", "waf_application"),
                 *("waf_engine_error", "waf_large_bodies"),
+                *("waf_log_only_from", "waf_log_only_ranges"),
             )
             return {name for name in names if "field-idle" in self.opening(text, name)}
 
         crs = {"waf_paranoia", "waf_observe", "waf_application"}
+        refusing = {"waf_engine_error", "waf_log_only_from", "waf_log_only_ranges"}
         self.assertEqual(idle("waf:\n  mode: off\n  virtual_patching: block\n"), crs)
-        self.assertEqual(
-            idle("waf:\n  mode: off\n  virtual_patching: log\n"), crs | {"waf_engine_error"}
-        )
+        self.assertEqual(idle("waf:\n  mode: off\n  virtual_patching: log\n"), crs | refusing)
         self.assertEqual(idle("waf:\n  mode: block\n"), set())
-        self.assertEqual(
-            idle("waf:\n  mode: off\n"), crs | {"waf_engine_error", "waf_large_bodies"}
-        )
+        self.assertEqual(idle("waf:\n  mode: off\n"), crs | refusing | {"waf_large_bodies"})
 
     def test_a_patching_choice_is_saved_and_off_writes_nothing(self) -> None:
         statuses = [status_of(*self.PATCHED)]
@@ -596,6 +629,29 @@ class TheGroupOnTheEditor(EditorTestCase):
         self.assertNotIn('<select name="waf_mode"', text)
         self.assertIn('<input type="hidden" name="waf_application" value="nextcloud">', text)
         self.assertIn('<input type="hidden" name="waf_large_bodies" value="/upload">', text)
+
+    def test_with_the_switch_off_whom_it_only_logs_is_carried(self) -> None:
+        self.switch_off()
+        text = self.page(stored("waf:\n  mode: off\n  log_only_from: [192.0.2.7]\n"))
+        self.assertNotIn('<select name="waf_mode"', text)
+        self.assertIn('<input type="hidden" name="waf_log_only_ranges" value="192.0.2.7">', text)
+
+    def test_what_log_only_from_is_for_is_said_under_it_beside_the_reader_s_address(self) -> None:
+        text = self.page(stored("waf:\n  mode: block\n"))
+        self.assertIn(
+            "<small>The WAF logs requests from these addresses and never blocks them. Use it to "
+            "find what an app needs allowed, then clear it.</small>",
+            text,
+        )
+        for address, offered in (("198.51.100.7", True), (None, False)):
+            with (
+                self.subTest(address),
+                mock.patch("haprion_ui.editor_flow.client_address", return_value=address),
+            ):
+                text = self.page(stored("waf:\n  mode: block\n"))
+                button = 'data-own-address="198.51.100.7" hidden>Add your address, 198.51.100.7<'
+                self.assertEqual(button in text, offered)
+                self.assertEqual("data-own-address" in text, offered)
 
     def test_an_object_that_uses_it_shows_it_whatever_the_switch_says(self) -> None:
         self.switch_off()
@@ -868,7 +924,7 @@ class TheGroupOnTheEditor(EditorTestCase):
 
         def opened(text: str) -> bool:
             head = text.split('<span class="form-group-title">WAF</span>', 1)[0]
-            return head.rsplit("<details", 1)[1].split(">", 1)[0].endswith(" open")
+            return head.rsplit("<details", 1)[1].split(">", 1)[0].split().count("open") == 1
 
         self.assertTrue(opened(sent))
         self.assertFalse(opened(plain))
@@ -897,6 +953,50 @@ class TheGroupOnTheEditor(EditorTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WhomThePublishedWafOnlyLogs(unittest.TestCase):
+    """What *Needs attention* reads: the published object, and only where it blocks others."""
+
+    def test_only_a_published_list_beside_a_protection_that_blocks(self) -> None:
+        for block, found in (
+            ("waf:\n  mode: block\n  log_only_from: [office]\n", {("alpha", "shop"): ("office",)}),
+            ("waf:\n  mode: log\n  log_only_from: [office]\n", {}),
+            ("waf:\n  mode: block\n  log_only_from: 7\n", {}),
+            ("waf:\n  mode: block\n", {}),
+        ):
+            with self.subTest(block):
+                rows = [objects_with(stored(block), VERSIONS)]
+                self.assertEqual(waf_work.log_only(rows, None, ("alpha",)), found)
+                self.assertEqual(waf_work.log_only(rows, None, ("beta",)), {})
+
+
+class WhatBecameOfTheRequestsACardCounts(unittest.TestCase):
+    def test_logged_ones_are_not_called_blocked(self) -> None:
+        for settings, said in (
+            ("  mode: block\n", "Blocked"),
+            ("  mode: block\n  log_only_from: [office]\n", "Blocked or only logged"),
+            (
+                "  mode: 'off'\n  virtual_patching: block\n  log_only_from: [office]\n",
+                "Blocked or only logged",
+            ),
+            ("  mode: log\n  log_only_from: [office]\n", "Would have blocked"),
+        ):
+            with self.subTest(settings):
+                document = stored(f"waf:\n{settings}")
+                mode, patching = waf.object_modes(document)
+                card = waf.ObjectFindings(
+                    cluster="alpha",
+                    name="shop",
+                    mode=mode,
+                    virtual_patching=patching,
+                    judged=5,
+                    clients=1,
+                    findings=(),
+                    edit_href="",
+                    spares=waf.object_spares(document),
+                )
+                self.assertEqual(card.verdict, said)
 
 
 class TheFindingDot(unittest.TestCase):

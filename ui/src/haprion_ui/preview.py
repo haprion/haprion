@@ -300,6 +300,11 @@ DEFAULTS = {
     "waf_exceptions": "",
     "waf_large_bodies": "",
     #
+    # Whose requests a protection that blocks only logs (26-12-27).
+    #
+    "waf_log_only_from": (),
+    "waf_log_only_ranges": "",
+    #
     # Virtual patching (B628), beside CRS and chosen by itself. Its exceptions
     # are carried as CRS's are.
     #
@@ -674,6 +679,8 @@ HIDDEN_FOR: Mapping[str, tuple[str, ...]] = {
         "waf_application",
         "waf_exceptions",
         "waf_large_bodies",
+        "waf_log_only_from",
+        "waf_log_only_ranges",
         "waf_patching",
         "waf_patch_exceptions",
     ),
@@ -1215,6 +1222,10 @@ def build_document(form: dict[str, object]) -> str:
         text("waf_application"),
         patching=text("waf_patching") or "off",
         patch_exceptions=str(form.get("waf_patch_exceptions", "") or ""),
+        log_only_from=[
+            *_listed(form.get("waf_log_only_from", ())),
+            *_entries(text("waf_log_only_ranges")),
+        ],
     )
     if waf is not None:
         document["waf"] = waf
@@ -1317,6 +1328,9 @@ def canonical_waf(value: Any) -> Any:
     large = value.get("large_bodies", [])
     if large != []:
         out["large_bodies"] = large
+    spared = value.get("log_only_from", [])
+    if spared != []:
+        out["log_only_from"] = spared
     #
     # Off is what an object without the key has, and YAML's unquoted `off` is
     # false (B628).
@@ -1334,6 +1348,7 @@ def canonical_waf(value: Any) -> Any:
         *out,
         "exceptions",
         "large_bodies",
+        "log_only_from",
         "mode",
         "virtual_patching",
         "patch_exceptions",
@@ -1365,6 +1380,7 @@ def waf_block(
     *,
     patching: str = "off",
     patch_exceptions: str = "",
+    log_only_from: Sequence[str] = (),
 ) -> dict[str, Any] | None:
     """The `waf` block the form's fields describe; `large_bodies` one path per line.
 
@@ -1388,6 +1404,7 @@ def waf_block(
             **({"application": application} if application else {}),
             "exceptions": listed,
             "large_bodies": [line.strip() for line in large_bodies.splitlines() if line.strip()],
+            "log_only_from": list(log_only_from),
             "virtual_patching": patching,
             "patch_exceptions": patches,
         }
@@ -1395,7 +1412,7 @@ def waf_block(
     return block if isinstance(block, dict) else None
 
 
-def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
+def waf_fields(data: Mapping[str, Any], networks: Collection[str] = ()) -> dict[str, Any]:
     """The form's WAF fields for a stored object."""
 
     block = canonical_waf(data.get("waf"))
@@ -1408,12 +1425,17 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
             "waf_application": "",
             "waf_exceptions": "",
             "waf_large_bodies": "",
+            "waf_log_only_from": (),
+            "waf_log_only_ranges": "",
             "waf_patching": "off",
             "waf_patch_exceptions": "",
         }
     listed = block.get("exceptions", [])
     patches = block.get("patch_exceptions", [])
     large = block.get("large_bodies", [])
+    listed_only = block.get("log_only_from", [])
+    spared = [str(entry) for entry in listed_only] if isinstance(listed_only, list) else []
+    known = set(networks)
     return {
         "waf_mode": str(block.get("mode", "log")),
         "waf_engine_error": str(block.get("on_engine_error", WAF_ENGINE_ERROR_DEFAULT)),
@@ -1424,6 +1446,8 @@ def waf_fields(data: Mapping[str, Any]) -> dict[str, str]:
         "waf_large_bodies": "\n".join(str(path) for path in large)
         if isinstance(large, list)
         else "",
+        "waf_log_only_from": tuple(entry for entry in spared if entry in known),
+        "waf_log_only_ranges": "\n".join(entry for entry in spared if entry not in known),
         "waf_patching": str(block.get("virtual_patching", "off")),
         "waf_patch_exceptions": json.dumps(patches, separators=(",", ":")) if patches else "",
     }
@@ -2292,7 +2316,11 @@ def _with_sources_in_form_order(data: Any, networks: Collection[str]) -> Any:
         result["allow_from"] = _groups_first(result["allow_from"], networks)
         if not result["allow_from"]:
             del result["allow_from"]
-    for block, key in (("deny_from", "sources"), ("maintenance", "let_through")):
+    for block, key in (
+        ("deny_from", "sources"),
+        ("maintenance", "let_through"),
+        ("waf", "log_only_from"),
+    ):
         held = result.get(block)
         if isinstance(held, Mapping) and isinstance(held.get(key), list):
             rest = {name: value for name, value in held.items() if name != key}
@@ -2730,7 +2758,7 @@ def _form_fields(data: Mapping[str, Any], networks: Collection[str]) -> dict[str
         #
         "advanced": data["advanced"] if isinstance(data.get("advanced"), str) else "",
         "handwritten_pool": pool_written_by_hand(backend),
-        **waf_fields(data),
+        **waf_fields(data, networks),
     }
 
 

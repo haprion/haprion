@@ -57,6 +57,7 @@ WEAKNESSES: tuple[Weakness, ...] = (
     #
     Weakness("waf-off", "CRS off", "waf", "waf_mode"),
     Weakness("waf-log", "CRS log only", "waf", "waf_mode"),
+    Weakness("waf-log-only-from", "WAF logs only from", "waf", "waf_log_only_ranges"),
     Weakness("no-rate-limit", "No rate limit", "limits", "rate_limit"),
     Weakness("no-hsts", "No HSTS", "tls", "hsts"),
     Weakness("backend-tls-unverified", "Backend TLS not verified", "connections", "backend_tls"),
@@ -86,6 +87,8 @@ def weaknesses(
                 found.add(f"{key}-log")
             elif mode == "off" and offered:
                 found.add(f"{key}-off")
+        if waf is not None and waf.sparing:
+            found.add("waf-log-only-from")
     if protocol in (*SITES, "tcp"):
         #
         # Path limits protect their paths only (B521): the rest of the object

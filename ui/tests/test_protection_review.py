@@ -136,6 +136,18 @@ class WhatCountsAsWeaker(unittest.TestCase):
         )
         self.assertEqual(marks("  mode: block\n  virtual_patching: block\n", offered=True), ())
 
+    def test_whoever_the_waf_only_logs_is_a_mark_while_it_blocks_the_rest(self) -> None:
+        def marked(mode: str) -> bool:
+            document = GUARDED.replace(
+                "  mode: block\n", f"  mode: {mode}\n  log_only_from: [office]\n"
+            )
+            return "waf-log-only-from" in weaknesses(
+                load_proxy("shop", document.encode()), waf_offered=True
+            )
+
+        self.assertTrue(marked("block"))
+        self.assertFalse(marked("log"))
+
     def test_a_guarded_site_has_none_and_everywhere_is_not_one(self) -> None:
         """B521: where an object is reachable from is shown, not counted."""
 

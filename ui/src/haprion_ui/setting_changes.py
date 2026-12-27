@@ -122,6 +122,7 @@ PAIRS: dict[str, tuple[str, str, str]] = {
     "deny_path_lists": ("deny_paths", "Denied paths", "None"),
     "block_exempt_from": ("block_exempt_ranges", "Never blocked", "Nobody"),
     "maintenance_through_from": ("maintenance_through_ranges", "Let through", "Nobody"),
+    "waf_log_only_from": ("waf_log_only_ranges", "WAF logs only from", "Nobody"),
 }
 SECOND_OF_A_PAIR = {second for second, _label, _none in PAIRS.values()}
 #
@@ -216,6 +217,7 @@ WHILE: dict[str, Callable[[Form], bool]] = {
     "waf_application": _crs,
     "waf_engine_error": _engines_block,
     "waf_large_bodies": _engines,
+    "waf_log_only_from": _engines_block,
     "backend_tls_policy": lambda pool: bool(pool["backend_tls"]),
     "backend_tls_ca": lambda pool: pool["backend_tls"] == "ca",
     "health_path": _HTTP_CHECK,
@@ -397,6 +399,11 @@ WEAKER: dict[str, Callable[[Form, Form], bool]] = {
     ),
     "waf_application": lambda old, new: (
         new["waf_mode"] == "block" and not old["waf_application"] and bool(new["waf_application"])
+    ),
+    "waf_log_only_from": lambda old, new: (
+        _engines_block(old)
+        and _engines_block(new)
+        and _lost(_pair(new, "waf_log_only_from"), _pair(old, "waf_log_only_from"))
     ),
     "waf_exceptions": _more_exceptions("waf_exceptions", "waf_mode"),
     "waf_patch_exceptions": _more_exceptions("waf_patch_exceptions", "waf_patching"),

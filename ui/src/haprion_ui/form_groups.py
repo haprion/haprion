@@ -222,8 +222,12 @@ def _waf(form: Mapping[str, Any]) -> str:
     if crs is None and patching is None:
         return _joined(["Off", exceptions], "Off")
     said = [f"Virtual patching {patching}"] if patching else []
+    spared = ""
+    if "block" in (_text(form, "waf_mode"), _text(form, "waf_patching")):
+        who = _who(form, "waf_log_only_from", "waf_log_only_ranges")
+        spared = f"{who} only logged" if who else ""
     if crs is None:
-        return _joined([*said, "CRS off", exceptions], "")
+        return _joined([*said, "CRS off", exceptions, spared], "")
     observe = _text(form, "waf_observe")
     return _joined(
         [
@@ -232,6 +236,7 @@ def _waf(form: Mapping[str, Any]) -> str:
             f"observing {observe}" if observe else "",
             WAF_APPLICATIONS.get(_text(form, "waf_application"), ""),
             exceptions,
+            spared,
         ],
         "",
     )
@@ -431,6 +436,8 @@ GROUPS: Mapping[str, FormGroup] = {
             "waf_application",
             "waf_engine_error",
             "waf_large_bodies",
+            "waf_log_only_from",
+            "waf_log_only_ranges",
         ),
         _waf,
         _waf_badges,

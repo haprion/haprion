@@ -72,7 +72,7 @@ from haprion_ui import (
 from haprion_ui import editor as editor_module
 from haprion_ui import preview as preview_module
 from haprion_ui import probe as probe_module
-from haprion_ui.access import current_session, forbidden_page
+from haprion_ui.access import client_address, current_session, forbidden_page
 from haprion_ui.cluster_identity import accent_index
 from haprion_ui.cluster_settings_page import FormProblem
 from haprion_ui.config import Config
@@ -634,6 +634,11 @@ DUPLICATE_EMPTIED = (
     "waf_exceptions",
     "waf_patch_exceptions",
     "waf_large_bodies",
+    #
+    # Whoever is tuning the original's WAF is not tuning the copy's.
+    #
+    "waf_log_only_from",
+    "waf_log_only_ranges",
 )
 
 
@@ -642,7 +647,7 @@ def duplicated(fields: Mapping[str, object]) -> dict[str, object]:
 
     copied = dict(fields)
     for key in DUPLICATE_EMPTIED:
-        copied[key] = ""
+        copied[key] = [] if isinstance(fields.get(key), (list, tuple)) else ""
     #
     # A pool the original's advanced config wrote by hand has no servers in the
     # form; with the text left behind, the copy's pool is the form's again.
@@ -968,6 +973,11 @@ def editor_page(
             "backend_health": backend,
             "pool_health": pool_health,
             "pool_probes": pool_probes,
+            #
+            # Offered under *Log only from*: whoever tunes the WAF is most
+            # often the one at this page.
+            #
+            "own_address": client_address(request),
             "open_group": open_group,
             "focus_field": focus_field,
             "waf_exceptions": waf.form_exceptions(
@@ -1114,6 +1124,7 @@ def _form_defaults(fields: dict[str, Any]) -> dict[str, Any]:
     values["deny_from"] = list(values.get("deny_from") or ())
     values["block_exempt_from"] = list(values.get("block_exempt_from") or ())
     values["maintenance_through_from"] = list(values.get("maintenance_through_from") or ())
+    values["waf_log_only_from"] = list(values.get("waf_log_only_from") or ())
     return values
 
 

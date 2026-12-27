@@ -2345,6 +2345,21 @@ class AcknowledgementsAcrossAGapInReading(unittest.TestCase):
         self.assertEqual(self.forgotten(self.reading(), key, certificates_read=False), set())
         self.assertEqual(self.forgotten(self.reading(), key, certificates_read=True), {key})
 
+    def test_whoever_the_waf_only_logs_is_a_row_until_the_list_is_cleared(self) -> None:
+        entries = ("office", "192.0.2.7/32", "192.0.2.8/32", "192.0.2.9/32")
+        few, many = attention.from_log_only({("alpha", "a"): entries[:1], ("alpha", "b"): entries})
+        self.assertEqual(few.message, "The WAF never blocks requests from office")
+        self.assertEqual(
+            many.message,
+            "The WAF never blocks requests from office, 192.0.2.7/32, 192.0.2.8/32 and 1 more",
+        )
+        self.assertEqual(
+            (few.severity, few.link, few.page), ("warning", "/proxies/alpha/a", "Proxies")
+        )
+        changed = attention.from_log_only({("alpha", "a"): entries[:2]})[0]
+        self.assertNotEqual(few.key, changed.key, "an acknowledged row comes back when it changes")
+        self.assertIn(few.kind, attention.READ_PER_OBJECTS)
+
     def test_a_kept_patch_exception_stays_kept_while_the_objects_are_unread(self) -> None:
         since = NOW - timedelta(days=1)
         rows = [

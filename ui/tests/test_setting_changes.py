@@ -50,6 +50,7 @@ waf:
   on_engine_error: allow
   application: wordpress
   virtual_patching: block
+  log_only_from: [office]
   exceptions:
     - {rule: 942100, paths: [/search], by: admin, at: '2026-12-01T10:00:00Z', reason: Ours,
        counter: 2}
@@ -521,6 +522,10 @@ class LessProtected(unittest.TestCase):
             "WAF engine not answering": (
                 with_(waf={**waf, "on_engine_error": "deny"}),
                 with_(waf={**waf, "on_engine_error": "allow"}),
+            ),
+            "WAF logs only from": (
+                with_(waf=waf),
+                with_(waf={**waf, "log_only_from": ["192.0.2.7"]}),
             ),
             "CRS application exceptions": (
                 with_(waf=waf),

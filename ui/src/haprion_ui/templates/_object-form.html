@@ -44,6 +44,9 @@
 {#- A field this page does not draw, handed back as it is. -#}
 {% macro carried() %}{% for name in varargs %}<input type="hidden" name="{{ name }}" value="{{ form[name] }}">{% endfor %}{% endmacro %}
 
+{#- A pair of source boxes, hidden: a value for each group, and the addresses. -#}
+{% macro carried_sources(groups, ranges) %}{% for name in form[groups] %}<input type="hidden" name="{{ groups }}" value="{{ name }}">{% endfor %}{{ carried(ranges) }}{% endmacro %}
+
 {% macro rule_card(rule, open=False, covered_by='') %}
 <details class="rule-card"{% if open %} open{% endif %} data-rule>
   <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title" data-rule-title>{{ rule.name or 'New rule' }}</span>{% if rule.mode in ('deny', 'block') %}<span class="status-badge status-badge-unknown" data-rule-badge>{{ ('Blocking ' ~ rule.block_for).strip() if rule.mode == 'block' else 'Denying' }}</span>{% else %}<span class="status-badge status-badge-warning" data-rule-badge>Logging</span>{% endif %}{% if covered_by %}<span class="status-badge status-badge-warning" data-rule-covered title="{{ covered_by }}, before it, already denies every request this rule matches">Covered</span>{% endif %}<span class="form-group-summary" data-rule-summary>{{ rule.summary }}</span></summary>
@@ -303,7 +306,7 @@
     {% if not patching_fields %}{{ carried('waf_patching') }}{% endif %}
     {% if not crs_fields %}{{ carried('waf_mode', 'waf_paranoia', 'waf_observe', 'waf_application') }}{% endif %}
     {% if not patching_fields and not crs_fields %}
-    {{ carried('waf_engine_error', 'waf_large_bodies') }}
+    {{ carried('waf_engine_error', 'waf_large_bodies') }}{{ carried_sources('waf_log_only_from', 'waf_log_only_ranges') }}
     {% else %}
     {% set crs_idle = ' field-idle' if form.waf_mode == 'off' else '' %}
     <div class="form-grid">
@@ -321,6 +324,21 @@
       {#- Both protections' (B628): what a request meets when the engine that would refuse it is silent, and the bodies too long to be read whole. -#}
       <label><span class="field-title">Engine not answering</span><select name="waf_engine_error" class="single-select{% if 'block' not in (form.waf_mode, form.waf_patching) %} field-idle{% endif %}">{% for value, label in (('allow', 'let through'), ('deny', 'refuse (503)')) %}<option value="{{ value }}"{% if form.waf_engine_error == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
       <label><span class="field-title">Large bodies on <span class="optional">(optional)</span></span><textarea name="waf_large_bodies" rows="2" placeholder="/upload"{% if form.waf_mode == 'off' and form.waf_patching == 'off' %} class="field-idle"{% endif %}>{{ form.waf_large_bodies }}</textarea><small>One path per line, for bodies over 15 kB: the first 15 kB is inspected. On other paths they are refused.</small></label>
+      {% set spare_idle = 'block' not in (form.waf_mode, form.waf_patching) %}
+      <div class="form-grid form-grid-pair log-only">
+        <label><span class="field-title">Log only from — groups <span class="optional">(optional)</span></span>
+          <select name="waf_log_only_from" multiple size="5"{% if spare_idle %} class="field-idle" tabindex="-1"{% endif %}>
+            <option value="" {% if form.waf_log_only_ranges|trim %}hidden{% elif not form.waf_log_only_from %}selected{% endif %}>Nobody</option>
+            {% for network in choices.networks %}<option value="{{ network }}"{% if network in form.waf_log_only_from %} selected{% endif %}>{{ network }}</option>{% endfor %}
+          </select>
+        </label>
+        <div class="field">
+          <label><span class="field-title">Log only from — addresses <span class="optional">(optional)</span></span><textarea name="waf_log_only_ranges" rows="5" placeholder="198.51.100.0/24&#10;203.0.113.10"{% if spare_idle %} class="field-idle" readonly tabindex="-1"{% endif %}>{{ form.waf_log_only_ranges }}</textarea></label>
+          {#- The script shows it: without one the button would do nothing. -#}
+          {% if own_address %}<button type="button" class="secondary-button" data-own-address="{{ own_address }}" hidden>Add your address, {{ own_address }}</button>{% endif %}
+        </div>
+        <small>The WAF logs requests from these addresses and never blocks them. Use it to find what an app needs allowed, then clear it.</small>
+      </div>
       {#
         What Save and publish would send, listed rather than counted, so a
         person sees which false alarms they are letting through before they
@@ -347,7 +365,7 @@
     {% endcall %}
     {% else %}
     {#- 26-12-10: every field carried, or a save without the engine offered dropped them. -#}
-    {{ carried('waf_patching', 'waf_mode', 'waf_engine_error', 'waf_paranoia', 'waf_observe', 'waf_application', 'waf_large_bodies') }}
+    {{ carried('waf_patching', 'waf_mode', 'waf_engine_error', 'waf_paranoia', 'waf_observe', 'waf_application', 'waf_large_bodies') }}{{ carried_sources('waf_log_only_from', 'waf_log_only_ranges') }}
     {% endif %}
 
     {% call group(groups.maintenance, when('protocol', groups.maintenance.protocols)) %}

@@ -47,6 +47,13 @@ PAGE = """<!doctype html>
     <option value="office">office</option>
   </select>
   <textarea name="maintenance_through_ranges"></textarea>
+  <select name="waf_mode"><option>off</option><option>log</option><option selected>block</option></select>
+  <select name="waf_log_only_from" multiple size="5">
+    <option value="" selected>Nobody</option>
+    <option value="office">office</option>
+  </select>
+  <textarea name="waf_log_only_ranges"></textarea>
+  <button type="button" data-own-address="198.51.100.7" hidden>Add</button>
 </form>"""
 
 
@@ -188,6 +195,40 @@ class TheOpenWarning(InChromium):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoggingSomebodyOnly(InChromium):
+    """*Log only from*: greyed while the WAF refuses nobody, the reader's own address one click away."""
+
+    RANGES = "textarea[name=waf_log_only_ranges]"
+    GROUPS = "select[name=waf_log_only_from]"
+
+    def test_the_reader_s_address_is_added_once_beside_what_is_there(self) -> None:
+        page = self.page()
+        add = page.locator("[data-own-address]")
+        page.fill(self.RANGES, "192.0.2.7\n")
+        self.assertTrue(add.is_visible())
+        add.click()
+        self.assertEqual(page.input_value(self.RANGES), "192.0.2.7\n198.51.100.7")
+        self.assertFalse(add.is_visible())
+        # Nobody no longer stands beside an address (B513).
+        self.assertEqual(page.eval_on_selector(self.GROUPS, "(s) => s.selectedOptions.length"), 0)
+        page.fill(self.RANGES, "")
+        self.assertTrue(add.is_visible())
+
+    def test_it_is_greyed_unless_something_blocks_and_keeps_what_it_holds(self) -> None:
+        page = self.page()
+        page.fill(self.RANGES, "192.0.2.7")
+        for mode, quiet in (("log", True), ("off", True), ("block", False)):
+            with self.subTest(mode):
+                page.select_option("select[name=waf_mode]", mode)
+                for field in (self.GROUPS, self.RANGES):
+                    found = page.eval_on_selector(
+                        field, "(f) => f.classList.contains('field-idle')"
+                    )
+                    self.assertEqual(found, quiet)
+                self.assertEqual(page.locator("[data-own-address]").is_visible(), not quiet)
+                self.assertEqual(page.input_value(self.RANGES), "192.0.2.7")
 
 
 class LettingSomebodyThroughTheMaintenancePage(InChromium):

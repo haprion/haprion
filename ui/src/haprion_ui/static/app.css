@@ -1508,6 +1508,10 @@ a.login-sso, a.login-action { display: flex; align-items: center; justify-conten
 .form-exceptions { grid-column: 1 / -1; align-self: center; margin: 0; color: var(--text-secondary); font-size: 13px; }
 .form-exceptions a { color: var(--info-text); }
 .form-exceptions-table { grid-column: 1 / -1; }
+/* A pair inside the WAF group's grid: its own row, on the same tracks, and what it is for under both boxes. */
+.form-grid .log-only { grid-column: 1 / -1; padding: 0; }
+.log-only > small { grid-column: 1 / -1; margin-top: -10px; }
+.log-only .secondary-button { align-self: flex-start; }
 .form-exception-table { table-layout: fixed; }
 .form-exception-table td { padding-top: 7px; padding-bottom: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .form-exception-table th:nth-child(1), .form-exception-table td:nth-child(1) { width: auto; }

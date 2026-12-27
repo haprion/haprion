@@ -256,6 +256,7 @@ PAGES = {
     "dns_tcp": "Proxies",
     "waf": "WAF logs",
     "patch_exception": "WAF logs",
+    "waf_log_only": "Proxies",
     "backup": "Node backups",
     "logs": "Traffic logs",
     "forwarding": "Logs & metrics",
@@ -826,6 +827,37 @@ def from_changed_patches(changed: Mapping[tuple[str, str, str], datetime]) -> li
             ).hexdigest(),
         )
         for (cluster, name, patch), since in sorted(changed.items())
+    ]
+
+
+#
+# So many addresses named in a row; the rest are a number.
+#
+MOST_SPARED = 3
+
+
+def from_log_only(spared: Mapping[tuple[str, str], Sequence[str]]) -> list[Item]:
+    """A published proxy whose WAF blocks, and only logs what somebody sends (26-12-27).
+
+    Meant for while the WAF is tuned, and nothing else says that it is still
+    there: the site works, and works for whoever left it. Whose requests they
+    are is in the variant, so an acknowledged row comes back when the list changes.
+    """
+
+    return [
+        Item(
+            kind="waf_log_only",
+            severity="warning",
+            cluster=cluster,
+            subject=name,
+            message="The WAF never blocks requests from "
+            + ", ".join(entries[:MOST_SPARED])
+            + (f" and {len(entries) - MOST_SPARED} more" if len(entries) > MOST_SPARED else ""),
+            since=None,
+            link=f"/proxies/{cluster}/{name}",
+            variant=hashlib.sha256("\n".join(sorted(entries)).encode()).hexdigest(),
+        )
+        for (cluster, name), entries in sorted(spared.items())
     ]
 
 
@@ -1998,7 +2030,7 @@ READ_PER_NODE = frozenset(
 #
 # Made from the cluster's objects reading.
 #
-READ_PER_OBJECTS = frozenset({"waf", "patch_exception"})
+READ_PER_OBJECTS = frozenset({"waf", "patch_exception", "waf_log_only"})
 
 
 def held_through_gaps(
@@ -2020,7 +2052,7 @@ def held_through_gaps(
     row out. The same holds for the certificates, which come from the manager's
     reading (`certificates_read`: it answered), and for a cluster's
     regeneration row, which comes from that cluster's own reading (D11-04), and
-    for its handwritten row (B529). A row about an object's exceptions waits for the
+    for its handwritten row (B529). A row about an object's WAF waits for the
     reading of the cluster's objects.
     """
 

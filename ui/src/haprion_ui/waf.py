@@ -449,6 +449,22 @@ def object_modes(document: str) -> tuple[str, str]:
     return str(block["mode"]), str(block.get("virtual_patching") or "off")
 
 
+def object_spares(document: str) -> bool:
+    """Whether the object's WAF blocks and only logs what somebody sends (`log_only_from`)."""
+
+    if "log_only_from" not in document:
+        return False
+    try:
+        block = canonical_waf(read_document("object", document.encode()).get("waf"))
+    except (ModelError, UnicodeError):
+        return False
+    return (
+        isinstance(block, Mapping)
+        and bool(block.get("log_only_from"))
+        and ("block" in (block["mode"], block.get("virtual_patching")))
+    )
+
+
 def describe(
     rule_id: int, rule: Any, patch: str, patches: Mapping[str, VpatchRule] | None
 ) -> tuple[str, str, str, str, tuple[str, ...]]:
@@ -515,6 +531,16 @@ class ObjectFindings:
     """The application whose rule set exceptions the object runs (B569); None for none."""
     excepted: int = 0
     """Findings counted in `judged` that a published exception covers now, so they are not listed."""
+    spares: bool = False
+    """Whether it blocks and only logs what somebody sends, so `judged` holds requests of both."""
+
+    @property
+    def verdict(self) -> str:
+        """What became of the requests in `judged`."""
+
+        if "block" not in (self.mode, self.virtual_patching):
+            return "Would have blocked"
+        return "Blocked or only logged" if self.spares else "Blocked"
 
     @property
     def application_name(self) -> str:
@@ -864,6 +890,7 @@ def build_findings(
                 observed_clients=seen_clients,
                 application=object_application(document) if mode != "off" else None,
                 excepted=excepted[(cluster, name)],
+                spares=object_spares(document),
             )
         )
     return cards

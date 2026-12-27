@@ -146,6 +146,23 @@ class WhatTheLinesSay(unittest.TestCase):
             parts(settings(text, groups=None))["Frontend"]["Access"].said, "From office"
         )
 
+    def test_a_group_is_named_everywhere_though_the_groups_are_not_read(self) -> None:
+        text = document(
+            maintenance=True,
+            maintenance_message="Back at noon",
+            maintenance_through_from=("office",),
+            waf_mode="block",
+            waf_log_only_from=("office",),
+            waf_log_only_ranges="192.0.2.7",
+        )
+        for groups in (("office",), None):
+            with self.subTest(groups=groups):
+                rows = parts(settings(text, groups=groups))["Frontend"]
+                self.assertEqual(
+                    rows["Maintenance page"].said, "Out of service · office let through"
+                )
+                self.assertTrue(rows["WAF"].said.endswith("office · 1 address only logged"))
+
     def test_each_protocol_has_the_lines_the_form_has_for_it(self) -> None:
         for protocol, port, expected in (
             (

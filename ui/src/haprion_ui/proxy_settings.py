@@ -86,13 +86,18 @@ def of(
 
 
 def _read(document: str, groups: Collection[str] | None) -> dict[str, Any] | None:
-    """The form's fields, a name among the denied sources read as the list it is."""
+    """The form's fields, a name among the addresses read as the group or the list it is."""
 
     try:
         form = preview.form_from_document(document, networks=groups or ())
         named = [
             line
-            for key in ("allow_ranges", "deny_ranges")
+            for key in (
+                "allow_ranges",
+                "deny_ranges",
+                "maintenance_through_ranges",
+                "waf_log_only_ranges",
+            )
             for line in str(form[key]).splitlines()
             if LIST_NAME.fullmatch(line)
         ]

@@ -38,7 +38,12 @@ _ONE_NAME = {
     FIELD_LABELS["waf_exceptions"]: WAF_EXCEPTIONS,
     FIELD_LABELS["waf_patch_exceptions"]: WAF_EXCEPTIONS,
 }
-_LABELS = frozenset(FIELD_LABELS.values())
+#
+# Two boxes that are one list have a name of their own.
+#
+_LABELS = frozenset(FIELD_LABELS.values()) | {
+    name for _second, name, _none in setting_changes.PAIRS.values()
+}
 
 
 def _setting(row: str) -> str:

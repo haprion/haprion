@@ -10,9 +10,11 @@ from typing import Any
 
 import yaml
 
+from haprion_ui import publish_comment
+from haprion_ui.editor import FIELD_LABELS
 from haprion_ui.pending import PendingRow
 from haprion_ui.publish_comment import MOST, suggested
-from haprion_ui.setting_changes import changed
+from haprion_ui.setting_changes import NOT_SHOWN, PAIRS, changed
 from tests.test_setting_changes import FULL, documents, places, without, written
 
 
@@ -77,6 +79,23 @@ class TheSuggestedComment(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.said(change), f"shop: {name}")
 
+    def test_a_list_of_two_boxes_is_said_by_its_own_name(self) -> None:
+        def reachable(data: dict[str, Any]) -> None:
+            data["allow_from"] = ["office", "192.0.2.7"]
+
+        def spared(data: dict[str, Any]) -> None:
+            data["waf"]["log_only_from"] = ["office", "192.0.2.7"]
+
+        for change, name in ((reachable, "Reachable from"), (spared, "WAF logs only from")):
+            with self.subTest(name=name):
+                self.assertEqual(self.said(change), f"shop: {name}")
+
+    def test_every_setting_a_change_names_has_a_word_in_the_comment(self) -> None:
+        for key in (*FIELD_LABELS, *PAIRS):
+            name = PAIRS[key][1] if key in PAIRS else FIELD_LABELS[key]
+            with self.subTest(name):
+                self.assertTrue(publish_comment._setting(name))
+
     def test_more_than_three_settings_are_counted(self) -> None:
         def several(data: dict[str, Any]) -> None:
             data["hostnames"] = ["new.example.com"]
@@ -122,17 +141,19 @@ class TheSuggestedComment(unittest.TestCase):
         self.assertEqual(suggested([], {}, {}), "")
 
     def test_no_change_says_a_value(self) -> None:
-        """Every entry of every document taken out in turn: only labels are said."""
+        """Every entry of every document taken out in turn: labels are said, and nothing else."""
 
-        from haprion_ui.editor import FIELD_LABELS
-
-        labels = {*FIELD_LABELS.values(), "WAF exceptions"}
+        labels = {*FIELD_LABELS.values(), *(name for _, name, _ in PAIRS.values())}
+        labels.add("WAF exceptions")
         for name, data in documents().items():
             whole = written(data)
             for path in places(data):
                 after = written(without(data, path))
                 said = suggested([row()], {"shop": whole}, {"shop": after})
                 rest = said.removeprefix("shop").removeprefix(": ")
+                if any(entry.setting != NOT_SHOWN for entry in changed(whole, after)):
+                    with self.subTest(document=name, path=path):
+                        self.assertTrue(rest, "a change nobody is told of")
                 rest = rest.rpartition(" and ")[0] if rest.endswith(" more") else rest
                 for setting in filter(None, rest.split(", ")):
                     with self.subTest(document=name, path=path, rows=changed(whole, after)[:2]):

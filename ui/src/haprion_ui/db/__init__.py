@@ -431,7 +431,6 @@ from haprion_ui.db.waf import (
 )
 
 __all__ = [
-    "TRAFFIC_EVENTS_BOUND",
     "ACCOUNT_FAILURE_FACTOR",
     "AUDIT_ORDER_COLUMNS",
     "AUDIT_SEARCH_WINDOW_DAYS",
@@ -457,6 +456,7 @@ __all__ = [
     "SAVED",
     "SIGN_IN_LOCKS",
     "STORED_DELTAS",
+    "TRAFFIC_EVENTS_BOUND",
     "WAF_COUNTED_PARTS",
     "WAF_FINDING_LIMIT",
     "WAF_FINDING_PATHS",
@@ -746,7 +746,6 @@ __all__ = [
     "replace_package_waiting",
     "replace_search_entries",
     "requested_by",
-    "traffic_events",
     "requeue_expired",
     "restore_jobs",
     "retention_completed",
@@ -785,6 +784,7 @@ __all__ = [
     "touch_api_token",
     "touch_cluster_list",
     "touch_session",
+    "traffic_events",
     "try_singleton_lock",
     "undo_review",
     "unlock_account",

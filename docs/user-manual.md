@@ -159,6 +159,9 @@ adds. The confirmation for the default VIP is asked when the network is saved.
 whom. One publish takes all of it, with one comment, as one version - up to 1 MiB of saved documents, which
 is a thousand or more ordinary objects (the job is called `changes_publish`).
 
+The comment is filled in with the proxies and the settings that changed, such as *shop: Hostnames, Servers*,
+and is selected when you click in it: type to write your own. It never contains a value.
+
 Sometimes a publish changes an object after your change to it was saved. Your change then holds back the
 cluster's whole list: its row says *Changed since it was saved*. *Open* takes you to the editor, which
 lists what the publish changed, field by field - before and now. Choose *Save over them* to keep your

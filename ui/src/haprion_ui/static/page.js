@@ -36,6 +36,18 @@
   });
 
   //
+  // data-select-on-focus: a field that comes filled in with a proposal. It is
+  // selected when it is reached, so what somebody types takes its place; once
+  // they have written their own, a visit leaves the text as it is.
+  //
+  document.addEventListener("focusin", (event) => {
+    const field = event.target;
+    if (field instanceof HTMLInputElement && field.hasAttribute("data-select-on-focus") && field.value === field.defaultValue) {
+      field.select();
+    }
+  });
+
+  //
   // data-keep-place: a form whose answer redirects back to this page, which
   // would otherwise arrive at its top - Protection review's Accept and Undo,
   // Back up now. The position is kept for the tab, with the path it was taken

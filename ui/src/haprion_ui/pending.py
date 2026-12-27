@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any
@@ -40,6 +40,7 @@ from haprion_ui import (
     name_takeover,
     network,
     objects,
+    publish_comment,
 )
 from haprion_ui.cluster_settings_page import FormProblem
 from haprion_ui.config import Config
@@ -134,6 +135,18 @@ class Package:
     # hold the package back (B529); empty otherwise.
     #
     handwritten: str = ""
+    #
+    # The published documents of the proxies the package changes, by name.
+    #
+    published: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def comment(self) -> str:
+        """What the publish form's comment starts as (`publish_comment`)."""
+
+        return publish_comment.suggested(
+            self.rows, self.published, self.payload.get("objects") or {}
+        )
 
     @property
     def identity(self) -> str:
@@ -544,6 +557,7 @@ def pending_package(request: Request, config: Config, cluster: str) -> Package:
         problem=problem,
         lagging=tuple(lagging),
         handwritten=f"/history/{cluster}/handwritten" if waiting is not None else "",
+        published={view.name: view.document for view in state.stored if view.name in objects},
     )
 
 

@@ -33,7 +33,7 @@ import dataclasses
 import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 from haprion import (
@@ -2175,6 +2175,7 @@ def _sources_but_denied(proxy: Proxy) -> tuple[str, ...]:
         *(source for rule in proxy.deny_rules for source in rule.sources),
         *proxy.never_blocked,
         *(proxy.maintenance.let_through if proxy.maintenance is not None else ()),
+        *(proxy.waf.log_only_from if proxy.waf is not None else ()),
     )
 
 
@@ -3813,6 +3814,7 @@ def _uses_sources(proxy: Proxy) -> bool:
         or proxy.deny_from is not None
         or any(rule.sources for rule in proxy.deny_rules)
         or (proxy.maintenance is not None and proxy.maintenance.let_through)
+        or (proxy.waf is not None and proxy.waf.sparing)
     )
 
 
@@ -4432,7 +4434,37 @@ def _waf_body_rules(waf: Waf, host: str, large: str | None) -> list[str]:
 WAF_BODY_SHORT = "{ req.body_size,sub(txn.waf_body) gt 0 }"
 
 
-def _waf_rules(proxy: Proxy, host: str) -> list[str]:
+def _waf_judged(
+    proxy: Proxy, waf: Waf, networks: Mapping[str, Sequence[str]], host: str, trusted: bool
+) -> tuple[list[str], list[tuple[str, Waf]]]:
+    """Whose requests are decided on by which settings: the condition's lines, and each with its own.
+
+    One entry, the object's, unless `log_only_from` spares somebody. Theirs are
+    then decided on exactly as on an object that only logs, so everything `log`
+    means holds for them: a match, a body cut short, an engine that does not
+    answer. The engines are asked once either way and know nothing of it.
+
+    Behind a trusted proxy, a request with no address to go by is nobody's here
+    and is refused as any other (`_client_rules`).
+    """
+
+    if not waf.sparing:
+        return [], [(host, waf)]
+    acl = _acl_name(proxy.name, "waf-log-only")
+    spared = replace(
+        waf,
+        mode="log" if waf.mode == "block" else waf.mode,
+        virtual_patching="log" if waf.virtual_patching == "block" else waf.virtual_patching,
+    )
+    return (
+        _address_acl(acl, _client_fetch(trusted), waf.sparing, networks),
+        [(f"{host} !{acl}", waf), (f"{host} {acl}", spared)],
+    )
+
+
+def _waf_rules(
+    proxy: Proxy, networks: Mapping[str, Sequence[str]], host: str, trusted: bool
+) -> list[str]:
     """Ask each engine the object uses about the request, then decide on its answer (B232).
 
     After the access rules, so what they refuse never costs an inspection,
@@ -4450,7 +4482,9 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
     if waf is None or not (waf.inspecting or waf.patching):
         return []
     acl_lines, large = _waf_large_body(proxy, waf)
+    spared, judged = _waf_judged(proxy, waf, networks, host, trusted)
     lines = [
+        *spared,
         f"    http-request wait-for-body time 1s if {host}",
         f"    http-request set-var(txn.waf_body) req.body_len if {host}",
         *acl_lines,
@@ -4464,10 +4498,10 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
         marked = f"{host} {WAF_BODY_SHORT}" + (f" {large}" if large else "")
         lines.append(f"    http-request set-header {WAF_BODY_CUT} 1 if {marked}")
     if waf.patching:
-        lines += _vpatch_rules(proxy.name, waf, host)
+        lines += _vpatch_rules(proxy.name, host, judged)
     observe: list[str] = []
     if waf.inspecting:
-        found, observe = _crs_rules(proxy.name, waf, host)
+        found, observe = _crs_rules(proxy.name, waf, host, judged)
         lines += found
     if large is not None:
         lines.append(f"    http-request del-header {WAF_BODY_CUT} if {host}")
@@ -4476,7 +4510,9 @@ def _waf_rules(proxy: Proxy, host: str) -> list[str]:
     # first, a refused body names itself whatever was logged before, and what
     # only the observed level found comes last.
     #
-    return [*lines, *_waf_body_rules(waf, host, large), *observe]
+    for whose, settings in judged:
+        lines += _waf_body_rules(settings, whose, large)
+    return [*lines, *observe]
 
 
 def _waf_client_left(engine: str) -> str:
@@ -4485,22 +4521,9 @@ def _waf_client_left(engine: str) -> str:
     return f"{{ var(txn.{engine}.error),lower,add(0) -m int {SPOE_INTERRUPT} }}"
 
 
-def _vpatch_rules(name: str, waf: Waf, host: str) -> list[str]:
-    """Virtual patching's part of `_waf_rules` (B628).
+def _vpatch_rules(name: str, host: str, judged: Sequence[tuple[str, Waf]]) -> list[str]:
+    """Virtual patching's part of `_waf_rules` (B628): the question, then the decision."""
 
-    `on_engine_error` is one choice for both engines, and it is about a
-    request nothing judged. Where the rule set blocks as well, a request
-    virtual patching did not answer for is still judged by it, so it goes on:
-    logged as unanswered, and refused only if the rule set refuses it or does
-    not answer either.
-
-    A client that left is refused by closing the connection, as `_crs_rules`
-    explains.
-    """
-
-    blocks = waf.virtual_patching == "block"
-    failed = "{ var(txn.vpatch.error) -m found }"
-    left = _waf_client_left(VPATCH_SPOE_ENGINE)
     lines = [
         f"    http-request set-var(txn.vpatch.app) str({name}) if {host}",
         #
@@ -4509,12 +4532,31 @@ def _vpatch_rules(name: str, waf: Waf, host: str) -> list[str]:
         #
         f'    http-request set-var-fmt(txn.vpatch.request) "{name}.v.%[uuid]" if {host}',
         f"    http-request send-spoe-group {VPATCH_SPOE_ENGINE} {VPATCH_SPOE_GROUP} if {host}",
-        *_verdict(
-            f"{host} {{ var(txn.vpatch.action) -m str deny }}",
-            "vpatch",
-            "deny" if blocks else "log",
-        ),
     ]
+    for whose, waf in judged:
+        lines += _vpatch_decision(waf, whose)
+    return lines
+
+
+def _vpatch_decision(waf: Waf, host: str) -> list[str]:
+    """What virtual patching's answer means for the requests `host` covers.
+
+    `on_engine_error` is one choice for both engines, and it is about a
+    request nothing judged. Where the rule set blocks as well, a request
+    virtual patching did not answer for is still judged by it, so it goes on:
+    logged as unanswered, and refused only if the rule set refuses it or does
+    not answer either.
+
+    A client that left is refused by closing the connection, as `_crs_decision`
+    explains.
+    """
+
+    blocks = waf.virtual_patching == "block"
+    failed = "{ var(txn.vpatch.error) -m found }"
+    left = _waf_client_left(VPATCH_SPOE_ENGINE)
+    lines = _verdict(
+        f"{host} {{ var(txn.vpatch.action) -m str deny }}", "vpatch", "deny" if blocks else "log"
+    )
     if blocks:
         lines += [
             f"    http-request set-var(txn.rule) str({WAF_INTERRUPTED}:deny) if {host} {left}",
@@ -4529,11 +4571,11 @@ def _vpatch_rules(name: str, waf: Waf, host: str) -> list[str]:
     return lines
 
 
-def _crs_rules(name: str, waf: Waf, host: str) -> tuple[list[str], list[str]]:
+def _crs_rules(
+    name: str, waf: Waf, host: str, judged: Sequence[tuple[str, Waf]]
+) -> tuple[list[str], list[str]]:
     """The rule set's part of `_waf_rules`, and what goes last of all: the observed level's name."""
 
-    verdict = "{ var(txn.coraza.action) -m str deny }"
-    failed = "{ var(txn.coraza.error) -m found }"
     lines = [
         f"    http-request set-var(txn.coraza.app) str({name}) if {host}",
         #
@@ -4548,7 +4590,8 @@ def _crs_rules(name: str, waf: Waf, host: str) -> tuple[list[str], list[str]]:
         f" if {host}",
         f"    http-request send-spoe-group {WAF_SPOE_ENGINE} {WAF_SPOE_GROUP} if {host}",
     ]
-    lines += _verdict(f"{host} {verdict}", "crs", "deny" if waf.mode == "block" else "log")
+    for whose, settings in judged:
+        lines += _crs_decision(settings, whose)
     observe: list[str] = []
     if waf.observe is not None:
         #
@@ -4565,6 +4608,15 @@ def _crs_rules(name: str, waf: Waf, host: str) -> tuple[list[str], list[str]]:
             "!{ var(txn.rule) -m found } { var(txn.coraza.rule_ids) -m len gt 0 } "
             "{ var(txn.coraza.anomaly_score) -m int 0 }"
         ]
+    return lines, observe
+
+
+def _crs_decision(waf: Waf, host: str) -> list[str]:
+    """What the rule set's answer means for the requests `host` covers."""
+
+    verdict = "{ var(txn.coraza.action) -m str deny }"
+    failed = "{ var(txn.coraza.error) -m found }"
+    lines = _verdict(f"{host} {verdict}", "crs", "deny" if waf.mode == "block" else "log")
     #
     # The client left before the engine answered (measured 26-11-01): one hour of
     # a photo app behind the WAF logged 477 requests as 503 `waf-engine:deny`
@@ -4628,7 +4680,7 @@ def _crs_rules(name: str, waf: Waf, host: str) -> tuple[list[str], list[str]]:
         else:
             lines += _verdict(f"{host} {left}", WAF_INTERRUPTED, "log")
         lines += _verdict(f"{host} {failed}", "waf-engine", "log")
-    return lines, observe
+    return lines
 
 
 #
@@ -4964,7 +5016,7 @@ def _frontend_rules(
 
     lines.extend(_access_rules(proxy, networks or {}, host, trusted, path_lists))
 
-    lines.extend(_waf_rules(proxy, host))
+    lines.extend(_waf_rules(proxy, networks or {}, host, trusted))
 
     lines.extend(_maintenance_rule(proxy, networks or {}, host, trusted))
 

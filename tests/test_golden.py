@@ -855,6 +855,7 @@ class EveryPlaceASourceIsNamed(unittest.TestCase):
         ("deny_rules", "deny_rules:\n  - name: a\n    mode: deny\n    source: [{}]\n", True, False),
         ("never_blocked", "never_blocked: [{}]\n", False, False),
         ("let_through", "maintenance:\n  message: Back\n  let_through: [{}]\n", True, False),
+        ("log_only_from", "waf:\n  mode: block\n  log_only_from: [{}]\n", True, False),
     )
 
     def proxy(self, written: str, entry: str) -> Proxy:

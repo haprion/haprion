@@ -1295,6 +1295,11 @@ class Waf:
     are the rule set's alone, `on_engine_error` and `large_bodies` are shared.
     A virtual patch is let through by name (`patch_exceptions`), not by
     number: the numbers change whenever the rule does.
+
+    `log_only_from` is whose requests a protection that blocks only logs
+    (26-12-27): whoever finds out what an application needs allowed uses it
+    without being stopped, while everyone else is refused as before. It lifts
+    the WAF's refusals and no other rule's.
     """
 
     mode: str = "log"
@@ -1306,6 +1311,7 @@ class Waf:
     application: str | None = None
     virtual_patching: str = "off"
     patch_exceptions: tuple[PatchException, ...] = ()
+    log_only_from: tuple[str, ...] = ()
 
     @property
     def inspecting(self) -> bool:
@@ -1321,6 +1327,11 @@ class Waf:
     def refusing(self) -> bool:
         """Whether either protection refuses what it finds, rather than logging it."""
         return "block" in (self.mode, self.virtual_patching)
+
+    @property
+    def sparing(self) -> tuple[str, ...]:
+        """Whose requests are only logged where others' are refused: nobody while nothing blocks."""
+        return self.log_only_from if self.refusing else ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -4229,6 +4240,7 @@ def _waf(value: Any, location: str) -> Waf | None:
             "large_bodies",
             "virtual_patching",
             "patch_exceptions",
+            "log_only_from",
         },
         location,
     )
@@ -4305,6 +4317,7 @@ def _waf(value: Any, location: str) -> Waf | None:
         application=None if application is None else str(application),
         virtual_patching=patching,
         patch_exceptions=patches,
+        log_only_from=_sources(data.get("log_only_from", []), f"{location}.log_only_from", "spare"),
     )
 
 

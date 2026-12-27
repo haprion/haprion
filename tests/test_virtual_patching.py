@@ -12,6 +12,7 @@ differs in the variables its rules may read, which these do not use.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import socket
@@ -62,7 +63,14 @@ OBJECTS = {
     "crsonly": "  mode: block",
     "excepted": "  mode: off\n  virtual_patching: block\n  patch_exceptions:\n"
     "    - patch: vpatch-example-1\n    - patch: vpatch-example-10\n      paths: [/a/ten]",
+    # Whoever tunes it is only logged (26-12-27); the tests reach it from two addresses.
+    "spares": "  mode: block\n  virtual_patching: block\n  log_only_from: [127.0.0.2]\n"
+    "  large_bodies: [/upload]",
+    "sparescrs": "  mode: block\n  log_only_from: [127.0.0.2]",
+    "sparesvp": "  mode: off\n  virtual_patching: block\n  log_only_from: [127.0.0.2]",
 }
+SPARED = "127.0.0.2"
+OTHER = "127.0.0.1"
 
 
 def waf_object(name: str, waf: str, web: int = 8080) -> Proxy:
@@ -79,6 +87,7 @@ class Rig(unittest.TestCase):
 
     crs = "up"
     vpatch = "up"
+    trusted: tuple[str, ...] = ()
     servers: list[ThreadingHTTPServer]
     engines: list[subprocess.Popen[bytes]]
     haproxy: subprocess.Popen[bytes]
@@ -111,6 +120,7 @@ class Rig(unittest.TestCase):
             ports={"http": cls.port},
             rule_definitions=crs.definitions(installed),
             traffic_logging=True,
+            trusted_proxies=cls.trusted,
         )
 
         def local(text: str) -> str:
@@ -206,11 +216,16 @@ class Rig(unittest.TestCase):
         name: str,
         body: bytes | None = None,
         content_type: str = behaviour.FORM,
+        *,
+        source: str = OTHER,
+        forwarded: str = "",
     ) -> tuple[int, dict[str, object]]:
-        """The status, and the traffic record of the same request."""
+        """The status, and the traffic record of the same request, sent from `source`."""
 
-        connection = HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=5, source_address=(source, 0))
         headers = {"Host": f"{name}.example.com", **behaviour.CLIENT_HEADERS}
+        if forwarded:
+            headers["X-Forwarded-For"] = forwarded
         if body is not None:
             headers["Content-Type"] = content_type
         try:
@@ -222,9 +237,18 @@ class Rig(unittest.TestCase):
         return response.status, self.record(target.partition("?")[0], name)
 
     def verdict(
-        self, target: str, name: str, body: bytes | None = None, content_type: str = behaviour.FORM
+        self,
+        target: str,
+        name: str,
+        body: bytes | None = None,
+        content_type: str = behaviour.FORM,
+        *,
+        source: str = OTHER,
+        forwarded: str = "",
     ) -> tuple[int, object]:
-        status, entry = self.ask(target, name, body, content_type)
+        status, entry = self.ask(
+            target, name, body, content_type, source=source, forwarded=forwarded
+        )
         return status, entry["rule"]
 
 
@@ -246,6 +270,42 @@ class BothEnginesAnswer(Rig):
             with self.subTest(name):
                 self.assertEqual(self.verdict(EXPLOIT, name), exploit)
                 self.assertEqual(self.verdict(behaviour.SQLI, name), sqli)
+
+    def test_whoever_is_spared_is_only_logged_and_everyone_else_refused(self) -> None:
+        padded = b"a=" + b"x" * 20000 + b"&cmd=run"
+        for name, target, body, refused, logged in (
+            ("spares", EXPLOIT, None, (403, "vpatch:deny"), "vpatch:log"),
+            ("spares", behaviour.SQLI, None, (403, "crs:deny"), "crs:log"),
+            ("spares", "/form", padded, (413, "waf-body:deny"), "waf-body:log"),
+            ("sparescrs", behaviour.SQLI, None, (403, "crs:deny"), "crs:log"),
+            ("sparesvp", EXPLOIT, None, (403, "vpatch:deny"), "vpatch:log"),
+        ):
+            with self.subTest(name, target=target):
+                self.assertEqual(self.verdict(target, name, body), refused)
+                self.assertEqual(self.verdict(target, name, body, source=SPARED), (200, logged))
+
+    def test_what_a_spared_request_matched_is_a_finding(self) -> None:
+        self.ask("/exploit/spared?cmd=run", "spares", source=SPARED)
+        self.ask(f"/spared?q={behaviour.ATTACK}", "spares", source=SPARED)
+        self.assertEqual(
+            self.found("spares", "/exploit/spared"),
+            [(0, "ARGS_GET:cmd", "run", "vpatch-example-1")],
+        )
+        self.assertIn(942100, [rule for rule, *_ in self.found("spares", "/spared")])
+
+    def test_a_spared_client_that_half_closes_is_not_refused(self) -> None:
+        """Where the object blocks, a client that left before the answer is; `log` refuses nobody."""
+
+        for number in range(10):
+            path = f"/left-{number}"
+            with socket.create_connection(
+                ("127.0.0.1", self.port), timeout=5, source_address=(SPARED, 0)
+            ) as client:
+                client.sendall(f"GET {path} HTTP/1.1\r\nHost: spares.example.com\r\n\r\n".encode())
+                client.shutdown(socket.SHUT_WR)
+                with contextlib.suppress(OSError):
+                    client.recv(200)
+            self.assertNotIn(":deny", str(self.record(path, "spares")["rule"]))
 
     def test_the_whole_chain_has_to_meet(self) -> None:
         self.assertEqual(self.verdict("/exploit?cmd=stop", "alone"), (200, ""))
@@ -313,6 +373,36 @@ class BothEnginesAnswer(Rig):
                 self.ask(f"/json/{name}", name, b'{"a": ', "application/json")
                 rules = [rule for rule, *_ in self.found(name, f"/json/{name}")]
                 self.assertEqual(rules.count(190002), 1, rules)
+
+
+class BehindATrustedProxy(Rig):
+    """Who is spared is the visitor the proxy names, never the proxy (B227)."""
+
+    trusted = ("127.0.0.3/32",)
+
+    def test_the_visitor_the_proxy_names_is_the_one_spared(self) -> None:
+        for forwarded, answer in (
+            (SPARED, (200, "crs:log")),
+            (f"192.0.2.9, {SPARED}", (200, "crs:log")),
+            # The last address is the proxy's word; what the client wrote before it is not.
+            (f"{SPARED}, 192.0.2.9", (403, "crs:deny")),
+            # No address to go by is nobody's.
+            ("", (403, "crs:deny")),
+        ):
+            with self.subTest(forwarded):
+                self.assertEqual(
+                    self.verdict(behaviour.SQLI, "spares", source="127.0.0.3", forwarded=forwarded),
+                    answer,
+                )
+
+    def test_a_header_from_anyone_else_spares_nobody(self) -> None:
+        self.assertEqual(
+            self.verdict(behaviour.SQLI, "spares", forwarded=SPARED), (403, "crs:deny")
+        )
+        self.assertEqual(
+            self.verdict(behaviour.SQLI, "spares", source=SPARED, forwarded="192.0.2.9"),
+            (200, "crs:log"),
+        )
 
 
 class VirtualPatchingIsDown(Rig):
@@ -397,6 +487,14 @@ class BothEnginesAreDown(Rig):
         self.assertEqual(self.verdict("/", "vplogs"), (503, "waf-engine:deny"))
         self.assertEqual(self.verdict("/", "looks"), (200, "waf-engine/virtual-patching:log"))
 
+    def test_whoever_is_spared_is_served_all_the_same(self) -> None:
+        for name in ("spares", "sparescrs", "sparesvp"):
+            with self.subTest(name):
+                self.assertEqual(self.verdict("/", name)[0], 503)
+                status, rule = self.verdict("/", name, source=SPARED)
+                self.assertEqual(status, 200)
+                self.assertRegex(str(rule), r"^waf-engine(/virtual-patching)?:log$")
+
 
 class WhatAnObjectMaySay(unittest.TestCase):
     def waf(self, text: str) -> Proxy:
@@ -435,6 +533,9 @@ class WhatAnObjectMaySay(unittest.TestCase):
     def test_what_is_refused(self) -> None:
         for text, said in (
             ("  virtual_patching: on", "waf.virtual_patching must be one of"),
+            ("  log_only_from: 192.0.2.7", "waf.log_only_from must list"),
+            ("  log_only_from: [0.0.0.0/0]", "may not spare an entire address family"),
+            ("  log_only_from: [office, office]", "same group or range twice"),
             ("  patch_exceptions: [{patch: 942100}]", "must be a virtual patch's name"),
             ("  patch_exceptions: [{patch: 'vpatch-a,deny'}]", "must be a virtual patch's name"),
             ("  patch_exceptions: [{patch: crowdsecurity/vpatch-a}]", "must be a virtual patch's"),
@@ -510,6 +611,23 @@ class WhatIsWritten(unittest.TestCase):
                     text.rindex("send-spoe-group"),
                     text.rindex("http-request del-header x-haprion-body-cut"),
                 )
+
+    def test_nobody_is_spared_where_nothing_is_refused(self) -> None:
+        """Then the list changes no line, so turning it on is a change only where it does something."""
+
+        for modes in (("log", "log"), ("off", "log"), ("log", "off"), ("off", "off")):
+            with self.subTest(modes):
+                plain = "  mode: '{}'\n  virtual_patching: '{}'".format(*modes)
+                spared = self.layer(f"{plain}\n  log_only_from: [192.0.2.7]")
+                self.assertEqual(spared, self.layer(plain))
+
+    def test_the_engines_are_asked_once_and_told_nothing_of_who_is_spared(self) -> None:
+        plain = "  mode: block\n  virtual_patching: block"
+        spared = self.layer(f"{plain}\n  log_only_from: [192.0.2.7]")
+        self.assertEqual(spared.waf_files, self.layer(plain).waf_files)
+        text = spared.configuration["1000-frontends.cfg"]
+        self.assertIn("    acl mgd-shop-waf-log-only src 192.0.2.7/32\n", text)
+        self.assertEqual(text.count("send-spoe-group"), 2)
 
     def test_the_rules_come_after_the_exceptions(self) -> None:
         text = self.layer(

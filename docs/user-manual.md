@@ -137,6 +137,11 @@ they were granted for the original's traffic, and the new proxy is inspected in 
 own. The WAF's mode is copied. The new proxy is saved like any other, and nothing ties it to the one it came
 from.
 
+**What a proxy is set to.** A proxy's page lists its settings in the *Stored proxy* card, under the form's own
+headings. A line in grey is something nobody has set. Click a line to open the form where it is set. When there
+is a draft or a saved change, the form opens with it, while the lines show what is published. A proxy that the
+form cannot show in full has no such list; its source is in the same card.
+
 **Which route a path takes.** *Test a path* on an http or https proxy's page answers for one path, such as
 `/api/users?limit=10`: the route it takes, the pool that route sends to, and the path that pool's server is
 given after a route strips or adds a prefix - or the redirect it answers with, or that no route takes it and

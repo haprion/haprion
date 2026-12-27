@@ -776,8 +776,15 @@
   //
   // A link into the form at one field (`?open=…&focus=…`, B517, 12): the
   // group is drawn open, and the field is brought into view and focused.
+  // Without a field it is the opened group itself (26-12-27).
   //
   const wireFocus = () => {
+    const opened = document.querySelector("form[data-open]");
+    const group = opened && opened.querySelector(`[data-group='${CSS.escape(opened.dataset.open)}']`);
+    if (group) {
+      group.scrollIntoView({ block: "start" });
+      group.querySelector("summary").focus({ preventScroll: true });
+    }
     const form = document.querySelector("form[data-focus]");
     if (!form) return;
     const field = form.querySelector(`[name='${CSS.escape(form.dataset.focus)}']:not([type=hidden])`);

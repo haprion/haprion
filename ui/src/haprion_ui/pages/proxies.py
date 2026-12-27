@@ -41,6 +41,7 @@ from haprion_ui import (
     operations,
     protection_review,
     proxies,
+    proxy_settings,
     refusals,
     server_card,
 )
@@ -428,6 +429,12 @@ def proxy_listing(
 
 
 POOL_PREFIX = re.compile(r"^pool-([1-9][0-9]{0,2})-(.+)$")
+
+
+def _opened(asked: str) -> str:
+    """The group or the route `?open=` names; a route is named by its match and path."""
+
+    return asked if asked.startswith("route:") else _known(asked, form_groups.GROUPS)
 
 
 def _known(asked: str, names: Mapping[str, object]) -> str:
@@ -882,7 +889,7 @@ def edit_object_form(request: Request, cluster: str, name: str) -> Response:
         # A group to open and a field to focus, from a link such as a
         # mark on *Protection review* (B517, 12): only names the form has.
         #
-        open_group=_known(request.query_params.get("open", ""), form_groups.GROUPS),
+        open_group=_opened(request.query_params.get("open", "")),
         focus_field=_known(request.query_params.get("focus", ""), editor_module.FIELD_LABELS),
         #
         # The card under it says which: a draft or saved changes (B257).
@@ -1293,6 +1300,21 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
         request, cluster, name, proxy, detail.published.backends if detail.published else ()
     )
     window = traffic.window
+    settings = (
+        proxy_settings.of(
+            detail.stored.document,
+            vip=" ".join(
+                (("default " if detail.vip_is_default else "") + f"VIP {detail.vip}").split()
+            )
+            + (f", {detail.vip_address}" if detail.vip_address else "")
+            if detail.vip
+            else "",
+            groups=None if described is None else [group.name for group in described.groups],
+            opened=draft.yaml if draft is not None and not draft.deleted else None,
+        )
+        if detail.stored is not None and proxy is not None
+        else None
+    )
     #
     # The addresses the object blocks, by dynamic blocking or a rule (B271, B525).
     #
@@ -1371,6 +1393,7 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
                 ),
             ),
             "draft": draft,
+            "settings": settings,
             "path_test": path_question(
                 name,
                 detail.stored.document

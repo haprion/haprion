@@ -153,7 +153,9 @@
 
 * { box-sizing: border-box; }
 
-html { min-width: 320px; background: var(--bg); }
+/* What is scrolled to stops under the header that stays (26-12-27). */
+html { min-width: 320px; background: var(--bg); scroll-padding-top: 112px; }
+@media (max-width: 900px) { html { scroll-padding-top: 146px; } }
 
 /*
  * The scrollbar is shown on every page, used or not (2026-10-05): a page short
@@ -1019,6 +1021,19 @@ a.secondary-button, a.danger-button { display: inline-flex; align-items: center;
 }
 .publication-line { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0; padding: 14px 20px 0; color: var(--muted); font-size: 12px; }
 /* Test a path (B496, 7): under the publication line, the answer on the same row while it fits. */
+/* What a proxy is set to, a line a setting (26-12-27). */
+.settings-list { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 0 32px; margin: 10px 20px 4px; }
+.settings-list section + section { margin-top: 12px; }
+.settings-list h4 { margin: 0; padding: 6px 0; color: var(--text-strong); font-size: 14px; font-weight: 680; }
+.settings-list h4 span { margin-left: 4px; color: var(--muted); font: 400 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.setting { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 31px; padding: 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text-primary); font: inherit; font-size: 13px; text-align: left; text-decoration: none; }
+.setting-name { flex: 0 0 126px; overflow: hidden; color: var(--text-secondary); font-weight: 620; text-overflow: ellipsis; text-decoration: underline transparent; text-underline-offset: 3px; }
+.setting-said { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setting.is-default .setting-said { color: var(--muted); }
+button.setting { cursor: pointer; }
+a.setting:hover .setting-name, a.setting:focus-visible .setting-name, button.setting:hover .setting-name, button.setting:focus-visible .setting-name { color: var(--text-strong); text-decoration-color: currentColor; }
+@media (max-width: 900px) { .settings-list { grid-template-columns: minmax(0, 1fr); gap: 12px; } }
+@media (max-width: 680px) { .setting { min-height: 40px; padding: 6px 0; } .setting-said { white-space: normal; } }
 .path-test { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0; padding: 10px 20px 0; }
 .path-test label { color: var(--text-secondary); font-size: 13px; }
 .path-test input { width: 260px; max-width: 100%; height: 30px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-soft); color: var(--text); font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

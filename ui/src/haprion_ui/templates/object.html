@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% from "_busy.html" import busy_badge, queue_notice %}
 {% from "_back.html" import back_button %}
+{% from "_group-badges.html" import group_badges %}
 {% block title %}{{ object.name }} — Haprion{% endblock %}
 {#- Kept current once per poll while the object blocks (B271): the card says what the nodes hold now. -#}
 {% block head_extra %}{% if live_seconds %}<meta name="haproxy-live" content="{{ live_seconds }}">{% endif %}{% endblock %}
@@ -75,6 +76,14 @@
   {% set serving = object.publication and object.publication.label == 'Serving' %}
   {% if object.publication or in_maintenance %}
   <p class="publication-line">{% if in_maintenance %}<span class="status-badge status-badge-warning">{{ maintenance_label }}</span><span>Visitors get the maintenance page{% if serving %} · {{ object.publication.detail }}{% endif %}</span>{% endif %}{% if object.publication and not (in_maintenance and serving) %}<span class="status-badge status-badge-{{ object.publication.tone }}">{{ object.publication.label }}</span><span>{{ object.publication.detail }}</span>{% endif %}</p>
+  {% endif %}
+  {#
+    What the proxy is set to (26-12-27): the form's own closed lines under the
+    form's own headings, each opening the form where it is set. A reader sees
+    the lines and opens nothing.
+  #}
+  {% if settings %}
+  <div class="settings-list">{% for column in settings.columns %}<div>{% for part in column %}<section><h4>{{ part.title }}{% if part.name %} <span>{{ part.name }}</span>{% endif %}</h4>{% for row in part.rows %}{% set tag = 'a' if editable and row.opens is not none else 'div' %}<{{ tag }} class="setting{% if row.untouched %} is-default{% endif %}"{% if tag == 'a' %} href="/proxies/{{ object.cluster }}/{{ object.name }}/edit{% if row.opens %}?{{ row.opens | urlencode }}{% endif %}"{% endif %}><span class="setting-name">{{ row.name }}</span><span class="setting-said" title="{{ row.said }}">{{ row.said }}</span>{{ group_badges(row.badges) }}</{{ tag }}>{% endfor %}</section>{% endfor %}{% if loop.last and settings.advanced_lines %}<section><h4>Advanced config</h4>{% set tag = 'button' if advanced_offered else 'div' %}<{{ tag }} class="setting"{% if advanced_offered %} type="button" data-advanced-open{% endif %}><span class="setting-name">Text</span><span class="setting-said">{{ settings.advanced_lines }} line{{ 's' if settings.advanced_lines != 1 }}</span></{{ tag }}></section>{% endif %}</div>{% endfor %}</div>
   {% endif %}
   {#
     Test a path (B496, 7): which route a path takes on the stored object and
@@ -201,6 +210,8 @@
   {% endfor %}
 </article>
 {% endif %}
+{#- What a stored proxy's own rows say already (26-12-27). -#}
+{% if not settings %}
 <article class="cluster-card {{ object.accent | accent_class }}">
   <header class="cluster-header">
     <div class="cluster-identity"><div><h3>Frontend</h3><p>{% if object.vip %}Served on the {% if object.vip_is_default %}default {% endif %}VIP <code>{{ object.vip }}</code>{% if object.vip_address %} · {{ object.vip_address }}{% endif %}, {% if object.stored and object.stored.protocol == 'dns' %}by dnsdist{% elif object.stored and object.stored.protocol == 'syslog' %}by the kernel's IPVS, with each sender's own address{% else %}through a frontend shared by every proxy on that address{% endif %}{% else %}The published frontend that carries this address, shared by every proxy on it{% endif %}</p></div></div>
@@ -225,6 +236,7 @@
   <div class="empty-state"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9h8M8 13h5"></path></svg><div><strong>No address yet</strong><span>The cluster has no network description, so there is no frontend to name</span></div></div>
   {% endif %}
 </article>
+{% endif %}
 </div>
 
 {#

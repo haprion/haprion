@@ -1,4 +1,5 @@
 {% from "_waf-finding.html" import finding_what %}
+{% from "_group-badges.html" import group_badges %}
 {#
   The object form, shared by the preview page and the editor.
 
@@ -88,8 +89,8 @@
 {% set new_rule = {'index': '__index__', 'name': '', 'mode': 'log', 'block_for': default_rule_block_for, 'path': '', 'match': 'prefix', 'methods': [], 'query': '', 'header': '', 'header_match': 'equals', 'header_value': '', 'source': '', 'negate': False, 'summary': 'No condition'} %}
 
 {% macro group(state, shown='', expanded=false) %}
-<details class="form-group"{{ shown }}{% if expanded or (open_group and open_group == state.key) %} open{% endif %}>
-  <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title">{{ state.title }}</span><span class="form-group-summary" data-group-summary title="{{ state.summary }}">{{ state.summary }}</span>{% for badge in state.badges %}{% if badge.icon == 'shield' %}<span class="status-badge status-badge-{{ badge.kind }} form-group-badge form-group-icon" role="img" aria-label="{{ badge.text }}" title="{{ badge.text }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"></path></svg></span>{% else %}<span class="status-badge status-badge-{{ badge.kind }} form-group-badge">{{ badge.text }}</span>{% endif %}{% endfor %}</summary>
+<details class="form-group"{{ shown }}{% if expanded or (open_group and open_group == state.key) %} open{% endif %} data-group="{{ state.key }}">
+  <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title">{{ state.title }}</span><span class="form-group-summary" data-group-summary title="{{ state.summary }}">{{ state.summary }}</span>{{ group_badges(state.badges) }}</summary>
   {{ caller() }}
 </details>
 {% endmacro %}
@@ -133,7 +134,7 @@
     </div>
 
     <div class="form-groups">
-    {% call group(groups.tls, when('protocol', 'https')) %}
+    {% call group(groups.tls, when('protocol', groups.tls.protocols)) %}
     <div class="form-grid">
       <label class="https-only">Specific TLS for this proxy only
         <select name="listen_tls_policy"{% if form.protocol != 'https' %} disabled{% endif %}>
@@ -152,7 +153,7 @@
     </div>
     {% endcall %}
 
-    {% call group(groups.access, when('protocol', 'http https tcp dns')) %}
+    {% call group(groups.access, when('protocol', groups.access.protocols)) %}
     <div class="form-grid form-grid-pair">
       {#
         The hint sits outside the label so its link is a link: inside one, a
@@ -223,7 +224,7 @@
     </div>
     {% endcall %}
 
-    {% call group(groups.limits, when('protocol', 'http https tcp')) %}
+    {% call group(groups.limits, when('protocol', groups.limits.protocols)) %}
     <div class="form-grid">
       <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Rate limit <span class="optional">(optional)</span></span><input name="rate_limit" value="{{ form.rate_limit }}" size="10" placeholder="100"><small>Per source address; new connections for TCP.</small></label>
       <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Rate window <span class="optional">(optional)</span></span><input name="rate_window" value="{{ form.rate_window }}" size="10" placeholder="{{ rate_window }}"><small>Such as <code>10s</code> or <code>1m</code>.</small></label>
@@ -243,7 +244,7 @@
       Dynamic blocking (B271): a trigger turns it on; the window, the time and
       the answer stand filled in. A raw port counts new connections and closes.
     #}
-    {% call group(groups.blocking, when('protocol', 'http https tcp')) %}
+    {% call group(groups.blocking, when('protocol', groups.blocking.protocols)) %}
     <div class="form-grid">
       <label{{ when('protocol', 'http https') }}><span class="field-title">Requests <span class="optional">(optional)</span></span><input name="block_requests" value="{{ form.block_requests }}" size="10" placeholder="300"><small>Per source address, in the window.</small></label>
       <label{{ when('protocol', 'http https') }}><span class="field-title">Errors <span class="optional">(optional)</span></span><input name="block_errors" value="{{ form.block_errors }}" size="10" placeholder="20"><small>4xx answers from the servers.</small></label>
@@ -296,7 +297,7 @@
     {% set patching_fields = form.waf_patching != 'off' or (patching_asked and not patching_unavailable) %}
     {% if crs_asked or patching_asked %}
     {#- Open when the WAF page sent the person here to publish an exception. -#}
-    {% call group(groups.waf, when('protocol', 'http https'), expanded=open_group == 'waf') %}
+    {% call group(groups.waf, when('protocol', groups.waf.protocols), expanded=open_group == 'waf') %}
     {% if patching_asked and patching_unavailable %}<p class="form-group-note">{{ patching_unavailable }}</p>{% endif %}
     {% if crs_asked and waf_unavailable %}<p class="form-group-note">{{ waf_unavailable }}</p>{% endif %}
     {% if not patching_fields %}{{ carried('waf_patching') }}{% endif %}
@@ -349,7 +350,7 @@
     {{ carried('waf_patching', 'waf_mode', 'waf_engine_error', 'waf_paranoia', 'waf_observe', 'waf_application', 'waf_large_bodies') }}
     {% endif %}
 
-    {% call group(groups.maintenance, when('protocol', 'http https')) %}
+    {% call group(groups.maintenance, when('protocol', groups.maintenance.protocols)) %}
     <div class="form-checks">
       <label class="check"><input type="checkbox" name="maintenance"{% if form.maintenance %} checked{% endif %}> Out of service for maintenance</label>
     </div>
@@ -407,7 +408,7 @@
     </div>
 
     <div class="form-groups">
-    {% call group(gs.connections, when('protocol', 'http https tcp dns')) %}
+    {% call group(gs.connections, when('protocol', gs.connections.protocols)) %}
     <div class="form-grid">
       {% if first %}
       <label>Source address
@@ -464,7 +465,7 @@
     {% endcall %}
 
     {% if first %}
-    {% call group(groups.headers, when('protocol', 'http https')) %}
+    {% call group(groups.headers, when('protocol', groups.headers.protocols)) %}
     <div class="form-grid">
       <label><span class="field-title">Request headers <span class="optional">(optional)</span></span><textarea name="request_headers" rows="3" placeholder="X-Tenant: acme&#10;+X-Trace: 1&#10;-X-Debug">{{ form.request_headers }}</textarea><small>One per line. <code>Name: value</code> sets, <code>+Name: value</code> adds one more, <code>-Name</code> removes.</small></label>
       <label><span class="field-title">Response headers <span class="optional">(optional)</span></span><textarea name="response_headers" rows="3" placeholder="X-Frame-Options: DENY&#10;-Server">{{ form.response_headers }}</textarea><small>Same three shapes, on the way back out.</small></label>
@@ -501,7 +502,7 @@
     </div>
 
     <div class="form-groups">
-    {% call group(gs.check, pw(pool, p, 'health_type', 'http https tcp tcp-tls ldap ldap-tls smtp smtp-tls')) %}
+    {% call group(gs.check, pw(pool, p, 'health_type', gs.check.checks)) %}
     <div class="form-grid">
       <label{{ pw(pool, p, 'health_type', 'http https') }}>Method
         <select name="{{ p }}health_method">
@@ -514,7 +515,7 @@
     </div>
     {% endcall %}
 
-    {% call group(gs.timing, pw(pool, p, 'health_type', 'http https tcp tcp-tls ldap ldap-tls smtp smtp-tls dns udp')) %}
+    {% call group(gs.timing, pw(pool, p, 'health_type', gs.timing.checks)) %}
     <div class="form-grid">
       <label><span class="field-title">Check interval <span class="optional">(optional)</span></span><input name="{{ p }}health_interval" value="{{ pool.health_interval }}" size="10" placeholder="{{ check_interval }}"></label>
       <label{{ when('protocol', 'http https tcp dns') }}><span class="field-title">Checks to rise <span class="optional">(optional)</span></span><input name="{{ p }}health_rise" value="{{ pool.health_rise }}" size="10" placeholder="{{ check_rise }}"><small>Good answers before a server is used again.</small></label>
@@ -594,7 +595,8 @@
 {% set refused = result.refused_routes if (submitted is defined and submitted and result is defined and result.problem) else () %}
 {% macro route_card(route, names, open=False, problem='') %}
 {% set redirect = route.to == 'redirect' %}
-<details class="rule-card"{% if open %} open{% endif %} data-route>
+{% set key = 'route:' ~ route.match ~ ':' ~ route.path %}
+<details class="rule-card"{% if open or (route.path and open_group == key) %} open{% endif %} data-route data-group="{{ key }}">
   <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title" data-route-title>{{ route.path or 'New route' }}</span>{% if problem %}<span class="status-badge status-badge-critical">{{ 'Redirect loop' if 'redirect loop' in problem else 'Refused' }}</span>{% endif %}<span class="form-group-summary" data-route-summary>{{ route.summary }}</span></summary>
   <div class="form-grid">
     <label><span class="field-title">Path</span><input name="route_path" value="{{ route.path }}" placeholder="/api"></label>
@@ -636,7 +638,7 @@
       #}
       {% set default_problem = result.problem_text if 0 in refused else '' %}
       {% set default_redirect = form.default_to == 'redirect' %}
-      <details class="rule-card"{% if default_problem %} open{% endif %} data-route-default>
+      <details class="rule-card"{% if default_problem or open_group == 'route:/' %} open{% endif %} data-route-default data-group="route:/">
         <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title">/</span>{% if default_problem %}<span class="status-badge status-badge-critical">Refused</span>{% endif %}<span class="form-group-summary" data-default-summary>{% set everything = 'everything else' if form.routes else 'everything' %}{% if default_redirect %}{{ everything }} · {{ form.default_status or '301' }} to {{ (form.default_location.rstrip('/') ~ '/…') if form.default_keep and form.default_location else (form.default_location or '?') }}{% else %}{{ everything }} → <span data-first-backend>{{ names['0'] or 'the first backend' }}</span>{% if form.default_server %} · as {{ form.default_server }}{% endif %}{% endif %}</span></summary>
         <div class="form-grid">
           <label><span class="field-title">Path</span><input value="/" class="field-idle" readonly tabindex="-1"></label>

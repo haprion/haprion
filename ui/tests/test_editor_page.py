@@ -1060,7 +1060,7 @@ class TheBlockCountedAgainstTheLog(EditorTestCase):
         self.assertEqual(run.call_args.args[2].dynamic_block.max_requests, 300)
         # The group it was asked in is open, and the page passes no verdict.
         self.assertRegex(
-            page, r'<details class="form-group"[^>]* open>\s*<summary>.*?Dynamic blocking'
+            page, r'<details class="form-group"[^>]* open[^>]*>\s*<summary>.*?Dynamic blocking'
         )
 
     def test_a_request_only_sent_elsewhere_is_not_counted(self) -> None:
@@ -1982,7 +1982,7 @@ class AnObjectTheFormCannotOpen(EditorTestCase):
 class ARefusedRouteOpensItsCards(EditorTestCase):
     """Review 26-12-12, K2: the cards a refusal is about, as the engine says it, not as it words it."""
 
-    OPEN = '<details class="rule-card" open data-route>'
+    OPEN = '<details class="rule-card" open data-route '
 
     def checked(self, *paths: str) -> str:
         count = len(paths)
@@ -2006,7 +2006,9 @@ class ARefusedRouteOpensItsCards(EditorTestCase):
         before, _, rest = page.partition("<template data-route-template>")
         page = before + rest.partition("</template>")[2]
         return re.findall(
-            rf"{re.escape(self.OPEN)}\s*<summary>.*?data-route-title>([^<]*)<", page, re.DOTALL
+            rf"{re.escape(self.OPEN)}[^>]*>\s*<summary>.*?data-route-title>([^<]*)<",
+            page,
+            re.DOTALL,
         )
 
     def test_a_path_chosen_twice_opens_both_cards(self) -> None:

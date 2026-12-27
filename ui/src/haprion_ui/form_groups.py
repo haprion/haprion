@@ -31,6 +31,10 @@ class FormGroup:
     fields: tuple[str, ...]
     summary: Callable[[Mapping[str, Any]], str]
     badges: Callable[[Mapping[str, Any]], tuple[Badge, ...]] = lambda _form: ()
+    protocols: str = "http https tcp dns syslog"
+    """The proxy's protocols the group means something for; the form hides it for the rest."""
+    checks: str = ""
+    """The kinds of health check it means something for, or empty where that does not matter."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +56,10 @@ class GroupState:
     badges: tuple[Badge, ...] = ()
     key: str = ""
     """The group's name in `GROUPS`, which `?open=` names it by."""
+    protocols: str = ""
+    checks: str = ""
+    untouched: bool = False
+    """Whether nothing in it is set, so the line says what holds anyway."""
 
 
 def _text(form: Mapping[str, Any], key: str) -> str:
@@ -264,10 +272,15 @@ def _connections(form: Mapping[str, Any]) -> str:
         source = _text(form, "source")
         return f"from {source}" if source else "From the VIP's own address"
     tls = {"system": "TLS, verified", "none": "TLS, not verified"}.get(
-        _text(form, "backend_tls"), "No TLS"
+        _text(form, "backend_tls"), "No TLS to the servers"
     )
     if _text(form, "backend_tls") == "ca":
         tls = f"TLS, verified against {_text(form, 'backend_tls_ca') or 'a CA'}"
+    if form.get("handwritten_pool"):
+        #
+        # The advanced config writes the pool, so what it speaks is not known here.
+        #
+        tls = "Written in the advanced config"
     policy = BACKEND_POLICIES.get(_text(form, "backend_tls_policy"), "")
     source = _text(form, "source")
     cookie = _text(form, "cookie")
@@ -345,6 +358,7 @@ GROUPS: Mapping[str, FormGroup] = {
         "TLS and HSTS",
         ("listen_tls_policy", "redirect_http", "hsts", "hsts_subdomains", "hsts_max_age"),
         _tls,
+        protocols="https",
     ),
     "access": FormGroup(
         "Access",
@@ -376,6 +390,7 @@ GROUPS: Mapping[str, FormGroup] = {
         ),
         _access,
         _access_badges,
+        protocols="http https tcp dns",
     ),
     "limits": FormGroup(
         "Limits",
@@ -391,6 +406,7 @@ GROUPS: Mapping[str, FormGroup] = {
             "limit_window",
         ),
         _limits,
+        protocols="http https tcp",
     ),
     "blocking": FormGroup(
         "Dynamic blocking",
@@ -403,6 +419,7 @@ GROUPS: Mapping[str, FormGroup] = {
             "block_status",
         ),
         _blocking,
+        protocols="http https tcp",
     ),
     "waf": FormGroup(
         "WAF",
@@ -417,6 +434,7 @@ GROUPS: Mapping[str, FormGroup] = {
         ),
         _waf,
         _waf_badges,
+        protocols="http https",
     ),
     "maintenance": FormGroup(
         #
@@ -431,6 +449,7 @@ GROUPS: Mapping[str, FormGroup] = {
             "unavailable_message",
         ),
         _maintenance,
+        protocols="http https",
     ),
     "connections": FormGroup(
         "Connections",
@@ -447,12 +466,16 @@ GROUPS: Mapping[str, FormGroup] = {
             "slow_start",
         ),
         _connections,
+        protocols="http https tcp dns",
     ),
-    "headers": FormGroup("Headers", ("request_headers", "response_headers"), _headers),
+    "headers": FormGroup(
+        "Headers", ("request_headers", "response_headers"), _headers, protocols="http https"
+    ),
     "check": FormGroup(
         "Check details",
         ("health_method", "health_port", "health_host", "health_expect_body"),
         _check,
+        checks="http https tcp tcp-tls ldap ldap-tls smtp smtp-tls",
     ),
     "timing": FormGroup(
         "Timing",
@@ -464,6 +487,7 @@ GROUPS: Mapping[str, FormGroup] = {
             "health_down_interval",
         ),
         _timing,
+        checks="http https tcp tcp-tls ldap ldap-tls smtp smtp-tls dns udp",
     ),
 }
 
@@ -531,6 +555,23 @@ POOL_GROUPS = ("connections", "check", "timing")
 CARRIED = ("advanced", "handwritten_pool", "waf_exceptions", "waf_patch_exceptions")
 
 
+def _state(name: str, form: Mapping[str, Any], key: str) -> GroupState:
+    """One group as the form has it, its closed line and whether anything in it is set."""
+
+    group = GROUPS[name]
+    summary, badges = group.summary(form), group.badges(form)
+    nothing = {"protocol": form.get("protocol", "")}
+    return GroupState(
+        title=group.title,
+        summary=summary,
+        badges=badges,
+        key=key,
+        protocols=group.protocols,
+        checks=group.checks,
+        untouched=not badges and summary == group.summary(nothing),
+    )
+
+
 def pool_groups(form: Mapping[str, Any], pool: Mapping[str, Any]) -> dict[str, GroupState]:
     """A further pool's groups and their closed lines (B578).
 
@@ -540,15 +581,7 @@ def pool_groups(form: Mapping[str, Any], pool: Mapping[str, Any]) -> dict[str, G
     """
 
     merged = {**form, **pool, "source": ""}
-    return {
-        key: GroupState(
-            title=GROUPS[key].title,
-            summary=GROUPS[key].summary(merged),
-            badges=GROUPS[key].badges(merged),
-            key=f"pool-{pool.get('key', '')}-{key}",
-        )
-        for key in POOL_GROUPS
-    }
+    return {key: _state(key, merged, f"pool-{pool.get('key', '')}-{key}") for key in POOL_GROUPS}
 
 
 def form_groups(
@@ -564,12 +597,7 @@ def form_groups(
     for a list finds it closed - one or two by name, more as a count.
     """
 
-    states = {
-        key: GroupState(
-            title=group.title, summary=group.summary(form), badges=group.badges(form), key=key
-        )
-        for key, group in GROUPS.items()
-    }
+    states = {key: _state(key, form, key) for key in GROUPS}
     chosen = [str(name) for name in form.get("deny_from", ()) or () if str(name) in blocklists]
     if chosen:
         said = (
@@ -578,7 +606,9 @@ def form_groups(
             else f"{len(chosen)} blocklists"
         )
         state = states["access"]
-        states["access"] = replace(state, summary=_joined([state.summary, said], said))
+        states["access"] = replace(
+            state, summary=_joined([state.summary, said], said), untouched=False
+        )
     if blocked:
         #
         # The count goes where the blocks come from: Dynamic blocking when it
@@ -588,5 +618,7 @@ def form_groups(
         #
         key = "access" if blocks_on_match(form) and _blocking(form) == "Off" else "blocking"
         state = states[key]
-        states[key] = replace(state, summary=f"{state.summary} · {blocked} blocked")
+        states[key] = replace(
+            state, summary=f"{state.summary} · {blocked} blocked", untouched=False
+        )
     return states

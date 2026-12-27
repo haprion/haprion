@@ -610,9 +610,9 @@ class TheEditorOffersSyslog(EditorTestCase):
         text = self.syslog_page()
 
         for hidden in (
-            r'<details class="form-group" data-show-when="protocol:http https tcp dns" hidden>'
+            r'<details class="form-group" data-show-when="protocol:http https tcp dns" hidden[^>]*>'
             r"\s*<summary>.*?Access",
-            r'<details class="form-group" data-show-when="protocol:http https tcp dns" hidden>'
+            r'<details class="form-group" data-show-when="protocol:http https tcp dns" hidden[^>]*>'
             r"\s*<summary>.*?Connections",
             r'<label data-show-when="protocol:http https tcp dns" hidden>'
             r'<span class="field-title">Checks to rise',
@@ -677,7 +677,7 @@ class TheEditorOffersSyslog(EditorTestCase):
 
         self.assertRegex(
             text,
-            r'<details class="form-group" data-show-when="health_type:http https tcp tcp-tls ldap ldap-tls smtp smtp-tls">'
+            r'<details class="form-group" data-show-when="health_type:http https tcp tcp-tls ldap ldap-tls smtp smtp-tls"[^>]*>'
             r"\s*<summary>.*?Check details",
         )
 

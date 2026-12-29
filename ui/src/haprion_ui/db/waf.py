@@ -298,7 +298,7 @@ def _from(scope: CounterScope, since: datetime) -> datetime:
 # An object renamed is logged under its old name until the nodes have the new
 # one, so its earlier names are read too (`waf_exception.names`).
 #
-_SCOPE = (
+_WAF_SCOPE = (
     "with scope as materialized ("
     "  select s.id, s.cluster, s.object, s.counter, s.rule, s.field, s.paths, s.since, "
     "         decode(s.kept_as, 'hex') as kept_as "
@@ -307,8 +307,8 @@ _SCOPE = (
     "            paths text[], since timestamptz, kept_as text)"
     ")"
 )
-_LIVE = (
-    _SCOPE + ", held as materialized ("  # noqa: S608 - literals of this file
+_WAF_LIVE = (
+    _WAF_SCOPE + ", held as materialized ("  # noqa: S608 - literals of this file
     "  select scope.id, kept.id as kept_id, kept.names "
     "    from scope join waf_exception kept "
     "      on kept.cluster = scope.cluster and kept.object = scope.object "
@@ -344,7 +344,7 @@ _LIVE = (
 )
 
 
-def _listed(scopes: Sequence[CounterScope]) -> Jsonb:
+def _listed_scopes(scopes: Sequence[CounterScope]) -> Jsonb:
     return Jsonb(
         [
             {
@@ -392,7 +392,7 @@ def waf_counted(
         return {}
     with connection.cursor() as cursor:
         cursor.execute(
-            _LIVE + ", day as ("  # noqa: S608 - literals of this file
+            _WAF_LIVE + ", day as ("  # noqa: S608 - literals of this file
             "  select id, name, counter, day, max(requests) as requests, max(last_seen) as last_seen "
             "    from (select id, name, counter, day, requests, last_seen from live join scope using (id) "
             "          union all "
@@ -413,7 +413,7 @@ def waf_counted(
             "       (select at from waf_exception_start where scope.since is null or scope.since < at) "
             "  from scope",
             {
-                "scopes": _listed(scopes),
+                "scopes": _listed_scopes(scopes),
                 "from": since,
                 "until": "infinity",
                 "most": WAF_KEPT_CLIENTS,
@@ -432,10 +432,10 @@ def waf_counted(
     }
 
 
-def _each(scopes: Sequence[CounterScope]) -> Jsonb:
+def _each_scope(scopes: Sequence[CounterScope]) -> Jsonb:
     """The scopes, two that name the same as one: a row is written once in a statement."""
 
-    return _listed(
+    return _listed_scopes(
         list({(scope.object, scope.kept_as): scope for scope in reversed(scopes)}.values())
     )
 
@@ -462,7 +462,7 @@ def waf_hold_exceptions(
 
     if not scopes:
         return
-    values = {"scopes": _each(scopes), "cluster": cluster, "published": sorted(published)}
+    values = {"scopes": _each_scope(scopes), "cluster": cluster, "published": sorted(published)}
     with connection.cursor() as cursor:
         cursor.execute(
             "update waf_exception set names = array("
@@ -472,7 +472,7 @@ def waf_hold_exceptions(
             values,
         )
         cursor.execute(
-            _SCOPE + ", heir as ("  # noqa: S608 - literals of this file
+            _WAF_SCOPE + ", heir as ("  # noqa: S608 - literals of this file
             "  select distinct on (scope.object, scope.kept_as) old.id, scope.object "
             "    from scope join waf_exception old "
             "      on old.cluster = %(cluster)s and old.scope = scope.kept_as "
@@ -491,7 +491,7 @@ def waf_hold_exceptions(
             values,
         )
         cursor.execute(
-            _SCOPE + " insert into waf_exception "  # noqa: S608 - literals of this file
+            _WAF_SCOPE + " insert into waf_exception "  # noqa: S608 - literals of this file
             "       (cluster, object, rule_id, scope, made_at) "
             "select cluster, object, rule, kept_as, since from scope "
             "    on conflict (cluster, object, scope) do nothing",
@@ -524,14 +524,14 @@ def waf_keep_counted(
     if not scopes:
         return
     values = {
-        "scopes": _each(scopes),
+        "scopes": _each_scope(scopes),
         "from": since,
         "until": until,
         "most": WAF_KEPT_CLIENTS,
     }
     with connection.cursor() as cursor:
         cursor.execute(
-            _LIVE + "insert into waf_exception_day as kept "  # noqa: S608 - literals of this file
+            _WAF_LIVE + "insert into waf_exception_day as kept "  # noqa: S608 - literals of this file
             "       (exception_id, object, counter, day, requests, last_seen) "
             "select held.kept_id, live.name, scope.counter, live.day, live.requests, live.last_seen "
             "  from live join held using (id) join scope using (id) "
@@ -542,7 +542,7 @@ def waf_keep_counted(
             values,
         )
         cursor.execute(
-            _LIVE + ", fresh as ("  # noqa: S608 - literals of this file
+            _WAF_LIVE + ", fresh as ("  # noqa: S608 - literals of this file
             "  select held.kept_id, live_client.client, "
             "         row_number() over (partition by held.kept_id order by live_client.client) "
             "           as place "

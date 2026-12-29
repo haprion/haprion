@@ -54,18 +54,28 @@
   // on, and read once by the next page: only the same page puts it back, so
   // a redirect elsewhere starts at the top as a new page should. Delegated, so
   // a redrawn form keeps it. A browser that refuses storage just starts at
-  // the top.
+  // the top. On a table it is the headings that sort it: WAF exceptions has
+  // one table per proxy, and a click far down must not lead to the first.
   //
   const PLACE = "haprion.place";
 
-  document.addEventListener("submit", (event) => {
-    const form = event.target;
-    if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-keep-place")) return;
+  const keepPlace = () => {
     try {
       sessionStorage.setItem(PLACE, JSON.stringify({ path: location.pathname, y: window.scrollY }));
     } catch (error) {
       // Storage refused: the page arrives at its top, as without this.
     }
+  };
+
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (form instanceof HTMLFormElement && form.hasAttribute("data-keep-place")) keepPlace();
+  });
+
+  document.addEventListener("click", (event) => {
+    // A click that opens another tab leaves this page where it is.
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (event.target instanceof Element && event.target.closest("table[data-keep-place] .sort-link")) keepPlace();
   });
 
   const putBack = () => {

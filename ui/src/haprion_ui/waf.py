@@ -19,6 +19,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from haprion import crs, waf_scope
+from haprion.digits import is_digits
 from haprion.generate import waf_counter_ids
 from haprion.proxy_model import (
     MAX_WAF_EXCEPTION_PATHS,
@@ -37,7 +38,7 @@ from haprion.proxy_model import (
     waf_scope_key,
 )
 
-from haprion_ui import objects
+from haprion_ui import objects, sorting
 from haprion_ui.db import WAF_KEPT_CLIENTS, CounterScope, VpatchRule, WafCounted, WafCountedPart
 from haprion_ui.preview import (
     canonical_patch_exception,
@@ -1158,6 +1159,60 @@ def by_object(
     for row in rows:
         grouped.setdefault((row.cluster, row.name), []).append(row)
     return list(grouped.items())
+
+
+def _finding_shown(row: ExceptionRow) -> tuple[str, int, int, str]:
+    """The Finding column as it reads: a virtual patch's first CVE stands in place of its kind.
+
+    A CVE by its year and number: as text 10000 came before 9999.
+    """
+
+    message = row.message.casefold()
+    if not row.cves:
+        return row.kind.casefold(), 0, 0, message
+    word, _, number = row.cves[0].partition("-")
+    year, _, serial = number.partition("-")
+    if is_digits(year) and is_digits(serial):
+        return word.casefold(), int(year), int(serial), message
+    return row.cves[0].casefold(), 0, 0, message
+
+
+def _let_through(row: ExceptionRow) -> tuple[int, int] | None:
+    """What Let through says: the marks that need somebody before every count, None for its dash."""
+
+    if row.ineffective:
+        return 2, row.requests
+    if row.patch_changed:
+        return 1, row.requests
+    return (0, row.requests) if row.counted else None
+
+
+#
+# The Exceptions tab's cards sort alike (THEME.md, Sortable tables), with a
+# cookie apart from the Requests tab's, which is on the same path. A removed
+# exception keeps its values until the publish, and so its place.
+#
+EXCEPTION_TABLE = sorting.Table(
+    columns=(
+        sorting.Column("finding", lambda row, _: _finding_shown(row)),
+        sorting.Column("where", lambda row, _: sorting.text(where(row.exception, row.name))),
+        sorting.Column("reason", lambda row, _: sorting.text(row.exception.reason)),
+        sorting.Column("through", lambda row, _: _let_through(row), descending_first=True),
+        sorting.Column(
+            "clients", lambda row, _: row.clients if row.counted else None, descending_first=True
+        ),
+        sorting.Column("seen", lambda row, _: row.last_seen, descending_first=True),
+        sorting.Column("added", lambda row, _: row.added, descending_first=True),
+    ),
+    cookie="haprion_ui_waf_exceptions_sort",
+    path="/waf",
+)
+
+
+def sorted_exceptions(rows: Iterable[ExceptionRow], sort: str) -> list[ExceptionRow]:
+    """The rows in the chosen order within each object; the cards stay where they are."""
+
+    return [row for _, card in by_object(rows) for row in EXCEPTION_TABLE.ordered(card, sort)]
 
 
 def _carried(text: str) -> list[Any]:

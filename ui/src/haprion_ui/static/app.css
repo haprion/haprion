@@ -2818,10 +2818,15 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 .exception-table th:nth-child(2), .exception-table td:nth-child(2) { width: 170px; }
 .exception-table th:nth-child(3), .exception-table td:nth-child(3) { width: 120px; }
 /* What the exception let through (B273): the count, or Not working where the rule still matched. */
-.exception-table th:nth-child(4), .exception-table td:nth-child(4) { width: 112px; text-align: right; }
-.exception-table th:nth-child(5), .exception-table td:nth-child(5) { width: 74px; text-align: right; }
+.exception-table th:nth-child(4), .exception-table td:nth-child(4) { width: 130px; text-align: right; }
+.exception-table th:nth-child(5), .exception-table td:nth-child(5) { width: 96px; text-align: right; }
 .exception-table th:nth-child(6), .exception-table td:nth-child(6) { width: 150px; }
 .exception-table th:nth-child(7), .exception-table td:nth-child(7) { width: 150px; }
+/* Finding takes what is left, which under 1280px is too little unless Where and Reason give way. */
+@media (min-width: 1050px) and (max-width: 1279px) {
+  .exception-table th:nth-child(2), .exception-table td:nth-child(2) { width: 110px; }
+  .exception-table th:nth-child(3), .exception-table td:nth-child(3) { width: 90px; }
+}
 .exception-table .inline-form { display: inline; }
 .exception-table th:nth-child(8), .exception-table td:nth-child(8) { width: 150px; text-align: right; }
 .exception-removed td:nth-child(-n+6), .exception-removed .users-date { opacity: 0.65; text-decoration: line-through; }

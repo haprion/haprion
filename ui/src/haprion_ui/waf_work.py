@@ -295,7 +295,8 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
     chosen = (selected,) if selected in clusters else tuple(clusters)
     show = shown_choice(request)
     overview = waf_overview(request, config, chosen, show=show)
-    days, exceptions = overview.days, overview.exceptions
+    sort, asked = waf.EXCEPTION_TABLE.chosen(request)
+    days, exceptions = overview.days, waf.sorted_exceptions(overview.exceptions, sort)
     findings = waf.shown_findings(overview.findings, show)
     #
     # The nodes whose journal the collector could not read: their findings are
@@ -310,7 +311,8 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
         if config.traffic_logs.enabled
         else []
     )
-    return TEMPLATES.TemplateResponse(
+    shown_cluster = selected if selected in clusters else ""
+    response = TEMPLATES.TemplateResponse(
         request,
         "waf.html",
         {
@@ -322,7 +324,7 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "view": view,
             "days": days,
             "clusters": clusters,
-            "selected_cluster": selected if selected in clusters else "",
+            "selected_cluster": shown_cluster,
             "findings": findings,
             "tab_counts": overview.tab_counts(show),
             "show": show,
@@ -339,6 +341,14 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "rows_truncated": overview.truncated,
             "uncollected": uncollected,
             "exceptions": exceptions,
+            "sorts": waf.EXCEPTION_TABLE.links(
+                sort,
+                {
+                    "view": "exceptions",
+                    **({"show": show} if show != "all" else {}),
+                    **({"cluster": shown_cluster} if shown_cluster else {}),
+                },
+            ),
             "where": waf.where,
             **_saved_notice(request, config),
             "can_write": config.management_writes and session.role == "admin",
@@ -346,6 +356,9 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
         },
         status_code=409 if problem else 200,
     )
+    if asked and view == "exceptions":
+        waf.EXCEPTION_TABLE.remember(response, sort, secure=config.session.cookie_secure)
+    return response
 
 
 def _saved_notice(request: Request, config: Config) -> dict[str, str]:

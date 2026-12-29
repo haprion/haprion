@@ -511,6 +511,12 @@ class ChangingTheObject(unittest.TestCase):
         )
 
 
+def headings(page: str) -> list[str]:
+    """The names of the headings that sort, in the order they stand."""
+
+    return re.findall(r'<a class="sort-link" [^>]*>([^<]+?) ?<', page)
+
+
 def objects(document: str) -> Any:
     result = dict(OBJECTS.result, objects=[dict(OBJECTS.result["objects"][0], document=document)])
     return [replace(OBJECTS, result=result)]
@@ -1094,10 +1100,9 @@ class ThePage(EditorTestCase):
         document = LOGGING + "  exceptions: [{rule: 920350, reason: The probe sends no Accept}]\n"
         with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(document)):
             listing = self.editor().get("/waf?view=exceptions").text
-        self.assertIn(
-            "<th>Where</th><th>Reason</th><th>Let through</th><th>Clients</th>"
-            "<th>Last seen</th><th>Added</th>",
-            listing,
+        self.assertEqual(
+            headings(listing),
+            ["Finding", "Where", "Reason", "Let through", "Clients", "Last seen", "Added"],
         )
         self.assertIn('title="The probe sends no Accept">The probe sends no Accept</td>', listing)
 
@@ -1110,8 +1115,8 @@ class ThePage(EditorTestCase):
         card = opened.split("</section>", 1)[0]
         self.assertIn("<h3>shop</h3><p>alpha</p>", card)
         self.assertIn('href="/proxies/alpha/shop/edit">Edit proxy</a>', card)
-        self.assertIn("<thead><tr><th>Finding</th><th>Where</th>", card)
-        self.assertNotIn("<th>Object</th>", listing)
+        self.assertEqual(headings(card)[:2], ["Finding", "Where"])
+        self.assertNotIn("Object", headings(listing))
         # An exception is a decision taken: its dot is grey, the severity only the hover text.
         self.assertRegex(card, r'class="status-dot status-unknown" title="\w+"')
         self.assertNotRegex(card, r"status-dot status-(critical|warning)")

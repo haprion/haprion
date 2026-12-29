@@ -126,6 +126,45 @@ class AFormThatKeepsThePlace(unittest.TestCase):
         self.assertEqual(tab.evaluate("window.scrollY"), 0)
         self.assertIsNone(tab.evaluate("sessionStorage.getItem('haprion.place')"))
 
+    def sorted_far_down(self, table: str) -> Any:
+        body = (
+            '<!doctype html><html><head><title>WAF</title><script defer src="/static/page.js"></script>'
+            f'</head><body><div style="height: 3000px">top</div><table{table}><tr><th>'
+            '<a class="sort-link" href="/waf?sort=seen">Last seen</a></th></tr></table>'
+            '<div style="height: 3000px">bottom</div></body></html>'
+        )
+        tab = self.browser.new_page(viewport={"width": 1280, "height": 800})
+        self.addCleanup(tab.close)
+        tab.route(
+            f"{ORIGIN}/static/page.js",
+            lambda route: route.fulfill(path=str(STATIC_DIRECTORY / "page.js")),
+        )
+        tab.route(
+            f"{ORIGIN}/waf*", lambda route: route.fulfill(content_type="text/html", body=body)
+        )
+        tab.goto(f"{ORIGIN}/waf")
+        tab.locator(".sort-link").scroll_into_view_if_needed()
+        return tab
+
+    def test_a_heading_of_a_table_that_asks_for_it_keeps_the_place(self) -> None:
+        for table, kept in ((" data-keep-place", True), ("", False)):
+            with self.subTest(table=table):
+                tab = self.sorted_far_down(table)
+                before = tab.evaluate("window.scrollY")
+                self.assertGreater(before, 1000)
+                with tab.expect_navigation():
+                    tab.click(".sort-link")
+                tab.wait_for_load_state("load")
+                self.assertIn("sort=seen", tab.url)
+                self.assertEqual(tab.evaluate("window.scrollY"), before if kept else 0)
+
+    def test_a_heading_opened_in_another_tab_leaves_nothing_for_this_one(self) -> None:
+        tab = self.sorted_far_down(" data-keep-place")
+        with tab.context.expect_page() as opened:
+            tab.click(".sort-link", modifiers=["ControlOrMeta"])
+        opened.value.close()
+        self.assertIsNone(tab.evaluate("sessionStorage.getItem('haprion.place')"))
+
 
 if __name__ == "__main__":
     unittest.main()

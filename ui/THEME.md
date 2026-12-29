@@ -86,8 +86,9 @@ A table that the reader may sort **sorts on every column**, not on a chosen few:
 a heading that is a link in one column and plain text in the next reads as a
 bug. One mechanism serves every such table - `sorting.Table` for the order and
 the links, `_sort.html`'s `heading` macro for the `<th>` - so Users, Proxies,
-Certificates and Traffic logs cannot drift apart. A new sortable table declares its columns
-as a `sorting.Table` beside its view code and draws its headings with the macro.
+Certificates, WAF exceptions and Traffic logs cannot drift apart. A new sortable table declares its
+columns as a `sorting.Table` beside its view code and draws its headings with the macro. Where a page
+has one table per object, one choice sorts them all and the tables keep their own order.
 
 - the default order is **the first column, in its first click's order** - A-Z
   for a table named after something, newest first for the traffic log; a row

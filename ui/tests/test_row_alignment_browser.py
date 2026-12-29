@@ -83,6 +83,38 @@ def measured(html: str, script: str, width: int = 1280) -> Any:
     return found
 
 
+class TheExceptionHeadingsHaveRoomForTheirArrow(EditorTestCase):
+    """The arrow of the chosen heading ran past Let through and Clients, and Finding was left 36px at 1050."""
+
+    def test_every_heading_at_the_narrowest_table_and_at_1280(self) -> None:
+        document = SHOP + "waf:\n  mode: log\n  exceptions:\n  - {rule: 920350}\n"
+        with (
+            mock.patch("haprion_ui.db.cluster_objects", return_value=objects(document)),
+            mock.patch("haprion_ui.db.waf_findings", return_value=[]),
+            mock.patch("haprion_ui.db.waf_verdicts", return_value={}),
+            mock.patch("haprion_ui.db.waf_observed", return_value={}),
+            mock.patch("haprion_ui.db.waf_request_count", return_value=0),
+            mock.patch("haprion_ui.db.waf_counted", return_value={}),
+        ):
+            page = self.editor().get("/waf?view=exceptions").text
+        drawn = re.sub(
+            r'(<a class="sort-link"[^>]*>[^<]+)</a>',
+            r'\1 <span aria-hidden="true">▼</span></a>',
+            page,
+        )
+        self.assertEqual(drawn.count("▼") + drawn.count("▲"), 7)
+        script = """() => Array.from(document.querySelectorAll('.exception-table th')).map((cell) => {
+          const text = document.createRange();
+          text.selectNodeContents(cell);
+          const style = getComputedStyle(cell);
+          const room = cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          return [cell.innerText, Math.round(room - text.getBoundingClientRect().width)];
+        }).filter(([, left]) => left < 0)"""
+        for width in (1050, 1280):
+            with self.subTest(width=width):
+                self.assertEqual(measured(drawn, script, width), [])
+
+
 class TheFilterRowIsOneLine(LoginTestCase):
     def test_every_field_and_both_actions_share_a_top_and_a_bottom(self) -> None:
         client = self.client()

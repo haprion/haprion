@@ -3034,11 +3034,16 @@ add to the score like the others.
 exceptions list shows *Let through*, *Clients* and *Last seen* since the exception was made, however long ago
 that is: they do not go when the traffic log's days do. Beside a count of 0, a dash under *Last seen* means nothing
 has used the exception, so it may not be needed. *Not since* and a day is for an exception made before these counts
-were kept: whether it was used earlier is not known. The engine leaves
-no trace of a check it was told to skip, so the generator writes a counter beside each exception: the rule
-itself, as the installed rule set writes it, narrowed to the exception's field and paths, logging and
-scoring nothing. It counts every request the rule would have matched there, including requests that other
-rules refuse.
+were kept: whether it was used earlier is not known.
+
+Click a heading to sort by it, and again to turn the order round. The choice applies to every proxy's table.
+*Let through* starts with the exceptions marked *Not working* or *Changed*, then the highest count. What a
+column has no value for comes last either way.
+
+The engine leaves no trace of a check it was told to skip, so the generator writes a counter beside each
+exception: the rule itself, as the installed rule set writes it, narrowed to the exception's field and paths,
+logging and scoring nothing. It counts every request the rule would have matched there, including requests
+that other rules refuse.
 
 - Up to six exceptions on the same rule in one object are counted. A seventh shows a dash until one of the
   six is removed.

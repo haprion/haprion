@@ -886,6 +886,82 @@ class TheTableOfExceptions(unittest.TestCase):
         self.assertIn("rule=942100", with_paths.edit_href)
 
 
+class TheOrderOfTheTable(unittest.TestCase):
+    """The headings sort within each object's card, by what each column shows; ties are A-Z by finding."""
+
+    BUSY = exception(field="ARGS:busy", reason="b", by="x", at="2026-10-03T08:00:00Z")
+    QUIET = exception(field="ARGS:quiet", reason="A", by="x", at="2026-10-01T08:00:00Z")
+    UNUSED = exception(field="ARGS:unused", by="x", at="2026-10-02T08:00:00Z")
+    FAILING = exception(920350, by="x", at="2026-10-04T08:00:00Z")
+    UNCOUNTED = exception(999999, by="x")
+
+    def order(self, sort: str, objects: tuple[str, ...] = ("shop",)) -> list[tuple[str, str]]:
+        text = document(self.UNCOUNTED, self.UNUSED, self.QUIET, self.FAILING, self.BUSY)
+        stored = {("alpha", name): text for name in objects}
+        seen: dict[CounterScope, WafCounted] = {}
+        for scope in waf.counter_scopes(stored, CATALOG):
+            if scope.field == "ARGS:busy":
+                seen[scope] = WafCounted(9, 1, datetime(2024, 12, 1, tzinfo=UTC))
+            elif scope.field == "ARGS:quiet":
+                seen[scope] = WafCounted(2, 2, datetime(2026, 12, 1, tzinfo=UTC))
+        failing = [
+            (*key, made)
+            for key in stored
+            for made in waf.object_exceptions(text) or ()
+            if made.rule == 920350
+        ]
+        rows = waf.build_exceptions(stored, {}, CATALOG, failing, seen)
+        names = {942100: "", 920350: "failing", 999999: "uncounted"}
+        return [
+            (row.name, names[row.exception.rule] or row.exception.field.removeprefix("ARGS:"))
+            for row in waf.sorted_exceptions(rows, sort)
+        ]
+
+    def test_each_column_by_what_it_shows(self) -> None:
+        for sort, expected in (
+            ("reason", ["quiet", "busy", "failing", "uncounted", "unused"]),
+            ("through", ["failing", "busy", "quiet", "unused", "uncounted"]),
+            ("-through", ["unused", "quiet", "busy", "failing", "uncounted"]),
+            ("clients", ["quiet", "busy", "failing", "unused", "uncounted"]),
+            ("seen", ["quiet", "busy", "failing", "uncounted", "unused"]),
+            ("-seen", ["busy", "quiet", "failing", "uncounted", "unused"]),
+            ("added", ["failing", "busy", "unused", "quiet", "uncounted"]),
+            ("-added", ["quiet", "unused", "busy", "failing", "uncounted"]),
+        ):
+            with self.subTest(sort=sort):
+                self.assertEqual([name for _, name in self.order(sort)], expected)
+
+    def test_the_cards_keep_their_order(self) -> None:
+        for sort in ("through", "-through", "-finding"):
+            with self.subTest(sort=sort):
+                self.assertEqual(
+                    [card for card, _ in self.order(sort, ("blog", "shop"))],
+                    ["blog"] * 5 + ["shop"] * 5,
+                )
+
+    def test_a_patch_sorts_by_the_cve_it_shows(self) -> None:
+        shown = [
+            waf.ExceptionRow("alpha", "shop", waf.ObjectException(rule=0), *words)
+            for words in (("Zeta", "", "last", "", False), ("Known hole", "", "x", "", False))
+        ]
+        shown.append(replace(shown[1], cves=("CVE-2026-1",)))
+        ordered = waf.sorted_exceptions(shown, "finding")
+        self.assertEqual([row.cves for row in ordered], [("CVE-2026-1",), (), ()])
+        self.assertEqual([row.kind for row in ordered], ["Known hole", "Known hole", "Zeta"])
+
+    def test_cves_sort_by_their_numbers(self) -> None:
+        row = waf.ExceptionRow(
+            "alpha", "shop", waf.ObjectException(rule=0), "Known hole", "", "x", "", False
+        )
+        rows = [
+            replace(row, cves=(f"CVE-{name}",)) for name in ("2026-10000", "2025-7", "2026-9999")
+        ]
+        self.assertEqual(
+            [shown.cves[0] for shown in waf.sorted_exceptions(rows, "finding")],
+            ["CVE-2025-7", "CVE-2026-9999", "CVE-2026-10000"],
+        )
+
+
 class TheDialogsAndTheTable(EditorTestCase):
     STORED = document(
         exception(field="ARGS:q", paths=("/b",), reason="why", **OLD),
@@ -1268,6 +1344,35 @@ class TheDialogsAndTheTable(EditorTestCase):
         # And one as old as its counts, that nothing used.
         with mock.patch("haprion_ui.db.waf_counted", return_value={first: WafCounted(0, 0, None)}):
             self.assertNotIn("Not since", self.table(stored))
+
+    def test_the_headings_sort_and_the_choice_is_remembered(self) -> None:
+        with mock.patch("haprion_ui.db.cluster_objects", return_value=objects(self.STORED)):
+            client = self.editor()
+            first = client.get("/waf?view=exceptions&cluster=alpha").text
+            self.assertIn(
+                '<th aria-sort="ascending"><a class="sort-link" '
+                'href="/waf?view=exceptions&amp;cluster=alpha&amp;sort=-finding">Finding',
+                first,
+            )
+            for column in ("where", "reason", "through", "clients", "seen", "added"):
+                self.assertIn(
+                    f'href="/waf?view=exceptions&amp;cluster=alpha&amp;sort={column}"', first
+                )
+            self.assertIn("data-keep-place", first)
+            # 942100 has a reason and 920350 none, so the kinds' order is turned round.
+            self.assertLess(first.index(">Protocol<"), first.index(">SQL injection<"))
+            client.get("/waf?view=exceptions&sort=reason")
+            for address in ("/waf?view=exceptions", "/waf?view=exceptions&sort=nosuch"):
+                again = client.get(address).text
+                self.assertLess(again.index(">SQL injection<"), again.index(">Protocol<"))
+            # The Requests tab, on the same path, keeps a choice of its own.
+            self.assertNotIn("haprion_ui_waf_sort", client.cookies)
+            self.assertEqual(client.cookies["haprion_ui_waf_exceptions_sort"], "reason")
+
+    def test_a_sort_asked_of_the_findings_is_not_remembered(self) -> None:
+        client = self.editor()
+        client.get("/waf?view=findings&sort=reason")
+        self.assertNotIn("haprion_ui_waf_exceptions_sort", client.cookies)
 
     def test_covered_is_marked_beside_the_kind_with_its_cover_in_the_hover(self) -> None:
         text = self.table(document(exception(field="ARGS:q", paths=("/a",)), exception()))

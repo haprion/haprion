@@ -15,6 +15,7 @@
 {% if saved and saved_in %}<p class="preview-notice notice-done"><span class="status-orb status-healthy" aria-hidden="true"></span>Saved for <a href="/proxies/{{ saved_in | urlencode }}/{{ saved | urlencode }}/edit?open=waf">{{ saved }}</a>, not published yet. Publish it on <a href="/history">Versions</a>, or with Publish &amp; deploy on the dashboard.{% if covered %} The exception was removed instead: the one on {{ covered }} already lets the same through.{% endif %}</p>{% endif %}
 
 {% from "_waf-finding.html" import finding_what %}
+{% from "_sort.html" import heading %}
 
 {% if view == 'findings' %}
 {% set behind = uncollected | selectattr('waf_outcome', 'equalto', 'behind') | list %}{% set unread = uncollected | rejectattr('waf_outcome', 'equalto', 'behind') | list %}
@@ -62,7 +63,8 @@
 {#
   One card per object, as on Findings (26-10-11): an exception belongs to the
   object that carries it, and a single table over every object read as if the
-  exceptions were global. The rows arrive sorted by cluster and object.
+  exceptions were global. The rows arrive sorted by cluster and object, and
+  within each object by the chosen column: one choice for every card.
 #}
 {% for (cluster, name), rows in exceptions | groupby_object %}
 <section class="cluster-card finding-card {{ cluster | cluster_accent }}">
@@ -70,8 +72,8 @@
     <div class="cluster-identity"><div><h3>{{ name }}</h3><p>{{ cluster }}</p></div></div>
     {% if can_write %}<div class="cluster-state"><a class="secondary-button" href="/proxies/{{ cluster | urlencode }}/{{ name | urlencode }}/edit">Edit proxy</a></div>{% endif %}
   </header>
-  <div class="table-scroll"><table class="node-table exception-table">
-    <thead><tr><th>Finding</th><th>Where</th><th>Reason</th><th>Let through</th><th>Clients</th><th>Last seen</th><th>Added</th><th><span class="visually-hidden">Action</span></th></tr></thead>
+  <div class="table-scroll"><table class="node-table exception-table" data-keep-place>
+    <thead><tr>{{ heading(sorts.finding, "Finding") }}{{ heading(sorts.where, "Where") }}{{ heading(sorts.reason, "Reason") }}{{ heading(sorts.through, "Let through") }}{{ heading(sorts.clients, "Clients") }}{{ heading(sorts.seen, "Last seen") }}{{ heading(sorts.added, "Added") }}<th><span class="visually-hidden">Action</span></th></tr></thead>
     <tbody>
       {% for row in rows %}
       <tr{% if row.removed %} class="exception-removed"{% endif %}>

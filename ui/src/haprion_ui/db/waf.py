@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import hashlib
+import json
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from haprion import crs
@@ -207,10 +209,9 @@ class CounterScope:
     within what this one covers - its field where it names one, its paths where
     it names any - keeps the earlier one's matches off its row.
 
-    It is read from when the exception was made (`at`) where that is later than
-    the window, so one that was edited, merged or put in another's place
-    starts at 0. What stays is the counts' own grain: they are kept per hour,
-    so the hour it was made in counts whole.
+    It is read from when the exception was made (`at`), so one that was edited,
+    merged or put in another's place starts at 0. What stays is the counts' own
+    grain: they are kept per hour, so the hour it was made in counts whole.
     """
 
     cluster: str
@@ -220,14 +221,40 @@ class CounterScope:
     paths: tuple[str, ...]
     at: datetime | None = None
 
+    @property
+    def rule(self) -> int:
+        """The rule its counter counts for: a counter's last five digits are the rule's own (B273)."""
+
+        return WAF_RULE_FIRST + self.counter % 100_000
+
+    @property
+    def kept_as(self) -> str:
+        """What the exception is, as `waf_exception.scope` holds it (0147), in hex.
+
+        Not its counter's number: what it let through is its own whichever
+        number counted it.
+        """
+
+        what = [
+            self.rule,
+            self.field.lower(),
+            sorted(set(self.paths)),
+            self.at.astimezone(UTC).isoformat() if self.at is not None else "",
+        ]
+        return hashlib.sha256(json.dumps(what).encode()).hexdigest()
+
 
 @dataclass(frozen=True, slots=True)
 class WafCounted:
-    """What one exception's counter counted within what it covers (B273)."""
+    """What one exception let through since it was made, within what it covers (B273, B639)."""
 
     requests: int
     clients: int
     last_seen: datetime | None
+    recent: int = 0
+    """Of the requests, those in the window, which *Edit* can narrow the exception to."""
+    counted_from: datetime | None = None
+    """Where the counts begin, for one that is older than they are; None where they are whole (0147)."""
 
 
 def _counted_paths(paths: Sequence[str]) -> list[str]:
@@ -263,10 +290,98 @@ def _from(scope: CounterScope, since: datetime) -> datetime:
     return max(since, scope.at) if scope.at is not None else since
 
 
+#
+# What the hourly counts hold of each scope between two times, per UTC day and
+# the name it was logged under, and the clients behind it. One text for the
+# page, which adds it to what is kept, and for the poller, which keeps it.
+#
+# An object renamed is logged under its old name until the nodes have the new
+# one, so its earlier names are read too (`waf_exception.names`).
+#
+_SCOPE = (
+    "with scope as materialized ("
+    "  select s.id, s.cluster, s.object, s.counter, s.rule, s.field, s.paths, s.since, "
+    "         decode(s.kept_as, 'hex') as kept_as "
+    "    from jsonb_to_recordset(%(scopes)s) "
+    "      as s (id int, cluster text, object text, counter int, rule int, field text, "
+    "            paths text[], since timestamptz, kept_as text)"
+    ")"
+)
+_LIVE = (
+    _SCOPE + ", held as materialized ("  # noqa: S608 - literals of this file
+    "  select scope.id, kept.id as kept_id, kept.names "
+    "    from scope join waf_exception kept "
+    "      on kept.cluster = scope.cluster and kept.object = scope.object "
+    "     and kept.scope = scope.kept_as"
+    "), called as materialized ("
+    "  select id, object as name from scope "
+    "  union "
+    "  select held.id, earlier.name "
+    "    from held cross join unnest(held.names) as earlier (name)"
+    "), live as materialized ("
+    "  select scope.id, called.name, (p.hour at time zone 'UTC')::date as day, "
+    "         sum(p.requests)::bigint as requests, max(p.last_seen) as last_seen "
+    "    from scope join called using (id) join waf_finding_path p "
+    "      on p.cluster = scope.cluster and p.object = called.name and p.rule_id = scope.counter "
+    "     and p.hour >= date_trunc('hour', %(from)s::timestamptz, 'UTC') "
+    "     and p.hour < %(until)s::timestamptz "
+    "     and (scope.since is null or p.hour >= date_trunc('hour', scope.since, 'UTC')) "
+    "     and (scope.field = '' or lower(p.field) = lower(scope.field)) "
+    "     and (cardinality(scope.paths) = 0 or p.path ~ any(scope.paths)) "
+    "   group by 1, 2, 3"
+    "), live_client as materialized ("
+    "  select id, substr(sha256(convert_to(client, 'UTF8')), 1, 16) as client from ("
+    "  select distinct scope.id, c.client "
+    "    from scope join called using (id) join waf_finding_client c "
+    "      on c.cluster = scope.cluster and c.object = called.name and c.rule_id = scope.counter "
+    "     and c.hour >= date_trunc('hour', %(from)s::timestamptz, 'UTC') "
+    "     and c.hour < %(until)s::timestamptz "
+    "     and (scope.since is null or c.hour >= date_trunc('hour', scope.since, 'UTC')) "
+    "     and (scope.field = '' or lower(c.field) = lower(scope.field)) "
+    "     and (cardinality(scope.paths) = 0 or c.path ~ any(scope.paths)) "
+    "   where c.client <> '') as seen"
+    ") "
+)
+
+
+def _listed(scopes: Sequence[CounterScope]) -> Jsonb:
+    return Jsonb(
+        [
+            {
+                "id": index,
+                "cluster": scope.cluster,
+                "object": scope.object,
+                "counter": scope.counter,
+                "rule": scope.rule,
+                "field": scope.field,
+                "paths": _path_regexes(scope.paths) if scope.paths else [],
+                "since": scope.at.isoformat() if scope.at is not None else None,
+                "kept_as": scope.kept_as,
+            }
+            for index, scope in enumerate(scopes)
+        ]
+    )
+
+
+#
+# The clients counted per exception. Nothing removes the ones kept, and whoever
+# calls from many addresses decides how many there are, so there is an end to
+# it: a figure this large answers the question as well as a larger one.
+#
+WAF_KEPT_CLIENTS = 10_000
+
+
 def waf_counted(
-    connection: Connection[Any], *, scopes: Sequence[CounterScope], since: datetime
+    connection: Connection[Any],
+    *,
+    scopes: Sequence[CounterScope],
+    since: datetime,
 ) -> dict[CounterScope, WafCounted]:
-    """What each exception's counter counted since then, within what the exception covers.
+    """What each exception let through since it was made, within what it covers.
+
+    What is kept (0147) and what the hours since `since` hold: of a day both
+    know, the larger, as the poller keeps it. Older hours are the poller's
+    alone.
 
     A path is compared as the collector stored it, the request's own path; one
     the engine reached through normalising (`/a/./b`, an encoded letter) is
@@ -275,49 +390,174 @@ def waf_counted(
 
     if not scopes:
         return {}
-    listed = [
-        {
-            "id": index,
-            "cluster": scope.cluster,
-            "object": scope.object,
-            "counter": scope.counter,
-            "field": scope.field,
-            "paths": _path_regexes(scope.paths) if scope.paths else [],
-            "since": _from(scope, since).isoformat(),
-        }
-        for index, scope in enumerate(scopes)
-    ]
     with connection.cursor() as cursor:
         cursor.execute(
-            "with scope as ("
-            "  select * from jsonb_to_recordset(%(scopes)s) "
-            "    as s (id int, cluster text, object text, counter int, field text, paths text[],"
-            "          since timestamptz)"
+            _LIVE + ", day as ("  # noqa: S608 - literals of this file
+            "  select id, name, counter, day, max(requests) as requests, max(last_seen) as last_seen "
+            "    from (select id, name, counter, day, requests, last_seen from live join scope using (id) "
+            "          union all "
+            "          select held.id, d.object, d.counter, d.day, d.requests, d.last_seen "
+            "            from held join waf_exception_day d on d.exception_id = held.kept_id) as either "
+            "   group by id, name, counter, day"
+            "), client as ("
+            "  select id, client from live_client "
+            "  union "
+            "  select held.id, c.client "
+            "    from held join waf_exception_client c on c.exception_id = held.kept_id"
             ") "
             "select scope.id, "
-            "  (select coalesce(sum(p.requests), 0)::int from waf_finding_path p "
-            "    where p.cluster = scope.cluster and p.object = scope.object "
-            "      and p.rule_id = scope.counter and p.hour >= date_trunc('hour', scope.since, 'UTC') "
-            "      and (scope.field = '' or lower(p.field) = lower(scope.field)) "
-            "      and (cardinality(scope.paths) = 0 or p.path ~ any(scope.paths))), "
-            "  (select count(distinct nullif(c.client, ''))::int from waf_finding_client c "
-            "    where c.cluster = scope.cluster and c.object = scope.object "
-            "      and c.rule_id = scope.counter and c.hour >= date_trunc('hour', scope.since, 'UTC') "
-            "      and (scope.field = '' or lower(c.field) = lower(scope.field)) "
-            "      and (cardinality(scope.paths) = 0 or c.path ~ any(scope.paths))), "
-            "  (select max(p.last_seen) from waf_finding_path p "
-            "    where p.cluster = scope.cluster and p.object = scope.object "
-            "      and p.rule_id = scope.counter and p.hour >= date_trunc('hour', scope.since, 'UTC') "
-            "      and (scope.field = '' or lower(p.field) = lower(scope.field)) "
-            "      and (cardinality(scope.paths) = 0 or p.path ~ any(scope.paths))) "
+            "       (select coalesce(sum(requests), 0)::bigint from day where day.id = scope.id), "
+            "       (select least(count(*), %(most)s)::int from client where client.id = scope.id), "
+            "       (select max(last_seen) from day where day.id = scope.id), "
+            "       (select coalesce(sum(requests), 0)::bigint from live where live.id = scope.id), "
+            "       (select at from waf_exception_start where scope.since is null or scope.since < at) "
             "  from scope",
-            {"scopes": Jsonb(listed)},
+            {
+                "scopes": _listed(scopes),
+                "from": since,
+                "until": "infinity",
+                "most": WAF_KEPT_CLIENTS,
+            },
         )
         rows = cursor.fetchall()
     return {
-        scopes[index]: WafCounted(requests=requests, clients=clients, last_seen=last_seen)
-        for index, requests, clients, last_seen in rows
+        scopes[index]: WafCounted(
+            requests=requests,
+            clients=clients,
+            last_seen=last_seen,
+            recent=recent,
+            counted_from=counted_from,
+        )
+        for index, requests, clients, last_seen, recent, counted_from in rows
     }
+
+
+def _each(scopes: Sequence[CounterScope]) -> Jsonb:
+    """The scopes, two that name the same as one: a row is written once in a statement."""
+
+    return _listed(
+        list({(scope.object, scope.kept_as): scope for scope in reversed(scopes)}.values())
+    )
+
+
+def waf_hold_exceptions(
+    connection: Connection[Any],
+    *,
+    cluster: str,
+    scopes: Sequence[CounterScope],
+    published: Collection[str],
+) -> None:
+    """A row for each of a cluster's published exceptions, and a renamed object's rows moved (0147).
+
+    A renamed object brings its exceptions, each with the time it was made. So
+    one with no row yet, whose like has a row under a name no longer
+    `published`, is that one under its new name. A copy that was published
+    beside the original has a row of its own from then, and takes over nothing
+    when the original goes. One without a time is not moved: two objects may
+    have written the same.
+
+    An earlier name that is `published` again is another object's from then on,
+    and stays that when it goes too.
+    """
+
+    if not scopes:
+        return
+    values = {"scopes": _each(scopes), "cluster": cluster, "published": sorted(published)}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "update waf_exception set names = array("
+            "    select name from unnest(names) as earlier (name) "
+            "     where name <> all(%(published)s::text[])) "
+            " where cluster = %(cluster)s and names && %(published)s::text[]",
+            values,
+        )
+        cursor.execute(
+            _SCOPE + ", heir as ("  # noqa: S608 - literals of this file
+            "  select distinct on (scope.object, scope.kept_as) old.id, scope.object "
+            "    from scope join waf_exception old "
+            "      on old.cluster = %(cluster)s and old.scope = scope.kept_as "
+            "     and old.made_at is not null and old.object <> all(%(published)s::text[]) "
+            "   where not exists (select 1 from waf_exception own "
+            "                      where own.cluster = %(cluster)s and own.object = scope.object "
+            "                        and own.scope = scope.kept_as) "
+            "   order by scope.object, scope.kept_as, "
+            "            (select max(d.day) from waf_exception_day d where d.exception_id = old.id) "
+            "              desc nulls last, old.id desc"
+            "), one as (select distinct on (id) id, object from heir order by id, object) "
+            "update waf_exception as kept "
+            "   set object = one.object, "
+            "       names = array_append(array_remove(kept.names, kept.object), kept.object) "
+            "  from one where kept.id = one.id",
+            values,
+        )
+        cursor.execute(
+            _SCOPE + " insert into waf_exception "  # noqa: S608 - literals of this file
+            "       (cluster, object, rule_id, scope, made_at) "
+            "select cluster, object, rule, kept_as, since from scope "
+            "    on conflict (cluster, object, scope) do nothing",
+            values,
+        )
+
+
+def waf_oldest_hour(connection: Connection[Any]) -> datetime | None:
+    """The oldest hour the WAF's counts hold, of any cluster."""
+
+    with connection.cursor() as cursor:
+        cursor.execute("select min(hour) from waf_finding_path")
+        row = cursor.fetchone()
+    return row[0] if row is not None else None
+
+
+def waf_keep_counted(
+    connection: Connection[Any],
+    *,
+    scopes: Sequence[CounterScope],
+    since: datetime,
+    until: datetime,
+) -> None:
+    """Keep what the exceptions let through between two times, before its hours go (0147).
+
+    Written over with the larger figure, so it can be run at any time and any
+    number of times.
+    """
+
+    if not scopes:
+        return
+    values = {
+        "scopes": _each(scopes),
+        "from": since,
+        "until": until,
+        "most": WAF_KEPT_CLIENTS,
+    }
+    with connection.cursor() as cursor:
+        cursor.execute(
+            _LIVE + "insert into waf_exception_day as kept "  # noqa: S608 - literals of this file
+            "       (exception_id, object, counter, day, requests, last_seen) "
+            "select held.kept_id, live.name, scope.counter, live.day, live.requests, live.last_seen "
+            "  from live join held using (id) join scope using (id) "
+            "    on conflict (exception_id, object, counter, day) do update "
+            "       set requests = greatest(kept.requests, excluded.requests), "
+            "           last_seen = greatest(kept.last_seen, excluded.last_seen) "
+            "     where excluded.requests > kept.requests or excluded.last_seen > kept.last_seen",
+            values,
+        )
+        cursor.execute(
+            _LIVE + ", fresh as ("  # noqa: S608 - literals of this file
+            "  select held.kept_id, live_client.client, "
+            "         row_number() over (partition by held.kept_id order by live_client.client) "
+            "           as place "
+            "    from live_client join held using (id) "
+            "   where not exists (select 1 from waf_exception_client c "
+            "                      where c.exception_id = held.kept_id "
+            "                        and c.client = live_client.client)"
+            ") "
+            "insert into waf_exception_client (exception_id, client) "
+            "select kept_id, client from fresh "
+            " where place + (select count(*) from waf_exception_client c "
+            "                 where c.exception_id = fresh.kept_id) <= %(most)s "
+            "    on conflict do nothing",
+            values,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,7 +601,10 @@ def waf_counted_parts(
             "  select field, case when path = '//' then '/' else path end as path, "
             "         sum(requests)::bigint as n "
             "    from waf_finding_path "
-            "   where cluster = %(cluster)s and object = %(object)s and rule_id = %(counter)s "
+            "   where cluster = %(cluster)s and rule_id = %(counter)s "
+            "     and object in (select %(object)s union select unnest(names) from waf_exception "
+            "                     where cluster = %(cluster)s and object = %(object)s "
+            "                       and scope = decode(%(kept_as)s, 'hex')) "
             "     and hour >= date_trunc('hour', %(since)s, 'UTC') "
             "     and (%(field)s = '' or lower(field) = lower(%(field)s)) "
             "     and (cardinality(%(patterns)s::text[]) = 0 or path ~ any(%(patterns)s::text[])) "
@@ -383,6 +626,7 @@ def waf_counted_parts(
                 "cluster": scope.cluster,
                 "object": scope.object,
                 "counter": scope.counter,
+                "kept_as": scope.kept_as,
                 "since": _from(scope, since),
                 "field": scope.field,
                 "patterns": _path_regexes(scope.paths) if scope.paths else [],

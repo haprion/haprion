@@ -89,6 +89,8 @@ def _exception(row: ExceptionRow) -> dict[str, Any]:
             "requests": row.requests,
             "clients": row.clients,
             "last_seen": moment(row.last_seen) if row.last_seen is not None else None,
+            # Where the counts begin for an exception older than they are, else null.
+            "counted_from": moment(row.counted_from) if row.counted_from is not None else None,
         },
     }
 
@@ -140,7 +142,7 @@ def waf_exceptions(
     cluster: str,
     caller: Caller = Depends(needs("read")),  # noqa: B008
 ) -> JSONResponse:
-    """The exceptions the cluster's objects carry, with what each let through over `days`."""
+    """The exceptions the cluster's objects carry, with what each let through since it was made."""
 
     in_scope(caller, cluster)
     known_cluster(request, cluster)

@@ -9644,6 +9644,7 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
             cursor.execute("delete from waf_match where cluster = 'ct-a'")
             cursor.execute("delete from waf_finding_path where cluster = 'ct-a'")
             cursor.execute("delete from waf_finding_client where cluster = 'ct-a'")
+            cursor.execute("delete from waf_exception where cluster = 'ct-a'")
             connection.commit()
 
     def counted(self, *scopes: db.CounterScope) -> dict[db.CounterScope, db.WafCounted]:
@@ -9804,6 +9805,188 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
             [(row.field, row.requests, row.clients, row.path_count) for row in found],
             [("ARGS:redirectUri", 4, 3, 4)],
         )
+
+    def keep(self, *scopes: db.CounterScope, published: tuple[str, ...] = ("shop",)) -> None:
+        with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as connection:
+            db.waf_hold_exceptions(connection, cluster="ct-a", scopes=scopes, published=published)
+            db.waf_keep_counted(
+                connection,
+                scopes=scopes,
+                since=self.now - timedelta(days=2),
+                until=self.now + timedelta(days=2),
+            )
+            connection.commit()
+
+    def let_through(self, scope: db.CounterScope) -> db.WafCounted:
+        return self.counted(scope)[scope]
+
+    def hours_go(self) -> None:
+        """What the retention does to the counts per hour once their days are over."""
+
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            connection.execute("delete from waf_finding_path where cluster = 'ct-a'")
+            connection.execute("delete from waf_finding_client where cluster = 'ct-a'")
+            connection.commit()
+
+    def match(
+        self, path: str, client: str, *, object_: str = "shop", counter: int = 342100
+    ) -> None:
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            connection.execute(
+                "insert into waf_match (event_id, cluster, node, occurred_at, request_id, object, "
+                "rule_id, field, matched, path, client) values "
+                "(%s, 'ct-a', 'node-a', %s, %s, %s, %s, 'ARGS:q', 'x', %s, %s)",
+                (os.urandom(32), self.now, f"shop.{uuid4()}", object_, counter, path, client),
+            )
+            connection.commit()
+
+    def test_what_an_exception_let_through_outlives_its_hours(self) -> None:
+        """0147: an exception last used long ago still says how often, by how many and when."""
+
+        made = self.now - timedelta(days=800)
+        whole = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", (), made)
+        root = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", ("/",), made)
+        before = self.counted(whole, root)
+        self.assertEqual((before[whole].requests, before[whole].clients), (4, 3))
+        self.assertEqual(before[whole].recent, 4)
+
+        self.keep(whole, root)
+        # Kept and still in the hours is counted once, however often it is kept.
+        self.keep(whole, root)
+        self.assertEqual(self.counted(whole, root), before)
+
+        self.hours_go()
+        self.keep(whole, root)
+        after = self.counted(whole, root)
+        for scope in (whole, root):
+            self.assertEqual(
+                (after[scope].requests, after[scope].clients, after[scope].last_seen),
+                (before[scope].requests, before[scope].clients, before[scope].last_seen),
+            )
+            # Nothing the window holds: *Edit* has nothing to narrow it to.
+            self.assertEqual(after[scope].recent, 0)
+
+        # Used again: a client that came back is still one client.
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            connection.execute(
+                "update waf_exception_day set day = day - 700, last_seen = last_seen - "
+                "interval '700 days' where exception_id in "
+                "(select id from waf_exception where cluster = 'ct-a')"
+            )
+            connection.commit()
+        self.match("/", "192.0.2.2")
+        self.match("/", "192.0.2.99")
+        found = self.counted(whole)[whole]
+        self.assertEqual((found.requests, found.clients, found.recent), (6, 4, 2))
+        self.assertEqual(found.last_seen, self.now)
+
+    def test_a_changed_exception_starts_again_and_the_changed_back_one_does_not(self) -> None:
+        first = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", (), self.now - timedelta(days=9))
+        changed = replace(first, at=self.now + timedelta(hours=2))
+        self.keep(first)
+        self.hours_go()
+        found = self.counted(first, changed)
+        self.assertEqual((found[first].requests, found[changed].requests), (4, 0))
+        # Two that name the same are kept as one, not refused as two writes of one day.
+        self.keep(first, replace(first, field="args:q"))
+        # Its own whichever counter counts it, and however its key and paths are written.
+        self.assertEqual(replace(first, counter=442100, field="args:Q").kept_as, first.kept_as)
+        self.assertEqual(
+            replace(first, paths=("/b", "/a")).kept_as, replace(first, paths=("/a", "/b")).kept_as
+        )
+
+    def test_a_renamed_proxy_keeps_what_its_exceptions_let_through(self) -> None:
+        old = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", (), self.now - timedelta(days=9))
+        new = replace(old, object="store")
+        self.keep(old)
+        # The nodes log the old name until the rename is deployed, and the new one after: both, the same day.
+        self.keep(new, published=("store",))
+        self.match("/late", "192.0.2.50")
+        self.match("/new", "192.0.2.51", object_="store")
+        seen = self.let_through(new)
+        self.assertEqual((seen.requests, seen.clients), (6, 5))
+        self.keep(new, published=("store",))
+        self.keep(new, published=("store",))
+        self.hours_go()
+        kept = self.let_through(new)
+        self.assertEqual((kept.requests, kept.clients), (6, 5))
+        self.assertEqual(self.let_through(old).requests, 0)
+        # And back again.
+        self.keep(old)
+        self.assertEqual(self.let_through(old).requests, 6)
+
+    def test_a_name_another_proxy_has_taken_is_not_read_as_the_renamed_one_s(self) -> None:
+        old = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", (), self.now - timedelta(days=9))
+        new = replace(old, object="store")
+        self.keep(old)
+        self.keep(new, published=("store",))
+        # The name is another proxy's now, whose exception has the same counter.
+        self.match("/another", "192.0.2.60")
+        self.keep(new, published=("store", "shop"))
+        found = self.let_through(new)
+        self.assertEqual((found.requests, found.clients), (4, 3))
+        # And is not the renamed one's again when that proxy goes too.
+        self.keep(new, published=("store",))
+        found = self.let_through(new)
+        self.assertEqual((found.requests, found.clients), (4, 3))
+
+    def test_edit_offers_what_was_let_through_under_the_name_before(self) -> None:
+        old = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", (), self.now - timedelta(days=9))
+        self.keep(old)
+        before = self.parts(old)
+        new = replace(old, object="store")
+        self.keep(new, published=("store",))
+        self.assertEqual(self.parts(new), before)
+        self.assertEqual(self.let_through(new).recent, sum(count for _, _, count in before))
+
+    def test_what_two_counters_counted_the_same_day_adds_up(self) -> None:
+        first = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", (), self.now - timedelta(days=9))
+        moved = replace(first, counter=442100)
+        self.keep(first)
+        self.match("/y", "192.0.2.70", counter=442100)
+        self.keep(moved)
+        self.keep(moved)
+        found = self.let_through(moved)
+        self.assertEqual((found.requests, found.clients), (5, 4))
+
+    def test_a_copy_takes_over_nothing_when_the_original_goes(self) -> None:
+        old = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", (), self.now - timedelta(days=9))
+        copy = replace(old, object="copy")
+        self.keep(old, copy, published=("shop", "copy"))
+        self.keep(copy, published=("copy",))
+        self.assertEqual(self.let_through(copy).requests, 0)
+
+    def test_an_exception_without_a_time_is_not_moved(self) -> None:
+        old = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", ())
+        new = replace(old, object="store")
+        self.keep(old)
+        self.keep(new, published=("store",))
+        self.assertEqual(self.let_through(new).requests, 0)
+
+    def test_the_clients_counted_have_an_end_and_the_figure_does_not_fall(self) -> None:
+        scope = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", ())
+        with mock.patch("haprion_ui.db.waf.WAF_KEPT_CLIENTS", 2):
+            self.keep(scope)
+            self.keep(scope)
+            live = self.let_through(scope)
+            self.hours_go()
+            kept = self.let_through(scope)
+        self.assertEqual((live.requests, live.clients), (4, 2))
+        self.assertEqual((kept.requests, kept.clients), (4, 2))
+
+    def test_one_older_than_the_counts_says_where_they_begin(self) -> None:
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            row = connection.execute("select at from waf_exception_start").fetchone()
+        self.assertIsNotNone(row)
+        begins = (row or (self.now,))[0]
+        for made, said in (
+            (begins - timedelta(days=30), begins),
+            (None, begins),
+            (begins + timedelta(minutes=1), None),
+        ):
+            scope = db.CounterScope("ct-a", "shop", 342100, "ARGS:q", (), made)
+            with self.subTest(made=made):
+                self.assertEqual(self.let_through(scope).counted_from, said)
 
     def test_an_exception_counts_from_when_it_was_made(self) -> None:
         """P3-8: what an edited or merged exception shows starts at 0, not at the week's start."""
@@ -15649,6 +15832,10 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
     def test_a_dump_at_0145_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0146 lets two checks take one more value each; it grants nothing.
         self.restored_from("0145", grants_differ=None)
+
+    def test_a_dump_at_0146_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0147: what each WAF exception let through, written by the poller and read by the web.
+        self.restored_from("0146", grants_differ="0146 keeps no exception's counts (0147)")
 
     def test_0144_has_every_version_s_diff_fetched_again(self) -> None:
         """Those kept before it hold no documents, and a kept diff is never replaced."""

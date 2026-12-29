@@ -210,6 +210,7 @@ class TheExceptions(WafCase):
                             "requests": 5,
                             "clients": 2,
                             "last_seen": SEEN.isoformat(),
+                            "counted_from": None,
                         },
                     }
                 ],
@@ -442,12 +443,24 @@ class AnExceptionThatLetsNothingThrough(WafCase):
                 (
                     "ARGS_GET:q",
                     True,
-                    {"counted": False, "requests": 0, "clients": 0, "last_seen": None},
+                    {
+                        "counted": False,
+                        "requests": 0,
+                        "clients": 0,
+                        "last_seen": None,
+                        "counted_from": None,
+                    },
                 ),
                 (
                     "ARGS:q",
                     False,
-                    {"counted": True, "requests": 5, "clients": 2, "last_seen": SEEN.isoformat()},
+                    {
+                        "counted": True,
+                        "requests": 5,
+                        "clients": 2,
+                        "last_seen": SEEN.isoformat(),
+                        "counted_from": None,
+                    },
                 ),
             ],
         )

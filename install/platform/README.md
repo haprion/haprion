@@ -361,6 +361,10 @@ last asked for something. It is written beside the rows above, so it outlives th
 The WAF page's per-hour counts (`waf_finding_path`, `waf_finding_client`,
 revision `0054`) are kept by a trigger as matches are imported and are not
 partitioned; the timer deletes their hours before the same boundary.
+What each WAF exception let through (`waf_exception`, `waf_exception_day`, `waf_exception_client`, revision `0147`) has
+no limit in time. The poller takes it from those hours: one row per exception and day it was used, and a digest of each
+client's address, at most 10,000 per exception. The digest is for counting; trying every address finds the ones behind
+it. `waf_exception_start` says from when the counts are whole.
 
 ## Step 4 — the service
 

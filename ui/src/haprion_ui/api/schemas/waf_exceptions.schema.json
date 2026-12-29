@@ -2,11 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.com/haprion/schemas/v1/api/waf_exceptions.schema.json",
   "title": "GET /api/v1/clusters/{cluster}/waf/exceptions: result",
-  "description": "The exceptions the cluster's objects carry, with what each let through over the last days.",
+  "description": "The exceptions the cluster's objects carry, with what each let through since it was made.",
   "type": "object",
   "required": ["days", "truncated", "exceptions"],
   "properties": {
-    "days": { "type": "integer", "minimum": 1, "description": "Value. How many days back the counts reach." },
+    "days": { "type": "integer", "minimum": 1, "description": "Value. How many days back `not_working` looks. What `let_through` counts has no such limit." },
     "truncated": { "type": "boolean", "description": "Value. True where the week held more findings than not_working is read from: it is read from the newest findings of each class only, so a false there is not an answer where this is true." },
     "exceptions": {
       "type": "array",
@@ -34,13 +34,14 @@
           "not_read": { "type": ["string", "null"], "description": "Text. Why the exception lets nothing through where its rule does not read the part of the request it names, in words. Null otherwise." },
           "let_through": {
             "type": "object",
-            "description": "What the exception let through over the period.",
-            "required": ["counted", "requests", "clients", "last_seen"],
+            "description": "What the exception let through since it was made or last changed, however long ago.",
+            "required": ["counted", "requests", "clients", "last_seen", "counted_from"],
             "properties": {
               "counted": { "type": "boolean", "description": "Value. Whether the engine counts what this exception lets through; false means requests and clients are not measured, as where `not_read` is set: the exception lets nothing through." },
               "requests": { "type": "integer", "minimum": 0, "description": "Value. How many requests it let through." },
-              "clients": { "type": "integer", "minimum": 0, "description": "Value. How many clients made them." },
-              "last_seen": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When a request last passed through it; null where none did or it is not counted." }
+              "clients": { "type": "integer", "minimum": 0, "description": "Value. How many clients made them, counted to 10000." },
+              "last_seen": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. When a request last passed through it; null where none did or it is not counted." },
+              "counted_from": { "$ref": "definitions.schema.json#/$defs/nullable_timestamp", "description": "Value. Where the counts begin, for an exception made before they were kept: what it let through earlier is not known. Null where they reach back to when it was made." }
             },
             "additionalProperties": true
           }

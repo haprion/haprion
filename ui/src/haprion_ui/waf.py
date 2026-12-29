@@ -38,7 +38,7 @@ from haprion.proxy_model import (
 )
 
 from haprion_ui import objects
-from haprion_ui.db import CounterScope, VpatchRule, WafCounted, WafCountedPart
+from haprion_ui.db import WAF_KEPT_CLIENTS, CounterScope, VpatchRule, WafCounted, WafCountedPart
 from haprion_ui.preview import (
     canonical_patch_exception,
     canonical_waf,
@@ -923,6 +923,8 @@ class ExceptionRow:
     requests: int = 0
     clients: int = 0
     last_seen: datetime | None = None
+    counted_from: datetime | None = None
+    """Where the counts begin, for one older than they are (0147); None where they are whole."""
     covered_by: str = ""
     """Where another exception on the object lets through all this one does; empty for none."""
     unread: str = ""
@@ -943,6 +945,12 @@ class ExceptionRow:
     """When the virtual patch was changed, where that was after it was let through."""
 
     @property
+    def clients_shown(self) -> str:
+        """The clients, with a plus where the counting of them stopped."""
+
+        return f"{self.clients}+" if self.clients >= WAF_KEPT_CLIENTS else str(self.clients)
+
+    @property
     def added(self) -> datetime | None:
         """When it was made; the document keeps it in UTC, and the page shows it in the reader's clock."""
 
@@ -958,19 +966,21 @@ def _counters(published: Sequence[ObjectException]) -> dict[ObjectException, int
 
 
 def counter_scopes(
-    stored: Mapping[tuple[str, str], str], rules: Mapping[int, Any]
+    stored: Mapping[tuple[str, str], str], rules: Mapping[int, Any] | None = None
 ) -> list[CounterScope]:
     """What each published exception with a counter covers, for `db.waf_counted`.
 
     A counter exists where the installed rule set defines the rule and the
-    object has a slot left for it on that rule (B273).
+    object has a slot left for it on that rule (B273). Without `rules` every
+    slot is one: the poller keeps what was counted (0147), and a rule set it
+    cannot read for a moment is no reason to let a count go.
     """
 
     scopes = []
     for key in sorted(stored):
         published = object_exceptions(stored[key]) or ()
         for exception, counter in _counters(published).items():
-            if exception.rule in rules:
+            if rules is None or exception.rule in rules:
                 scopes.append(_counter_scope(key, exception, counter))
     return scopes
 
@@ -1030,7 +1040,7 @@ def build_exceptions(
     (`ineffective_exceptions`): the row the person removes or changes it from.
     And with what its counter counted within what it covers (`db.waf_counted`,
     B273): the requests the rule would have matched and the exception let
-    through.
+    through, since it was made.
     """
 
     failing = set(ineffective)
@@ -1087,6 +1097,7 @@ def build_exceptions(
                     requests=tally.requests if tally is not None else 0,
                     clients=tally.clients if tally is not None else 0,
                     last_seen=tally.last_seen if tally is not None else None,
+                    counted_from=tally.counted_from if tally is not None else None,
                     covered_by=covered.get(exception, ""),
                     unread=unread,
                     observed=level if blocking < level <= (observe or 0) else 0,
@@ -1098,7 +1109,7 @@ def build_exceptions(
                     editable=not removed
                     and not exception.patch
                     and not unread
-                    and (bool(exception.paths) or (tally is not None and tally.requests > 0)),
+                    and (bool(exception.paths) or (tally is not None and tally.recent > 0)),
                 )
             )
     return rows

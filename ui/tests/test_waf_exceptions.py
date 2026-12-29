@@ -858,7 +858,7 @@ class TheTableOfExceptions(unittest.TestCase):
         ):
             text = document(exception(942100, field, paths))
             [scope] = waf.counter_scopes({("alpha", "shop"): text}, CATALOG)
-            seen = {scope: WafCounted(4, 2, datetime(2026, 12, 18, tzinfo=UTC))}
+            seen = {scope: WafCounted(4, 2, datetime(2026, 12, 18, tzinfo=UTC), recent=3)}
             [row] = waf.build_exceptions({("alpha", "shop"): text}, {}, CATALOG, (), seen, reads)
             with self.subTest(field=field, paths=paths):
                 self.assertEqual(bool(row.unread), unread)
@@ -870,13 +870,18 @@ class TheTableOfExceptions(unittest.TestCase):
     def test_edit_is_there_where_it_has_something_to_narrow_to(self) -> None:
         text = document(exception(paths=("/a",)), exception(920350), exception(field="ARGS:q"))
         counter = CounterScope("alpha", "shop", 320350, "", ())
-        scope = {counter: WafCounted(4, 1, datetime(2026, 12, 18, tzinfo=UTC))}
+        scope = {counter: WafCounted(4, 1, datetime(2026, 12, 18, tzinfo=UTC), recent=1)}
         with_paths, counted_row, nothing_seen = self.rows(text, counted=scope)
         self.assertTrue(with_paths.editable)
         # No paths, but its counter saw requests: there is something to narrow it to.
         self.assertTrue(counted_row.editable)
         # No paths and nothing seen in the week: nothing to narrow it to.
         self.assertFalse(nothing_seen.editable)
+        # Nor where what it let through is longer ago than the paths are held (0147); it still says when.
+        long_ago = {counter: WafCounted(4, 1, datetime(2024, 12, 18, tzinfo=UTC))}
+        _, once_used, _ = self.rows(text, counted=long_ago)
+        self.assertFalse(once_used.editable)
+        self.assertEqual((once_used.requests, once_used.last_seen.year), (4, 2024))
         self.assertIn("path=%2Fa", with_paths.edit_href)
         self.assertIn("rule=942100", with_paths.edit_href)
 
@@ -1241,6 +1246,28 @@ class TheDialogsAndTheTable(EditorTestCase):
                     asked.assert_not_called()
                     client.get(self.edit_link().replace("&path=/b", "&path=/a"))
                     asked.assert_called_once()
+
+    def test_the_table_says_never_apart_from_not_since_the_counts_began(self) -> None:
+        """0147: an exception older than the counts may have been used before them."""
+
+        stored = document(exception(field="ARGS:other", **OLD), exception(920350, **OLD))
+        first, second = waf.counter_scopes({("alpha", "shop"): stored}, CATALOG)
+        begins = datetime(2026, 12, 22, 11, tzinfo=UTC)
+        seen = {
+            first: WafCounted(0, 0, None, counted_from=begins),
+            second: WafCounted(12345, 10000, datetime(2024, 12, 18, 12, tzinfo=UTC)),
+        }
+        with mock.patch("haprion_ui.db.waf_counted", return_value=seen):
+            text = self.table(stored)
+        self.assertIn("What each exception has let through since it was made.", text)
+        self.assertIn('<span class="table-empty">Not since 26-12-22</span>', text)
+        self.assertIn('title="Counted since 26-12-22 ', text)
+        self.assertIn('<span class="finding-count">12345</span>', text)
+        self.assertIn('<span class="finding-count">10000+</span>', text)
+        self.assertIn('<span class="users-date">24-12-18 ', text)
+        # And one as old as its counts, that nothing used.
+        with mock.patch("haprion_ui.db.waf_counted", return_value={first: WafCounted(0, 0, None)}):
+            self.assertNotIn("Not since", self.table(stored))
 
     def test_covered_is_marked_beside_the_kind_with_its_cover_in_the_hover(self) -> None:
         text = self.table(document(exception(field="ARGS:q", paths=("/a",)), exception()))

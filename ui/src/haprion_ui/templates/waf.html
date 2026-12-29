@@ -8,7 +8,7 @@
   every one the objects carry, who made it and when.
 #}
 <section class="page-heading waf-heading">
-  <div class="heading-title"><h1>WAF logs</h1><p class="page-lede">What the WAF engine found, last {{ days }} days.</p></div>
+  <div class="heading-title"><h1>WAF logs</h1><p class="page-lede">{% if view == 'exceptions' %}What each exception has let through since it was made.{% else %}What the WAF engine found, last {{ days }} days.{% endif %}</p></div>
 </section>
 {% include "_waf-views.html" %}
 {% if problem %}<p class="preview-notice form-problem" role="alert"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ problem }}</strong></p>{% endif %}
@@ -79,9 +79,9 @@
         <td title="{{ where(row.exception, row.name) }}">{{ where(row.exception, row.name) }}</td>
         <td{% if row.exception.reason %} title="{{ row.exception.reason }}">{{ row.exception.reason }}{% else %}><span class="table-empty">—</span>{% endif %}</td>
         {#- What the exception let through, as its counter counted it (B273); a dash where nothing counts it. -#}
-        <td>{% if row.ineffective %}<span class="status-badge status-badge-warning"{% if row.counted %} title="{{ row.requests }} let through"{% endif %}>Not working</span>{% elif row.patch_changed %}<span class="status-badge status-badge-warning" title="The patch was changed {{ row.patch_changed | shown_at }}, after it was let through">Changed</span>{% elif row.counted %}<span class="finding-count">{{ row.requests }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
-        <td>{% if row.counted %}<span class="finding-count">{{ row.clients }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
-        <td>{% if row.last_seen %}<span class="users-date">{{ row.last_seen | shown_at }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
+        <td>{% if row.ineffective %}<span class="status-badge status-badge-warning"{% if row.counted %} title="{{ row.requests }} let through"{% endif %}>Not working</span>{% elif row.patch_changed %}<span class="status-badge status-badge-warning" title="The patch was changed {{ row.patch_changed | shown_at }}, after it was let through">Changed</span>{% elif row.counted %}<span class="finding-count"{% if row.counted_from %} title="Counted since {{ row.counted_from | shown_at }}"{% endif %}>{{ row.requests }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
+        <td>{% if row.counted %}<span class="finding-count">{{ row.clients_shown }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
+        <td>{% if row.last_seen %}<span class="users-date">{{ row.last_seen | shown_at }}</span>{% elif row.counted_from %}<span class="table-empty">Not since {{ row.counted_from | shown_day }}</span>{% else %}<span class="table-empty">—</span>{% endif %}</td>
         {#- Who in the title, beside the counts (B273): the time is what a row is compared by. -#}
         <td{% if row.exception.by %} title="Added by {{ row.exception.by }}"{% endif %}><span class="users-date">{% if row.added %}{{ row.added | shown_at }}{% elif row.exception.by %}{{ row.exception.by }}{% endif %}</span>{% if row.in_draft %} <span class="finding-draft">Not published</span>{% endif %}</td>
         <td>{% if can_write or row.removed %}<div class="exception-actions">

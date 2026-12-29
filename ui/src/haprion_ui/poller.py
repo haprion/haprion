@@ -30,6 +30,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -57,6 +58,7 @@ from haprion_ui import (
     search_index,
     service,
     update_check,
+    waf,
 )
 from haprion_ui.config import DEFAULT_CONFIG_PATH, DEFAULT_POLL_INTERVAL_SECONDS
 from haprion_ui.config import load as load_config
@@ -806,10 +808,85 @@ def read_cluster_list(
     return names or None
 
 
+#
+# How often what the WAF exceptions let through is kept (0147). The hours it is
+# read from stay for a day at least, and the page adds what is not kept yet, so
+# this is only how much a poller that stops can leave for its next start.
+#
+KEEP_EXCEPTIONS_SECONDS = 600
+
+#
+# How many days of hours one question reads. All that are held are read each
+# time - a node that was away brings old ones - a week at a time, since a busy
+# site's may be ninety days of them.
+#
+KEEP_EXCEPTIONS_DAYS = 7
+
+
+class ExceptionCounts:
+    """One cluster's exceptions and what they let through, kept without a time limit (0147).
+
+    At the poller's start, every ten minutes, and as soon as a new head is
+    read: a publish may have renamed an object, whose counts then move with it.
+    The documents are read from the database only for a new head; a reading is
+    up to eight megabytes. While the objects cannot be read the exceptions last
+    known are kept on: the nodes go on counting them.
+    """
+
+    def __init__(self) -> None:
+        self.head: str | None = None
+        self.due = 0.0
+        self.scopes: list[db.CounterScope] = []
+
+    def keep(self, pool: Any, cluster: str, *, now: datetime | None = None) -> None:
+        """Never raises: the hours are still there on the next pass."""
+
+        try:
+            with pool.connection() as connection:
+                head = db.objects_head(connection, cluster) or self.head
+                if head is None or (head == self.head and time.monotonic() < self.due):
+                    return
+                if head != self.head:
+                    reading = next(iter(db.cluster_objects(connection, cluster=cluster)), None)
+                    views = objects.cluster_object_views(reading)
+                    self.scopes = waf.counter_scopes(
+                        {(cluster, view.name): view.document for view in views if view.readable}
+                    )
+                    db.waf_hold_exceptions(
+                        connection,
+                        cluster=cluster,
+                        scopes=self.scopes,
+                        published=[view.name for view in views],
+                    )
+                    connection.commit()
+                    self.head = head
+                self._counts(connection, now or datetime.now(UTC))
+        except Exception as exc:  # noqa: BLE001 - the readings matter more than the counts
+            logger.warning("cluster %s: the exceptions' counts were not kept: %s", cluster, exc)
+            return
+        self.due = time.monotonic() + KEEP_EXCEPTIONS_SECONDS
+
+    def _counts(self, connection: Any, now: datetime) -> None:
+        """All the hours there are, in whole UTC days, a transaction a week."""
+
+        oldest = db.waf_oldest_hour(connection) if self.scopes else None
+        if oldest is None:
+            return
+        today = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        since = oldest.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        # Past tomorrow: a node whose clock is ahead is counted too.
+        end = today + timedelta(days=2)
+        while since < end:
+            until = min(since + timedelta(days=KEEP_EXCEPTIONS_DAYS), end)
+            db.waf_keep_counted(connection, scopes=self.scopes, since=since, until=until)
+            connection.commit()
+            since = until
+
+
 class _Reader:
     """One cluster's reading thread and what it is told."""
 
-    __slots__ = ("heads", "last_read", "retired", "thread", "wake")
+    __slots__ = ("exceptions", "heads", "last_read", "retired", "thread", "wake")
 
     def __init__(self) -> None:
         self.wake = threading.Event()
@@ -817,6 +894,7 @@ class _Reader:
         self.last_read: bool | None = None
         # The newest version seen, by cluster (`_newest_version_diff`).
         self.heads: dict[str, str] = {}
+        self.exceptions = ExceptionCounts()
         self.thread: threading.Thread | None = None
 
 
@@ -908,8 +986,6 @@ class ClusterReaders:
         is not cut off.
         """
 
-        import time
-
         with self._lock:
             self._stopped = True
             readers = dict(self._readers)
@@ -958,6 +1034,8 @@ class ClusterReaders:
                 # news (partial, failed), told by the reading's own line.
                 #
                 read = outcome not in (None, "unavailable")
+                if outcome != DROPPED:
+                    reader.exceptions.keep(self._pool, name)
             except Exception:  # one cluster's failure is not the others'
                 logger.exception("cluster %s: the reading failed", name)
                 outcome = None

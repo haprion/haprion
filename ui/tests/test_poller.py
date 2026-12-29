@@ -17,6 +17,7 @@ import unittest
 import unittest.mock
 from collections.abc import Mapping
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -1364,6 +1365,126 @@ class ANewVersionsChangesAreFetchedAtOnce(unittest.TestCase):
             readers.stop(5)
         self.assertGreaterEqual(len(given), 2)
         self.assertIs(given[0], given[1])
+
+
+class WhatTheExceptionsLetThroughIsKept(unittest.TestCase):
+    """0147: at the start, every ten minutes and at a new head; never the price of a pass."""
+
+    DOCUMENT = """\
+hostnames: [shop.example.com]
+backend:
+  servers: [{address: 192.0.2.10, port: 80}]
+waf:
+  mode: block
+  exceptions:
+    - rule: 942100
+      field: ARGS:q
+      at: '2026-12-01T10:00:00Z'
+"""
+
+    NOW = datetime(2026, 12, 29, 13, 0, tzinfo=UTC)
+
+    def setUp(self) -> None:
+        self.head: str | None = "a" * 40
+        self.held: list[Any] = []
+        self.kept: list[Any] = []
+        self.oldest: datetime | None = self.NOW - timedelta(days=2)
+        self.counts = poller.ExceptionCounts()
+        reading = db.ClusterObjects(
+            cluster="alpha",
+            observed_at=datetime.now(UTC),
+            outcome="done",
+            result={
+                "commit": "a" * 40,
+                "objects": [
+                    {"name": "shop", "readable": True, "document": self.DOCUMENT},
+                    {"name": "plain", "readable": False, "document": "x: 1\n"},
+                ],
+            },
+            warnings=[],
+            error=None,
+            poll_error=None,
+        )
+        for name, answer in (
+            ("objects_head", lambda _connection, _cluster: self.head),
+            ("cluster_objects", lambda _connection, cluster: [reading]),
+            ("waf_hold_exceptions", lambda _connection, **said: self.held.append(said)),
+            ("waf_oldest_hour", lambda _connection: self.oldest),
+            ("waf_keep_counted", lambda _connection, **said: self.kept.append(said)),
+        ):
+            patched = unittest.mock.patch.object(db, name, answer)
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    class Pool:
+        def connection(self) -> Any:
+            return contextlib.nullcontext(unittest.mock.Mock())
+
+    def keep(self, *, now: datetime = NOW) -> None:
+        self.counts.keep(self.Pool(), "alpha", now=now)
+
+    def spans(self) -> list[tuple[str, str]]:
+        """The days each question read, and forgets them."""
+
+        found = [(f"{k['since']:%m-%d %H}", f"{k['until']:%m-%d %H}") for k in self.kept]
+        self.kept.clear()
+        return found
+
+    def test_the_published_exceptions_are_held_once_a_head_and_kept_when_due(self) -> None:
+        self.keep()
+        self.keep()
+        self.assertEqual((len(self.held), len(self.kept)), (1, 1))
+        self.assertEqual(
+            (self.held[0]["cluster"], self.held[0]["published"]), ("alpha", ["plain", "shop"])
+        )
+        for said in (self.held[0], self.kept[0]):
+            self.assertEqual(
+                [(scope.object, scope.rule, scope.field) for scope in said["scopes"]],
+                [("shop", 942100, "ARGS:q")],
+            )
+        self.counts.due = 0.0
+        self.keep()
+        self.assertEqual((len(self.held), len(self.kept)), (1, 2))
+        self.head = "b" * 40
+        self.keep()
+        self.assertEqual((len(self.held), len(self.kept)), (2, 3))
+
+    def test_all_the_hours_are_read_each_time_a_week_at_a_time(self) -> None:
+        # A node that was away brings hours of any day still held.
+        self.oldest = self.NOW - timedelta(days=10)
+        for _ in range(2):
+            self.counts.due = 0.0
+            self.keep()
+            self.assertEqual(self.spans(), [("12-19 00", "12-26 00"), ("12-26 00", "12-31 00")])
+        self.oldest = None
+        self.counts.due = 0.0
+        self.keep()
+        self.assertEqual(self.spans(), [])
+
+    def test_before_a_first_good_reading_nothing_is_judged(self) -> None:
+        self.head = None
+        self.keep()
+        self.assertEqual((self.held, self.kept), ([], []))
+
+    def test_while_the_objects_cannot_be_read_the_last_known_are_kept_on(self) -> None:
+        self.keep()
+        self.head = None
+        self.keep()
+        self.assertEqual(len(self.kept), 1)
+        self.counts.due = 0.0
+        self.keep()
+        self.assertEqual((len(self.held), len(self.kept)), (1, 2))
+        self.assertEqual(self.kept[1]["scopes"], self.kept[0]["scopes"])
+
+    def test_a_failure_is_a_line_in_the_log_and_tried_again(self) -> None:
+        with (
+            unittest.mock.patch.object(db, "waf_keep_counted", side_effect=RuntimeError("no room")),
+            self.assertLogs("haprion_ui.poller", "WARNING") as said,
+        ):
+            self.keep()
+        self.assertIn("no room", said.output[0])
+        self.keep()
+        self.assertEqual(self.spans(), [("12-27 00", "12-31 00")])
 
 
 class ThePackagesWaitingAreKeptWhenTheyChange(unittest.TestCase):

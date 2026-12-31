@@ -7,7 +7,7 @@ from typing import Any
 from unittest import mock
 
 from haprion_ui import auth, db
-from tests.panel_world import document
+from tests.panel_world import RESTRICTED, document
 from tests.test_panel import PanelTestCase, words
 
 
@@ -97,6 +97,12 @@ class WhatTheDashboardHas(PanelTestCase):
         client = self.chosen()
         found = client.get("/proxies?cluster=alpha&group=office").text
         self.assertEqual(set(self.rows(found)), {"docs"})
+        #
+        # The count is of what is published, deployed or not, and so is the list.
+        #
+        self.alpha.publish("anna", fresh=document("fresh", extra=RESTRICTED))
+        found = client.get("/proxies?cluster=alpha&group=office").text
+        self.assertEqual(set(self.rows(found)), {"docs", "fresh"})
         self.assertEqual(
             set(self.rows(client.get("/panel?q=cluster:alpha vip:main").text)),
             {"docs", "old", "shop"},

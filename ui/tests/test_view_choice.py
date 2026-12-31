@@ -163,7 +163,7 @@ class TheChoice(PanelTestCase):
         self.assertEqual(location(client, "/proxies", None), "/panel")
         self.assertEqual(
             location(client, "/proxies?cluster=alpha&vip=main", None),
-            "/panel?q=cluster%3Aalpha+vip%3Amain",
+            "/panel?time=next&q=cluster%3Aalpha+vip%3Amain",
         )
         self.assertEqual(location(client, "/proxies?cluster=beta&vip=main", None), "/panel")
         self.assertEqual(location(client, "/?narrow=1", "none"), "200")

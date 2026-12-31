@@ -755,12 +755,15 @@ def proxy_overview(request: Request) -> Response:
         #
         # The list is the panel. What the network page counts is asked for by
         # name in one cluster, in words the panel's filter knows (`vip:main`).
+        # It counts what is published, deployed or not, which is *Next*.
         #
         used = proxies.used_asked(request.query_params, listed_clusters(request, config))
         if used is None:
             return RedirectResponse("/panel", status_code=303)
         words = "cluster:" + used.cluster + " " + used.kind + ":" + used.value
-        return RedirectResponse("/panel?" + urlencode({"q": words}), status_code=303)
+        return RedirectResponse(
+            "/panel?" + urlencode({"time": panel.NEXT, "q": words}), status_code=303
+        )
     token = request.cookies.get(auth.SESSION_COOKIE, "")
     listing = _proxy_listing(request)
     sort, asked = proxies.TABLE.chosen(request)

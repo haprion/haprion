@@ -90,7 +90,7 @@ class AcrossTheChange(ViewBrowserCase):
         page.evaluate("window.scrollTo(0, 500)")
         before, address = page.evaluate(PLACES), page.url
         self.pressed(page, ".view-button")
-        self.assertTrue(page.url.endswith("example.com/"), page.url)
+        self.assertEqual(page.evaluate("location.pathname + location.search"), "/")
         self.panel(page)
         self.assertEqual((page.url, page.evaluate(PLACES)), (address, before))
         #

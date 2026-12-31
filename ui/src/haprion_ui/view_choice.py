@@ -39,9 +39,11 @@ def chosen(request: Request) -> str:
 
 
 def remember(response: Response, view: str, *, secure: bool) -> None:
+    """Keep the choice; what is written is one of the two words here, never what the address said."""
+
     response.set_cookie(
         COOKIE,
-        view,
+        PANEL if view == PANEL else CLASSIC,
         max_age=31536000,
         httponly=True,
         secure=secure,

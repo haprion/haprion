@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -429,11 +429,13 @@ class ThePage(LoginTestCase):
     def test_pages_and_dates_are_asked_of_the_database(self) -> None:
         client = self.client()
         self.sign_in(client)
+        # Inside the days that are kept, whatever day this is run: a fixed date fell out of them.
+        since = datetime.now(UTC) - timedelta(days=30)
         with (
             mock.patch("haprion_ui.db.node_event_page", return_value=[]) as listed,
             mock.patch("haprion_ui.db.node_event_count", return_value=120),
         ):
-            page = client.get("/jobs?view=nodes&size=25&page=2&from=26-10-01%2000:00").text
+            page = client.get(f"/jobs?view=nodes&size=25&page=2&from={since:%y-%m-%d}%2000:00").text
 
         self.assertEqual(listed.call_args.kwargs["offset"], 25)
         self.assertEqual(listed.call_args.kwargs["limit"], 25)

@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -12671,6 +12671,242 @@ class WhatTheNodesDidIsWrittenByThePollerAndReadByTheWeb(unittest.TestCase):
 
 
 @unittest.skipUnless(DSN, "run through ui/tools/test-database")
+class WhatEachNodeLastSaid(unittest.TestCase):
+    """0148: what a silent node ran, and the proxies as that version has them (pass 53)."""
+
+    ONE, TWO, THREE = "1" * 40, "2" * 40, "3" * 40
+    BASIS, UPGRADED = "a" * 64, "b" * 64
+
+    def setUp(self) -> None:
+        self.cluster = f"said-{uuid4().hex[:8]}"
+
+    def connect(self, role_variable: str) -> psycopg.Connection:
+        return psycopg.connect(f"{DSN} user={os.environ[role_variable]}")
+
+    @staticmethod
+    def node(name: str, version: int | None, *, owner: bool | None) -> dict[str, Any]:
+        return {
+            "name": name,
+            "status_ok": True,
+            "status": {
+                "vip": {"owner": owner},
+                "release": None
+                if version is None
+                else {"version": version, "hash": str(version) * 40},
+            },
+        }
+
+    @staticmethod
+    def silent(name: str) -> dict[str, Any]:
+        return {"name": name, "status_ok": False, "status": None}
+
+    def status(self, *nodes: dict[str, Any], outcome: str = "done") -> None:
+        with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as connection:
+            db.record_cluster_status(
+                connection, cluster=self.cluster, outcome=outcome, result={"nodes": list(nodes)}
+            )
+            connection.commit()
+
+    def said(self) -> dict[str, db.NodeLastStatus]:
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            return {
+                one.node: one for one in db.node_last_statuses(connection, cluster=self.cluster)
+            }
+
+    def owner(self) -> str | None:
+        held = [(one.held_vip_at, one.node) for one in self.said().values() if one.held_vip_at]
+        return max(held)[1] if held else None
+
+    def test_a_silent_node_keeps_what_it_said_and_when(self) -> None:
+        self.status(self.node("node-a", 1, owner=True), self.node("node-b", 1, owner=False))
+        before = self.said()
+        self.status(self.silent("node-a"), self.node("node-b", 2, owner=False), outcome="partial")
+        after = self.said()
+        self.assertEqual(after["node-a"], before["node-a"])
+        self.assertEqual((after["node-a"].version, after["node-a"].commit), (1, self.ONE))
+        self.assertIs(after["node-a"].holds_vip, True)
+        self.assertEqual(after["node-b"].version, 2)
+        self.assertGreater(after["node-b"].answered_at, before["node-b"].answered_at)
+        self.assertEqual(self.owner(), "node-a")
+
+    def test_a_reading_that_failed_changes_nothing(self) -> None:
+        self.status(self.node("node-a", 1, owner=True))
+        before = self.said()
+        with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as connection:
+            db.record_cluster_status(
+                connection,
+                cluster=self.cluster,
+                outcome="unavailable",
+                result={},
+                poll_error="no answer",
+            )
+            connection.commit()
+        self.assertEqual(self.said(), before)
+
+    def test_a_node_that_cannot_say_is_not_a_node_that_is_silent(self) -> None:
+        """INCOMPLETE and UNKNOWN: the one answered, and what it runs is news."""
+
+        self.status(self.node("node-a", 1, owner=True), self.node("node-b", 1, owner=False))
+        held = self.said()["node-a"].held_vip_at or self.fail("no node held it")
+        self.status(self.node("node-a", 2, owner=None), self.node("node-b", 2, owner=False))
+        said = self.said()["node-a"]
+        self.assertEqual((said.version, said.holds_vip, said.held_vip_at), (2, None, held))
+        self.assertGreater(said.answered_at, held)
+        self.assertEqual(self.owner(), "node-a")
+
+    def test_the_last_owner_follows_the_vip_and_two_at_once_confirm_neither(self) -> None:
+        self.status(self.node("node-a", 1, owner=True), self.node("node-b", 1, owner=False))
+        self.status(self.node("node-a", 1, owner=False), self.node("node-b", 1, owner=True))
+        self.assertEqual(self.owner(), "node-b")
+        before = {name: one.held_vip_at for name, one in self.said().items()}
+        self.status(self.node("node-a", 1, owner=True), self.node("node-b", 1, owner=True))
+        self.assertEqual({name: one.held_vip_at for name, one in self.said().items()}, before)
+        self.status(self.node("node-a", 1, owner=False), self.node("node-b", 1, owner=False))
+        self.assertEqual(self.owner(), "node-b")
+
+    def test_a_node_removed_goes_and_one_without_a_release_says_so(self) -> None:
+        self.status(self.node("node-a", 1, owner=True), self.node("node-b", None, owner=False))
+        self.assertEqual(
+            (self.said()["node-b"].version, self.said()["node-b"].commit), (None, None)
+        )
+        self.status(self.node("node-b", None, owner=False))
+        self.assertEqual(list(self.said()), ["node-b"])
+
+    def newest(
+        self, version: int, *, basis: str = BASIS, warnings: Sequence[Any] = (), name: str = ""
+    ) -> None:
+        with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as connection:
+            db.record_cluster_objects(
+                connection,
+                cluster=self.cluster,
+                outcome="done",
+                result=self.listing(version, basis=basis, name=name),
+                warnings=warnings,
+            )
+            connection.commit()
+
+    @staticmethod
+    def listing(version: int, *, basis: str = BASIS, name: str = "") -> dict[str, Any]:
+        return {
+            "commit": str(version) * 40,
+            "basis": basis,
+            "objects": [{"name": name or f"shop-{version}"}],
+        }
+
+    def keep(self) -> tuple[str, ...]:
+        """What the poller does once the readings are written, and what is left to ask for."""
+
+        with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as connection:
+            db.keep_newest_for_nodes(connection, cluster=self.cluster)
+            wanted = db.versions_to_read(connection, cluster=self.cluster, limit=2)
+            connection.commit()
+        return wanted
+
+    def store(self, commit: str, result: Any, error: str | None = None) -> None:
+        with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as connection:
+            db.record_version_objects(
+                connection, cluster=self.cluster, commit=commit, result=result, error=error
+            )
+            connection.commit()
+
+    def kept(self, commit: str) -> tuple[str | None, str | None] | None:
+        """The one proxy's name and the error, as the web reads them."""
+
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            found = db.read_version_objects(connection, cluster=self.cluster, commit=commit)
+        if found is None:
+            return None
+        name = found.result["objects"][0]["name"] if found.result is not None else None
+        return name, found.error
+
+    def later(self) -> None:
+        with psycopg.connect(DSN) as connection:
+            connection.execute(
+                "update version_objects set read_at = read_at - interval '1 hour' "
+                " where cluster = %s",
+                (self.cluster,),
+            )
+            connection.commit()
+
+    def test_a_version_deployed_outlives_the_publish_after_it(self) -> None:
+        self.newest(1)
+        self.status(self.node("node-a", 1, owner=True))
+        self.assertEqual(self.keep(), ())
+        self.newest(2)
+        self.assertEqual(self.keep(), ())
+        self.assertEqual(self.kept(self.ONE), ("shop-1", None))
+        self.assertIsNone(self.kept(self.TWO))
+        # Deployed: the new one is kept, and the old one goes with the last node that ran it.
+        self.status(self.node("node-a", 2, owner=True))
+        self.assertEqual(self.keep(), ())
+        self.assertEqual(self.kept(self.TWO), ("shop-2", None))
+        self.assertIsNone(self.kept(self.ONE))
+
+    def test_a_silent_node_s_version_is_kept(self) -> None:
+        self.newest(1)
+        self.status(self.node("node-a", 1, owner=True), self.node("node-b", 1, owner=False))
+        self.keep()
+        self.newest(2)
+        self.status(self.silent("node-a"), self.node("node-b", 2, owner=True), outcome="partial")
+        self.keep()
+        self.assertEqual(self.kept(self.ONE), ("shop-1", None))
+        self.assertEqual(self.kept(self.TWO), ("shop-2", None))
+
+    def test_a_version_missed_is_asked_for_the_vip_holder_s_first(self) -> None:
+        self.newest(3)
+        self.status(self.node("node-a", 1, owner=False), self.node("node-b", 2, owner=True))
+        self.assertEqual(self.keep(), (self.TWO, self.ONE))
+        self.store(self.TWO, self.listing(2))
+        self.assertEqual(self.keep(), (self.ONE,))
+
+    def test_one_that_cannot_be_read_says_why_and_is_asked_for_again_later(self) -> None:
+        self.newest(3)
+        self.status(self.node("node-a", 1, owner=True))
+        self.store(self.ONE, None, "not one of the cluster's versions")
+        self.assertEqual(self.keep(), ())
+        self.assertEqual(self.kept(self.ONE), (None, "not one of the cluster's versions"))
+        self.later()
+        self.assertEqual(self.keep(), (self.ONE,))
+
+    def test_an_engine_that_reads_them_otherwise_reads_them_again(self) -> None:
+        self.newest(1)
+        self.status(self.node("node-a", 1, owner=True))
+        self.keep()
+        self.newest(2, basis=self.UPGRADED)
+        self.later()
+        self.assertEqual(self.keep(), (self.ONE,))
+        # Failing that, what was read stands: the version is what it was.
+        self.store(self.ONE, None, "git failed")
+        self.assertEqual(self.kept(self.ONE), ("shop-1", "git failed"))
+        self.later()
+        self.store(self.ONE, self.listing(1, basis=self.UPGRADED, name="shop-again"))
+        self.assertEqual(self.kept(self.ONE), ("shop-again", None))
+        self.later()
+        self.assertEqual(self.keep(), ())
+        # The newest one is copied again without being asked for.
+        self.status(self.node("node-a", 2, owner=True))
+        self.keep()
+        self.newest(2, basis=self.BASIS, name="shop-new")
+        self.assertEqual(self.keep(), ())
+        self.assertEqual(self.kept(self.TWO), ("shop-new", None))
+
+    def test_a_listing_with_a_warning_is_not_copied(self) -> None:
+        self.newest(1, warnings=[{"code": "network_unreadable", "message": "no"}])
+        self.status(self.node("node-a", 1, owner=True))
+        self.assertEqual(self.keep(), (self.ONE,))
+
+    def test_the_web_only_reads(self) -> None:
+        for table in ("node_last_status", "version_objects"):
+            for statement in (f"delete from {table}", f"update {table} set cluster = 'x'"):  # noqa: S608
+                with (
+                    self.subTest(statement=statement),
+                    self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection,
+                    self.assertRaises(psycopg.errors.InsufficientPrivilege),
+                ):
+                    connection.execute(statement)
+
+
+@unittest.skipUnless(DSN, "run through ui/tools/test-database")
 class TheAccountsFromAFile(AccountToolHarness):
     """`haprion-user apply`, `role` and `--password-stdin` (Fas 23, B293), on the real schema."""
 
@@ -15836,6 +16072,10 @@ class ADumpFromBeforeTheHead(unittest.TestCase):
     def test_a_dump_at_0146_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
         # 0147: what each WAF exception let through, written by the poller and read by the web.
         self.restored_from("0146", grants_differ="0146 keeps no exception's counts (0147)")
+
+    def test_a_dump_at_0147_restored_under_the_head_is_migrated_proved_and_held(self) -> None:
+        # 0148: what each node last said, and the proxies of the versions they run (pass 53).
+        self.restored_from("0147", grants_differ="0147 keeps no node's last answer (0148)")
 
     def test_0144_has_every_version_s_diff_fetched_again(self) -> None:
         """Those kept before it hold no documents, and a kept diff is never replaced."""

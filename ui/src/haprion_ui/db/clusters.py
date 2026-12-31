@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -14,6 +13,7 @@ from psycopg.rows import class_row, dict_row
 from psycopg.types.json import Jsonb
 
 from haprion_ui import dns_tcp, search_index
+from haprion_ui.db.node_states import COMMIT_SHAPE, record_node_last_status
 from haprion_ui.traffic_logs import like_pattern
 
 
@@ -426,6 +426,7 @@ def record_cluster_status(
                 "poll": poll_error,
             },
         )
+    record_node_last_status(connection, cluster=cluster, result=result)
 
 
 def cluster_statuses(
@@ -491,9 +492,6 @@ def cluster_inventories(connection: Connection[Any]) -> list[ClusterInventory]:
             " order by observed_at asc"
         )
         return cursor.fetchall()
-
-
-COMMIT_SHAPE = re.compile(r"^[0-9a-f]{40,64}$")
 
 
 def versions_without_diff(

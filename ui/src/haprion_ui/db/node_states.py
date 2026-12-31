@@ -1,0 +1,269 @@
+"""What each node last said it runs, and the proxies of the versions they run (0148).
+
+`cluster_status` holds the newest reading alone. A node that stops answering
+is then a node nothing is known about, although it goes on serving what it
+last said it ran. These rows keep that, and the proxies as that version has
+them, so that what visitors are served can be shown with where it comes from.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from psycopg import Connection
+from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
+
+from haprion_ui import health
+
+COMMIT_SHAPE = re.compile(r"^[0-9a-f]{40,64}$")
+#
+# How long a version that could not be read waits before it is asked for again.
+# A repository started over (`haprion-history-reset`) never has it back, and
+# asking is a privileged call.
+#
+RETRY_SECONDS = 600
+MAX_ERROR = 2000
+
+
+@dataclass(frozen=True, slots=True)
+class NodeLastStatus:
+    """What one node said the last time it answered."""
+
+    cluster: str
+    node: str
+    #
+    # None for a node that runs no release.
+    #
+    version: int | None
+    commit: str | None
+    #
+    # None when it answered without being able to say.
+    #
+    holds_vip: bool | None
+    answered_at: datetime
+    #
+    # When it was last the only node that said it held the VIP.
+    #
+    held_vip_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class VersionObjects:
+    """The proxies as one version has them, or why they could not be read."""
+
+    cluster: str
+    commit: str
+    result: dict[str, Any] | None
+    error: str | None
+    read_at: datetime
+
+
+def _release(status: Mapping[str, Any]) -> tuple[int | None, str | None]:
+    release = status.get("release")
+    if not isinstance(release, Mapping):
+        return None, None
+    version, commit = release.get("version"), release.get("hash")
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or not isinstance(commit, str)
+        or not COMMIT_SHAPE.fullmatch(commit)
+    ):
+        return None, None
+    return version, commit
+
+
+def record_node_last_status(
+    connection: Connection[Any], *, cluster: str, result: Mapping[str, Any]
+) -> None:
+    """Keep what each node that answered said; leave the others as they were.
+
+    In the transaction that writes the reading itself, so the two never
+    disagree. A reading that names no node says nothing about any of them.
+    """
+
+    entries = result.get("nodes")
+    named = {
+        name: entry
+        for entry in (entries if isinstance(entries, list) else ())
+        if isinstance(entry, Mapping) and isinstance(name := entry.get("name"), str) and name
+    }
+    if not named:
+        return
+    said = {
+        name: entry["status"]
+        for name, entry in named.items()
+        if entry.get("status_ok") is True and isinstance(entry.get("status"), Mapping)
+    }
+    holders = [name for name, status in said.items() if health.vip_owner(status) is True]
+    with connection.cursor() as cursor:
+        for name, status in said.items():
+            version, commit = _release(status)
+            cursor.execute(
+                "insert into node_last_status as kept "
+                "    (cluster, node, version, commit, holds_vip, answered_at, held_vip_at) "
+                "values (%(cluster)s, %(node)s, %(version)s, %(commit)s, %(holds)s, "
+                "        transaction_timestamp(), "
+                "        case when %(only)s then transaction_timestamp() end) "
+                "on conflict (cluster, node) do update set "
+                "    version = excluded.version, "
+                "    commit = excluded.commit, "
+                "    holds_vip = excluded.holds_vip, "
+                "    answered_at = excluded.answered_at, "
+                "    held_vip_at = coalesce(excluded.held_vip_at, kept.held_vip_at)",
+                {
+                    "cluster": cluster,
+                    "node": name,
+                    "version": version,
+                    "commit": commit,
+                    "holds": health.vip_owner(status),
+                    "only": holders == [name],
+                },
+            )
+        cursor.execute(
+            "delete from node_last_status "
+            " where cluster = %(cluster)s and node <> all(%(nodes)s::text[])",
+            {"cluster": cluster, "nodes": list(named)},
+        )
+
+
+def node_last_statuses(
+    connection: Connection[Any], *, cluster: str | None = None
+) -> list[NodeLastStatus]:
+    """Every node's last answer, by cluster and name."""
+
+    with connection.cursor(row_factory=class_row(NodeLastStatus)) as cursor:
+        cursor.execute(
+            "select cluster, node, version, commit, holds_vip, answered_at, held_vip_at "
+            "  from node_last_status "
+            " where %(cluster)s::text is null or cluster = %(cluster)s "
+            " order by cluster, node",
+            {"cluster": cluster},
+        )
+        return cursor.fetchall()
+
+
+#
+# The newest good objects reading: its version's proxies, and the basis every
+# kept version is held against. Not one that came with a warning: its network
+# could not be read, and a copy would go on having no addresses.
+#
+_NEWEST = (
+    "select result, result ->> 'commit' as commit, coalesce(result ->> 'basis', '') as basis "
+    "  from cluster_objects where cluster = %(cluster)s and outcome = 'done' "
+    "                             and warnings = '[]'::jsonb"
+)
+
+
+def keep_newest_for_nodes(connection: Connection[Any], *, cluster: str) -> None:
+    """Drop the versions no node runs, and copy the newest one's proxies when a node runs it.
+
+    Nearly every version a node runs was the newest when it was deployed, so
+    its proxies are kept here before the next publish replaces them, and the
+    helper is asked only for one that was missed.
+    """
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "delete from version_objects kept "
+            " where cluster = %(cluster)s "
+            "   and not exists (select 1 from node_last_status node "
+            "                    where node.cluster = kept.cluster and node.commit = kept.commit)",
+            {"cluster": cluster},
+        )
+        cursor.execute(
+            f"with newest as ({_NEWEST}) "  # noqa: S608 - a constant of this module
+            "insert into version_objects as kept (cluster, commit, basis, result, error, read_at) "
+            "select %(cluster)s, commit, basis, result, null, transaction_timestamp() from newest "
+            " where exists (select 1 from node_last_status node "
+            "                where node.cluster = %(cluster)s and node.commit = newest.commit) "
+            "   and not exists (select 1 from version_objects held "
+            "                    where held.cluster = %(cluster)s and held.commit = newest.commit "
+            "                      and held.basis = newest.basis "
+            "                      and held.result is not null and held.error is null) "
+            "on conflict (cluster, commit) do update set "
+            "    basis = excluded.basis, "
+            "    result = excluded.result, "
+            "    error = null, "
+            "    read_at = excluded.read_at",
+            {"cluster": cluster},
+        )
+
+
+def versions_to_read(connection: Connection[Any], *, cluster: str, limit: int) -> tuple[str, ...]:
+    """The versions nodes run whose proxies are not kept, or were read by another engine.
+
+    The VIP holder's first: it is what visitors are served. One tried within
+    `RETRY_SECONDS` waits.
+    """
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"with newest as ({_NEWEST}) "  # noqa: S608 - a constant of this module
+            "select node.commit from node_last_status node "
+            "  left join version_objects kept "
+            "         on kept.cluster = node.cluster and kept.commit = node.commit "
+            " where node.cluster = %(cluster)s and node.commit is not null "
+            "   and (kept.commit is null "
+            "        or (kept.read_at < transaction_timestamp() - make_interval(secs => %(retry)s) "
+            "            and (kept.result is null "
+            "                 or kept.basis <> (select basis from newest)))) "
+            " group by node.commit "
+            " order by max(node.held_vip_at) desc nulls last, node.commit "
+            " limit %(limit)s",
+            {"cluster": cluster, "retry": RETRY_SECONDS, "limit": limit},
+        )
+        return tuple(row[0] for row in cursor.fetchall())
+
+
+def record_version_objects(
+    connection: Connection[Any],
+    *,
+    cluster: str,
+    commit: str,
+    result: Mapping[str, Any] | None,
+    error: str | None = None,
+) -> None:
+    """Keep one version's proxies, or why they could not be read.
+
+    A failure leaves proxies read before it: the version is what it was.
+    """
+
+    basis = "" if result is None else str(result.get("basis") or "")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "insert into version_objects as kept (cluster, commit, basis, result, error, read_at) "
+            "values (%(cluster)s, %(commit)s, %(basis)s, %(result)s, %(error)s, "
+            "        transaction_timestamp()) "
+            "on conflict (cluster, commit) do update set "
+            "    basis = case when excluded.result is null then kept.basis else excluded.basis end, "
+            "    result = coalesce(excluded.result, kept.result), "
+            "    error = excluded.error, "
+            "    read_at = excluded.read_at",
+            {
+                "cluster": cluster,
+                "commit": commit,
+                "basis": basis,
+                "result": None if result is None else Jsonb(dict(result)),
+                "error": None if result is not None else (error or "no reason given")[:MAX_ERROR],
+            },
+        )
+
+
+def read_version_objects(
+    connection: Connection[Any], *, cluster: str, commit: str
+) -> VersionObjects | None:
+    """One version's proxies as kept; None while it has not been read."""
+
+    with connection.cursor(row_factory=class_row(VersionObjects)) as cursor:
+        cursor.execute(
+            "select cluster, commit, result, error, read_at from version_objects "
+            " where cluster = %(cluster)s and commit = %(commit)s",
+            {"cluster": cluster, "commit": commit},
+        )
+        return cursor.fetchone()

@@ -122,7 +122,6 @@ from haprion_ui.db.blocklists import (
     sealed_blocklist,
 )
 from haprion_ui.db.clusters import (
-    COMMIT_SHAPE,
     CPU_READING_MAX_GAP,
     ClusterBackups,
     ClusterCertificates,
@@ -270,6 +269,17 @@ from haprion_ui.db.list_files import (
     list_files,
     list_files_read_at,
     record_list_files,
+)
+from haprion_ui.db.node_states import (
+    COMMIT_SHAPE,
+    NodeLastStatus,
+    VersionObjects,
+    keep_newest_for_nodes,
+    node_last_statuses,
+    read_version_objects,
+    record_node_last_status,
+    record_version_objects,
+    versions_to_read,
 )
 from haprion_ui.db.oidc import (
     _OIDC_COLUMNS,
@@ -439,6 +449,14 @@ from haprion_ui.db.waf import (
 )
 
 __all__ = [
+    "NodeLastStatus",
+    "VersionObjects",
+    "keep_newest_for_nodes",
+    "node_last_statuses",
+    "read_version_objects",
+    "record_node_last_status",
+    "record_version_objects",
+    "versions_to_read",
     "ACCOUNT_FAILURE_FACTOR",
     "AUDIT_ORDER_COLUMNS",
     "AUDIT_SEARCH_WINDOW_DAYS",

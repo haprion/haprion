@@ -15,7 +15,7 @@ import subprocess
 import time
 import unittest
 import unittest.mock
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1365,6 +1365,128 @@ class ANewVersionsChangesAreFetchedAtOnce(unittest.TestCase):
             readers.stop(5)
         self.assertGreaterEqual(len(given), 2)
         self.assertIs(given[0], given[1])
+
+
+class TheVersionsTheNodesRunAreRead(unittest.TestCase):
+    """0148: a node left behind serves its own version, never shown as the newest."""
+
+    OLD, OTHER = "a" * 40, "b" * 40
+
+    class Pool:
+        def connection(self) -> Any:
+            return contextlib.nullcontext(unittest.mock.MagicMock())
+
+    def setUp(self) -> None:
+        self.did: list[Any] = []
+        self.wanted: tuple[str, ...] = ()
+        self.leaving = False
+        self.answer: Callable[[str], dict[str, Any]] = lambda commit: document(
+            "objects", result={"commit": commit, "objects": []}
+        )
+        real = poller._local_readings
+        for owner, name, instead in (
+            (
+                poller,
+                "_local_readings",
+                lambda pool, cluster, sources: real(pool, cluster, sources, self.readings),
+            ),
+            (db, "begin_cluster_pass", lambda *_a: None),
+            (db, "settle_cluster_pass", lambda *_a: self.did.append("settled")),
+            (db, "keep_newest_for_nodes", self.keep_newest),
+            (db, "versions_to_read", lambda *_a, **_k: self.wanted),
+            (
+                db,
+                "record_version_objects",
+                lambda *_a, **k: self.did.append((k["commit"], k["result"], k["error"])),
+            ),
+        ):
+            patch = unittest.mock.patch.object(owner, name, instead)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def keep_newest(self, *_a: Any, **_k: Any) -> None:
+        self.did.append("newest kept")
+
+    def readings(self, _cluster: str | None, _request: str, reads: Mapping[str, Any]) -> Any:
+        self.assertEqual(list(reads), ["objects"])
+        parameters = reads["objects"]
+        self.did.append(("asked", parameters))
+        said = self.answer(parameters["commit"])
+        answers = {
+            "objects": {"exit_code": 0 if said["ok"] else 65, "envelope": said, "stderr": ""}
+        }
+        return subprocess.CompletedProcess(
+            [], 0, json.dumps(document("readings", result={"reads": answers})), ""
+        )
+
+    def one_pass(self) -> list[Any]:
+        self.did.clear()
+        poller._poll_cluster_sources(
+            self.Pool(), "alpha", (), discard=lambda: self.leaving, heads={}
+        )
+        return list(self.did)
+
+    def test_an_ordinary_pass_asks_for_nothing(self) -> None:
+        self.assertEqual(self.one_pass(), ["newest kept", "settled"])
+
+    def test_each_missing_version_is_asked_for_by_its_commit_after_the_pass(self) -> None:
+        self.wanted = (self.OLD, self.OTHER)
+        self.assertEqual(
+            self.one_pass(),
+            [
+                "newest kept",
+                "settled",
+                ("asked", {"commit": self.OLD}),
+                (self.OLD, {"commit": self.OLD, "objects": []}, None),
+                ("asked", {"commit": self.OTHER}),
+                (self.OTHER, {"commit": self.OTHER, "objects": []}, None),
+            ],
+        )
+
+    def test_one_that_cannot_be_read_is_kept_as_that_with_the_helper_s_reason(self) -> None:
+        self.wanted = (self.OLD,)
+        self.answer = lambda _commit: document(
+            "objects",
+            outcome="failed",
+            ok=False,
+            result=None,
+            error={"code": "no_such_version", "message": "not one of the cluster's versions"},
+        )
+        with self.assertLogs("haprion_ui.poller", "WARNING"):
+            did = self.one_pass()
+        self.assertEqual(did[-1], (self.OLD, None, "not one of the cluster's versions"))
+
+    def test_an_answer_for_another_version_is_not_this_one_s(self) -> None:
+        self.wanted = (self.OLD,)
+        self.answer = lambda _commit: document(
+            "objects", result={"commit": self.OTHER, "objects": []}
+        )
+        with self.assertLogs("haprion_ui.poller", "WARNING"):
+            did = self.one_pass()
+        self.assertEqual(did[-1], (self.OLD, None, "the answer was for another version"))
+
+    def test_a_poller_that_leaves_asks_for_nothing_and_writes_nothing(self) -> None:
+        self.wanted = (self.OLD,)
+
+        def leave(commit: str) -> dict[str, Any]:
+            self.leaving = True
+            return document("objects", result={"commit": commit, "objects": []})
+
+        self.answer = leave
+        self.assertEqual(self.one_pass()[-1], ("asked", {"commit": self.OLD}))
+
+    def test_a_database_that_fails_costs_neither_the_pass_nor_the_next_version(self) -> None:
+        self.wanted = (self.OLD, self.OTHER)
+        failing = unittest.mock.Mock(side_effect=RuntimeError("gone"))
+        with (
+            unittest.mock.patch.object(db, "keep_newest_for_nodes", failing),
+            unittest.mock.patch.object(db, "record_version_objects", failing),
+            self.assertLogs("haprion_ui.poller", "WARNING"),
+        ):
+            did = self.one_pass()
+        self.assertEqual(
+            did, ["settled", ("asked", {"commit": self.OLD}), ("asked", {"commit": self.OTHER})]
+        )
 
 
 class WhatTheExceptionsLetThroughIsKept(unittest.TestCase):

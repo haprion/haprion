@@ -45,7 +45,7 @@ failures=0
 fail() { echo "  FAIL     $*" >&2; failures=$((failures + 1)); }
 
 step "Tables"
-expected_tables=$'alembic_version\napi_token\napp_session\napp_user\nattention_ack\naudit_event\nblocklist\nblocklist_state\ncluster_backups\ncluster_certificates\ncluster_change\ncluster_handwritten\ncluster_history\ncluster_inventory\ncluster_list\ncluster_network\ncluster_objects\ncluster_pass\ncluster_regeneration\ncluster_settings\ncluster_status\nconnection_error\nconnection_error_minute\ndns_provider_profile\nfeature_switch\ngetting_started\njob\njob_claim_gate\nlist_file\nlist_file_read\nlogin_attempt\nlogin_unlock\nmanager_certificates\nmetric_backend_alias\nmetric_backend_hour_delta\nmetric_backend_member\nmetric_frontend\nmetric_frontend_hour_delta\nndes_provider_profile\nnode_event\nnode_event_state\noidc_login\noidc_provider\npackage_waiting\npath_list\npool_last_request\nprotection_review_ack\nprotection_review_view\nproxy_draft\nreceiver_fetch\nreceiver_witness\nretention_run\nsearch_entry\nstatus_access\nthrottle_key\ntraffic_log\nupdate_check\nversion_diff\nvpatch_rule\nvpatch_source_state\nvpatch_state\nwaf_exception\nwaf_exception_client\nwaf_exception_day\nwaf_exception_start\nwaf_finding_client\nwaf_finding_path\nwaf_match'
+expected_tables=$'alembic_version\napi_token\napp_session\napp_user\nattention_ack\naudit_event\nblocklist\nblocklist_state\ncluster_backups\ncluster_certificates\ncluster_change\ncluster_handwritten\ncluster_history\ncluster_inventory\ncluster_list\ncluster_network\ncluster_objects\ncluster_pass\ncluster_regeneration\ncluster_settings\ncluster_status\nconnection_error\nconnection_error_minute\ndns_provider_profile\nfeature_switch\ngetting_started\njob\njob_claim_gate\nlist_file\nlist_file_read\nlogin_attempt\nlogin_unlock\nmanager_certificates\nmetric_backend_alias\nmetric_backend_hour_delta\nmetric_backend_member\nmetric_frontend\nmetric_frontend_hour_delta\nndes_provider_profile\nnode_event\nnode_event_state\nnode_last_status\noidc_login\noidc_provider\npackage_waiting\npath_list\npool_last_request\nprotection_review_ack\nprotection_review_view\nproxy_draft\nreceiver_fetch\nreceiver_witness\nretention_run\nsearch_entry\nstatus_access\nthrottle_key\ntraffic_log\nupdate_check\nversion_diff\nversion_objects\nvpatch_rule\nvpatch_source_state\nvpatch_state\nwaf_exception\nwaf_exception_client\nwaf_exception_day\nwaf_exception_start\nwaf_finding_client\nwaf_finding_path\nwaf_match'
 #
 # Partitions are excluded, and only partitions. They are tables in `pg_tables`
 # and there are dozens of them - one per day per metric table, made and dropped
@@ -143,6 +143,9 @@ app_poller	node_event	INSERT	at, cluster, detail, event, node, subject
 app_poller	node_event_state	INSERT	cluster, kind, since, subject, value
 app_poller	node_event_state	SELECT	cluster, kind, since, subject, value
 app_poller	node_event_state	UPDATE	since, value
+app_poller	node_last_status	INSERT	answered_at, cluster, commit, held_vip_at, holds_vip, node, version
+app_poller	node_last_status	SELECT	answered_at, cluster, commit, held_vip_at, holds_vip, node, version
+app_poller	node_last_status	UPDATE	answered_at, commit, held_vip_at, holds_vip, version
 app_poller	package_waiting	INSERT	available, installed, name, read_at
 app_poller	package_waiting	SELECT	available, installed, name, read_at
 app_poller	path_list	SELECT	name
@@ -159,6 +162,9 @@ app_poller	update_check	SELECT	attempted_at, checked_at, error, failing_since, l
 app_poller	update_check	UPDATE	attempted_at, checked_at, error, failing_since, latest_tag, latest_url
 app_poller	version_diff	INSERT	cluster, commit, diff
 app_poller	version_diff	SELECT	cluster, commit, diff, recorded_at
+app_poller	version_objects	INSERT	basis, cluster, commit, error, read_at, result
+app_poller	version_objects	SELECT	basis, cluster, commit, error, read_at, result
+app_poller	version_objects	UPDATE	basis, error, read_at, result
 app_poller	vpatch_rule	INSERT	changed_at, cves, description, label, name
 app_poller	vpatch_rule	SELECT	changed_at, cves, description, label, name
 app_poller	vpatch_source_state	INSERT	alone, attempted_at, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, source, taken_at, url, version
@@ -238,6 +244,7 @@ app_web	ndes_provider_profile	INSERT	ciphertext, created_by, endpoint, id, key_i
 app_web	ndes_provider_profile	SELECT	created_at, created_by, endpoint, id, key_id, name, provider_id, revision, schema_version, updated_at, updated_by
 app_web	ndes_provider_profile	UPDATE	ciphertext, endpoint, key_id, name, revision, schema_version, updated_at, updated_by
 app_web	node_event	SELECT	at, cluster, detail, event, id, node, subject
+app_web	node_last_status	SELECT	answered_at, cluster, commit, held_vip_at, holds_vip, node, version
 app_web	oidc_login	INSERT	mode, nonce, pre_session_hash, state, verifier
 app_web	oidc_login	SELECT	created_at, mode, nonce, pre_session_hash, state, used_at, verifier
 app_web	oidc_login	UPDATE	used_at
@@ -266,6 +273,7 @@ app_web	status_access	SELECT	added_at, added_by, network
 app_web	traffic_log_read	SELECT	backend, bytes, client, cluster, connect_time, event_id, frontend, host, http, inserted_at, method, node, occurred_at, path, queue_time, request_id, request_number, request_time, response_time, rule, server, server_address, status, termination, tls, total_time, waf_id, waf_rules, waf_score
 app_web	update_check	SELECT	attempted_at, checked_at, failing_since, latest_tag, latest_url
 app_web	version_diff	SELECT	cluster, commit, diff, recorded_at
+app_web	version_objects	SELECT	basis, cluster, commit, error, read_at, result
 app_web	vpatch_rule	SELECT	changed_at, cves, description, label, name
 app_web	vpatch_source_state	SELECT	alone, attempted_at, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, source, taken_at, url, version
 app_web	vpatch_state	SELECT	attempted_at, enabled, error, every_hours, failed_at, failure, fetched_at, held_at, held_patches, held_version, patches, rules, seen_at, taken_at, version
@@ -317,8 +325,10 @@ expected_table_grants=$(cat <<'EOF'
 app_poller	blocklist_state	DELETE
 app_poller	list_file	DELETE
 app_poller	node_event_state	DELETE
+app_poller	node_last_status	DELETE
 app_poller	package_waiting	DELETE
 app_poller	search_entry	DELETE
+app_poller	version_objects	DELETE
 app_poller	vpatch_rule	DELETE
 app_poller	vpatch_source_state	DELETE
 app_web	api_token	DELETE

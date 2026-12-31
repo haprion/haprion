@@ -1671,10 +1671,86 @@ def _poll_cluster_sources(
             reading["outcome"],
             f" ({reading['poll_error']})" if reading.get("poll_error") else "",
         )
+    _keep_newest_for_nodes(pool, cluster)
     _mark_pass(pool, db.settle_cluster_pass, cluster)
     if heads is not None and not discard():
         _newest_version_diff(pool, cluster, listing, heads, discard)
+        _versions_the_nodes_run(pool, cluster, discard)
     return status
+
+
+def _keep_newest_for_nodes(pool: Any, cluster: str) -> None:
+    """The newest version's proxies kept as a node's own, before the next publish replaces them.
+
+    Before the pass is settled: a page that waited for a deploy redraws then,
+    and what the nodes now run is what it redraws.
+    """
+
+    try:
+        with pool.connection() as connection:
+            db.keep_newest_for_nodes(connection, cluster=cluster)
+            connection.commit()
+    except Exception as exc:  # noqa: BLE001 - the readings are written; the next pass tries again
+        logger.warning("cluster %s: the nodes' versions were not kept: %s", cluster, exc)
+
+
+#
+# How many versions one pass asks for. A cluster has rarely more than two
+# versions running, and nearly all are kept without being asked for.
+#
+MAX_VERSIONS_READ = 2
+
+
+def _versions_the_nodes_run(pool: Any, cluster: str, discard: Callable[[], bool]) -> None:
+    """Read the proxies of versions nodes run that are not kept (0148).
+
+    After the pass is settled, so nobody waits for it; an ordinary pass finds
+    none and asks for nothing. One that cannot be read is kept as that, with
+    why: the newest version's proxies are never written in its place.
+    """
+
+    try:
+        with pool.connection() as connection:
+            wanted = db.versions_to_read(connection, cluster=cluster, limit=MAX_VERSIONS_READ)
+    except Exception as exc:  # noqa: BLE001 - the next pass asks again
+        logger.warning("cluster %s: the nodes' versions were not looked up: %s", cluster, exc)
+        return
+    for commit in wanted:
+        if discard():
+            return
+        source = next(source for source in SOURCES if source.operation == "objects")
+        alone = replace(source, asks=None, reading=functools.partial(_at_commit, commit))
+        asked, answered = _local_readings(pool, cluster, (alone,))
+        reading = poll_cluster(
+            cluster, answered[alone.operation], operation=alone.operation, request_id=asked
+        )
+        if discard():
+            return
+        result: Mapping[str, Any] | None = reading["result"]
+        error: str | None = None
+        if reading["outcome"] != "done" or reading["result"].get("commit") != commit:
+            said = reading.get("error")
+            result, error = (
+                None,
+                (
+                    reading.get("poll_error")
+                    or (said.get("message") if isinstance(said, Mapping) else None)
+                    or "the answer was for another version"
+                ),
+            )
+            logger.warning("cluster %s: version %s was not read: %s", cluster, commit[:12], error)
+        try:
+            with pool.connection() as connection:
+                db.record_version_objects(
+                    connection, cluster=cluster, commit=commit, result=result, error=error
+                )
+                connection.commit()
+        except Exception as exc:  # noqa: BLE001 - the next pass asks again
+            logger.warning("cluster %s: version %s was not kept: %s", cluster, commit[:12], exc)
+
+
+def _at_commit(commit: str, _extra: Mapping[str, Any]) -> dict[str, Any]:
+    return {"commit": commit}
 
 
 def _newest_version_diff(

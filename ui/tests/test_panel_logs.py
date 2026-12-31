@@ -10,7 +10,7 @@ from typing import Any
 from unittest import mock
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from haprion_ui import auth, db, metrics, moments, traffic_logs
+from haprion_ui import auth, db, metrics, moments, traffic_logs, view_choice
 from haprion_ui.config import TrafficLogs
 from tests import shared_app
 from tests.panel_world import document
@@ -81,6 +81,20 @@ def link(html: str, prefix: str) -> str:
 
 
 class PanelLogs(PanelTestCase):
+    def test_one_step_is_the_slowest_and_none_of_a_request_that_took_no_time(self) -> None:
+        client = logged(self)
+        client.cookies.set(view_choice.COOKIE, view_choice.PANEL, domain="manager.example.com")
+        first = traffic_logs.read_database.return_value.entries[0]  # type: ignore[attr-defined]
+        for times, slowest in (((0, 0, 0, 0, 0), 0), ((5, 0, 5, 0, 10), 1)):
+            names = ("request_time", "queue_time", "connect_time", "response_time", "total_time")
+            entry = replace(first, **dict(zip(names, times, strict=True)))
+            reading = traffic_logs.Reading((entry,), (), 0, False)
+            with (
+                self.subTest(times=times),
+                mock.patch.object(traffic_logs, "read_database", return_value=reading),
+            ):
+                self.assertEqual(client.get("/logs").text.count("· Slowest"), slowest)
+
     def test_requests(self) -> None:
         client = logged(self)
         classic = client.get("/logs").text

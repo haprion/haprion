@@ -8,7 +8,7 @@
 {% set steps = [entry.request_time, entry.queue_time, entry.connect_time, entry.response_time, entry.transfer_time] %}
 <div class="request-steps">
   {% for label, value in entry.timings[:-1] %}
-  {% set slow = steps[loop.index0] >= 0 and steps[loop.index0] == steps | max %}
+  {% set slow = steps[loop.index0] > 0 and loop.index0 == steps.index(steps | max) %}
   <span{% if slow %} class="slowest"{% endif %}>{{ label }} <b>{{ value }}</b>{% if slow %} · Slowest{% endif %}</span>
   {% endfor %}
 </div>

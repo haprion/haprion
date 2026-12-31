@@ -3632,3 +3632,72 @@ a.panel-box:hover { background: var(--tape-hover); }
 .change-group td a { min-height: 30px; padding: 4px 10px; }
 .change-group .draft-dot { display: inline-block; width: 12px; height: 12px; border: 2px dotted var(--muted); border-radius: 50%; }
 .change-group .status-dot { width: 12px; height: 12px; box-shadow: none; }
+
+/* The panel view's pages: the classic pages' own markup, drawn as racks. */
+:root[data-view="panel"] .page {
+  --radius: 6px;
+  --line: var(--rack-line);
+}
+:root[data-view="panel"][data-theme="dark"] .page { --panel: var(--rack-bottom); }
+:root[data-view="panel"] .page-heading { min-height: 40px; margin-bottom: 10px; }
+:root[data-view="panel"] .page-heading h1 { font-size: 28px; line-height: 40px; }
+:root[data-view="panel"] .page-heading:has(h1 + p) > div:first-child { display: flex; align-items: baseline; gap: 12px; }
+:root[data-view="panel"] .cluster-list { gap: 12px; }
+
+/* The summary above the racks is one line of figures, not a row of cards. */
+:root[data-view="panel"] .metric-grid { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-bottom: 12px; }
+:root[data-view="panel"] .metric-card { min-height: 28px; padding: 0; border: 0; background: none; box-shadow: none; }
+:root[data-view="panel"] .metric-card .metric-icon { display: none; }
+
+/* A card is a rack: the screws take the place of the cluster's colour, and 40px on each side is theirs. */
+:root[data-view="panel"] .cluster-card {
+  padding: 8px 20px 12px; color: var(--rack-ink);
+  background: linear-gradient(var(--rack-top), var(--rack-bottom)); box-shadow: var(--rack-edge);
+}
+:root[data-view="panel"] .cluster-card::before, :root[data-view="panel"] .cluster-card::after {
+  content: ""; position: absolute; top: 21px; bottom: 21px; width: 14px;
+  --screw: radial-gradient(circle at 7px 7px, var(--rack-screw) 0 3px, var(--rack-screw-rim) 3.5px 6px, transparent 6.5px);
+  background: var(--screw) 0 0 / 14px 14px no-repeat, var(--screw) 0 100% / 14px 14px no-repeat;
+}
+:root[data-view="panel"] .cluster-card::before { left: 12px; }
+:root[data-view="panel"] .cluster-card::after { right: 12px; left: auto; }
+:root[data-view="panel"] .cluster-header { min-height: 40px; padding: 4px 20px; border-bottom: 0; }
+:root[data-view="panel"] .cluster-identity > div { display: flex; align-items: baseline; gap: 14px; min-width: 0; }
+:root[data-view="panel"] .cluster-identity h3 { flex: none; color: var(--rack-strong); font-size: 17px; font-weight: 650; }
+:root[data-view="panel"] .cluster-identity p { overflow: hidden; margin: 0; color: var(--rack-muted); text-overflow: ellipsis; white-space: nowrap; }
+:root[data-view="panel"] :is(.cluster-facts, .cluster-actions) { background: none; }
+
+:root[data-view="panel"] .node-table th {
+  padding-block: 4px; color: var(--rack-muted); font-size: 12px; font-weight: 400; letter-spacing: normal; text-transform: none;
+}
+:root[data-view="panel"] .node-table td { height: 37px; padding-block: 4px; color: var(--rack-ink); font-size: 14px; }
+:root[data-view="panel"] .node-table tbody tr:hover { background: var(--rack-hover); }
+
+/* The lines stop short of the screws. */
+:root[data-view="panel"] .cluster-card .table-scroll { margin-inline: 20px; }
+:root[data-view="panel"] .cluster-card .pending-changes .table-scroll { margin-inline: 0; }
+:root[data-view="panel"] .pending-table td { white-space: normal; }
+:root[data-view="panel"] .node-table .pending-detail td { height: 24px; padding-block: 0 2px; font-size: 13px; }
+:root[data-view="panel"] .cluster-card .node-table :is(th, td):first-child { padding-left: 0; }
+:root[data-view="panel"] .cluster-card .node-table :is(th, td):last-child { padding-right: 0; }
+/* A rack that holds nothing yet has room for one pair of screws. */
+:root[data-view="panel"] .cluster-card:has(> .cluster-header:only-child)::before,
+:root[data-view="panel"] .cluster-card:has(> .cluster-header:only-child)::after { bottom: auto; height: 14px; }
+:root[data-view="panel"] .settings-card .node-table tbody tr:not(:hover) { background: none; }
+:root[data-view="panel"] :is(.network-subhead, .traffic-section, .restore-runs h4) {
+  color: var(--rack-muted); font-size: 14px; font-weight: 600; letter-spacing: normal; text-transform: none;
+}
+
+/* What a row is about sits on a strip of tape, as on the panel. */
+:root[data-view="panel"] .cluster-card .node-table td:first-child > :is(strong, a, code):first-child {
+  display: inline-block; max-width: calc(100% - 2px); min-height: 28px; margin-left: 1px; padding: 4px 9px; overflow: hidden; border-radius: 2px;
+  background: var(--tape); box-shadow: var(--tape-edge); color: var(--tape-ink); vertical-align: middle;
+  font-size: 13px; font-weight: 600; line-height: 20px; text-decoration: none; text-overflow: ellipsis; white-space: nowrap;
+}
+:root[data-view="panel"] .cluster-card .node-table td:first-child > :is(strong, a):first-child :is(strong, a) { color: inherit; text-decoration: none; }
+:root[data-view="panel"] .cluster-card .node-table td:first-child > :is(strong, a):first-child:hover { background: var(--tape-hover); }
+
+:root[data-view="panel"] .status-badge { min-height: 24px; border-radius: 4px; font-weight: 600; }
+
+/* One height for the buttons of a rack, as on the panel. */
+:root[data-view="panel"] .page :is(.secondary-button, .danger-button) { min-height: 30px; border-radius: 5px; font-size: 13px; }

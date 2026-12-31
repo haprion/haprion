@@ -3543,7 +3543,7 @@ a.panel-box:hover { background: var(--tape-hover); }
 .panel-editor.is-ready .rule-card > summary { cursor: default; }
 :root[data-view="panel"] .bench-parts .cluster-card { overflow: visible; padding: 0; background: none; box-shadow: none; }
 :root[data-view="panel"] .bench-parts .cluster-card::before, :root[data-view="panel"] .bench-parts .cluster-card::after { display: none; }
-.bench-parts .cluster-header { padding: 6px 0 12px; border: 0; }
+:root[data-view="panel"] .bench-parts .cluster-header { padding: 6px 0 12px; border: 0; }
 .bench-parts .form-groups { margin: 0; }
 .bench-parts .form-group { border: 0; }
 .bench-parts [data-badges]:not(:empty) { margin-bottom: 10px; }

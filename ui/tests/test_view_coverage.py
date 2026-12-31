@@ -343,6 +343,31 @@ def in_the_panel(control: str) -> str:
     return re.sub(r"^link /proxies/([^/]+)/([^/]+)$", r"link /panel/\1/\2", control)
 
 
+def everything(cleanup: Any, enter: Any) -> tuple[Any, Any]:
+    """The role walk's traffic, saved changes and profiles, and a client that has every page of it."""
+
+    fixture = roles.AReaderIsGivenWhatAnAdminIsGivenToRead()
+    cleanup(fixture.doCleanups)
+    fixture.setUp()
+    fixture.provider = provider()
+    fixture.switches["virtual_patching"] = switch()
+    for name, value in (
+        ("account_row", db.AccountRow(2, "alpha", "reader", False, 0, None, False)),
+        ("blocklist", blocklist_row(name="alpha")),
+        ("path_list", list_row(name="alpha")),
+        ("dns_profile", roles.profile_row(id="alpha")),
+        ("ndes_profile", roles.profile_row(id="alpha", provider_id="ndes")),
+        ("read_pool_requests", {}),
+        ("read_version_diff", None),
+        ("waf_finding_matched", ""),
+    ):
+        enter(mock.patch.object(db, name, return_value=value))
+    enter(mock.patch.object(dashboard, "ask_comparison", side_effect=CompareError("Unavailable")))
+    return fixture, fixture.client(
+        replace(configuration(), demo_fixture=True, management_writes=True)
+    )
+
+
 class ViewCoverage(unittest.TestCase):
     routes: list[Any]
     classic: dict[str, Main]
@@ -350,29 +375,7 @@ class ViewCoverage(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        # Use the role walk's traffic, saved changes and profiles without running its tests.
-        fixture = roles.AReaderIsGivenWhatAnAdminIsGivenToRead()
-        cls.addClassCleanup(fixture.doCleanups)
-        fixture.setUp()
-        fixture.provider = provider()
-        fixture.switches["virtual_patching"] = switch()
-        for name, value in (
-            ("account_row", db.AccountRow(2, "alpha", "reader", False, 0, None, False)),
-            ("blocklist", blocklist_row(name="alpha")),
-            ("path_list", list_row(name="alpha")),
-            ("dns_profile", roles.profile_row(id="alpha")),
-            ("ndes_profile", roles.profile_row(id="alpha", provider_id="ndes")),
-            ("read_pool_requests", {}),
-            ("read_version_diff", None),
-            ("waf_finding_matched", ""),
-        ):
-            cls.enterClassContext(mock.patch.object(db, name, return_value=value))
-        cls.enterClassContext(
-            mock.patch.object(dashboard, "ask_comparison", side_effect=CompareError("Unavailable"))
-        )
-        client: Any = fixture.client(
-            replace(configuration(), demo_fixture=True, management_writes=True)
-        )
+        fixture, client = everything(cls.addClassCleanup, cls.enterClassContext)
         cls.routes = roles.routes(client.app.routes, [])
         cls.classic = {}
         cls.panel = {}

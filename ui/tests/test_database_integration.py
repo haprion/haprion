@@ -12990,6 +12990,14 @@ class WhatEachNodeLastSaid(unittest.TestCase):
         self.assertEqual(self.keep(), ())
         self.assertEqual(self.kept(self.ONE), ("shop-1", None))
 
+    def test_missing_addresses_are_retried_without_a_newest_basis(self) -> None:
+        self.newest(3, basis="")
+        self.status(self.node("node-a", 1, owner=True))
+        self.store(self.ONE, self.listing(1), "its network could not be read")
+        self.assertEqual(self.keep(), ())
+        self.later()
+        self.assertEqual(self.keep(), (self.ONE,))
+
     def test_a_reading_without_its_addresses_takes_no_better_one_s_place(self) -> None:
         self.newest(3)
         self.status(self.node("node-a", 1, owner=True))

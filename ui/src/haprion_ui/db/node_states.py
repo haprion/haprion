@@ -252,6 +252,7 @@ def versions_to_read(connection: Connection[Any], *, cluster: str, limit: int) -
             " where kept.commit is null "
             "    or (kept.read_at < transaction_timestamp() - make_interval(secs => %(retry)s) "
             "        and (kept.result is null "
+            "             or kept.basis = '' "
             "             or kept.basis <> (select basis from newest where basis <> ''))) "
             " order by used.held_vip_at desc nulls last, used.commit "
             " limit %(limit)s",

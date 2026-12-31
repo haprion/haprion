@@ -252,7 +252,15 @@ UNAVAILABLE = {
 }
 
 # A control moved from (route, control) must still appear on the named panel page.
-ELSEWHERE: dict[tuple[str, str], str] = {}
+ELSEWHERE: dict[tuple[str, str], str] = {
+    #
+    # What is saved is one line on Versions, and its list is in Changes.
+    #
+    ("/history", "link /network"): "/changes",
+    ("/history", "link /proxies/edge-demo/brand-new/edit"): "/changes",
+    ("/history", "link /proxies/edge-demo/public-web/edit"): "/changes",
+    ("/history", "link /settings/clusters/edge-demo"): "/changes",
+}
 
 CONTROLS = {"button", "input", "select", "textarea"}
 

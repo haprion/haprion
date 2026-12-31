@@ -34,7 +34,10 @@
       saved again or discarded (0080).
     #}
     {% set package = pending.get(cluster.cluster) if pending else none %}
-    {% if package and package.rows %}
+    {% if package and package.rows and first == 'panel' %}
+    {# Changes has the list, the comment and the publish; here is that something waits. #}
+    <p class="pending-line">{{ package.rows | length }} saved, not published <a class="secondary-button{% if role == 'admin' and management_writes %} deploy-due{% endif %}" href="/changes?{{ {'cluster': cluster.cluster} | urlencode }}" data-drawer>Review {{ package.rows | length }}</a></p>
+    {% elif package and package.rows %}
     <section class="pending-changes" aria-label="Pending changes on {{ cluster.cluster }}">
       <h4 class="network-subhead">Pending changes</h4>
       <div class="table-scroll"><table class="node-table pending-table"><thead><tr><th>Change</th><th>What</th><th>Saved by</th><th>Saved</th></tr></thead><tbody>

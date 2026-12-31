@@ -26,8 +26,8 @@ COMMIT_SHAPE = re.compile(r"^[0-9a-f]{40,64}$")
 # A repository started over (`haprion-history-reset`) never has it back, and
 # asking is a privileged call.
 #
-RETRY_SECONDS = 600
-MAX_ERROR = 2000
+VERSION_RETRY_SECONDS = 600
+MAX_VERSION_ERROR = 2000
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +161,7 @@ def node_last_statuses(
 # kept version is held against. Not one that came with a warning: its network
 # could not be read, and a copy would go on having no addresses.
 #
-_NEWEST = (
+NEWEST_LISTING = (
     "select result, result ->> 'commit' as commit, coalesce(result ->> 'basis', '') as basis "
     "  from cluster_objects where cluster = %(cluster)s and outcome = 'done' "
     "                             and warnings = '[]'::jsonb"
@@ -185,7 +185,7 @@ def keep_newest_for_nodes(connection: Connection[Any], *, cluster: str) -> None:
             {"cluster": cluster},
         )
         cursor.execute(
-            f"with newest as ({_NEWEST}) "  # noqa: S608 - a constant of this module
+            f"with newest as ({NEWEST_LISTING}) "  # noqa: S608 - a constant of this module
             "insert into version_objects as kept (cluster, commit, basis, result, error, read_at) "
             "select %(cluster)s, commit, basis, result, null, transaction_timestamp() from newest "
             " where exists (select 1 from node_last_status node "
@@ -207,12 +207,12 @@ def versions_to_read(connection: Connection[Any], *, cluster: str, limit: int) -
     """The versions nodes run whose proxies are not kept, or were read by another engine.
 
     The VIP holder's first: it is what visitors are served. One tried within
-    `RETRY_SECONDS` waits.
+    `VERSION_RETRY_SECONDS` waits.
     """
 
     with connection.cursor() as cursor:
         cursor.execute(
-            f"with newest as ({_NEWEST}) "  # noqa: S608 - a constant of this module
+            f"with newest as ({NEWEST_LISTING}) "  # noqa: S608 - a constant of this module
             "select node.commit from node_last_status node "
             "  left join version_objects kept "
             "         on kept.cluster = node.cluster and kept.commit = node.commit "
@@ -224,7 +224,7 @@ def versions_to_read(connection: Connection[Any], *, cluster: str, limit: int) -
             " group by node.commit "
             " order by max(node.held_vip_at) desc nulls last, node.commit "
             " limit %(limit)s",
-            {"cluster": cluster, "retry": RETRY_SECONDS, "limit": limit},
+            {"cluster": cluster, "retry": VERSION_RETRY_SECONDS, "limit": limit},
         )
         return tuple(row[0] for row in cursor.fetchall())
 
@@ -258,7 +258,9 @@ def record_version_objects(
                 "commit": commit,
                 "basis": basis,
                 "result": None if result is None else Jsonb(dict(result)),
-                "error": None if result is not None else (error or "no reason given")[:MAX_ERROR],
+                "error": None
+                if result is not None
+                else (error or "no reason given")[:MAX_VERSION_ERROR],
             },
         )
 

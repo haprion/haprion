@@ -57,6 +57,7 @@ BACK_PLACES = {
     "clusters": ("metrics", "Metrics"),
     "account": ("", "Change password"),
     "search": ("", "Search"),
+    "panel": ("panel", "Panel"),
 }
 
 

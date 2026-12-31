@@ -14,7 +14,7 @@ from __future__ import annotations
 import ipaddress
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from haprion import version_compare
@@ -54,6 +54,11 @@ class Setting:
     before: str
     after: str
     weaker: bool = False
+    #
+    # The form's field it is, or the first field of its card, for a view that
+    # marks where something changed. Empty for what the form does not show.
+    #
+    key: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -523,7 +528,8 @@ def _fields(keys: Iterable[str], old: Form, new: Form, beside: str = "") -> list
             continue
         label = PAIRS[key][1] if key in PAIRS else FIELD_LABELS[key]
         weaker = on(old) and key in WEAKER and WEAKER[key](old, new)
-        rows.append(Setting("", f"{label} · {beside}" if beside else label, *found, weaker=weaker))
+        said = f"{label} · {beside}" if beside else label
+        rows.append(Setting("", said, *found, weaker=weaker, key=key))
     return rows
 
 
@@ -795,12 +801,12 @@ def _changed(before: str, after: str, *, renamed: bool) -> tuple[Setting, ...]:
         first = [row for row in own if row.setting in FRONTEND]
         rows = [
             *first,
-            *pools,
-            *rows,
-            *(_changed_routes(old, new, same) if all_read else ()),
+            *_of("backend", pools),
+            *_of("servers", rows),
+            *(_of("route_path", _changed_routes(old, new, same)) if all_read else ()),
             *(row for row in own if row.setting not in FRONTEND),
-            *_changed_rules(old, new),
-            *_changed_limits(old, new),
+            *_of("rule_name", _changed_rules(old, new)),
+            *_of("limit_path", _changed_limits(old, new)),
         ]
     if old is None or new is None or old_rest != new_rest or not (rows or renamed):
         rows = [*rows, Setting("", NOT_SHOWN, "", IN_RAW)]
@@ -824,6 +830,12 @@ FRONTEND = frozenset(
         "listen_tls_policy",
     )
 )
+
+
+def _of(key: str, rows: Iterable[Setting]) -> list[Setting]:
+    """The rows with the field they belong to, where they do not say it themselves."""
+
+    return [row if row.key else replace(row, key=key) for row in rows]
 
 
 def _addresses(before: str, after: str) -> list[Setting]:

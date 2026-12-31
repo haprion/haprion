@@ -220,6 +220,12 @@
   let drawnAt = new Date();
   let retry = 0;
 
+  // For a script that keeps its page current itself (panel.js): the server answered.
+  const heard = () => {
+    drawnAt = new Date();
+    stale(false);
+  };
+
   const stale = (show) => {
     let note = document.querySelector("[data-live-stale]");
     if (!show) {
@@ -325,7 +331,7 @@
         });
       });
 
-  window.haproxyUi = Object.assign(window.haproxyUi || {}, { redraw, REDRAWN, focusOf });
+  window.haproxyUi = Object.assign(window.haproxyUi || {}, { redraw, REDRAWN, focusOf, answered: heard, stale });
 
   //
   // A page that should keep itself current says how often in its head, as

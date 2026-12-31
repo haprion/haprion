@@ -145,6 +145,15 @@ OBJECTS_SOURCE = Source(
 )
 
 #
+# What each node said the last time it answered (0148).
+#
+NODE_LAST_SOURCE = Source(
+    demo.node_last_rows,
+    lambda connection: db.node_last_statuses(connection),
+    lambda connection, cluster: db.node_last_statuses(connection, cluster=cluster),
+)
+
+#
 # The readings the header's search covers, by the operation that wrote them
 # (B222). The cluster list is the fifth, and is not a reading.
 #
@@ -233,6 +242,17 @@ def read_source(
     if from_file:
         rows = [row for row in rows if getattr(row, "cluster", None) in listed]
     return listed, rows
+
+
+def read_version_objects(
+    request: Request, config: Config, cluster: str, commit: str
+) -> db.VersionObjects | None:
+    """The proxies of a version some node runs, as kept; None while they have not been read."""
+
+    if config.demo_fixture:
+        return demo.version_objects(cluster, commit)
+    with request.app.state.pool.connection() as connection:
+        return db.read_version_objects(connection, cluster=cluster, commit=commit)
 
 
 def read_manager_certificates(request: Request, config: Config) -> db.ManagerCertificates | None:

@@ -31,6 +31,8 @@ from haprion_ui.db import (
     ClusterSettingsRow,
     ClusterStatus,
     ManagerCertificates,
+    NodeLastStatus,
+    VersionObjects,
 )
 
 CLUSTERS = ("edge-demo", "service-demo")
@@ -114,7 +116,7 @@ def _node(
             "haproxy": {"active": True},
             "keepalived": {"active": True, "state": "MASTER" if owner else "BACKUP"},
             "vip": {"owner": owner},
-            "release": {"version": version},
+            "release": {"version": version, "hash": f"{version:040d}"},
             "config_validation": {"valid": True},
             "stats_ok": True,
             "runtime": {"version": "3.5.2", "uptime_sec": 272_400},
@@ -1044,7 +1046,12 @@ def _engine_fields(cluster: str, entries: list[dict[str, Any]]) -> list[dict[str
     result = reading.result
     network = Network(
         vips={
-            vip["name"]: Vip(name=vip["name"], address=vip["address"], source=vip.get("source"))
+            vip["name"]: Vip(
+                name=vip["name"],
+                address=vip["address"],
+                source=vip.get("source"),
+                tls_policy=vip.get("tls"),
+            )
             for vip in result["vips"]
         },
         default_vip=result["default_vip"],
@@ -1295,6 +1302,57 @@ def object_rows(now: datetime | None = None) -> tuple[ClusterObjects, ...]:
             error=None,
             poll_error=None,
         ),
+    )
+
+
+def node_last_rows(now: datetime | None = None) -> tuple[NodeLastStatus, ...]:
+    """What each node last said: here the status above, since every demo node answers."""
+
+    return tuple(
+        NodeLastStatus(
+            cluster=row.cluster,
+            node=node["name"],
+            version=node["status"]["release"]["version"],
+            commit=node["status"]["release"]["hash"],
+            holds_vip=node["status"]["vip"]["owner"],
+            answered_at=row.observed_at,
+            held_vip_at=row.observed_at if node["status"]["vip"]["owner"] else None,
+        )
+        for row in status_rows(now)
+        for node in row.result["nodes"]
+    )
+
+
+#
+# `api` as service-demo's nodes run it: before the version that gave it its
+# second server, which is published and not deployed.
+#
+API_BEFORE = API.removesuffix(
+    """      - host: 198.51.100.11
+        port: 8443
+"""
+)
+
+
+def version_objects(cluster: str, commit: str) -> VersionObjects | None:
+    """The proxies of a version a demo node runs that is not the newest one."""
+
+    if cluster != "service-demo" or commit not in {f"{version:040d}" for version in (23, 24)}:
+        return None
+    entry = {
+        "name": "api",
+        "document": API_BEFORE,
+        "readable": True,
+        "problem": None,
+        "protocol": "https",
+        "hostnames": ["api.demo.example"],
+    }
+    return VersionObjects(
+        cluster=cluster,
+        commit=commit,
+        result={"commit": commit, "objects": _engine_fields(cluster, [entry])},
+        error=None,
+        read_at=datetime.now(UTC),
     )
 
 

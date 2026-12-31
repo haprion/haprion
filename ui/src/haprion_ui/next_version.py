@@ -5,7 +5,7 @@ A draft is unfinished and never goes out, so it is never in here (B257).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from haprion.config import Network
@@ -29,6 +29,17 @@ def _over(stored: Sequence[objects.ObjectView], saved: Sequence[db.ProxyDraft]) 
             documents.pop(row.object_id, None)
     documents.update({row.object_id: row.yaml for row in saved if not row.deleted})
     return documents
+
+
+def listed(documents: Mapping[str, str], network: Network | None) -> dict[str, objects.ObjectView]:
+    """Documents that are in no version, by name, as the engine's own listing reads them."""
+
+    found: Any = objects_result(
+        {f"managed/proxies/{name}.yaml": text.encode("utf-8") for name, text in documents.items()},
+        "0" * 40 if documents else None,
+        network=network,
+    )["objects"]
+    return {view.name: view for view in map(objects.object_view, found) if view is not None}
 
 
 def views(
@@ -55,12 +66,7 @@ def views(
         for name, text in documents.items()
         if name not in kept or kept[name].document != text
     }
-    listed: Any = objects_result(
-        {f"managed/proxies/{name}.yaml": text.encode("utf-8") for name, text in again.items()},
-        "0" * 40 if again else None,
-        network=network,
-    )["objects"]
-    read = {view.name: view for view in map(objects.object_view, listed) if view is not None}
+    read = listed(again, network)
     return tuple(
         read[name] if name in read else kept[name]
         for name in sorted(documents)

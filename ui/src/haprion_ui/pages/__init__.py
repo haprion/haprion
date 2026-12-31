@@ -14,6 +14,7 @@ from haprion_ui.pages import (
     dashboard,
     first_cluster,
     handwritten,
+    panel,
     path_lists,
     profiles,
     proxies,
@@ -44,5 +45,6 @@ def build_router() -> APIRouter:
     router.include_router(first_cluster.router)
     router.include_router(regenerated.router)
     router.include_router(handwritten.router)
+    router.include_router(panel.router)
     router.include_router(dashboard.router)
     return router

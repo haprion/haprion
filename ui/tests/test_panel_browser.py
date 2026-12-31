@@ -1,0 +1,566 @@
+"""What runs changes while somebody works in *Next* (B641, pass 53's test 1).
+
+The rule the panel is built on: *Now* may change by itself, *Next* never changes
+the work in it without a word. So the page is opened in a real browser, set as
+somebody at work has it - half a word in the filter, the keyboard there, the
+page scrolled - and then the clusters change under it: the VIP moves, a node
+goes silent, somebody else publishes, saves or removes, a job ends. After each,
+the work must be as it was, and what happened must be said.
+
+The proxy that is open and *Test a path* join these cases with part 5, and the
+change between the two views with part 6.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any, ClassVar
+
+from haprion_ui.templates import STATIC_DIRECTORY
+from tests import browser_policy
+from tests.panel_world import RESTRICTED, Cluster, World, document
+from tests.test_cluster_state import SILENT
+from tests.test_login import LoginTestCase, configuration
+
+if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+    raise RuntimeError(
+        "set PLAYWRIGHT_BROWSERS_PATH to the directory holding the Playwright browsers"
+    )
+
+from playwright.sync_api import sync_playwright
+
+SITE = "https://manager.example.com"
+LIMITED = "rate_limit:\n  max_requests: 100\n  window: 10s\n"
+
+
+def clusters() -> World:
+    first = {f"app-{number:02d}": document(f"app-{number:02d}") for number in range(40)}
+    second = {name: document(name) for name in ("mail", "wiki")}
+    return World(
+        Cluster(
+            "alpha",
+            5,
+            {4: {**first, "app-20": document("app-20", extra=RESTRICTED)}, 5: first},
+            {"node-a": (5, True), "node-b": (5, False)},
+        ),
+        Cluster("beta", 7, {7: second}, {"node-c": (7, True), "node-d": (7, False)}),
+    )
+
+
+#
+# What a row says of its settings, as the reader has it before them: the words
+# and the look of each part. Not the lamps, the frames or the traffic, which
+# are the machine's.
+#
+SETTINGS = """() => Object.fromEntries([...document.querySelectorAll('[data-panel-row]')].map((row) => [
+  row.closest('[data-panel-rack]').dataset.panelRack + '/' + row.dataset.panelRow,
+  [...row.querySelectorAll('.panel-tape, .panel-module, .panel-band')].map((part) =>
+    part.textContent.trim() + '|' + (part.className.match(/is-(set|half|none|accepted|gone|closed)/) || [''])[0])
+]))"""
+#
+# Where everything stands in the window: the alarms, the filter and every row.
+#
+PLACES = """() => Object.fromEntries([
+  ...[...document.querySelectorAll('.panel-lever button, [data-panel-alarm], .panel-choice, .panel-filter input[type=search]')]
+    .map((one, at) => ['control ' + at, one.getBoundingClientRect()]),
+  ...[...document.querySelectorAll('[data-panel-row]')]
+    .map((row) => [row.closest('[data-panel-rack]').dataset.panelRack + '/' + row.dataset.panelRow, row.getBoundingClientRect()]),
+].map(([name, box]) => [name, [Math.round(box.x), Math.round(box.y), Math.round(box.width)]]))"""
+KEYBOARD = """() => { const at = document.activeElement; return [at.name || at.dataset.panelPart || at.tagName,
+  at.closest('[data-panel-row]')?.dataset.panelRow || '', at.value ?? '', at.selectionStart ?? null, at.selectionEnd ?? null]; }"""
+
+
+class PanelBrowserCase(LoginTestCase):
+    playwright: ClassVar[Any]
+    browser: ClassVar[Any]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.playwright = sync_playwright().start()
+        cls.browser = cls.playwright.chromium.launch(ignore_default_args=["--hide-scrollbars"])
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.browser.close()
+        cls.playwright.stop()
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.world = clusters()
+        for patch in self.world.patches():
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.alpha = self.world.clusters["alpha"]
+        self.beta = self.world.clusters["beta"]
+        self.app = self.client(
+            replace(configuration(), management_writes=True, clusters=self.world.names)
+        )
+        self.sign_in(self.app)
+        #
+        # What the server answers with instead, while it is set.
+        #
+        self.answering: Callable[[str], tuple[int, str] | None] = lambda _path: None
+        self.asked: list[str] = []
+
+    # - The page ------------------------------------------------------------
+
+    def _answer(self, route: Any) -> None:
+        path = route.request.url.removeprefix(SITE)
+        if path.startswith("/panel"):
+            self.asked.append(path)
+        instead = self.answering(path)
+        if instead is not None:
+            route.fulfill(status=instead[0], content_type="text/html", body=instead[1])
+            return
+        answer = self.app.get(path, follow_redirects=False)
+        skipped = {"content-length", "content-encoding", "transfer-encoding"}
+        route.fulfill(
+            status=answer.status_code,
+            headers={key: value for key, value in answer.headers.items() if key not in skipped},
+            body=answer.content,
+        )
+
+    def open(self, path: str = "/panel", *, width: int = 1280, height: int = 800) -> Any:
+        page = self.browser.new_page(viewport={"width": width, "height": height})
+        self.addCleanup(page.close)
+        broken: list[str] = []
+        page.on("pageerror", lambda error: broken.append(str(error)))
+        self.addCleanup(lambda: self.assertEqual(broken, [], "the page raised"))
+        browser_policy.watch(self, page)
+        page.route("**/*", self._answer)
+        page.goto(f"{SITE}{path}")
+        page.wait_for_selector("[data-panel-row]")
+        return page
+
+    def at_work(self, time: str = "next") -> Any:
+        """The page as somebody has it: a word written, the caret inside it, scrolled down."""
+
+        page = self.open("/panel" + ("?time=next" if time == "next" else ""))
+        self.chosen(page, lambda: page.locator(".panel-filter [name=q]").press_sequentially("app"))
+        page.evaluate("window.scrollTo(0, 420)")
+        page.evaluate("document.querySelector('.panel-filter [name=q]').setSelectionRange(1, 2)")
+        return page
+
+    def chosen(self, page: Any, act: Callable[[], object]) -> None:
+        """Do what makes the panel ask at once, and wait until its answer is shown."""
+
+        page.evaluate(
+            "() => { const root = document.documentElement; delete root.dataset.shown;"
+            " if (window.wrapped) return; window.wrapped = true; const old = window.haproxyUi.answered;"
+            " window.haproxyUi.answered = () => { old(); root.dataset.shown = 'yes'; }; }"
+        )
+        act()
+        page.wait_for_selector("html[data-shown]", timeout=10_000)
+
+    def poll(self, page: Any) -> None:
+        """The readings are asked for again, as they are when the tab is looked at."""
+
+        self.chosen(
+            page, lambda: page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        )
+
+    def news(self, page: Any) -> dict[str, str]:
+        return {
+            line.get_attribute("data-panel-news-of"): line.locator("span").inner_text()
+            for line in page.locator("[data-panel-news-of]").all()
+        }
+
+    def head(self, page: Any, cluster: str = "alpha") -> str:
+        said = page.locator(f"[data-panel-rack={cluster}] [data-panel-live=head]").inner_text()
+        return " ".join(said.split())
+
+    def deploy(self, page: Any, cluster: str = "alpha") -> str:
+        return str(
+            page.locator(f"[data-panel-rack={cluster}] [data-panel-live=deploy]").inner_text()
+        )
+
+    def seen(self, page: Any) -> dict[str, Any]:
+        return {
+            "settings": page.evaluate(SETTINGS),
+            "places": page.evaluate(PLACES),
+            "keyboard": page.evaluate(KEYBOARD),
+            "scroll": page.evaluate("window.scrollY"),
+            "address": page.url,
+        }
+
+    def nodes(self, a: Any, b: Any) -> None:
+        self.alpha.nodes = {"node-a": a, "node-b": b}
+
+
+class PanelInABrowser(PanelBrowserCase):
+    # - Next: the work stands, and what happened is said -----------------------
+
+    def held(
+        self, happens: Callable[[], object], *, news: str = "", head: str = "", deploy: str = ""
+    ) -> None:
+        """`happens` while somebody works in *Next*: the work is as it was, and this is said."""
+
+        page = self.at_work()
+        before = self.seen(page)
+        happens()
+        self.poll(page)
+        self.assertEqual(self.seen(page), before)
+        told = self.news(page)
+        if news:
+            self.assertIn(news, told["alpha"])
+        else:
+            self.assertEqual(told, {})
+        self.assertIn(head, self.head(page))
+        self.assertIn(deploy, self.deploy(page))
+        #
+        # The same reading once more says nothing more, and the work still holds.
+        #
+        self.poll(page)
+        self.assertEqual((self.seen(page), self.news(page)), (before, told))
+
+    def test_next_holds_when_the_vip_moves_to_the_same_version(self) -> None:
+        self.held(
+            lambda: self.nodes((5, False), (5, True)),
+            news="the VIP moved from node-a to node-b, which runs v5",
+        )
+
+    def test_next_holds_when_the_vip_moves_to_another_version(self) -> None:
+        self.held(
+            lambda: self.nodes((5, False), (4, True)),
+            news="the VIP moved from node-a to node-b, which runs v4",
+            head="node-a runs v5",
+        )
+
+    def test_the_keyboard_stays_on_its_row_when_the_frames_around_it_change(self) -> None:
+        page = self.open("/panel?time=next")
+        row = page.locator("[data-panel-row=app-20]")
+        row.locator("[data-panel-part=access]").focus()
+        before = self.seen(page)
+        self.assertEqual(row.locator(".panel-module.is-changed").count(), 0)
+        self.nodes((5, False), (4, True))
+        self.poll(page)
+        self.assertEqual(self.seen(page), before)
+        self.assertEqual(row.locator(".panel-module.is-changed").count(), 1)
+
+    def test_next_holds_when_a_node_goes_silent(self) -> None:
+        def silent() -> None:
+            self.alpha.said_earlier("node-b", 5)
+            self.nodes((5, True), (5, SILENT))
+
+        self.held(silent, head="Not every node read: node-b", deploy="A deploy reaches only node-a")
+
+    def test_next_holds_when_a_node_cannot_say_whether_it_has_the_vip(self) -> None:
+        self.held(
+            lambda: self.nodes((5, True), (5, None)),
+            head="VIP owner unknown",
+            deploy="Deploy blocked:",
+        )
+
+    def test_next_holds_when_two_nodes_have_the_vip(self) -> None:
+        self.held(
+            lambda: self.nodes((5, True), (5, True)), head="Split brain", deploy="Deploy blocked:"
+        )
+
+    def test_next_holds_when_somebody_else_publishes(self) -> None:
+        changed = document("app-03", extra=RESTRICTED)
+        self.held(
+            lambda: self.alpha.publish("anna", app_03=changed),
+            news="v6, published by anna",
+            head="v6",
+        )
+
+    def test_next_holds_when_somebody_else_saves(self) -> None:
+        changed = document("app-04", extra=RESTRICTED)
+        self.held(
+            lambda: self.alpha.save("app-04", changed, by="anna"),
+            news="changed: app-04 (anna",
+            head="+ 1 saved",
+        )
+
+    def test_next_holds_when_somebody_else_removes_a_proxy(self) -> None:
+        self.held(
+            lambda: self.alpha.save("app-05", None, by="anna"),
+            news="removed: app-05 (anna",
+            head="+ 1 saved",
+        )
+
+    def test_next_holds_when_somebody_else_adds_a_proxy(self) -> None:
+        self.held(
+            lambda: self.alpha.save("app-99", document("app-99"), by="anna"),
+            news="now matches the filter: app-99",
+            head="+ 1 saved",
+        )
+
+    def test_next_holds_when_a_deploy_ends(self) -> None:
+        self.held(lambda: self.alpha.job("done"), news="Deploy configuration: done")
+
+    def test_next_holds_when_a_deploy_fails(self) -> None:
+        self.held(
+            lambda: self.alpha.job("failed", code="validation_failed"), news="ailed", head="ailed"
+        )
+
+    def test_show_gives_the_new_rows_and_the_line_goes(self) -> None:
+        self.alpha.save("app-02", document("app-02", extra=LIMITED), by="operator")
+        page = self.open("/panel?time=next")
+        before = page.evaluate(SETTINGS)
+        self.alpha.publish(
+            "anna",
+            app_03=document("app-03", extra=RESTRICTED),
+            app_05=None,
+            app_98=document("app-98"),
+        )
+        self.poll(page)
+        self.assertEqual(page.evaluate(SETTINGS), before)
+        said = self.news(page)["alpha"]
+        for part in ("v6, published by anna", "changed: app-03", "removed: app-05", "new: app-98"):
+            self.assertIn(part, said)
+
+        page.click("[data-panel-show=alpha]")
+
+        after = page.evaluate(SETTINGS)
+        self.assertIn("alpha/app-98", after)
+        self.assertNotEqual(after["alpha/app-03"], before["alpha/app-03"])
+        self.assertEqual(after["alpha/app-02"], before["alpha/app-02"])
+        self.assertEqual(self.news(page), {})
+
+    def test_what_runs_is_current_in_next_too(self) -> None:
+        """The lamps and the frames are the machine's, and follow it."""
+
+        self.alpha.save("app-02", document("app-02", extra=RESTRICTED))
+        page = self.open("/panel?time=next")
+        row = page.locator("[data-panel-row=app-02]")
+        self.assertEqual(row.locator(".is-changed.panel-module").count(), 1)
+        before = page.evaluate(SETTINGS)
+        self.alpha.down.add("app-02")
+        self.poll(page)
+        self.assertEqual(row.locator(".panel-lamp.is-down").count(), 1)
+        #
+        # Somebody saves it once more: the settings stay, the lamp goes on.
+        #
+        self.alpha.save("app-02", document("app-02"), by="anna")
+        self.alpha.down.clear()
+        self.poll(page)
+        self.assertEqual(row.locator(".panel-lamp.is-up").count(), 1)
+        self.assertEqual(page.evaluate(SETTINGS), before)
+
+    def test_two_clusters_are_told_apart(self) -> None:
+        page = self.open("/panel?time=next")
+        self.alpha.job("done")
+        self.beta.publish("anna", wiki=document("wiki", extra=RESTRICTED))
+        self.poll(page)
+        said = self.news(page)
+        self.assertEqual(sorted(said), ["alpha", "beta"])
+        self.assertNotIn("anna", said["alpha"])
+        page.click("[data-panel-show=alpha]")
+        self.assertEqual(sorted(self.news(page)), ["beta"])
+
+    def test_a_holder_that_is_unknown_between_two_is_a_move_all_the_same(self) -> None:
+        page = self.open("/panel?time=next")
+        self.alpha.said_earlier("node-a", 5, held=True)
+        self.alpha.nodes = {"node-a": (5, SILENT), "node-b": (5, False)}
+        self.poll(page)
+        self.assertEqual(self.news(page), {})
+        self.alpha.nodes = {"node-a": (5, SILENT), "node-b": (5, True)}
+        self.poll(page)
+        self.assertIn("the VIP moved from node-a to node-b", self.news(page)["alpha"])
+
+    # - Now: follows by itself -------------------------------------------------
+
+    def test_now_follows_and_the_reader_stays_where_they_were(self) -> None:
+        page = self.at_work("now")
+        page.locator("[data-panel-row=app-24] [data-panel-part=name]").focus()
+        page.evaluate("window.scrollTo(0, 420)")
+        before = self.seen(page)
+        #
+        # A row above the window's top goes: what is looked at stands still.
+        #
+        self.alpha.publish("anna", app_01=None, app_30=document("app-30", extra=RESTRICTED))
+        self.alpha.nodes = {"node-a": (6, True), "node-b": (6, False)}
+        self.alpha.job("done")
+        self.poll(page)
+        after = self.seen(page)
+        self.assertNotIn("alpha/app-01", after["settings"])
+        self.assertNotEqual(after["settings"]["alpha/app-30"], before["settings"]["alpha/app-30"])
+        self.assertEqual(after["keyboard"], before["keyboard"])
+        for name in ("alpha/app-24", "alpha/app-30", "control 3", "control 12"):
+            self.assertEqual(after["places"][name], before["places"][name], name)
+        self.assertIn("v6", self.head(page))
+        self.assertIn("Deploy configuration: done", self.news(page)["alpha"])
+
+    def test_the_versions_that_run_are_said_when_the_vip_moves(self) -> None:
+        page = self.open("/panel")
+        self.assertIn("v5 · node-a · VIP owner", self.head(page))
+        self.nodes((5, False), (4, True))
+        self.poll(page)
+        self.assertIn("v4 · node-b · VIP owner", self.head(page))
+        shown = page.evaluate(SETTINGS)["alpha/app-20"]
+        self.assertTrue(any(part.endswith("is-set") for part in shown[2:3]), shown)
+
+    # - The reader's own choices ------------------------------------------------
+
+    def test_a_filter_and_the_change_to_next_are_shown_at_once_and_stand_in_the_address(
+        self,
+    ) -> None:
+        self.alpha.save("app-02", document("app-02", extra=RESTRICTED))
+        page = self.open()
+        self.chosen(page, lambda: page.get_by_role("button", name="Next").click())
+        self.assertTrue(page.url.endswith("/panel?time=next"))
+        self.assertEqual(
+            page.locator(".panel-lever [aria-pressed=true]").get_attribute("value"), "next"
+        )
+        self.chosen(page, lambda: page.get_by_label("Not running yet").check())
+        self.assertEqual(list(page.evaluate(SETTINGS)), ["alpha/app-02"])
+        self.assertEqual(page.inner_text("[data-panel-live=count]"), "1 of 42 proxies")
+        self.assertTrue(page.url.endswith("/panel?time=next&with=waiting"))
+        page.reload()
+        self.assertEqual(list(page.evaluate(SETTINGS)), ["alpha/app-02"])
+        self.chosen(page, lambda: page.click("[data-panel-clear]"))
+        self.assertEqual(len(page.evaluate(SETTINGS)), 42)
+        self.assertTrue(page.url.endswith("/panel?time=next"))
+
+    def test_what_happened_is_said_also_when_the_reader_asked_for_other_rows(self) -> None:
+        page = self.open("/panel?time=next")
+        self.alpha.publish("anna", app_03=document("app-03", extra=RESTRICTED))
+        self.chosen(
+            page, lambda: page.locator(".panel-filter [name=q]").press_sequentially("app-03")
+        )
+        self.assertIn("v6, published by anna", self.news(page)["alpha"])
+
+    def test_neither_a_filter_nor_an_alarm_moves_the_controls(self) -> None:
+        page = self.open()
+        before = {k: v for k, v in page.evaluate(PLACES).items() if k.startswith("control")}
+        acts: tuple[Callable[[], object], ...] = (
+            lambda: page.get_by_label("With trouble").check(),
+            lambda: page.get_by_label("With trouble").uncheck(),
+            lambda: page.get_by_label("Without WAF").check(),
+            lambda: page.get_by_role("button", name="Next").click(),
+        )
+        for act in acts:
+            self.chosen(page, act)
+            now = {k: v for k, v in page.evaluate(PLACES).items() if k.startswith("control")}
+            self.assertEqual(now, before)
+        page.click("[data-panel-alarm=servers]")
+        self.assertTrue(page.locator("[data-panel-window=servers]").is_visible())
+        now = {k: v for k, v in page.evaluate(PLACES).items() if k.startswith("control")}
+        self.assertEqual(now, before)
+        self.assertIn("alarm=servers", page.url)
+        #
+        # It stays open through a reading, and closes where it was opened.
+        #
+        self.poll(page)
+        self.assertTrue(page.locator("[data-panel-window=servers]").is_visible())
+        page.click("[data-panel-window=servers] [data-panel-close]")
+        self.assertFalse(page.locator("#panel-alarm-list").is_visible())
+        self.assertNotIn("alarm", page.url)
+
+    def test_the_page_of_a_long_cluster_stands_through_an_alarm_and_a_reading(self) -> None:
+        many = {f"app-{number:03d}": document(f"app-{number:03d}") for number in range(130)}
+        self.alpha.versions[5] = many
+        page = self.open("/panel?time=next&page-alpha=2")
+        before = page.evaluate(SETTINGS)
+        self.assertIn("alpha/app-129", before)
+        page.click("[data-panel-alarm=servers]")
+        self.poll(page)
+        self.assertEqual((page.evaluate(SETTINGS), self.news(page)), (before, {}))
+        self.assertIn("page-alpha=2", page.url)
+        self.chosen(page, lambda: page.get_by_label("Without WAF").check())
+        self.assertIn("alpha/app-000", page.evaluate(SETTINGS))
+
+    # - When the server does not answer ------------------------------------------
+
+    def test_a_server_that_does_not_answer_leaves_the_page_and_its_time(self) -> None:
+        page = self.at_work()
+        before = self.seen(page)
+        self.answering = lambda path: (503, "") if path.startswith("/panel") else None
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.wait_for_selector("[data-live-stale]")
+        self.assertRegex(page.inner_text("[data-live-stale]"), r"Not updated since \d\d:\d\d:\d\d")
+        self.assertEqual(self.seen(page), before)
+        self.answering = lambda _path: None
+        self.poll(page)
+        self.assertEqual(page.locator("[data-live-stale]").count(), 0)
+
+    def test_the_script_is_the_page_s_own(self) -> None:
+        """No other script draws the panel's page over it."""
+
+        self.assertNotIn("data-live-refresh", self.app.get("/panel").text)
+        self.assertTrue((STATIC_DIRECTORY / "panel.js").is_file())
+
+
+#
+# What does not fit where it is drawn, in words: a text that is cut, two parts
+# over each other, a lamp or a label outside its row, a page wider than its window.
+#
+MISFITS = """() => {
+  const found = [], box = (one) => one.getBoundingClientRect(), text = (one) => one.textContent.trim();
+  document.querySelectorAll('.panel-rack-head').forEach((head) => {
+    const parts = [...head.children].filter((one) => box(one).width);
+    parts.forEach((one, at) => {
+      if (one.scrollWidth > one.clientWidth + 1) found.push('cut in the head: ' + text(one));
+      if (box(one).right > box(head).right + 1) found.push('outside the head: ' + text(one));
+      if (at && box(one).left < box(parts[at - 1]).right - 0.5) found.push('over another: ' + text(one));
+    });
+    if (box(head).height > 42) found.push('a head on two lines');
+  });
+  document.querySelectorAll('.panel-module.is-set, .panel-module.is-half, .panel-band, .panel-alarms button, .panel-columns span').forEach((one) => {
+    if (one.scrollWidth > one.clientWidth + 1) found.push('cut: ' + text(one));
+  });
+  document.querySelectorAll('.panel-row:not(.panel-columns) .panel-right').forEach((right) => {
+    right.querySelectorAll('.panel-lamp, .panel-tag').forEach((one) => {
+      if (!box(one).width || box(one).right > box(right).right + 1) found.push('outside its row: ' + text(right));
+    });
+  });
+  const root = document.documentElement;
+  if (root.scrollWidth > root.clientWidth) found.push('the page is wider than its window');
+  return [...new Set(found)];
+}"""
+
+
+class NothingMovesOrIsCut(PanelBrowserCase):
+    """Pass 53's test 7, with a scroll bar that takes its room: working order, work under way, a failure."""
+
+    def ordinary(self) -> None:
+        guarded = RESTRICTED + "waf:\n  mode: block\n" + LIMITED
+        closed = "maintenance:\n  message: Back at noon\n  let_through:\n  - office\n"
+        for name, text in (
+            ("app-00", document("app-00", servers=9, extra=guarded)),
+            ("app-01", document("app-01", servers=6, extra=guarded)),
+            ("app-02", document("app-02", extra=closed)),
+            ("app-03", document("app-03", extra="waf:\n  mode: log\n")),
+        ):
+            self.alpha.versions[5][name] = text
+
+    def under_way(self) -> None:
+        self.nodes((4, True), (4, False))
+        self.alpha.save("app-04", document("app-04", servers=3, extra=LIMITED), by="anna")
+        self.alpha.save("app-05", document("app-05", extra=RESTRICTED), stage="draft")
+        self.alpha.save("app-06", None)
+        self.beta.job("running")
+
+    def failure(self) -> None:
+        self.alpha.said_earlier("node-a", 4, held=True)
+        self.nodes((4, SILENT), (5, False))
+        self.beta.said_earlier("node-c", 7, held=True)
+        self.beta.nodes = {"node-c": (7, False), "node-d": (7, None)}
+        self.beta.job("failed", code="validation_failed")
+
+    def drawn(self, width: int, *states: Callable[[], None]) -> None:
+        for state in states:
+            state()
+        controls = None
+        for time in ("", "?time=next"):
+            with self.subTest(width=width, time=time):
+                page = self.open(f"/panel{time}", width=width)
+                self.assertEqual(page.evaluate(MISFITS), [])
+                now = {k: v for k, v in page.evaluate(PLACES).items() if k.startswith("control")}
+                controls = controls or now
+                self.assertEqual(now, controls)
+
+    def test_in_working_order(self) -> None:
+        for width in (1200, 1280, 1920):
+            self.drawn(width, self.ordinary)
+
+    def test_with_work_under_way(self) -> None:
+        for width in (1200, 1280, 1920):
+            self.drawn(width, self.ordinary, self.under_way)
+
+    def test_in_a_failure(self) -> None:
+        for width in (1200, 1280, 1920):
+            self.drawn(width, self.ordinary, self.failure)

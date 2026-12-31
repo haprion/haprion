@@ -155,6 +155,13 @@ class Item:
 
         return not self.needs_writes
 
+    def opens_for(self, role: str, writes: bool) -> bool:
+        """Whether the row is a link for this reader: to a page there is, that answers them."""
+
+        if not self.names_a_page:
+            return False
+        return (writes or not self.needs_writes) if role == "admin" else self.reader_opens
+
     @property
     def key(self) -> tuple[str, str, str, str, str]:
         """What an acknowledgement names (B299, B406): the row as the list shows it.

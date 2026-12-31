@@ -269,6 +269,10 @@ class LoginTestCase(unittest.TestCase):
             mock.patch("haprion_ui.db.cluster_networks", return_value=[]),
             mock.patch("haprion_ui.db.cluster_settings", return_value=[]),
             mock.patch("haprion_ui.db.cluster_objects", return_value=[]),
+            # Nor what a node last said, or the proxies of the version it runs (B641).
+            mock.patch("haprion_ui.db.node_last_statuses", return_value=[]),
+            mock.patch("haprion_ui.db.read_version_objects", return_value=None),
+            mock.patch("haprion_ui.db.read_backend_rates", return_value={}),
             mock.patch("haprion_ui.db.cluster_regeneration", return_value=[]),
             mock.patch("haprion_ui.db.cluster_handwritten", return_value=[]),
             #

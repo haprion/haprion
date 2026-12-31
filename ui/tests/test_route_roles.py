@@ -387,6 +387,8 @@ PARITY_PAGES = (
     "/ndes-profiles",
     "/search",
     "/settings/api-tokens",
+    "/panel",
+    "/panel?time=next",
 )
 
 

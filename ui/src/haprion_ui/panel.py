@@ -1,0 +1,696 @@
+"""The panel: every cluster as a rack of proxies, *Now* or *Next* (B641).
+
+One of two permanent ways of working beside the classic pages, and it reads
+only. **It decides nothing itself.** Who holds the address, what visitors are
+served and whether a deploy goes come from `cluster_state`; what the next
+publish leaves from `next_version`; what needs doing from `attention`; what is
+accepted from *Protection review*. A shorter way of saying something may never
+say less than it: what is not known is said, and a version that could not be
+read is never replaced by another one.
+
+*Now* follows the readings by itself. *Next* is somebody's work: the page
+(`panel.js`) keeps the rows it shows until the reader asks for the new ones, by
+`Row.settings` and `Rack.settings`, and says what has happened meanwhile.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Any
+from urllib.parse import urlencode
+
+from haprion.deploy_plan import VipState
+
+from haprion_ui import db, jobs, moments, panel_rows, proxies
+from haprion_ui.attention import Item
+from haprion_ui.cluster_state import ClusterState, Served, Source
+from haprion_ui.db import BackendRate, Job, ProxyDraft, ReviewAck
+from haprion_ui.history import VersionView
+from haprion_ui.objects import ObjectView
+from haprion_ui.panel_rows import Facts, Mark, Row, Surroundings, digest
+
+NOW, NEXT = "now", "next"
+
+
+# - What the address asks for -------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Filter:
+    key: str
+    label: str
+    title: str
+
+
+TROUBLE, WAITING, EVERYONE, UNSHIELDED = "trouble", "waiting", "open", "nowaf"
+FILTERS = (
+    Filter(TROUBLE, "With trouble", "A server that does not answer, or a row in Needs attention"),
+    Filter(WAITING, "Not running yet", "Published and not deployed, saved, or a draft"),
+    Filter(EVERYONE, "Open to everyone", "No addresses are written under Reachable from"),
+    Filter(UNSHIELDED, "Without WAF", "Neither the rule set nor virtual patching blocks"),
+)
+MOST_ASKED = 120
+
+
+@dataclass(frozen=True, slots=True)
+class Asked:
+    """*Now* or *Next*, the filter and the pages: all of the panel's state, in its address."""
+
+    time: str = NOW
+    text: str = ""
+    chosen: frozenset[str] = frozenset()
+    alarm: str = ""
+    pages: Mapping[str, int] | None = None
+
+    @property
+    def next(self) -> bool:
+        return self.time == NEXT
+
+    @property
+    def filtered(self) -> bool:
+        return bool(self.text or self.chosen)
+
+    def address(self, **other: Any) -> str:
+        """This page with something else asked for; `cluster` and `page` for one rack's page."""
+
+        time = other.get("time", self.time)
+        alarm = other.get("alarm", self.alarm)
+        pages = dict(self.pages or {})
+        if "cluster" in other:
+            pages[other["cluster"]] = other["page"]
+        query: list[tuple[str, str]] = [("time", time)] if time != NOW else []
+        if not other.get("clear"):
+            query += [("q", self.text)] if self.text else []
+            query += [("with", one.key) for one in FILTERS if one.key in self.chosen]
+            query += [
+                (f"{proxies.PAGE_PREFIX}{name}", str(number))
+                for name, number in sorted(pages.items())
+                if number > 1
+            ]
+        query += [("alarm", alarm)] if alarm else []
+        return f"/panel?{urlencode(query)}" if query else "/panel"
+
+
+def asked(query: Iterable[tuple[str, str]]) -> Asked:
+    pairs = list(query)
+    said = dict(pairs)
+    known = {one.key for one in FILTERS}
+    return Asked(
+        time=NEXT if said.get("time") == NEXT else NOW,
+        text=" ".join(said.get("q", "")[:MOST_ASKED].split()),
+        chosen=frozenset(value for key, value in pairs if key == "with" and value in known),
+        alarm=said.get("alarm", "") if said.get("alarm") in WINDOW_OF.values() else "",
+        pages=proxies.pages_asked(said),
+    )
+
+
+# - The alarms ----------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Window:
+    """One of nine windows that never move, and the kinds of *Needs attention* it gathers."""
+
+    key: str
+    title: str
+    kinds: tuple[str, ...]
+
+
+WINDOWS = (
+    Window("servers", "Servers", ("service", "dns_tcp")),
+    Window("certificates", "Certificates", ("certificate",)),
+    Window("nodes", "Nodes", ("node", "cluster", "reading", "host_name")),
+    Window("jobs", "Jobs", ("job",)),
+    Window(
+        "updates",
+        "Updates",
+        ("node_package", "haproxy_branch", "preparation", "regeneration", "handwritten"),
+    ),
+    Window(
+        "waf",
+        "WAF and lists",
+        ("waf", "patch_exception", "waf_log_only", "blocklist", "virtual_patching"),
+    ),
+    Window("logs", "Logs", ("logs", "forwarding", "traffic_stream")),
+    Window("backups", "Backups", ("backup",)),
+    Window("manager", "Manager", ("manager", "api_token")),
+)
+WINDOW_OF = {kind: window.key for window in WINDOWS for kind in window.kinds}
+#
+# Where on its proxy's row an item is marked, for the kinds that are one proxy's.
+#
+MARKED = {
+    "service": panel_rows.BACKEND,
+    "waf": "waf",
+    "patch_exception": "waf",
+    "waf_log_only": "waf",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Alarm:
+    key: str
+    title: str
+    items: tuple[Item, ...]
+
+    @property
+    def tone(self) -> str:
+        if not self.items:
+            return ""
+        return "critical" if any(item.severity == "critical" for item in self.items) else "warning"
+
+
+def alarms(items: Iterable[Item]) -> tuple[Alarm, ...]:
+    found: dict[str, list[Item]] = {window.key: [] for window in WINDOWS}
+    for item in items:
+        found[WINDOW_OF[item.kind]].append(item)
+    return tuple(Alarm(window.key, window.title, tuple(found[window.key])) for window in WINDOWS)
+
+
+def marks_of(
+    items: Iterable[Item], cluster: str
+) -> tuple[dict[str, list[Mark]], dict[str, list[Mark]]]:
+    """This cluster's marks, by proxy and by certificate."""
+
+    by_proxy: dict[str, list[Mark]] = {}
+    by_certificate: dict[str, list[Mark]] = {}
+    for item in items:
+        if item.cluster not in (None, cluster):
+            continue
+        said = f"{item.subject}: {item.message}"
+        if item.kind == "certificate":
+            by_certificate.setdefault(item.subject, []).append(Mark("tls", item.severity, said))
+        elif item.kind in MARKED and item.cluster == cluster:
+            by_proxy.setdefault(item.subject, []).append(
+                Mark(MARKED[item.kind], item.severity, item.message)
+            )
+    return by_proxy, by_certificate
+
+
+# - One cluster ---------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    """Everything the panel draws one cluster from, gathered by its page."""
+
+    cluster: str
+    #
+    # None when the cluster's status has never been read.
+    #
+    state: ClusterState | None
+    stored: tuple[ObjectView, ...] = ()
+    head: str | None = None
+    #
+    # The proxies of the version visitors are served, or None and why.
+    #
+    running: tuple[ObjectView, ...] | None = None
+    running_problem: str = ""
+    #
+    # The proxies of the other versions some node runs, by commit.
+    #
+    others: Mapping[str | None, tuple[ObjectView, ...]] = field(default_factory=dict)
+    coming: tuple[ObjectView, ...] = ()
+    #
+    # Every saved change and draft, and the drafts as the engine reads them.
+    #
+    layers: tuple[ProxyDraft, ...] = ()
+    drafts: Mapping[str, ObjectView] | None = None
+    #
+    # What the next publish carries: the saved proxies, the network and the settings.
+    #
+    waiting: int = 0
+    versions: tuple[VersionView, ...] = ()
+    by_hand: tuple[Any, ...] = ()
+    groups: frozenset[str] = frozenset()
+    recent: tuple[Job, ...] = ()
+    rates: Mapping[str, BackendRate] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Chip:
+    text: str
+    tone: str
+    title: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Rack:
+    cluster: str
+    #
+    # The version the rack shows and where it is from: strong, then muted.
+    #
+    version: str
+    source: str
+    source_title: str
+    chips: tuple[Chip, ...]
+    deploy: str
+    deploy_title: str
+    #
+    # Where the changes are read and published: the classic pages', this pass.
+    #
+    action: str
+    action_href: str
+    action_due: bool
+    rows: tuple[Row, ...]
+    matching: int
+    total: int
+    page: int
+    pages: int
+    problem: str
+    #
+    # Whether what is drawn is what a node said earlier rather than says now.
+    #
+    faded: bool
+    #
+    # For `panel.js`, which compares them between two readings: the newest
+    # version and who made it, the node served from and what it runs, the
+    # newest job that ended and how, and the settings of every row.
+    #
+    newest: str
+    newest_said: str
+    holder: str
+    holder_runs: str
+    ended: str
+    ended_said: str
+    settings: str
+    #
+    # Whether a job runs here: the page asks oftener then.
+    #
+    busy: bool = False
+
+
+def version_name(number: int | None) -> str:
+    return f"v{number}" if number is not None else "no version"
+
+
+#
+# Cables come in five widths, by order of size: octets or requests a second,
+# whichever says more (a dns pool has no octets, a tcp backend no requests).
+#
+OCTETS = (1_000, 30_000, 1_000_000, 30_000_000)
+EVENTS = (0.1, 1, 10, 100)
+
+
+def level_of(rate: BackendRate) -> int:
+    return max(bisect_right(OCTETS, rate.octets), bisect_right(EVENTS, rate.events))
+
+
+def _levels(reading: Reading) -> dict[str, int]:
+    return {name: level_of(rate) for name, rate in (reading.rates or {}).items()}
+
+
+def _words_of(text: str) -> tuple[str, ...]:
+    return tuple(text.casefold().split())
+
+
+def _found(words: Sequence[str], view: ObjectView, known: Facts | None) -> str | None:
+    """Where the row was found: empty when it shows it itself, None when it is not a match.
+
+    Every word must be found somewhere; the first one the row does not show is
+    the one that is said.
+    """
+
+    tape, extra = panel_rows.tape_of(view)
+    terms = [
+        (f"{tape} {extra} {view.protocol or ''}", ""),
+        *((name, name) for name in view.hostnames),
+        *((group, f"group {group}") for group in view.groups or ()),
+        *(known.terms if known else ((view.name, view.name),)),
+    ]
+    why = ""
+    for word in words:
+        said = next((say for text, say in terms if word in text.casefold()), None)
+        if said is None:
+            return None
+        why = why or said
+    return why
+
+
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    """One name on the rack, before it is known whether the filter shows it."""
+
+    view: ObjectView
+    running: ObjectView | None
+    coming: ObjectView | None
+    draft: ObjectView | None
+    removes: bool
+
+
+def _entries(reading: Reading, *, following: bool) -> list[_Entry]:
+    #
+    # *Now* is what runs, and nothing else; *Next* is what comes, with what is
+    # taken away still there and said to go.
+    #
+    running = {view.name: view for view in reading.running or ()}
+    coming = {view.name: view for view in reading.coming}
+    drafts = reading.drafts or {}
+    removes = {row.object_id for row in reading.layers if row.stage == db.DRAFT and row.deleted}
+    found = []
+    for name in {**running, **coming, **drafts} if following else running:
+        draft = drafts.get(name)
+        view = (draft or coming.get(name) or running.get(name)) if following else running[name]
+        if view is not None:
+            found.append(_Entry(view, running.get(name), coming.get(name), draft, name in removes))
+    return found
+
+
+def _waits(entry: _Entry, *, read: bool) -> bool:
+    if entry.draft is not None or entry.removes:
+        return True
+    if not read:
+        return False
+    if entry.running is None or entry.coming is None:
+        return True
+    return entry.running.document != entry.coming.document
+
+
+def _same(row: Row) -> Row:
+    return row
+
+
+def rack(
+    reading: Reading,
+    asked: Asked,
+    *,
+    items: Sequence[Item] = (),
+    accepted: Mapping[tuple[str, str], ReviewAck] | None = None,
+    editable: bool = False,
+    writes: bool = False,
+    waf_offered: bool = True,
+    patching_offered: bool = True,
+) -> Rack:
+    state, following = reading.state, asked.next
+    served = state.served if state else None
+    read = reading.running is not None
+    entries_by_node = {
+        entry.get("name"): entry
+        for entry in (state.result.get("nodes") if state else None) or ()
+        if isinstance(entry, Mapping)
+    }
+    reports = tuple(
+        panel_rows.node_report(entries_by_node[node.name])
+        for node in (state.nodes if state else ())
+        if node.answered and served is not None and node.commit == served.commit
+    )
+    around = Surroundings(
+        cluster=reading.cluster,
+        next=following,
+        editable=editable,
+        waf_offered=waf_offered,
+        patching_offered=patching_offered,
+        running_read=read,
+        groups=reading.groups,
+        reports=reports,
+        levels=_levels(reading),
+    )
+    by_proxy, by_certificate = marks_of(items, reading.cluster)
+    newest = {view.name for view in reading.stored}
+    #
+    # What each node on another version than the one served has, where that
+    # version could be read; the chip says that it differs either way.
+    #
+    apart = [
+        (node.name, {view.name: view.document for view in reading.others[node.commit]})
+        for node in (state.differing if state else ())
+        if node.answered and node.commit in reading.others
+    ]
+    ends = {row.object_id: row for row in reading.layers if row.stage == db.SAVED}
+    by = {
+        row.object_id: f"{row.updated_by} {moments.moment(row.updated_at)}"
+        for row in sorted(reading.layers, key=lambda row: row.stage == db.DRAFT)
+    }
+    renamed = {row.replaces: name for name, row in ends.items() if row.replaces and not row.deleted}
+    linked = {*newest, *(row.object_id for row in reading.layers)}
+    words = _words_of(asked.text)
+
+    def marks(view: ObjectView) -> tuple[Mark, ...]:
+        known = around.facts(view)
+        own = by_certificate.get(known.certificate, []) if known and known.certificate else []
+        return (*by_proxy.get(view.name, ()), *own)
+
+    def differs(view: ObjectView) -> tuple[str, ...]:
+        return tuple(node for node, has in apart if has.get(view.name) != view.document)
+
+    def drawn(entry: _Entry, why: str) -> Row:
+        name = entry.view.name
+        return panel_rows.build(
+            around,
+            shown=entry.view,
+            running=entry.running,
+            coming=entry.coming if following else entry.running,
+            draft=entry.draft if following else None,
+            draft_removes=entry.removes and following,
+            linked=name in linked,
+            renamed_to=renamed.get(name, ""),
+            accepted=(accepted or {}).get((reading.cluster, name)),
+            marks=marks(entry.view),
+            differs=() if following else differs(entry.view),
+            by=by.get(name, "") if following else "",
+            why=why,
+        )
+
+    def troubled(entry: _Entry) -> bool:
+        if marks(entry.view):
+            return True
+        return any(lamp.state in ("down", "part") for lamp in drawn(entry, "").lamps)
+
+    def chosen(entry: _Entry) -> bool:
+        known = around.facts(entry.view)
+        return all(
+            (
+                TROUBLE not in asked.chosen or troubled(entry),
+                WAITING not in asked.chosen or _waits(entry, read=read),
+                EVERYONE not in asked.chosen or bool(known and known.everyone),
+                UNSHIELDED not in asked.chosen or bool(known and known.unshielded),
+            )
+        )
+
+    entries = _entries(reading, following=following)
+    matching: list[tuple[str, str, Callable[[], Row]]] = []
+    for entry in entries:
+        why = _found(words, entry.view, around.facts(entry.view)) if words else ""
+        if why is None or (asked.chosen and not chosen(entry)):
+            continue
+        matching.append(
+            (
+                panel_rows.tape_of(entry.view)[0].casefold(),
+                entry.view.name,
+                partial(drawn, entry, why),
+            )
+        )
+    for proxy in reading.by_hand:
+        row = panel_rows.by_hand(
+            proxy.name,
+            hostnames=proxy.hostnames,
+            protocol=proxy.protocol,
+            ports=proxy.ports,
+            backends=proxy.backends,
+            page=around.page(proxy.name),
+            marks=by_proxy.get(proxy.name, ()),
+        )
+        said = " ".join((proxy.name, *proxy.hostnames, *proxy.backends, proxy.protocol)).casefold()
+        #
+        # Nothing here has judged it, so only trouble finds it among the filters.
+        #
+        if all(word in said for word in words) and (
+            not asked.chosen or (asked.chosen == {TROUBLE} and row.marks)
+        ):
+            matching.append((row.tape.casefold(), row.name, partial(_same, row)))
+    matching.sort(key=lambda one: one[:2])
+    pages = max(1, -(-len(matching) // proxies.PAGE_SIZE))
+    page = min((asked.pages or {}).get(reading.cluster, 1), pages)
+    start = (page - 1) * proxies.PAGE_SIZE
+    latest = next((one for one in reading.versions if one.expected_commit == reading.head), None)
+    version, source, source_title = _source(reading, served, latest, following=following)
+    ended, ended_said = _ended(reading.recent)
+    deploy, deploy_title = _deploy(state)
+    action, action_href, due = _action(reading, latest, editable=editable, writes=writes)
+    return Rack(
+        cluster=reading.cluster,
+        version=version,
+        source=source,
+        source_title=source_title,
+        chips=_chips(reading, served, following=following, writes=writes),
+        deploy=deploy,
+        deploy_title=deploy_title,
+        action=action if following else "",
+        action_href=action_href,
+        action_due=due,
+        rows=tuple(one[2]() for one in matching[start : start + proxies.PAGE_SIZE]),
+        matching=len(matching),
+        total=len(entries) + len(reading.by_hand),
+        page=page,
+        pages=pages,
+        problem="" if following or read else reading.running_problem,
+        faded=served is None or not served.current,
+        newest=reading.head or "",
+        newest_said=_made(latest),
+        holder=served.node if served and served.current else "",
+        holder_runs=version_name(served.version) if served else "",
+        ended=ended,
+        ended_said=ended_said,
+        busy=reading.cluster in jobs.in_flight(reading.recent, writes=writes),
+        settings=digest(*sorted(f"{e.view.name}\0{digest(e.view.document)}" for e in entries)),
+    )
+
+
+def _made(version: VersionView | None) -> str:
+    if version is None:
+        return "A new version"
+    who = "" if version.requested_by == "—" else f" by {version.requested_by}"
+    return f"{version.version}, published{who} {version.date}"
+
+
+def _source(
+    reading: Reading, served: Served | None, latest: VersionView | None, *, following: bool
+) -> tuple[str, str, str]:
+    """The version drawn, where it is known from, and the same in full."""
+
+    if following:
+        newest = latest.version if latest else "newest version"
+        waiting = f"+ {reading.waiting} saved" if reading.waiting else ""
+        if served is not None and served.commit is not None and served.commit == reading.head:
+            same = version_name(served.version)
+            return (same if waiting else f"Same as {same}"), waiting, "What the next publish leaves"
+        words = "published, not deployed" if latest is None or latest.published else "not published"
+        return f"{newest} {words}", waiting, "The newest version, and what is saved over it"
+    if served is None:
+        return "Not known", "no node has said that it held the VIP", ""
+    at = moments.moment(served.said_at) if served.said_at else ""
+    said = {
+        Source.HOLDER: "VIP owner" if served.current else f"VIP owner {at}",
+        Source.ONE_HOLDER: f"one of {len(reading.state.owners) if reading.state else 2} VIP owners",
+        Source.LAST_HOLDER: f"last known VIP owner, {at}",
+    }[served.source]
+    return (
+        version_name(served.version),
+        f"· {served.node} · {said}",
+        f"{served.node} said so {at}".strip(),
+    )
+
+
+def _chips(
+    reading: Reading, served: Served | None, *, following: bool, writes: bool
+) -> tuple[Chip, ...]:
+    state = reading.state
+    if state is None or state.vip_state is None:
+        chips = [Chip("Nodes not read", "critical", "The poller has no status for this cluster")]
+    else:
+        unsaid = [node.name for node in state.nodes if node.answered and node.holds_vip is None]
+        chips = {
+            VipState.SINGLE_OWNER: [],
+            VipState.SPLIT_BRAIN: [
+                Chip(state.vip_words, "critical", f"{', '.join(state.owners)} each hold the VIP")
+            ],
+            VipState.INCOMPLETE: [
+                Chip(
+                    f"{state.vip_words}: {', '.join(state.silent)}",
+                    "critical",
+                    "Gave no usable status, so what it runs and holds is not known",
+                )
+            ],
+            VipState.UNKNOWN: [
+                Chip(
+                    "VIP owner unknown",
+                    "critical",
+                    f"Every node answered, but {', '.join(unsaid)} could not say whether it holds"
+                    " the VIP",
+                )
+            ],
+            VipState.NO_OWNER: [Chip("No node has the VIP", "critical", "The address is down")],
+        }[state.vip_state]
+    if state is not None and state.stale:
+        chips.append(Chip("Stale data", "warning", "The poller has not read the cluster lately"))
+    busy = jobs.in_flight(reading.recent, writes=writes).get(reading.cluster)
+    failed = jobs.last_failure(reading.recent).get(reading.cluster)
+    if busy is not None:
+        tone = "neutral" if busy.working else "warning"
+        chips.append(Chip(busy.label, tone, busy.not_finishing or ""))
+    elif failed is not None:
+        chips.append(Chip(failed.label, "critical", "See Events"))
+    if served is not None and state is not None:
+        for node in state.differing:
+            words = "runs" if node.answered else "last ran"
+            tone = "neutral" if busy is not None or not node.answered else "warning"
+            chips.append(Chip(f"{node.name} {words} {version_name(node.version)}", tone))
+    if following and reading.running is None:
+        chips.append(Chip("What differs is not known", "warning", reading.running_problem))
+    return tuple(chips)
+
+
+def _deploy(state: ClusterState | None) -> tuple[str, str]:
+    """What a deploy would meet now, by its own rule; nothing where it just goes."""
+
+    if state is None:
+        return "", ""
+    outlook = state.outlook
+    if outlook.blocked:
+        beyond = "Only the command line goes past it" if outlook.overridable else ""
+        return f"Deploy blocked: {outlook.blocked.partition(';')[0]}", beyond or outlook.blocked
+    if outlook.skipped:
+        reached = ", ".join(node.name for node in state.nodes if node.name not in outlook.skipped)
+        return f"A deploy reaches only {reached}", " · ".join(outlook.warnings)
+    return (outlook.warnings[0] if outlook.warnings else ""), " · ".join(outlook.warnings)
+
+
+def _action(
+    reading: Reading, latest: VersionView | None, *, editable: bool, writes: bool
+) -> tuple[str, str, bool]:
+    """The one thing to do next, in the words of what goes out."""
+
+    if reading.waiting:
+        return f"Review {reading.waiting}", "/history", True
+    if reading.cluster in jobs.in_flight(reading.recent, writes=writes):
+        return "", "", False
+    behind = reading.state is not None and any(
+        node.said_at is not None and node.commit != reading.head for node in reading.state.nodes
+    )
+    if editable and behind and latest is not None and latest.published:
+        return f"Deploy {latest.version}", f"/#cluster-{reading.cluster}", True
+    return "", "", False
+
+
+def _ended(recent: Sequence[Job]) -> tuple[str, str]:
+    """The newest publish or deploy that ended, and how: what the page says once, when it changes."""
+
+    job = next(
+        (
+            job
+            for job in recent
+            if jobs.ran(job) and jobs.ending_step(job) in jobs.CONFIGURATION_STEPS
+        ),
+        None,
+    )
+    if job is None:
+        return "", ""
+    if job.state != "done":
+        return str(job.id), jobs.failure_label(job)
+    names = jobs.action_names(job)
+    label = names[0] if names else jobs.OPERATION_LABELS.get(job.operation, job.operation)
+    return str(job.id), f"{label}: done"
+
+
+@dataclass(frozen=True, slots=True)
+class Panel:
+    asked: Asked
+    alarms: tuple[Alarm, ...]
+    racks: tuple[Rack, ...]
+    filters: tuple[Filter, ...]
+
+    @property
+    def total(self) -> int:
+        return sum(rack.total for rack in self.racks)
+
+    @property
+    def matching(self) -> int:
+        return sum(rack.matching for rack in self.racks)
+
+    @property
+    def counted(self) -> str:
+        said = f"{self.matching} of {self.total}" if self.asked.filtered else str(self.total)
+        return f"{said} {'proxy' if self.total == 1 else 'proxies'}"

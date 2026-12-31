@@ -4888,6 +4888,54 @@ class ARealDatabase(unittest.TestCase):
         self.assertEqual(totals.totals[0].value, 30_003)
         self.assertEqual(grid[at(6, 0)], 0)
 
+    def test_every_backend_s_rate_in_one_question(self) -> None:
+        """B641: what a cable's width is read from, over every node and pool of the clusters asked for."""
+
+        start = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=30)
+        rows = [
+            # (cluster, node, backend, member, minute, req_tot, bin, bout)
+            ("rate-a", "node-a", "shop", "BACKEND", 0, 100, 1_000, 9_000),
+            ("rate-a", "node-a", "shop", "BACKEND", 1, 160, 4_000, 18_000),
+            ("rate-a", "node-a", "shop", "BACKEND", 2, 220, 7_000, 27_000),
+            ("rate-a", "node-a", "shop", "s1", 0, 1, 1, 1),
+            ("rate-a", "node-a", "shop", "s1", 2, 9_999, 9_999, 9_999),
+            ("rate-a", "node-b", "shop", "BACKEND", 1, 0, 0, 0),
+            ("rate-a", "node-b", "shop", "BACKEND", 2, 120, 0, 12_000),
+            ("rate-a", "node-a", "idle", "BACKEND", 1, 5, 5, 5),
+            ("rate-a", "node-a", "idle", "BACKEND", 2, 5, 5, 5),
+            ("rate-b", "node-c", "shop", "BACKEND", 0, 0, 0, 0),
+            ("rate-b", "node-c", "shop", "BACKEND", 2, 777, 777, 777),
+        ]
+        with self.connect() as connection, connection.cursor() as cursor:
+            cursor.executemany(
+                "select metric_partition('metric_backend_member', (%s::timestamptz)::date)",
+                [(start,), (start + timedelta(minutes=2),)],
+            )
+            cursor.executemany(
+                "insert into metric_backend_member "
+                "(cluster, node, backend, member, observed_at, req_tot, bin, bout) "
+                "values (%s, %s, %s, %s, %s, %s, %s, %s)",
+                [
+                    (c, n, b, m, start + timedelta(minutes=at), r, i, out)
+                    for c, n, b, m, at, r, i, out in rows
+                ],
+            )
+        until = start + timedelta(minutes=2)
+        with self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection:
+            rates = db.read_backend_rates(
+                connection, clusters=["rate-a", "rate-none"], since=start, until=until
+            )
+            self.assertEqual(
+                rates,
+                {
+                    ("rate-a", "shop"): db.BackendRate((6_000 + 18_000 + 12_000) / 120, 2.0),
+                    ("rate-a", "idle"): db.BackendRate(0.0, 0.0),
+                },
+            )
+            self.assertEqual(
+                db.read_backend_rates(connection, clusters=[], since=start, until=until), {}
+            )
+
     def test_the_dashboard_sums_every_frontend_the_way_each_card_counts_one(self) -> None:
         """B220, 2026-10-01: one query for the dashboard, the card's own arithmetic.
 

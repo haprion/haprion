@@ -598,6 +598,46 @@ def read_cluster_backends(
         return [row[0] for row in cursor.fetchall()]
 
 
+@dataclass(frozen=True, slots=True)
+class BackendRate:
+    """What went through one backend per second, over a few minutes: an order of size, no figure."""
+
+    octets: float
+    #
+    # Requests, or a dns pool's queries, or a syslog pool's messages. Nothing
+    # counts a tcp backend's connections, and a dns pool has no octets.
+    #
+    events: float
+
+
+def read_backend_rates(
+    connection: Connection[Any], *, clusters: Sequence[str], since: datetime, until: datetime
+) -> dict[tuple[str, str], BackendRate]:
+    """Every backend's traffic at once, by cluster and name; one with no reading is left out."""
+
+    seconds = (until - since).total_seconds()
+    if not clusters or seconds <= 0:
+        return {}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "select cluster, backend, "
+            "       sum(coalesce(delta_bin, 0) + coalesce(delta_bout, 0) "
+            "           + coalesce(delta_syslog_bytes, 0)), "
+            "       sum(coalesce(delta_req_tot, 0) + coalesce(delta_dns_queries, 0) "
+            "           + coalesce(delta_syslog_messages, 0)) "
+            "  from metric_backend_member "
+            " where cluster = any(%(clusters)s) and member = 'BACKEND' "
+            "   and observed_at >= %(since)s and observed_at <= %(until)s "
+            "   and previous_at >= %(since)s "
+            " group by cluster, backend",
+            {"clusters": list(clusters), "since": since, "until": until},
+        )
+        return {
+            (cluster, backend): BackendRate(float(octets) / seconds, float(events) / seconds)
+            for cluster, backend, octets, events in cursor.fetchall()
+        }
+
+
 #
 # Which pools a kind is, by the counter only its pool's own row carries.
 #

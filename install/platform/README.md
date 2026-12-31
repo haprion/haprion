@@ -366,8 +366,8 @@ no limit in time. The poller takes it from those hours: one row per exception an
 client's address, at most 10,000 per exception. The digest is for counting; trying every address finds the ones behind
 it. `waf_exception_start` says from when the counts are whole.
 `node_last_status` and `version_objects` (revision `0148`) hold one row per node, what it said the last time it
-answered, and one per version a node runs, that version's proxies. The poller removes the rows of nodes and versions no
-longer there.
+answered and what it ran when it last held the VIP, and one per version in use, that version's proxies. The poller
+removes the rows of nodes and versions no longer there.
 
 ## Step 4 — the service
 

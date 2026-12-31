@@ -12,9 +12,9 @@
 {% block title %}{{ name }} · Panel · Haprion{% endblock %}
 {% block here %}/panel/{{ cluster }}/{{ name }}{% endblock %}
 {% macro state(asked) %}{% for key, value in asked.query() if key not in ('time', 'alarm') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endmacro %}
-{% block heading %}<div class="heading-title">{{ back_button(panel.asked.rack, 'Panel') }}<h1>{{ name }}</h1><p class="page-lede" data-panel-live="day">{{ day }}</p></div>{% endblock %}
+{% block heading %}<div class="heading-title"><span class="panel-live" data-panel-live="back">{{ back_button(panel.asked.rack, 'Panel') }}</span><h1>{{ name }}</h1><p class="page-lede" data-panel-live="day">{{ day }}</p></div>{% endblock %}
 {% block filter %}<div class="panel-filter">{{ state(panel.asked) }}<input type="hidden" name="path" value="{{ panel.asked.path }}">
-        {% if opened %}{% for tool in opened.tools %}<a class="secondary-button" href="{{ tool.href }}">{{ tool.label }}</a>{% endfor %}{% endif %}
+        <span class="panel-live" data-panel-live="tools">{% if opened %}{% for tool in opened.tools %}<a class="secondary-button" href="{{ tool.href }}">{{ tool.label }}</a>{% endfor %}{% endif %}</span>
       </div>{% endblock %}
 {% block columns %}<p class="panel-deploy" data-panel-live="deploy">{% if rack.deploy %}<span title="{{ rack.deploy_title }}">{{ rack.deploy }}</span>{% endif %}</p>{% endblock %}
 {# A name that is longer than its box is broken after a dot. #}
@@ -30,12 +30,12 @@
 </article>{% endif %}{% endfor %}
 {% endblock %}
 {% block under %}
-{% if opened %}
-{% if opened.path %}<form class="panel-try" method="get" action="/panel/{{ cluster }}/{{ name }}" autocomplete="off" data-panel-try>{% if panel.asked.next %}<input type="hidden" name="time" value="next">{% endif %}{{ state(panel.asked) }}
-  <label for="panel-path">Test a path</label><input id="panel-path" name="path" value="{{ opened.path.asked }}" placeholder="/api/users?limit=10" maxlength="2048" spellcheck="false" autocomplete="off"><button type="submit" class="secondary-button">Test</button>
-  <p role="status" data-panel-live="answer" data-panel-with-row>{% if opened.path.answer %}<span class="status-dot status-{{ opened.path.tone }}" aria-hidden="true"></span>{{ opened.path.answer }}{% for note in opened.path.notes %} · {{ note }}{% endfor %}{% endif %}</p>
-</form>{% endif %}
-<div class="panel-said" data-panel-live="said" data-panel-with-row>{% for line in opened.said %}<p>{{ line }}</p>{% endfor %}</div>
-<div class="panel-said is-now" data-panel-live="notes">{% for line in opened.notes %}<p><span class="status-dot status-warning" aria-hidden="true"></span>{{ line }}</p>{% endfor %}</div>
-{% endif %}
+{# All of it is there when there is nothing to show too: the proxy may be in the other of *Now* and *Next*. #}
+{% set path = opened.path if opened else none %}
+<form class="panel-try" method="get" action="/panel/{{ cluster }}/{{ name }}" autocomplete="off" data-panel-try{% if not path %} hidden{% endif %}>{% if panel.asked.next %}<input type="hidden" name="time" value="next">{% endif %}{{ state(panel.asked) }}
+  <label for="panel-path">Test a path</label><input id="panel-path" name="path" value="{{ panel.asked.path }}" placeholder="/api/users?limit=10" maxlength="2048" spellcheck="false" autocomplete="off"><button type="submit" class="secondary-button">Test</button>
+  <p role="status" data-panel-live="answer" data-panel-with-row>{% if path and path.answer %}<span class="status-dot status-{{ path.tone }}" aria-hidden="true"></span>{{ path.answer }}{% for note in path.notes %} · {{ note }}{% endfor %}{% endif %}</p>
+</form>
+<div class="panel-said" data-panel-live="said" data-panel-with-row>{% for line in (opened.said if opened else ()) %}<p>{{ line }}</p>{% endfor %}</div>
+<div class="panel-said is-now" data-panel-live="notes">{% for line in (opened.notes if opened else ()) %}<p><span class="status-dot status-warning" aria-hidden="true"></span>{{ line }}</p>{% endfor %}</div>
 {% endblock %}

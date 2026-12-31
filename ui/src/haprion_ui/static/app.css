@@ -3297,7 +3297,7 @@ a.panel-tape:hover, a.panel-module:hover { background: #ffffff; }
 .panel-why { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--rack-muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 /* What the nodes said earlier, or a row that the newest answer no longer has. */
 .panel-rack.is-faded .panel-cable, .panel-row.is-left .panel-cable { opacity: .4; }
-.panel-rack.is-faded .panel-lamp, .panel-row.is-left .panel-lamp { opacity: .5; filter: grayscale(.75); }
+.panel-rack.is-faded .panel-lamp, .panel-row.is-left .panel-lamp, .panel-lamp.is-old, .panel-lamps.is-old { opacity: .5; filter: grayscale(.75); }
 .panel-note { margin: 0; padding: 8px 0 4px; color: var(--rack-ink); font-size: 14px; }
 .panel-pager { display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 0 2px; font-size: 13px; }
 
@@ -3349,6 +3349,9 @@ a.panel-box:hover { background: #ffffff; }
 .panel-open.is-tall .panel-wire { top: 108px; }
 .panel-rack.is-faded .panel-wire, .panel-rack.is-faded .panel-fan, .panel-open.is-left, .panel-open.is-gone { opacity: .55; }
 .panel-try { display: flex; align-items: center; gap: 9px; min-height: 40px; margin-top: 12px; }
+.panel-try[hidden] { display: none; }
+/* A part that is swapped, and no box of its own. */
+.panel-live { display: contents; }
 .panel-try label { flex: none; }
 .panel-try input[name="path"] { flex: 0 0 280px; min-width: 0; height: 36px; padding: 5px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: inherit; }
 .panel-try p { min-width: 0; margin: 0; overflow-wrap: anywhere; }

@@ -53,10 +53,19 @@ def status(*nodes: tuple[str, int | None, bool | None | str]) -> db.ClusterStatu
 
 
 def last(
-    node: str, version: int | None, *, answered: int = 60, held: int | None = None
+    node: str,
+    version: int | None,
+    *,
+    answered: int = 60,
+    held: int | None = None,
+    held_on: int | None = None,
 ) -> db.NodeLastStatus:
-    """What a node said so many minutes ago, and when it was last confirmed to hold the VIP."""
+    """What a node said so many minutes ago, and when it was last confirmed to hold the VIP.
 
+    `held_on` is the version it ran then, where it runs another one now.
+    """
+
+    served = None if held is None else version if held_on is None else held_on
     return db.NodeLastStatus(
         cluster="alpha",
         node=node,
@@ -65,6 +74,8 @@ def last(
         holds_vip=None,
         answered_at=NOW - timedelta(minutes=answered),
         held_vip_at=None if held is None else NOW - timedelta(minutes=held),
+        held_version=served,
+        held_commit=None if served is None else str(served) * 40,
     )
 
 
@@ -168,6 +179,19 @@ class WhatVisitorsAreServed(unittest.TestCase):
             ("node-b", 7, Source.LAST_HOLDER, False),
         )
 
+    def test_a_version_that_came_after_the_vip_was_lost_was_never_served(self) -> None:
+        for answers in (("node-a", 7, False), ("node-a", 7, SILENT)):
+            with self.subTest(answers=answers):
+                reading = status(answers, ("node-b", 6, False))
+                said = (last("node-a", 7, answered=1, held=9, held_on=6), last("node-b", 6))
+                state = read(reading, *said)
+                self.assertEqual(
+                    self.served(reading, *said), ("node-a", 6, Source.LAST_HOLDER, False)
+                )
+                self.assertEqual(state.served and state.served.commit, "6" * 40)
+                self.assertEqual(state.served and state.served.said_at, NOW - timedelta(minutes=9))
+                self.assertEqual([node.name for node in state.differing], ["node-a"])
+
     def test_an_owner_never_confirmed_is_not_made_up(self) -> None:
         for reading in (
             status(("node-a", 6, False), ("node-b", 6, SILENT)),
@@ -206,7 +230,7 @@ class WhatVisitorsAreServed(unittest.TestCase):
         self.assertEqual([node.said_at is None for node in state.nodes], [False, False, True])
 
     def test_another_cluster_s_nodes_are_not_this_one_s(self) -> None:
-        other = db.NodeLastStatus("beta", "node-a", 5, "5" * 40, True, NOW, NOW)
+        other = db.NodeLastStatus("beta", "node-a", 5, "5" * 40, True, NOW, NOW, 5, "5" * 40)
         self.assertIsNone(read(status(("node-a", 6, SILENT)), other).served)
 
 

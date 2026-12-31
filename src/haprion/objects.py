@@ -74,6 +74,7 @@ def fingerprint(
     network: Network | None,
     geo_stamp: str | None = None,
     waf: Mapping[str, str | None] | None = None,
+    registered: Network | None = None,
 ) -> str:
     """What an objects listing depends on: the commit, the network and this engine (B222).
 
@@ -107,6 +108,12 @@ def fingerprint(
     #
     if waf is not None:
         document["waf"] = dict(waf)
+    #
+    # And what `basis` is made from: a version with a network of its own says
+    # nothing of the registry's, which an earlier one may be served by.
+    #
+    if registered is not None:
+        document["basis"] = basis(registered)
     return hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
 
 
@@ -330,7 +337,7 @@ def objects_result(
     result: dict[str, object] = {
         "commit": commit,
         "generated_at": timestamp.isoformat().replace("+00:00", "Z"),
-        "fingerprint": fingerprint(commit, network, geo_stamp, waf),
+        "fingerprint": fingerprint(commit, network, geo_stamp, waf, registered),
         "basis": basis(registered),
         "parent": parent,
         "objects": [],
@@ -378,6 +385,7 @@ def unchanged_result(
     generated_at: datetime | None = None,
     geo_stamp: str | None = None,
     waf: Mapping[str, str | None] | None = None,
+    registered: Network | None = None,
 ) -> dict[str, object]:
     """The answer to a caller whose listing is still the right one.
 
@@ -390,7 +398,7 @@ def unchanged_result(
     return {
         "commit": commit,
         "generated_at": timestamp.isoformat().replace("+00:00", "Z"),
-        "fingerprint": fingerprint(commit, network, geo_stamp, waf),
+        "fingerprint": fingerprint(commit, network, geo_stamp, waf, registered),
         "unchanged": True,
         "objects": [],
     }

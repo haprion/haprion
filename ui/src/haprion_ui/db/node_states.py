@@ -28,6 +28,10 @@ COMMIT_SHAPE = re.compile(r"^[0-9a-f]{40,64}$")
 #
 VERSION_RETRY_SECONDS = 600
 MAX_VERSION_ERROR = 2000
+#
+# What the column holds. A number beyond it is no version of anybody's.
+#
+MAX_VERSION = 2**31 - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +54,12 @@ class NodeLastStatus:
     # When it was last the only node that said it held the VIP.
     #
     held_vip_at: datetime | None
+    #
+    # What it ran then, which is what visitors were served: it may have been
+    # given another version since, without holding the VIP.
+    #
+    held_version: int | None
+    held_commit: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +83,7 @@ def node_release(status: Mapping[str, Any]) -> tuple[int | None, str | None]:
     if (
         not isinstance(version, int)
         or isinstance(version, bool)
+        or not 0 <= version <= MAX_VERSION
         or not isinstance(commit, str)
         or not COMMIT_SHAPE.fullmatch(commit)
     ):
@@ -114,16 +125,23 @@ def record_node_last_status(
             version, commit = node_release(status)
             cursor.execute(
                 "insert into node_last_status as kept "
-                "    (cluster, node, version, commit, holds_vip, answered_at, held_vip_at) "
+                "    (cluster, node, version, commit, holds_vip, answered_at, held_vip_at, "
+                "     held_version, held_commit) "
                 "values (%(cluster)s, %(node)s, %(version)s, %(commit)s, %(holds)s, "
                 "        transaction_timestamp(), "
-                "        case when %(only)s then transaction_timestamp() end) "
+                "        case when %(only)s then transaction_timestamp() end, "
+                "        case when %(only)s then %(version)s::integer end, "
+                "        case when %(only)s then %(commit)s::text end) "
                 "on conflict (cluster, node) do update set "
                 "    version = excluded.version, "
                 "    commit = excluded.commit, "
                 "    holds_vip = excluded.holds_vip, "
                 "    answered_at = excluded.answered_at, "
-                "    held_vip_at = coalesce(excluded.held_vip_at, kept.held_vip_at)",
+                "    held_vip_at = coalesce(excluded.held_vip_at, kept.held_vip_at), "
+                "    held_version = case when excluded.held_vip_at is null "
+                "                        then kept.held_version else excluded.held_version end, "
+                "    held_commit = case when excluded.held_vip_at is null "
+                "                       then kept.held_commit else excluded.held_commit end",
                 {
                     "cluster": cluster,
                     "node": name,
@@ -147,7 +165,8 @@ def node_last_statuses(
 
     with connection.cursor(row_factory=class_row(NodeLastStatus)) as cursor:
         cursor.execute(
-            "select cluster, node, version, commit, holds_vip, answered_at, held_vip_at "
+            "select cluster, node, version, commit, holds_vip, answered_at, held_vip_at, "
+            "       held_version, held_commit "
             "  from node_last_status "
             " where %(cluster)s::text is null or cluster = %(cluster)s "
             " order by cluster, node",
@@ -159,17 +178,31 @@ def node_last_statuses(
 #
 # The newest good objects reading: its version's proxies, and the basis every
 # kept version is held against. Not one that came with a warning: its network
-# could not be read, and a copy would go on having no addresses.
+# could not be read, and a copy would go on having no addresses. One without a
+# basis has the working copy's network: it is no version's, and is not copied.
 #
 NEWEST_LISTING = (
     "select result, result ->> 'commit' as commit, coalesce(result ->> 'basis', '') as basis "
     "  from cluster_objects where cluster = %(cluster)s and outcome = 'done' "
     "                             and warnings = '[]'::jsonb"
 )
+#
+# The versions there is a use for: what each node runs, and what the last one
+# to hold the VIP ran then. By when their node held it.
+#
+IN_USE = (
+    "select commit, max(held_vip_at) as held_vip_at from ("
+    "    select commit, held_vip_at from node_last_status where cluster = %(cluster)s "
+    "    union all "
+    "    (select held_commit, held_vip_at from node_last_status "
+    "      where cluster = %(cluster)s and held_vip_at is not null "
+    "      order by held_vip_at desc limit 1)) every "
+    " where commit is not null group by commit"
+)
 
 
 def keep_newest_for_nodes(connection: Connection[Any], *, cluster: str) -> None:
-    """Drop the versions no node runs, and copy the newest one's proxies when a node runs it.
+    """Drop the versions out of use (`IN_USE`), and copy the newest one's proxies when it is in it.
 
     Nearly every version a node runs was the newest when it was deployed, so
     its proxies are kept here before the next publish replaces them, and the
@@ -178,18 +211,18 @@ def keep_newest_for_nodes(connection: Connection[Any], *, cluster: str) -> None:
 
     with connection.cursor() as cursor:
         cursor.execute(
+            f"with used as ({IN_USE}) "  # noqa: S608 - a constant of this module
             "delete from version_objects kept "
             " where cluster = %(cluster)s "
-            "   and not exists (select 1 from node_last_status node "
-            "                    where node.cluster = kept.cluster and node.commit = kept.commit)",
+            "   and not exists (select 1 from used where used.commit = kept.commit)",
             {"cluster": cluster},
         )
         cursor.execute(
-            f"with newest as ({NEWEST_LISTING}) "  # noqa: S608 - a constant of this module
+            f"with newest as ({NEWEST_LISTING}), used as ({IN_USE}) "  # noqa: S608 - constants
             "insert into version_objects as kept (cluster, commit, basis, result, error, read_at) "
             "select %(cluster)s, commit, basis, result, null, transaction_timestamp() from newest "
-            " where exists (select 1 from node_last_status node "
-            "                where node.cluster = %(cluster)s and node.commit = newest.commit) "
+            " where newest.basis <> '' "
+            "   and exists (select 1 from used where used.commit = newest.commit) "
             "   and not exists (select 1 from version_objects held "
             "                    where held.cluster = %(cluster)s and held.commit = newest.commit "
             "                      and held.basis = newest.basis "
@@ -204,7 +237,7 @@ def keep_newest_for_nodes(connection: Connection[Any], *, cluster: str) -> None:
 
 
 def versions_to_read(connection: Connection[Any], *, cluster: str, limit: int) -> tuple[str, ...]:
-    """The versions nodes run whose proxies are not kept, or were read by another engine.
+    """The versions in use whose proxies are not kept, or were read by another engine.
 
     The VIP holder's first: it is what visitors are served. One tried within
     `VERSION_RETRY_SECONDS` waits.
@@ -212,17 +245,15 @@ def versions_to_read(connection: Connection[Any], *, cluster: str, limit: int) -
 
     with connection.cursor() as cursor:
         cursor.execute(
-            f"with newest as ({NEWEST_LISTING}) "  # noqa: S608 - a constant of this module
-            "select node.commit from node_last_status node "
+            f"with newest as ({NEWEST_LISTING}), used as ({IN_USE}) "  # noqa: S608 - constants
+            "select used.commit from used "
             "  left join version_objects kept "
-            "         on kept.cluster = node.cluster and kept.commit = node.commit "
-            " where node.cluster = %(cluster)s and node.commit is not null "
-            "   and (kept.commit is null "
-            "        or (kept.read_at < transaction_timestamp() - make_interval(secs => %(retry)s) "
-            "            and (kept.result is null "
-            "                 or kept.basis <> (select basis from newest)))) "
-            " group by node.commit "
-            " order by max(node.held_vip_at) desc nulls last, node.commit "
+            "         on kept.cluster = %(cluster)s and kept.commit = used.commit "
+            " where kept.commit is null "
+            "    or (kept.read_at < transaction_timestamp() - make_interval(secs => %(retry)s) "
+            "        and (kept.result is null "
+            "             or kept.basis <> (select basis from newest where basis <> ''))) "
+            " order by used.held_vip_at desc nulls last, used.commit "
             " limit %(limit)s",
             {"cluster": cluster, "retry": VERSION_RETRY_SECONDS, "limit": limit},
         )
@@ -239,18 +270,24 @@ def record_version_objects(
 ) -> None:
     """Keep one version's proxies, or why they could not be read.
 
-    A failure leaves proxies read before it: the version is what it was.
+    A failure leaves proxies read before it: the version is what it was. Both a
+    result and an error is a reading that lacks something - the addresses, when
+    its network could not be read. It is kept while there is no whole one, and
+    asked for again as if by another engine.
     """
 
-    basis = "" if result is None else str(result.get("basis") or "")
+    whole = result is not None and error is None
+    basis = str(result.get("basis") or "") if whole and result is not None else ""
     with connection.cursor() as cursor:
         cursor.execute(
             "insert into version_objects as kept (cluster, commit, basis, result, error, read_at) "
             "values (%(cluster)s, %(commit)s, %(basis)s, %(result)s, %(error)s, "
             "        transaction_timestamp()) "
             "on conflict (cluster, commit) do update set "
-            "    basis = case when excluded.result is null then kept.basis else excluded.basis end, "
-            "    result = coalesce(excluded.result, kept.result), "
+            "    basis = case when %(whole)s or kept.result is null "
+            "                 then excluded.basis else kept.basis end, "
+            "    result = case when %(whole)s then excluded.result "
+            "                  else coalesce(kept.result, excluded.result) end, "
             "    error = excluded.error, "
             "    read_at = excluded.read_at",
             {
@@ -258,9 +295,8 @@ def record_version_objects(
                 "commit": commit,
                 "basis": basis,
                 "result": None if result is None else Jsonb(dict(result)),
-                "error": None
-                if result is not None
-                else (error or "no reason given")[:MAX_VERSION_ERROR],
+                "whole": whole,
+                "error": None if whole else (error or "no reason given")[:MAX_VERSION_ERROR],
             },
         )
 

@@ -76,6 +76,11 @@ class NodeState:
     commit: str | None
     said_at: datetime | None
     held_vip_at: datetime | None = None
+    #
+    # What it ran then.
+    #
+    held_version: int | None = None
+    held_commit: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +150,8 @@ class ClusterState:
 
         A node that says it holds the address, also when another is silent or
         cannot say. With several, the one confirmed last before they were. With
-        none, the last one confirmed - which is what was served, not what is.
+        none, the last one confirmed, with what it ran then - which is what was
+        served, not what is.
         """
 
         holding = [node for node in self.nodes if node.name in self.owners]
@@ -157,13 +163,22 @@ class ClusterState:
             return None
         never = datetime.min.replace(tzinfo=UTC)
         node = max(holding, key=lambda node: node.held_vip_at or never)
+        if source is Source.LAST_HOLDER:
+            return Served(
+                node=node.name,
+                version=node.held_version,
+                commit=node.held_commit,
+                source=source,
+                said_at=node.held_vip_at,
+                current=False,
+            )
         return Served(
             node=node.name,
             version=node.version,
             commit=node.commit,
             source=source,
             said_at=node.said_at,
-            current=source is not Source.LAST_HOLDER and node.answered and not self.stale,
+            current=node.answered and not self.stale,
         )
 
     @property
@@ -258,6 +273,8 @@ def _node(
         commit=commit,
         said_at=reading.observed_at,
         held_vip_at=last.held_vip_at if last is not None else None,
+        held_version=last.held_version if last is not None else None,
+        held_commit=last.held_commit if last is not None else None,
     )
 
 
@@ -270,4 +287,6 @@ def _silent(name: str, last: db.NodeLastStatus | None) -> NodeState:
         commit=last.commit if last is not None else None,
         said_at=last.answered_at if last is not None else None,
         held_vip_at=last.held_vip_at if last is not None else None,
+        held_version=last.held_version if last is not None else None,
+        held_commit=last.held_commit if last is not None else None,
     )

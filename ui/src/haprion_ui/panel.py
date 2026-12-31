@@ -294,6 +294,11 @@ class Reading:
     others: Mapping[str | None, tuple[ObjectView, ...]] = field(default_factory=dict)
     coming: tuple[ObjectView, ...] = ()
     #
+    # Why the newest version is not known, while it is not: `stored` and
+    # `coming` are then empty, and say nothing about what is taken away.
+    #
+    unread: str = ""
+    #
     # Every saved change and draft, and the drafts as the engine reads them.
     #
     layers: tuple[ProxyDraft, ...] = ()
@@ -306,6 +311,10 @@ class Reading:
     by_hand: tuple[Any, ...] = ()
     groups: frozenset[str] = frozenset()
     recent: tuple[Job, ...] = ()
+    #
+    # The publish or deploy that failed and that nothing has settled since.
+    #
+    failed: str = ""
     rates: Mapping[str, BackendRate] | None = None
     #
     # What a publish has changed under somebody's work, by proxy, in words.
@@ -360,6 +369,10 @@ class Rack:
     ended: str
     ended_said: str
     settings: str
+    #
+    # *Next* while the newest version is not known. What stands on the page is then left there.
+    #
+    unread: bool = False
     #
     # Whether a job runs here: the page asks oftener then.
     #
@@ -439,6 +452,8 @@ def _entries(reading: Reading, *, following: bool) -> list[_Entry]:
     #
     running = {view.name: view for view in reading.running or ()}
     coming = {view.name: view for view in reading.coming}
+    if following and reading.unread:
+        return []
     drafts = reading.drafts or {}
     removes = {row.object_id for row in reading.layers if row.stage == db.DRAFT and row.deleted}
     found = []
@@ -450,14 +465,14 @@ def _entries(reading: Reading, *, following: bool) -> list[_Entry]:
     return found
 
 
-def _waits(entry: _Entry, *, read: bool) -> bool:
+def _waits(entry: _Entry, *, read: bool, groups: frozenset[str]) -> bool:
     if entry.draft is not None or entry.removes:
         return True
     if not read:
         return False
     if entry.running is None or entry.coming is None:
         return True
-    return entry.running.document != entry.coming.document
+    return not panel_rows.alike(entry.running, entry.coming, groups)
 
 
 @dataclass(frozen=True, slots=True)
@@ -540,7 +555,7 @@ def rack(
         return [
             (node, other)
             for node, other in found
-            if other is None or other.document != view.document
+            if other is None or not panel_rows.alike(view, other, reading.groups)
         ]
 
     def drawn(entry: _Entry, why: str, *, open_: bool = False) -> Drawing:
@@ -598,7 +613,7 @@ def rack(
         return all(
             (
                 TROUBLE not in filters or troubled(entry),
-                WAITING not in filters or _waits(entry, read=read),
+                WAITING not in filters or _waits(entry, read=read, groups=reading.groups),
                 EVERYONE not in filters or bool(known and known.everyone),
                 UNSHIELDED not in filters or bool(known and known.unshielded),
             )
@@ -646,7 +661,10 @@ def rack(
     page = min((asked.pages or {}).get(reading.cluster, 1), pages)
     start = (page - 1) * proxies.PAGE_SIZE
     drawings = [one[2]() for one in matching[start : start + proxies.PAGE_SIZE]]
-    latest = next((one for one in reading.versions if one.expected_commit == reading.head), None)
+    latest = next(
+        (one for one in reading.versions if reading.head and one.expected_commit == reading.head),
+        None,
+    )
     version, source, source_title = _source(reading, served, latest, following=following)
     ended, ended_said = _ended(reading.recent)
     deploy, deploy_title = _deploy(state)
@@ -678,7 +696,13 @@ def rack(
         ended=ended,
         ended_said=ended_said,
         busy=reading.cluster in jobs.in_flight(reading.recent, writes=writes),
-        settings=digest(*sorted(f"{e.view.name}\0{digest(e.view.document)}" for e in entries)),
+        unread=following and bool(reading.unread),
+        settings=digest(
+            *sorted(
+                f"{e.view.name}\0{digest(e.view.document, *panel_rows.reached(e.view))}"
+                for e in entries
+            )
+        ),
     )
 
 
@@ -687,12 +711,15 @@ def _problem(reading: Reading, *, following: bool, alone: str | None, there: boo
 
     if not following and reading.running is None:
         return reading.running_problem
+    if following and reading.unread:
+        return f"{UNREAD}: {reading.unread}"
     if alone is None or there:
         return ""
     known = {view.name for view in (*reading.stored, *reading.coming)} | {*(reading.drafts or {})}
     return "Not running yet. It comes in Next." if alone in known else NO_SUCH
 
 
+UNREAD = "The newest version could not be read"
 NO_SUCH = "There is no proxy of this name."
 
 
@@ -709,13 +736,16 @@ def _source(
     """The version drawn, where it is known from, and the same in full."""
 
     if following:
-        newest = latest.version if latest else "newest version"
         waiting = f"+ {reading.waiting} saved" if reading.waiting else ""
         if served is not None and served.commit is not None and served.commit == reading.head:
             same = version_name(served.version)
             return (same if waiting else f"Same as {same}"), waiting, "What the next publish leaves"
-        words = "published, not deployed" if latest is None or latest.published else "not published"
-        return f"{newest} {words}", waiting, "The newest version, and what is saved over it"
+        if reading.unread:
+            return "Not known", waiting, reading.unread
+        if latest is None:
+            return "Newest version", waiting, "The version history has not come to it yet"
+        words = "published, not deployed" if latest.published else "not published"
+        return f"{latest.version} {words}", waiting, "The newest version, and what is saved over it"
     if served is None:
         return "Not known", "no node has said that it held the VIP", ""
     at = moments.moment(served.said_at) if served.said_at else ""
@@ -764,18 +794,19 @@ def _chips(
     if state is not None and state.stale:
         chips.append(Chip("Stale data", "warning", "The poller has not read the cluster lately"))
     busy = jobs.in_flight(reading.recent, writes=writes).get(reading.cluster)
-    failed = jobs.last_failure(reading.recent).get(reading.cluster)
     if busy is not None:
         tone = "neutral" if busy.working else "warning"
         chips.append(Chip(busy.label, tone, busy.not_finishing or ""))
-    elif failed is not None:
-        chips.append(Chip(failed.label, "critical", "See Events"))
+    elif reading.failed:
+        chips.append(Chip(reading.failed, "critical", "See Events"))
     if served is not None and state is not None:
         for node in state.differing:
             words = "runs" if node.answered else "last ran"
             tone = "neutral" if busy is not None or not node.answered else "warning"
             chips.append(Chip(f"{node.name} {words} {version_name(node.version)}", tone))
-    if following and reading.running is None:
+    if following and reading.unread:
+        chips.append(Chip("Newest version not read", "warning", reading.unread))
+    elif following and reading.running is None:
         chips.append(Chip("What differs is not known", "warning", reading.running_problem))
     return tuple(chips)
 

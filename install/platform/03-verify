@@ -143,9 +143,9 @@ app_poller	node_event	INSERT	at, cluster, detail, event, node, subject
 app_poller	node_event_state	INSERT	cluster, kind, since, subject, value
 app_poller	node_event_state	SELECT	cluster, kind, since, subject, value
 app_poller	node_event_state	UPDATE	since, value
-app_poller	node_last_status	INSERT	answered_at, cluster, commit, held_vip_at, holds_vip, node, version
-app_poller	node_last_status	SELECT	answered_at, cluster, commit, held_vip_at, holds_vip, node, version
-app_poller	node_last_status	UPDATE	answered_at, commit, held_vip_at, holds_vip, version
+app_poller	node_last_status	INSERT	answered_at, cluster, commit, held_commit, held_version, held_vip_at, holds_vip, node, version
+app_poller	node_last_status	SELECT	answered_at, cluster, commit, held_commit, held_version, held_vip_at, holds_vip, node, version
+app_poller	node_last_status	UPDATE	answered_at, commit, held_commit, held_version, held_vip_at, holds_vip, version
 app_poller	package_waiting	INSERT	available, installed, name, read_at
 app_poller	package_waiting	SELECT	available, installed, name, read_at
 app_poller	path_list	SELECT	name
@@ -244,7 +244,7 @@ app_web	ndes_provider_profile	INSERT	ciphertext, created_by, endpoint, id, key_i
 app_web	ndes_provider_profile	SELECT	created_at, created_by, endpoint, id, key_id, name, provider_id, revision, schema_version, updated_at, updated_by
 app_web	ndes_provider_profile	UPDATE	ciphertext, endpoint, key_id, name, revision, schema_version, updated_at, updated_by
 app_web	node_event	SELECT	at, cluster, detail, event, id, node, subject
-app_web	node_last_status	SELECT	answered_at, cluster, commit, held_vip_at, holds_vip, node, version
+app_web	node_last_status	SELECT	answered_at, cluster, commit, held_commit, held_version, held_vip_at, holds_vip, node, version
 app_web	oidc_login	INSERT	mode, nonce, pre_session_hash, state, verifier
 app_web	oidc_login	SELECT	created_at, mode, nonce, pre_session_hash, state, used_at, verifier
 app_web	oidc_login	UPDATE	used_at

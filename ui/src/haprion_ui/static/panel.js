@@ -48,6 +48,18 @@
   const newest = new Map();
   const news = new Map();
   let latest = null;
+  //
+  // Whether the reader has asked for other rows - by the filter, or by *Now*
+  // and *Next* - and no answer has shown them yet. It outlives a request that
+  // failed, so that the next answer is still the one they asked for.
+  //
+  let wished = false;
+
+  //
+  // *Next*, and the newest version could not be read: the answer says nothing
+  // of any proxy, so what stands on the page is left there.
+  //
+  const unread = (rack) => "unread" in rack.dataset;
 
   const known = (rack) => {
     const { newest: version, holder, ended, settings, stored } = rack.dataset;
@@ -66,6 +78,7 @@
     const cluster = fresh.dataset.panelRack;
     const before = seen.get(cluster);
     const now = known(fresh);
+    if (unread(fresh) && before) ["version", "settings", "stored"].forEach((name) => (now[name] = before[name]));
     //
     // Nobody is known to hold the VIP: the rack says so itself, and the one
     // that held it is remembered, so that a move is said when it has a name.
@@ -74,14 +87,30 @@
     if (!before) return;
     const lines = said(cluster);
     if (now.version && before.version && now.version !== before.version && !("newestMine" in fresh.dataset)) {
-      const touches = now.stored !== before.stored ? "changes" : "does not change";
-      const here = now.stored === undefined || before.stored === undefined ? "" : `, which ${touches} this proxy`;
-      lines.set("version", `${fresh.dataset.newestSaid}${here}`);
+      lines.set("version", fresh.dataset.newestSaid);
+      if (now.stored === undefined || before.stored === undefined) lines.delete("touches");
+      else lines.set("touches", `, which ${now.stored !== before.stored ? "changes" : "does not change"} this proxy`);
     }
     if (now.holder && before.holder && now.holder !== before.holder) {
       lines.set("vip", `the VIP moved from ${before.holder} to ${now.holder}, which runs ${fresh.dataset.holderRuns}`);
     }
     if (now.ended && now.ended !== before.ended) lines.set("job", fresh.dataset.endedSaid);
+  };
+
+  //
+  // How the rows of a rack are others than they were. On one page of several, a
+  // row that is not there may only have moved to the page beside it.
+  //
+  const differ = (rack, { changed, removed, gone, come }) => {
+    const filtered = Boolean(document.querySelector("[data-panel-clear]:not([hidden])"));
+    const paged = Number(rack.dataset.pages) > 1;
+    return [
+      changed.length ? `changed: ${named(changed)}` : "",
+      removed.length ? `removed: ${named(removed)}` : "",
+      paged && (gone.length || come.length) ? "this page now lists other proxies" : "",
+      !paged && gone.length ? `${filtered ? "no longer matches the filter" : "no longer there"}: ${named(gone)}` : "",
+      !paged && come.length ? `${filtered ? "now matches the filter" : "new"}: ${named(come)}` : "",
+    ].filter(Boolean);
   };
 
   //
@@ -98,7 +127,7 @@
       const name = row.dataset.panelRow;
       const other = after.get(name);
       shown.add(name);
-      row.classList.toggle("is-left", !other);
+      row.classList.toggle("is-left", !other && !(Number(fresh.dataset.pages) > 1));
       if (!other) gone.push(name);
       else if (other.dataset.settings !== row.dataset.settings) {
         const goes = "gone" in other.dataset && !("gone" in row.dataset);
@@ -106,16 +135,8 @@
       }
     });
     const come = Array.from(after.keys()).filter((name) => !shown.has(name));
-    const filtered = Boolean(document.querySelector("[data-panel-clear]:not([hidden])"));
-    const parts = [
-      changed.length ? `changed: ${named(changed)}` : "",
-      removed.length ? `removed: ${named(removed)}` : "",
-      gone.length ? `${filtered ? "no longer matches the filter" : "no longer there"}: ${named(gone)}` : "",
-      come.length ? `${filtered ? "now matches the filter" : "new"}: ${named(come)}` : "",
-      !changed.length && !removed.length && !gone.length && !come.length && here.dataset.settings !== fresh.dataset.settings
-        ? "changed, but not in a row shown here"
-        : "",
-    ].filter(Boolean);
+    const parts = differ(fresh, { changed, removed, gone, come });
+    if (!parts.length && here.dataset.settings !== fresh.dataset.settings) parts.push("changed, but not in a row shown here");
     if (parts.length) lines.set("rows", parts.join(" · "));
     else lines.delete("rows");
     //
@@ -167,7 +188,7 @@
         seen: seen.get(cluster),
         lines: Array.from(news.get(cluster) || []).filter(([kind]) => kind !== "rows"),
       };
-      if (isNext()) {
+      if (isNext() && !wished && !unread(rack)) {
         const rows = Object.fromEntries(rowsIn(rack).map((row) => [row.dataset.panelRow, row.dataset.settings]));
         one.rows = { ...before.rows, ...rows };
         if (!page().dataset.open) Object.assign(one, { listing: listing(), names: Object.keys(rows) });
@@ -190,13 +211,16 @@
       return;
     }
     const lines = said(cluster);
-    before.lines.forEach(([kind, words]) => lines.set(kind, words));
+    const sameProxy = before.open === page().dataset.open;
+    before.lines.forEach(([kind, words]) => {
+      if (sameProxy || kind !== "touches") lines.set(kind, words);
+    });
     //
     // Whether a version touches the proxy is told from the same proxy only.
     //
-    seen.set(cluster, before.open === page().dataset.open ? before.seen : { ...before.seen, stored: undefined });
+    seen.set(cluster, sameProxy ? before.seen : { ...before.seen, stored: undefined });
     observe(rack);
-    if (!isNext() || !before.rows) return;
+    if (!isNext() || !before.rows || unread(rack)) return;
     const rows = rowsIn(rack);
     const names = rows.map((row) => row.dataset.panelRow);
     const same = before.listing === listing();
@@ -208,13 +232,7 @@
     const removed = other.filter((row) => "gone" in row.dataset).map(called);
     const gone = same ? before.names.filter((name) => !names.includes(name)) : [];
     const come = same ? names.filter((name) => !before.names.includes(name)) : [];
-    const filtered = Boolean(document.querySelector("[data-panel-clear]:not([hidden])"));
-    const parts = [
-      changed.length ? `changed: ${named(changed)}` : "",
-      removed.length ? `removed: ${named(removed)}` : "",
-      gone.length ? `${filtered ? "no longer matches the filter" : "no longer there"}: ${named(gone)}` : "",
-      come.length ? `${filtered ? "now matches the filter" : "new"}: ${named(come)}` : "",
-    ].filter(Boolean);
+    const parts = differ(rack, { changed, removed, gone, come });
     if (parts.length) lines.set("since", parts.join(" · "));
   };
 
@@ -243,7 +261,7 @@
   };
   const rewrite = () => {
     const { open, text } = stored(WRITTEN);
-    if (text && tried() && open === page().dataset.open) tried().elements.path.value = text;
+    if (text !== undefined && tried() && open === page().dataset.open) tried().elements.path.value = text;
   };
 
   const tops = () =>
@@ -299,7 +317,10 @@
         line.append(name, document.createElement("span"), button);
         box.append(line);
       }
-      const words = Array.from(lines.values()).join(" · ");
+      const words = Array.from(lines)
+        .filter(([kind]) => kind !== "touches")
+        .map(([kind, one]) => (kind === "version" ? one + (lines.get("touches") || "") : one))
+        .join(" · ");
       const [, text, button] = line.children;
       if (text.textContent !== words) text.textContent = words;
       const does = lines.has("rows") ? "Show" : lines.has("release") ? "Reload" : "OK";
@@ -354,7 +375,11 @@
   };
   const live = (root, name) => root.querySelector(`[data-panel-live="${name}"]`);
   const withRow = (root) => Array.from(root.querySelectorAll("[data-panel-with-row]"));
-  const follow = (fresh) => withRow(document).forEach((region) => swap(region, live(fresh, region.dataset.panelLive)));
+  const follow = (fresh) => {
+    withRow(document).forEach((region) => swap(region, live(fresh, region.dataset.panelLive)));
+    const there = fresh.querySelector("[data-panel-try]");
+    if (tried() && there) tried().hidden = there.hidden;
+  };
 
   const head = (here, fresh) => {
     ["head", "deploy"].forEach((name) => swap(live(here, name), live(fresh, name)));
@@ -363,19 +388,23 @@
 
   //
   // The lamps of a row that keeps its settings: the machine's state, and only
-  // of the servers that are drawn. Another one is a setting.
+  // of the servers that are drawn. Another one is a setting. Of a server that
+  // is not in the answer nothing is known any more, and its lamp says so.
   //
   const lamps = (row, other) => {
     const after = new Map(Array.from(other.querySelectorAll("[data-server]"), (lamp) => [lamp.dataset.server, lamp]));
+    const regions = Array.from(other.querySelectorAll("[data-servers]"));
     row.querySelectorAll("[data-servers]").forEach((region) => {
-      const twin = live(other, region.dataset.panelLive);
-      if (twin && twin.dataset.servers === region.dataset.servers) {
+      const twin = regions.find((one) => one.dataset.servers === region.dataset.servers);
+      region.classList.toggle("is-old", !twin && !region.querySelector("[data-server]"));
+      if (twin) {
         if (!same(region, twin)) region.replaceChildren(...twin.cloneNode(true).childNodes);
         return;
       }
       region.querySelectorAll("[data-server]").forEach((lamp) => {
         const now = after.get(lamp.dataset.server);
-        if (now && now.outerHTML !== lamp.outerHTML) lamp.replaceWith(now.cloneNode(true));
+        if (!now) lamp.classList.add("is-old");
+        else if (now.outerHTML !== lamp.outerHTML) lamp.replaceWith(now.cloneNode(true));
       });
     });
   };
@@ -383,6 +412,7 @@
   const rows = (here, fresh) => {
     swap(here.querySelector("[data-panel-rows]"), fresh.querySelector("[data-panel-rows]"));
     here.dataset.settings = fresh.dataset.settings;
+    here.toggleAttribute("data-unread", unread(fresh));
   };
 
   //
@@ -439,9 +469,9 @@
   //
   const apply = (fresh, chosen) => {
     const open = opened();
-    latest = fresh;
+    if (!racksIn(fresh).some(unread)) latest = fresh;
     standing(() => {
-      ["alarms", "count", "attention", "day", "notes"].forEach((name) => swap(live(document, name), live(fresh, name)));
+      ["alarms", "count", "attention", "day", "notes", "tools", "back"].forEach((name) => swap(live(document, name), live(fresh, name)));
       window_(open);
       const box = document.querySelector("[data-panel-racks]");
       const none = box.querySelector("[data-panel-none]");
@@ -455,17 +485,19 @@
       racksIn(fresh).forEach((rack) => {
         const cluster = rack.dataset.panelRack;
         observe(rack);
-        newest.set(cluster, rack);
+        if (!unread(rack)) newest.set(cluster, rack);
         const here = rackIn(document, cluster);
         if (!here) {
           box.append(rack.cloneNode(true));
           return;
         }
         head(here, rack);
-        if (chosen || !isNext()) {
+        if (chosen || !isNext() || (unread(here) && !unread(rack))) {
           rows(here, rack);
           follow(fresh);
           said(cluster).delete("rows");
+        } else if (unread(rack)) {
+          if (asking) live(document, "answer").textContent = "The newest version could not be read, so the path was not tested.";
         } else {
           held(here, rack);
           compare(here, rack);
@@ -514,8 +546,10 @@
   };
   const interval = () => Number(page().dataset.seconds || 0) * 1000;
 
-  const ask = (address, { time = page().dataset.panel, chosen = false } = {}) =>
-    channel
+  const ask = (address) => {
+    window.clearTimeout(timer);
+    let superseded = false;
+    return channel
       .ask(address, { headers: { Accept: "text/html" }, limit: ui.BACKGROUND })
       .then((response) => {
         if (response.redirected && !new URL(response.url).pathname.startsWith("/panel")) {
@@ -536,18 +570,24 @@
           tell();
           return;
         }
-        page().dataset.panel = time;
+        page().dataset.panel = fresh.dataset.panel;
         if (fresh.dataset.seconds) page().dataset.seconds = fresh.dataset.seconds;
+        const chosen = wished;
+        wished = false;
         apply(fresh, chosen);
       })
       .catch((error) => {
-        if (ui.superseded(error)) return;
+        superseded = ui.superseded(error);
+        if (superseded) return;
         failed += 1;
         ui.stale(true);
       })
       .finally(() => {
-        if (interval()) later(Math.min(interval() * 2 ** Math.min(failed, 4), Math.max(LONGEST, interval())));
+        // The one that took its place asks again when it is done.
+        if (superseded || !interval()) return;
+        later(Math.min(interval() * 2 ** Math.min(failed, 4), Math.max(LONGEST, interval())));
       });
+  };
 
   const refresh = () => {
     // A hidden tab is nobody watching; it asks when it is looked at again.
@@ -573,6 +613,8 @@
   //
   const choose = () => {
     window.clearTimeout(writing);
+    writing = null;
+    wished = true;
     const time = timeField().value;
     window.history.replaceState(null, "", address());
     const clear = document.querySelector("[data-panel-clear]");
@@ -580,7 +622,7 @@
     document.querySelectorAll(".panel-lever button").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.value === time));
     });
-    ask(window.location.href, { time, chosen: true });
+    ask(window.location.href);
   };
 
   document.addEventListener("input", (event) => {
@@ -649,6 +691,11 @@
 
   window.addEventListener("pagehide", () => {
     if (!page() || document.documentElement.hidden) return;
+    if (writing) {
+      // Written a moment ago, and not asked for yet.
+      wished = true;
+      window.history.replaceState(null, "", address());
+    }
     keep();
     leave();
   });

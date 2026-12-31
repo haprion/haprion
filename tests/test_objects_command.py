@@ -416,6 +416,27 @@ class AnEarlierVersionTests(unittest.TestCase):
         clusters.write_text(clusters.read_text().replace("192.0.2.20", "192.0.2.21"))
         self.assertNotIn(self.ask()[1]["result"]["basis"], said)
 
+    def test_a_registry_that_changed_is_no_unchanged_listing(self) -> None:
+        """Also where the version has a network of its own: an earlier one may have none."""
+
+        self.two_versions()
+        known = self.ask()[1]["result"]["fingerprint"]
+        self.assertIs(self.ask(unchanged_since=known)[1]["result"].get("unchanged"), True)
+        clusters = self.helper.root / "clusters.yaml"
+        clusters.write_text(clusters.read_text().replace("192.0.2.20", "192.0.2.21"))
+        self.assertNotIn("unchanged", self.ask(unchanged_since=known)[1]["result"])
+
+    def test_a_network_that_is_in_no_version_yet_gives_no_basis(self) -> None:
+        """The addresses are the working copy's then, and a caller that keeps versions must know."""
+
+        self.two_versions()
+        self.assertIn("basis", self.ask()[1]["result"])
+        network = self.repo / "managed/network.yaml"
+        network.write_text(NETWORK.format(address="192.0.2.60"))
+        result = self.ask()[1]["result"]
+        self.assertEqual(result["objects"][0]["vip"]["address"], "192.0.2.60")
+        self.assertNotIn("basis", result)
+
     def test_a_commit_that_is_not_a_version_is_never_answered_with_the_newest(self) -> None:
         self.two_versions()
         self.git("checkout", "-q", "-b", "aside")

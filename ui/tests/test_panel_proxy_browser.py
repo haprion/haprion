@@ -243,6 +243,66 @@ class AnOpenProxyInNext(ProxyBrowserCase):
         page.click("[data-panel-show=alpha]")
         self.assertEqual(lamps.count(), 3)
 
+    def test_the_buttons_and_the_way_back_follow_now_and_next(self) -> None:
+        page = self.opened("now")
+        tools = page.locator(".panel-filter a")
+        first = tools.all_inner_texts()
+        self.assertNotIn("Remove", first)
+        for time, there in (("Next", True), ("Now", False)):
+            lever = page.get_by_role("button", name=time)
+            self.chosen(page, lever.click)
+            self.assertEqual(tools.all_inner_texts(), [*first, *(["Duplicate", "Remove"] * there)])
+            back = page.get_attribute(".heading-title .back-button", "href") or ""
+            self.assertEqual("time=next" in back, there, back)
+        self.assertEqual(page.input_value("#panel-path"), "/half")
+
+    def test_a_proxy_that_is_in_one_of_the_two_only(self) -> None:
+        self.alpha.save("fresh", document("fresh"), by="anna")
+        page = self.window()
+        page.goto("https://manager.example.com/panel/alpha/fresh")
+        page.wait_for_selector(".panel-note")
+        path, said = page.locator("#panel-path"), page.locator(".panel-said").first
+        self.assertFalse(path.is_visible())
+        self.chosen(page, page.get_by_role("button", name="Next").click)
+        self.assertTrue(path.is_visible())
+        self.assertIn("a new proxy", said.inner_text())
+        self.assertNotEqual(self.tries(page, "/api"), "")
+        self.chosen(page, page.get_by_role("button", name="Now").click)
+        self.assertFalse(path.is_visible())
+        self.assertEqual(said.inner_text().strip(), "")
+
+    def test_what_a_version_does_to_one_proxy_is_not_said_of_another(self) -> None:
+        page = self.opened()
+        published("app-20", CHANGED)(self.alpha)
+        self.poll(page)
+        self.assertIn("published by anna", self.news(page)["alpha"])
+        self.assertIn(", which changes this proxy", self.news(page)["alpha"])
+        self.to_the_rack(page)
+        self.assertNotIn("this proxy", self.news(page)["alpha"])
+        self.followed(page, self.part(page, "name", "app-21").click, ".panel-open")
+        self.assertIn("published by anna", self.news(page)["alpha"])
+        self.assertNotIn("this proxy", self.news(page)["alpha"])
+
+    def test_a_number_of_servers_is_of_the_backend_it_stands_by(self) -> None:
+        """Somebody puts a route before it: the backend is another in order, and the same one."""
+
+        many = document("app-20", servers=9)
+        self.alpha.versions[5]["app-20"] = many
+        page = self.opened()
+        self.assertIn("8/9", page.inner_text(".panel-branches"))
+        first = "routes:\n- path: /first\n  redirect: {location: 'https://shop.example.com/', status: 302}\n"
+        self.alpha.save("app-20", many.replace("routes:\n", first), by="anna")
+        self.alpha.down.add("app-20")
+        self.poll(page)
+        self.assertEqual(page.locator(".panel-branch").count(), 1)
+        self.assertIn("0/9", page.inner_text(".panel-branches"))
+        #
+        # Its servers are others in what is saved: nothing is known of these.
+        #
+        self.alpha.save("app-20", document("app-20", servers=8), by="anna")
+        self.poll(page)
+        self.assertEqual(page.locator(".panel-branch .panel-lamps.is-old").count(), 1)
+
     def test_a_version_of_the_reader_s_own_is_no_news(self) -> None:
         page = self.opened()
         self.alpha.publish("operator", app_03=document("app-03", extra=RESTRICTED))

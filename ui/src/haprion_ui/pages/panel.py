@@ -19,6 +19,7 @@ from haprion_ui import (
     db,
     features,
     history,
+    jobs,
     next_version,
     objects,
     panel,
@@ -50,7 +51,7 @@ from haprion_ui.saved_work import (
     settled_drafts,
 )
 from haprion_ui.templates import TEMPLATES
-from haprion_ui.views import attention_items
+from haprion_ui.views import attention_items, attention_jobs
 
 router = APIRouter()
 
@@ -72,6 +73,17 @@ def _groups(row: Any) -> frozenset[str]:
         for group in (groups if isinstance(groups, list) else ())
         if isinstance(group, Mapping)
     )
+
+
+def _unread(row: Any) -> str:
+    """Why the newest version's proxies are not known; empty when they are."""
+
+    if objects.was_read(row):
+        return ""
+    if row is None:
+        return "the poller has not read it yet"
+    said = row.error.get("message") if isinstance(row.error, Mapping) else None
+    return str(row.poll_error or said or "no reason given")
 
 
 #
@@ -134,6 +146,7 @@ def _readings(request: Request, config: Config, only: str = "") -> list[panel.Re
             connection, clusters=list(clusters), since=now - window, until=now
         )
         coming_networks, _saved = saved_network_rows(connection, networks)
+        failures = jobs.last_failure(attention_jobs(connection, clusters)[1])
     published, coming = _by_cluster(networks), _by_cluster(coming_networks)
     readings = []
     for cluster in clusters:
@@ -173,6 +186,7 @@ def _readings(request: Request, config: Config, only: str = "") -> list[panel.Re
                 head=reading.commit,
                 running=running,
                 running_problem=problem,
+                unread=_unread(row),
                 others=others,
                 coming=next_version.views(
                     views, layers, described, network_changed="network" in cluster_changes
@@ -191,6 +205,7 @@ def _readings(request: Request, config: Config, only: str = "") -> list[panel.Re
                 by_hand=by_hand.get(cluster, ()),
                 groups=_groups(published.get(cluster)) | _groups(coming.get(cluster)),
                 recent=tuple(recent),
+                failed=failures[cluster].label if cluster in failures else "",
                 rates={name: rate for (where, name), rate in rates.items() if where == cluster},
                 moved={
                     layer.object_id: moved_sentence(

@@ -105,6 +105,27 @@ class AcrossTheChange(ViewBrowserCase):
         self.followed(page, page.locator(".primary-nav a").first.click)
         self.assertTrue(page.url.endswith("/panel"), page.url)
 
+    def test_the_last_word_of_the_filter_comes_with_it(self) -> None:
+        page = self.open("/panel?time=next")
+        page.evaluate(
+            "() => { document.querySelector('.panel-filter [name=q]').value = 'app-2';"
+            " document.querySelector('.panel-filter [name=q]')"
+            ".dispatchEvent(new Event('input', { bubbles: true }));"
+            " document.querySelector('.view-button').click(); }"
+        )
+        page.wait_for_selector("body:not(:has([data-panel])) .page-heading")
+        self.panel(page)
+        self.assertTrue(page.url.endswith("/panel?time=next&q=app-2"), page.url)
+        self.assertEqual(self.news(page), {})
+
+    def test_a_path_that_was_cleared_stays_cleared(self) -> None:
+        page = self.opened("now")
+        self.tries(page, "/api/users")
+        page.locator("#panel-path").fill("")
+        self.classic(page)
+        self.panel(page, ".panel-open")
+        self.assertEqual(page.input_value("#panel-path"), "")
+
     def test_now_and_the_path_that_was_tested_come_back(self) -> None:
         page = self.opened("now")
         answer = self.tries(page, "/api/users")
@@ -164,7 +185,7 @@ class HowWideTheWindowIs(ViewBrowserCase):
         self.followed(
             page, page.get_by_role("link", name="Show the panel anyway").click, ".panel-open"
         )
-        self.assertIn("/panel/alpha/app-20", page.url)
+        self.assertTrue(page.url.endswith("/panel/alpha/app-20?time=next"), page.url)
         #
         # And stays the view of this tab, until the other one is asked for.
         #

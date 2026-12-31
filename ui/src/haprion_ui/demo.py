@@ -1316,7 +1316,15 @@ def node_last_rows(now: datetime | None = None) -> tuple[NodeLastStatus, ...]:
             commit=node["status"]["release"]["hash"],
             holds_vip=node["status"]["vip"]["owner"],
             answered_at=row.observed_at,
-            held_vip_at=row.observed_at if node["status"]["vip"]["owner"] else None,
+            **(
+                {
+                    "held_vip_at": row.observed_at,
+                    "held_version": node["status"]["release"]["version"],
+                    "held_commit": node["status"]["release"]["hash"],
+                }
+                if node["status"]["vip"]["owner"]
+                else {"held_vip_at": None, "held_version": None, "held_commit": None}
+            ),
         )
         for row in status_rows(now)
         for node in row.result["nodes"]

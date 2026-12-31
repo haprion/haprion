@@ -85,6 +85,18 @@ class Cluster:
     # The VIP's TLS policy, by version.
     #
     tls: dict[int, str] = field(default_factory=lambda: defaultdict(lambda: "intermediate"))
+    #
+    # The VIP's own address, by version.
+    #
+    vip: dict[int, str] = field(default_factory=lambda: defaultdict(lambda: "192.0.2.20"))
+    #
+    # Why the newest version could not be read, while it cannot.
+    #
+    objects_error: str = ""
+    #
+    # Whether the history has come as far as the newest version.
+    #
+    history_behind: bool = False
 
     # - What a test does ----------------------------------------------------
 
@@ -205,7 +217,7 @@ class Cluster:
             vips={
                 "main": Vip(
                     name="main",
-                    address="192.0.2.20",
+                    address=self.vip[version],
                     source="192.0.2.25",
                     tls_policy=self.tls[version],
                 )
@@ -220,6 +232,10 @@ class Cluster:
         }
 
     def objects(self) -> db.ClusterObjects:
+        if self.objects_error:
+            return db.ClusterObjects(
+                self.name, datetime.now(UTC), "unavailable", {}, [], None, self.objects_error
+            )
         return db.ClusterObjects(
             self.name, datetime.now(UTC), "done", self._listed(self.newest), [], None, None
         )
@@ -245,7 +261,7 @@ class Cluster:
             "vips": [
                 {
                     "name": "main",
-                    "address": "192.0.2.20",
+                    "address": self.vip[self.newest],
                     "source": "192.0.2.25",
                     "tls": self.tls[self.newest],
                 }
@@ -282,6 +298,7 @@ class Cluster:
                 "requested_by": self.published_by.get(version),
             }
             for version in sorted(self.versions, reverse=True)
+            if not (self.history_behind and version == self.newest)
         ]
         result = {
             "published_version": self.newest,
@@ -331,7 +348,15 @@ class Cluster:
                 commit=None if version is None else commit_of(version),
                 holds_vip=vip if isinstance(vip, bool) else None,
                 answered_at=now,
-                held_vip_at=now if alone == [name] else self._held(name),
+                **(
+                    {
+                        "held_vip_at": now,
+                        "held_version": version,
+                        "held_commit": None if version is None else commit_of(version),
+                    }
+                    if alone == [name]
+                    else self._held(name)
+                ),
             )
             for name, (version, vip) in self.nodes.items()
             if vip != SILENT
@@ -341,8 +366,12 @@ class Cluster:
             *(kept for kept in self.lasts if self.nodes[kept.node][1] == SILENT),
         ]
 
-    def _held(self, node: str) -> datetime | None:
-        return next((kept.held_vip_at for kept in self.lasts if kept.node == node), None)
+    def _held(self, node: str) -> dict[str, Any]:
+        kept = next((kept for kept in self.lasts if kept.node == node), None)
+        return {
+            name: getattr(kept, name, None)
+            for name in ("held_vip_at", "held_version", "held_commit")
+        }
 
     def said_earlier(self, node: str, version: int, *, held: bool = False) -> None:
         then = datetime.now(UTC) - EARLIER
@@ -356,6 +385,8 @@ class Cluster:
                 holds_vip=held,
                 answered_at=then,
                 held_vip_at=then if held else None,
+                held_version=version if held else None,
+                held_commit=commit_of(version) if held else None,
             )
         )
 

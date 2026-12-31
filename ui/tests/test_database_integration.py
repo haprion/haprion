@@ -12818,6 +12818,35 @@ class WhatEachNodeLastSaid(unittest.TestCase):
         self.status(self.node("node-a", 1, owner=False), self.node("node-b", 1, owner=False))
         self.assertEqual(self.owner(), "node-b")
 
+    def test_the_version_that_was_served_is_the_one_from_when_the_vip_was_held(self) -> None:
+        self.newest(1)
+        self.status(self.node("node-a", 1, owner=True), self.node("node-b", 1, owner=False))
+        self.keep()
+        self.newest(2)
+        self.status(self.node("node-a", 2, owner=False), self.node("node-b", 2, owner=False))
+        said = self.said()["node-a"]
+        self.assertEqual((said.version, said.held_version, said.held_commit), (2, 1, self.ONE))
+        # No node runs it any more, and it is still what visitors were served last.
+        self.keep()
+        self.assertEqual(self.kept(self.ONE), ("shop-1", None))
+        self.status(self.node("node-a", 2, owner=True), self.node("node-b", 2, owner=False))
+        self.keep()
+        self.assertEqual(self.said()["node-a"].held_version, 2)
+        self.assertIsNone(self.kept(self.ONE))
+
+    def test_the_version_served_last_is_asked_for_when_it_is_not_kept(self) -> None:
+        self.newest(3)
+        self.status(self.node("node-a", 1, owner=True))
+        self.status(self.node("node-a", 2, owner=False))
+        self.assertEqual(set(self.keep()), {self.ONE, self.TWO})
+
+    def test_a_version_number_no_history_reaches_costs_no_reading(self) -> None:
+        self.status(self.node("node-a", 1, owner=True))
+        strange = self.node("node-a", 1, owner=True)
+        strange["status"]["release"]["version"] = 2**31
+        self.status(strange, self.node("node-b", 1, owner=False))
+        self.assertEqual((self.said()["node-a"].version, self.said()["node-b"].version), (None, 1))
+
     def test_a_node_removed_goes_and_one_without_a_release_says_so(self) -> None:
         self.status(self.node("node-a", 1, owner=True), self.node("node-b", None, owner=False))
         self.assertEqual(
@@ -12948,6 +12977,30 @@ class WhatEachNodeLastSaid(unittest.TestCase):
         self.newest(1, warnings=[{"code": "network_unreadable", "message": "no"}])
         self.status(self.node("node-a", 1, owner=True))
         self.assertEqual(self.keep(), (self.ONE,))
+
+    def test_a_listing_that_does_not_say_what_it_rests_on_is_not_copied(self) -> None:
+        """Its network was the working copy's, which is no version's; nothing is held against it."""
+
+        self.newest(1)
+        self.status(self.node("node-a", 1, owner=True), self.node("node-b", 2, owner=False))
+        self.keep()
+        self.store(self.TWO, self.listing(2))
+        self.newest(1, basis="", name="shop-edited")
+        self.later()
+        self.assertEqual(self.keep(), ())
+        self.assertEqual(self.kept(self.ONE), ("shop-1", None))
+
+    def test_a_reading_without_its_addresses_takes_no_better_one_s_place(self) -> None:
+        self.newest(3)
+        self.status(self.node("node-a", 1, owner=True))
+        self.store(self.ONE, self.listing(1, name="bare"), "its network could not be read")
+        self.assertEqual(self.kept(self.ONE), ("bare", "its network could not be read"))
+        self.assertEqual(self.keep(), ())
+        self.later()
+        self.assertEqual(self.keep(), (self.ONE,))
+        self.store(self.ONE, self.listing(1))
+        self.store(self.ONE, self.listing(1, name="bare"), "its network could not be read")
+        self.assertEqual(self.kept(self.ONE), ("shop-1", "its network could not be read"))
 
     def test_the_web_only_reads(self) -> None:
         for table in ("node_last_status", "version_objects"):

@@ -9,6 +9,8 @@ better than the last one the node gave, with the time it gave it.
 the node answered with a usable status. `holds_vip` is null when it answered
 without being able to say; `held_vip_at` is when it was last the only node that
 held the VIP, and the newest of a cluster's is its last confirmed owner.
+`held_version` and `held_commit` are what it ran then: a node may be given
+another version after it lost the VIP, which visitors were never served.
 
 `version_objects` is the proxies of every version a node runs or last ran, as
 The objects cache is the newest version's. A node left behind serves its own
@@ -45,10 +47,16 @@ create table public.node_last_status (
     holds_vip boolean,
     answered_at timestamp with time zone not null,
     held_vip_at timestamp with time zone,
+    held_version integer,
+    held_commit text,
     constraint node_last_status_pkey primary key (cluster, node),
     constraint node_last_status_cluster_shape check (cluster ~ '^[a-z][a-z0-9-]{0,62}$'),
     constraint node_last_status_commit_shape check (commit ~ '^[0-9a-f]{40,64}$'),
-    constraint node_last_status_release check ((version is null) = (commit is null))
+    constraint node_last_status_release check ((version is null) = (commit is null)),
+    constraint node_last_status_held_commit_shape check (held_commit ~ '^[0-9a-f]{40,64}$'),
+    constraint node_last_status_held_release check (
+        (held_version is null) = (held_commit is null)
+        and (held_commit is null or held_vip_at is not null))
 );
 
 create table public.version_objects (
@@ -65,9 +73,12 @@ create table public.version_objects (
     constraint version_objects_error_length check (char_length(error) <= 2000)
 );
 
-grant select (cluster, node, version, commit, holds_vip, answered_at, held_vip_at),
-      insert (cluster, node, version, commit, holds_vip, answered_at, held_vip_at),
-      update (version, commit, holds_vip, answered_at, held_vip_at)
+grant select (cluster, node, version, commit, holds_vip, answered_at, held_vip_at,
+        held_version, held_commit),
+      insert (cluster, node, version, commit, holds_vip, answered_at, held_vip_at,
+        held_version, held_commit),
+      update (version, commit, holds_vip, answered_at, held_vip_at,
+        held_version, held_commit)
     on table public.node_last_status to app_poller;
 grant delete on table public.node_last_status to app_poller;
 grant select (cluster, commit, basis, result, error, read_at),
@@ -76,7 +87,8 @@ grant select (cluster, commit, basis, result, error, read_at),
     on table public.version_objects to app_poller;
 grant delete on table public.version_objects to app_poller;
 
-grant select (cluster, node, version, commit, holds_vip, answered_at, held_vip_at)
+grant select (cluster, node, version, commit, holds_vip, answered_at, held_vip_at,
+        held_version, held_commit)
     on table public.node_last_status to app_web;
 grant select (cluster, commit, basis, result, error, read_at)
     on table public.version_objects to app_web;

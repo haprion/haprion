@@ -125,6 +125,14 @@ class TheChoice(PanelTestCase):
         self.assertEqual(location(client, "/?narrow=1", "none"), "200")
         self.assertEqual(location(self.open(), "/", "none"), "200")
 
+    def test_the_button_has_a_name_where_its_words_are_hidden(self) -> None:
+        for html, label in (
+            (self.open().get("/").text, "Panel view"),
+            (self.page(), "Classic view"),
+        ):
+            button = re.search(r'<a class="[^"]*view-button[^>]*>', html)
+            self.assertIn(f'aria-label="{label}"', button.group(0) if button else "")
+
     def test_a_panel_without_clusters_leads_to_the_first_one(self) -> None:
         self.world.clusters.clear()
         html = self.chosen("panel").get("/panel").text

@@ -1456,6 +1456,19 @@ class TheVersionsTheNodesRunAreRead(unittest.TestCase):
             did = self.one_pass()
         self.assertEqual(did[-1], (self.OLD, None, "not one of the cluster's versions"))
 
+    def test_one_without_its_addresses_is_kept_with_what_it_lacks(self) -> None:
+        self.wanted = (self.OLD,)
+        self.answer = lambda commit: document(
+            "objects",
+            result={"commit": commit, "objects": []},
+            warnings=[{"code": "network_unreadable", "message": "network.yaml is no YAML"}],
+        )
+        with self.assertLogs("haprion_ui.poller", "WARNING"):
+            did = self.one_pass()
+        self.assertEqual(
+            did[-1], (self.OLD, {"commit": self.OLD, "objects": []}, "network.yaml is no YAML")
+        )
+
     def test_an_answer_for_another_version_is_not_this_one_s(self) -> None:
         self.wanted = (self.OLD,)
         self.answer = lambda _commit: document(

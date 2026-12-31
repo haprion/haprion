@@ -36,6 +36,8 @@
   if (classic) {
     if (window.matchMedia(NARROW).matches && !read(SHOWN)) {
       document.documentElement.hidden = true;
+      // For *Show the panel anyway*: the page that was asked for, as it was.
+      write(LAST, window.location.pathname + window.location.search);
       window.location.replace(`${classic.content}?narrow=1`);
       return;
     }

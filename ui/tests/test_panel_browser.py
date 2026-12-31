@@ -379,6 +379,59 @@ class PanelInABrowser(PanelBrowserCase):
         page.click("[data-panel-show=alpha]")
         self.assertEqual(sorted(self.news(page)), ["beta"])
 
+    def lever(self, page: Any, name: str) -> Callable[[], object]:
+        return lambda: page.get_by_role("button", name=name).click()
+
+    def test_a_change_of_now_and_next_that_fails_is_made_by_the_next_answer(self) -> None:
+        """Pressed, and the manager does not answer: what is drawn is told apart from what is asked."""
+
+        self.nodes((4, True), (4, False))
+        for first, then in (("now", "Next"), ("next", "Now")):
+            with self.subTest(then=then):
+                page = self.open(f"/panel?time={first}")
+                self.answering = lambda path: (503, "no") if path.startswith("/panel") else None
+                self.lever(page, then)()
+                page.wait_for_selector("[data-live-stale]")
+                self.assertEqual(page.get_attribute("[data-panel]", "data-panel"), first)
+                self.answering = lambda _path: None
+                self.poll(page)
+                self.assertEqual(page.get_attribute("[data-panel]", "data-panel"), then.lower())
+                fresh = self.open(f"/panel?time={then.lower()}")
+                self.assertEqual(page.evaluate(SETTINGS), fresh.evaluate(SETTINGS))
+                self.assertEqual(self.news(page), {})
+                page.close()
+                fresh.close()
+
+    def test_next_holds_when_the_newest_version_cannot_be_read(self) -> None:
+        page = self.at_work()
+        before = self.seen(page)
+        self.alpha.objects_error = "the helper timed out"
+        self.poll(page)
+        self.assertEqual((self.seen(page), self.news(page)), (before, {}))
+        self.assertIn("Newest version not read", self.head(page))
+        #
+        # Opened meanwhile, it has nothing to show, and shows it once it is read.
+        #
+        other = self.window()
+        other.goto(f"{SITE}/panel?time=next")
+        other.wait_for_selector("[data-panel-rack=alpha] .panel-note")
+        self.alpha.objects_error = ""
+        for one in (page, other):
+            self.poll(one)
+            self.assertEqual(self.news(one), {})
+        self.assertEqual(self.seen(page), before)
+        self.assertEqual(other.locator("[data-panel-rack=alpha] [data-panel-row]").count(), 40)
+
+    def test_a_row_that_went_to_another_page_is_not_said_to_be_gone(self) -> None:
+        self.alpha.versions[5] = {f"app-{n:03d}": document(f"app-{n:03d}") for n in range(120)}
+        page = self.open("/panel?time=next")
+        self.alpha.save("aaa", document("aaa"), by="anna")
+        self.poll(page)
+        said = self.news(page)["alpha"]
+        self.assertIn("this page now lists other proxies", said)
+        self.assertNotIn("no longer there", said)
+        self.assertEqual(page.locator(".panel-row.is-left").count(), 0)
+
     def test_the_first_cluster_takes_the_place_of_the_line_that_there_is_none(self) -> None:
         state = cast(Any, self.app.app).state
         some = state.config

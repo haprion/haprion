@@ -1739,6 +1739,12 @@ def _versions_the_nodes_run(pool: Any, cluster: str, discard: Callable[[], bool]
                 ),
             )
             logger.warning("cluster %s: version %s was not read: %s", cluster, commit[:12], error)
+        elif reading.get("warnings"):
+            #
+            # Its network could not be read, so its proxies have no addresses.
+            #
+            error = "; ".join(str(one.get("message")) for one in reading["warnings"])
+            logger.warning("cluster %s: version %s lacks some: %s", cluster, commit[:12], error)
         try:
             with pool.connection() as connection:
                 db.record_version_objects(

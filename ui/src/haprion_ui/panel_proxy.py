@@ -32,7 +32,7 @@ from haprion_ui.panel_rows import (
     Module,
     Row,
     Surroundings,
-    changes,
+    differences,
     digest,
     module,
     sentence,
@@ -464,7 +464,7 @@ def opened(
     apart = [
         f"{node} differs: it does not have this proxy"
         if other is None
-        else sentence(changes(view.document, other.document), f"{node} differs", most=3)
+        else sentence(differences(view, other, around.groups), f"{node} differs", most=3)
         for node, other in others
     ]
     advanced = drawn.known is not None and drawn.known.advanced

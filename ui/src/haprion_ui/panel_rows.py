@@ -189,6 +189,57 @@ def changes(before: str, after: str) -> tuple[Setting, ...]:
     return () if before == after else setting_changes.changed(before, after)
 
 
+def inherited(before: ObjectView, after: ObjectView, groups: frozenset[str]) -> tuple[Setting, ...]:
+    """What the network changes for a proxy whose own document says nothing of it.
+
+    The address it is reached on, the one its traffic leaves from, and the TLS
+    versions where the proxy leaves them to its VIP.
+    """
+
+    one, other = before.addresses, after.addresses
+    if one is None or other is None or one == other:
+        return ()
+    found = []
+    if one.vip.address != other.vip.address:
+        found.append(("VIP address", one.vip.address, other.vip.address, "vip"))
+    if one.source and other.source and one.source.address != other.source.address:
+        found.append(("Source address", one.source.address, other.source.address, "source"))
+    if one.vip_tls != other.vip_tls and after.protocol == "https":
+        own = {
+            _text(_form(view.document, groups)[0] or {}, "listen_tls_policy")
+            for view in (before, after)
+        }
+        if own == {""}:
+            words = setting_changes.WORDS["listen_tls_policy"]
+            said = [
+                words[tls] if tls else setting_changes.NOT_SET
+                for tls in (one.vip_tls, other.vip_tls)
+            ]
+            found.append(("The VIP's TLS versions", said[0], said[1], "listen_tls_policy"))
+    return tuple(
+        Setting(
+            after.name,
+            setting,
+            was or setting_changes.NOT_SET,
+            now or setting_changes.NOT_SET,
+            key=key,
+        )
+        for setting, was, now, key in found
+    )
+
+
+def differences(
+    before: ObjectView, after: ObjectView, groups: frozenset[str]
+) -> tuple[Setting, ...]:
+    """Everything a visitor would meet otherwise: the proxy's own settings, and the network's."""
+
+    return (*changes(before.document, after.document), *inherited(before, after, groups))
+
+
+def alike(one: ObjectView, other: ObjectView, groups: frozenset[str]) -> bool:
+    return one.document == other.document and not inherited(one, other, groups)
+
+
 # - The faces -----------------------------------------------------------------
 
 TLS_VERSIONS = {"tls12only": "1.2", "intermediate": "1.2+", "modern": "1.3"}
@@ -626,6 +677,10 @@ class Drawn:
     #
     unsaid: str
     vip_tls: str
+    #
+    # Where it is reached and where its traffic leaves from, by the network.
+    #
+    reached: tuple[str, str]
     gone: bool
     new: bool
     editing: bool
@@ -661,10 +716,18 @@ class Drawn:
         return digest(
             versions.shown.document,
             self.vip_tls,
+            *self.reached,
             self.gone,
             versions.draft is not None,
             versions.draft_removes,
         )
+
+
+def reached(view: ObjectView) -> tuple[str, str]:
+    at = view.addresses
+    if at is None:
+        return "", ""
+    return at.vip.address, at.source.address if at.source else ""
 
 
 def read(around: Surroundings, versions: Versions, *, linked: bool = True) -> Drawn:
@@ -680,7 +743,7 @@ def read(around: Surroundings, versions: Versions, *, linked: bool = True) -> Dr
     drafted: tuple[Setting, ...] = ()
     if around.next:
         if running is not None and coming is not None:
-            saved = changes(running.document, coming.document)
+            saved = differences(running, coming, around.groups)
         base = coming or running
         if draft is not None and base is not None:
             drafted = changes(base.document, draft.document)
@@ -690,6 +753,7 @@ def read(around: Surroundings, versions: Versions, *, linked: bool = True) -> Dr
         form=form,
         unsaid=unsaid,
         vip_tls=view.addresses.vip_tls if view.addresses else "",
+        reached=reached(view),
         gone=gone,
         new=around.next and around.running_read and running is None,
         editing=around.next and around.editable and linked and not gone,

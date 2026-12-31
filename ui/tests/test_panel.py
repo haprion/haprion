@@ -167,6 +167,30 @@ class WhatRunsNow(PanelTestCase):
         self.assertNotIn("is-changed", "".join(self.rows(following).values()))
         self.assertEqual(self.lamps(self.rows(following)["shop"]), ["unknown", "unknown"])
 
+    def test_a_newest_version_that_was_not_read_takes_nothing_away(self) -> None:
+        self.alpha.nodes = {"node-a": (5, True), "node-b": (5, False)}
+        self.alpha.objects_error = "the helper timed out"
+        self.assertEqual(sorted(self.rows(self.page())), ["docs", "old", "shop"])
+        html = self.page("?time=next")
+        self.assertEqual(self.rows(html), {})
+        self.assertNotIn("Removed in Next", html)
+        said = words(html)
+        self.assertIn("The newest version could not be read: the helper timed out", said)
+        self.assertIn("Newest version not read", self.region(html, "head"))
+        self.assertIn("data-unread", html)
+        self.assertNotIn("data-unread", self.page())
+        self.assertNotIn("Deploy v", self.region(html, "head"))
+        open_ = self.open().get("/panel/alpha/shop?time=next").text
+        self.assertIn("The newest version could not be read", words(open_))
+        self.assertNotIn("There is no proxy of this name", open_)
+
+    def test_the_version_served_last_is_not_the_one_that_came_after_the_vip_was_lost(self) -> None:
+        self.alpha.said_earlier("node-a", 5, held=True)
+        self.alpha.nodes = {"node-a": (6, False), "node-b": (6, False)}
+        head = self.region(self.page(), "head")
+        self.assertIn("v5 · node-a · last known VIP owner", head)
+        self.assertIn("node-a runs v6", head)
+
     def test_a_server_only_the_next_version_has_is_not_up(self) -> None:
         self.alpha.nodes = {"node-a": (5, True), "node-b": (5, False)}
         self.assertEqual(self.lamps(self.rows(self.page())["shop"]), ["up"])
@@ -317,6 +341,25 @@ class WhatComesNext(PanelTestCase):
         self.assertIn("Same as v6", self.region(self.page("?time=next"), "head"))
         self.assertNotIn("Deploy v6", self.region(self.page("?time=next"), "head"))
 
+    def test_a_version_the_history_does_not_have_is_not_said_to_be_published(self) -> None:
+        self.alpha.nodes = {"node-a": (5, True), "node-b": (5, False)}
+        self.assertIn("published, not deployed", self.region(self.page("?time=next"), "head"))
+        self.alpha.history_behind = True
+        head = self.region(self.page("?time=next"), "head")
+        self.assertIn("Newest version", head)
+        self.assertNotIn("published", head)
+
+    def test_a_failure_is_said_for_as_long_as_the_other_pages_say_it(self) -> None:
+        self.alpha.job("failed", code="validation_failed")
+        for _ in range(25):
+            self.alpha.job("done", "state_backup")
+        self.assertEqual(len(self.alpha.jobs), 26)
+        with mock.patch("haprion_ui.db.recent_jobs", side_effect=self.newest_jobs):
+            self.assertIn("ailed", self.region(self.page(), "head"))
+
+    def newest_jobs(self, _c: object, *, cluster: str | None = None, limit: int = 20) -> Any:
+        return self.alpha.jobs[:limit]
+
     def test_a_job_is_said_and_asked_after_oftener(self) -> None:
         self.alpha.job("running")
         html = self.page()
@@ -388,6 +431,34 @@ class WhatTheFilterFinds(PanelTestCase):
         self.assertEqual(self.found("?with=waiting"), ["shop"])
         self.assertIn("1 of 3 proxies", words(self.page("?with=waiting")))
         self.assertIn("No proxy here matches.", words(self.page("?q=nothing")))
+
+    def test_a_network_that_changed_changes_every_proxy_it_moves(self) -> None:
+        """The document is the same, and what a visitor meets is not."""
+
+        self.alpha.versions[6] = dict(self.alpha.versions[5])
+        self.alpha.nodes = {"node-a": (5, True), "node-b": (6, False)}
+        self.assertEqual(self.found("?with=waiting&time=next"), [])
+        self.alpha.tls[6] = "modern"
+        self.assertEqual(self.found("?with=waiting&time=next"), ["docs", "old", "shop"])
+        row = self.rows(self.page("?time=next"))["shop"]
+        self.assertIn("TLS 1.2 and 1.3 → TLS 1.3 only", unescape(row))
+        self.assertIn("is-changed", row.partition('data-panel-part="tls"')[2].partition(">")[0])
+        self.assertIn("differs", words(self.rows(self.page())["shop"]))
+        del self.alpha.tls[6]
+        self.alpha.vip[6] = "192.0.2.21"
+        self.assertEqual(self.found("?with=waiting"), ["docs", "old", "shop"])
+        self.assertIn("192.0.2.20 → 192.0.2.21", unescape(self.page("?time=next")))
+        opened = self.open().get("/panel/alpha/shop").text
+        self.assertIn("node-b differs: ", words(opened))
+
+    def test_a_tls_choice_of_the_proxy_s_own_is_not_the_vip_s(self) -> None:
+        own = document("own").replace(
+            "certificate: wildcard\n", "certificate: wildcard\n  tls_policy: modern\n"
+        )
+        self.alpha.versions = {5: {"own": own}, 6: {"own": own}}
+        self.alpha.nodes = {"node-a": (5, True), "node-b": (5, False)}
+        self.alpha.tls[6] = "tls12only"
+        self.assertEqual(self.found("?with=waiting&time=next"), [])
 
     def test_a_long_cluster_is_paged_and_each_page_has_an_address(self) -> None:
         many = {f"app-{n:03d}": document(f"app-{n:03d}") for n in range(230)}
@@ -521,7 +592,7 @@ class OneProxyOpen(PanelTestCase):
         )
         self.assertIn("port 5432 TCP VIP main", self.boxes(html)["Frontend"])
         self.assertEqual(self.branches(html), ["everything database"])
-        self.assertNotIn("data-panel-try", html)
+        self.assertIn("data-panel-try hidden>", html)
 
     def test_a_proxy_that_only_sends_on_has_no_servers(self) -> None:
         self.alpha.versions[6]["away"] = DOCUMENTS["away"]

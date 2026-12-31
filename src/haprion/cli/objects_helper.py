@@ -82,6 +82,17 @@ def _network_at(cluster: Cluster, files: Mapping[str, bytes], commit: str) -> Ne
     )
 
 
+def _committed_network(
+    cluster: Cluster, files: Mapping[str, bytes], commit: str | None
+) -> Network | None:
+    """The same, or None where it cannot be read."""
+
+    try:
+        return _network_at(cluster, files, commit or "")
+    except ConfigError:
+        return None
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -196,8 +207,10 @@ def main(
                     exit_codes.REFUSED,
                 )
             head = commit
-        if known is not None and known == fingerprint(head, network, stamp, waf):
-            result = unchanged_result(head, network, geo_stamp=stamp, waf=waf)
+        if known is not None and known == fingerprint(head, network, stamp, waf, registered):
+            result = unchanged_result(
+                head, network, geo_stamp=stamp, waf=waf, registered=registered
+            )
         else:
             #
             # What the head was made on (B411), so that the poller can tell a
@@ -220,6 +233,13 @@ def main(
                 parent=parent,
                 registered=registered,
             )
+            #
+            # The working copy's network is what the next publish writes. Where it
+            # is not the head's own, this is no version's listing, and says so by
+            # leaving out what a caller holds versions against.
+            #
+            if commit is None and network != _committed_network(cluster, files, head):
+                del result["basis"]
     except PublishError as exc:
         return fail("objects_unavailable", str(exc), exc.exit_code)
     except GitError as exc:

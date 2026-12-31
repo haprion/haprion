@@ -23,6 +23,16 @@
   const REGION = "[data-traffic-region]";
 
   const wire = (root) => {
+    // Keep the links as the choice without script.
+    const label = root.querySelector(".metrics-clusters label[hidden]");
+    if (label) {
+      const field = label.querySelector("select");
+      field.addEventListener("change", () => follow(field.selectedOptions[0].dataset.href));
+      const clusters = label.parentElement;
+      clusters.className = "log-filters waf-filters";
+      clusters.replaceChildren(label);
+      label.hidden = false;
+    }
     for (const card of root.querySelectorAll(".traffic-card")) {
       //
       // Once per card: the page's own swap and live.js's redraw both bring
@@ -258,7 +268,10 @@
       const herePart = document.querySelector(selector);
       if (freshPart && herePart) herePart.replaceWith(freshPart);
     }
-    if (focusedIn) {
+    wire(document);
+    if (focusedIn && focused.matches("select[name=cluster]")) {
+      document.querySelector(".metrics-strip select")?.focus({ preventScroll: true });
+    } else if (focusedIn) {
       const strip = document.querySelector(".page-ranges-sticky");
       const links = strip ? Array.from(strip.querySelectorAll("a")) : [];
       const same = links.find((link) => link.getAttribute("href") === focusedHref);
@@ -270,7 +283,6 @@
     }
     if (parsed.title) document.title = parsed.title;
     if (push) history.pushState({ traffic: true }, "", href);
-    wire(document);
   };
 
   const follow = (href) => {

@@ -3808,3 +3808,38 @@ a.panel-box:hover { background: var(--tape-hover); }
 :root[data-view="panel"] .frame-drawer .cluster-card > * { margin-inline: -20px; }
 :root[data-view="panel"] .frame-drawer .cluster-card > .table-scroll { margin-inline: 0; }
 :root[data-view="panel"] .frame-drawer :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { background-color: var(--field); }
+
+/* Logs in the panel. Leave room for the screws on both sides of the table. */
+[data-place="Logs"] :is(.page-heading, .waf-strip) { flex-wrap: wrap; gap: 10px 18px; }
+[data-place="Logs"] .log-filters { gap: 8px; }
+[data-place="Logs"] .node-table :is(th, td):not(.log-open) { padding-inline: 6px; }
+[data-place="Logs"] .log-table { min-width: 0; }
+[data-place="Logs"] .log-table th:first-child { width: 28px; }
+[data-place="Logs"] .log-table th:nth-child(4) { width: 14%; }
+[data-place="Logs"] .log-table:not(.conn-table) th:nth-child(8) { width: 16%; }
+[data-place="Logs"] .waf-table th:nth-child(9) { width: 15%; }
+[data-place="Logs"] .exception-table th:nth-child(2) { width: 12%; }
+[data-place="Logs"] .exception-table th:nth-child(3) { width: 10%; }
+[data-place="Logs"] .job-table th:nth-child(5) { width: 14%; }
+[data-place="Logs"] .job-table th:nth-child(8) { width: 6%; }
+[data-place="Logs"] .log-request-content { color: inherit; text-underline-offset: 3px; }
+.frame-drawer [data-place="Logs"] .page-heading { display: none; }
+.frame-drawer .allow-dialog input[name="reason"] { min-height: 40px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--text); }
+.frame-drawer .allow-dialog { max-width: 660px; padding: 0; border: 0; background: none; box-shadow: none; }
+
+/* The fragment opens the same detail under its row without script. */
+[data-place="Logs"] tr.log-timings:has(.request-detail:target) { display: table-row; }
+.request-detail { overflow-wrap: anywhere; font-size: 14px; }
+.request-detail h2 { margin: 0; font-size: 18px; }
+.request-cable, .request-steps { display: flex; gap: 10px; margin-block: 10px; text-align: center; }
+.request-cable { clear: both; position: relative; isolation: isolate; }
+.request-cable::before { content: ""; position: absolute; z-index: -1; inset: 50% 0 auto; height: 4px; background: var(--brand-strong); }
+.request-cable > *, .request-steps > span {
+  flex: 1; min-width: 0; border-radius: 4px; padding: 7px; background: var(--selected); color: var(--text-strong);
+}
+.request-cable b { display: block; }
+.request-detail .request-cable strong {
+  display: grid; align-content: center; background: var(--tape); color: var(--tape-ink); box-shadow: var(--tape-edge); white-space: normal;
+}
+.request-steps .slowest { color: var(--go-text); background: var(--go); }
+.request-detail .log-owner { flex-wrap: wrap; }

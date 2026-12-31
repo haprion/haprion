@@ -33,6 +33,7 @@ from haprion_ui import (
     metrics,
     moments,
     objects,
+    panel_logs,
     traffic_logs,
     waf,
 )
@@ -344,6 +345,7 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "sorts": waf.EXCEPTION_TABLE.links(
                 sort,
                 {
+                    **panel_logs.way_back(request),
                     "view": "exceptions",
                     **({"show": show} if show != "all" else {}),
                     **({"cluster": shown_cluster} if shown_cluster else {}),
@@ -597,7 +599,8 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             problem = waf.plan_note(plans[-1])
         if not problem:
             return RedirectResponse(
-                "/waf?" + urlencode({"saved": name, "in": cluster}), status_code=303
+                "/waf?" + urlencode({"saved": name, "in": cluster, **panel_logs.way_back(request)}),
+                status_code=303,
             )
     #
     # What it matched, read here rather than taken from the link (S1), in the
@@ -766,7 +769,7 @@ def edit_waf_exception(request: Request, config: Config, form: Any) -> Response:
         if problem == GONE:
             return waf_work_page(request, config, "exceptions", problem=problem)
         if not problem:
-            query = [("view", "exceptions")]
+            query = [("view", "exceptions"), *panel_logs.way_back(request).items()]
             if plans and plans[-1].kind != "unchanged":
                 query += [("saved", name), ("in", cluster)]
             if plans and plans[-1].kind == "covered":
@@ -885,7 +888,7 @@ def remove_waf_exception(
     if problem:
         return waf_work_page(request, config, "exceptions", problem=problem)
     # Keep the table in the same view without inserting a notice above the rows.
-    query = {"view": "exceptions"}
+    query = {"view": "exceptions", **panel_logs.way_back(request)}
     if request.query_params.get("cluster") == cluster:
         query["cluster"] = cluster
     return RedirectResponse("/waf?" + urlencode(query), status_code=303)

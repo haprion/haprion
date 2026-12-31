@@ -1,0 +1,15 @@
+<header class="page-heading"><h2>{{ entry.method }} {{ entry.path }}</h2><span>{{ entry.at | shown_at }} · {{ entry.status or '–' }}</span></header>
+<div class="request-cable">
+  <strong>Client<b>{{ entry.client }}</b></strong>
+  <span>Frontend<b>{{ entry.frontend }}</b></span>
+  {% if entry.rule %}<span>{{ rule_action(entry.rule) }}<b>{{ rule_label(entry.rule.partition(':')[0], false, entry.rule.partition(':')[2]) }}</b></span>{% endif %}
+  <strong>Backend<b>{{ entry.backend }} · {{ entry.server if entry.server and entry.server != '<NOSRV>' else '—' }}</b></strong>
+</div>
+{% set steps = [entry.request_time, entry.queue_time, entry.connect_time, entry.response_time, entry.transfer_time] %}
+<div class="request-steps">
+  {% for label, value in entry.timings[:-1] %}
+  {% set slow = steps[loop.index0] >= 0 and steps[loop.index0] == steps | max %}
+  <span{% if slow %} class="slowest"{% endif %}>{{ label }} <b>{{ value }}</b>{% if slow %} · Slowest{% endif %}</span>
+  {% endfor %}
+</div>
+<p>{{ entry.cluster }} / {{ entry.node }} · {{ entry.host }} · {{ entry.bytes }} bytes{% if entry.rule %} · {{ entry.rule }}{% endif %}</p>

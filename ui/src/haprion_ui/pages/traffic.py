@@ -33,6 +33,7 @@ from haprion_ui import (
     metrics,
     moments,
     objects,
+    panel_logs,
     traffic_log_table,
     traffic_logs,
     waf,
@@ -70,6 +71,7 @@ def _description(targets: Mapping[str, metrics.BackendTarget], name: str) -> str
 
 
 router = APIRouter()
+TEMPLATES.env.globals["log_links"] = panel_logs.links
 
 
 #
@@ -852,6 +854,7 @@ def _traffic_log_page(request: Request, *, waf_page: bool) -> Response:
         )
         if value
     }
+    filters.update(panel_logs.way_back(request))
     freshness_warnings = log_freshness_warnings(reading, now)
     #
     # The WAF page's Requests tab carries the same three figures as its

@@ -992,7 +992,8 @@ class ThePage(EditorTestCase):
             .text
         )
         self.assertIn('value="/api/assets/*/thumbnail" checked', text)
-        self.assertNotIn("012b96b7", text)
+        # Not on the page itself: the button to the other view leads to the same address.
+        self.assertNotIn("012b96b7", text.partition("<main")[2])
         self.assertIn("Only in the parameter <code>c</code>, on this path", text)
 
     def test_allow_takes_a_cluster_id_of_any_length_the_engine_takes(self) -> None:

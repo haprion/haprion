@@ -29,6 +29,15 @@
       document.head.append(script);
     });
 
+  const put = (children, from) => {
+    if (!content.contains(from)) opener = from;
+    content.replaceChildren(...children);
+    if (!drawer.open) drawer.show();
+    drawer.scrollTop = 0;
+    content.dispatchEvent(new CustomEvent(window.haproxyUi.REDRAWN, { bubbles: true }));
+    (content.querySelector("[autofocus]") || close).focus();
+  };
+
   // Shows the answer, or says that it is a page of its own.
   const show = async (answer, from) => {
     const parsed = !answer.redirected && answer.page();
@@ -37,12 +46,7 @@
     await Promise.all(named(parsed).filter((address) => !here.has(address.pathname)).map(load));
     main.querySelectorAll("script").forEach((script) => script.remove());
     window.haproxyUi.updateChanges(parsed);
-    if (!content.contains(from)) opener = from;
-    content.replaceChildren(...main.childNodes);
-    if (!drawer.open) drawer.show();
-    drawer.scrollTop = 0;
-    content.dispatchEvent(new CustomEvent(window.haproxyUi.REDRAWN, { bubbles: true }));
-    (content.querySelector("[autofocus]") || close).focus();
+    put(main.childNodes, from);
     return true;
   };
 
@@ -50,6 +54,15 @@
     const link = event.target.closest("a[data-drawer]");
     if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     event.preventDefault();
+    // A request already on the page may have left the log by the next read.
+    if (link.hash && link.getAttribute("href") === link.hash) {
+      channel.cancel();
+      const detail = document.getElementById(link.hash.slice(1))?.cloneNode(true);
+      if (!detail) return;
+      detail.removeAttribute("id");
+      put([detail], link);
+      return;
+    }
     try {
       const answer = await channel.ask(link.href);
       if (!answer.ok || !(await show(answer, link))) location.assign(link.href);

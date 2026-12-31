@@ -7,8 +7,8 @@
   preselected - the field, on the paths it was seen on, when the rule names a
   field; the paths otherwise. Saved into the object's draft.
 #}
-<section class="page-heading"><div class="heading-title">{{ back_button('/waf', 'WAF logs') }}<h1>WAF logs</h1></div></section>
-<form class="allow-dialog" method="post" action="/waf/allow">
+{% if log_nav %}<section class="page-heading">{% include "_log-heading.html" %}</section>{% else %}<section class="page-heading"><div class="heading-title">{{ back_button('/waf', 'WAF logs') }}<h1>WAF logs</h1></div></section>{% endif %}
+<form class="allow-dialog" method="post" action="/waf/allow{% if log_back %}?{{ log_back }}{% endif %}">
   <h2>Let this through on {{ name }}</h2>
   {% from "_waf-finding.html" import finding_what %}
   {{ finding_what(kind, explanation, severity, message, cves=cves) }}
@@ -44,6 +44,6 @@
     {{ scope_note(choices['object']) }}
   </fieldset>
   <label class="allow-reason">Reason <span class="optional">(optional)</span><input name="reason" value="{{ reason }}" maxlength="200" placeholder="Why this traffic is let through"></label>
-  <div class="dialog-buttons"><a class="secondary-button" href="/waf" data-allow-cancel>Cancel</a><button type="submit" class="secondary-button">Allow</button></div>
+  <div class="dialog-buttons"><a class="secondary-button" href="/waf{% if log_back %}?{{ log_back }}{% endif %}" data-allow-cancel>Cancel</a><button type="submit" class="secondary-button">Allow</button></div>
 </form>
 {% endblock %}

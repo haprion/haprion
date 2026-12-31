@@ -43,6 +43,7 @@ from haprion_ui import (
     node_events,
     objects,
     operations,
+    panel_logs,
     search_index,
     setting_changes,
     traffic_summary,
@@ -1182,6 +1183,7 @@ def _audit_page(request: Request, session: AuthenticatedSession, token: str) -> 
         #
         recent = db.kept_job_ids(connection, [row.job for row in shown if row.job is not None])
     kept = {
+        **panel_logs.way_back(request),
         "view": "audit",
         "cluster": cluster,
         "who": actor,
@@ -1295,6 +1297,7 @@ def _node_events_page(request: Request, session: AuthenticatedSession, token: st
         for reading in object_rows
     }
     kept = {
+        **panel_logs.way_back(request),
         "view": "nodes",
         "cluster": cluster,
         "q": search,

@@ -3,6 +3,8 @@
 {# What is marked with it opens at the bottom of the panel view (drawer.js), and is a plain link in the classic one. #}
 {% set drawer = ' data-drawer' if first == 'panel' else '' %}
 {% set place = settings_place(request) if first == 'panel' else '' %}
+{% set log_nav = log_links(request, section, traffic_marked | default(none)) if first == 'panel' and section in ('logs', 'waf', 'metrics', 'jobs') else none %}
+{% set log_back = {'back': log_nav.back} | urlencode if log_nav and log_nav.back else '' %}
 {% block chrome %}
 
 {% set other = view_change(request) %}
@@ -42,4 +44,4 @@
   </div></nav>
 </header>{% endif %}
 {% endblock %}
-{% block notice %}{% if first == 'panel' and not tabs_in_heading %}{% include "_panel_tabs.html" %}{% endif %}{% if request.query_params.get('narrow') == '1' and first != 'panel' %}{% set there = view_change(request) %}<p class="preview-notice notice-with-action"><span>The panel needs a window at least 1200 pixels wide, so this is the classic view.</span><a class="secondary-button" href="{{ there.href }}" data-view="panel"{% if there.panel %} data-panel-link="{{ there.panel }}"{% endif %}>Show the panel anyway</a></p>{% endif %}{% endblock %}
+{% block notice %}{% if first == 'panel' and not tabs_in_heading and not log_nav %}{% include "_panel_tabs.html" %}{% endif %}{% if request.query_params.get('narrow') == '1' and first != 'panel' %}{% set there = view_change(request) %}<p class="preview-notice notice-with-action"><span>The panel needs a window at least 1200 pixels wide, so this is the classic view.</span><a class="secondary-button" href="{{ there.href }}" data-view="panel"{% if there.panel %} data-panel-link="{{ there.panel }}"{% endif %}>Show the panel anyway</a></p>{% endif %}{% endblock %}

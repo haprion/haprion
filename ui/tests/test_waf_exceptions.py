@@ -1208,7 +1208,8 @@ class TheDialogsAndTheTable(EditorTestCase):
         )
         for link in forged:
             with self.subTest(link=link):
-                text = self.editor().get(link).text
+                # The page itself: the button to the other view leads to the same address.
+                text = self.editor().get(link).text.partition("<main")[2]
                 self.assertNotIn(said, text)
                 self.assertNotIn("anything at all", text)
                 self.assertNotIn("forged", text)

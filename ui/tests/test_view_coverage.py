@@ -231,7 +231,7 @@ ACTIONS = {
 }
 
 # Add a path to the exclusions when its own panel rendering lands.
-NOT_BUILT = {path for path, place in PLACES.items() if place in {"Certificates", "Logs"}}
+NOT_BUILT = {path for path, place in PLACES.items() if place == "Certificates"}
 
 UNAVAILABLE = {
     "/backups/restore/new": "No backup archive to choose.",

@@ -3,10 +3,10 @@
 {% endmacro %}
 {% if section in ('logs', 'waf', 'metrics', 'jobs') %}
 <nav class="frame-tabs" aria-label="Logs">
-  {{ tab('logs', 'Traffic logs', '/logs', section) }}
-  {% if feature_on('waf_engine') or feature_on('virtual_patching') %}{{ tab('waf', 'WAF logs', '/waf', section) }}{% endif %}
-  {{ tab('metrics', 'Metrics', '/metrics', section) }}
-  {{ tab('jobs', 'Events', '/jobs', section) }}
+  {{ tab('logs', 'Traffic logs', log_nav.logs, section) }}
+  {% if feature_on('waf_engine') or feature_on('virtual_patching') %}{{ tab('waf', 'WAF logs', log_nav.waf, section) }}{% endif %}
+  {{ tab('metrics', 'Metrics', log_nav.metrics, section) }}
+  {{ tab('jobs', 'Events', log_nav.jobs, section) }}
 </nav>
 {% elif section in ('network', 'backups', 'settings') %}
 <nav class="frame-tabs" aria-label="Settings">

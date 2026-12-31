@@ -1,0 +1,15 @@
+{% from "_form-parts.html" import when, pw, default_name with context %}
+<div class="form-grid">
+  <label>Backend name<input name="{{ p }}backend" value="{{ pool.backend }}" placeholder="{{ default_name(pool, first) }}" data-pool-name><small>{% if first %}Unique per cluster. Default: the proxy's name.{% else %}Unique per cluster.{% endif %}<br>This name is used by metrics.</small></label>
+  {% if first and form.handwritten_pool %}
+  <div class="field"><span class="field-title">Servers</span><small>Written in the advanced config, with balancing and checks.</small></div>
+  {% else %}
+  <label>Servers<textarea name="{{ p }}servers" rows="3" placeholder="198.51.100.10:8080">{{ pool.servers }}</textarea><small{{ when('protocol', 'http https tcp') }}>One <code>address</code> or <code>hostname:port</code> per line. Add <code>weight N</code> (1–256) or <code>backup</code> after one.</small><small{{ when('protocol', 'dns') }}>One <code>address</code> or <code>hostname:port</code> per line. Names are looked up when saved.</small><small{{ when('protocol', 'syslog') }}>One <code>address:port</code> per line.</small><small data-pasted-address role="status" hidden></small></label>
+  <label>Balancing
+    <select name="{{ p }}balance">
+      {% for algorithm, protocols in choices.balances %}<option value="{{ algorithm }}"{{ when('protocol', protocols) }}{% if pool.balance == algorithm %} selected{% endif %}>{{ algorithm }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="keyed-only" data-balances="hdr url_param"{{ pw(pool, p, 'balance', 'hdr url_param') }}>Balancing key<input name="{{ p }}balance_key" value="{{ pool.balance_key }}" placeholder="X-Tenant"{% if pool.balance not in ["hdr", "url_param"] %} disabled{% endif %}><small>The header or query parameter that picks the server.</small></label>
+  {% endif %}
+</div>

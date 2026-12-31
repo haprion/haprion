@@ -1,0 +1,14 @@
+{% from "_form-parts.html" import when, pw with context %}
+<div class="form-grid">
+  <label><span class="field-title">Check interval <span class="optional">(optional)</span></span><input name="{{ p }}health_interval" value="{{ pool.health_interval }}" size="10" placeholder="{{ check_interval }}"></label>
+  <label{{ when('protocol', 'http https tcp dns') }}><span class="field-title">Checks to rise <span class="optional">(optional)</span></span><input name="{{ p }}health_rise" value="{{ pool.health_rise }}" size="10" placeholder="{{ check_rise }}"><small>Good answers before a server is used again.</small></label>
+  <label><span class="field-title">Checks to fall <span class="optional">(optional)</span></span><input name="{{ p }}health_fall" value="{{ pool.health_fall }}" size="10" placeholder="{{ check_fall }}"><small>Failures before a server is taken out.</small></label>
+</div>
+{#
+  How often the check runs while a server changes state: HAProxy's
+  `fastinter` and `downinter`, a pair of their own under the three above.
+#}
+<div class="form-grid"{{ pw(pool, p, 'health_type', 'http https tcp tcp-tls', 'protocol', 'http https tcp') }}>
+  <label><span class="field-title">Fast interval <span class="optional">(optional)</span></span><input name="{{ p }}health_fast_interval" value="{{ pool.health_fast_interval }}" size="10" placeholder="{{ check_fast_interval }}"><small>While a server goes up or down.</small></label>
+  <label><span class="field-title">Down interval <span class="optional">(optional)</span></span><input name="{{ p }}health_down_interval" value="{{ pool.health_down_interval }}" size="10" placeholder="{{ check_down_interval }}"><small>While a server is down.</small></label>
+</div>

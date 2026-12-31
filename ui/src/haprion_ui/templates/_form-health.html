@@ -1,0 +1,20 @@
+{% from "_form-parts.html" import when, pw with context %}
+<div class="form-grid">
+  <label>Type
+    <select name="{{ p }}health_type"{% if pool.health_type in ('http', 'https') and pool.health_path == '/' and pool.health_expect_status == '200-499' %} data-proposed="{{ pool.health_type }}"{% endif %}>
+      {% for value, label in choices.health_types %}<option value="{{ value }}"{{ when('protocol', check_protocols.get(value, 'http https tcp')) }}{% if pool.health_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label{{ pw(pool, p, 'health_type', 'dns') }}><span class="field-title">Query name <span class="optional">(optional)</span></span><input name="{{ p }}health_query_name" value="{{ pool.health_query_name }}" placeholder="a.root-servers.net."><small>Asked of every server.</small></label>
+  <label{{ pw(pool, p, 'health_type', 'dns') }}>Query type
+    <select name="{{ p }}health_query_type">
+      {% for value, label in choices.query_types %}<option value="{{ value }}"{% if pool.health_query_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <div class="field"{{ pw(pool, p, 'health_type', 'dns') }}><span class="field-title" aria-hidden="true">&nbsp;</span><div class="form-checks"><label class="check"><input type="checkbox" name="{{ p }}health_must_resolve"{% if pool.health_must_resolve %} checked{% endif %}> Also fail on NXDOMAIN and REFUSED</label><label class="check"><input type="checkbox" name="{{ p }}health_over_tcp"{% if pool.health_over_tcp %} checked{% endif %}> Also check over TCP</label></div></div>
+  <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Path <span class="optional">(optional)</span></span><input name="{{ p }}health_path" value="{{ pool.health_path }}" placeholder="/healthz"></label>
+  <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Expected status <span class="optional">(optional)</span></span><input name="{{ p }}health_expect_status" value="{{ pool.health_expect_status }}" size="10" placeholder="any 2xx or 3xx"><small>Such as <code>204</code>.</small></label>
+  <label{{ pw(pool, p, 'health_type', 'tcp tcp-tls', 'protocol', 'http https tcp') }}><span class="field-title">Send <span class="optional">(optional)</span></span><input name="{{ p }}health_send" value="{{ pool.health_send }}" placeholder="PING\r\n"><small>Written once the connection is up.</small></label>
+  <label{{ pw(pool, p, 'health_type', 'tcp tcp-tls', 'protocol', 'http https tcp') }}><span class="field-title">Expect <span class="optional">(optional)</span></span><input name="{{ p }}health_expect" value="{{ pool.health_expect }}" placeholder="PONG"><small>Text the answer must contain.</small></label>
+  <label{{ pw(pool, p, 'health_type', 'smtp smtp-tls') }}><span class="field-title">HELO name <span class="optional">(optional)</span></span><input name="{{ p }}health_helo" value="{{ pool.health_helo }}" placeholder="localhost"></label>
+</div>

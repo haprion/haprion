@@ -134,7 +134,7 @@ class AnOpenDnsListenerIsSaid(InTheBrowser):
         self.assertFalse(self.open_note(page))
 
     def test_the_form_carries_the_note_this_page_stands_in_for(self) -> None:
-        form = (STATIC_DIRECTORY.parent / "templates" / "_object-form.html").read_text()
+        form = (STATIC_DIRECTORY.parent / "templates" / "_form-access.html").read_text()
         self.assertIn('<small class="warning-text" data-open-dns-note hidden><svg', form)
         self.assertIn("</svg>Answers DNS queries from anywhere.</small>", form)
 

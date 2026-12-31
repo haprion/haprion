@@ -181,7 +181,7 @@ class TheOpenWarning(InChromium):
         self.assertTrue(self.shown(page))
 
     def test_the_form_carries_the_note_this_page_stands_in_for(self) -> None:
-        form = (STATIC_DIRECTORY.parent / "templates" / "_object-form.html").read_text()
+        form = (STATIC_DIRECTORY.parent / "templates" / "_form-access.html").read_text()
         self.assertIn('<small class="warning-text" data-open-note hidden><svg', form)
         self.assertIn("</svg>Reachable from everywhere.</small>", form)
 

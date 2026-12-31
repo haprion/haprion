@@ -1,0 +1,74 @@
+{#
+  Routes (B578): `/` everything else goes to the first backend and is not a
+  card; every other route is one, folded with a line saying where it goes. A
+  card posts seven parallel lists, so a field that does not apply to the
+  choice is greyed `readonly`, never `disabled`, and nothing on the card moves.
+  A refusal about `routes[i]` opens card `i` and is said on it; a path chosen
+  twice opens both cards (K2).
+#}
+{% set refused = result.refused_routes if (submitted is defined and submitted and result is defined and result.problem) else () %}
+{% macro route_card(route, names, open=False, problem='') %}
+{% set redirect = route.to == 'redirect' %}
+{% set key = 'route:' ~ route.match ~ ':' ~ route.path %}
+<details class="rule-card"{% if open or (route.path and open_group == key) %} open{% endif %} data-route data-group="{{ key }}">
+  <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title" data-route-title>{{ route.path or 'New route' }}</span>{% if problem %}<span class="status-badge status-badge-critical">{{ 'Redirect loop' if 'redirect loop' in problem else 'Refused' }}</span>{% endif %}<span class="form-group-summary" data-route-summary>{{ route.summary }}</span></summary>
+  <div class="form-grid">
+    <label><span class="field-title">Path</span><input name="route_path" value="{{ route.path }}" placeholder="/api"></label>
+    <label><span class="field-title">Match</span><select name="route_match">{% for match in ('prefix', 'exact') %}<option{% if route.match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}</select></label>
+    <label><span class="field-title">Goes to</span><select name="route_to" data-route-to>{% for key, name in names.items() %}<option value="pool:{{ key }}"{% if route.to == 'pool:' ~ key %} selected{% endif %}>{{ name }}</option>{% endfor %}<option value="redirect"{% if redirect %} selected{% endif %}>Redirect</option></select></label>
+  </div>
+  <div class="form-grid">
+    {#
+      Only what Goes to uses is shown (mock v5): a pool's rewrite, the path in
+      its label following Path, or a redirect's address and status. The one
+      not shown keeps its value and still posts, so the lists stay in step;
+      only what is shown is saved.
+    #}
+    <label data-route-pool{% if redirect %} hidden{% endif %}><span class="field-title">Rewrite <span data-path-echo>{{ route.path or 'the path' }}</span> to <span class="optional">(optional)</span></span><input name="route_server" value="{{ route.server }}" placeholder="/v2"></label>
+    <label data-route-redirect{% if not redirect %} hidden{% endif %}><span class="field-title">Redirect to</span><input name="route_location" value="{{ route.location }}" placeholder="https://example.net/new"></label>
+    <label data-route-redirect{% if not redirect %} hidden{% endif %}><span class="field-title">Status</span><select name="route_status">{% for code in ('301', '302', '303', '307', '308') %}<option{% if route.status == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
+    {#
+      The rest of the path after the location (B586). A box posts nothing when
+      unticked and the cards post parallel lists, so the box sets a field that
+      always posts.
+    #}
+    <div class="field" data-route-redirect{% if not redirect %} hidden{% endif %}><span class="field-title" aria-hidden="true">&nbsp;</span><div class="form-checks"><label class="check"><input type="checkbox" data-route-keep{% if route.keep %} checked{% endif %}> Keep the path</label></div><input type="hidden" name="route_keep" value="{{ 'yes' if route.keep else '' }}"></div>
+    {% if problem %}<p class="route-refusal">{{ problem }}</p>{% endif %}
+  </div>
+  <div class="rule-foot"><button type="button" class="secondary-button" data-remove-route>Remove route</button></div>
+</details>
+{% endmacro %}
+{% set names = pool_names(form) %}
+{% set new_route = {'path': '', 'match': 'prefix', 'to': 'pool:0', 'server': '', 'location': '', 'status': '301', 'keep': '', 'summary': 'prefix → ' ~ names['0']} %}
+<div class="rule-list route-list">
+  {#
+    `/` everything else (B583): a card like the others, first. Its path,
+    match and backend are the object's and fixed; only what the path
+    becomes at the server is the reader's. The fixed fields have no name,
+    so they post nothing.
+  #}
+  {% set default_problem = result.problem_text if 0 in refused else '' %}
+  {% set default_redirect = form.default_to == 'redirect' %}
+  <details class="rule-card"{% if default_problem or open_group == 'route:/' %} open{% endif %} data-route-default data-group="route:/">
+    <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title">/</span>{% if default_problem %}<span class="status-badge status-badge-critical">Refused</span>{% endif %}<span class="form-group-summary" data-default-summary>{% set everything = 'everything else' if form.routes else 'everything' %}{% if default_redirect %}{{ everything }} · {{ form.default_status or '301' }} to {{ (form.default_location.rstrip('/') ~ '/…') if form.default_keep and form.default_location else (form.default_location or '?') }}{% else %}{{ everything }} → <span data-first-backend>{{ names['0'] or 'the first backend' }}</span>{% if form.default_server %} · as {{ form.default_server }}{% endif %}{% endif %}</span></summary>
+    <div class="form-grid">
+      <label><span class="field-title">Path</span><input value="/" class="field-idle" readonly tabindex="-1"></label>
+      <label><span class="field-title">Match</span><select class="field-idle" tabindex="-1"><option>prefix</option></select></label>
+      {#
+        The first backend or a redirect of the whole site (B584). A pool the
+        advanced config writes is this proxy's only one, so it stays.
+      #}
+      <label><span class="field-title">Goes to</span><select name="default_to" data-default-to{% if form.handwritten_pool %} class="field-idle" tabindex="-1"{% endif %}><option value="pool:0" data-first-backend-option{% if not default_redirect %} selected{% endif %}>{{ names['0'] or 'the first backend' }}</option>{% if not form.handwritten_pool %}<option value="redirect"{% if default_redirect %} selected{% endif %}>Redirect</option>{% endif %}</select></label>
+    </div>
+    <div class="form-grid">
+      <label data-route-pool{% if default_redirect %} hidden{% endif %}><span class="field-title">Rewrite / to <span class="optional">(optional)</span></span><input name="default_server" value="{{ form.default_server }}" placeholder="/app"></label>
+      <label data-route-redirect{% if not default_redirect %} hidden{% endif %}><span class="field-title">Redirect to</span><input name="default_location" value="{{ form.default_location }}" placeholder="https://example.net/"></label>
+      <label data-route-redirect{% if not default_redirect %} hidden{% endif %}><span class="field-title">Status</span><select name="default_status">{% for code in ('301', '302', '303', '307', '308') %}<option{% if (form.default_status or '301') == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
+      <div class="field" data-route-redirect{% if not default_redirect %} hidden{% endif %}><span class="field-title" aria-hidden="true">&nbsp;</span><div class="form-checks"><label class="check"><input type="checkbox" name="default_keep"{% if form.default_keep %} checked{% endif %}> Keep the path</label></div></div>
+      {% if default_problem %}<p class="route-refusal">{{ default_problem }}</p>{% endif %}
+    </div>
+  </details>
+  {% for route in form.routes %}{{ route_card(route, names, open=route.position in refused, problem=result.problem_text if route.position in refused else '') }}{% endfor %}
+  <template data-route-template>{{ route_card(new_route, names, open=True) }}</template>
+  <div class="rule-list-foot"><button type="button" class="secondary-button" data-add-route>Add route</button><button type="button" class="secondary-button" data-add-pool{% if form.handwritten_pool %} disabled title="The advanced config writes this proxy's only backend"{% endif %}>Add backend</button></div>
+</div>

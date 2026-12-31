@@ -1,0 +1,11 @@
+{% from "_form-parts.html" import pw with context %}
+<div class="form-grid">
+  <label{{ pw(pool, p, 'health_type', 'http https') }}>Method
+    <select name="{{ p }}health_method">
+      {% for value, label in choices.health_methods %}<option value="{{ value }}"{% if pool.health_method == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label><span class="field-title">Port <span class="optional">(optional)</span></span><input name="{{ p }}health_port" value="{{ pool.health_port }}" placeholder="the server's own"></label>
+  <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Host header <span class="optional">(optional)</span></span><input name="{{ p }}health_host" value="{{ pool.health_host }}" placeholder="app.example.com"><small>When the backend serves several names.</small></label>
+  <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Expected body <span class="optional">(optional)</span></span><input name="{{ p }}health_expect_body" value="{{ pool.health_expect_body }}" placeholder="ok"><small>Checked as well as the status.</small></label>
+</div>

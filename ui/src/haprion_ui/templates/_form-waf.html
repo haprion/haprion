@@ -1,0 +1,84 @@
+{% from "_waf-finding.html" import finding_what %}
+{% from "_form-parts.html" import carried, carried_sources with context %}
+{#
+  The WAF (Fas 21, B231, B234): virtual patching and the rule set, two
+  protections chosen each by itself (B628). Each is offered while its switch
+  is on, and shown whenever the object already uses it, so a save never
+  drops what the page did not show. Choosing one waits until its engine is
+  installed on the manager and every node of the cluster; an object that
+  already uses it keeps its fields, so it can still be turned off. What
+  depends on another choice is greyed and keeps its value; no field moves.
+  Exceptions are made on the WAF page.
+#}
+{% set crs_used = form.waf_mode != 'off' or form.waf_exceptions %}
+{% set patching_used = form.waf_patching != 'off' or form.waf_patch_exceptions %}
+{% set crs_asked = waf_offered or crs_used %}
+{% set patching_asked = patching_offered or patching_used %}
+{% set crs_fields = form.waf_mode != 'off' or (crs_asked and not waf_unavailable) %}
+{% set patching_fields = form.waf_patching != 'off' or (patching_asked and not patching_unavailable) %}
+{% if not (crs_asked or patching_asked) %}
+{#- 26-12-10: every field carried, or a save without the engine offered dropped them. -#}
+{{ carried('waf_patching', 'waf_mode', 'waf_engine_error', 'waf_paranoia', 'waf_observe', 'waf_application', 'waf_large_bodies') }}{{ carried_sources('waf_log_only_from', 'waf_log_only_ranges') }}
+{% else %}
+{% if patching_asked and patching_unavailable %}<p class="form-group-note">{{ patching_unavailable }}</p>{% endif %}
+{% if crs_asked and waf_unavailable %}<p class="form-group-note">{{ waf_unavailable }}</p>{% endif %}
+{% if not patching_fields %}{{ carried('waf_patching') }}{% endif %}
+{% if not crs_fields %}{{ carried('waf_mode', 'waf_paranoia', 'waf_observe', 'waf_application') }}{% endif %}
+{% if not patching_fields and not crs_fields %}
+{{ carried('waf_engine_error', 'waf_large_bodies') }}{{ carried_sources('waf_log_only_from', 'waf_log_only_ranges') }}
+{% else %}
+{% set crs_idle = ' field-idle' if form.waf_mode == 'off' else '' %}
+<div class="form-grid">
+  {% if patching_fields %}
+  <label><span class="field-title">Virtual patching</span><select name="waf_patching" class="single-select">{% for mode in ('off', 'log', 'block') %}<option{% if form.waf_patching == mode %} selected{% endif %}>{{ mode }}</option>{% endfor %}</select></label>
+  {% endif %}
+  {% if crs_fields %}
+  <label><span class="field-title">CRS</span><select name="waf_mode" class="single-select">{% for mode in ('off', 'log', 'block') %}<option{% if form.waf_mode == mode %} selected{% endif %}>{{ mode }}</option>{% endfor %}</select></label>
+  <label><span class="field-title">CRS strictness level</span><select name="waf_paranoia" class="single-select{{ crs_idle }}">{% for value, label in (('1', '1 · fewest false alarms'), ('2', '2'), ('3', '3'), ('4', '4 · strictest')) %}<option value="{{ value }}"{% if form.waf_paranoia == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  {#- B557: a level above the strictness, whose rules run beside the blocking ones and do not block. -#}
+  <label><span class="field-title">CRS observe level <span class="optional">(optional)</span></span><select name="waf_observe" class="single-select{% if crs_idle or (form.waf_observe and form.waf_observe <= (form.waf_paranoia or '1')) %} field-idle{% endif %}"><option value="">no</option>{% for value, label in (('2', '2'), ('3', '3'), ('4', '4')) %}<option value="{{ value }}"{% if form.waf_observe == value %} selected{% endif %}{% if value <= (form.waf_paranoia or '1') and form.waf_observe != value %} disabled{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  {#- B569: the rule set's own exclusions for a known application, first on the second row (mock v3). -#}
+  <label><span class="field-title">CRS application exceptions <span class="optional">(optional)</span></span><select name="waf_application" class="single-select{{ crs_idle }}"><option value="">none</option>{% for value, label in waf_applications %}<option value="{{ value }}"{% if form.waf_application == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  {% endif %}
+  {#- Both protections' (B628): what a request meets when the engine that would refuse it is silent, and the bodies too long to be read whole. -#}
+  <label><span class="field-title">Engine not answering</span><select name="waf_engine_error" class="single-select{% if 'block' not in (form.waf_mode, form.waf_patching) %} field-idle{% endif %}">{% for value, label in (('allow', 'let through'), ('deny', 'refuse (503)')) %}<option value="{{ value }}"{% if form.waf_engine_error == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label><span class="field-title">Large bodies on <span class="optional">(optional)</span></span><textarea name="waf_large_bodies" rows="2" placeholder="/upload"{% if form.waf_mode == 'off' and form.waf_patching == 'off' %} class="field-idle"{% endif %}>{{ form.waf_large_bodies }}</textarea><small>One path per line, for bodies over 15 kB: the first 15 kB is inspected. On other paths they are refused.</small></label>
+  {% set spare_idle = 'block' not in (form.waf_mode, form.waf_patching) %}
+  <div class="form-grid form-grid-pair log-only">
+    <label><span class="field-title">Log only from — groups <span class="optional">(optional)</span></span>
+      <select name="waf_log_only_from" multiple size="5"{% if spare_idle %} class="field-idle" tabindex="-1"{% endif %}>
+        <option value="" {% if form.waf_log_only_ranges|trim %}hidden{% elif not form.waf_log_only_from %}selected{% endif %}>Nobody</option>
+        {% for network in choices.networks %}<option value="{{ network }}"{% if network in form.waf_log_only_from %} selected{% endif %}>{{ network }}</option>{% endfor %}
+      </select>
+    </label>
+    <div class="field">
+      <label><span class="field-title">Log only from — addresses <span class="optional">(optional)</span></span><textarea name="waf_log_only_ranges" rows="5" placeholder="198.51.100.0/24&#10;203.0.113.10"{% if spare_idle %} class="field-idle" readonly tabindex="-1"{% endif %}>{{ form.waf_log_only_ranges }}</textarea></label>
+      {#- The script shows it: without one the button would do nothing. -#}
+      {% if own_address %}<button type="button" class="secondary-button" data-own-address="{{ own_address }}" hidden>Add your address, {{ own_address }}</button>{% endif %}
+    </div>
+    <small>The WAF logs requests from these addresses and never blocks them. Use it to find what an app needs allowed, then clear it.</small>
+  </div>
+  {#
+    What Save and publish would send, listed rather than counted, so a
+    person sees which false alarms they are letting through before they
+    publish them (26-10-03). Removing one is the WAF page's job.
+  #}
+  {% if waf_exceptions %}
+  <div class="table-scroll form-exceptions-table"><table class="node-table form-exception-table">
+    <thead><tr><th>Exception</th><th>Where</th><th>Added</th><th><span class="visually-hidden">Action</span></th></tr></thead>
+    <tbody>
+      {% for row in waf_exceptions %}
+      <tr>
+        <td title="{{ row.message }}">{{ finding_what(row.kind, row.explanation, row.severity, row.message, true, 0, false, '', 0, 0, row.unread, cves=row.cves) }}</td>
+        <td title="{{ waf_where(row.exception, row.name) }}">{{ waf_where(row.exception, row.name) }}</td>
+        <td><span class="users-date">{% if row.exception.by %}{{ row.exception.by }}{% endif %}{% if row.exception.by and row.added %} · {% endif %}{% if row.added %}{{ row.added | shown_at }}{% endif %}</span>{% if row.in_draft %} <span class="finding-draft">Not published</span>{% endif %}</td>
+        <td><button type="submit" name="drop_exception" value="{{ 'p' if row.exception.patch }}{{ row.index }}" class="secondary-button" formnovalidate>Remove</button></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+  <p class="form-exceptions"><a href="/waf?cluster={{ cluster }}">Findings and exceptions in WAF logs</a></p>
+</div>
+{% endif %}
+{% endif %}

@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import re
 import unittest
+from collections.abc import Mapping
+from typing import Any
 
-from haprion_ui.form_groups import ALWAYS_SHOWN, CARRIED, GROUPS, ROUTES, form_groups, pool_groups
-from haprion_ui.preview import DEFAULTS
+from haprion.config import Vip
+
+from haprion_ui.editor import EditorCluster, PoolFields, choices
+from haprion_ui.form_groups import BLOCKS, GROUPS, POOL_BLOCKS, form_groups, pool_groups
+from haprion_ui.preview import CHECK_PROTOCOLS, DEFAULTS
+from haprion_ui.templates import STATIC_DIRECTORY, TEMPLATES
+
+TEMPLATE_DIRECTORY = STATIC_DIRECTORY.parent / "templates"
 
 
 def form(**overrides: object) -> dict[str, object]:
@@ -13,18 +22,103 @@ def form(**overrides: object) -> dict[str, object]:
 
 
 class EveryFieldHasExactlyOnePlace(unittest.TestCase):
-    """A field added to the form and to neither list would be drawn nowhere."""
+    """A field added to the form and to no block would be drawn nowhere."""
 
-    def test_the_groups_and_the_short_list_cover_the_form_once(self) -> None:
-        placed = [
-            *ALWAYS_SHOWN,
-            *CARRIED,
-            *ROUTES,
-            *(field for group in GROUPS.values() for field in group.fields),
-        ]
+    def test_the_blocks_cover_the_form_once(self) -> None:
+        placed = [field for fields in BLOCKS.values() for field in fields]
 
         self.assertEqual(sorted(placed), sorted(set(placed)), "a field sits in two places")
         self.assertEqual(set(placed), set(DEFAULTS))
+
+
+CLUSTER = EditorCluster(
+    cluster="alpha",
+    default_vip="web",
+    vips={"web": Vip(name="web", address="192.0.2.10", source=None)},
+    sources={},
+    networks={"office": ("198.51.100.0/24",)},
+    certificate_ids=("example",),
+    certificate_sans={"example": ("shop.example.com",)},
+    complete=True,
+)
+
+
+def block(key: str, form: Mapping[str, Any], **said: Any) -> str:
+    """One block of the form drawn by itself, as a page that shows only it would."""
+
+    first = {"pool": form, "p": "", "first": True}
+    return TEMPLATES.env.get_template(f"_form-{key}.html").render(
+        {
+            "form": form,
+            "choices": choices(CLUSTER),
+            "check_protocols": CHECK_PROTOCOLS,
+            "cluster": "alpha",
+            **first,
+            **said,
+        }
+    )
+
+
+def fields(html: str) -> set[str]:
+    """What the page would post, by name. A button says what is done and is no field."""
+
+    return set(re.findall(r'<(?:input|select|textarea)\b[^>]*? name="([^"]+)"', html))
+
+
+class ABlockIsTheSameWhereverItIsDrawn(unittest.TestCase):
+    """The fields are drawn in one place for every page that shows them (pass 53).
+
+    A page that lays a proxy out another way includes the block it needs. What
+    the block draws, alone and for any protocol, is what `BLOCKS` says.
+    """
+
+    def test_each_draws_the_fields_it_is_said_to_hold(self) -> None:
+        for protocol in ("http", "https", "tcp", "dns", "syslog"):
+            for key, held in BLOCKS.items():
+                with self.subTest(block=key, protocol=protocol):
+                    shown = form(
+                        protocol=protocol,
+                        handwritten_pool=key == "carried",
+                        waf_log_only_from=["office"],
+                    )
+                    #
+                    # The further pools are not a field but the pools' blocks again.
+                    #
+                    self.assertEqual(fields(block(key, shown)), set(held) - {"pools"})
+
+    def test_the_waf_hands_back_every_field_whatever_is_offered(self) -> None:
+        """A field a save does not send is read as its default, and dropped."""
+
+        for offered in (True, False):
+            for missing in ("", "Not on every node"):
+                for mode in ("off", "log"):
+                    with self.subTest(offered=offered, missing=missing, mode=mode):
+                        drawn = block(
+                            "waf",
+                            form(waf_mode=mode, waf_log_only_from=["office"]),
+                            waf_offered=offered,
+                            patching_offered=offered,
+                            waf_unavailable=missing,
+                            patching_unavailable=missing,
+                        )
+                        self.assertEqual(fields(drawn), set(BLOCKS["waf"]))
+
+    def test_a_further_pool_draws_every_field_a_pool_has_under_its_prefix(self) -> None:
+        pool = {**PoolFields().model_dump(), "key": "2"}
+        drawn: set[str] = set()
+        for key in POOL_BLOCKS:
+            drawn |= fields(block(key, form(), pool=pool, p="pool-2-", first=False))
+        self.assertEqual(drawn, {f"pool-2-{name}" for name in PoolFields.model_fields})
+
+    def test_every_block_is_drawn_by_the_editor_which_has_no_field_of_its_own(self) -> None:
+        editor = (TEMPLATE_DIRECTORY / "_object-form.html").read_text()
+        self.assertEqual(
+            set(re.findall(r'include "_form-([a-z]+)\.html"', editor)),
+            set(BLOCKS),
+        )
+        self.assertEqual(fields(editor), set())
+        files = {path.stem.removeprefix("_form-") for path in TEMPLATE_DIRECTORY.glob("_form-*")}
+        self.assertEqual(files, {*BLOCKS, "parts"})
 
 
 class TheClosedLineSaysWhatTheGroupHolds(unittest.TestCase):

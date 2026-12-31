@@ -673,9 +673,8 @@ class SavingADraft(EditorTestCase):
 
         page = self.editor().get("/proxies/alpha/new").text
 
-        self.assertIn(
-            '<select name="certificate">\n          <option value="">Choose a certificate</option>',
-            page,
+        self.assertRegex(
+            page, r'<select name="certificate">\s*<option value="">Choose a certificate</option>'
         )
 
     def test_a_drafted_object_posts_to_its_own_address(self) -> None:

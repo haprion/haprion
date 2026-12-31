@@ -7,10 +7,12 @@ says in one line what it holds, so the object can be read without opening
 anything; that line is decided here rather than in the template.
 
 A group is a title, the fields it carries and a function from the form to that
-line. Adding a feature to the form is adding its fields to a group here, or a
-group of its own, and a block in the template. A test holds every
-field of the form to exactly one place - a group, or the short list that is
-always shown - so a field cannot be added and forgotten in neither.
+line. The fields themselves are drawn by a template per block,
+`_form-<block>.html`, which every page that shows them includes; `BLOCKS` is
+the list of them, a group's or one that is always shown. Adding a feature to
+the form is adding its fields to a block here and in its template. Tests hold
+every field of the form to exactly one block, and each block's template to the
+fields it is said to draw, so a field cannot be added and forgotten in either.
 """
 
 from __future__ import annotations
@@ -503,18 +505,9 @@ GROUPS: Mapping[str, FormGroup] = {
 # ones whose meaning changes what the rest of the form asks, and what the
 # object is for (26-10-10), which is read first.
 #
-ALWAYS_SHOWN = (
-    "name",
-    "description",
-    "hostnames",
-    "protocol",
-    "tcp_port",
-    "vip",
-    "certificate",
-    "backend",
-    "servers",
-    "balance",
-    "balance_key",
+FRONTEND = ("name", "description", "hostnames", "protocol", "tcp_port", "vip", "certificate")
+BACKEND = ("backend", "servers", "balance", "balance_key")
+HEALTH = (
     "health_type",
     "health_path",
     "health_expect_status",
@@ -560,6 +553,34 @@ POOL_GROUPS = ("connections", "check", "timing")
 # has no fields on this form.
 #
 CARRIED = ("advanced", "handwritten_pool", "waf_exceptions", "waf_patch_exceptions")
+
+#
+# Every block of the form and its fields. A block is `_form-<key>.html`, which
+# draws the fields and nothing around them: no card, no fold, no title. A
+# page that includes some of them posts the rest too, hidden or not, since a
+# field the form does not send is read as its default.
+#
+BLOCKS: Mapping[str, tuple[str, ...]] = {
+    "carried": CARRIED,
+    "frontend": FRONTEND,
+    **{key: group.fields for key, group in GROUPS.items()},
+    "routes": ROUTES,
+    "backend": BACKEND,
+    "health": HEALTH,
+}
+#
+# Drawn once per pool; the others are the object's own.
+#
+POOL_BLOCKS = ("backend", "connections", "health", "check", "timing")
+
+
+def uses_waf(form: Mapping[str, Any]) -> bool:
+    """Whether the proxy uses the WAF, so that its group is drawn with both switches off."""
+
+    modes = (form["waf_mode"], form["waf_patching"])
+    return any(mode != "off" for mode in modes) or bool(
+        form["waf_exceptions"] or form["waf_patch_exceptions"]
+    )
 
 
 def _state(name: str, form: Mapping[str, Any], key: str) -> GroupState:

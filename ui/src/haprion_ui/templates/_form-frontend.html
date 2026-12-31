@@ -1,0 +1,36 @@
+{% from "_form-parts.html" import when with context %}
+<div class="form-grid">
+  <label>Name<input name="name" value="{{ form.name }}" maxlength="40" pattern="[a-z][a-z0-9_-]*" title="Lowercase letters, digits, hyphens and underscores, starting with a letter" required><small>Lowercase, such as <code>shop-web</code>. Unique per cluster.</small></label>
+  <label{{ when('protocol', 'http https') }}>Hostnames<input name="hostnames" value="{{ form.hostnames }}" placeholder="app.example.com, www.example.com"><small>Separate several with commas.</small></label>
+  <label>Protocol
+    <select name="protocol">
+      <option value="https"{% if form.protocol == 'https' %} selected{% endif %}>HTTPS</option>
+      <option value="http"{% if form.protocol == 'http' %} selected{% endif %}>HTTP</option>
+      <option value="tcp"{% if form.protocol == 'tcp' %} selected{% endif %}>TCP</option>
+      {#
+        DNS (Fas 19a B5) once every node of the cluster runs dnsdist, and
+        Syslog (Fas 19b B4) once every node's keepalived reads the file the
+        syslog objects are written to; always on an object that already is
+        one, so it opens as what it is. Until then the choice is there and
+        greyed out with the reason in it (review 26-10-08, F2), rather than
+        missing without a word.
+      #}
+      <option value="dns"{% if form.protocol == 'dns' %} selected{% elif not dns_offered %} disabled{% endif %}>DNS{% if not dns_offered and form.protocol != 'dns' %} · dnsdist not on every node{% endif %}</option>
+      <option value="syslog"{% if form.protocol == 'syslog' %} selected{% elif not syslog_offered %} disabled{% endif %}>Syslog (UDP){% if not syslog_offered and form.protocol != 'syslog' %} · include missing on a node{% endif %}</option>
+    </select>
+  </label>
+  <label class="tcp-only" data-protocol="tcp dns syslog"{{ when('protocol', 'tcp dns syslog') }}>Port<input name="tcp_port" value="{{ form.tcp_port }}" size="8" placeholder="{{ {'dns': '53', 'syslog': '514'}.get(form.protocol, '5432') }}" data-placeholders="tcp:5432 dns:53 syslog:514"{% if form.protocol not in ('tcp', 'dns', 'syslog') %} disabled{% endif %}></label>
+  <label>VIP
+    <select name="vip" data-default-source="{{ choices.vip_sources.get(choices.default_vip, '') }}">
+      <option value="">Default ({{ choices.default_vip }}{% if choices.default_vip_address %} — {{ choices.default_vip_address }}{% endif %})</option>
+      {% for vip in choices.vips %}<option value="{{ vip.name }}" data-source="{{ choices.vip_sources.get(vip.name, '') }}"{% if form.vip == vip.name %} selected{% endif %}>{{ vip.name }}{% if vip.address %} — {{ vip.address }}{% endif %}</option>{% endfor %}
+    </select>
+  </label>
+  <label{{ when('protocol', 'https') }}>Certificate
+    <select name="certificate">
+      <option value="">Choose a certificate</option>
+      {% for certificate in choices.certificates %}<option value="{{ certificate }}" data-names="{{ choices.certificate_names.get(certificate, '') }}"{% if form.certificate == certificate %} selected{% endif %}>{{ certificate }}</option>{% endfor %}
+    </select><small data-certificate-note role="status" hidden></small>
+  </label>
+  <label class="field-note"><span>Description <span class="optional">(optional)</span></span><input name="description" value="{{ form.description }}" maxlength="200" placeholder="What it is for, and who to ask"></label>
+</div>

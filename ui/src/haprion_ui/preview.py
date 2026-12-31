@@ -604,7 +604,7 @@ def _servers(raw: str) -> list[dict[str, object]]:
 # posts whatever it held, and sending that on had the engine refuse a dns object
 # for hostnames left from before the protocol was changed - a refusal about a
 # field the person could no longer see or clear. What the form hides, it does
-# not send. The template hides the same ones (`_object-form.html`).
+# not send. The form's blocks hide the same ones (`form_groups.BLOCKS`).
 #
 BLOCK_FIELDS = (
     "block_requests",

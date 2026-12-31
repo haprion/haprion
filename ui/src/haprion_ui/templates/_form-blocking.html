@@ -1,0 +1,37 @@
+{% from "_form-parts.html" import when with context %}
+{#
+  Dynamic blocking (B271): a trigger turns it on; the window, the time and
+  the answer stand filled in. A raw port counts new connections and closes.
+#}
+<div class="form-grid">
+  <label{{ when('protocol', 'http https') }}><span class="field-title">Requests <span class="optional">(optional)</span></span><input name="block_requests" value="{{ form.block_requests }}" size="10" placeholder="300"><small>Per source address, in the window.</small></label>
+  <label{{ when('protocol', 'http https') }}><span class="field-title">Errors <span class="optional">(optional)</span></span><input name="block_errors" value="{{ form.block_errors }}" size="10" placeholder="20"><small>4xx answers from the servers.</small></label>
+  <label{{ when('protocol', 'tcp') }}><span class="field-title">New connections <span class="optional">(optional)</span></span><input name="block_connections" value="{{ form.block_connections }}" size="10" placeholder="50"><small>Per source address, in the window.</small></label>
+  <label><span class="field-title">Window</span><input name="block_window" value="{{ form.block_window }}" size="10" placeholder="{{ rate_window }}"><small>Such as <code>10s</code> or <code>1m</code>.</small></label>
+  <label><span class="field-title">Block for</span><input name="block_for" value="{{ form.block_for }}" size="10" placeholder="30m"><small>From <code>1m</code> to <code>24h</code>; longer while it goes on.</small></label>
+  <label{{ when('protocol', 'http https') }}><span class="field-title">Answer with</span><select name="block_status" class="single-select">{% for code in ('403', '404', '429') %}<option{% if form.block_status == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
+</div>
+{% if block_trial_offered %}
+{#- The limits on screen counted against the traffic log (`block_trial`): who they would have stopped. -#}
+<div class="block-trial"{{ when('protocol', 'http https') }}>
+  <button type="submit" name="action" value="try-block" class="secondary-button">Check against recent traffic</button>
+  <div data-block-trial>
+  {% if block_trial %}
+    {% if block_trial.problem %}<p class="form-problem">{{ block_trial.problem }}</p>
+    {% else %}
+    <p><strong>{{ block_trial.verdict }}</strong> · {{ block_trial.counted }} since {{ block_trial.since | shown_at }}{% if block_trial.unlogged %} · without the addresses under <em>Not logged from</em>{% endif %}</p>
+    {% if block_trial.addresses %}
+    <div class="table-scroll"><table class="node-table block-trial-table">
+      <thead><tr><th>Address</th>{% if block_trial.by_requests %}<th>Requests in {{ block_trial.window }}</th>{% endif %}{% if block_trial.by_errors %}<th>Errors in {{ block_trial.window }}</th>{% endif %}<th>First blocked</th></tr></thead>
+      <tbody>
+      {% for row in block_trial.addresses %}<tr><td data-label="Address"><strong>{{ row.address }}</strong></td>{% if block_trial.by_requests %}<td data-label="Requests in {{ block_trial.window }}">{{ row.requests }}</td>{% endif %}{% if block_trial.by_errors %}<td data-label="Errors in {{ block_trial.window }}">{{ row.errors }}</td>{% endif %}<td data-label="First blocked">{{ row.at | shown_at }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% if block_trial.more %}<p>and {{ block_trial.more }} more</p>{% endif %}
+    {% endif %}
+    {% endif %}
+  {% endif %}
+  </div>
+</div>
+{% endif %}

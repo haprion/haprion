@@ -1,0 +1,54 @@
+{% from "_form-parts.html" import when with context %}
+<div class="form-grid">
+  {% if first %}
+  <label>Source address
+    <select name="source">
+      {% set own = choices.vip_sources.get(form.vip or choices.default_vip, '') %}
+      <option value="" data-label="The VIP's own">The VIP's own{% if own %} — {{ own }}{% endif %}</option>
+      {% for source in choices.sources %}<option value="{{ source.name }}"{% if form.source == source.name %} selected{% endif %}>{{ source.name }}{% if source.address %} — {{ source.address }}{% endif %}</option>{% endfor %}
+    </select>
+    <small>Which address it connects out from.</small>
+  </label>
+  {% endif %}
+  {% if not (first and form.handwritten_pool) %}
+  <label{{ when('protocol', 'http https tcp') }}>Backend TLS
+    <select name="{{ p }}backend_tls">
+      <option value=""{% if not pool.backend_tls %} selected{% endif %}>No TLS</option>
+      <option value="system"{% if pool.backend_tls == 'system' %} selected{% endif %}>TLS, verify the certificate</option>
+      <option value="ca"{% if pool.backend_tls == 'ca' %} selected{% endif %}>TLS, verify against a CA</option>
+      <option value="none"{% if pool.backend_tls == 'none' %} selected{% endif %}>TLS, do not verify</option>
+    </select>
+    <small>Verified backends need DNS names in Servers.</small>
+  </label>
+  <label data-backend-ca="1"{% if pool.backend_tls != 'ca' %} hidden{% endif %}>CA
+    <select name="{{ p }}backend_tls_ca"{% if pool.backend_tls != 'ca' %} disabled{% endif %}>
+      {% if pool.backend_tls_ca and pool.backend_tls_ca not in choices.authorities %}<option value="{{ pool.backend_tls_ca }}" selected>{{ pool.backend_tls_ca }}</option>{% endif %}
+      {% for authority in choices.authorities %}<option value="{{ authority }}"{% if pool.backend_tls_ca == authority %} selected{% endif %}>{{ authority }}</option>{% endfor %}
+    </select>
+    {% if not choices.authorities %}<small>Import a CA certificate under Certificates first.</small>{% endif %}
+  </label>
+  <label{{ when('protocol', 'http https') }}>Protocol to the servers
+    <select name="{{ p }}backend_http_version">
+      <option value=""{% if pool.backend_http_version != '2' %} selected{% endif %}>HTTP/1.1</option>
+      <option value="2"{% if pool.backend_http_version == '2' %} selected{% endif %}>HTTP/2</option>
+    </select>
+  </label>
+  <label class="tls-only" data-backend-tls="1"{% if not pool.backend_tls %} hidden{% endif %}>Specific TLS for this backend only
+    <select name="{{ p }}backend_tls_policy"{% if not pool.backend_tls %} disabled{% endif %}>
+      <option value=""{% if not pool.backend_tls_policy %} selected{% endif %}>Use default settings (TLS 1.2 and 1.3)</option>
+      <option value="modern"{% if pool.backend_tls_policy == 'modern' %} selected{% endif %}>TLS 1.3 only</option>
+      <option value="legacy"{% if pool.backend_tls_policy == 'legacy' %} selected{% endif %}>TLS 1.1 and up — for old equipment</option>
+    </select>
+  </label>
+  {% if first %}
+  <div class="form-checks field-wide"{{ when('protocol', 'tcp') }}>
+    <label class="check"><input type="checkbox" name="proxy_protocol" data-proxy-protocol{% if form.proxy_protocol %} checked{% endif %}> Send the client address (PROXY protocol v2)</label>
+    <small class="warning-text" data-proxy-protocol-note{% if not form.proxy_protocol %} hidden{% endif %}>The servers must accept PROXY protocol, or every connection is refused.</small>
+  </div>
+  {% endif %}
+  <label{{ when('protocol', 'http https') }}><span class="field-title">Session cookie <span class="optional">(optional)</span></span><input name="{{ p }}cookie" value="{{ pool.cookie }}" placeholder="{{ suggested_cookie }}"><small>Empty means no persistence.</small></label>
+  <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Connections per server <span class="optional">(optional)</span></span><input name="{{ p }}max_connections" value="{{ pool.max_connections }}" size="10" placeholder="50"><small>The rest queue for 5 s.</small></label>
+  <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Server timeout <span class="optional">(optional)</span></span><input name="{{ p }}server_timeout" value="{{ pool.server_timeout }}" size="10" placeholder="50s"><small>Up to 99m.</small></label>
+  <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Slow start <span class="optional">(optional)</span></span><input name="{{ p }}slow_start" value="{{ pool.slow_start }}" size="10" placeholder="30s"><small>Needs a health check; longer than the <span class="slow-start-interval" data-default="{{ check_interval }}">{{ pool.health_interval or check_interval }}</span> check interval.</small></label>
+  {% endif %}
+</div>

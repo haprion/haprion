@@ -1,0 +1,33 @@
+{#
+  What the form's blocks share. Imported `with context`: the macros read
+  `form`, and what a page gives the form is what its blocks are drawn from.
+#}
+
+{#
+  A field or group that means nothing for the shape chosen above - a TCP port on
+  a site, a request path on a tcp check - is hidden rather than greyed out. The
+  script follows the choice as it changes; the server renders the same answer,
+  so the page is right before the script runs. Hiding submits nothing new and
+  withholds nothing: the engine decides what a field means for each shape, and
+  refuses what it cannot use.
+#}
+{#
+  Two conditions where one field depends on both choices - a tcp check's send and
+  expect, which keepalived's check on a syslog pool cannot carry (Fas 19b B4).
+#}
+{% macro when(field, values, also=none, also_values='') %} data-show-when="{{ field }}:{{ values }}{% if also %};{{ also }}:{{ also_values }}{% endif %}"{% if form[field] not in values.split() or (also and form[also] not in also_values.split()) %} hidden{% endif %}{% endmacro %}
+
+{#
+  The same for a pool's fields: a further pool's choices are named with its
+  prefix, the object's own are not.
+#}
+{% macro pw(pool, p, field, values, also=none, also_values='') %} data-show-when="{{ p if field in pool else '' }}{{ field }}:{{ values }}{% if also %};{{ p if also in pool else '' }}{{ also }}:{{ also_values }}{% endif %}"{% if (pool if field in pool else form)[field] not in values.split() or (also and (pool if also in pool else form)[also] not in also_values.split()) %} hidden{% endif %}{% endmacro %}
+
+{#- What a pool is called until somebody names it. -#}
+{% macro default_name(pool, first) %}{{ form.name or 'shop-web' if first else (form.name or 'shop') ~ '-' ~ ((pool.key | int) + 1) }}{% endmacro %}
+
+{#- A field this page does not draw, handed back as it is. -#}
+{% macro carried() %}{% for name in varargs %}<input type="hidden" name="{{ name }}" value="{{ form[name] }}">{% endfor %}{% endmacro %}
+
+{#- A pair of source boxes, hidden: a value for each group, and the addresses. -#}
+{% macro carried_sources(groups, ranges) %}{% for name in form[groups] %}<input type="hidden" name="{{ groups }}" value="{{ name }}">{% endfor %}{{ carried(ranges) }}{% endmacro %}

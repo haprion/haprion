@@ -16,7 +16,7 @@ from haprion.blocklists import NAME as LIST_NAME
 from haprion.own_listener import HTTP_PORTS
 
 from haprion_ui import preview
-from haprion_ui.form_groups import Badge, GroupState, form_groups, pool_groups
+from haprion_ui.form_groups import Badge, GroupState, form_groups, pool_groups, uses_waf
 
 FRONTEND_GROUPS = ("tls", "access", "limits", "blocking", "waf", "maintenance")
 
@@ -72,7 +72,7 @@ def of(
     site = form["protocol"] in ("http", "https")
     listed = [] if groups is None else [n for n in form["deny_from"] if n not in groups]
     states = form_groups(form, blocklists=listed)
-    shown = [key for key in FRONTEND_GROUPS if key != "waf" or waf_offered or _uses_waf(form)]
+    shown = [key for key in FRONTEND_GROUPS if key != "waf" or waf_offered or uses_waf(form)]
     names = preview.pool_names(form)
     rest: list[Part] = []
     if site:
@@ -116,15 +116,6 @@ def _read(document: str, groups: Collection[str] | None) -> dict[str, Any] | Non
     except preview.Unexpressible:
         return None
     return form
-
-
-def _uses_waf(form: Mapping[str, Any]) -> bool:
-    """Whether the form draws the *WAF* group with both switches off (`_object-form.html`)."""
-
-    modes = (form["waf_mode"], form["waf_patching"])
-    return any(mode != "off" for mode in modes) or bool(
-        form["waf_exceptions"] or form["waf_patch_exceptions"]
-    )
 
 
 def _frontend(form: Mapping[str, Any], states: Collection[GroupState], vip: str) -> list[Row]:

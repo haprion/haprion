@@ -1,98 +1,25 @@
-{% from "_waf-finding.html" import finding_what %}
+{% from "_form-parts.html" import when, pw, default_name with context %}
 {% from "_group-badges.html" import group_badges %}
 {#
-  The object form, shared by the preview page and the editor.
-
-  One file rather than two copies. The two pages ask the same thing of a person
-  and differ only in what they do with the answer, so a field worded one way in
-  one of them and another way in the other would be the interface disagreeing
-  with itself about what a site is.
+  The proxy form as the editor draws it: its cards and folded groups. The
+  fields are not here but in a file per block, `_form-<block>.html`, so that
+  a page that lays a proxy out another way draws the very same fields, with
+  the same words, choices and proposals. `form_groups.BLOCKS` says which
+  fields each block holds.
 
   What an object cannot do without is always shown; the rest sits in folded
-  groups, all closed when the page opens (2026-09-30). Which fields a group
-  holds and the line it shows while closed are decided in `form_groups.py`.
+  groups, all closed when the page opens (2026-09-30). The line a group shows
+  while closed is decided in `form_groups.py`.
 #}
 
 <script defer src="{{ url_for('static', path='/object-form.js') }}?v={{ asset_token }}"></script>
 
 {% set groups = form_groups(form, blocked_here or 0, choices.blocklists or ()) %}
 
-{#
-  A field or group that means nothing for the shape chosen above - a TCP port on
-  a site, a request path on a tcp check - is hidden rather than greyed out. The
-  script follows the choice as it changes; the server renders the same answer,
-  so the page is right before the script runs. Hiding submits nothing new and
-  withholds nothing: the engine decides what a field means for each shape, and
-  refuses what it cannot use.
-#}
-{#
-  Two conditions where one field depends on both choices - a tcp check's send and
-  expect, which keepalived's check on a syslog pool cannot carry (Fas 19b B4).
-#}
-{% macro when(field, values, also=none, also_values='') %} data-show-when="{{ field }}:{{ values }}{% if also %};{{ also }}:{{ also_values }}{% endif %}"{% if form[field] not in values.split() or (also and form[also] not in also_values.split()) %} hidden{% endif %}{% endmacro %}
+{% include "_form-carried.html" %}
 
-{#
-  Carried, not shown (Fas 17): the advanced config is edited in the object's own
-  dialog, and a pool it writes has no fields here. Handing both back unchanged is
-  what keeps a save from this form from dropping them.
-#}
-<input type="hidden" name="advanced" value="{{ form.advanced }}">
-{% if form.handwritten_pool %}<input type="hidden" name="handwritten_pool" value="on">{% endif %}
-<input type="hidden" name="waf_exceptions" value="{{ form.waf_exceptions }}">
-<input type="hidden" name="waf_patch_exceptions" value="{{ form.waf_patch_exceptions }}">
-
-{#- A field this page does not draw, handed back as it is. -#}
-{% macro carried() %}{% for name in varargs %}<input type="hidden" name="{{ name }}" value="{{ form[name] }}">{% endfor %}{% endmacro %}
-
-{#- A pair of source boxes, hidden: a value for each group, and the addresses. -#}
-{% macro carried_sources(groups, ranges) %}{% for name in form[groups] %}<input type="hidden" name="{{ groups }}" value="{{ name }}">{% endfor %}{{ carried(ranges) }}{% endmacro %}
-
-{% macro rule_card(rule, open=False, covered_by='') %}
-<details class="rule-card"{% if open %} open{% endif %} data-rule>
-  <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title" data-rule-title>{{ rule.name or 'New rule' }}</span>{% if rule.mode in ('deny', 'block') %}<span class="status-badge status-badge-unknown" data-rule-badge>{{ ('Blocking ' ~ rule.block_for).strip() if rule.mode == 'block' else 'Denying' }}</span>{% else %}<span class="status-badge status-badge-warning" data-rule-badge>Logging</span>{% endif %}{% if covered_by %}<span class="status-badge status-badge-warning" data-rule-covered title="{{ covered_by }}, before it, already denies every request this rule matches">Covered</span>{% endif %}<span class="form-group-summary" data-rule-summary>{{ rule.summary }}</span></summary>
-  <input type="hidden" name="rule_index" value="{{ rule.index }}">
-  <div class="form-grid">
-    <label><span class="field-title">Name</span><input name="rule_name" value="{{ rule.name }}" placeholder="admin-post"></label>
-    <label><span class="field-title">Mode</span><select name="rule_mode">{% for mode, label in (('log', 'log only'), ('deny', 'deny'), ('block', 'deny and block the address')) %}<option value="{{ mode }}"{% if rule.mode == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-    <label data-rule-block-for><span class="field-title">Block for</span><input name="rule_block_for" value="{{ rule.block_for }}" size="10" placeholder="30m"{% if rule.mode != 'block' %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
-    <label><span class="field-title">Path <span class="optional">(optional)</span></span><input name="rule_path" value="{{ rule.path }}" placeholder="/admin"></label>
-    <label><span class="field-title">Path match</span><select name="rule_match">{% for match in ('prefix', 'exact', 'contains') %}<option{% if rule.match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}</select></label>
-    <div class="field rule-methods"><span class="field-title">Methods <span class="optional">(optional)</span></span><div class="form-checks">{% for method in choices.methods %}<label class="check"><input type="checkbox" name="rule_methods" value="{{ rule.index }}:{{ method }}"{% if method in rule.methods %} checked{% endif %}> {{ method }}</label>{% endfor %}</div></div>
-  </div>
-  <div class="form-grid">
-    <label><span class="field-title">Query contains <span class="optional">(optional)</span></span><input name="rule_query" value="{{ rule.query }}" placeholder="../"></label>
-  </div>
-  <div class="form-grid">
-    <label><span class="field-title">Header <span class="optional">(optional)</span></span><input name="rule_header" value="{{ rule.header }}" placeholder="User-Agent"></label>
-    <label><span class="field-title">Header match</span><select name="rule_header_match"{% if not rule.header %} class="field-idle" tabindex="-1"{% endif %}>{% for match in ('equals', 'prefix', 'contains') %}<option{% if rule.header_match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}<option value="present"{% if rule.header_match == 'present' %} selected{% endif %}>is present</option></select></label>
-    <label><span class="field-title">Header value</span><input name="rule_header_value" value="{{ rule.header_value }}"{% if not rule.header or rule.header_match == 'present' %} class="field-idle" tabindex="-1" readonly{% endif %}></label>
-    <label><span class="field-title">Source <span class="optional">(optional)</span></span><input name="rule_source" value="{{ rule.source }}" placeholder="office, country:SE"></label>
-  </div>
-  <div class="rule-row rule-not"><div class="form-checks"><label class="check"><input type="checkbox" name="rule_negate" value="{{ rule.index }}"{% if rule.negate %} checked{% endif %}> Not from these sources</label></div></div>
-  <div class="rule-foot"><button type="button" class="secondary-button" data-remove-rule>Remove rule</button></div>
-</details>
-{% endmacro %}
-{#
-  Path limits (B517, 11; B520): a card per limit, as a rule has. Four fields
-  that always post, so a row needs no index of its own.
-#}
-{% macro limit_card(limit, open=False) %}
-<details class="rule-card"{% if open %} open{% endif %} data-limit>
-  <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title" data-limit-title>{{ limit.path or 'New limit' }}</span><span class="form-group-summary" data-limit-summary>{{ limit.summary }}</span></summary>
-  <div class="form-grid">
-    <label><span class="field-title">Path</span><input name="limit_path" value="{{ limit.path }}" placeholder="/login"></label>
-    <label><span class="field-title">Path match</span><select name="limit_match">{% for match in ('prefix', 'exact') %}<option{% if limit.match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}</select></label>
-    <label><span class="field-title">Requests</span><input name="limit_requests" value="{{ limit.requests }}" size="10" placeholder="5"></label>
-    <label><span class="field-title">Window</span><input name="limit_window" value="{{ limit.window }}" size="10" placeholder="10s"></label>
-  </div>
-  <div class="rule-foot"><button type="button" class="secondary-button" data-remove-limit>Remove limit</button></div>
-</details>
-{% endmacro %}
-{% set new_limit = {'path': '', 'match': 'prefix', 'requests': '', 'window': rate_window, 'summary': 'prefix · at most ? per ' ~ rate_window} %}
-{% set new_rule = {'index': '__index__', 'name': '', 'mode': 'log', 'block_for': default_rule_block_for, 'path': '', 'match': 'prefix', 'methods': [], 'query': '', 'header': '', 'header_match': 'equals', 'header_value': '', 'source': '', 'negate': False, 'summary': 'No condition'} %}
-
-{% macro group(state, shown='', expanded=false) %}
-<details class="form-group"{{ shown }}{% if expanded or (open_group and open_group == state.key) %} open{% endif %} data-group="{{ state.key }}">
+{% macro group(state, shown='') %}
+<details class="form-group"{{ shown }}{% if open_group and open_group == state.key %} open{% endif %} data-group="{{ state.key }}">
   <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title">{{ state.title }}</span><span class="form-group-summary" data-group-summary title="{{ state.summary }}">{{ state.summary }}</span>{{ group_badges(state.badges) }}</summary>
   {{ caller() }}
 </details>
@@ -100,297 +27,39 @@
 
   <section class="cluster-card object-card {{ accent | accent_class }}">
     <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Frontend</h3></div></div></header>
-    <div class="form-grid">
-      <label>Name<input name="name" value="{{ form.name }}" maxlength="40" pattern="[a-z][a-z0-9_-]*" title="Lowercase letters, digits, hyphens and underscores, starting with a letter" required><small>Lowercase, such as <code>shop-web</code>. Unique per cluster.</small></label>
-      <label{{ when('protocol', 'http https') }}>Hostnames<input name="hostnames" value="{{ form.hostnames }}" placeholder="app.example.com, www.example.com"><small>Separate several with commas.</small></label>
-      <label>Protocol
-        <select name="protocol">
-          <option value="https"{% if form.protocol == 'https' %} selected{% endif %}>HTTPS</option>
-          <option value="http"{% if form.protocol == 'http' %} selected{% endif %}>HTTP</option>
-          <option value="tcp"{% if form.protocol == 'tcp' %} selected{% endif %}>TCP</option>
-          {#
-            DNS (Fas 19a B5) once every node of the cluster runs dnsdist, and
-            Syslog (Fas 19b B4) once every node's keepalived reads the file the
-            syslog objects are written to; always on an object that already is
-            one, so it opens as what it is. Until then the choice is there and
-            greyed out with the reason in it (review 26-10-08, F2), rather than
-            missing without a word.
-          #}
-          <option value="dns"{% if form.protocol == 'dns' %} selected{% elif not dns_offered %} disabled{% endif %}>DNS{% if not dns_offered and form.protocol != 'dns' %} · dnsdist not on every node{% endif %}</option>
-          <option value="syslog"{% if form.protocol == 'syslog' %} selected{% elif not syslog_offered %} disabled{% endif %}>Syslog (UDP){% if not syslog_offered and form.protocol != 'syslog' %} · include missing on a node{% endif %}</option>
-        </select>
-      </label>
-      <label class="tcp-only" data-protocol="tcp dns syslog"{{ when('protocol', 'tcp dns syslog') }}>Port<input name="tcp_port" value="{{ form.tcp_port }}" size="8" placeholder="{{ {'dns': '53', 'syslog': '514'}.get(form.protocol, '5432') }}" data-placeholders="tcp:5432 dns:53 syslog:514"{% if form.protocol not in ('tcp', 'dns', 'syslog') %} disabled{% endif %}></label>
-      <label>VIP
-        <select name="vip" data-default-source="{{ choices.vip_sources.get(choices.default_vip, '') }}">
-          <option value="">Default ({{ choices.default_vip }}{% if choices.default_vip_address %} — {{ choices.default_vip_address }}{% endif %})</option>
-          {% for vip in choices.vips %}<option value="{{ vip.name }}" data-source="{{ choices.vip_sources.get(vip.name, '') }}"{% if form.vip == vip.name %} selected{% endif %}>{{ vip.name }}{% if vip.address %} — {{ vip.address }}{% endif %}</option>{% endfor %}
-        </select>
-      </label>
-      <label{{ when('protocol', 'https') }}>Certificate
-        <select name="certificate">
-          <option value="">Choose a certificate</option>
-          {% for certificate in choices.certificates %}<option value="{{ certificate }}" data-names="{{ choices.certificate_names.get(certificate, '') }}"{% if form.certificate == certificate %} selected{% endif %}>{{ certificate }}</option>{% endfor %}
-        </select><small data-certificate-note role="status" hidden></small>
-      </label>
-      <label class="field-note"><span>Description <span class="optional">(optional)</span></span><input name="description" value="{{ form.description }}" maxlength="200" placeholder="What it is for, and who to ask"></label>
-    </div>
+    {% include "_form-frontend.html" %}
 
     <div class="form-groups">
     {% call group(groups.tls, when('protocol', groups.tls.protocols)) %}
-    <div class="form-grid">
-      <label class="https-only">Specific TLS for this proxy only
-        <select name="listen_tls_policy"{% if form.protocol != 'https' %} disabled{% endif %}>
-          <option value=""{% if not form.listen_tls_policy %} selected{% endif %}>Use VIP settings</option>
-          <option value="tls12only"{% if form.listen_tls_policy == 'tls12only' %} selected{% endif %}>TLS 1.2 only</option>
-          <option value="intermediate"{% if form.listen_tls_policy == 'intermediate' %} selected{% endif %}>TLS 1.2 and 1.3</option>
-          <option value="modern"{% if form.listen_tls_policy == 'modern' %} selected{% endif %}>TLS 1.3 only</option>
-        </select>
-      </label>
-    </div>
-    <div class="form-checks">
-      <label class="check"><input type="checkbox" name="redirect_http"{% if form.redirect_http %} checked{% endif %}> Redirect plain HTTP to HTTPS (301)</label>
-      <label class="check"><input type="checkbox" name="hsts"{% if form.hsts %} checked{% endif %}> Send HSTS</label>
-      <label class="check"><input type="checkbox" name="hsts_subdomains"{% if form.hsts_subdomains %} checked{% endif %}> …including subdomains</label>
-      <label class="check-value"><input name="hsts_max_age" value="{{ form.hsts_max_age }}" size="10"><span>HSTS lifetime, seconds</span></label>
-    </div>
+    {% include "_form-tls.html" %}
     {% endcall %}
 
     {% call group(groups.access, when('protocol', groups.access.protocols)) %}
-    <div class="form-grid form-grid-pair">
-      {#
-        The hint sits outside the label so its link is a link: inside one, a
-        click on it is also a click on the field's own label.
-      #}
-      <div class="field">
-        <label><span class="field-title">Reachable from — groups <span class="optional">(optional)</span></span>
-          <select name="allow_from" multiple size="5">
-            <option value="" {% if form.allow_ranges|trim %}hidden{% elif not form.allow_from %}selected{% endif %}>Everywhere</option>
-            {% for network in choices.networks %}<option value="{{ network }}"{% if network in form.allow_from %} selected{% endif %}>{{ network }}</option>{% endfor %}
-          </select>
-        </label>
-        <small>Defined on the <a href="/network">Network</a> page.</small>
-        {# B357: said, not stopped - a dns listener open to everyone may be the intent. #}
-        <small class="warning-text" data-open-dns-note hidden><svg class="warning-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 15 14.2H1z"></path><path d="M8 6.2v3.9M8 12v.1"></path></svg>Answers DNS queries from anywhere.</small>
-        {# B513: said, not stopped - nothing chosen is open to every address. #}
-        <small class="warning-text" data-open-note hidden><svg class="warning-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 15 14.2H1z"></path><path d="M8 6.2v3.9M8 12v.1"></path></svg>Reachable from everywhere.</small>
-      </div>
-      <label><span class="field-title">Reachable from — addresses <span class="optional">(optional)</span></span><textarea name="allow_ranges" rows="5" placeholder="198.51.100.0/24&#10;203.0.113.10">{{ form.allow_ranges }}</textarea><small>One address, range or <code>country:SE</code> per line.</small></label>
-    </div>
-    <div class="form-grid form-grid-pair"{{ when('protocol', 'http https tcp') }}>
-      <label><span class="field-title">Denied — groups <span class="optional">(optional)</span></span>
-        <select name="deny_from" multiple size="5">
-          <option value="" {% if form.deny_ranges|trim %}hidden{% elif not form.deny_from %}selected{% endif %}>Nobody</option>
-          {# Two kinds under one field: the lists are headed apart when there are any (26-11-14). #}
-          {% set headed = choices.blocklists and choices.networks %}
-          {% if headed %}<optgroup label="Network groups">{% endif %}{% for network in choices.networks|sort %}<option value="{{ network }}"{% if network in form.deny_from %} selected{% endif %}>{{ network }}</option>{% endfor %}{% if headed %}</optgroup>{% endif %}
-          {% if choices.blocklists %}<optgroup label="Blocklists">{% for network in choices.blocklists|sort %}<option value="{{ network }}"{% if network in form.deny_from %} selected{% endif %}>{{ network }}</option>{% endfor %}</optgroup>{% endif %}
-        </select>
-      </label>
-      <label><span class="field-title">Denied — addresses <span class="optional">(optional)</span></span><textarea name="deny_ranges" rows="5" placeholder="203.0.113.0/24">{{ form.deny_ranges }}</textarea><small>One address, range or <code>country:SE</code> per line.</small></label>
-      <label><span class="field-title">Denied — mode</span><select name="deny_mode" class="single-select">{% set chosen_mode = 'deny' if form.protocol == 'tcp' else form.deny_mode %}<option value="log"{{ when('protocol', 'http https') }}{% if chosen_mode == 'log' %} selected{% endif %}>log only</option><option value="deny"{% if chosen_mode == 'deny' %} selected{% endif %}>deny</option></select></label>
-    </div>
-    {#
-      B527: paths the whole object refuses, from Settings' path lists and its
-      own, beside the address groups. Block for is greyed in place outside
-      block, as on a rule card.
-    #}
-    <div class="form-grid form-grid-pair"{{ when('protocol', 'http https') }} data-denied-paths>
-      <label><span class="field-title">Denied paths — lists <span class="optional">(optional)</span></span>
-        <select name="deny_path_lists" multiple size="5">
-          <option value=""{% if not form.deny_path_lists %} selected{% endif %}>None</option>
-          {% for listed in (choices.path_lists or [])|sort %}<option value="{{ listed }}"{% if listed in form.deny_path_lists %} selected{% endif %}>{{ listed }}</option>{% endfor %}
-          {% for listed in form.deny_path_lists if listed not in (choices.path_lists or []) %}<option value="{{ listed }}" selected>{{ listed }}</option>{% endfor %}
-        </select>
-      </label>
-      <label><span class="field-title">Denied paths — paths <span class="optional">(optional)</span></span><textarea name="deny_paths" rows="5" spellcheck="false" placeholder="/.env&#10;/wp-login.php">{{ form.deny_paths }}</textarea><small>One path per line, matched as a prefix.</small></label>
-      <label><span class="field-title">Denied paths — mode</span><select name="deny_paths_mode" class="single-select" data-denied-paths-mode><option value="log"{% if form.deny_paths_mode == 'log' %} selected{% endif %}>log only</option><option value="deny"{% if form.deny_paths_mode == 'deny' %} selected{% endif %}>deny</option><option value="block"{% if form.deny_paths_mode == 'block' %} selected{% endif %}>deny and block the address</option></select></label>
-      <label><span class="field-title">Block for</span><input name="deny_paths_block_for" value="{{ form.deny_paths_block_for }}" size="10" placeholder="30m"{% if form.deny_paths_mode != 'block' %} class="field-idle" readonly tabindex="-1"{% endif %}></label>
-    </div>
-    <div class="rule-list"{{ when('protocol', 'http https') }} data-rule-list>
-      <div class="rule-list-head"><span class="field-title">Deny rules <span class="optional">(optional)</span></span></div>
-      {% for rule in form.deny_rules %}{{ rule_card(rule, covered_by=(shadowed_rules or {}).get(rule.name, '')) }}{% endfor %}
-      <template data-rule-template>{{ rule_card(new_rule, open=True) }}</template>
-      <div class="rule-list-foot"><button type="button" class="secondary-button" data-add-rule>Add rule</button></div>
-    </div>
-    <div class="form-grid form-grid-pair"{{ when('protocol', 'http https tcp') }}>
-      <div class="field">
-        <label><span class="field-title">Never blocked — groups <span class="optional">(optional)</span></span>
-          <select name="block_exempt_from" multiple size="5">
-            <option value="" {% if form.block_exempt_ranges|trim %}hidden{% elif not form.block_exempt_from %}selected{% endif %}>Nobody</option>
-            {% for network in choices.networks %}<option value="{{ network }}"{% if network in form.block_exempt_from %} selected{% endif %}>{{ network }}</option>{% endfor %}
-          </select>
-        </label>
-        <small>Defined on the <a href="/network">Network</a> page.</small>
-      </div>
-      <label><span class="field-title">Never blocked — addresses <span class="optional">(optional)</span></span><textarea name="block_exempt_ranges" rows="5" placeholder="198.51.100.0/24&#10;203.0.113.10">{{ form.block_exempt_ranges }}</textarea><small>One address or range per line.</small></label>
-    </div>
+    {% include "_form-access.html" %}
     {% endcall %}
 
     {% call group(groups.limits, when('protocol', groups.limits.protocols)) %}
-    <div class="form-grid">
-      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Rate limit <span class="optional">(optional)</span></span><input name="rate_limit" value="{{ form.rate_limit }}" size="10" placeholder="100"><small>Per source address; new connections for TCP.</small></label>
-      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Rate window <span class="optional">(optional)</span></span><input name="rate_window" value="{{ form.rate_window }}" size="10" placeholder="{{ rate_window }}"><small>Such as <code>10s</code> or <code>1m</code>.</small></label>
-      <label{{ when('protocol', 'http https') }}><span class="field-title">Max request body <span class="optional">(optional)</span></span><input name="max_request_body" value="{{ form.max_request_body }}" size="10" placeholder="10m"><small>Declared size; <code>k</code>, <code>m</code>, <code>g</code>.</small></label>
-      <label{{ when('protocol', 'http https') }}><span class="field-title">Max path length <span class="optional">(optional)</span></span><input name="max_path_length" value="{{ form.max_path_length }}" size="10" placeholder="1024"><small>Characters as sent.</small></label>
-      <label{{ when('protocol', 'http https') }}><span class="field-title">Max query length <span class="optional">(optional)</span></span><input name="max_query_length" value="{{ form.max_query_length }}" size="10" placeholder="4096"><small>Characters after ?, as sent.</small></label>
-    </div>
-    <div class="rule-list"{{ when('protocol', 'http https') }} data-limit-list>
-      <div class="rule-list-head"><span class="field-title">Path limits <span class="optional">(optional)</span></span></div>
-      {% for limit in form.path_limits %}{{ limit_card(limit) }}{% endfor %}
-      <template data-limit-template>{{ limit_card(new_limit, open=True) }}</template>
-      <div class="rule-list-foot"><button type="button" class="secondary-button" data-add-limit>Add limit</button></div>
-    </div>
+    {% include "_form-limits.html" %}
     {% endcall %}
 
-    {#
-      Dynamic blocking (B271): a trigger turns it on; the window, the time and
-      the answer stand filled in. A raw port counts new connections and closes.
-    #}
     {% call group(groups.blocking, when('protocol', groups.blocking.protocols)) %}
-    <div class="form-grid">
-      <label{{ when('protocol', 'http https') }}><span class="field-title">Requests <span class="optional">(optional)</span></span><input name="block_requests" value="{{ form.block_requests }}" size="10" placeholder="300"><small>Per source address, in the window.</small></label>
-      <label{{ when('protocol', 'http https') }}><span class="field-title">Errors <span class="optional">(optional)</span></span><input name="block_errors" value="{{ form.block_errors }}" size="10" placeholder="20"><small>4xx answers from the servers.</small></label>
-      <label{{ when('protocol', 'tcp') }}><span class="field-title">New connections <span class="optional">(optional)</span></span><input name="block_connections" value="{{ form.block_connections }}" size="10" placeholder="50"><small>Per source address, in the window.</small></label>
-      <label><span class="field-title">Window</span><input name="block_window" value="{{ form.block_window }}" size="10" placeholder="{{ rate_window }}"><small>Such as <code>10s</code> or <code>1m</code>.</small></label>
-      <label><span class="field-title">Block for</span><input name="block_for" value="{{ form.block_for }}" size="10" placeholder="30m"><small>From <code>1m</code> to <code>24h</code>; longer while it goes on.</small></label>
-      <label{{ when('protocol', 'http https') }}><span class="field-title">Answer with</span><select name="block_status" class="single-select">{% for code in ('403', '404', '429') %}<option{% if form.block_status == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
-    </div>
-    {% if block_trial_offered %}
-    {#- The limits on screen counted against the traffic log (`block_trial`): who they would have stopped. -#}
-    <div class="block-trial"{{ when('protocol', 'http https') }}>
-      <button type="submit" name="action" value="try-block" class="secondary-button">Check against recent traffic</button>
-      <div data-block-trial>
-      {% if block_trial %}
-        {% if block_trial.problem %}<p class="form-problem">{{ block_trial.problem }}</p>
-        {% else %}
-        <p><strong>{{ block_trial.verdict }}</strong> · {{ block_trial.counted }} since {{ block_trial.since | shown_at }}{% if block_trial.unlogged %} · without the addresses under <em>Not logged from</em>{% endif %}</p>
-        {% if block_trial.addresses %}
-        <div class="table-scroll"><table class="node-table block-trial-table">
-          <thead><tr><th>Address</th>{% if block_trial.by_requests %}<th>Requests in {{ block_trial.window }}</th>{% endif %}{% if block_trial.by_errors %}<th>Errors in {{ block_trial.window }}</th>{% endif %}<th>First blocked</th></tr></thead>
-          <tbody>
-          {% for row in block_trial.addresses %}<tr><td data-label="Address"><strong>{{ row.address }}</strong></td>{% if block_trial.by_requests %}<td data-label="Requests in {{ block_trial.window }}">{{ row.requests }}</td>{% endif %}{% if block_trial.by_errors %}<td data-label="Errors in {{ block_trial.window }}">{{ row.errors }}</td>{% endif %}<td data-label="First blocked">{{ row.at | shown_at }}</td></tr>
-          {% endfor %}
-          </tbody>
-        </table></div>
-        {% if block_trial.more %}<p>and {{ block_trial.more }} more</p>{% endif %}
-        {% endif %}
-        {% endif %}
-      {% endif %}
-      </div>
-    </div>
-    {% endif %}
+    {% include "_form-blocking.html" %}
     {% endcall %}
 
-    {#
-      The WAF (Fas 21, B231, B234): virtual patching and the rule set, two
-      protections chosen each by itself (B628). Each is offered while its switch
-      is on, and shown whenever the object already uses it, so a save never
-      drops what the page did not show. Choosing one waits until its engine is
-      installed on the manager and every node of the cluster; an object that
-      already uses it keeps its fields, so it can still be turned off. What
-      depends on another choice is greyed and keeps its value; no field moves.
-      Exceptions are made on the WAF page.
-    #}
-    {% set crs_used = form.waf_mode != 'off' or form.waf_exceptions %}
-    {% set patching_used = form.waf_patching != 'off' or form.waf_patch_exceptions %}
-    {% set crs_asked = waf_offered or crs_used %}
-    {% set patching_asked = patching_offered or patching_used %}
-    {% set crs_fields = form.waf_mode != 'off' or (crs_asked and not waf_unavailable) %}
-    {% set patching_fields = form.waf_patching != 'off' or (patching_asked and not patching_unavailable) %}
-    {% if crs_asked or patching_asked %}
-    {#- Open when the WAF page sent the person here to publish an exception. -#}
-    {% call group(groups.waf, when('protocol', groups.waf.protocols), expanded=open_group == 'waf') %}
-    {% if patching_asked and patching_unavailable %}<p class="form-group-note">{{ patching_unavailable }}</p>{% endif %}
-    {% if crs_asked and waf_unavailable %}<p class="form-group-note">{{ waf_unavailable }}</p>{% endif %}
-    {% if not patching_fields %}{{ carried('waf_patching') }}{% endif %}
-    {% if not crs_fields %}{{ carried('waf_mode', 'waf_paranoia', 'waf_observe', 'waf_application') }}{% endif %}
-    {% if not patching_fields and not crs_fields %}
-    {{ carried('waf_engine_error', 'waf_large_bodies') }}{{ carried_sources('waf_log_only_from', 'waf_log_only_ranges') }}
-    {% else %}
-    {% set crs_idle = ' field-idle' if form.waf_mode == 'off' else '' %}
-    <div class="form-grid">
-      {% if patching_fields %}
-      <label><span class="field-title">Virtual patching</span><select name="waf_patching" class="single-select">{% for mode in ('off', 'log', 'block') %}<option{% if form.waf_patching == mode %} selected{% endif %}>{{ mode }}</option>{% endfor %}</select></label>
-      {% endif %}
-      {% if crs_fields %}
-      <label><span class="field-title">CRS</span><select name="waf_mode" class="single-select">{% for mode in ('off', 'log', 'block') %}<option{% if form.waf_mode == mode %} selected{% endif %}>{{ mode }}</option>{% endfor %}</select></label>
-      <label><span class="field-title">CRS strictness level</span><select name="waf_paranoia" class="single-select{{ crs_idle }}">{% for value, label in (('1', '1 · fewest false alarms'), ('2', '2'), ('3', '3'), ('4', '4 · strictest')) %}<option value="{{ value }}"{% if form.waf_paranoia == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-      {#- B557: a level above the strictness, whose rules run beside the blocking ones and do not block. -#}
-      <label><span class="field-title">CRS observe level <span class="optional">(optional)</span></span><select name="waf_observe" class="single-select{% if crs_idle or (form.waf_observe and form.waf_observe <= (form.waf_paranoia or '1')) %} field-idle{% endif %}"><option value="">no</option>{% for value, label in (('2', '2'), ('3', '3'), ('4', '4')) %}<option value="{{ value }}"{% if form.waf_observe == value %} selected{% endif %}{% if value <= (form.waf_paranoia or '1') and form.waf_observe != value %} disabled{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-      {#- B569: the rule set's own exclusions for a known application, first on the second row (mock v3). -#}
-      <label><span class="field-title">CRS application exceptions <span class="optional">(optional)</span></span><select name="waf_application" class="single-select{{ crs_idle }}"><option value="">none</option>{% for value, label in waf_applications %}<option value="{{ value }}"{% if form.waf_application == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-      {% endif %}
-      {#- Both protections' (B628): what a request meets when the engine that would refuse it is silent, and the bodies too long to be read whole. -#}
-      <label><span class="field-title">Engine not answering</span><select name="waf_engine_error" class="single-select{% if 'block' not in (form.waf_mode, form.waf_patching) %} field-idle{% endif %}">{% for value, label in (('allow', 'let through'), ('deny', 'refuse (503)')) %}<option value="{{ value }}"{% if form.waf_engine_error == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-      <label><span class="field-title">Large bodies on <span class="optional">(optional)</span></span><textarea name="waf_large_bodies" rows="2" placeholder="/upload"{% if form.waf_mode == 'off' and form.waf_patching == 'off' %} class="field-idle"{% endif %}>{{ form.waf_large_bodies }}</textarea><small>One path per line, for bodies over 15 kB: the first 15 kB is inspected. On other paths they are refused.</small></label>
-      {% set spare_idle = 'block' not in (form.waf_mode, form.waf_patching) %}
-      <div class="form-grid form-grid-pair log-only">
-        <label><span class="field-title">Log only from — groups <span class="optional">(optional)</span></span>
-          <select name="waf_log_only_from" multiple size="5"{% if spare_idle %} class="field-idle" tabindex="-1"{% endif %}>
-            <option value="" {% if form.waf_log_only_ranges|trim %}hidden{% elif not form.waf_log_only_from %}selected{% endif %}>Nobody</option>
-            {% for network in choices.networks %}<option value="{{ network }}"{% if network in form.waf_log_only_from %} selected{% endif %}>{{ network }}</option>{% endfor %}
-          </select>
-        </label>
-        <div class="field">
-          <label><span class="field-title">Log only from — addresses <span class="optional">(optional)</span></span><textarea name="waf_log_only_ranges" rows="5" placeholder="198.51.100.0/24&#10;203.0.113.10"{% if spare_idle %} class="field-idle" readonly tabindex="-1"{% endif %}>{{ form.waf_log_only_ranges }}</textarea></label>
-          {#- The script shows it: without one the button would do nothing. -#}
-          {% if own_address %}<button type="button" class="secondary-button" data-own-address="{{ own_address }}" hidden>Add your address, {{ own_address }}</button>{% endif %}
-        </div>
-        <small>The WAF logs requests from these addresses and never blocks them. Use it to find what an app needs allowed, then clear it.</small>
-      </div>
-      {#
-        What Save and publish would send, listed rather than counted, so a
-        person sees which false alarms they are letting through before they
-        publish them (26-10-03). Removing one is the WAF page's job.
-      #}
-      {% if waf_exceptions %}
-      <div class="table-scroll form-exceptions-table"><table class="node-table form-exception-table">
-        <thead><tr><th>Exception</th><th>Where</th><th>Added</th><th><span class="visually-hidden">Action</span></th></tr></thead>
-        <tbody>
-          {% for row in waf_exceptions %}
-          <tr>
-            <td title="{{ row.message }}">{{ finding_what(row.kind, row.explanation, row.severity, row.message, true, 0, false, '', 0, 0, row.unread, cves=row.cves) }}</td>
-            <td title="{{ waf_where(row.exception, row.name) }}">{{ waf_where(row.exception, row.name) }}</td>
-            <td><span class="users-date">{% if row.exception.by %}{{ row.exception.by }}{% endif %}{% if row.exception.by and row.added %} · {% endif %}{% if row.added %}{{ row.added | shown_at }}{% endif %}</span>{% if row.in_draft %} <span class="finding-draft">Not published</span>{% endif %}</td>
-            <td><button type="submit" name="drop_exception" value="{{ 'p' if row.exception.patch }}{{ row.index }}" class="secondary-button" formnovalidate>Remove</button></td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table></div>
-      {% endif %}
-      <p class="form-exceptions"><a href="/waf?cluster={{ cluster }}">Findings and exceptions in WAF logs</a></p>
-    </div>
-    {% endif %}
+    {#-
+      Drawn where one of its switches is on or the proxy already uses it. Without
+      the group the block still hands every field back, or a save would drop them.
+    -#}
+    {% if waf_offered or patching_offered or uses_waf(form) %}
+    {% call group(groups.waf, when('protocol', groups.waf.protocols)) %}
+    {% include "_form-waf.html" %}
     {% endcall %}
     {% else %}
-    {#- 26-12-10: every field carried, or a save without the engine offered dropped them. -#}
-    {{ carried('waf_patching', 'waf_mode', 'waf_engine_error', 'waf_paranoia', 'waf_observe', 'waf_application', 'waf_large_bodies') }}{{ carried_sources('waf_log_only_from', 'waf_log_only_ranges') }}
+    {% include "_form-waf.html" %}
     {% endif %}
 
     {% call group(groups.maintenance, when('protocol', groups.maintenance.protocols)) %}
-    <div class="form-checks">
-      <label class="check"><input type="checkbox" name="maintenance"{% if form.maintenance %} checked{% endif %}> Out of service for maintenance</label>
-    </div>
-    <div class="field-rows">
-      <label class="check-value"><input name="maintenance_message" value="{{ form.maintenance_message }}"><span>What visitors are told instead</span></label>
-    </div>
-    {% set through_idle = not form.maintenance %}
-    <div class="form-grid form-grid-pair let-through">
-      <div class="field">
-        <label><span class="field-title">Let through — groups <span class="optional">(optional)</span></span>
-          <select name="maintenance_through_from" multiple size="5"{% if through_idle %} class="field-idle" tabindex="-1"{% endif %}>
-            <option value="" {% if form.maintenance_through_ranges|trim %}hidden{% elif not form.maintenance_through_from %}selected{% endif %}>Nobody</option>
-            {% for network in choices.networks %}<option value="{{ network }}"{% if network in form.maintenance_through_from %} selected{% endif %}>{{ network }}</option>{% endfor %}
-          </select>
-        </label>
-        <small>Defined on the <a href="/network">Network</a> page.</small>
-      </div>
-      <label><span class="field-title">Let through — addresses <span class="optional">(optional)</span></span><textarea name="maintenance_through_ranges" rows="5" placeholder="198.51.100.0/24&#10;203.0.113.10"{% if through_idle %} class="field-idle" readonly tabindex="-1"{% endif %}>{{ form.maintenance_through_ranges }}</textarea><small>One address, range or <code>country:SE</code> per line.</small></label>
-    </div>
-    <div class="field-rows">
-      <label class="check-value"><input name="unavailable_message" value="{{ form.unavailable_message }}"><span>What visitors are told when no server answers. <code>%URL%</code> becomes the proxy's first hostname.</span></label>
-    </div>
+    {% include "_form-maintenance.html" %}
     {% endcall %}
     </div>
   </section>
@@ -404,90 +73,20 @@
   every card carries its pool's name, the first's too; with one, none does
   (B583), and the page shows and hides them as pools come and go.
 #}
-{% macro pw(pool, p, field, values, also=none, also_values='') %} data-show-when="{{ p if field in pool else '' }}{{ field }}:{{ values }}{% if also %};{{ p if also in pool else '' }}{{ also }}:{{ also_values }}{% endif %}"{% if (pool if field in pool else form)[field] not in values.split() or (also and (pool if also in pool else form)[also] not in also_values.split()) %} hidden{% endif %}{% endmacro %}
 {% macro pool_cards(pool, p, first, gs, bh, pr, used=()) %}
-{% set default_name = form.name or 'shop-web' if first else (form.name or 'shop') ~ '-' ~ ((pool.key | int) + 1) %}
 <div class="pool-cards" data-pool="{{ pool.key if not first else '0' }}" data-pool-prefix="{{ p }}">
   <section class="cluster-card object-card {{ accent | accent_class }}">
-    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Backend<span data-pool-label{% if first and not form.pools %} hidden{% endif %}> · <span data-pool-title>{{ pool.backend or default_name }}</span></span></h3></div></div>{% if not first %}<button type="button" class="secondary-button" data-remove-pool{% if used %} disabled title="{{ used | join(', ') }} goes to it"{% endif %}>Remove backend</button>{% endif %}</header>
-    <div class="form-grid">
-      <label>Backend name<input name="{{ p }}backend" value="{{ pool.backend }}" placeholder="{{ default_name }}" data-pool-name><small>{% if first %}Unique per cluster. Default: the proxy's name.{% else %}Unique per cluster.{% endif %}<br>This name is used by metrics.</small></label>
-      {% if first and form.handwritten_pool %}
-      <div class="field"><span class="field-title">Servers</span><small>Written in the advanced config, with balancing and checks.</small></div>
-      {% else %}
-      <label>Servers<textarea name="{{ p }}servers" rows="3" placeholder="198.51.100.10:8080">{{ pool.servers }}</textarea><small{{ when('protocol', 'http https tcp') }}>One <code>address</code> or <code>hostname:port</code> per line. Add <code>weight N</code> (1–256) or <code>backup</code> after one.</small><small{{ when('protocol', 'dns') }}>One <code>address</code> or <code>hostname:port</code> per line. Names are looked up when saved.</small><small{{ when('protocol', 'syslog') }}>One <code>address:port</code> per line.</small><small data-pasted-address role="status" hidden></small></label>
-      <label>Balancing
-        <select name="{{ p }}balance">
-          {% for algorithm, protocols in choices.balances %}<option value="{{ algorithm }}"{{ when('protocol', protocols) }}{% if pool.balance == algorithm %} selected{% endif %}>{{ algorithm }}</option>{% endfor %}
-        </select>
-      </label>
-      <label class="keyed-only" data-balances="hdr url_param"{{ pw(pool, p, 'balance', 'hdr url_param') }}>Balancing key<input name="{{ p }}balance_key" value="{{ pool.balance_key }}" placeholder="X-Tenant"{% if pool.balance not in ["hdr", "url_param"] %} disabled{% endif %}><small>The header or query parameter that picks the server.</small></label>
-      {% endif %}
-    </div>
+    <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Backend<span data-pool-label{% if first and not form.pools %} hidden{% endif %}> · <span data-pool-title>{{ pool.backend or default_name(pool, first) }}</span></span></h3></div></div>{% if not first %}<button type="button" class="secondary-button" data-remove-pool{% if used %} disabled title="{{ used | join(', ') }} goes to it"{% endif %}>Remove backend</button>{% endif %}</header>
+    {% include "_form-backend.html" %}
 
     <div class="form-groups">
     {% call group(gs.connections, when('protocol', gs.connections.protocols)) %}
-    <div class="form-grid">
-      {% if first %}
-      <label>Source address
-        <select name="source">
-          {% set own = choices.vip_sources.get(form.vip or choices.default_vip, '') %}
-          <option value="" data-label="The VIP's own">The VIP's own{% if own %} — {{ own }}{% endif %}</option>
-          {% for source in choices.sources %}<option value="{{ source.name }}"{% if form.source == source.name %} selected{% endif %}>{{ source.name }}{% if source.address %} — {{ source.address }}{% endif %}</option>{% endfor %}
-        </select>
-        <small>Which address it connects out from.</small>
-      </label>
-      {% endif %}
-      {% if not (first and form.handwritten_pool) %}
-      <label{{ when('protocol', 'http https tcp') }}>Backend TLS
-        <select name="{{ p }}backend_tls">
-          <option value=""{% if not pool.backend_tls %} selected{% endif %}>No TLS</option>
-          <option value="system"{% if pool.backend_tls == 'system' %} selected{% endif %}>TLS, verify the certificate</option>
-          <option value="ca"{% if pool.backend_tls == 'ca' %} selected{% endif %}>TLS, verify against a CA</option>
-          <option value="none"{% if pool.backend_tls == 'none' %} selected{% endif %}>TLS, do not verify</option>
-        </select>
-        <small>Verified backends need DNS names in Servers.</small>
-      </label>
-      <label data-backend-ca="1"{% if pool.backend_tls != 'ca' %} hidden{% endif %}>CA
-        <select name="{{ p }}backend_tls_ca"{% if pool.backend_tls != 'ca' %} disabled{% endif %}>
-          {% if pool.backend_tls_ca and pool.backend_tls_ca not in choices.authorities %}<option value="{{ pool.backend_tls_ca }}" selected>{{ pool.backend_tls_ca }}</option>{% endif %}
-          {% for authority in choices.authorities %}<option value="{{ authority }}"{% if pool.backend_tls_ca == authority %} selected{% endif %}>{{ authority }}</option>{% endfor %}
-        </select>
-        {% if not choices.authorities %}<small>Import a CA certificate under Certificates first.</small>{% endif %}
-      </label>
-      <label{{ when('protocol', 'http https') }}>Protocol to the servers
-        <select name="{{ p }}backend_http_version">
-          <option value=""{% if pool.backend_http_version != '2' %} selected{% endif %}>HTTP/1.1</option>
-          <option value="2"{% if pool.backend_http_version == '2' %} selected{% endif %}>HTTP/2</option>
-        </select>
-      </label>
-      <label class="tls-only" data-backend-tls="1"{% if not pool.backend_tls %} hidden{% endif %}>Specific TLS for this backend only
-        <select name="{{ p }}backend_tls_policy"{% if not pool.backend_tls %} disabled{% endif %}>
-          <option value=""{% if not pool.backend_tls_policy %} selected{% endif %}>Use default settings (TLS 1.2 and 1.3)</option>
-          <option value="modern"{% if pool.backend_tls_policy == 'modern' %} selected{% endif %}>TLS 1.3 only</option>
-          <option value="legacy"{% if pool.backend_tls_policy == 'legacy' %} selected{% endif %}>TLS 1.1 and up — for old equipment</option>
-        </select>
-      </label>
-      {% if first %}
-      <div class="form-checks field-wide"{{ when('protocol', 'tcp') }}>
-        <label class="check"><input type="checkbox" name="proxy_protocol" data-proxy-protocol{% if form.proxy_protocol %} checked{% endif %}> Send the client address (PROXY protocol v2)</label>
-        <small class="warning-text" data-proxy-protocol-note{% if not form.proxy_protocol %} hidden{% endif %}>The servers must accept PROXY protocol, or every connection is refused.</small>
-      </div>
-      {% endif %}
-      <label{{ when('protocol', 'http https') }}><span class="field-title">Session cookie <span class="optional">(optional)</span></span><input name="{{ p }}cookie" value="{{ pool.cookie }}" placeholder="{{ suggested_cookie }}"><small>Empty means no persistence.</small></label>
-      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Connections per server <span class="optional">(optional)</span></span><input name="{{ p }}max_connections" value="{{ pool.max_connections }}" size="10" placeholder="50"><small>The rest queue for 5 s.</small></label>
-      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Server timeout <span class="optional">(optional)</span></span><input name="{{ p }}server_timeout" value="{{ pool.server_timeout }}" size="10" placeholder="50s"><small>Up to 99m.</small></label>
-      <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Slow start <span class="optional">(optional)</span></span><input name="{{ p }}slow_start" value="{{ pool.slow_start }}" size="10" placeholder="30s"><small>Needs a health check; longer than the <span class="slow-start-interval" data-default="{{ check_interval }}">{{ pool.health_interval or check_interval }}</span> check interval.</small></label>
-      {% endif %}
-    </div>
+    {% include "_form-connections.html" %}
     {% endcall %}
 
     {% if first %}
     {% call group(groups.headers, when('protocol', groups.headers.protocols)) %}
-    <div class="form-grid">
-      <label><span class="field-title">Request headers <span class="optional">(optional)</span></span><textarea name="request_headers" rows="3" placeholder="X-Tenant: acme&#10;+X-Trace: 1&#10;-X-Debug">{{ form.request_headers }}</textarea><small>One per line. <code>Name: value</code> sets, <code>+Name: value</code> adds one more, <code>-Name</code> removes.</small></label>
-      <label><span class="field-title">Response headers <span class="optional">(optional)</span></span><textarea name="response_headers" rows="3" placeholder="X-Frame-Options: DENY&#10;-Server">{{ form.response_headers }}</textarea><small>Same three shapes, on the way back out.</small></label>
-    </div>
+    {% include "_form-headers.html" %}
     {% endcall %}
     {% endif %}
     </div>
@@ -496,57 +95,18 @@
   {% if not (first and form.handwritten_pool) %}
   <section class="cluster-card object-card {{ accent | accent_class }}">
     <header class="cluster-header">
-      <div class="cluster-identity"><div class="section-title"><h3>Health check<span data-pool-label{% if first and not form.pools %} hidden{% endif %}> · <span data-pool-title>{{ pool.backend or default_name }}</span></span> <span class="optional">(optional)</span></h3></div></div>
+      <div class="cluster-identity"><div class="section-title"><h3>Health check<span data-pool-label{% if first and not form.pools %} hidden{% endif %}> · <span data-pool-title>{{ pool.backend or default_name(pool, first) }}</span></span> <span class="optional">(optional)</span></h3></div></div>
       {% if bh is not none %}<button type="submit" name="action" value="recheck{% if not first %}:{{ pool.key }}{% endif %}" class="secondary-button">Test health check</button>{% endif %}
     </header>
-    <div class="form-grid">
-      <label>Type
-        <select name="{{ p }}health_type"{% if pool.health_type in ('http', 'https') and pool.health_path == '/' and pool.health_expect_status == '200-499' %} data-proposed="{{ pool.health_type }}"{% endif %}>
-          {% for value, label in choices.health_types %}<option value="{{ value }}"{{ when('protocol', check_protocols.get(value, 'http https tcp')) }}{% if pool.health_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-      </label>
-      <label{{ pw(pool, p, 'health_type', 'dns') }}><span class="field-title">Query name <span class="optional">(optional)</span></span><input name="{{ p }}health_query_name" value="{{ pool.health_query_name }}" placeholder="a.root-servers.net."><small>Asked of every server.</small></label>
-      <label{{ pw(pool, p, 'health_type', 'dns') }}>Query type
-        <select name="{{ p }}health_query_type">
-          {% for value, label in choices.query_types %}<option value="{{ value }}"{% if pool.health_query_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-      </label>
-      <div class="field"{{ pw(pool, p, 'health_type', 'dns') }}><span class="field-title" aria-hidden="true">&nbsp;</span><div class="form-checks"><label class="check"><input type="checkbox" name="{{ p }}health_must_resolve"{% if pool.health_must_resolve %} checked{% endif %}> Also fail on NXDOMAIN and REFUSED</label><label class="check"><input type="checkbox" name="{{ p }}health_over_tcp"{% if pool.health_over_tcp %} checked{% endif %}> Also check over TCP</label></div></div>
-      <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Path <span class="optional">(optional)</span></span><input name="{{ p }}health_path" value="{{ pool.health_path }}" placeholder="/healthz"></label>
-      <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Expected status <span class="optional">(optional)</span></span><input name="{{ p }}health_expect_status" value="{{ pool.health_expect_status }}" size="10" placeholder="any 2xx or 3xx"><small>Such as <code>204</code>.</small></label>
-      <label{{ pw(pool, p, 'health_type', 'tcp tcp-tls', 'protocol', 'http https tcp') }}><span class="field-title">Send <span class="optional">(optional)</span></span><input name="{{ p }}health_send" value="{{ pool.health_send }}" placeholder="PING\r\n"><small>Written once the connection is up.</small></label>
-      <label{{ pw(pool, p, 'health_type', 'tcp tcp-tls', 'protocol', 'http https tcp') }}><span class="field-title">Expect <span class="optional">(optional)</span></span><input name="{{ p }}health_expect" value="{{ pool.health_expect }}" placeholder="PONG"><small>Text the answer must contain.</small></label>
-      <label{{ pw(pool, p, 'health_type', 'smtp smtp-tls') }}><span class="field-title">HELO name <span class="optional">(optional)</span></span><input name="{{ p }}health_helo" value="{{ pool.health_helo }}" placeholder="localhost"></label>
-    </div>
+    {% include "_form-health.html" %}
 
     <div class="form-groups">
     {% call group(gs.check, pw(pool, p, 'health_type', gs.check.checks)) %}
-    <div class="form-grid">
-      <label{{ pw(pool, p, 'health_type', 'http https') }}>Method
-        <select name="{{ p }}health_method">
-          {% for value, label in choices.health_methods %}<option value="{{ value }}"{% if pool.health_method == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-      </label>
-      <label><span class="field-title">Port <span class="optional">(optional)</span></span><input name="{{ p }}health_port" value="{{ pool.health_port }}" placeholder="the server's own"></label>
-      <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Host header <span class="optional">(optional)</span></span><input name="{{ p }}health_host" value="{{ pool.health_host }}" placeholder="app.example.com"><small>When the backend serves several names.</small></label>
-      <label{{ pw(pool, p, 'health_type', 'http https') }}><span class="field-title">Expected body <span class="optional">(optional)</span></span><input name="{{ p }}health_expect_body" value="{{ pool.health_expect_body }}" placeholder="ok"><small>Checked as well as the status.</small></label>
-    </div>
+    {% include "_form-check.html" %}
     {% endcall %}
 
     {% call group(gs.timing, pw(pool, p, 'health_type', gs.timing.checks)) %}
-    <div class="form-grid">
-      <label><span class="field-title">Check interval <span class="optional">(optional)</span></span><input name="{{ p }}health_interval" value="{{ pool.health_interval }}" size="10" placeholder="{{ check_interval }}"></label>
-      <label{{ when('protocol', 'http https tcp dns') }}><span class="field-title">Checks to rise <span class="optional">(optional)</span></span><input name="{{ p }}health_rise" value="{{ pool.health_rise }}" size="10" placeholder="{{ check_rise }}"><small>Good answers before a server is used again.</small></label>
-      <label><span class="field-title">Checks to fall <span class="optional">(optional)</span></span><input name="{{ p }}health_fall" value="{{ pool.health_fall }}" size="10" placeholder="{{ check_fall }}"><small>Failures before a server is taken out.</small></label>
-    </div>
-    {#
-      How often the check runs while a server changes state: HAProxy's
-      `fastinter` and `downinter`, a pair of their own under the three above.
-    #}
-    <div class="form-grid"{{ pw(pool, p, 'health_type', 'http https tcp tcp-tls', 'protocol', 'http https tcp') }}>
-      <label><span class="field-title">Fast interval <span class="optional">(optional)</span></span><input name="{{ p }}health_fast_interval" value="{{ pool.health_fast_interval }}" size="10" placeholder="{{ check_fast_interval }}"><small>While a server goes up or down.</small></label>
-      <label><span class="field-title">Down interval <span class="optional">(optional)</span></span><input name="{{ p }}health_down_interval" value="{{ pool.health_down_interval }}" size="10" placeholder="{{ check_down_interval }}"><small>While a server is down.</small></label>
-    </div>
+    {% include "_form-timing.html" %}
     {% endcall %}
     </div>
     {#
@@ -602,83 +162,9 @@
 </div>
 {% endmacro %}
 
-{#
-  Routes (B578): `/` everything else goes to the first backend and is not a
-  card; every other route is one, folded with a line saying where it goes. A
-  card posts seven parallel lists, so a field that does not apply to the
-  choice is greyed `readonly`, never `disabled`, and nothing on the card moves.
-  A refusal about `routes[i]` opens card `i` and is said on it; a path chosen
-  twice opens both cards (K2).
-#}
-{% set refused = result.refused_routes if (submitted is defined and submitted and result is defined and result.problem) else () %}
-{% macro route_card(route, names, open=False, problem='') %}
-{% set redirect = route.to == 'redirect' %}
-{% set key = 'route:' ~ route.match ~ ':' ~ route.path %}
-<details class="rule-card"{% if open or (route.path and open_group == key) %} open{% endif %} data-route data-group="{{ key }}">
-  <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title" data-route-title>{{ route.path or 'New route' }}</span>{% if problem %}<span class="status-badge status-badge-critical">{{ 'Redirect loop' if 'redirect loop' in problem else 'Refused' }}</span>{% endif %}<span class="form-group-summary" data-route-summary>{{ route.summary }}</span></summary>
-  <div class="form-grid">
-    <label><span class="field-title">Path</span><input name="route_path" value="{{ route.path }}" placeholder="/api"></label>
-    <label><span class="field-title">Match</span><select name="route_match">{% for match in ('prefix', 'exact') %}<option{% if route.match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}</select></label>
-    <label><span class="field-title">Goes to</span><select name="route_to" data-route-to>{% for key, name in names.items() %}<option value="pool:{{ key }}"{% if route.to == 'pool:' ~ key %} selected{% endif %}>{{ name }}</option>{% endfor %}<option value="redirect"{% if redirect %} selected{% endif %}>Redirect</option></select></label>
-  </div>
-  <div class="form-grid">
-    {#
-      Only what Goes to uses is shown (mock v5): a pool's rewrite, the path in
-      its label following Path, or a redirect's address and status. The one
-      not shown keeps its value and still posts, so the lists stay in step;
-      only what is shown is saved.
-    #}
-    <label data-route-pool{% if redirect %} hidden{% endif %}><span class="field-title">Rewrite <span data-path-echo>{{ route.path or 'the path' }}</span> to <span class="optional">(optional)</span></span><input name="route_server" value="{{ route.server }}" placeholder="/v2"></label>
-    <label data-route-redirect{% if not redirect %} hidden{% endif %}><span class="field-title">Redirect to</span><input name="route_location" value="{{ route.location }}" placeholder="https://example.net/new"></label>
-    <label data-route-redirect{% if not redirect %} hidden{% endif %}><span class="field-title">Status</span><select name="route_status">{% for code in ('301', '302', '303', '307', '308') %}<option{% if route.status == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
-    {#
-      The rest of the path after the location (B586). A box posts nothing when
-      unticked and the cards post parallel lists, so the box sets a field that
-      always posts.
-    #}
-    <div class="field" data-route-redirect{% if not redirect %} hidden{% endif %}><span class="field-title" aria-hidden="true">&nbsp;</span><div class="form-checks"><label class="check"><input type="checkbox" data-route-keep{% if route.keep %} checked{% endif %}> Keep the path</label></div><input type="hidden" name="route_keep" value="{{ 'yes' if route.keep else '' }}"></div>
-    {% if problem %}<p class="route-refusal">{{ problem }}</p>{% endif %}
-  </div>
-  <div class="rule-foot"><button type="button" class="secondary-button" data-remove-route>Remove route</button></div>
-</details>
-{% endmacro %}
-{% set names = pool_names(form) %}
-{% set new_route = {'path': '', 'match': 'prefix', 'to': 'pool:0', 'server': '', 'location': '', 'status': '301', 'keep': '', 'summary': 'prefix → ' ~ names['0']} %}
-
   <section class="cluster-card object-card {{ accent | accent_class }}"{{ when('protocol', 'http https') }} data-routes>
     <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Routes &amp; rewrites <span class="optional">(optional)</span></h3></div></div></header>
-    <div class="rule-list route-list">
-      {#
-        `/` everything else (B583): a card like the others, first. Its path,
-        match and backend are the object's and fixed; only what the path
-        becomes at the server is the reader's. The fixed fields have no name,
-        so they post nothing.
-      #}
-      {% set default_problem = result.problem_text if 0 in refused else '' %}
-      {% set default_redirect = form.default_to == 'redirect' %}
-      <details class="rule-card"{% if default_problem or open_group == 'route:/' %} open{% endif %} data-route-default data-group="route:/">
-        <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title">/</span>{% if default_problem %}<span class="status-badge status-badge-critical">Refused</span>{% endif %}<span class="form-group-summary" data-default-summary>{% set everything = 'everything else' if form.routes else 'everything' %}{% if default_redirect %}{{ everything }} · {{ form.default_status or '301' }} to {{ (form.default_location.rstrip('/') ~ '/…') if form.default_keep and form.default_location else (form.default_location or '?') }}{% else %}{{ everything }} → <span data-first-backend>{{ names['0'] or 'the first backend' }}</span>{% if form.default_server %} · as {{ form.default_server }}{% endif %}{% endif %}</span></summary>
-        <div class="form-grid">
-          <label><span class="field-title">Path</span><input value="/" class="field-idle" readonly tabindex="-1"></label>
-          <label><span class="field-title">Match</span><select class="field-idle" tabindex="-1"><option>prefix</option></select></label>
-          {#
-            The first backend or a redirect of the whole site (B584). A pool the
-            advanced config writes is this proxy's only one, so it stays.
-          #}
-          <label><span class="field-title">Goes to</span><select name="default_to" data-default-to{% if form.handwritten_pool %} class="field-idle" tabindex="-1"{% endif %}><option value="pool:0" data-first-backend-option{% if not default_redirect %} selected{% endif %}>{{ names['0'] or 'the first backend' }}</option>{% if not form.handwritten_pool %}<option value="redirect"{% if default_redirect %} selected{% endif %}>Redirect</option>{% endif %}</select></label>
-        </div>
-        <div class="form-grid">
-          <label data-route-pool{% if default_redirect %} hidden{% endif %}><span class="field-title">Rewrite / to <span class="optional">(optional)</span></span><input name="default_server" value="{{ form.default_server }}" placeholder="/app"></label>
-          <label data-route-redirect{% if not default_redirect %} hidden{% endif %}><span class="field-title">Redirect to</span><input name="default_location" value="{{ form.default_location }}" placeholder="https://example.net/"></label>
-          <label data-route-redirect{% if not default_redirect %} hidden{% endif %}><span class="field-title">Status</span><select name="default_status">{% for code in ('301', '302', '303', '307', '308') %}<option{% if (form.default_status or '301') == code %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
-          <div class="field" data-route-redirect{% if not default_redirect %} hidden{% endif %}><span class="field-title" aria-hidden="true">&nbsp;</span><div class="form-checks"><label class="check"><input type="checkbox" name="default_keep"{% if form.default_keep %} checked{% endif %}> Keep the path</label></div></div>
-          {% if default_problem %}<p class="route-refusal">{{ default_problem }}</p>{% endif %}
-        </div>
-      </details>
-      {% for route in form.routes %}{{ route_card(route, names, open=route.position in refused, problem=result.problem_text if route.position in refused else '') }}{% endfor %}
-      <template data-route-template>{{ route_card(new_route, names, open=True) }}</template>
-      <div class="rule-list-foot"><button type="button" class="secondary-button" data-add-route>Add route</button><button type="button" class="secondary-button" data-add-pool{% if form.handwritten_pool %} disabled title="The advanced config writes this proxy's only backend"{% endif %}>Add backend</button></div>
-    </div>
+    {% include "_form-routes.html" %}
   </section>
 
 {{ pool_cards(form, '', true, groups, backend_health if backend_health is defined else none, probe if probe is defined else none) }}

@@ -1,0 +1,9 @@
+{#
+  Carried, not shown (Fas 17): the advanced config is edited in the object's own
+  dialog, and a pool it writes has no fields here. Handing both back unchanged is
+  what keeps a save from this form from dropping them.
+#}
+<input type="hidden" name="advanced" value="{{ form.advanced }}">
+{% if form.handwritten_pool %}<input type="hidden" name="handwritten_pool" value="on">{% endif %}
+<input type="hidden" name="waf_exceptions" value="{{ form.waf_exceptions }}">
+<input type="hidden" name="waf_patch_exceptions" value="{{ form.waf_patch_exceptions }}">

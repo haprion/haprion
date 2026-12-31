@@ -1,0 +1,31 @@
+{% from "_form-parts.html" import when with context %}
+{#
+  Path limits (B517, 11; B520): a card per limit, as a rule has. Four fields
+  that always post, so a row needs no index of its own.
+#}
+{% macro limit_card(limit, open=False) %}
+<details class="rule-card"{% if open %} open{% endif %} data-limit>
+  <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title" data-limit-title>{{ limit.path or 'New limit' }}</span><span class="form-group-summary" data-limit-summary>{{ limit.summary }}</span></summary>
+  <div class="form-grid">
+    <label><span class="field-title">Path</span><input name="limit_path" value="{{ limit.path }}" placeholder="/login"></label>
+    <label><span class="field-title">Path match</span><select name="limit_match">{% for match in ('prefix', 'exact') %}<option{% if limit.match == match %} selected{% endif %}>{{ match }}</option>{% endfor %}</select></label>
+    <label><span class="field-title">Requests</span><input name="limit_requests" value="{{ limit.requests }}" size="10" placeholder="5"></label>
+    <label><span class="field-title">Window</span><input name="limit_window" value="{{ limit.window }}" size="10" placeholder="10s"></label>
+  </div>
+  <div class="rule-foot"><button type="button" class="secondary-button" data-remove-limit>Remove limit</button></div>
+</details>
+{% endmacro %}
+{% set new_limit = {'path': '', 'match': 'prefix', 'requests': '', 'window': rate_window, 'summary': 'prefix · at most ? per ' ~ rate_window} %}
+<div class="form-grid">
+  <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Rate limit <span class="optional">(optional)</span></span><input name="rate_limit" value="{{ form.rate_limit }}" size="10" placeholder="100"><small>Per source address; new connections for TCP.</small></label>
+  <label{{ when('protocol', 'http https tcp') }}><span class="field-title">Rate window <span class="optional">(optional)</span></span><input name="rate_window" value="{{ form.rate_window }}" size="10" placeholder="{{ rate_window }}"><small>Such as <code>10s</code> or <code>1m</code>.</small></label>
+  <label{{ when('protocol', 'http https') }}><span class="field-title">Max request body <span class="optional">(optional)</span></span><input name="max_request_body" value="{{ form.max_request_body }}" size="10" placeholder="10m"><small>Declared size; <code>k</code>, <code>m</code>, <code>g</code>.</small></label>
+  <label{{ when('protocol', 'http https') }}><span class="field-title">Max path length <span class="optional">(optional)</span></span><input name="max_path_length" value="{{ form.max_path_length }}" size="10" placeholder="1024"><small>Characters as sent.</small></label>
+  <label{{ when('protocol', 'http https') }}><span class="field-title">Max query length <span class="optional">(optional)</span></span><input name="max_query_length" value="{{ form.max_query_length }}" size="10" placeholder="4096"><small>Characters after ?, as sent.</small></label>
+</div>
+<div class="rule-list"{{ when('protocol', 'http https') }} data-limit-list>
+  <div class="rule-list-head"><span class="field-title">Path limits <span class="optional">(optional)</span></span></div>
+  {% for limit in form.path_limits %}{{ limit_card(limit) }}{% endfor %}
+  <template data-limit-template>{{ limit_card(new_limit, open=True) }}</template>
+  <div class="rule-list-foot"><button type="button" class="secondary-button" data-add-limit>Add limit</button></div>
+</div>

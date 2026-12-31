@@ -220,7 +220,7 @@ class TheFormSaysWhatTheNameIsFor(unittest.TestCase):
             / "src"
             / "haprion_ui"
             / "templates"
-            / "_object-form.html"
+            / "_form-backend.html"
         ).read_text()
         #
         # Every pool's name field, the first's and a further pool's (B578):

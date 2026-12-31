@@ -65,6 +65,8 @@ class PanelLogsBrowser(PanelBrowserCase):
         page = self.open("/panel/alpha/shop")
         page.click('main a[href^="/waf?"]')
         page.click('.waf-views a[href*="view=findings"]')
+        # Before the page's scripts are there the link leads to the form's own page.
+        page.wait_for_url("**/waf?view=findings&*")
         allow = page.locator('.finding-card a[href^="/waf/allow"]')
         allow.press("Enter")
         page.wait_for_selector("dialog[open] .allow-dialog")

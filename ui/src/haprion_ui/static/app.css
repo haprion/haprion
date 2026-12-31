@@ -3532,8 +3532,6 @@ a.panel-box:hover { background: var(--tape-hover); }
 }
 .bench-head h2 { margin: 0 auto 0 0; color: var(--text-strong); font-size: 20px; overflow-wrap: anywhere; }
 .panel-editor .form-actions button { min-width: 0; padding: 0 16px; }
-.panel-editor .form-actions .primary-button { background: var(--go); color: var(--go-text); }
-.panel-editor .form-actions .primary-button:hover { background: var(--go-hover); }
 .bench-parts { padding: 0 22px 18px; overflow-wrap: anywhere; }
 .bench-parts :is([data-part], [data-pool], input, select, textarea) { scroll-margin-top: 90px; }
 .panel-editor:not(.is-ready) .bench-parts button[type="button"],
@@ -3543,8 +3541,8 @@ a.panel-box:hover { background: var(--tape-hover); }
 .panel-editor.is-ready [data-pool] > section:first-child > header:not(:has(button)),
 .panel-editor.is-ready .rule-card .disclosure-toggle { display: none; }
 .panel-editor.is-ready .rule-card > summary { cursor: default; }
-:root[data-view="panel"] .bench-parts .cluster-card { overflow: visible; background: none; box-shadow: none; }
-.bench-parts .cluster-card::before { display: none; }
+:root[data-view="panel"] .bench-parts .cluster-card { overflow: visible; padding: 0; background: none; box-shadow: none; }
+:root[data-view="panel"] .bench-parts .cluster-card::before, :root[data-view="panel"] .bench-parts .cluster-card::after { display: none; }
 .bench-parts .cluster-header { padding: 6px 0 12px; border: 0; }
 .bench-parts .form-groups { margin: 0; }
 .bench-parts .form-group { border: 0; }
@@ -3554,7 +3552,7 @@ a.panel-box:hover { background: var(--tape-hover); }
 .bench-parts .form-grid label { gap: 4px; color: var(--text); font-size: 14px; font-weight: 400; }
 .bench-parts .form-grid small { font-size: 13px; }
 .bench-parts :is(input:not([type="checkbox"], [type="radio"]), select:not([multiple])) { height: 38px; }
-.bench-parts :is(input, select, textarea) { min-width: 0; max-width: 100%; background: var(--bg); }
+.bench-parts :is(input, select, textarea) { min-width: 0; max-width: 100%; background: var(--field); }
 .bench-parts .route-list { padding-inline: 0; }
 .panel-editor.is-ready [data-limit] { display: flex; align-items: flex-end; gap: 10px; padding: 0; border: 0; }
 .panel-editor.is-ready [data-limit]::details-content { display: contents; }
@@ -3584,6 +3582,7 @@ a.panel-box:hover { background: var(--tape-hover); }
   --due: #a76b00;
   --segments: #cdd1d6;
   --selected: #ffffff;
+  --field: #ffffff;
 }
 :root[data-view="panel"][data-theme="dark"] {
   --bg: #1d1e21;
@@ -3606,6 +3605,7 @@ a.panel-box:hover { background: var(--tape-hover); }
   --due: #ffd23f;
   --segments: #000000;
   --selected: #4b5057;
+  --field: #1d1e21;
 }
 :root[data-view="panel"] { scroll-padding-top: 77px; }
 :root[data-view="panel"] .page { padding-top: 14px; }
@@ -3790,3 +3790,4 @@ a.panel-box:hover { background: var(--tape-hover); }
 :root[data-view="panel"] .frame-drawer .cluster-card::before, :root[data-view="panel"] .frame-drawer .cluster-card::after { display: none; }
 :root[data-view="panel"] .frame-drawer .cluster-card > * { margin-inline: -20px; }
 :root[data-view="panel"] .frame-drawer .cluster-card > .table-scroll { margin-inline: 0; }
+:root[data-view="panel"] .frame-drawer :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { background-color: var(--field); }

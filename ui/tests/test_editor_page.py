@@ -2084,7 +2084,8 @@ class Duplicating(EditorTestCase):
         page = self.opened("?from=nowhere")
 
         self.assertIn("That proxy is not stored in alpha, so nothing was copied.", page)
-        self.assertNotIn("nowhere", page)
+        # The header's view button repeats the page's address; the page itself does not.
+        self.assertNotIn("nowhere", page.partition("<main")[2])
         self.assertNotIn("Copied from", page)
 
     def test_advanced_config_and_the_waf_s_allowances_are_left_behind(self) -> None:

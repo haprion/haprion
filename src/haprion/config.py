@@ -490,8 +490,11 @@ class Cluster:
         """
 
         found = load_network(self.config_path, vip=self.vip)
-        if found is not None:
-            return found
+        return self.registered_network() if found is None else found
+
+    def registered_network(self) -> Network:
+        """The description `clusters.yaml` holds, for a repository without one of its own."""
+
         return Network(
             vips=self.vips,
             default_vip=self.default_vip,

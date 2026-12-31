@@ -272,6 +272,10 @@ haprion-objects -c alpha --show <name>
 haprion-deploy -c alpha
 ```
 
+`haprion-objects -c <cluster> --version <version>` lists the proxies as that version has them, with the
+addresses it was published with; `--show`, `--advanced`, `--path` and `--json` go after it. For a node that
+runs an earlier version, that is what the node serves.
+
 `haprion-config-status -c <cluster> --json` answers the same in the contract's format.
 `haprion-config-status` also says whether publishing again would change what the nodes run. A new
 release of Haprion can generate other configuration from the same objects, and no version records

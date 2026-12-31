@@ -168,6 +168,13 @@ def count_versions(repo: Path, commit: str = "HEAD") -> int:
     return int(_git(repo, "rev-list", "--first-parent", "--count", commit).decode().strip())
 
 
+def version_numbers(repo: Path) -> dict[str, int]:
+    """Every version's number by its commit, counted as `count_versions` counts them."""
+
+    listing = _git(repo, "rev-list", "--first-parent", "--reverse", "HEAD").decode().split()
+    return {commit: number for number, commit in enumerate(listing, start=1)}
+
+
 def version_commit(repo: Path, version: int) -> str | None:
     """The commit a version number names, or None when there is no such version.
 

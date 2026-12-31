@@ -290,6 +290,11 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
+        "basis": {
+          "description": "What the listing depends on beside its commit - this engine and the cluster's entry in the registry - as one digest: the same for every version of the cluster. A caller that keeps an earlier version's listing asks for it again when the newest one's differs. Absent from an older release.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
         "parent": {
           "description": "The one commit the listed commit was made on (B411); null for a first commit and for a merge. A caller that holds the listing of the parent knows that this one is a single publish later. Absent from an older release.",
           "oneOf": [

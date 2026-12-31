@@ -110,6 +110,17 @@ def fingerprint(
     return hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
 
 
+def basis(registered: Network | None) -> str:
+    """What a listing depends on beside its commit: this engine and the cluster's registry entry.
+
+    A version's listing never changes for the version's own sake. A caller that
+    keeps one compares this with the newest listing's, and asks again when they
+    differ, without either tree being read.
+    """
+
+    return fingerprint(None, registered)
+
+
 def _document(raw: bytes, path: str) -> str:
     #
     # Refused rather than replaced, and the size is checked first: a file this
@@ -292,6 +303,7 @@ def objects_result(
     geo_stamp: str | None = None,
     waf: Mapping[str, str | None] | None = None,
     parent: str | None = None,
+    registered: Network | None = None,
 ) -> dict[str, object]:
     """Every stored proxy object at one commit, keyed by the name it is filed under.
 
@@ -304,6 +316,9 @@ def objects_result(
     commit or a merge. It is not part of the fingerprint: it follows from the
     commit. A caller that compares two listings uses it to know that they are
     one version apart.
+
+    `registered` is the network `clusters.yaml` describes, which `basis` is made
+    from; `network` is the one the objects are served by, the version's own.
     """
 
     timestamp = generated_at or datetime.now(UTC)
@@ -311,6 +326,7 @@ def objects_result(
         "commit": commit,
         "generated_at": timestamp.isoformat().replace("+00:00", "Z"),
         "fingerprint": fingerprint(commit, network, geo_stamp, waf),
+        "basis": basis(registered),
         "parent": parent,
         "objects": [],
         #

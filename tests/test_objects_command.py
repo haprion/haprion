@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import yaml
@@ -299,6 +300,202 @@ class ObjectsHelperTests(unittest.TestCase):
         self.assertEqual(document["outcome"], "done")
         self.assertEqual([w["code"] for w in document["warnings"]], ["network_unreadable"])
         self.assertIsNone(document["result"]["objects"][0]["vip"])
+
+
+NETWORK = """vips:
+  internal:
+    address: {address}
+default_vip: internal
+"""
+
+
+class AnEarlierVersionTests(unittest.TestCase):
+    """Pass 53: what a node still running an earlier version serves, from a real repository."""
+
+    def setUp(self) -> None:
+        self.helper = ObjectsHelperTests("run_helper")
+        self.helper.setUp()
+        self.addCleanup(self.helper.doCleanups)
+        self.policy = self.helper.runtime()
+        self.repo = self.helper.root / "config/alpha"
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *argv: str) -> str:
+        named = ("-c", "user.name=admin", "-c", "user.email=admin@example.com")
+        return subprocess.run(
+            ["/usr/bin/git", "-C", str(self.repo), *named, *argv],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def version(self, files: Mapping[str, str | None]) -> str:
+        for name, text in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if text is None:
+                path.unlink()
+            else:
+                path.write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "a version")
+        return self.git("rev-parse", "HEAD")
+
+    def ask(self, **parameters: object) -> tuple[int, dict[str, Any]]:
+        out = io.StringIO()
+        code = objects_helper.main(
+            [],
+            policy_path=self.policy,
+            input_stream=io.BytesIO(request(parameters=parameters)),
+            output_stream=out,
+            error_stream=io.StringIO(),
+            require_secure=False,
+            require_root=False,
+            waf_versions=lambda: {"engine": None, "crs": None},
+        )
+        return code, assert_contract("haprion-objects", out.getvalue())
+
+    def two_versions(self) -> tuple[str, str]:
+        first = self.version(
+            {
+                "managed/proxies/shop.yaml": SHOP.decode(),
+                "managed/network.yaml": NETWORK.format(address="192.0.2.40"),
+            }
+        )
+        second = self.version(
+            {
+                "managed/proxies/shop.yaml": None,
+                "managed/proxies/blog.yaml": SHOP.decode().replace("shop", "blog"),
+                "managed/network.yaml": NETWORK.format(address="192.0.2.50"),
+            }
+        )
+        return first, second
+
+    def test_the_objects_and_the_addresses_are_that_versions_own(self) -> None:
+        first, second = self.two_versions()
+        for commit, name, address in (
+            (first, "shop", "192.0.2.40"),
+            (second, "blog", "192.0.2.50"),
+        ):
+            with self.subTest(name=name):
+                code, document = self.ask(commit=commit)
+                result = document["result"]
+                self.assertEqual((code, result["commit"]), (0, commit))
+                self.assertEqual(
+                    [(o["name"], o["vip"]["address"]) for o in result["objects"]],
+                    [(name, address)],
+                )
+        # The newest one asked for by its commit is the listing without a commit.
+        newest = self.ask()[1]["result"]
+        named = self.ask(commit=second)[1]["result"]
+        self.assertEqual({**named, "generated_at": ""}, {**newest, "generated_at": ""})
+
+    def test_a_version_without_a_network_file_is_served_by_the_registry_s(self) -> None:
+        first = self.version({"managed/proxies/shop.yaml": SHOP.decode()})
+        self.version({"managed/network.yaml": NETWORK.format(address="192.0.2.50")})
+        entry = self.ask(commit=first)[1]["result"]["objects"][0]
+        self.assertEqual(entry["vip"]["address"], "192.0.2.20")
+
+    def test_a_network_file_that_version_cannot_be_read_with_costs_the_addresses_only(self) -> None:
+        first = self.version(
+            {"managed/proxies/shop.yaml": SHOP.decode(), "managed/network.yaml": "vips: [no\n"}
+        )
+        self.version({"managed/network.yaml": NETWORK.format(address="192.0.2.50")})
+        code, document = self.ask(commit=first)
+        self.assertEqual(code, 0)
+        self.assertEqual([w["code"] for w in document["warnings"]], ["network_unreadable"])
+        self.assertIsNone(document["result"]["objects"][0]["vip"])
+
+    def test_the_basis_is_the_same_for_every_version_and_follows_the_registry(self) -> None:
+        first, second = self.two_versions()
+        said = {self.ask(commit=commit)[1]["result"]["basis"] for commit in (first, second)}
+        said.add(self.ask()[1]["result"]["basis"])
+        self.assertEqual(len(said), 1)
+        clusters = self.helper.root / "clusters.yaml"
+        clusters.write_text(clusters.read_text().replace("192.0.2.20", "192.0.2.21"))
+        self.assertNotIn(self.ask()[1]["result"]["basis"], said)
+
+    def test_a_commit_that_is_not_a_version_is_never_answered_with_the_newest(self) -> None:
+        self.two_versions()
+        self.git("checkout", "-q", "-b", "aside")
+        aside = self.version({"managed/proxies/aside.yaml": SHOP.decode()})
+        self.git("checkout", "-q", "main")
+        for commit in (aside, "e" * 40):
+            with self.subTest(commit=commit):
+                code, document = self.ask(commit=commit)
+                self.assertEqual(code, exit_codes.REFUSED)
+                self.assertEqual(document["error"]["code"], "no_such_version")
+                self.assertIsNone(document["result"])
+
+    def test_only_a_full_hash_and_never_with_unchanged_since(self) -> None:
+        first, _ = self.two_versions()
+        for parameters in (
+            {"commit": first[:12]},
+            {"commit": "main"},
+            {"commit": 1},
+            {"commit": first, "unchanged_since": "a" * 64},
+        ):
+            with self.subTest(parameters=parameters):
+                code, document = self.ask(**parameters)
+                self.assertEqual(code, exit_codes.USAGE)
+                self.assertEqual(document["error"]["code"], "bad_input")
+
+    def command(self, *argv: str) -> tuple[int, str, str]:
+        """The command over the helper itself, so that both give one answer."""
+
+        def helper(
+            _cluster: str, _request: str, **parameters: str
+        ) -> subprocess.CompletedProcess[str]:
+            code, document = self.ask(**parameters)
+            return subprocess.CompletedProcess([], code, json.dumps(document), "")
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(objects, "config_path", return_value=self.repo):
+            code = objects.main(
+                ["-c", "alpha", *argv], stream_out=out, stream_err=err, run_helper=helper
+            )
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_command_takes_the_version_a_person_counts(self) -> None:
+        first, _ = self.two_versions()
+        code, out, _ = self.command("--version", "1")
+        self.assertEqual(code, 0)
+        self.assertIn("Version: 1\n", out)
+        self.assertRegex(out, r"shop +http +192\.0\.2\.40")
+        self.assertNotIn("blog", out)
+        self.assertEqual(self.command("--version", "1", "--show", "shop")[1], SHOP.decode())
+        said = json.loads(self.command("--version", "1", "--json")[1])["result"]
+        asked = self.ask(commit=first)[1]["result"]
+        self.assertEqual({**said, "generated_at": ""}, {**asked, "generated_at": ""})
+        self.assertIn("web", self.command("--version", "1", "--path", "shop", "/")[1])
+        code, _, err = self.command("--version", "1", "--show", "blog")
+        self.assertEqual(code, exit_codes.NOT_FOUND)
+        self.assertIn("version 1 has no object named blog", err)
+        self.assertIn("haprion-objects -c alpha --version 1", err)
+
+    def test_a_version_there_is_not_is_said_and_nothing_is_asked(self) -> None:
+        self.two_versions()
+        code, out, err = self.command("--version", "3")
+        self.assertEqual((code, out), (exit_codes.REFUSED, ""))
+        self.assertIn("cluster 'alpha' has no version 3", err)
+        code, out, err = self.command("--version", "3", "--json")
+        self.assertEqual((code, err), (exit_codes.REFUSED, ""))
+        self.assertEqual(
+            assert_contract("haprion-objects", out)["error"]["code"], "no_such_version"
+        )
+        for argv in (("--version",), ("--version", "one"), ("--show", "shop", "--version", "1")):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as stopped:
+                self.command(*argv)
+            self.assertEqual(stopped.exception.code, exit_codes.USAGE)
+
+    def test_a_helper_that_failed_is_said_for_one_object_too(self) -> None:
+        """It used to leave with the helper's code and not a word."""
+
+        self.two_versions()
+        self.git("checkout", "-q", "--detach")
+        code, out, err = self.command("--show", "shop")
+        self.assertEqual((code, out), (exit_codes.REFUSED, ""))
+        self.assertIn("not on a branch", err)
 
 
 def answer(**result: object) -> subprocess.CompletedProcess[str]:

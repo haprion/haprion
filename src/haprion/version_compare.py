@@ -30,6 +30,7 @@ from haprion.managed_network import location as network_location
 from haprion.managed_publish import MAPS_PREFIX, PLACEHOLDER, PROXY_PREFIX, WAF_PREFIX
 from haprion.repo_snapshot import SNAPSHOT_PREFIXES
 from haprion.version_diff import COMMIT, FileChange
+from haprion.version_history import version_numbers
 
 NO_RENAMES = "--no-renames"
 RULE_SET_PREFIX = f"{WAF_PREFIX}crs/"
@@ -102,13 +103,6 @@ class Comparison:
             "files": [change.as_dict() for change in self.files],
             "truncated": self.truncated,
         }
-
-
-def _numbers(repo: Path) -> dict[str, int]:
-    """Every version's number by its commit, counted as `version_history` counts them."""
-
-    listing = _git(repo, "rev-list", "--first-parent", "--reverse", "HEAD").decode().split()
-    return {commit: number for number, commit in enumerate(listing, start=1)}
 
 
 def _touched(repo: Path, older: str, newer: str, numbers: Mapping[str, int]) -> dict[str, int]:
@@ -212,7 +206,7 @@ def compare(repo: Path, base: str, commit: str) -> Comparison:
 
     if not COMMIT.fullmatch(base) or not COMMIT.fullmatch(commit):
         raise ValueError("a version is named by its full commit hash")
-    numbers = _numbers(repo)
+    numbers = version_numbers(repo)
     for wanted in (base, commit):
         if wanted not in numbers:
             raise NotAVersion(f"{wanted[:12]} is not a version of this cluster")

@@ -5,6 +5,7 @@ cluster's objects look like as written. The listing names them; `--show <name>`
 prints one document exactly as it is stored, so it can be piped, diffed or
 copied without going through a browser; `--advanced <name>` prints where each
 line of its advanced config goes, as the interface's *Check* does (Fas 17);
+`--version <version>` asks all of it of an earlier version instead of the newest;
 `--path <name> <path>` says which route a request path takes and what the
 server is given, as *Test a path* on the object's page does (B496, 7).
 `apply` and `remove` set them from the terminal (`objects_apply`, Fas 23).
@@ -16,50 +17,87 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, TextIO
 
 from haprion import exit_codes
 from haprion.cli import objects_apply
-from haprion.cli.caller import config_path, helper_refusal, usage, without_answer
-from haprion.envelope import new_request_id
+from haprion.cli.caller import (
+    CallerError,
+    config_path,
+    helper_refusal,
+    looked_up,
+    usage,
+    without_answer,
+)
+from haprion.digits import is_digits
+from haprion.envelope import Message, envelope, new_request_id
 from haprion.git_command import GitError
 from haprion.helper_protocol import write_document
 from haprion.path_test import PathRefused
 from haprion.path_test import answer as path_answer
 from haprion.proxy_model import ModelError, advanced_placement
-from haprion.version_history import count_versions
+from haprion.repo_health import describe_problem, is_repo_root
+from haprion.version_history import count_versions, version_commit
 
 OPERATION = "objects"
 HELPER = "/opt/haprion/current/bin/haprion-objects-helper"
 SUDO = "/usr/bin/sudo"
 USAGE = (
     "Usage:\n"
-    "  haprion-objects -c <cluster> [--show <name> | --advanced <name> | --json]\n"
-    "  haprion-objects -c <cluster> --path <name> <path>\n"
+    "  haprion-objects -c <cluster> [--version <version>] [--show <name> | --advanced <name> | --json]\n"
+    "  haprion-objects -c <cluster> [--version <version>] --path <name> <path>\n"
     "  haprion-objects apply -c <cluster> <file|dir>... [--prune] [--check] [-m <comment>]\n"
     "                        [--allow-certificate-mismatch] [--json]\n"
     "  haprion-objects remove -c <cluster> <name>... [--check] [-m <comment>] [--json]\n"
 )
 
-type RunHelper = Callable[[str, str], subprocess.CompletedProcess[str]]
+#
+# The cluster and the request ID, and `commit` when a version is asked for.
+#
+type RunHelper = Callable[..., subprocess.CompletedProcess[str]]
+
+
+@dataclass(frozen=True, slots=True)
+class Asked:
+    """What the command line asks of the listing."""
+
+    cluster: str
+    version: int | None = None
+    json_mode: bool = False
+    show: str | None = None
+    advanced: bool = False
+    path: str | None = None
 
 
 def run_objects_helper(
-    cluster_id: str, request_id: str, *, unchanged_since: str | None = None
+    cluster_id: str,
+    request_id: str,
+    *,
+    unchanged_since: str | None = None,
+    commit: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Ask the root helper for the stored objects of one cluster.
 
     `unchanged_since` is the fingerprint of a listing the caller holds; the
     helper then answers `unchanged` instead of the listing when it still
     stands. This command never sends it - it always wants the objects.
+    `commit` is the version to read them at; without it, the newest.
     """
+
+    parameters: dict[str, str] = {}
+    if unchanged_since is not None:
+        parameters["unchanged_since"] = unchanged_since
+    if commit is not None:
+        parameters["commit"] = commit
 
     request = {
         "schema_version": 1,
         "operation": OPERATION,
         "cluster": cluster_id,
         "request_id": request_id,
-        "parameters": {} if unchanged_since is None else {"unchanged_since": unchanged_since},
+        "parameters": parameters,
     }
     return subprocess.run(  # noqa: S603 - fixed helper path, no caller argv
         [SUDO, "-n", HELPER],
@@ -70,22 +108,43 @@ def run_objects_helper(
     )
 
 
-def _parse(argv: list[str]) -> tuple[str, bool, str | None, bool, str | None]:
-    """Cluster, `--json`, the object named, whether its advanced config is asked for, and a path."""
-
+def _parse(argv: list[str]) -> Asked:
     if len(argv) < 2 or argv[0] not in ("-c", "--cluster"):
         usage(USAGE)
     cluster = argv[1]
     rest = argv[2:]
+    version: int | None = None
+    if rest and rest[0] == "--version":
+        if len(rest) < 2 or not is_digits(rest[1]):
+            usage(USAGE)
+        version, rest = int(rest[1]), rest[2:]
     if not rest:
-        return cluster, False, None, False, None
+        return Asked(cluster, version)
     if rest == ["--json"]:
-        return cluster, True, None, False, None
+        return Asked(cluster, version, json_mode=True)
     if len(rest) == 2 and rest[0] in ("--show", "--advanced"):
-        return cluster, False, rest[1], rest[0] == "--advanced", None
+        return Asked(cluster, version, show=rest[1], advanced=rest[0] == "--advanced")
     if len(rest) == 3 and rest[0] == "--path":
-        return cluster, False, rest[1], False, rest[2]
+        return Asked(cluster, version, show=rest[1], path=rest[2])
     usage(USAGE)
+
+
+def _commit_of(asked: Asked, version: int, writer: TextIO) -> str:
+    """The commit a version number names, read as the person running this.
+
+    As `haprion-list --diff` reads it; the helper then asks for itself whether
+    it is one of the cluster's versions.
+    """
+
+    repo: Path = looked_up(
+        config_path, asked.cluster, operation=OPERATION, json_mode=asked.json_mode, writer=writer
+    )
+    if not is_repo_root(repo):
+        raise CallerError(describe_problem(asked.cluster, repo), exit_code=exit_codes.UNAVAILABLE)
+    commit = version_commit(repo, version)
+    if commit is None:
+        raise CallerError(f"cluster '{asked.cluster}' has no version {version}.")
+    return commit
 
 
 def _result(document: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -160,73 +219,71 @@ def _render(document: Mapping[str, Any], writer: TextIO) -> None:
         )
 
 
-def _not_stored(document: Mapping[str, Any], name: str, errors: TextIO) -> int:
+def _not_stored(asked: Asked, errors: TextIO) -> int:
+    at = "" if asked.version is None else f" --version {asked.version}"
+    where = "this cluster stores" if asked.version is None else f"version {asked.version} has"
     errors.write(
-        f"ERROR: this cluster stores no object named {name}; "
-        f"the ones it has are listed by haprion-objects -c {document.get('cluster')}\n"
+        f"ERROR: {where} no object named {asked.show}; "
+        f"the ones it has are listed by haprion-objects -c {asked.cluster}{at}\n"
     )
     return exit_codes.NOT_FOUND
 
 
-def _show(document: Mapping[str, Any], name: str, writer: TextIO, errors: TextIO) -> int:
-    for entry in _entries(document):
-        if entry.get("name") != name:
-            continue
-        writer.write(str(entry.get("document", "")))
-        return 0
-    return _not_stored(document, name, errors)
-
-
-def _advanced(document: Mapping[str, Any], name: str, writer: TextIO, errors: TextIO) -> int:
+def _advanced(name: str, document: str, writer: TextIO, errors: TextIO) -> int:
     """Each line of the object's text, what became of it, and where it went.
 
     Exit 65 when a line is refused, since the object then cannot be published;
     the same refusals `load_proxy` makes, from the same placement.
     """
 
-    for entry in _entries(document):
-        if entry.get("name") != name:
+    try:
+        placement = advanced_placement(name, document.encode())
+    except ModelError as exc:
+        errors.write(f"ERROR: {exc}\n")
+        return exit_codes.REFUSED
+    if placement is None:
+        writer.write(f"{name} has no advanced config.\n")
+        return 0
+    writer.write("LINE  FATE     WHERE                 TEXT\n")
+    for line in placement.lines:
+        if not line.text:
             continue
-        try:
-            placement = advanced_placement(name, str(entry.get("document", "")).encode())
-        except ModelError as exc:
-            errors.write(f"ERROR: {exc}\n")
-            return exit_codes.REFUSED
-        if placement is None:
-            writer.write(f"{name} has no advanced config.\n")
-            return 0
-        writer.write("LINE  FATE     WHERE                 TEXT\n")
-        for line in placement.lines:
-            if not line.text:
-                continue
-            writer.write(f"{line.number:>4}  {line.fate:<8} {line.where or '-':<21} {line.text}\n")
-            if line.reason and line.fate != "placed":
-                writer.write(f"{'':>15}{line.reason}\n")
-        return exit_codes.REFUSED if placement.refused else 0
-    return _not_stored(document, name, errors)
+        writer.write(f"{line.number:>4}  {line.fate:<8} {line.where or '-':<21} {line.text}\n")
+        if line.reason and line.fate != "placed":
+            writer.write(f"{'':>15}{line.reason}\n")
+    return exit_codes.REFUSED if placement.refused else 0
 
 
-def _path(
-    document: Mapping[str, Any], name: str, target: str, writer: TextIO, errors: TextIO
-) -> int:
+def _path(name: str, document: str, target: str, writer: TextIO, errors: TextIO) -> int:
     """Which route `target` takes on the stored object, as *Test a path* says it.
 
     Exit 65 when the path or the object cannot take the question.
     """
 
-    for entry in _entries(document):
-        if entry.get("name") != name:
-            continue
-        try:
-            found = path_answer(name, str(entry.get("document", "")), target)
-        except PathRefused as exc:
-            errors.write(f"ERROR: {exc}\n")
-            return exit_codes.REFUSED
-        writer.write(found.sentence + "\n")
-        for note in found.notes:
-            writer.write(f"Note: {note}.\n")
-        return 0
-    return _not_stored(document, name, errors)
+    try:
+        found = path_answer(name, document, target)
+    except PathRefused as exc:
+        errors.write(f"ERROR: {exc}\n")
+        return exit_codes.REFUSED
+    writer.write(found.sentence + "\n")
+    for note in found.notes:
+        writer.write(f"Note: {note}.\n")
+    return 0
+
+
+def _one_object(
+    asked: Asked, name: str, document: Mapping[str, Any], writer: TextIO, errors: TextIO
+) -> int:
+    entry = next((e for e in _entries(document) if e.get("name") == name), None)
+    if entry is None:
+        return _not_stored(asked, errors)
+    text = str(entry.get("document", ""))
+    if asked.path is not None:
+        return _path(name, text, asked.path, writer, errors)
+    if asked.advanced:
+        return _advanced(name, text, writer, errors)
+    writer.write(text)
+    return 0
 
 
 def main(
@@ -249,8 +306,32 @@ def main(
             stream_err=errors,
             **({} if run_publish is None else {"run_publish": run_publish}),
         )
-    cluster_id, json_mode, show, advanced, target = _parse(argv)
-    completed = run_helper(cluster_id, new_request_id())
+    asked = _parse(argv)
+    cluster_id, json_mode = asked.cluster, asked.json_mode
+    at: dict[str, str] = {}
+    if asked.version is not None:
+        try:
+            at = {"commit": _commit_of(asked, asked.version, writer)}
+        except (CallerError, GitError) as exc:
+            if json_mode:
+                missing = exc.exit_code == exit_codes.REFUSED and isinstance(exc, CallerError)
+                return write_document(
+                    writer,
+                    envelope(
+                        operation=OPERATION,
+                        outcome="failed",
+                        cluster=cluster_id,
+                        result=None,
+                        error=Message(
+                            code="no_such_version" if missing else "objects_unavailable",
+                            message=str(exc),
+                        ),
+                    ),
+                    exc.exit_code,
+                )
+            errors.write(f"ERROR: {exc}\n")
+            return exc.exit_code
+    completed = run_helper(cluster_id, new_request_id(), **at)
 
     try:
         document = json.loads(completed.stdout)
@@ -268,12 +349,8 @@ def main(
     if json_mode:
         return write_document(writer, document, completed.returncode)
     try:
-        if show is not None and target is not None:
-            return completed.returncode or _path(document, show, target, writer, errors)
-        if show is not None and advanced:
-            return completed.returncode or _advanced(document, show, writer, errors)
-        if show is not None:
-            return completed.returncode or _show(document, show, writer, errors)
+        if asked.show is not None:
+            return _one_object(asked, asked.show, document, writer, errors) or completed.returncode
         _render(document, writer)
     except ValueError as exc:
         errors.write(f"ERROR: {exc}\n")

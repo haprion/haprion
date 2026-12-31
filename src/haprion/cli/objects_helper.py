@@ -11,6 +11,11 @@ Inventory says what a node is serving, so it reads the commit the RELEASE stamp
 names. This is the base an edit is made against, and a publish checks its
 snapshot against HEAD - so a draft that recorded anything else would be
 comparing itself to a commit nobody is going to publish onto.
+
+`parameters.commit` asks for the objects of one earlier version instead, as
+that version had them: what a node still running it serves. Only a commit that
+is one of the cluster's versions is read, and one that cannot be is a failure
+with its reason, never the head's objects in its place.
 """
 
 from __future__ import annotations
@@ -23,7 +28,14 @@ from pathlib import Path
 from typing import BinaryIO, TextIO
 
 from haprion import crs, exit_codes, geo
-from haprion.config import DEFAULT_POLICY_PATH, ConfigError, load_policy, load_runtime_config
+from haprion.config import (
+    DEFAULT_POLICY_PATH,
+    Cluster,
+    ConfigError,
+    Network,
+    load_policy,
+    load_runtime_config,
+)
 from haprion.envelope import Message, envelope
 from haprion.git_command import GitError
 from haprion.helper_protocol import (
@@ -35,8 +47,12 @@ from haprion.helper_protocol import (
     write_document,
     write_failure,
 )
+from haprion.managed_network import load_document
+from haprion.managed_network import location as network_location
 from haprion.objects import ObjectsError, fingerprint, objects_result, unchanged_result
 from haprion.repo_snapshot import PublishError, first_parent, read_tree_files, resolve_head
+from haprion.version_diff import COMMIT
+from haprion.version_history import version_numbers
 
 OPERATION = "objects"
 #
@@ -44,12 +60,26 @@ OPERATION = "objects"
 # caller already holds. When it still matches, the answer says so instead of
 # reading the tree and parsing every document again.
 #
-PARAMETERS: frozenset[str] = frozenset({"unchanged_since"})
+# `commit`: one of the cluster's versions, by its full hash, instead of the head.
+#
+PARAMETERS: frozenset[str] = frozenset({"unchanged_since", "commit"})
 FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 
 type ReadTree = Callable[[Path, str], Mapping[str, bytes]]
 type ResolveHead = Callable[[Path], tuple[str, str]]
 type ResolveParent = Callable[[Path, str], str | None]
+type Versions = Callable[[Path], Mapping[str, int]]
+
+
+def _network_at(cluster: Cluster, files: Mapping[str, bytes], commit: str) -> Network:
+    """The network description a version was published with, never today's."""
+
+    document = files.get(network_location())
+    if document is None:
+        return cluster.registered_network()
+    return load_document(
+        document, ownership_vip=cluster.vip, location=f"{commit[:12]}:{network_location()}"
+    )
 
 
 def main(
@@ -64,6 +94,7 @@ def main(
     tree_reader: ReadTree = read_tree_files,
     head_resolver: ResolveHead = resolve_head,
     parent_resolver: ResolveParent = first_parent,
+    versions: Versions = version_numbers,
     waf_versions: Callable[[], Mapping[str, str | None]] = crs.manager_versions,
 ) -> int:
     argv = sys.argv[1:] if argv is None else argv
@@ -92,6 +123,13 @@ def main(
     known = request.parameters.get("unchanged_since")
     if known is not None and (not isinstance(known, str) or not FINGERPRINT.fullmatch(known)):
         message = "parameters.unchanged_since must be a listing fingerprint"
+        errors.write(f"ERROR: {message}\n")
+        return write_bad_input(writer, OPERATION, request, message)
+    commit = request.parameters.get("commit")
+    if commit is not None and (
+        known is not None or not isinstance(commit, str) or not COMMIT.fullmatch(commit)
+    ):
+        message = "parameters.commit must be a full commit hash, without unchanged_since"
         errors.write(f"ERROR: {message}\n")
         return write_bad_input(writer, OPERATION, request, message)
 
@@ -132,17 +170,32 @@ def main(
     # why; it is no reason to withhold the objects themselves.
     #
     warnings: tuple[Message, ...] = ()
-    try:
-        network = cluster.network()
-    except ConfigError as exc:
-        network = None
-        warnings = (Message(code="network_unreadable", message=str(exc)[:1024]),)
+    network: Network | None = None
+
+    def network_of(read: Callable[[], Network]) -> Network | None:
+        nonlocal warnings
+        try:
+            return read()
+        except ConfigError as exc:
+            warnings = (Message(code="network_unreadable", message=str(exc)[:1024]),)
+            return None
 
     repo = Path(cluster.config_path)
+    registered = cluster.registered_network()
     stamp = geo.database_stamp()
     waf = waf_versions()
     try:
-        _, head = head_resolver(repo)
+        if commit is None:
+            _, head = head_resolver(repo)
+            network = network_of(cluster.network)
+        else:
+            if commit not in versions(repo):
+                return fail(
+                    "no_such_version",
+                    f"{commit[:12]} is not one of the cluster's versions",
+                    exit_codes.REFUSED,
+                )
+            head = commit
         if known is not None and known == fingerprint(head, network, stamp, waf):
             result = unchanged_result(head, network, geo_stamp=stamp, waf=waf)
         else:
@@ -155,13 +208,17 @@ def main(
                 parent = parent_resolver(repo, head)
             except GitError:
                 parent = None
+            files = tree_reader(repo, head)
+            if commit is not None:
+                network = network_of(lambda: _network_at(cluster, files, head))
             result = objects_result(
-                tree_reader(repo, head),
+                files,
                 head,
                 network=network,
                 geo_stamp=stamp,
                 waf=waf,
                 parent=parent,
+                registered=registered,
             )
     except PublishError as exc:
         return fail("objects_unavailable", str(exc), exc.exit_code)

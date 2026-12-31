@@ -16,7 +16,7 @@
     {% if row.band %}{% call piece('band', row.band_href, 'panel-band is-' ~ row.band ~ changed(row.band_change), row.band_title) %}{{ row.band_said }}{% endcall %}{% endif %}
     {% for module in row.modules %}{% if module.applies %}{% call piece(module.key, module.href, 'panel-module is-' ~ module.look ~ changed(module.change), module.title ~ ': ' ~ module.said) %}{% if module.look == 'accepted' %}<span aria-hidden="true">✓</span><span class="visually-hidden">{{ module.title }}: {{ module.summary }}</span>{% elif module.near %}<span class="panel-near">{{ module.near }}</span><span class="panel-far">{{ module.far }}</span>{% else %}<span class="visually-hidden">{{ module.title }}: {{ module.summary }}</span>{% endif %}{{ mark(module.mark) }}{% endcall %}{% else %}<span class="panel-blank"></span>{% endif %}{% endfor %}
   </div>
-  <div class="panel-right"><i class="panel-jack" aria-hidden="true"></i>{% call piece('backend', row.backend_href, 'panel-tape' ~ changed(row.backend_change), row.backend) %}<span>{{ row.backend }}</span>{% if row.more %}<em>+{{ row.more }}</em>{% endif %}{% endcall %}<span class="panel-lamps" data-panel-live="lamps" data-servers="{{ row.lights.servers }}">{{ lamps(row.lights, row.mark('backend')) }}</span>{% if row.advanced %}<span class="panel-tag is-advanced" title="{{ row.advanced }}">advanced</span>{% endif %}{% for node in row.differs %}<span class="panel-tag is-differs" title="{{ node }} runs another version of this proxy">{{ node }} differs</span>{% endfor %}{% if row.change == 'draft' %}<span class="panel-tag is-draft" title="Saved by nobody yet, so it does not go out{% if row.by %} · {{ row.by }}{% endif %}">draft</span>{% endif %}{% if row.why %}<span class="panel-why" title="{{ row.why }}">{{ row.why }}</span>{% endif %}</div>
+  <div class="panel-right"><i class="panel-jack" aria-hidden="true"></i>{% call piece('backend', row.backend_href, 'panel-tape' ~ changed(row.backend_change), row.backend) %}<span>{{ row.backend }}</span>{% if row.more %}<em>+{{ row.more }}</em>{% endif %}{% endcall %}<span class="panel-lamps" data-panel-live="lamps" data-servers="{{ row.lights.servers }}">{{ lamps(row.lights, row.mark('backend')) }}</span>{% if row.advanced %}<span class="panel-tag is-advanced" title="{{ row.advanced }}">advanced</span>{% endif %}{% if row.differs %}<span class="panel-tag is-differs" title="{% for node in row.differs %}{{ node }} runs another version of this proxy{% if not loop.last %}&#10;{% endif %}{% endfor %}">differs</span>{% endif %}{% if row.change == 'draft' %}<span class="panel-tag is-draft" title="Saved by nobody yet, so it does not go out{% if row.by %} · {{ row.by }}{% endif %}">draft</span>{% endif %}{% if row.why %}<span class="panel-why" title="{{ row.why }}">{{ row.why }}</span>{% endif %}</div>
 </div>
 {% endmacro %}
 {% block content %}
@@ -64,6 +64,8 @@
         {% if rack.pages > 1 %}<p class="panel-pager">{% if rack.page > 1 %}<a class="panel-button" href="{{ asked.paged(rack.cluster, rack.page - 1) }}">Previous</a>{% endif %}<span>{{ (rack.page - 1) * proxy_page_size + 1 }}–{{ [rack.page * proxy_page_size, rack.matching] | min }} of {{ rack.matching }}</span>{% if rack.page < rack.pages %}<a class="panel-button" href="{{ asked.paged(rack.cluster, rack.page + 1) }}">Next page</a>{% endif %}</p>{% endif %}
       </div>
     </section>
+    {% else %}
+    <div data-panel-none>{% include "_no-clusters.html" %}</div>
     {% endfor %}
   </div>
 

@@ -1,0 +1,152 @@
+"""Which of the two ways of working the reader has chosen, and the way between them (B641).
+
+The choice is remembered as the theme is, in a cookie anybody can write: it is
+matched against the views that exist. The address a change leads to comes in
+the request, so it is read as the panel reads its own and written anew.
+"""
+
+from __future__ import annotations
+
+import re
+from html import unescape
+from typing import Any
+
+from haprion_ui import view_choice
+from tests.test_login import PASSWORD
+from tests.test_panel import PanelTestCase, words
+
+
+class TheChoice(PanelTestCase):
+    def chosen(self, view: str, **how: Any) -> Any:
+        client = self.open(**how)
+        client.cookies.set(view_choice.COOKIE, view, domain="manager.example.com", path="/")
+        return client
+
+    def menu(self, html: str) -> list[tuple[str, str]]:
+        nav = html.partition('class="primary-nav"')[2].partition("</nav>")[0]
+        return [
+            (href, words(rest))
+            for href, rest in re.findall(r'<a class="[^"]*" href="([^"]+)"[^>]*>(.*?)</a>', nav)
+        ]
+
+    def button(self, html: str) -> tuple[str, str]:
+        found = re.search(r'<a class="[^"]*view-button[^"]*" href="([^"]+)"[^>]*>(.*?)</a>', html)
+        self.assertIsNotNone(found)
+        return (unescape(found.group(1)), words(found.group(2))) if found else ("", "")
+
+    def test_the_choice_is_made_by_the_button_and_kept(self) -> None:
+        client = self.open()
+        answer = client.get("/view/panel?to=/panel/alpha/shop?time=next", follow_redirects=False)
+        self.assertEqual(
+            (answer.status_code, answer.headers["location"]), (303, "/panel/alpha/shop?time=next")
+        )
+        said = answer.headers["set-cookie"]
+        for part in (f"{view_choice.COOKIE}=panel", "Max-Age=31536000", "Path=/", "SameSite=lax"):
+            self.assertIn(part, said)
+        answer = client.get("/view/classic?to=/panel/alpha/shop", follow_redirects=False)
+        self.assertEqual(answer.headers["location"], "/proxies/alpha/shop")
+        self.assertIn(f"{view_choice.COOKIE}=classic", answer.headers["set-cookie"])
+        self.assertEqual(
+            client.get("/view/classic?to=/panel", follow_redirects=False).headers["location"], "/"
+        )
+
+    def test_a_change_leads_nowhere_but_to_the_two_views(self) -> None:
+        client = self.open()
+        for to in ("", "https://example.net/", "//example.net", "/settings", "/panel/a/b/c"):
+            for view, home in (("panel", "/panel"), ("classic", "/")):
+                answer = client.get(f"/view/{view}", params={"to": to}, follow_redirects=False)
+                self.assertEqual((answer.status_code, answer.headers["location"]), (303, home), to)
+        self.assertEqual(client.get("/view/other").status_code, 404)
+        for view in ("panel", "other"):
+            answer = self.client().get(f"/view/{view}", follow_redirects=False)
+            self.assertEqual(answer.headers["location"], "/login")
+            self.assertNotIn(view_choice.COOKIE, answer.headers.get("set-cookie", ""))
+
+    def test_the_menu_begins_with_the_view_that_is_chosen(self) -> None:
+        classic = self.open().get("/").text
+        self.assertEqual(self.menu(classic)[0], ("/", "Dashboard"))
+        self.assertIn('class="brand" href="/"', classic)
+        chosen = self.chosen("panel").get("/history").text
+        self.assertEqual(self.menu(chosen)[0], ("/panel", "Panel"))
+        self.assertIn('class="brand" href="/panel"', chosen)
+        self.assertEqual(self.menu(chosen)[1:], self.menu(classic)[1:])
+        #
+        # The panel opened by its address, by somebody who has not chosen it.
+        #
+        page = self.page()
+        self.assertEqual(self.menu(page)[0], ("/panel", "Panel"))
+        self.assertIn('href="/panel" aria-current="page"', page)
+
+    def test_a_value_that_is_no_view_is_the_classic_one(self) -> None:
+        for value in ("PANEL", "other", "panel2", "%22%3E%3Cb%3E"):
+            html = self.chosen(value).get("/").text
+            self.assertEqual(self.menu(html)[0], ("/", "Dashboard"), value)
+
+    def test_the_button_leads_to_the_same_proxy_in_the_other_view(self) -> None:
+        client = self.open()
+        for path, to in (
+            ("/", "/panel"),
+            ("/history", "/panel"),
+            ("/proxies", "/panel"),
+            ("/proxies/review", "/panel"),
+            ("/proxies/alpha/new", "/panel"),
+            ("/proxies/alpha/shop/edit", "/panel/alpha/shop"),
+            ("/proxies/alpha/shop/remove", "/panel/alpha/shop"),
+            (
+                "/proxies/alpha/shop/edit?back=/panel/alpha/shop%3Ftime%3Dnext",
+                "/panel/alpha/shop?time=next",
+            ),
+        ):
+            href, label = self.button(client.get(path).text)
+            self.assertEqual(label, "Panel view", path)
+            self.assertEqual(client.get(href, follow_redirects=False).headers["location"], to, path)
+        for path, to in (
+            ("/panel?time=next&q=a", "/"),
+            ("/panel/alpha/shop", "/proxies/alpha/shop"),
+        ):
+            href, label = self.button(client.get(path).text)
+            self.assertEqual(label, "Classic view", path)
+            self.assertEqual(client.get(href, follow_redirects=False).headers["location"], to, path)
+        self.assertEqual(self.button(self.page(role="reader"))[1], "Classic view")
+
+    def test_an_address_that_is_typed_opens_the_view_that_is_chosen(self) -> None:
+        def location(client: Any, path: str, site: str | None) -> str:
+            headers = {} if site is None else {"sec-fetch-site": site}
+            answer = client.get(path, headers=headers, follow_redirects=False)
+            return str(answer.headers.get("location", answer.status_code))
+
+        client = self.chosen("panel")
+        self.assertEqual(location(client, "/", "none"), "/panel")
+        #
+        # A link in Haprion to the dashboard leads there.
+        #
+        self.assertEqual(location(client, "/", "same-origin"), "200")
+        self.assertEqual(location(client, "/", None), "200")
+        self.assertEqual(location(client, "/?narrow=1", "none"), "200")
+        self.assertEqual(location(self.open(), "/", "none"), "200")
+
+    def test_a_panel_without_clusters_leads_to_the_first_one(self) -> None:
+        self.world.clusters.clear()
+        html = self.chosen("panel").get("/panel").text
+        self.assertIn("No clusters configured", html)
+        self.assertIn('href="/first-cluster"', html)
+        self.assertNotIn('href="/first-cluster"', self.page(role="reader"))
+
+    def test_a_sign_in_leads_to_the_view_that_is_chosen(self) -> None:
+        for view, home in (("panel", "/panel"), ("classic", "/"), ("other", "/")):
+            client = self.client()
+            client.cookies.set(view_choice.COOKIE, view, domain="manager.example.com", path="/")
+            answer = self.sign_in(client, password=PASSWORD)
+            self.assertEqual(answer.headers["location"], home)
+            answer = client.get("/login", follow_redirects=False)
+            self.assertEqual(answer.headers["location"], home)
+
+    def test_the_narrow_window_is_told_why_and_how_to_see_the_panel_anyway(self) -> None:
+        client = self.open()
+        self.assertNotIn("1200 pixels", client.get("/").text)
+        html = client.get("/?narrow=1").text
+        self.assertIn("1200 pixels", html)
+        self.assertIn("Show the panel anyway", html)
+        self.assertIn('name="haprion-classic" content="/"', self.page())
+        page = client.get("/panel/alpha/shop").text
+        self.assertIn('name="haprion-classic" content="/proxies/alpha/shop"', page)

@@ -30,6 +30,12 @@
   {# Tells the server the browser's time zone for the next request; see zone.js. #}
   <script defer src="{{ url_for('static', path='/zone.js') }}?v={{ asset_token }}"></script>
   {#
+    The two ways of working (B641). Not deferred on the panel's pages, where it
+    decides before anything is drawn whether the window has room for them.
+  #}
+  {% if classic_page is defined %}<meta name="haprion-classic" content="{{ classic_page }}">
+  {% endif %}<script{% if classic_page is not defined %} defer{% endif %} src="{{ url_for('static', path='/view.js') }}?v={{ asset_token }}"></script>
+  {#
     A page that shows a certificate job in progress follows it, so a form that
     waits for the queue is ready when the job ends, with what was typed kept
     (review 26-12-01, U2). Drawn for the pages that show the job's notice and
@@ -49,6 +55,6 @@
   #}
   <a class="skip-link" href="#content">Skip to content</a>
   {% block chrome %}{% endblock %}
-  <main id="content" tabindex="-1" class="{% block main_class %}page{% endblock %}">{% block content %}{% endblock %}</main>
+  <main id="content" tabindex="-1" class="{% block main_class %}page{% endblock %}">{% block notice %}{% endblock %}{% block content %}{% endblock %}</main>
 </body>
 </html>

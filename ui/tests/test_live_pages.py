@@ -27,6 +27,7 @@ NEED_NO_LISTENER = {
     # Run once for the document, before the page is drawn; touch nothing in <main>.
     "theme.js": "wires the document's own toggle, which is not in <main>",
     "zone.js": "sets a cookie, wires nothing",
+    "view.js": "delegated from the document",
     # One listener on the document, so elements drawn later answer without being wired.
     "proxy-rows.js": "delegated from the document",
     "dialogs.js": "delegated from the document",

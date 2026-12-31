@@ -149,7 +149,7 @@ class WhatRunsNow(PanelTestCase):
         shop = self.rows(html)["shop"]
         self.assertNotIn("200 / 10s", shop)
         self.assertEqual(self.lamps(shop), ["up"])
-        self.assertIn("node-b differs", words(shop))
+        self.assertIn('title="node-b runs another version of this proxy">differs<', shop)
         self.assertNotIn("differs", self.rows(html)["docs"])
 
     def test_a_version_that_was_not_read_is_never_replaced_by_the_newest(self) -> None:
@@ -621,7 +621,6 @@ class OneProxyOpen(PanelTestCase):
             self.proxy(query="?time=next", role="reader"),
             self.proxy(query="?time=next", writes=False),
         ):
-            self.assertEqual(tools(html)[0], "Classic view")
             self.assertNotIn("Remove", tools(html))
             self.assertNotIn("/edit", html)
             self.assertNotIn("/remove", html)

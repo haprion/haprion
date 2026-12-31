@@ -45,6 +45,7 @@ from haprion_ui import (
     search_index,
     setting_changes,
     traffic_summary,
+    view_choice,
 )
 from haprion_ui import version_changes as version_changes_view
 from haprion_ui.access import (
@@ -115,6 +116,8 @@ def index(request: Request) -> Response:
     session = current_session(request)
     if session is None:
         return RedirectResponse("/login", status_code=303)
+    if view_choice.typed(request) and view_choice.chosen(request) == view_choice.PANEL:
+        return RedirectResponse("/panel", status_code=303)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
     clusters, status_rows = read_source(request, config, STATUS_SOURCE)
     _, network_rows = read_source(request, config, NETWORK_SOURCE)

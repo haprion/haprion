@@ -24,6 +24,7 @@ from haprion_ui import (
     panel,
     proxies,
     traffic_summary,
+    view_choice,
 )
 from haprion_ui.access import config_of, current_session
 from haprion_ui.config import Config
@@ -226,6 +227,24 @@ def panel_page(request: Request) -> Response:
     return _page(request)
 
 
+@router.get("/view/{view}")
+def change_view(request: Request, view: str) -> Response:
+    """To the other view, of the same thing, and that is the one chosen from here on."""
+
+    config = config_of(request)
+    if current_session(request) is None:
+        return RedirectResponse("/login", status_code=303)
+    if view not in view_choice.VIEWS:
+        raise HTTPException(status_code=404)
+    there = panel.back_to(request.query_params.get("to", "")) or panel.Asked()
+    response = RedirectResponse(
+        there.address if view == view_choice.PANEL else view_choice.classic_of(there),
+        status_code=303,
+    )
+    view_choice.remember(response, view, secure=config.session.cookie_secure)
+    return response
+
+
 @router.get("/panel/{cluster}/{name}", response_class=HTMLResponse)
 def panel_proxy(request: Request, cluster: str, name: str) -> Response:
     """One proxy, open: its cable at full length. The panel's filter and place stay in the address."""
@@ -250,10 +269,10 @@ def _tools(
     changes = asked.next and editable and stored
     back = urlencode({"back": asked.leads_back(cluster, name)})
     #
-    # What *Now* and *Next* both have comes first: nothing moves between them.
+    # What *Now* and *Next* both have comes first: nothing moves between them. The classic view
+    # is the header's button.
     #
     found = (
-        (True, "Classic view", page),
         (logs, "Traffic log", f"/logs?{urlencode(where)}"),
         (
             logs and site and protected,
@@ -367,6 +386,7 @@ def _page(request: Request, open_: tuple[str, str] | None = None) -> Response:
             "editable": editable,
             "csrf_token": auth.csrf_token(token),
             "section": "panel",
+            "classic_page": view_choice.classic_of(asked),
             "demo_fixture": config.demo_fixture,
         },
     )

@@ -128,6 +128,9 @@
 
   const MEMORY = "haprion-panel";
   const PLACE = "haprion-panel-place";
+  // Read by view.js as an address, and not as a record.
+  const LAST = "haprion-panel-last";
+  const WRITTEN = "haprion-panel-written";
   const stored = (key) => {
     try {
       return JSON.parse(window.sessionStorage.getItem(key)) || {};
@@ -197,18 +200,50 @@
     const rows = rowsIn(rack);
     const names = rows.map((row) => row.dataset.panelRow);
     const same = before.listing === listing();
-    const changed = rows
-      .filter(({ dataset }) => before.rows[dataset.panelRow] && before.rows[dataset.panelRow] !== dataset.settings && !("mine" in dataset))
-      .map(({ dataset }) => (dataset.by ? `${dataset.panelRow} (${dataset.by})` : dataset.panelRow));
+    const other = rows.filter(
+      ({ dataset }) => before.rows[dataset.panelRow] && before.rows[dataset.panelRow] !== dataset.settings && !("mine" in dataset),
+    );
+    const called = ({ dataset }) => (dataset.by ? `${dataset.panelRow} (${dataset.by})` : dataset.panelRow);
+    const changed = other.filter((row) => !("gone" in row.dataset)).map(called);
+    const removed = other.filter((row) => "gone" in row.dataset).map(called);
     const gone = same ? before.names.filter((name) => !names.includes(name)) : [];
     const come = same ? names.filter((name) => !before.names.includes(name)) : [];
     const filtered = Boolean(document.querySelector("[data-panel-clear]:not([hidden])"));
     const parts = [
       changed.length ? `changed: ${named(changed)}` : "",
+      removed.length ? `removed: ${named(removed)}` : "",
       gone.length ? `${filtered ? "no longer matches the filter" : "no longer there"}: ${named(gone)}` : "",
       come.length ? `${filtered ? "now matches the filter" : "new"}: ${named(come)}` : "",
     ].filter(Boolean);
     if (parts.length) lines.set("since", parts.join(" · "));
+  };
+
+  //
+  // The page as it is left: what the way back from the classic view leads to,
+  // and what is written under the proxy but not asked yet.
+  //
+  const leave = () => {
+    const open = page().dataset.open;
+    const here = new URL(window.location.href);
+    ["alarm", "at"].forEach((name) => here.searchParams.delete(name));
+    if (!open) {
+      const placed = tops();
+      store(PLACE, { listing: listing(), tops: placed });
+      const edge = document.querySelector(".panel-fixed").getBoundingClientRect().bottom;
+      const first = placed.find(([, , top]) => top >= edge);
+      if (first) here.searchParams.set("at", `${first[0]}/${first[1]}`);
+    }
+    try {
+      window.sessionStorage.setItem(LAST, here.pathname + here.search);
+    } catch {
+      // As `store`.
+    }
+    const text = tried()?.elements.path.value || "";
+    store(WRITTEN, text === controls().elements.path?.value ? {} : { open, text });
+  };
+  const rewrite = () => {
+    const { open, text } = stored(WRITTEN);
+    if (text && tried() && open === page().dataset.open) tried().elements.path.value = text;
   };
 
   const tops = () =>
@@ -409,6 +444,10 @@
       ["alarms", "count", "attention", "day", "notes"].forEach((name) => swap(live(document, name), live(fresh, name)));
       window_(open);
       const box = document.querySelector("[data-panel-racks]");
+      const none = box.querySelector("[data-panel-none]");
+      const stillNone = fresh.querySelector("[data-panel-none]");
+      if (none && !stillNone) none.remove();
+      if (stillNone && !none) box.append(stillNone.cloneNode(true));
       const names = racksIn(fresh).map((rack) => rack.dataset.panelRack);
       racksIn(document).forEach((rack) => {
         if (!names.includes(rack.dataset.panelRack)) rack.remove();
@@ -609,14 +648,16 @@
   });
 
   window.addEventListener("pagehide", () => {
-    if (!page()) return;
+    if (!page() || document.documentElement.hidden) return;
     keep();
-    if (!page().dataset.open) store(PLACE, { listing: listing(), tops: tops() });
+    leave();
   });
 
   const start = () => {
-    if (!page()) return;
+    // The window is too narrow, and the classic view is on its way (view.js).
+    if (!page() || document.documentElement.hidden) return;
     land();
+    rewrite();
     racksIn(document).forEach((rack) => {
       recall(rack);
       newest.set(rack.dataset.panelRack, rack.cloneNode(true));

@@ -1,9 +1,15 @@
 {% extends "base.html" %}
+{#
+  The two ways of working (B641). `first` is where the menu and the brand begin:
+  the view chosen, or the panel where that is what is shown.
+#}
 {% block chrome %}
+{% set first = 'panel' if section == 'panel' else request | chosen_view %}
+{% set other = view_change(request) %}
 <header class="app-header">
   <div class="app-topbar">
     <div class="chrome-inner">
-      <a class="brand" href="/" aria-label="Haprion dashboard">
+      <a class="brand" href="{{ '/panel' if first == 'panel' else '/' }}"{% if first == 'panel' and section != 'panel' %} data-panel-link="/panel"{% endif %} aria-label="{{ 'Haprion panel' if first == 'panel' else 'Haprion dashboard' }}">
         <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path class="brand-mark-west" d="M11.25 0.5C10.4 6 6.8 10 0.5 12C6.8 14 10.4 18 11.25 23.5Z"></path><path class="brand-mark-east" d="M12.75 0.5C13.6 6 17.2 10 23.5 12C17.2 14 13.6 18 12.75 23.5Z"></path></svg>
         <span><strong>Haprion</strong> <small class="brand-version" title="Release {{ release_id }}">{{ release_version }}</small></span>
       </a>
@@ -12,6 +18,7 @@
       {# The header's search (B221): a plain form, so the result is a page with an address. #}
       <form class="header-search" method="get" action="/search" role="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"></circle><path d="m20 20-4.5-4.5"></path></svg><input type="search" name="q" value="{{ search_query | default('') }}" maxlength="120" placeholder="Search names and addresses" aria-label="Search proxies, addresses, certificates and nodes"></form>
       <div class="header-actions">
+        <a class="icon-button view-button" href="{{ other.href }}" data-view="{{ other.view }}"{% if other.view == 'panel' %} data-panel-link="{{ other.panel }}"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true">{% if other.view == 'panel' %}<path d="M4 5h16v14H4zM8 9v6M16 9v6M8 10c3 4 5 4 8 0"></path>{% else %}<path d="M4 5h16v14H4zM8 9h8M8 12h8M8 15h5"></path>{% endif %}</svg><span>{{ other.label }}</span></a>
         <button class="icon-button theme-toggle" type="button" data-theme-toggle aria-label="Change color theme" title="Change color theme">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"></path><circle cx="12" cy="12" r="4"></circle></svg>
           <span data-theme-label>Light</span>
@@ -21,7 +28,7 @@
     </div>
   </div>
   <nav class="primary-nav" aria-label="Primary navigation"><div class="nav-inner">
-    <a class="{{ 'active' if section == 'dashboard' else '' }}" href="/"{% if section == 'dashboard' %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 11 8-7 8 7v9H4zM9 20v-6h6v6"></path></svg>Dashboard</a>
+    {% if first == 'panel' %}<a class="{{ 'active' if section == 'panel' else '' }}" href="/panel"{% if section == 'panel' %} aria-current="page"{% else %} data-panel-link="/panel"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9v6M16 9v6M8 10c3 4 5 4 8 0"></path></svg>Panel</a>{% else %}<a class="{{ 'active' if section == 'dashboard' else '' }}" href="/"{% if section == 'dashboard' %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 11 8-7 8 7v9H4zM9 20v-6h6v6"></path></svg>Dashboard</a>{% endif %}
     <a class="{{ 'active' if section == 'history' else '' }}" href="/history"{% if section == 'history' %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 12h16M4 16h9"></path><circle cx="18" cy="16" r="2"></circle></svg>Versions</a>
     <a class="{{ 'active' if section == 'proxies' else '' }}" href="/proxies"{% if section == 'proxies' %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path></svg>Proxies</a>
     <a class="{{ 'active' if section == 'certificates' else '' }}" href="/certificates"{% if section == 'certificates' %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18H7zM9 7h6M9 11h6M9 15h4"></path></svg>Certificates</a>
@@ -35,3 +42,4 @@
   </div></nav>
 </header>
 {% endblock %}
+{% block notice %}{% if request.query_params.get('narrow') == '1' and section != 'panel' %}{% set there = view_change(request) %}<p class="preview-notice notice-with-action"><span>The panel needs a window at least 1200 pixels wide, so this is the classic view.</span><a class="secondary-button" href="{{ there.href }}" data-view="panel" data-panel-link="{{ there.panel }}">Show the panel anyway</a></p>{% endif %}{% endblock %}

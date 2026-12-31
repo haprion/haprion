@@ -72,6 +72,7 @@ HOW: dict[tuple[str, str], str] = {
     ("pages/dashboard.py", "to"): "filter",
     ("pages/dashboard.py", "view"): "choice",
     ("pages/dashboard.py", "who"): "filter",
+    ("pages/panel.py", "to"): "looked up",
     ("pages/profiles.py", "removed"): "looked up",
     ("pages/proxies.py", "blocked"): "looked up",
     ("pages/proxies.py", "discarded"): "looked up",

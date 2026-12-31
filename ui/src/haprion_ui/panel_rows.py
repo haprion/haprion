@@ -440,13 +440,18 @@ class Row:
 
     @property
     def lights(self) -> Lights:
-        return Lights(self.lamps, MOST_LAMPS)
+        tagged = self.differs or self.advanced or self.change == "draft"
+        return Lights(self.lamps, MOST_BESIDE_A_TAG if tagged else MOST_LAMPS)
 
     def mark(self, place: str) -> Mark | None:
         return next((mark for mark in self.marks if mark.place == place), None)
 
 
 MOST_LAMPS = 6
+#
+# At 1200 pixels a tag and more lamps than these do not both have room.
+#
+MOST_BESIDE_A_TAG = 3
 
 
 # - The lamps -----------------------------------------------------------------

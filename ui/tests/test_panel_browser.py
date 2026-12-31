@@ -17,7 +17,7 @@ import os
 from collections.abc import Callable
 from dataclasses import replace
 from html import escape
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from haprion_ui.templates import STATIC_DIRECTORY
 from tests import browser_policy
@@ -104,6 +104,10 @@ class PanelBrowserCase(LoginTestCase):
         #
         self.answering: Callable[[str], tuple[int, str] | None] = lambda _path: None
         self.asked: list[str] = []
+        #
+        # Every page the browser went to.
+        #
+        self.gone: list[str] = []
 
     # - The page ------------------------------------------------------------
 
@@ -111,6 +115,8 @@ class PanelBrowserCase(LoginTestCase):
         path = route.request.url.removeprefix(SITE)
         if path.startswith("/panel"):
             self.asked.append(path)
+        if route.request.is_navigation_request():
+            self.gone.append(path)
         instead = self.answering(path)
         if instead is not None:
             route.fulfill(status=instead[0], content_type="text/html", body=instead[1])
@@ -121,17 +127,17 @@ class PanelBrowserCase(LoginTestCase):
             answer = self.app.post(
                 path, content=asked.post_data_buffer, headers=sent, follow_redirects=False
             )
-            if answer.status_code == 303:
-                #
-                # The browser does not ask the test for where an answer of the
-                # test's own sends it, so it is sent there by a page.
-                #
-                there = escape(answer.headers["location"])
-                onward = f'<meta http-equiv="refresh" content="0;url={there}">'
-                route.fulfill(status=200, content_type="text/html", body=onward)
-                return
         else:
             answer = self.app.get(path, follow_redirects=False)
+        if answer.status_code == 303 and asked.is_navigation_request():
+            #
+            # The browser does not ask the test for where an answer of the
+            # test's own sends it, so it is sent there by a page.
+            #
+            there = escape(answer.headers["location"])
+            onward = f'<meta http-equiv="refresh" content="0;url={there}">'
+            route.fulfill(status=200, content_type="text/html", body=onward)
+            return
         skipped = {"content-length", "content-encoding", "transfer-encoding"}
         route.fulfill(
             status=answer.status_code,
@@ -139,7 +145,7 @@ class PanelBrowserCase(LoginTestCase):
             body=answer.content,
         )
 
-    def open(self, path: str = "/panel", *, width: int = 1280, height: int = 800) -> Any:
+    def window(self, *, width: int = 1280, height: int = 800) -> Any:
         page = self.browser.new_page(viewport={"width": width, "height": height})
         self.addCleanup(page.close)
         page.set_default_timeout(10_000)
@@ -148,6 +154,10 @@ class PanelBrowserCase(LoginTestCase):
         self.addCleanup(lambda: self.assertEqual(broken, [], "the page raised"))
         browser_policy.watch(self, page)
         page.route("**/*", self._answer)
+        return page
+
+    def open(self, path: str = "/panel", *, width: int = 1280, height: int = 800) -> Any:
+        page = self.window(width=width, height=height)
         page.goto(f"{SITE}{path}")
         page.wait_for_selector("[data-panel-row]")
         return page
@@ -369,6 +379,23 @@ class PanelInABrowser(PanelBrowserCase):
         page.click("[data-panel-show=alpha]")
         self.assertEqual(sorted(self.news(page)), ["beta"])
 
+    def test_the_first_cluster_takes_the_place_of_the_line_that_there_is_none(self) -> None:
+        state = cast(Any, self.app.app).state
+        some = state.config
+        self.addCleanup(setattr, state, "config", some)
+        state.config = replace(some, clusters=())
+        page = self.window()
+        page.goto(f"{SITE}/panel")
+        page.wait_for_selector("[data-panel-none]", state="visible")
+        state.config = some
+        self.poll(page)
+        self.assertEqual(page.locator("[data-panel-none]").count(), 0)
+        self.assertGreater(page.locator("[data-panel-row]").count(), 0)
+        state.config = replace(some, clusters=())
+        self.poll(page)
+        self.assertEqual(page.locator("[data-panel-rack]").count(), 0)
+        self.assertEqual(page.locator("[data-panel-none]").count(), 1)
+
     def test_a_holder_that_is_unknown_between_two_is_a_move_all_the_same(self) -> None:
         page = self.open("/panel?time=next")
         self.alpha.said_earlier("node-a", 5, held=True)
@@ -523,6 +550,7 @@ MISFITS = """() => {
   document.querySelectorAll('.panel-row:not(.panel-columns) .panel-right').forEach((right) => {
     right.querySelectorAll('.panel-lamp, .panel-tag').forEach((one) => {
       if (!box(one).width || box(one).right > box(right).right + 1) found.push('outside its row: ' + text(right));
+      if (one.scrollWidth > one.clientWidth + 1 && !one.matches('.is-advanced')) found.push('cut in its row: ' + text(right));
     });
   });
   document.querySelectorAll('.panel-box').forEach((one) => {
@@ -572,6 +600,15 @@ class NothingMovesOrIsCut(PanelBrowserCase):
         self.alpha.save("app-06", None)
         self.beta.job("running")
 
+    def half_deployed(self) -> None:
+        """Every proxy differs between the nodes, with as many servers as there are lamps for, and one more."""
+
+        for name, servers in (("app-00", 6), ("app-01", 3), ("app-02", 7), ("app-03", 1)):
+            self.alpha.versions[4][name] = document(name, servers=servers)
+            self.alpha.versions[5][name] = document(name, servers=servers, extra=LIMITED)
+        self.nodes((4, True), (5, False))
+        self.alpha.save("app-01", document("app-01", servers=6), stage="draft")
+
     def failure(self) -> None:
         self.alpha.said_earlier("node-a", 4, held=True)
         self.nodes((4, SILENT), (5, False))
@@ -619,6 +656,10 @@ class NothingMovesOrIsCut(PanelBrowserCase):
     def test_with_work_under_way(self) -> None:
         for width in (1200, 1280, 1920):
             self.drawn(width, self.ordinary, self.under_way)
+
+    def test_with_a_deploy_that_reached_one_node(self) -> None:
+        for width in (1200, 1280, 1920):
+            self.drawn(width, self.half_deployed)
 
     def test_in_a_failure(self) -> None:
         for width in (1200, 1280, 1920):

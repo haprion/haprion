@@ -16,6 +16,7 @@ from haprion_ui import (
     auth,
     db,
     oidc_web,
+    view_choice,
 )
 from haprion_ui.access import (
     UNKNOWN_ADDRESS,
@@ -75,7 +76,7 @@ router = APIRouter()
 def login_form(request: Request) -> Response:
     config = config_of(request)
     if current_session(request) is not None:
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(view_choice.home(request), status_code=303)
     #
     # A token is needed to protect the login post itself, and there is no
     # session to derive one from yet. A short-lived cookie carries one, set
@@ -260,7 +261,7 @@ def login(
     if not accepted:
         return login_again(request, config, error=SIGN_IN_FAILED)
 
-    response = RedirectResponse("/", status_code=303)
+    response = RedirectResponse(view_choice.home(request), status_code=303)
     set_session_cookie(response, config, token, expires_at)
     response.delete_cookie(auth.PRE_SESSION_COOKIE, path="/", secure=config.session.cookie_secure)
     return response
@@ -376,7 +377,7 @@ def oidc_sign_in(request: Request) -> Response:
     config = config_of(request)
 
     if current_session(request) is not None:
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(view_choice.home(request), status_code=303)
     provider = current_oidc_provider(request)
     if provider is None or not provider.enabled:
         return RedirectResponse("/login", status_code=303)
@@ -643,7 +644,7 @@ def oidc_callback(request: Request) -> Response:
     except OidcRefusal as turned_away:
         return refuse(turned_away.message, turned_away.reason)
 
-    response = RedirectResponse("/", status_code=303)
+    response = RedirectResponse(view_choice.home(request), status_code=303)
     set_session_cookie(response, config, token, expires_at)
     response.delete_cookie(auth.PRE_SESSION_COOKIE, path="/", secure=config.session.cookie_secure)
     return response

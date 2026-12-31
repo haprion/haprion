@@ -134,6 +134,9 @@ class ProxyBrowserCase(PanelBrowserCase):
         page.wait_for_selector(f"html:not([data-left]) {to}", timeout=10_000)
         page.wait_for_load_state()
 
+    def to_the_rack(self, page: Any) -> None:
+        self.followed(page, page.locator(".heading-title .back-button").click)
+
     def part(self, page: Any, part: str, row: str = "app-20") -> Any:
         return page.locator(f"[data-panel-row={row}] [data-panel-part={part}]")
 
@@ -317,7 +320,7 @@ class ToTheEditorAndBack(ProxyBrowserCase):
         self.assertEqual(page.locator(".panel-box.is-changed").count(), 1)
         self.assertEqual(self.news(page), {})
 
-        self.followed(page, lambda: page.get_by_role("link", name="Panel").click())
+        self.to_the_rack(page)
         self.assertEqual(page.url, address)
         self.assertEqual(page.evaluate(PLACES), before)
         self.assertEqual(self.part(page, "limits").get_attribute("class").count("is-changed"), 1)
@@ -332,7 +335,7 @@ class ToTheEditorAndBack(ProxyBrowserCase):
         page.select_option("[name=waf_mode]", "block")
         self.followed(page, lambda: page.click("button[value=save]:visible"), ".panel-open")
         self.assertIn("is-set", self.part(page, "waf").get_attribute("class"))
-        self.followed(page, lambda: page.get_by_role("link", name="Panel").click())
+        self.to_the_rack(page)
         after = page.evaluate(PLACES)
         self.assertEqual(page.url, address)
         self.assertNotIn("alpha/app-20", after)
@@ -397,7 +400,7 @@ class ToTheEditorAndBack(ProxyBrowserCase):
         self.assertIn("v6, published by anna", said)
         self.assertIn("which does not change this proxy", said)
         self.assertIn("the VIP moved from node-a to node-b, which runs v4", said)
-        self.followed(page, lambda: page.get_by_role("link", name="Panel").click())
+        self.to_the_rack(page)
         said = self.news(page)["alpha"]
         for part in ("v6, published by anna", "the VIP moved", "changed: app-22"):
             self.assertIn(part, said)

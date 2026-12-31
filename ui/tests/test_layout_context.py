@@ -20,7 +20,16 @@ def _request(*, writes: bool) -> Request:
     app = FastAPI()
     app.mount("/static", StaticFiles(directory=templates.STATIC_DIRECTORY), name="static")
     app.state.config = replace(configuration(), management_writes=writes)
-    return Request({"type": "http", "method": "GET", "path": "/", "headers": [], "app": app})
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "query_string": b"",
+            "headers": [],
+            "app": app,
+        }
+    )
 
 
 class TheMenuDoesNotDependOnThePage(unittest.TestCase):

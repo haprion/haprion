@@ -23,6 +23,7 @@ from haprion.proxy_model import load_proxy
 from haprion_ui import db
 from tests.test_certificates import certificate, reading
 from tests.test_cluster_state import SILENT, status
+from tests.test_cluster_traffic import measurement
 
 OFFICE = "198.51.100.0/24"
 #
@@ -418,6 +419,9 @@ class World:
                 self.clusters[cluster].discard(object_id, stage, expected_revision)
             ),
             "lock_cluster_changes": lambda _c, _cluster: None,
+            "read_backend_series": lambda *_a, **_k: [],
+            "read_backend_totals": lambda *_a, **_k: measurement(),
+            "read_backend_aliases": lambda *_a, **_k: {},
             "draft_publishes": lambda _c, **_more: [],
             "recent_jobs": jobs,
         }

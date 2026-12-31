@@ -9,7 +9,7 @@
 #}
 <div class="heading-title">{{ back_button('/history', 'Versions') }}</div>
 
-<section class="version-changes" data-version-compare-body aria-label="{{ cluster.cluster }}, from {{ base.version }} to {{ version.version }}">
+<section class="version-changes"{% if first == 'panel' %} data-place="Versions"{% endif %} data-version-compare-body aria-label="{{ cluster.cluster }}, from {{ base.version }} to {{ version.version }}">
   <header class="version-changes-head"><h2>{{ cluster.cluster }} · {{ base.version }} → {{ version.version }}</h2></header>
   {% if problem %}
   <p class="preview-notice">The comparison could not be read. {{ problem }}</p>

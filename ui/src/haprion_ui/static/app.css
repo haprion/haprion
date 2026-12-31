@@ -3701,3 +3701,15 @@ a.panel-box:hover { background: var(--tape-hover); }
 
 /* One height for the buttons of a rack, as on the panel. */
 :root[data-view="panel"] .page :is(.secondary-button, .danger-button) { min-height: 30px; border-radius: 5px; font-size: 13px; }
+
+/* Versions, in the panel view. */
+:root[data-view="panel"] .version-table :is(th, td):nth-child(1) { width: 90px; }
+:root[data-view="panel"] .version-table :is(th, td):nth-child(2) { width: auto; }
+:root[data-view="panel"] .version-table :is(th, td):nth-child(3) { width: 100px; }
+:root[data-view="panel"] .version-table :is(th, td):nth-child(4) { width: 170px; }
+:root[data-view="panel"] .version-table :is(th, td):nth-child(5) { width: 200px; white-space: normal; }
+:root[data-view="panel"] .version-table :is(th, td):nth-child(6) { width: 215px; }
+:root[data-view="panel"] .version-table .secondary-button { min-height: 30px; }
+:root[data-view="panel"] .version-actions { justify-content: flex-end; }
+.runs-on { display: inline-flex; align-items: center; gap: 7px; margin-right: 12px; }
+.frame-drawer .back-button { display: none; }

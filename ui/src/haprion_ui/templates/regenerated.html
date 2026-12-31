@@ -8,7 +8,7 @@
   (0.99.11): the engine's comparison, kept by the poller. The decision is made
   here - nothing reaches the nodes until an admin publishes.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Versions"{% endif %}>
   <div class="heading-title">{{ back_button('/history', 'Versions') }}<h1>{{ view.cluster }}</h1></div>
   <div class="heading-badges">{% if not management_writes %}<span class="mode-badge"><span class="status-dot status-healthy"></span>Read-only mode</span>{% endif %}</div>
 </section>

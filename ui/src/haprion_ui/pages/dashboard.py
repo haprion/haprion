@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
@@ -27,6 +27,7 @@ from haprion_ui import (
     blocked,
     certificates,
     cluster_settings_page,
+    cluster_state,
     dashboard,
     db,
     features,
@@ -56,7 +57,7 @@ from haprion_ui.access import (
     forbidden_page,
 )
 from haprion_ui.accounts import listed_accounts
-from haprion_ui.config import cluster_id_of
+from haprion_ui.config import Config, cluster_id_of
 from haprion_ui.db import AuthenticatedSession
 from haprion_ui.pending import (
     held_server_counts,
@@ -68,6 +69,7 @@ from haprion_ui.pending import (
 from haprion_ui.reading import (
     HISTORY_SOURCE,
     NETWORK_SOURCE,
+    NODE_LAST_SOURCE,
     OBJECTS_SOURCE,
     REGENERATION_SOURCE,
     SEARCHED_SOURCES,
@@ -667,6 +669,28 @@ def version_compare(request: Request, cluster: str, commit: str) -> Response:
     )
 
 
+def _runs_on(
+    request: Request, config: Config, readings: Iterable[db.ClusterStatus]
+) -> dict[tuple[str, str], list[cluster_state.NodeState]]:
+    """The nodes on each version, by cluster and commit; a silent one by its last answer."""
+
+    readings = tuple(readings)
+    last = tuple(
+        read_source(
+            request, config, NODE_LAST_SOURCE, clusters=tuple(row.cluster for row in readings)
+        )[1]
+    )
+    found: dict[tuple[str, str], list[cluster_state.NodeState]] = {}
+    for row in readings:
+        state = cluster_state.read(
+            row, now=datetime.now(UTC), stale_after=config.poller.stale_after, last=last
+        )
+        for node in state.nodes:
+            if node.commit is not None:
+                found.setdefault((row.cluster, node.commit), []).append(node)
+    return found
+
+
 @router.get("/history", response_class=HTMLResponse)
 def version_history(request: Request) -> Response:
     config = config_of(request)
@@ -703,6 +727,9 @@ def version_history(request: Request) -> Response:
         {
             "pending": pending,
             "behind": {row.cluster for row in status_rows if dashboard.behind(row)},
+            "runs_on": _runs_on(request, config, status_rows)
+            if view_choice.drawn(request) == "panel"
+            else {},
             # A cluster the address names, as the page knows it; no other text is shown.
             "published": next(
                 (

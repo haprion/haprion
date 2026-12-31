@@ -13,14 +13,16 @@
   <div class="heading-badges">{% if not management_writes %}<span class="mode-badge"><span class="status-dot status-healthy"></span>Read-only mode</span>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>
 
+{% if first != 'panel' %}
 <section class="metric-grid history-summary" aria-label="Version summary">
   <article class="metric-card"><span class="metric-icon metric-icon-count" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="2"></rect><rect x="4" y="14" width="16" height="6" rx="2"></rect><path d="M8 7h.01M8 17h.01M12 7h5M12 17h5"></path></svg></span><div><strong>{{ history.cluster_count }}</strong><span>Clusters</span><small>{{ history.published_count }} published</small></div></article>
   <article class="metric-card"><span class="metric-icon metric-icon-{{ 'warning' if history.waiting_count else 'healthy' }}" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"></circle><path d="M12 8v4l3 2"></path></svg></span><div><strong>{{ history.waiting_count }}</strong><span>Unpublished</span><small>Saved, not live</small></div></article>
 </section>
+{% endif %}
 
 {% if published %}<p class="preview-notice"><strong>Publishing {{ published }}.</strong> Deploy when it is done.</p>{% endif %}
 
-<div class="cluster-list history-cluster-list">
+<div class="cluster-list history-cluster-list"{% if first == 'panel' %} data-place="Versions"{% endif %}>
 {% for cluster in history.clusters %}
   <article{% if first == 'panel' %} id="cluster-{{ cluster.cluster }}"{% endif %} class="cluster-card history-cluster-card {{ cluster.accent | accent_class }}">
     <header class="cluster-header">
@@ -62,9 +64,20 @@
     {% if cluster.versions %}
     {% set running = in_flight.get(cluster.cluster) if in_flight else none %}
     <div data-version-list data-version-per-page="{{ versions_per_page }}" data-version-count="{{ cluster.versions | length }}">
-    <div class="table-scroll"><table class="node-table version-table"><thead><tr><th>Version</th><th>Date</th><th>Published by</th><th>Comment</th>{% if cluster.configured %}<th>Action</th>{% endif %}</tr></thead><tbody>
+    <div class="table-scroll"><table class="node-table version-table">{% if first == 'panel' %}<thead><tr><th>Version</th><th>Comment</th><th>By</th><th>Date</th><th>Runs on</th>{% if cluster.configured %}<th><span class="visually-hidden">Action</span></th>{% endif %}</tr></thead>{% else %}<thead><tr><th>Version</th><th>Date</th><th>Published by</th><th>Comment</th>{% if cluster.configured %}<th>Action</th>{% endif %}</tr></thead>{% endif %}<tbody>
       {% for version in cluster.versions %}
-      <tr data-version-page="{{ version.page }}"{% if version.published %} class="version-published"{% endif %}{% if version.page %} hidden{% endif %}><td data-label="Version"><strong{% if version.expected_commit %} title="{{ version.expected_commit }}"{% endif %}>{{ version.version }}</strong>{% if version.published %}<span class="published-badge">Published</span>{% endif %}</td><td data-label="Date">{{ version.date }}</td><td data-label="Published by">{{ version.requested_by }}</td><td data-label="Comment"><span class="version-comment">{{ version.comment }}</span></td>{% if cluster.configured %}<td data-label="Action"><div class="version-actions"><a class="secondary-button" href="/history/{{ cluster.cluster }}/versions/{{ version.expected_commit }}" data-version-changes>Diff</a>{% if management_writes and role == 'admin' %}{% if version.published %}<span class="version-current">Current</span>{% else %}{% if running %}<button class="secondary-button" type="button" disabled title="{{ running.label }} — one job per cluster runs at a time">Publish this version</button>{% else %}{% set apart = (cluster.target_version - version.number) if cluster.target_version is not none else none %}<form method="post" action="/operations" data-confirm-version="Publish {{ version.version }}?" data-confirm-detail="{% if apart is none %}The current version is not known.{% elif apart > 0 %}It is {{ apart }} version{{ 's' if apart != 1 }} older than the current one.{% else %}It is {{ -apart }} version{{ 's' if apart != -1 }} newer than the current one.{% endif %}" data-confirm-button="Publish {{ version.version }}"{% if cluster.base_version %} data-confirm-between="From {{ cluster.base_version.version }} to {{ version.version }}:" data-confirm-compare="/history/{{ cluster.cluster }}/versions/{{ version.expected_commit }}/compare?base={{ cluster.base_version.expected_commit }}"{% endif %}><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation" value="revert"><input type="hidden" name="cluster" value="{{ cluster.cluster }}"><input type="hidden" name="return_to" value="history"><input type="hidden" name="version" value="{{ version.number }}"><input type="hidden" name="expected_commit" value="{{ version.expected_commit }}"><input type="hidden" name="expected_head" value="{{ cluster.head_commit }}"><input type="hidden" name="idempotency_key" value="{{ new_request_key() }}"><button class="secondary-button" type="submit">Publish this version</button></form>{% endif %}{% endif %}{% endif %}</div></td>{% endif %}</tr>
+      {% if first == 'panel' %}
+      <tr data-version-page="{{ version.page }}"{% if version.page %} hidden{% endif %}>
+        <td data-label="Version"><strong{% if version.expected_commit %} title="{{ version.expected_commit }}"{% endif %}>{{ version.version }}</strong></td>
+        <td data-label="Comment"><span class="version-comment" title="{{ version.comment }}">{{ version.comment }}</span></td>
+        <td data-label="By">{{ version.requested_by }}</td>
+        <td data-label="Date">{{ version.date }}</td>
+        <td data-label="Runs on">{% for node in runs_on.get((cluster.cluster, version.expected_commit), ()) %}<span class="runs-on"{% if not node.answered %} title="Not answering. Said so {{ node.said_at | shown_at }}"{% endif %}><span class="panel-lamp {{ 'is-up' if node.answered else 'is-unknown' }}"></span>{{ node.name }}</span>{% else %}—{% endfor %}</td>
+        {% if cluster.configured %}<td data-label="Action">{% include "_version-actions.html" %}</td>{% endif %}
+      </tr>
+      {% else %}
+      <tr data-version-page="{{ version.page }}"{% if version.published %} class="version-published"{% endif %}{% if version.page %} hidden{% endif %}><td data-label="Version"><strong{% if version.expected_commit %} title="{{ version.expected_commit }}"{% endif %}>{{ version.version }}</strong>{% if version.published %}<span class="published-badge">Published</span>{% endif %}</td><td data-label="Date">{{ version.date }}</td><td data-label="Published by">{{ version.requested_by }}</td><td data-label="Comment"><span class="version-comment">{{ version.comment }}</span></td>{% if cluster.configured %}<td data-label="Action">{% include "_version-actions.html" %}</td>{% endif %}</tr>
+      {% endif %}
       {% endfor %}
     </tbody></table></div>
     {% if cluster.page_count > 1 %}<nav class="log-pagination" aria-label="Version pages for {{ cluster.cluster }}">
@@ -105,6 +118,7 @@
     <p data-confirm-text></p>
     <div class="version-confirm-changes" data-confirm-changes aria-live="polite" hidden></div>
     <p>Creates a new version. The current nodes are kept. Nothing reaches them until you deploy.</p>
+    {% if first == 'panel' %}<p>Saved changes and drafts are kept. One this version changes is marked, and is saved again or discarded before it can be published.</p>{% endif %}
     <div class="form-actions"><button type="button" class="secondary-button" data-confirm-cancel>Cancel</button><button type="button" class="primary-button" data-confirm-go></button></div>
   </div>
 </dialog>

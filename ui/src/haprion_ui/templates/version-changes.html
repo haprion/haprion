@@ -10,7 +10,7 @@
 #}
 <div class="heading-title">{{ back_button('/history', 'Versions') }}</div>
 
-<section class="version-changes" data-version-changes-body aria-label="Changes in {{ cluster.cluster }} {{ version.version }}">
+<section class="version-changes"{% if first == 'panel' %} data-place="Versions"{% endif %} data-version-changes-body aria-label="Changes in {{ cluster.cluster }} {{ version.version }}">
   <header class="version-changes-head">
     <h2>{{ cluster.cluster }} · {{ version.version }}</h2>
     <p><span class="version-comment">{{ version.comment }}</span><span>{{ version.date }}</span>{% if version.requested_by and version.requested_by != '—' %}<span>{{ version.requested_by }}</span>{% endif %}</p>

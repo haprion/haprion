@@ -3,18 +3,18 @@
   // Wired on load and again after live.js has swapped in the page's content
   // while a registration runs; the swapped-in rows and form are new elements.
   //
-  const wire = () => {
+  const wire = ({ target }) => {
     // The fetch commands under a row: shown on request, one row at a time.
     // Opening another closes the one that was open; the commands are long,
     // and two open pushed the rest of the list off the screen (26-10-14).
-    const toggles = Array.from(document.querySelectorAll("[data-receiver-commands]"));
+    const toggles = Array.from(target.querySelectorAll("[data-receiver-commands]"));
     const panel = (button) =>
       document.getElementById(`receiver-commands-${button.dataset.receiverCommands}`);
     toggles.forEach((button) => {
-      const target = panel(button);
-      if (!target) return;
+      const commands = panel(button);
+      if (!commands) return;
       button.addEventListener("click", () => {
-        const open = target.hidden;
+        const open = commands.hidden;
         toggles.forEach((other) => {
           const shown = panel(other);
           if (!shown) return;
@@ -36,10 +36,10 @@
         return [];
       }
     };
-    document.querySelectorAll("[data-receiver-ghost]").forEach((row) => {
+    target.querySelectorAll("[data-receiver-ghost]").forEach((row) => {
       if (dismissed().includes(row.dataset.receiverGhost)) row.hidden = true;
     });
-    document.querySelectorAll("[data-receiver-dismiss]").forEach((button) => {
+    target.querySelectorAll("[data-receiver-dismiss]").forEach((button) => {
       button.addEventListener("click", () => {
         const id = button.dataset.receiverDismiss;
         try {
@@ -52,7 +52,7 @@
       });
     });
 
-    const form = document.querySelector("[data-receiver-form]");
+    const form = target.querySelector("[data-receiver-form]");
     if (!form) return;
     const keyField = form.querySelector("[data-key-field]");
     const allowField = form.querySelector("[data-allow-field]");
@@ -89,6 +89,6 @@
       if (name.value.trim()) name.dispatchEvent(new Event("input"));
     }
   };
-  wire();
+  wire({ target: document });
   document.addEventListener("haprion:redrawn", wire);
 })();

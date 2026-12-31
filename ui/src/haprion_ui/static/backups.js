@@ -110,9 +110,9 @@
   //
   // On load, and again when waiting.js has swapped in the page's content.
   //
-  const wireAll = () => {
-    document.querySelectorAll("[data-schedule-form]").forEach(wire);
-    document.querySelectorAll("[data-archive-list]").forEach(page);
+  const wireAll = ({ target }) => {
+    target.querySelectorAll("[data-schedule-form]").forEach(wire);
+    target.querySelectorAll("[data-archive-list]").forEach(page);
   };
 
   window.addEventListener("DOMContentLoaded", wireAll);

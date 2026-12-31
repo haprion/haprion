@@ -112,7 +112,7 @@
   //
   // On load, and again when waiting.js has swapped in the page's content.
   //
-  const wireAll = () => document.querySelectorAll("[data-version-list]").forEach(page);
+  const wireAll = ({ target }) => target.querySelectorAll("[data-version-list]").forEach(page);
   window.addEventListener("DOMContentLoaded", wireAll);
   document.addEventListener("haprion:redrawn", wireAll);
 })();

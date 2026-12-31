@@ -4,17 +4,17 @@
   // while a certificate job runs: the rows, the count and the search are new
   // elements, and the ticks the reader made have been carried into them.
   //
-  const wire = () => {
-    const options = Array.from(document.querySelectorAll("[data-receiver-option]"));
+  const wire = ({ target }) => {
+    const options = Array.from(target.querySelectorAll("[data-receiver-option]"));
     if (!options.length) return;
 
-    const count = document.querySelector("[data-receiver-count]");
-    const search = document.querySelector("[data-receiver-search]");
-    const empty = document.querySelector("[data-receiver-empty]");
+    const count = target.querySelector("[data-receiver-count]");
+    const search = target.querySelector("[data-receiver-search]");
+    const empty = target.querySelector("[data-receiver-empty]");
 
     // Every ticked row in the list, clusters included: the list is one list now.
-    const list = document.querySelector("[data-receiver-options]");
-    const inputs = Array.from((list || document).querySelectorAll('input[type="checkbox"]'));
+    const list = target.querySelector("[data-receiver-options]");
+    const inputs = Array.from((list || target).querySelectorAll('input[type="checkbox"]'));
     const updateCount = () => {
       if (!count) return;
       const selected = inputs.filter((input) => input.checked).length;
@@ -39,6 +39,6 @@
     });
   };
 
-  wire();
+  wire({ target: document });
   document.addEventListener("haprion:redrawn", wire);
 })();

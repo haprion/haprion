@@ -6,9 +6,9 @@
   // registry's delete button is until a certificate is. The server refuses
   // an empty choice as well; this only saves the round trip.
   //
-  const wire = () => {
-    const picks = Array.from(document.querySelectorAll("[data-target-pick]"));
-    const submit = document.querySelector("[data-target-submit]");
+  const wire = ({ target }) => {
+    const picks = Array.from(target.querySelectorAll("[data-target-pick]"));
+    const submit = target.querySelector("[data-target-submit]");
     if (!submit || !picks.length) return;
     const update = () => {
       // A locked, pre-ticked target (already published) is not a choice.

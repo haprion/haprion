@@ -6,13 +6,13 @@
   // through goes where the editor's would, at once (decided 2026-10-01: the
   // dialog behaves as the editor does).
   //
-  const wire = () => {
-    const dialog = document.querySelector("[data-advanced-dialog]");
+  const wire = ({ target }) => {
+    const dialog = target.querySelector("[data-advanced-dialog]");
     if (!dialog || dialog.dataset.wired) return;
     dialog.dataset.wired = "1";
     const form = dialog.querySelector("[data-advanced-form]");
     const holder = dialog.querySelector("[data-advanced-answer]");
-    document.querySelectorAll("[data-advanced-open]").forEach((button) => {
+    target.querySelectorAll("[data-advanced-open]").forEach((button) => {
       button.addEventListener("click", () => dialog.showModal());
     });
     //
@@ -21,7 +21,7 @@
     //
     if (
       new URLSearchParams(window.location.search).get("open") === "advanced" &&
-      document.querySelector("[data-advanced-open]")
+      target.querySelector("[data-advanced-open]")
     ) {
       dialog.showModal();
     }

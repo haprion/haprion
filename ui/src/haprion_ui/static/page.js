@@ -99,8 +99,8 @@
   // script it posts as it always did; the server answers an unchanged form
   // with nothing done.
   //
-  const wireChangeForms = () => {
-    document.querySelectorAll("form[data-submit-when-changed]").forEach((form) => {
+  const wireChangeForms = ({ target }) => {
+    target.querySelectorAll("form[data-submit-when-changed]").forEach((form) => {
       const fields = Array.from(form.querySelectorAll("select[name], input[name]")).filter(
         (field) => field.type !== "hidden",
       );
@@ -137,10 +137,10 @@
   //
   document.addEventListener("haprion:redrawn", wireChangeForms);
 
-  window.addEventListener("DOMContentLoaded", () => {
+  window.addEventListener("DOMContentLoaded", (event) => {
     putBack();
     place(document);
-    wireChangeForms();
+    wireChangeForms(event);
     new MutationObserver((changes) => {
       changes.forEach((change) => {
         change.addedNodes.forEach((node) => {

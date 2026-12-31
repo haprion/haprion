@@ -157,7 +157,8 @@
   // A finished job redraws the page's content in place (waiting.js), and the
   // region it brings is new.
   //
-  document.addEventListener("haprion:redrawn", () => {
+  document.addEventListener("haprion:redrawn", (event) => {
+    if (!event.target.querySelector(REGION)) return;
     wireDeletion();
     wireRefresh();
   });

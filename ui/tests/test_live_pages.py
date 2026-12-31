@@ -24,6 +24,7 @@ NEED_NO_LISTENER = {
     "ask.js": "wires nothing",
     # The redraw itself.
     "live.js": "is the redraw",
+    "drawer.js": "wires the drawer, which is not in <main>",
     # Run once for the document, before the page is drawn; touch nothing in <main>.
     "theme.js": "wires the document's own toggle, which is not in <main>",
     "zone.js": "sets a cookie, wires nothing",

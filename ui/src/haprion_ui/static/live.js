@@ -23,7 +23,9 @@
   // The rule for every page script (review 26-10-24, 04-07, 04-11): what it
   // wires on the page it wires again on REDRAWN, since everything in <main>
   // is new after it; and a script that swaps a region itself carries over what
-  // the reader chose in it, as `carry` below does here.
+  // the reader chose in it, as `carry` below does here. The event comes from what
+  // is new: <main> here, the drawer in drawer.js. Only that part is wired, or
+  // what stands beside it would answer each click twice.
   //
   const REDRAWN = "haprion:redrawn";
   const FIELDS = "input:not([type=hidden]), textarea, select";
@@ -317,7 +319,7 @@
         const now = parsed.head.querySelector(marker);
         if (kept) kept.remove();
         if (now) document.head.appendChild(document.importNode(now, false));
-        document.dispatchEvent(new CustomEvent(REDRAWN));
+        fresh.dispatchEvent(new CustomEvent(REDRAWN, { bubbles: true }));
         return parsed;
       });
 

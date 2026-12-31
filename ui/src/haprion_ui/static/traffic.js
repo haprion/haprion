@@ -329,7 +329,7 @@
   // without this the hover stopped writing into the row and the browser's own
   // tooltips came back.
   //
-  document.addEventListener("haprion:redrawn", () => wire(document));
+  document.addEventListener("haprion:redrawn", (event) => wire(event.target));
 
   wire(document);
 })();

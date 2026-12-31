@@ -7,8 +7,8 @@
   // Wired on load and again after live.js has swapped in the page's content
   // while a certificate job runs: the form is a new element then, with what
   // was typed carried into it.
-  const wire = () => {
-    const form = document.querySelector("form[data-blocklist-form]");
+  const wire = ({ target }) => {
+    const form = target.querySelector("form[data-blocklist-form]");
     if (!form) return;
     const auth = form.querySelector("select[data-blocklist-auth]");
     const sync = () => {
@@ -56,6 +56,6 @@
       }
     });
   };
-  wire();
+  wire({ target: document });
   document.addEventListener("haprion:redrawn", wire);
 })();

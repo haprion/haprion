@@ -49,6 +49,33 @@ class FrameBrowser(PanelBrowserCase):
         page.goto(SITE + "/settings#users", wait_until="commit")
         page.wait_for_selector("#users")
 
+    def test_a_form_in_the_drawer_has_its_scripts(self) -> None:
+        page = self.window(width=1280)
+        page.goto(SITE + "/settings?place=access")
+        page.evaluate(
+            """for(const name of ['settings/tls-profiles/new','settings/new-user']){
+            const link=document.createElement('a');link.href='/'+name;link.dataset.drawer='';
+            link.textContent=name;document.querySelector('main').append(link);}"""
+        )
+        loaded = "document.querySelectorAll('script[src*=\"tls-profile-form\"]').length"
+        for _ in range(2):
+            page.click("text=settings/tls-profiles/new")
+            page.wait_for_selector("dialog[open] [data-tls-versions]")
+            suite = page.locator("dialog [data-tls-group=tls13] input").first
+            self.assertTrue(suite.is_enabled())
+            page.select_option("dialog [data-tls-versions]", "tls12")
+            self.assertFalse(suite.is_enabled())
+            self.assertEqual(page.evaluate(loaded), 1)
+            page.keyboard.press("Escape")
+        page.click("text=settings/new-user")
+        page.wait_for_selector("dialog[open] [name=repeat_password]")
+        page.fill("dialog [name=new_password]", "one long password")
+        page.fill("dialog [name=repeat_password]", "another long password")
+        self.assertFalse(
+            page.evaluate("document.querySelector('dialog [name=repeat_password]').validity.valid")
+        )
+        self.assertEqual(page.url, SITE + "/settings?place=access")
+
     def test_answered_page_is_never_reloaded(self) -> None:
         page = self.window(width=1100)
         html = self.app.get("/panel").text.replace("<html ", "<html data-answered ", 1)

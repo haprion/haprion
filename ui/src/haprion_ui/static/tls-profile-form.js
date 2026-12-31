@@ -3,8 +3,8 @@
   // disabled, and keeps its ticks; so do the curves under Node default
   // (B572, B580). Disabled boxes are not posted, and the server ignores a
   // group the versions do not use, so without script the form says the same.
-  const wire = () => {
-    const form = document.querySelector("form[data-tls-profile-form]");
+  const wire = ({ target }) => {
+    const form = target.querySelector("form[data-tls-profile-form]");
     if (!form) return;
     const versions = form.querySelector("select[data-tls-versions]");
     const idle = (group, off) => {
@@ -25,5 +25,6 @@
     });
     sync();
   };
-  wire();
+  wire({ target: document });
+  document.addEventListener("haprion:redrawn", wire);
 })();

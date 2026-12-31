@@ -12,9 +12,9 @@
   // that does not belong to the method - a submission with a field re-enabled
   // by hand is answered the same way as any other bad form.
   //
-  const wire = () => {
-    const methods = Array.from(document.querySelectorAll("input[name='method']"));
-    const field = document.querySelector("[data-profile-field]");
+  const wire = (root) => {
+    const methods = Array.from(root.querySelectorAll("input[name='method']"));
+    const field = root.querySelector("[data-profile-field]");
     if (!methods.length || !field) return;
     const profile = field.querySelector("select[name='dns_profile']");
     const ndesProfile = field.querySelector("select[name='ndes_profile']");
@@ -23,7 +23,7 @@
     const hints = Array.from(field.querySelectorAll("[data-profile-hint]"));
     if (!profile) return;
     // The answer to Check HTTP-01 has a row of its own, under the fields.
-    const check = document.querySelector("[data-http01-check]");
+    const check = root.querySelector("[data-http01-check]");
 
     //
     // The CSR method (C9b) has no profile: the same field shows the key
@@ -85,10 +85,10 @@
   // leaves them.
   //
   const CARRIED = ["domain", "names", "method", "dns_profile", "ndes_profile", "key_type"];
-  const carryForm = () => {
-    const form = document.querySelector("input[name='domain']")?.form;
+  const carryForm = (root) => {
+    const form = root.querySelector("input[name='domain']")?.form;
     if (!form) return;
-    document.querySelectorAll("input[data-kind-href]").forEach((choice) => {
+    root.querySelectorAll("input[data-kind-href]").forEach((choice) => {
       choice.addEventListener("change", () => {
         if (!choice.checked) return;
         const target = new URL(choice.dataset.kindHref, window.location.href);
@@ -107,8 +107,8 @@
   // the name carried. And a CA's source: the file is asked for only when
   // one is uploaded - the NDES CA is read on the manager.
   //
-  const carryImport = () => {
-    const form = document.querySelector("form[action='/certificates/import']");
+  const carryImport = (root) => {
+    const form = root.querySelector("form[action='/certificates/import']");
     if (!form) return;
     form.querySelectorAll("input[data-kind-href]").forEach((choice) => {
       choice.addEventListener("change", () => {
@@ -139,18 +139,18 @@
   // choice, and the notes say why. Untick it and they come back. A disabled
   // box is not submitted; the server judges the targets either way.
   //
-  const bmcAlone = () => {
-    const bmcs = Array.from(document.querySelectorAll("[data-bmc-option] input[type='checkbox']"));
+  const bmcAlone = (root) => {
+    const bmcs = Array.from(root.querySelectorAll("[data-bmc-option] input[type='checkbox']"));
     if (!bmcs.length) return;
     const list = bmcs[0].closest("[data-receiver-options]");
     const boxes = Array.from(list.querySelectorAll("input[type='checkbox'][data-target-pick]"));
     const others = boxes.filter((box) => !bmcs.includes(box));
     const offAtFirst = new Set(boxes.filter((box) => box.disabled));
-    const csr = document.querySelector("input[name='method'][value='csr']");
+    const csr = root.querySelector("input[name='method'][value='csr']");
     const csrText = csr && csr.closest("label").querySelector("[data-bmc-csr]");
     const csrWords = csrText ? csrText.textContent : "";
-    const note = document.querySelector("[data-bmc-note]");
-    const submitNotes = Array.from(document.querySelectorAll("[data-bmc-submit], [data-bmc-hint]"));
+    const note = root.querySelector("[data-bmc-note]");
+    const submitNotes = Array.from(root.querySelectorAll("[data-bmc-submit], [data-bmc-hint]"));
     const setOff = (box, off) => {
       const row = box.closest(".target-row");
       box.disabled = off || offAtFirst.has(box);
@@ -166,7 +166,7 @@
       if (csr) {
         csr.disabled = chosen !== null || csr.dataset.offAtFirst === "1";
         if (csr.disabled && csr.checked) {
-          const first = document.querySelector("input[name='method']:not(:disabled)");
+          const first = root.querySelector("input[name='method']:not(:disabled)");
           if (first) {
             first.checked = true;
             first.dispatchEvent(new Event("change"));
@@ -190,11 +190,11 @@
   // while a certificate job runs: the fields, the radios and the form are new
   // elements, and what was typed has been carried into them.
   //
-  const all = () => {
-    wire();
-    bmcAlone();
-    carryForm();
-    carryImport();
+  const all = ({ target }) => {
+    wire(target);
+    bmcAlone(target);
+    carryForm(target);
+    carryImport(target);
   };
   window.addEventListener("DOMContentLoaded", all);
   document.addEventListener("haprion:redrawn", all);

@@ -94,6 +94,9 @@ def _names_a_host(value: str) -> bool:
 
 router = APIRouter()
 
+# Worst first.
+STATES = ("critical", "warning", "unknown", "info", "healthy")
+
 
 def _interface_row(
     entry: certificates.RegistryCertificateView, served: certificates.ServedView | None
@@ -137,6 +140,29 @@ def _traffic_queries(names: Sequence[str]) -> list[str]:
     return queries
 
 
+def _worst(
+    copies: Sequence[tuple[str, certificates.CertificateView]],
+) -> certificates.CertificateView:
+    """One row for the copies the clusters hold of a file the registry does not know.
+
+    They may be different certificates under one name: the row ends with the
+    first of them to end and has the state of the one that is worst off, and
+    with more than one the details say which cluster's.
+    """
+
+    dated = [(copy.expires_at, place) for place, (_, copy) in enumerate(copies) if copy.expires_at]
+    ends = copies[min(dated)[1] if dated else 0][1]
+    cluster, state = min(copies, key=lambda held: STATES.index(held[1].state_tone))
+    return replace(
+        ends,
+        targets=tuple(target for _, copy in copies for target in copy.targets),
+        problem=state.problem or ends.problem,
+        state_label=state.state_label,
+        state_detail=cluster + ": " + state.state_detail if len(copies) > 1 else state.state_detail,
+        state_tone=state.state_tone,
+    )
+
+
 def _panel_list(
     overview: certificates.CertificateOverview, chosen: str, opened: str
 ) -> dict[str, Any]:
@@ -150,15 +176,14 @@ def _panel_list(
     registered = set(rows)
     # A cluster may still refer to a file outside the registry.
     references: dict[str, list[str]] = {}
+    unregistered: dict[str, list[tuple[str, certificates.CertificateView]]] = {}
     for cluster in overview.clusters:
         for copy in cluster.certificates:
             if copy.referenced:
                 references.setdefault(copy.identifier, []).append(cluster.cluster)
                 if copy.identifier not in registered:
-                    previous = rows.get(copy.identifier)
-                    if previous is not None:
-                        copy = replace(copy, targets=previous.targets + copy.targets)
-                    rows[copy.identifier] = copy
+                    unregistered.setdefault(copy.identifier, []).append((cluster.cluster, copy))
+    rows.update((identifier, _worst(copies)) for identifier, copies in unregistered.items())
     visible = set(rows)
     if chosen == "clusters":
         visible = set(references)

@@ -11,7 +11,7 @@ from haprion_ui.config import TrafficLogs
 from tests import shared_app
 from tests.test_certificate_form import CertificateFormRouteTestCase
 from tests.test_certificate_receivers import record
-from tests.test_certificates import overview, reading, registered, with_registry
+from tests.test_certificates import certificate, overview, reading, registered, with_registry
 from tests.test_external_certificates import external
 from tests.test_login import LoginTestCase, configuration
 
@@ -136,6 +136,34 @@ class Certificates(LoginTestCase):
             html = client.get("/certificates?view=expiring").text
             self.assertIn('open=current.example.com" hidden', html)
             self.assertIn('open=expired.example.com">', html)
+
+    def test_two_clusters_copies_have_the_state_of_the_worst(self) -> None:
+        client = self.panel()
+        unread = certificate(valid=False, deployable=False, validation_error="Could not be read")
+        copies = {
+            "Unreadable": reading(certificates=[unread]),
+            "Expired": reading(certificates=[certificate(days_left=-1)]),
+        }
+        well = reading(cluster="beta", certificates=[certificate(days_left=3650)])
+        for word, bad in copies.items():
+            for held in (
+                [bad, well],
+                [replace(well, cluster="alpha"), replace(bad, cluster="beta")],
+            ):
+                with (
+                    self.subTest(word=word, last=held[1] is well),
+                    mock.patch.object(db, "cluster_certificates", return_value=held),
+                ):
+                    page = client.get("/certificates").text
+                    self.assertEqual(page.count('class="registry-row"'), 1)
+                    self.assertIn(word, page.split('class="registry-row"')[1].split("</tr>")[0])
+                    expiring = client.get("/certificates?view=expiring").text
+                    hidden = 'open=example.com" hidden' in expiring
+                    self.assertEqual(hidden, word == "Unreadable")
+                    if word == "Unreadable":
+                        where = "alpha" if held[0] is bad else "beta"
+                        detail = client.get("/certificates?open=example.com").text
+                        self.assertIn(where + ": Could not be read", detail)
 
     def test_proxy_address(self) -> None:
         html = self.panel(demo=True).get("/certificates?open=demo.example.pem").text

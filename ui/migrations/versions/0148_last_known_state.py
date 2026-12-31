@@ -13,7 +13,7 @@ held the VIP, and the newest of a cluster's is its last confirmed owner.
 another version after it lost the VIP, which visitors were never served.
 
 `version_objects` is the proxies of every version a node runs or last ran, as
-The objects cache is the newest version's. A node left behind serves its own
+the objects cache is the newest version's. A node left behind serves its own
 version, and showing the newest in its place would be wrong with no sign of
 it: where a version cannot be read, `error` says why. A listing once read is
 kept when a later reading of it fails, since a version never changes. `basis`
@@ -36,7 +36,7 @@ branch_labels = None
 depends_on = None
 
 ROLLBACK_SAFE = True
-ROLLBACK_SAFE_BECAUSE = "it adds two tables; 1.5.3 neither reads nor writes them"
+ROLLBACK_SAFE_BECAUSE = "it adds two tables; 1.5.4 neither reads nor writes them"
 
 TABLES = """
 create table public.node_last_status (

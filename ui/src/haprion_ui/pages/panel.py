@@ -284,11 +284,10 @@ def _tools(
     where = {"cluster": cluster, "object": name}
     logs = config.traffic_logs.enabled
     protected = features.is_on(features.WAF_ENGINE) or features.is_on(features.VIRTUAL_PATCHING)
-    changes = asked.next and editable and stored
+    changes = editable and stored
     back = urlencode({"back": asked.leads_back(cluster, name)})
     #
-    # What *Now* and *Next* both have comes first: nothing moves between them. The classic view
-    # is the header's button.
+    # The same in *Now* and *Next*: nothing moves between them. The classic view is the header's button.
     #
     found = (
         (logs, "Traffic log", f"/logs?{urlencode(where)}"),

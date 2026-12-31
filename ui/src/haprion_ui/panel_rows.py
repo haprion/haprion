@@ -655,7 +655,8 @@ class Versions:
 
     `shown` is what is drawn; `running` and `coming` what it is held against.
     In *Next* a proxy that has a draft is drawn as the draft, marked as one:
-    the dashes say that it does not go out.
+    the dashes say that it does not go out. `edited` is what its form opens
+    with, in *Now* too: the newest there is of it, or None where it is removed.
     """
 
     shown: ObjectView
@@ -663,6 +664,7 @@ class Versions:
     coming: ObjectView | None
     draft: ObjectView | None = None
     draft_removes: bool = False
+    edited: ObjectView | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -756,7 +758,7 @@ def read(around: Surroundings, versions: Versions, *, linked: bool = True) -> Dr
         reached=reached(view),
         gone=gone,
         new=around.next and around.running_read and running is None,
-        editing=around.next and around.editable and linked and not gone,
+        editing=around.editable and linked and versions.edited is not None,
         saved=saved,
         drafted=drafted,
     )

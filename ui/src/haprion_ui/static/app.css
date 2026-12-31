@@ -3260,9 +3260,10 @@ a.panel-tape:hover, a.panel-module:hover { background: #ffffff; }
 }
 .panel-rack .panel-module { color: var(--tape-ink); }
 .panel-module.is-half { background: repeating-linear-gradient(135deg, #dfe2e5 0 8px, #bcc1c6 8px 16px); }
-.panel-module.is-none, a.panel-module.is-none:hover { background: #1f2225; box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.65); }
-.panel-module.is-accepted, a.panel-module.is-accepted:hover { background: #30343a; box-shadow: inset 0 0 0 1px #464b52; }
+.panel-module.is-none { background: #1f2225; box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.65); }
+.panel-module.is-accepted { background: #30343a; box-shadow: inset 0 0 0 1px #464b52; }
 .panel-rack .panel-module.is-accepted { color: #c3c8ce; }
+a.panel-module.is-none:hover, a.panel-module.is-accepted:hover, a.panel-box.is-none:hover, a.panel-box.is-accepted:hover { background: #454a51; }
 .panel-far { display: none; }
 .panel-blank { height: 27px; }
 .panel-band {
@@ -3330,9 +3331,9 @@ a.panel-tape:hover, a.panel-module:hover { background: #ffffff; }
 .panel-box.is-tape span { display: -webkit-box; flex: none; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 a.panel-box:hover { background: #ffffff; }
 .panel-box.is-half { background: repeating-linear-gradient(135deg, #dfe2e5 0 8px, #c6cbd0 8px 16px); }
-.panel-box.is-none, a.panel-box.is-none:hover { background: #1f2225; box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.65); }
+.panel-box.is-none { background: #1f2225; box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.65); }
 .panel-rack .panel-box.is-none { color: var(--rack-muted); }
-.panel-box.is-accepted, a.panel-box.is-accepted:hover { background: #30343a; box-shadow: inset 0 0 0 1px #464b52; }
+.panel-box.is-accepted { background: #30343a; box-shadow: inset 0 0 0 1px #464b52; }
 .panel-rack .panel-box.is-accepted { color: #c3c8ce; }
 .panel-box.is-closed, a.panel-box.is-closed:hover { border-top: 12px solid var(--rack-yellow); border-image: repeating-linear-gradient(135deg, var(--rack-yellow) 0 9px, #26230f 9px 18px) 12; }
 .panel-box .panel-mark { position: absolute; top: 9px; right: 8px; }

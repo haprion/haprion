@@ -247,11 +247,11 @@ class AnOpenProxyInNext(ProxyBrowserCase):
         page = self.opened("now")
         tools = page.locator(".panel-filter a")
         first = tools.all_inner_texts()
-        self.assertNotIn("Remove", first)
+        self.assertEqual(first[-2:], ["Duplicate", "Remove"])
         for time, there in (("Next", True), ("Now", False)):
             lever = page.get_by_role("button", name=time)
             self.chosen(page, lever.click)
-            self.assertEqual(tools.all_inner_texts(), [*first, *(["Duplicate", "Remove"] * there)])
+            self.assertEqual(tools.all_inner_texts(), first)
             back = page.get_attribute(".heading-title .back-button", "href") or ""
             self.assertEqual("time=next" in back, there, back)
         self.assertEqual(page.input_value("#panel-path"), "/half")
@@ -448,6 +448,23 @@ class ToTheEditorAndBack(ProxyBrowserCase):
         page.fill("[name=servers]", "192.0.2.30:8080")
         press("save", "[data-panel-row=app-copy]")
         self.assertEqual(page.url, there.replace("app-20", "app-copy"))
+
+    def test_from_now_a_save_leads_to_next_and_going_back_to_now(self) -> None:
+        page = self.opened("now")
+        there = page.url
+        self.followed(page, self.part(page, "waf").click, "#object-form")
+        self.followed(page, lambda: page.locator(".back-button").first.click(), ".panel-open")
+        self.assertEqual(page.url, there)
+        self.followed(page, self.part(page, "limits").click, "#object-form")
+        page.fill("[name=rate_limit]", "100")
+        self.followed(page, lambda: page.click("button[value=save]:visible"), ".panel-open")
+        self.assertIn("time=next", page.url)
+        self.assertEqual(page.locator(".panel-box.is-changed").count(), 1)
+        self.chosen(page, page.get_by_role("button", name="Now").click)
+        self.assertEqual(page.locator(".panel-box.is-changed").count(), 0)
+        page.get_by_role("link", name="Remove").click()
+        self.followed(page, lambda: page.click(".danger-button"), ".panel-open.is-gone")
+        self.assertIn("time=next", page.url)
 
     def test_what_happened_meanwhile_is_said_on_the_way_back(self) -> None:
         page = self.rack()

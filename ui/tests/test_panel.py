@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from html import unescape
 from typing import Any
 from unittest import mock
+from urllib.parse import parse_qsl, urlsplit
 
 from haprion import cluster_status, deploy_plan
 from haprion.deploy_plan import Action, VipState
@@ -500,9 +501,21 @@ class WhoMayDoWhat(PanelTestCase):
         self.assertIn('href="/panel/alpha/shop?time=next"', reader)
         self.assertNotIn("/edit", self.page("?time=next", writes=False))
         #
-        # *Now* leads to what runs, not to a form.
+        # From *Now* as from *Next*, to a reader neither.
         #
-        self.assertNotIn("/edit", self.page())
+        now = self.page()
+        self.assertIn("/proxies/alpha/shop/edit?open=waf&back=%2Fpanel%3Fat", unescape(now))
+        self.assertIn("/proxies/alpha/new", now)
+        for html in (self.page(role="reader"), self.page(writes=False)):
+            self.assertNotIn("/edit", html)
+            self.assertNotIn("/new", html)
+
+    def test_what_is_removed_in_next_has_no_form_in_now(self) -> None:
+        self.alpha.save("shop", None)
+        for query in ("", "?time=next"):
+            html = self.page(query)
+            self.assertNotIn("/proxies/alpha/shop/edit", html)
+            self.assertIn("/proxies/alpha/docs/edit", html)
 
     def test_nobody_reads_it_without_signing_in(self) -> None:
         answer = self.client().get("/panel", follow_redirects=False)
@@ -697,18 +710,61 @@ class OneProxyOpen(PanelTestCase):
             row = html.partition('class="panel-filter"')[2].partition("</div>")[0]
             return re.findall(r'class="secondary-button" href="[^"]*">([^<]+)', row)
 
-        self.assertEqual(
-            tools(self.proxy(query="?time=next"))[-2:],
-            ["Duplicate", "Remove"],
-        )
+        for query in ("", "?time=next"):
+            html = self.proxy(query=query)
+            self.assertEqual(tools(html)[-2:], ["Duplicate", "Remove"])
+            for part in ("frontend", "access", "waf", "maintenance", "headers", "route-0", "to-0"):
+                self.assertRegex(html, f'<a data-panel-part="{part}"[^>]*/proxies/alpha/shop/edit')
         for html in (
-            self.proxy(),
+            self.proxy(role="reader"),
+            self.proxy(writes=False),
             self.proxy(query="?time=next", role="reader"),
             self.proxy(query="?time=next", writes=False),
         ):
             self.assertNotIn("Remove", tools(html))
             self.assertNotIn("/edit", html)
             self.assertNotIn("/remove", html)
+
+    def test_now_leads_only_to_what_the_form_has(self) -> None:
+        """The form holds the newest settings: a route or a pool that only runs is not in it."""
+
+        def pools(*names: str) -> str:
+            routes = "".join(f"- {{path: /{name}, backend: {name}}}\n" for name in names)
+            backends = "".join(
+                f"  {name}: {{balance: roundrobin, health: {{type: tcp}}, "
+                f"servers: [{{host: 192.0.2.{40 + ord(name[0])}, port: 80}}]}}\n"
+                for name in ("shop", *names)
+            )
+            return (
+                "schema: 1\nname: shop\nhostnames: [shop.example.com]\n"
+                "listen: {protocol: https, certificate: wildcard}\n"
+                f"routes:\n{routes}- {{path: /, backend: shop}}\nbackends:\n{backends}"
+            )
+
+        self.alpha.versions[6]["shop"] = pools("a", "b")
+        self.alpha.save("shop", pools("b"))
+        found = dict(
+            re.findall(r'data-panel-part="((?:route|to)-\d)"[^>]* href="([^"]+)"', self.proxy())
+        )
+        asked = {
+            part: {
+                key: value
+                for key, value in parse_qsl(urlsplit(unescape(href)).query)
+                if key != "back"
+            }
+            for part, href in found.items()
+        }
+        self.assertEqual(
+            asked,
+            {
+                "route-0": {},
+                "to-0": {},
+                "route-1": {"open": "route:prefix:/b"},
+                "to-1": {"focus": "pool-1-servers"},
+                "route-2": {"open": "route:/"},
+                "to-2": {"focus": "servers"},
+            },
+        )
 
     def test_the_way_back_has_the_rack_s_filter_and_place(self) -> None:
         html = self.proxy(query="?time=next&q=sho&with=open&page-alpha=2")

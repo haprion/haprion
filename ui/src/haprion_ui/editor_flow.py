@@ -1231,11 +1231,14 @@ def with_back(address: str, back: panel.Asked | None) -> str:
 
 
 def back_at(back: panel.Asked, cluster: str, name: str) -> str:
-    """The page the panel was left at, showing `name`: what was new or renamed is found under that."""
+    """The page the panel was left at, showing `name`: what was new or renamed is found under that.
+
+    In *Next*, also when it was left in *Now*: that is where what was saved is seen.
+    """
 
     if back.proxy:
-        return replace(back, proxy=(cluster, name)).address
-    return replace(back, at=cluster + "/" + name).address
+        return replace(back, time=panel.NEXT, proxy=(cluster, name)).address
+    return replace(back, time=panel.NEXT, at=cluster + "/" + name).address
 
 
 def editor_submit(
@@ -2014,7 +2017,7 @@ def removal_submit(
     # and the listing says so on the object's row until then. Back to the list,
     # as every finished save is.
     #
-    return RedirectResponse(listing, status_code=303)
+    return RedirectResponse(back_at(back, cluster, name) if back else listing, status_code=303)
 
 
 def advanced_submit(

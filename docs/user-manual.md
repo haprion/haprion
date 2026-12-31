@@ -391,8 +391,10 @@ running yet, open to everyone or without a WAF.
 **One proxy.** Its name opens it at full length: what it answers to, each protection with its values, every route and
 the servers behind it. *Test a path* says which rule or route a path meets, in the settings that are drawn.
 
-**Changing something.** The panel itself changes nothing. In *Next*, a click on a protection opens the ordinary form at
-that place, and saving there leads back to the panel. *Review* and *Deploy* lead to *Versions* and the dashboard.
+**Changing something.** The panel itself changes nothing. A click on a protection opens the ordinary form at that place,
+from *Now* as from *Next*. The form always holds the newest settings, also when an older version runs. Saving leads to
+*Next*, where the change has its yellow frame; going back without saving leads to where you were. *New proxy* is in each
+rack's heading. *Review* and *Deploy* lead to *Versions* and the dashboard.
 
 The panel needs a window at least 1200 pixels wide. In a narrower one the classic view opens instead, with a button that
 shows the panel anyway. A panel that is already open stays open when the window is made narrower.

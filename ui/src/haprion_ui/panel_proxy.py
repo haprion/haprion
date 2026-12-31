@@ -402,7 +402,13 @@ def _branches(
     form, name = drawn.form or {}, row.name
     site = _text(form, "protocol") in SITES
     written = bool(form.get("handwritten_pool"))
-    keys = {pool: key for key, pool in preview.pool_names(form).items()}
+    #
+    # The form holds the newest settings: a route or a backend that only what runs has is not in it.
+    #
+    newest = drawn.versions.edited
+    edited = (around.form(newest) if newest is not None and newest.readable else None) or {}
+    keys = {pool: key for key, pool in preview.pool_names(edited).items()}
+    there = _routes(edited)
     routes, pools = _steps(around, drawn, _routes), _steps(around, drawn, _pools)
     order = [*(route for route in routes.own if route != DEFAULT), DEFAULT]
     route = path.route if path else None
@@ -411,8 +417,9 @@ def _branches(
     for match, where in order:
         key = (match, where)
         pool, location, summary = routes.own[key]
-        prefix = keys.get(pool, "0")
+        prefix = keys.get(pool)
         field = "servers" if prefix == "0" else f"pool-{prefix}-servers"
+        group = "route:/" if key == DEFAULT else f"route:{match}:{where}"
         found.append(
             Branch(
                 path=where if site else "everything",
@@ -423,12 +430,10 @@ def _branches(
                 else "Everything",
                 backend=pool,
                 redirect=location.partition("://")[2] or location,
-                href=around.edits(
-                    name, open="route:/" if key == DEFAULT else f"route:{match}:{where}"
-                )
+                href=around.edits(name, **({"open": group} if key in there else {}))
                 if drawn.editing and site
                 else "",
-                backend_href=around.edits(name, focus=field)
+                backend_href=around.edits(name, **({"focus": field} if prefix else {}))
                 if drawn.editing and pool and not written
                 else "",
                 lights=Lights(tuple(lamp for lamp in row.lamps if lamp.pool == pool), MOST_LAMPS),

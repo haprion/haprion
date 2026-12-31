@@ -569,6 +569,7 @@ def rack(
                 coming=entry.coming if following else entry.running,
                 draft=entry.draft if following else None,
                 draft_removes=entry.removes and following,
+                edited=entry.draft or entry.coming,
             ),
             linked=name in linked,
         )

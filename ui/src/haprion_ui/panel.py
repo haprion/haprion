@@ -327,6 +327,8 @@ class Chip:
     text: str
     tone: str
     title: str = ""
+    # A job that is under way and ends by itself.
+    working: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -828,7 +830,7 @@ def _chips(
     busy = jobs.in_flight(reading.recent, writes=writes).get(reading.cluster)
     if busy is not None:
         tone = "neutral" if busy.working else "warning"
-        chips.append(Chip(busy.label, tone, busy.not_finishing or ""))
+        chips.append(Chip(busy.label, tone, busy.not_finishing or "", busy.working))
     elif reading.failed:
         chips.append(Chip(reading.failed, "critical", "See Events"))
     if served is not None and state is not None:

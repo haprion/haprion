@@ -1,0 +1,2 @@
+{# What a rack's head says of its cluster. A job at work turns, as on the classic pages. #}
+{% for chip in rack.chips %}<span class="panel-chip is-{{ chip.tone }}"{% if chip.title %} title="{{ chip.title }}"{% endif %}>{% if chip.working %}<span class="badge-spinner" aria-hidden="true"></span>{% endif %}{{ chip.text }}</span>{% endfor %}

@@ -2772,7 +2772,7 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
 @media (max-width: 480px) { .waf-views b:not(.status-badge), .waf-views a:last-child b:not(.status-badge) { min-width: 0; } .waf-views a { padding-left: 8px; padding-right: 8px; } }
 .waf-views b { margin-left: 7px; font-variant-numeric: tabular-nums; }
 /* A count that is something to do (Protection review), within the line's own height. */
-.waf-views b.status-badge { min-height: 0; padding: 0 7px; line-height: 15px; vertical-align: middle; }
+.waf-views b.status-badge { min-height: 0; margin-block: -2px; padding: 0 7px; line-height: 15px; vertical-align: middle; }
 .log-filters.waf-filters { display: flex; margin: 0; }
 /* The WAF page's Requests: Cluster is in the row with the views, so Status leads (26-12-08). */
 .log-filters.waf-request-filters { grid-template-columns: minmax(120px, .6fr) minmax(200px, 1.3fr) minmax(175px, .8fr) minmax(175px, .8fr) auto auto; }
@@ -3771,7 +3771,8 @@ a.panel-box:hover { background: var(--tape-hover); }
 :root[data-view="panel"] .cluster-card .node-table td:first-child > :is(strong, a):first-child :is(strong, a) { color: inherit; text-decoration: none; }
 :root[data-view="panel"] .cluster-card .node-table td:first-child > :is(strong, a):first-child:hover { background: var(--tape-hover); }
 
-:root[data-view="panel"] .status-badge { min-height: 24px; border-radius: 4px; font-weight: 600; }
+/* A place with a size of its own for its badges keeps it. */
+:where(:root[data-view="panel"]) .status-badge { min-height: 24px; border-radius: 4px; font-weight: 600; }
 
 /* One height for the buttons of a rack, as on the panel. */
 :root[data-view="panel"] .page :is(.secondary-button, .danger-button) { min-height: 30px; border-radius: 5px; font-size: 13px; }

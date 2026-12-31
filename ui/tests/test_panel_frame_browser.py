@@ -81,6 +81,28 @@ class FrameBrowser(PanelBrowserCase):
         )
         self.assertEqual(page.url, SITE + "/settings?place=access")
 
+    def test_the_views_of_the_list_have_one_height(self) -> None:
+        height = "bar => bar.getBoundingClientRect().height"
+        for view in ("classic", "panel"):
+            with self.subTest(view=view):
+                self.app.cookies.set("haprion_ui_view", view, domain="manager.example.com")
+                page = self.window()
+                page.goto(SITE + "/proxies/review")
+                bar = page.locator(".waf-views")
+                counted = bar.evaluate(height)
+                counts = bar.locator(".status-badge")
+                self.assertGreater(counts.count(), 0)
+                counts.evaluate_all("all => all.forEach((one) => one.remove())")
+                self.assertEqual(bar.evaluate(height), counted)
+
+    def test_a_job_at_work_turns(self) -> None:
+        self.alpha.job("running")
+        for path in ("/panel", "/panel/alpha/shop", "/proxies/alpha/shop/edit"):
+            with self.subTest(path=path):
+                page = self.window()
+                page.goto(SITE + path)
+                self.assertEqual(page.locator(".panel-chip .badge-spinner").count(), 1)
+
     def late(self, *, closed: bool) -> tuple[list[str], str]:
         """What the drawer shows when an earlier page's script comes, and what it showed before."""
 

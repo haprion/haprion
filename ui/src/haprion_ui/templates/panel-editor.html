@@ -44,7 +44,7 @@
     <header class="panel-rack-head">
       <h2><a href="/clusters/{{ cluster }}/facts" data-drawer>{{ cluster }}</a></h2>
       {% if rack %}<span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>
-      {% for chip in rack.chips %}<span class="panel-chip is-{{ chip.tone }}">{{ chip.text }}</span>{% endfor %}{% endif %}
+      {% include "_panel-chips.html" %}{% endif %}
     </header>
     {% if opened and opened.boxes %}
       {% include "_panel-cable.html" %}

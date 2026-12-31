@@ -13,7 +13,7 @@
     <header class="panel-rack-head">
       <h2><a href="/clusters/{{ cluster }}/facts" data-drawer>{{ cluster }}</a></h2>
       <span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>
-      {% for chip in rack.chips %}<span class="panel-chip is-{{ chip.tone }}"{% if chip.title %} title="{{ chip.title }}"{% endif %}>{{ chip.text }}</span>{% endfor %}
+      {% include "_panel-chips.html" %}
     </header>
     <div class="panel-rows">{% include "_panel-cable.html" %}{% if rack.problem %}<p class="panel-note">{{ rack.problem }}</p>{% endif %}</div>
   </section>

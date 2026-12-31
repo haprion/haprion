@@ -63,6 +63,10 @@ class Branch:
     """One route: what it matches and where it goes."""
 
     path: str
+    #
+    # Said where another route has the same path, which this one takes only as it is written.
+    #
+    exact: bool
     title: str
     #
     # A backend's name, or where the visitor is sent instead.
@@ -426,11 +430,15 @@ def _branches(
         prefix = keys.get(pool)
         field = "servers" if prefix == "0" else f"pool-{prefix}-servers"
         group = "route:/" if key == DEFAULT else f"route:{match}:{where}"
+        said = where if site else "everything"
+        if site and key == DEFAULT and len(order) > 1:
+            said = "everything else"
         found.append(
             Branch(
                 group=group if site else "",
                 pool=prefix or "",
-                path=where if site else "everything",
+                path=said,
+                exact=match == "exact" and ("prefix", where) in routes.own,
                 title=f"{where} · {summary}"
                 if key != DEFAULT
                 else "Everything else"

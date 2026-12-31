@@ -6,6 +6,7 @@ from typing import Any
 from unittest import mock
 
 from haprion_ui import probe
+from tests.panel_world import document
 from tests.test_panel_browser import SITE
 from tests.test_panel_proxy_browser import ProxyBrowserCase
 
@@ -63,6 +64,39 @@ class PanelEditorBrowser(ProxyBrowserCase):
         self.followed(page, lambda: page.click("button[value=save]"), ".panel-open")
         self.assertIn("/api", page.locator(".panel-branches").inner_text())
         self.assertIn("backend: api", self.alpha.layers[0].yaml)
+
+    def test_two_routes_of_one_path_are_told_apart(self) -> None:
+        moved = (
+            "routes:\n- path: /\n  match: exact\n  redirect:\n"
+            "    location: https://shop.example.com/start\n    status: 301\n"
+        )
+        self.alpha.publish("anna", app_20=document("app-20").replace("routes:\n", moved, 1))
+        page = self.open(PROXY + "?time=next")
+        said = [self.part(page, f"route-{at}").inner_text().split() for at in (0, 1)]
+        self.assertEqual(said, [["/", "exact"], ["everything", "else"]])
+        fits = "e => [...e.children].every(one => one.scrollWidth <= one.clientWidth)"
+        for width in (1200, 1280, 1920):
+            page.set_viewport_size({"width": width, "height": 800})
+            for at in (0, 1):
+                self.assertTrue(self.part(page, f"route-{at}").evaluate(fits), (width, at))
+        self.followed(page, self.part(page, "route-0").click, "#object-form")
+        self.assertEqual(page.evaluate("window.scrollY"), 0)
+        cards = page.locator("[data-routes] .rule-card")
+        chosen = page.locator("[data-routes] .rule-card[aria-current]")
+        # In the cable's order, and the one that was pressed is framed.
+        self.assertIn("301 to", cards.first.locator("summary").inner_text())
+        self.assertIn("everything else", cards.last.locator("summary").inner_text())
+        self.assertEqual(chosen.count(), 1)
+        self.assertIn("301 to", chosen.locator("summary").inner_text())
+        self.part(page, "route-1").click()
+        self.assertEqual(chosen.count(), 1)
+        self.assertIn("everything else", chosen.locator("summary").inner_text())
+        self.part(page, "limits").click()
+        self.assertEqual(chosen.count(), 0)
+        self.part(page, "route-1").click()
+        page.fill("[name=default_server]", "/app")
+        self.followed(page, lambda: page.click("button[value=save]"), ".panel-open")
+        self.assertIn("add_prefix: /app", self.alpha.layers[0].yaml)
 
     def test_health_is_answered_in_place(self) -> None:
         page = self.editor("to-0")

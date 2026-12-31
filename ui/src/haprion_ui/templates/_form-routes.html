@@ -40,13 +40,14 @@
 {% endmacro %}
 {% set names = pool_names(form) %}
 {% set new_route = {'path': '', 'match': 'prefix', 'to': 'pool:0', 'server': '', 'location': '', 'status': '301', 'keep': '', 'summary': 'prefix → ' ~ names['0']} %}
-<div class="rule-list route-list">
-  {#
-    `/` everything else (B583): a card like the others, first. Its path,
-    match and backend are the object's and fixed; only what the path
-    becomes at the server is the reader's. The fixed fields have no name,
-    so they post nothing.
-  #}
+{#
+  `/` everything else (B583): a card like the others. It is first, and under
+  the cable last, as it is there. Its path, match and backend are the
+  object's and fixed; only what the path becomes at the server is the
+  reader's. The fixed fields have no name, so they post nothing.
+#}
+{% set last = bench is defined and bench %}
+{% macro default_card() %}
   {% set default_problem = result.problem_text if 0 in refused else '' %}
   {% set default_redirect = form.default_to == 'redirect' %}
   <details class="rule-card"{% if default_problem or open_group == 'route:/' %} open{% endif %} data-route-default data-group="route:/">
@@ -68,7 +69,11 @@
       {% if default_problem %}<p class="route-refusal">{{ default_problem }}</p>{% endif %}
     </div>
   </details>
+{% endmacro %}
+<div class="rule-list route-list">
+  {% if not last %}{{ default_card() }}{% endif %}
   {% for route in form.routes %}{{ route_card(route, names, open=route.position in refused, problem=result.problem_text if route.position in refused else '') }}{% endfor %}
   <template data-route-template>{{ route_card(new_route, names, open=True) }}</template>
+  {% if last %}{{ default_card() }}{% endif %}
   <div class="rule-list-foot"><button type="button" class="secondary-button" data-add-route>Add route</button><button type="button" class="secondary-button" data-add-pool{% if form.handwritten_pool %} disabled title="The advanced config writes this proxy's only backend"{% endif %}>Add backend</button></div>
 </div>

@@ -19,7 +19,7 @@
   {% if block_trial %}
     {% if block_trial.problem %}<p class="form-problem">{{ block_trial.problem }}</p>
     {% else %}
-    <p><strong>{{ block_trial.verdict }}</strong> · {{ block_trial.counted }} since {{ block_trial.since | shown_at }}{% if block_trial.unlogged %} · without the addresses under <em>Not logged from</em>{% endif %}</p>
+    <p><strong>{{ block_trial.verdict }}</strong> · checked {{ block_trial.counted }} since {{ block_trial.since | shown_at }}{% if block_trial.unlogged %} · without the addresses under <em>Not logged from</em>{% endif %}</p>
     {% if block_trial.addresses %}
     <div class="table-scroll"><table class="node-table block-trial-table">
       <thead><tr><th>Address</th>{% if block_trial.by_requests %}<th>Requests in {{ block_trial.window }}</th>{% endif %}{% if block_trial.by_errors %}<th>Errors in {{ block_trial.window }}</th>{% endif %}<th>First blocked</th></tr></thead>

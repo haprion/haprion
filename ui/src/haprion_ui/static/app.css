@@ -3441,7 +3441,9 @@ a.panel-box:hover { background: var(--tape-hover); }
 .panel-fan path { fill: none; stroke: currentColor; stroke-width: 4px; vector-effect: non-scaling-stroke; }
 .panel-fan .is-hit { stroke-width: 8px; }
 .panel-fan .is-dim { stroke-width: 2px; opacity: .3; }
-.panel-branch { display: grid; grid-template-columns: 22px 104px 126px minmax(0, 1fr); align-items: center; gap: 7px; height: 36px; }
+.panel-branch { display: grid; grid-template-columns: 22px 116px 114px minmax(0, 1fr); align-items: center; gap: 7px; height: 36px; }
+/* Room for "everything else". */
+.panel-jack + .panel-tape { padding: 0 7px; }
 .panel-branch.is-dim { opacity: .3; }
 .panel-branch .is-away { grid-column: span 2; }
 .panel-open.is-tall { align-items: start; }
@@ -3493,9 +3495,9 @@ a.panel-box:hover { background: var(--tape-hover); }
 }
 /* The classic pages are the ones for a narrow window; here the rack is scrolled, not squeezed. */
 @media (max-width: 1279.98px) {
-  .panel-open { grid-template-columns: 134px repeat(2, minmax(0, 1fr)) 92px repeat(3, minmax(0, 1fr)) 28px 322px; gap: 6px; }
-  .panel-wire { right: 345px; }
-  .panel-branch { grid-template-columns: 22px 92px 112px minmax(0, 1fr); }
+  .panel-open { grid-template-columns: 134px repeat(2, minmax(0, 1fr)) 92px repeat(3, minmax(0, 1fr)) 28px 334px; gap: 6px; }
+  .panel-wire { right: 357px; }
+  .panel-branch { grid-template-columns: 22px 116px 100px minmax(0, 1fr); }
 }
 @media (max-width: 1159.98px) {
   .panel-racks { overflow-x: auto; }
@@ -3541,6 +3543,10 @@ a.panel-box:hover { background: var(--tape-hover); }
 .panel-editor.is-ready [data-pool] > section:first-child > header:not(:has(button)),
 .panel-editor.is-ready .rule-card .disclosure-toggle { display: none; }
 .panel-editor.is-ready .rule-card > summary { cursor: default; }
+/* The route that was pressed on the cable, framed as it is there. */
+.panel-editor .rule-card[aria-current] { border-color: var(--text-strong); box-shadow: 0 0 0 1px var(--text-strong); }
+/* The frame says where the keyboard is: the heading does nothing here. */
+.panel-editor.is-ready .rule-card[aria-current] > summary:focus { outline: none; }
 :root[data-view="panel"] .bench-parts .cluster-card { overflow: visible; padding: 0; background: none; box-shadow: none; }
 :root[data-view="panel"] .bench-parts .cluster-card::before, :root[data-view="panel"] .bench-parts .cluster-card::after { display: none; }
 :root[data-view="panel"] .bench-parts .cluster-header { padding: 6px 0 12px; border: 0; }

@@ -22,6 +22,14 @@
         title.textContent = current.hasAttribute("data-routes") ? "Routes" : current.querySelector("h3").textContent;
       }
     };
+    // The routes are one form: the one that was pressed on the cable is framed in it.
+    const mark = (group) => {
+      const routes = [...form.querySelectorAll("[data-routes] .rule-card")];
+      for (const route of routes) {
+        if (routes.length > 1 && route.dataset.group === group) route.setAttribute("aria-current", "true");
+        else route.removeAttribute("aria-current");
+      }
+    };
     const show = (key, link = null, replace = true) => {
       current = parts().find((part) => part.dataset.part === key && !part.hidden)
         || document.getElementById("part-frontend");
@@ -32,6 +40,7 @@
         else one.removeAttribute("aria-current");
       }
       heading();
+      mark(link ? new URL(link.href).searchParams.get("open") : "");
       if (replace) {
         const url = new URL(location.href);
         url.searchParams.delete("focus");
@@ -128,6 +137,11 @@
     for (const card of form.querySelectorAll(".rule-card")) card.open = true;
     show(page.dataset.start, page.querySelector("[data-target][aria-current]"), false);
     page.classList.add("is-ready");
+    // The browser went to the part while every part was still on the page.
+    if (form.dataset.open !== undefined) {
+      window.scrollTo(0, 0);
+      form.querySelector(".rule-card[aria-current]")?.scrollIntoView({ block: "nearest" });
+    }
     title.hidden = count.hidden = false;
     update();
   });

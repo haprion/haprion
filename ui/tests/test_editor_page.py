@@ -1050,7 +1050,7 @@ class TheBlockCountedAgainstTheLog(EditorTestCase):
         )
 
         self.assertIn("2 addresses would have been blocked", page)
-        self.assertIn("9000 requests since", page)
+        self.assertIn("checked 9000 requests since", page)
         self.assertIn("Not logged from", page)
         self.assertRegex(page, r"192\.0\.2\.77</strong></td><td [^>]*>412</td>")
         self.assertIn("and 1 more", page)

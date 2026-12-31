@@ -400,7 +400,7 @@ running yet, open to everyone or without a WAF. `cluster:`, `vip:`, `source:` an
 what uses it, as in `cluster:alpha vip:main`. In *Next* that includes a proxy whose unpublished change takes it away.
 
 **One proxy.** Its name opens it at full length: what it answers to, each protection with its values, every route and
-the servers behind it. *Test a path* says which rule or route a path meets, in the settings that are drawn.
+the servers behind it. The route that takes what no other does is called *everything else*. *Test a path* says which rule or route a path meets, in the settings that are drawn.
 
 **Changing something.** Click on a protection, the name or a backend, from *Now* or from *Next*. The proxy's settings open
 under its cable, at that place. They are always the newest ones, also when an older version runs. What you have written but

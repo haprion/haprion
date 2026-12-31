@@ -519,7 +519,7 @@
     // the server does: logging, denying and blocking apart.
     //
     const countRules = () => {
-      const group = list.closest("details.form-group");
+      const group = list.closest(".form-group");
       const modes = [...list.querySelectorAll("select[name='rule_mode']")].map((s) => s.value);
       const counts = {
         log: modes.filter((m) => m === "log").length,
@@ -545,8 +545,8 @@
         [`${counts.deny} denying`, "unknown", counts.deny],
         [`${counts.block} blocking`, "unknown", counts.block],
       ].filter(([, , n]) => n);
-      for (const badge of group.querySelectorAll(":scope > summary .form-group-badge")) badge.remove();
-      const summary = group.querySelector(":scope > summary");
+      const summary = group.querySelector(":scope > summary, :scope > [data-badges]");
+      for (const badge of summary.querySelectorAll(".form-group-badge")) badge.remove();
       for (const [text, kind] of wanted) {
         const badge = document.createElement("span");
         badge.className = `status-badge status-badge-${kind} form-group-badge`;
@@ -608,7 +608,7 @@
       blockFor.classList.toggle("field-idle", idle);
       blockFor.tabIndex = idle ? -1 : 0;
     };
-    const owner = list.closest("details.form-group");
+    const owner = list.closest(".form-group");
     if (owner) {
       owner.addEventListener("change", (event) => {
         const named = event.target.name;
@@ -764,11 +764,16 @@
     };
     form.addEventListener("input", mark);
     form.addEventListener("change", mark);
-    form.addEventListener("submit", () => {
+    let submission;
+    form.addEventListener("submit", (event) => {
+      submission = event;
       changed = false;
     });
     window.addEventListener("beforeunload", (event) => {
-      if (!changed) return;
+      // A test answered in place leaves the same work on the bench.
+      if (form.hasAttribute("data-dirty")) {
+        if (form.dataset.dirty !== "true" || (submission && !submission.defaultPrevented)) return;
+      } else if (!changed) return;
       event.preventDefault();
       event.returnValue = "";
     });

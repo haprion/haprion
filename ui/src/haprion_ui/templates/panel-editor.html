@@ -1,0 +1,81 @@
+{% extends "editor.html" %}
+{% from "_panel.html" import changed, lamps, mark %}
+{% from "_form-parts.html" import when with context %}
+{% set bench = true %}
+{% set groups = form_groups(form, blocked_here or 0, choices.blocklists or ()) %}
+{% set box_keys = ('access', 'waf', 'maintenance', 'blocking', 'limits', 'headers') %}
+{% set show_waf = waf_offered or patching_offered or uses_waf(form) %}
+{% set rack = panel.racks[0] if panel else none %}
+{% set opened = rack.opened if rack else none %}
+{% set pools = pool_names(form) %}
+{% set drawn = opened.branches | map(attribute='pool') | list if opened else [] %}
+{% set selected = namespace(marked=false) %}
+{% set address = '/proxies/' ~ cluster ~ ('/' ~ name ~ '/edit' if name else '/new') %}
+{% macro link(key) -%}
+{{ address }}?{{ {'open': key} | urlencode }}{% if back %}&amp;{{ {'back': back.address} | urlencode }}{% endif %}{% if copy_from %}&amp;{{ {'from': copy_from} | urlencode }}{% endif %}#part-{{ 'routes' if key.startswith('route:') else key }}
+{%- endmacro %}
+{% macro piece(id, href, class, title, target) %}
+  {% set key = 'routes' if target.startswith('route:') else target %}
+  {% if key == 'waf' and not show_waf %}
+    <span class="panel-blank"></span>
+  {% elif not key or (key.startswith('pool-') and key.split('-')[1] not in pools) %}
+    <span class="{{ class }}">{{ caller() }}</span>
+  {% else %}
+    {% set current = key == part and not selected.marked and (key != 'routes' or not open_group.startswith('route:') or target == open_group) %}
+    {% if current %}{% set selected.marked = true %}{% endif %}
+    <a data-panel-part="{{ id }}" class="{{ class }}" data-target="{{ key }}" href="{{ link(target) }}"
+       title="{{ title }}"{% if current %} aria-current="true"{% endif %}
+       {% if key in box_keys %}{{ when('protocol', groups[key].protocols) }}{% elif key == 'routes' %}{{ when('protocol', 'http https') }}{% endif %}>{{ caller() }}</a>
+  {% endif %}
+{% endmacro %}
+{% block content %}
+<div class="patch-panel panel-editor" data-place="Panel" data-start="{{ part }}">
+  {{ super() }}
+</div>
+<script defer src="{{ url_for('static', path='/panel-editor.js') }}?v={{ asset_token }}"></script>
+{% endblock %}
+{% block editor_heading %}
+<section class="page-heading">
+  <div class="heading-title">{{ back_button(back.address if back else panel_address, 'Panel') }}<h1>{% if name %}<a href="/proxies/{{ cluster }}/{{ name }}">{{ name }}</a>{% else %}New proxy{% endif %}</h1>{% if day %}<p class="page-lede">{{ day }}</p>{% endif %}</div>
+  {% if opened %}<div class="panel-filter">{% for tool in opened.tools %}<a class="secondary-button" href="{{ tool.href }}">{{ tool.label }}</a>{% endfor %}</div>{% endif %}
+</section>
+<div class="panel-racks">
+  <section class="panel-rack" aria-label="{{ cluster }}">
+    <header class="panel-rack-head">
+      <h2><a href="/proxies">{{ cluster }}</a></h2>
+      {% if rack %}<span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>
+      {% for chip in rack.chips %}<span class="panel-chip is-{{ chip.tone }}">{{ chip.text }}</span>{% endfor %}{% endif %}
+    </header>
+    {% if opened and opened.boxes %}
+      {% include "_panel-cable.html" %}
+    {% else %}
+    <div class="bench-boxes">
+      {% for key in ('frontend',) + box_keys + ('routes', 'backend') if key != 'waf' or show_waf %}
+      {% call piece(key, '', 'panel-box', '', key) %}<b>{{ groups[key].title if key in groups else key | capitalize }}</b>{% endcall %}
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="bench-pools">
+      {% if opened and opened.boxes and not opened.branches | selectattr('group') | list %}
+      {% call piece('routes', '', 'panel-tape', '', 'routes') %}Routes{% endcall %}
+      {% endif %}
+      {% for key, label in pools.items() if key not in drawn and (key != '0' or (opened and opened.boxes)) %}
+      {% set target = 'backend' if key == '0' else 'pool-' ~ key ~ '-backend' %}
+      {% call piece(target, '', 'panel-tape', '', target) %}<span>{{ label or 'Backend' }}</span>{% endcall %}
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% include "_editor-result.html" %}
+{% endblock %}
+{% block editor_fields %}
+  <header class="bench-head form-actions">
+    <h2 hidden></h2>
+    <span role="status" data-unsaved hidden></span>
+    {% include "_editor-buttons.html" %}
+  </header>
+  <div class="object-card bench-parts">
+    {% include "_object-form.html" %}
+  </div>
+{% endblock %}
+{% block editor_result %}{% endblock %}

@@ -19,13 +19,37 @@
 {% include "_form-carried.html" %}
 
 {% macro group(state, shown='') %}
-<details class="form-group"{{ shown }}{% if open_group and open_group == state.key %} open{% endif %} data-group="{{ state.key }}">
+{% if bench %}
+<div class="form-group"{{ shown }}>
+  <div data-badges>{{ group_badges(state.badges) }}</div>
+  {{ caller() }}
+</div>
+{% else %}<details class="form-group"{{ shown }}{% if open_group and open_group == state.key %} open{% endif %} data-group="{{ state.key }}">
   <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span><span class="form-group-title">{{ state.title }}</span><span class="form-group-summary" data-group-summary title="{{ state.summary }}">{{ state.summary }}</span>{{ group_badges(state.badges) }}</summary>
   {{ caller() }}
-</details>
+</details>{% endif %}
 {% endmacro %}
 
-  <section class="cluster-card object-card {{ accent | accent_class }}">
+{% if bench %}
+  <section id="part-frontend" data-part="frontend">
+    <h3>Frontend</h3>
+    {% include "_form-frontend.html" %}
+    {% call group(groups.tls, when('protocol', groups.tls.protocols)) %}
+    {% include "_form-tls.html" %}
+    {% endcall %}
+  </section>
+  {% for key in box_keys %}
+    {% if key != 'waf' or show_waf %}
+    <section class="form-group" id="part-{{ key }}" data-part="{{ key }}"{{ when('protocol', groups[key].protocols) }}>
+      <h3>{{ groups[key].title }}</h3>
+      <div data-badges>{{ group_badges(groups[key].badges) }}</div>
+      {% include "_form-" ~ key ~ ".html" %}
+    </section>
+    {% else %}
+    {% include "_form-waf.html" %}
+    {% endif %}
+  {% endfor %}
+{% else %}  <section class="cluster-card object-card {{ accent | accent_class }}">
     <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Frontend</h3></div></div></header>
     {% include "_form-frontend.html" %}
 
@@ -64,7 +88,7 @@
     </div>
   </section>
 
-{#
+{% endif %}{#
   One pool's two cards, Backend and Health check (B578). The first pool's
   fields keep their plain names, so nothing that names them moved; a further
   pool's are `pool-<n>-<name>`, and so are the choices its fields are shown by
@@ -74,7 +98,7 @@
   (B583), and the page shows and hides them as pools come and go.
 #}
 {% macro pool_cards(pool, p, first, gs, bh, pr, used=()) %}
-<div class="pool-cards" data-pool="{{ pool.key if not first else '0' }}" data-pool-prefix="{{ p }}">
+<div class="pool-cards"{% if bench %} id="part-{{ p }}backend" data-part="{{ p }}backend"{% endif %} data-pool="{{ pool.key if not first else '0' }}" data-pool-prefix="{{ p }}">
   <section class="cluster-card object-card {{ accent | accent_class }}">
     <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Backend<span data-pool-label{% if first and not form.pools %} hidden{% endif %}> · <span data-pool-title>{{ pool.backend or default_name(pool, first) }}</span></span></h3></div></div>{% if not first %}<button type="button" class="secondary-button" data-remove-pool{% if used %} disabled title="{{ used | join(', ') }} goes to it"{% endif %}>Remove backend</button>{% endif %}</header>
     {% include "_form-backend.html" %}
@@ -84,7 +108,7 @@
     {% include "_form-connections.html" %}
     {% endcall %}
 
-    {% if first %}
+    {% if first and not bench %}
     {% call group(groups.headers, when('protocol', groups.headers.protocols)) %}
     {% include "_form-headers.html" %}
     {% endcall %}
@@ -162,7 +186,7 @@
 </div>
 {% endmacro %}
 
-  <section class="cluster-card object-card {{ accent | accent_class }}"{{ when('protocol', 'http https') }} data-routes>
+  <section class="cluster-card object-card {{ accent | accent_class }}"{{ when('protocol', 'http https') }} data-routes{% if bench %} id="part-routes" data-part="routes"{% endif %}>
     <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Routes &amp; rewrites <span class="optional">(optional)</span></h3></div></div></header>
     {% include "_form-routes.html" %}
   </section>

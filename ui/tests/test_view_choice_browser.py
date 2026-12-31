@@ -138,7 +138,7 @@ class AcrossTheChange(ViewBrowserCase):
     def test_unsaved_work_in_the_editor_is_asked_about_before_the_change(self) -> None:
         page = self.open("/panel/alpha/app-20?time=next&q=app", height=700)
         rack = page.url
-        self.followed(page, self.part(page, "waf").click, "#object-form")
+        self.followed(page, self.part(page, "frontend").click, "#object-form")
         there = page.url
         page.locator("[name=description]").press_sequentially("half a wo")
         asked: list[str] = []

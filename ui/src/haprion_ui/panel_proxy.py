@@ -72,6 +72,8 @@ class Branch:
     href: str
     backend_href: str
     lights: Lights
+    group: str
+    pool: str
     change: str = ""
     backend_change: str = ""
     #
@@ -422,6 +424,8 @@ def _branches(
         group = "route:/" if key == DEFAULT else f"route:{match}:{where}"
         found.append(
             Branch(
+                group=group if site else "",
+                pool=prefix or "",
                 path=where if site else "everything",
                 title=f"{where} · {summary}"
                 if key != DEFAULT

@@ -233,7 +233,13 @@ NOT_BUILT = {
     path
     for path, place in PLACES.items()
     if place not in {SHARED, "Settings", "Versions"}
-    and path not in {"/panel", "/panel/{cluster}/{name}"}
+    and path
+    not in {
+        "/panel",
+        "/panel/{cluster}/{name}",
+        "/proxies/{cluster}/new",
+        "/proxies/{cluster}/{name}/edit",
+    }
 }
 
 UNAVAILABLE = {

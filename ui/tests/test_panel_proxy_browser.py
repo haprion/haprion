@@ -438,6 +438,7 @@ class ToTheEditorAndBack(ProxyBrowserCase):
         page.wait_for_selector(".panel-open:not(.is-gone)")
 
         edit()
+        self.part(page, "frontend").click()
         page.fill("[name=name]", "app-twenty")
         press("save", "[data-panel-row=app-twenty]")
         self.assertEqual(page.url, there.replace("app-20", "app-twenty"))
@@ -445,6 +446,7 @@ class ToTheEditorAndBack(ProxyBrowserCase):
         self.followed(page, page.get_by_role("link", name="Duplicate").click, "#object-form")
         page.fill("[name=name]", "app-copy")
         page.fill("[name=hostnames]", "copy.example.com")
+        page.click('[data-target="backend"]')
         page.fill("[name=servers]", "192.0.2.30:8080")
         press("save", "[data-panel-row=app-copy]")
         self.assertEqual(page.url, there.replace("app-20", "app-copy"))
@@ -492,6 +494,7 @@ class TheEditorOpenedFromThePanel(ProxyBrowserCase):
     def editing(self) -> Any:
         page = self.open("/panel/alpha/app-20?time=next&q=app", height=700)
         self.followed(page, self.part(page, "waf").click, "#object-form")
+        self.part(page, "frontend").click()
         page.locator("[name=description]").press_sequentially("half a wo")
         page.evaluate("document.querySelector('[name=description]').setSelectionRange(2, 4)")
         page.evaluate("window.scrollTo(0, 200)")

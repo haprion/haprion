@@ -329,6 +329,29 @@ def _page(request: Request, open_: tuple[str, str] | None = None) -> Response:
     if session is None:
         return RedirectResponse("/login", status_code=303)
     asked = panel.asked(request.query_params.multi_items(), open_)
+    response = TEMPLATES.TemplateResponse(
+        request,
+        "panel-proxy.html" if open_ else "panel.html",
+        {
+            **panel_context(request, config, session, asked),
+            "classic_page": view_choice.classic_of(asked),
+        },
+    )
+    #
+    # Opened by its address: that chooses it, or its own menu would lead
+    # straight out of it again.
+    #
+    if view_choice.chosen(request) != view_choice.PANEL:
+        view_choice.remember(response, view_choice.PANEL, secure=config.session.cookie_secure)
+    return response
+
+
+def panel_context(
+    request: Request, config: Config, session: db.AuthenticatedSession, asked: panel.Asked
+) -> dict[str, Any]:
+    """The same reading draws a cable on its own and above its form."""
+
+    open_ = asked.proxy
     #
     # Reads the feature switches as well, which decide what the rows offer.
     #
@@ -372,43 +395,29 @@ def _page(request: Request, open_: tuple[str, str] | None = None) -> Response:
     offered = waf_offered or patching_offered
     interval = config.poller.interval_seconds
     token = request.cookies.get(auth.SESSION_COOKIE, "")
-    response = TEMPLATES.TemplateResponse(
-        request,
-        "panel-proxy.html" if open_ else "panel.html",
-        {
-            "change_readings": shared,
-            "panel": panel.Panel(
-                asked=asked,
-                alarms=panel.alarms(items),
-                racks=racks,
-                filters=tuple(
-                    one for one in panel.FILTERS if offered or one.key != panel.UNSHIELDED
-                ),
-            ),
-            #
-            # As often as the dashboard, and timed from the readings as it is
-            # (`dashboard.next_reading`). Not for the demo data, which stands still.
-            #
-            "refresh_seconds": None
-            if config.demo_fixture
-            else JOB_SECONDS
-            if any(rack.busy for rack in racks)
-            else blocked.live_seconds(interval, dashboard.next_reading(shared.status, interval)),
-            "day": day,
-            "username": session.username,
-            "role": session.role,
-            "management_writes": config.management_writes,
-            "editable": editable,
-            "csrf_token": auth.csrf_token(token),
-            "section": "panel",
-            "classic_page": view_choice.classic_of(asked),
-            "demo_fixture": config.demo_fixture,
-        },
-    )
-    #
-    # Opened by its address: that chooses it, or its own menu would lead
-    # straight out of it again.
-    #
-    if view_choice.chosen(request) != view_choice.PANEL:
-        view_choice.remember(response, view_choice.PANEL, secure=config.session.cookie_secure)
-    return response
+    return {
+        "change_readings": shared,
+        "panel": panel.Panel(
+            asked=asked,
+            alarms=panel.alarms(items),
+            racks=racks,
+            filters=tuple(one for one in panel.FILTERS if offered or one.key != panel.UNSHIELDED),
+        ),
+        #
+        # As often as the dashboard, and timed from the readings as it is
+        # (`dashboard.next_reading`). Not for the demo data, which stands still.
+        #
+        "refresh_seconds": None
+        if config.demo_fixture
+        else JOB_SECONDS
+        if any(rack.busy for rack in racks)
+        else blocked.live_seconds(interval, dashboard.next_reading(shared.status, interval)),
+        "day": day,
+        "username": session.username,
+        "role": session.role,
+        "management_writes": config.management_writes,
+        "editable": editable,
+        "csrf_token": auth.csrf_token(token),
+        "section": "panel",
+        "demo_fixture": config.demo_fixture,
+    }

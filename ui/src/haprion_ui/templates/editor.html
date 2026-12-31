@@ -2,7 +2,7 @@
 {% from "_back.html" import back_button %}
 {% block title %}{% if name %}{{ name }}{% else %}New proxy{% endif %} — Haprion{% endblock %}
 {% block content %}
-<section class="page-heading">
+{% block editor_heading %}<section class="page-heading">
   <div class="heading-title">
     {#
       `name` again, not `existing`: an object that has only ever been drafted
@@ -14,7 +14,7 @@
   <div class="heading-badges"><span class="mode-badge"><span class="status-dot status-info"></span>{{ cluster }}</span></div>
 </section>
 
-{% if notice %}
+{% endblock %}{% if notice %}
 <p class="preview-notice"><strong>{{ notice }}</strong></p>
 {% endif %}
 
@@ -100,7 +100,7 @@
   <input type="hidden" name="saved_revision" value="{{ saved_revision }}">
   <input type="hidden" name="object_fingerprint" value="{{ object_fingerprint }}">
 
-  {#
+{% block editor_fields %}  {#
     Locked by the stored document, because that is what a rename would break:
     a published object's name is its address and the identity the nodes are
     serving. A draft that has never been published carries no such promise -
@@ -136,46 +136,9 @@
   #}
   <div class="form-actions">
     <a class="secondary-button" href="{{ back.address if back else '/proxies' }}">Back to {{ 'the panel' if back else 'proxies' }}</a>
-    <button type="submit" name="action" value="check" class="secondary-button">Validate the proxy</button>
-    <button type="submit" name="action" value="draft" class="secondary-button">Save as draft</button>
-    {% if draft and not moved_under %}<button type="submit" name="action" value="discard" class="secondary-button">{% if draft.stage == 'saved' %}Discard the changes{% else %}Discard the draft{% endif %}</button>{% endif %}
-    {% if not moved_under %}<button type="submit" name="action" value="save" class="primary-button">Save</button>{% endif %}
+{% include "_editor-buttons.html" %}
   </div>
-</form>
+{% endblock %}</form>
 
-{#
-  Only after the person has asked. The page runs the same check when it opens,
-  so that the form knows what it is looking at - but a refusal shown before
-  anybody submitted anything reads as a verdict on work not yet done, and the
-  first thing a new object says should not be that it is wrong.
-#}
-{% if submitted and result.problem %}
-<section class="cluster-card result-card refusal-card">
-  <header class="cluster-header"><div class="cluster-identity"><span class="status-orb status-critical" aria-hidden="true"></span><div class="section-title"><h3>{% if result.about_the_object %}This proxy was refused{% else %}This proxy does not fit the cluster{% endif %}</h3><p>{% if result.about_the_object %}It has to be answered before the draft can be saved{% else %}The draft can still be saved; a publish would refuse this{% endif %}</p></div></div></header>
-  <p class="refusal">{% if result.problem_field %}<code>{{ result.problem_field }}</code> {% endif %}{{ result.problem_text }}</p>
-</section>
-{% endif %}
-
-{#
-  Shown for the same reason the refusal is: it is the answer to a question
-  somebody asked. Before that it named a file whose object has no name yet.
-#}
-{% if submitted and result.document %}
-{#
-  The verdict as well as the document: without it a check that passed said
-  nothing at all (26-10-03). Only as much as was checked - HAProxy itself
-  reads the configuration when it is published, not here.
-#}
-{% if not result.problem and result.unchecked %}<p class="preview-notice notice-warning"><span class="status-orb status-warning" aria-hidden="true"></span><strong>Not fully checked.</strong> {{ result.unchecked }} The draft can still be saved.</p>{% elif not result.problem %}<p class="preview-notice {{ 'notice-done' if result.beside_others else 'notice-warning' }}"><span class="status-orb status-{{ 'healthy' if result.beside_others else 'warning' }}" aria-hidden="true"></span>{% if result.beside_others %}<strong>Valid.</strong> Checked with the other proxies in {{ cluster }}. Server names are checked by the nodes when it is deployed.{% else %}<strong>Valid on its own.</strong> Not checked with the other proxies in {{ cluster }}.{% endif %}</p>{% endif %}
-{#
-  Folded, as the object page folds its source (26-10-03): the verdict is the
-  answer, and the document is there for whoever wants to read it.
-#}
-<section class="cluster-card result-card {{ accent | accent_class }}">
-  <details class="archive-details config-details">
-    <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span>{{ result.document.rstrip().count('\n') + 1 }} lines of YAML · {% if unchanged %}identical to what is stored as{% else %}what would be stored as{% endif %} <code>managed/proxies/{{ form.name }}.yaml</code></summary>
-    <pre class="config-block"><code>{{ result.document }}</code></pre>
-  </details>
-</section>
-{% endif %}
+{% block editor_result %}{% include "_editor-result.html" %}{% endblock %}
 {% endblock %}

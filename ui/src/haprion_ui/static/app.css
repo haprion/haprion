@@ -3505,6 +3505,63 @@ a.panel-box:hover { background: var(--tape-hover); }
   .panel-filter { flex-wrap: wrap; }
 }
 
+/* The proxy form under its cable. */
+.panel-editor .page-heading { flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.panel-editor h1 a { color: inherit; text-decoration: none; }
+.panel-editor h1 a:hover { text-decoration: underline; }
+.panel-editor .heading-title { min-width: 0; overflow-wrap: anywhere; }
+.panel-editor .panel-racks { margin-bottom: 14px; }
+.panel-editor [data-target] { position: relative; }
+.panel-editor .panel-rack [aria-current] { box-shadow: 0 0 0 5px var(--rack-ring); }
+.panel-editor .is-unsaved::after {
+  content: ""; position: absolute; right: 4px; bottom: 4px; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--rack-yellow); box-shadow: 0 0 0 1px var(--tape-ink);
+}
+.bench-boxes, .bench-pools { display: flex; gap: 10px; flex-wrap: wrap; padding: 8px 0; }
+.bench-boxes .panel-box { flex: 1; height: 68px; overflow-wrap: anywhere; }
+.bench-pools:not(:has(a)), .bench-boxes [hidden], .bench-pools [hidden] { display: none; }
+.bench-pools a { max-width: 100%; overflow-wrap: anywhere; }
+.panel-editor .panel-open [hidden] { visibility: hidden; display: flex; }
+.panel-editor :is(.preview-notice, .draft-card, .result-card) { margin: 6px 0; overflow-wrap: anywhere; }
+.panel-editor :is(.draft-card, .result-card) :is(.cluster-header, .refusal) { padding: 8px 18px; }
+.panel-editor .config-block { white-space: pre-wrap; overflow-wrap: anywhere; }
+.panel-editor .preview-form { gap: 0; margin-top: 14px; background: var(--header); }
+.bench-head {
+  position: sticky; top: 63px; z-index: 9; flex-wrap: wrap; gap: 10px; padding: 16px 22px;
+  border-top: 3px solid var(--rack-ring); background: var(--header);
+}
+.bench-head h2 { margin: 0 auto 0 0; color: var(--text-strong); font-size: 20px; overflow-wrap: anywhere; }
+.panel-editor .form-actions button { min-width: 0; padding: 0 16px; }
+.panel-editor .form-actions .primary-button { background: var(--go); color: var(--go-text); }
+.panel-editor .form-actions .primary-button:hover { background: var(--go-hover); }
+.bench-parts { padding: 0 22px 18px; overflow-wrap: anywhere; }
+.bench-parts :is([data-part], [data-pool], input, select, textarea) { scroll-margin-top: 90px; }
+.panel-editor:not(.is-ready) .bench-parts button[type="button"],
+.panel-editor.is-ready [data-part]:not(.is-current),
+.panel-editor.is-ready [data-part] > h3,
+.panel-editor.is-ready [data-routes] > header,
+.panel-editor.is-ready [data-pool] > section:first-child > header:not(:has(button)),
+.panel-editor.is-ready .rule-card .disclosure-toggle { display: none; }
+.panel-editor.is-ready .rule-card > summary { cursor: default; }
+:root[data-view="panel"] .bench-parts .cluster-card { overflow: visible; background: none; box-shadow: none; }
+.bench-parts .cluster-card::before { display: none; }
+.bench-parts .cluster-header { padding: 6px 0 12px; border: 0; }
+.bench-parts .form-groups { margin: 0; }
+.bench-parts .form-group { border: 0; }
+.bench-parts [data-badges]:not(:empty) { margin-bottom: 10px; }
+.bench-parts .form-grid { gap: 12px 18px; padding: 2px 0 12px; }
+.bench-parts .form-grid > * { min-width: 0; }
+.bench-parts .form-grid label { gap: 4px; color: var(--text); font-size: 14px; font-weight: 400; }
+.bench-parts .form-grid small { font-size: 13px; }
+.bench-parts :is(input:not([type="checkbox"], [type="radio"]), select:not([multiple])) { height: 38px; }
+.bench-parts :is(input, select, textarea) { min-width: 0; max-width: 100%; background: var(--bg); }
+.bench-parts .route-list { padding-inline: 0; }
+.panel-editor.is-ready [data-limit] { display: flex; align-items: flex-end; gap: 10px; padding: 0; border: 0; }
+.panel-editor.is-ready [data-limit]::details-content { display: contents; }
+.panel-editor.is-ready [data-limit] > summary { display: none; }
+.panel-editor.is-ready [data-limit] .form-grid { flex: 1; min-width: 0; padding: 0; }
+.panel-editor.is-ready [data-limit] .rule-foot { padding: 0; }
+
 /* The frame around the racks and the pages reached from them. */
 :root[data-view="panel"][data-theme="light"] {
   --bg: #dfe2e6;

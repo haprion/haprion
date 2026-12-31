@@ -1,0 +1,114 @@
+"""Work on one proxy without leaving its cable."""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest import mock
+
+from haprion_ui import probe
+from tests.test_panel_browser import SITE
+from tests.test_panel_proxy_browser import ProxyBrowserCase
+
+PROXY = "/panel/alpha/app-20"
+
+
+class PanelEditorBrowser(ProxyBrowserCase):
+    def editor(self, part: str = "frontend") -> Any:
+        page = self.open(PROXY)
+        self.followed(page, self.part(page, part).click, "#object-form")
+        return page
+
+    def test_only_save_asks_the_server(self) -> None:
+        page = self.editor("limits")
+        requests: list[str] = []
+        page.on("request", lambda request: requests.append(request.url))
+        count = page.locator("[data-unsaved]")
+        self.assertEqual(count.inner_text(), "Nothing unsaved")
+        page.fill("[name=rate_limit]", "100")
+        self.part(page, "access").click()
+        self.assertIn("open=access", page.url)
+        self.assertEqual(count.inner_text(), "1 unsaved change")
+        self.assertIn("is-unsaved", self.part(page, "limits").get_attribute("class"))
+        self.part(page, "limits").click()
+        self.assertEqual(page.input_value("[name=rate_limit]"), "100")
+        page.fill("[name=rate_limit]", "")
+        self.assertEqual(count.inner_text(), "Nothing unsaved")
+        page.fill("[name=rate_limit]", "100")
+        self.assertEqual(requests, [])
+        self.followed(page, lambda: page.click("button[value=save]"), ".panel-open")
+        self.assertEqual(page.url, SITE + PROXY + "?time=next")
+        self.assertIn("is-changed", self.part(page, "limits").get_attribute("class"))
+
+    def test_invalid_field_in_another_part(self) -> None:
+        page = self.editor()
+        page.fill("[name=name]", "")
+        self.part(page, "limits").click()
+        page.click("button[value=save]")
+        self.assertTrue(page.locator("[name=name]:invalid:focus").is_visible())
+        self.assertEqual(self.part(page, "frontend").get_attribute("aria-current"), "true")
+        self.assertEqual(self.alpha.layers, [])
+
+    def test_add_and_remove_a_pool_then_route_to_another(self) -> None:
+        page = self.editor("route-0")
+        page.click("[data-add-pool]")
+        page.click("[data-remove-pool]")
+        self.assertEqual(page.locator('[data-target="pool-1-backend"]').count(), 0)
+        page.click("[data-add-pool]")
+        page.fill("[name=pool-2-backend]", "api")
+        page.fill("[name=pool-2-servers]", "192.0.2.90:8080")
+        self.part(page, "route-0").click()
+        page.click("[data-add-route]")
+        page.fill("[name=route_path]", "/api")
+        page.select_option("[name=route_to]", "pool:2")
+        self.followed(page, lambda: page.click("button[value=save]"), ".panel-open")
+        self.assertIn("/api", page.locator(".panel-branches").inner_text())
+        self.assertIn("backend: api", self.alpha.layers[0].yaml)
+
+    def test_health_is_answered_in_place(self) -> None:
+        page = self.editor("to-0")
+        before = list(self.gone)
+        page.fill("[name=health_interval]", "15s")
+        report = probe.ProbeReport(False, "", (), problem="No reading")
+        with (
+            mock.patch("haprion_ui.probe.run", return_value=report),
+            mock.patch("haprion_ui.db.wake_poller"),
+        ):
+            page.click("button[value=recheck]")
+            page.locator(".node-health").get_by_text("The test did not run: No reading").wait_for()
+        self.assertEqual(self.gone, before)
+        self.assertEqual(page.input_value("[name=health_interval]"), "15s")
+        self.assertEqual(page.locator("[data-unsaved]").inner_text(), "1 unsaved change")
+
+    def test_both_ways_back_ask(self) -> None:
+        page = self.editor()
+        page.fill("[name=description]", "Work in progress")
+        asked = []
+
+        def stay(dialog: Any) -> None:
+            asked.append(dialog.type)
+            dialog.dismiss()
+
+        page.on("dialog", stay)
+        with page.expect_event("dialog"):
+            page.click(".back-button")
+        with page.expect_event("dialog"):
+            page.evaluate("history.back()")
+        self.assertEqual(asked, ["beforeunload", "beforeunload"])
+        self.assertEqual(page.input_value("[name=description]"), "Work in progress")
+
+    def test_sizes_and_themes(self) -> None:
+        page = self.editor()
+        for theme in ("light", "dark"):
+            page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+            for width in (1200, 1280, 1920):
+                page.set_viewport_size({"width": width, "height": 800})
+                for link in page.locator("[data-target]:visible").all():
+                    with self.subTest(
+                        theme=theme, width=width, part=link.get_attribute("data-target")
+                    ):
+                        link.click()
+                        self.assertEqual(page.locator("[data-part]:visible").count(), 1)
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"), width
+                        )
+                        self.assertEqual(link.get_attribute("aria-current"), "true")

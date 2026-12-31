@@ -9,6 +9,7 @@ second tab's newer work is kept rather than written away.
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -62,6 +63,7 @@ from haprion_ui import (
     certificates,
     db,
     features,
+    form_groups,
     health,
     history,
     http01_page,
@@ -69,6 +71,7 @@ from haprion_ui import (
     network,
     objects,
     panel,
+    view_choice,
     waf,
 )
 from haprion_ui import editor as editor_module
@@ -78,6 +81,7 @@ from haprion_ui.access import client_address, current_session, forbidden_page
 from haprion_ui.cluster_identity import accent_index
 from haprion_ui.cluster_settings_page import FormProblem
 from haprion_ui.config import Config
+from haprion_ui.own_pages import own_page
 from haprion_ui.reading import (
     CERTIFICATE_SOURCE,
     HISTORY_SOURCE,
@@ -668,6 +672,48 @@ def duplicated(fields: Mapping[str, object]) -> dict[str, object]:
     return copied
 
 
+def _bench_part(fields: Mapping[str, Any], group: str, field: str, problem: str) -> str:
+    """Links name form fields. A refusal names the same thing in the document."""
+
+    if field:
+        group = next((key for key, names in form_groups.BLOCKS.items() if field in names), field)
+        if field in ("waf_exceptions", "waf_patch_exceptions"):
+            group = "waf"
+    elif problem:
+        head = problem.split(".", 2)[1].partition("[")[0]
+        if head == "backends":
+            pool = problem.partition(".backends.")[2]
+            for key, name in preview_module.pool_names(fields).items():
+                if pool == name or pool.startswith(name + "."):
+                    return "backend" if key == "0" else f"pool-{key}-backend"
+            return "backend"
+        group = {
+            "allow_from": "access",
+            "deny_from": "access",
+            "deny_rules": "access",
+            "deny_paths": "access",
+            "rate_limit": "limits",
+            "path_limits": "limits",
+            "dynamic_block": "blocking",
+            "never_blocked": "access",
+            "unavailable": "maintenance",
+        }.get(head, head)
+        if head in form_groups.BLOCKS["limits"]:
+            group = "limits"
+    if group.startswith("route:") or group == "routes":
+        return "routes" if fields.get("protocol") in ("http", "https") else "frontend"
+    if group.startswith("pool-"):
+        key = group.split("-", 2)[1]
+        if key in preview_module.pool_names(fields) and key != "0":
+            return f"pool-{key}-backend"
+    if group in form_groups.POOL_BLOCKS:
+        return "backend"
+    state = form_groups.GROUPS.get(group)
+    if state and group != "tls" and fields.get("protocol") in state.protocols.split():
+        return group
+    return "frontend"
+
+
 def editor_page(
     request: Request,
     config: Config,
@@ -887,15 +933,40 @@ def editor_page(
     if fields.get("waf_patch_exceptions"):
         with request.app.state.pool.connection() as connection:
             patches = {entry.name: entry for entry in db.vpatch_rules(connection)}
+    bench = view_choice.drawn(request) == view_choice.PANEL
+    context: dict[str, Any] = {}
+    if bench:
+        # The panel reads the editor state too.
+        from haprion_ui.pages.panel import panel_context
+
+        asked = panel.Asked(time=panel.NEXT, proxy=(cluster, name) if name else None)
+        if name:
+            try:
+                context = panel_context(request, config, session, asked)
+            except Exception:
+                # A missing reading must never take a submitted form with it.
+                logging.getLogger(__name__).exception("Could not draw the proxy cable")
+        group = open_group or request.query_params.get("open", "")
+        if probe_pool:
+            group = "backend" if probe_pool == "0" else f"pool-{probe_pool}-backend"
+        problem = result.problem_field if submitted else ""
+        context.update(
+            panel_address=asked.address,
+            part="routes"
+            if submitted and result.refused_routes
+            else _bench_part(fields, group, focus_field, problem),
+            copy_from=copy_from,
+        )
     return TEMPLATES.TemplateResponse(
         request,
-        "editor.html",
+        "panel-editor.html" if bench else "editor.html",
         {
+            **context,
             "blocked_here": held.count if held is not None else 0,
             "username": session.username,
             "role": session.role,
             "csrf_token": auth.csrf_token(token),
-            "section": "proxies",
+            "section": "panel" if bench else "proxies",
             "cluster": cluster,
             #
             # The same colour this cluster carries on every other page. The
@@ -1221,7 +1292,10 @@ def way_back(request: Request) -> panel.Asked | None:
     way has it and nothing of it is part of what is saved.
     """
 
-    return panel.back_to(request.query_params.get("back", ""))
+    address = request.query_params.get("back", "")
+    if view_choice.drawn(request) == view_choice.PANEL:
+        address = own_page(request, address) or ""
+    return panel.back_to(address)
 
 
 def with_back(address: str, back: panel.Asked | None) -> str:
@@ -1743,6 +1817,8 @@ def editor_submit(
             ),
             status_code=303,
         )
+    if back is None and view_choice.drawn(request) == view_choice.PANEL:
+        back = panel.Asked(time=panel.NEXT, proxy=(cluster, object_id))
     return RedirectResponse(
         back_at(back, cluster, object_id) if back else "/proxies", status_code=303
     )

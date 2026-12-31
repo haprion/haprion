@@ -1,4 +1,4 @@
 {% from "_back.html" import back_button %}
 <h1>Logs</h1>
 {% include "_panel_tabs.html" %}
-{% if log_nav.back or log_nav.proxy %}{{ back_button(log_nav.back or log_nav.proxy, 'Back' if log_nav.back else log_nav.name) }}{% endif %}
+{% if log_nav.back or log_nav.proxy %}{{ back_button(log_nav.back or log_nav.proxy, log_nav.label if log_nav.back else log_nav.name) }}{% endif %}

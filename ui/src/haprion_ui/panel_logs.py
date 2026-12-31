@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import Request
 from haprion import proxy_model
@@ -19,6 +19,13 @@ def way_back(request: Request) -> dict[str, str]:
     raw = request.query_params.get("back", "")
     back = own_page(request, raw) if len(raw) <= 512 and "//" not in raw else None
     return {"back": back} if back and len(back) <= 512 else {}
+
+
+def _label(back: str) -> str:
+    """The proxy the way back leads to, by its name; any other page is only *Back*."""
+
+    parts = urlsplit(back).path.split("/")
+    return parts[3] if len(parts) == 4 and parts[1] == "panel" else "Back"
 
 
 def links(
@@ -69,6 +76,7 @@ def links(
         "metrics": address(path, marks | back),
         "jobs": address("/jobs", ({"view": "nodes"} if common or times else {}) | events),
         "back": back.get("back", ""),
+        "label": _label(back.get("back", "")),
         "proxy": f"/panel/{cluster}/{proxy}" if proxy else "",
         "name": proxy,
     }

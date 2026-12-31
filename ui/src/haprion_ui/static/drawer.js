@@ -40,6 +40,15 @@
     (content.querySelector("[autofocus]") || close).focus();
   };
 
+  // All at once: a drawer opened again right away is not the one that was left.
+  const leave = () => {
+    drawer.close();
+    channel.cancel();
+    content.replaceChildren();
+    // The opener is gone when the page was redrawn behind the drawer.
+    if (opener.isConnected) opener.focus({ preventScroll: true });
+  };
+
   // Shows the answer, or says that it is a page of its own.
   const show = async (answer, from) => {
     const parsed = !answer.redirected && answer.page();
@@ -111,18 +120,12 @@
     // Cancel leaves what was opened here, and the page it was opened from is still there.
     const stay = link.textContent.trim() === "Cancel" || link.pathname + link.search === location.pathname + location.search;
     if (stay) event.preventDefault();
-    drawer.close();
+    leave();
   });
-  close.addEventListener("click", () => drawer.close());
+  close.addEventListener("click", leave);
   // What is written here is left by Close or Cancel, never by a key that also shuts a list or a question.
   content.addEventListener("input", () => { written = true; });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && drawer.open && !document.querySelector("dialog:modal") && !written) drawer.close();
-  });
-  drawer.addEventListener("close", () => {
-    channel.cancel();
-    content.replaceChildren();
-    // The opener is gone when the page was redrawn behind the drawer.
-    if (opener.isConnected) opener.focus({ preventScroll: true });
+    if (event.key === "Escape" && drawer.open && !document.querySelector("dialog:modal") && !written) leave();
   });
 })();

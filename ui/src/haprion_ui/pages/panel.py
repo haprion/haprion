@@ -311,11 +311,11 @@ def _tools(
     # The same in *Now* and *Next*: nothing moves between them. The classic view is the header's button.
     #
     found = (
-        (logs, "Traffic log", f"/logs?{urlencode(where)}"),
+        (logs, "Traffic log", f"/logs?{urlencode(where)}&{back}"),
         (
             logs and site and protected,
             "WAF logs",
-            f"/waf?{urlencode({'view': 'requests', **where})}",
+            f"/waf?{urlencode({'view': 'requests', **where})}&{back}",
         ),
         (stored, "Servers", f"{page}?{back}#servers"),
         (known, "Metrics", f"{page}?{back}#metrics"),

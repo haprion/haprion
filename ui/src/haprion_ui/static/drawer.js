@@ -31,9 +31,11 @@
     });
 
   const put = (children, from) => {
-    if (!content.contains(from)) opener = from;
+    // Another kind of the same form has what was written in the first.
+    const further = content.contains(from);
+    if (!further) opener = from;
+    written = further && written;
     content.replaceChildren(...children);
-    written = false;
     if (!drawer.open) drawer.show();
     drawer.scrollTop = 0;
     content.dispatchEvent(new CustomEvent(window.haproxyUi.REDRAWN, { bubbles: true }));
@@ -61,7 +63,18 @@
     return true;
   };
 
-  document.addEventListener("click", async (event) => {
+  // A change of form (for instance, a different kind of certificate) stays here too.
+  const openPage = async (href, from) => {
+    try {
+      const answer = await channel.ask(href);
+      if (!answer.ok || !(await show(answer, from))) location.assign(href);
+    } catch (error) {
+      if (!window.haproxyUi.superseded(error)) location.assign(href);
+    }
+  };
+  window.haproxyUi.openDrawer = openPage;
+
+  document.addEventListener("click", (event) => {
     const link = event.target.closest("a[data-drawer]");
     if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     event.preventDefault();
@@ -74,12 +87,7 @@
       put([detail], link);
       return;
     }
-    try {
-      const answer = await channel.ask(link.href);
-      if (!answer.ok || !(await show(answer, link))) location.assign(link.href);
-    } catch (error) {
-      if (!window.haproxyUi.superseded(error)) location.assign(link.href);
-    }
+    openPage(link.href, link);
   });
 
   //
@@ -90,6 +98,12 @@
     const form = event.target.closest("form[data-drawer]");
     if (!form || event.defaultPrevented) return;
     event.preventDefault();
+    if (form.method === "get") {
+      const url = new URL(form.action);
+      url.search = new URLSearchParams(new FormData(form));
+      openPage(url, form);
+      return;
+    }
     const button = event.submitter || form.querySelector("[type=submit]");
     const again = () => {
       form.removeAttribute("data-drawer");
@@ -101,7 +115,7 @@
         body: new URLSearchParams(new FormData(form, event.submitter)),
       });
       if (answer.redirected) location.assign(answer.url);
-      else if (!(await show(answer, button))) again();
+      else if (!answer.ok || !(await show(answer, button))) again();
     } catch (error) {
       if (!window.haproxyUi.superseded(error)) again();
     }

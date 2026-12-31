@@ -17,7 +17,7 @@
 #}
 <section class="page-heading">
   <div class="heading-title">{{ back_button('/certificates', 'Certificates') }}<h1>DNS profiles</h1><p class="page-lede">Credentials for DNS-01 challenges, sealed for the certificate helper.</p></div>
-  <div class="heading-badges">{% if can_change and public_key %}<a class="secondary-button" href="/dns-profiles/new">New profile</a>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
+  <div class="heading-badges">{% if can_change and public_key %}<a class="secondary-button" href="/dns-profiles/new"{{ drawer }}>New profile</a>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>
 
 {% if can_change and not public_key %}
@@ -42,7 +42,7 @@
       <td data-label="Profile"><code>{{ row.profile.id }}</code></td>
       <td data-label="Provider">{% if row.provider %}{{ row.provider.name }} <span class="optional">({{ row.provider.tier }})</span>{% else %}<span class="warning-text">{{ row.profile.provider_id }} — no longer offered</span>{% endif %}</td>
       <td data-label="Status"><span class="backend-health"><span class="status-dot status-{{ 'unknown' if row.status.tone == 'muted' else row.status.tone }}"></span>{{ row.status.label }}</span> <span class="optional">rev {{ row.profile.revision }}</span>{% if row.status.attention_job %} <a class="warning-text" href="/jobs?job={{ row.status.attention_job }}#job-{{ row.status.attention_job }}">· {{ row.status.attention_label }}</a>{% endif %}{% if not row.current_key %} <span class="warning-text">· old sealing key</span>{% endif %}</td>
-      {% if can_change %}<td data-label="Actions">{% if public_key %}<a href="/dns-profiles/{{ row.profile.id }}/replace">Replace</a> · {% endif %}<a href="/dns-profiles/{{ row.profile.id }}/remove">Remove</a></td>{% endif %}
+      {% if can_change %}<td data-label="Actions">{% if public_key %}<a href="/dns-profiles/{{ row.profile.id }}/replace"{{ drawer }}>Replace</a> · {% endif %}<a href="/dns-profiles/{{ row.profile.id }}/remove"{{ drawer }}>Remove</a></td>{% endif %}
     </tr>
     {% else %}
     <tr><td colspan="{{ 4 if can_change else 3 }}"><span class="optional">No profile yet. A profile is one provider's API credentials; the certificate form offers the ones in effect.</span></td></tr>

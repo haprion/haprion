@@ -64,7 +64,7 @@
     <div><strong>Signing request <code>{{ waiting.identifier }}</code> is waiting for its certificate</strong><span>{{ waiting.sans | join(', ') }}</span></div>
     <div class="action-buttons">
       <a class="secondary-button" href="/certificates/{{ waiting.identifier }}/csr">Download CSR</a>
-      <form method="post" action="/certificates/renew" class="inline-form">
+      <form method="post" action="/certificates/renew"{{ drawer }} class="inline-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="certificate" value="{{ waiting.identifier }}">
         <button type="submit" class="secondary-button"{% if certificate_job %} disabled{% endif %}>Upload certificate…</button>
@@ -76,14 +76,14 @@
     <div><strong>Replace</strong><span>From Let's Encrypt or NDES, a signing request, or a file.</span></div>
     <div class="action-buttons">
       {% if entry and entry.readable %}
-      <form method="post" action="/certificates/renew" class="inline-form">
+      <form method="post" action="/certificates/renew"{{ drawer }} class="inline-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="certificate" value="{{ entry.identifier }}">
         <button type="submit" class="secondary-button"{% if certificate_job %} disabled{% endif %}>Renew…</button>
       </form>
       {% endif %}
-      <a class="secondary-button" href="/certificates/new?for=interface">New certificate</a>
-      <a class="secondary-button" href="/certificates/import?for=interface">Import</a>
+      <a class="secondary-button" href="/certificates/new?for=interface"{{ drawer }}>New certificate</a>
+      <a class="secondary-button" href="/certificates/import?for=interface"{{ drawer }}>Import</a>
     </div>
   </div>
 </section>{% endif %}

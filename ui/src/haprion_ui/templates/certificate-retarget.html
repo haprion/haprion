@@ -38,7 +38,7 @@
     </tbody></table></div>
 
   <form method="post" action="/certificates/targets/{{ selection.action }}/confirm" class="preview-form retarget-form">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if first == 'panel' %}<input type="hidden" name="return_to" data-return>{% endif %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
     {% for identifier in selection.identifiers %}<input type="hidden" name="certificate" value="{{ identifier }}">{% endfor %}
     <div class="field">

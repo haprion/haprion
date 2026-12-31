@@ -45,7 +45,7 @@
   {# HTTP-01 asked for with no webroot to serve it (a link with ?method=, a posted form): DNS-01's field is drawn, not a Challenge path over nothing. #}
   {% set for_bmc = form.receivers | select('in', choices.free_bmcs) | list | length > 0 %}
   {% set method = 'dns-01' if form.method == 'http-01' and not choices.http01 else form.method %}
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if first == 'panel' %}<input type="hidden" name="return_to" data-return>{% endif %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
   {% if form.interface %}<input type="hidden" name="interface" value="1">{% endif %}
   {% if form.exportable %}<input type="hidden" name="exportable" value="1">{% endif %}
@@ -169,7 +169,7 @@
           {% for name in choices.receivers %}
           {{ target_row('receiver', name, checked=name in form.receivers, transport=choices.receiver_transports.get(name, ''), format_value=form.format_of(name), show_format=True, effect='Fetches on its own schedule', attrs='data-receiver-option', apart=choices.bmcs | length > 0) }}
           {% else %}
-          {% if feature_on('cert_receivers') %}<span class="optional">No receiver is registered. <a href="/certificates/receivers/new">Register one</a>.</span>{% endif %}
+          {% if feature_on('cert_receivers') %}<span class="optional">No receiver is registered. <a href="/certificates/receivers/new"{{ drawer }}>Register one</a>.</span>{% endif %}
           {% endfor %}
           {#
             The BMCs (pass Å): a certificate for one goes to it alone, and one

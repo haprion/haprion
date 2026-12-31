@@ -1,0 +1,144 @@
+{% set registry = certificates.registry %}
+{% set receivers = feature_on('cert_receivers') %}
+{% set can_change = management_writes and role == 'admin' %}
+{% set selectable = registry and can_change %}
+{% set links = certificate_sorts[chosen_view] %}
+
+{# Both a row and a selection ask the same questions. Only a selection can mix kinds. #}
+{% macro actions(row=none) %}
+  {% if not row or not row.placeholder %}
+    {% if not row or not row.interface %}
+    <button class="secondary-button" type="submit" formaction="/certificates/targets/add" data-delete-submit>Publish to…</button>
+    <button class="secondary-button" type="submit" formaction="/certificates/targets/remove" data-delete-submit>Remove from…</button>
+    {% endif %}
+    {% if not row or (not row.csr_pending and (not row.interface or row.readable)) %}<button class="secondary-button" type="submit" formaction="/certificates/renew" data-single-submit>Renew…</button>{% endif %}
+    {% if receivers and (not row or row.exportable) %}<button class="secondary-button" type="submit" formaction="/certificates/export" data-export-submit>Export…</button>{% endif %}
+    {% if not row or row.request_pending %}<button class="secondary-button" type="submit" formaction="/certificates/abandon" data-pending-submit>Abandon request…</button>{% endif %}
+    {% if not row or not row.interface %}<button class="danger-button" type="submit" data-delete-submit>{{ 'Delete…' if row else 'Delete selected…' }}</button>{% endif %}
+  {% endif %}
+  {% if not row or row.retry_job %}<button class="secondary-button" type="submit" formaction="/certificates/request-again" data-retry-submit>Request again…</button>{% endif %}
+{% endmacro %}
+
+{% if detail %}
+<section class="page-heading"><div class="heading-title"><a class="back-button" href="/certificates?view={{ chosen_view }}">Certificates</a><h1>{{ detail.identifier }}</h1><p>{{ detail.expiry_label }}</p></div></section>
+<div class="certificate-detail">
+  {{ certificate_detail(detail, true, can_change) }}
+  <div class="certificate-tools">
+    {% for query in traffic_queries %}
+    <a class="secondary-button" href="/logs?{{ {'q': query, 'back': '/certificates?view=' ~ chosen_view ~ '&open=' ~ detail.identifier} | urlencode }}">Traffic log{% if loop.length > 1 %} {{ loop.index }}{% endif %}</a>
+    {% endfor %}
+    {% for cluster in nodes %}<a class="secondary-button" href="/clusters/{{ cluster }}/facts" data-drawer>Nodes · {{ cluster }}</a>{% endfor %}
+    {% if selectable and opened in registered and (not detail.placeholder or detail.retry_job) %}
+    <form method="post" action="/certificates/delete" data-drawer>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if detail.retry_job %}<input type="hidden" name="request" value="{{ detail.retry_job }}">{% else %}<input type="hidden" name="certificate" value="{{ opened }}">{% endif %}
+      {{ actions(detail) }}
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<section class="page-heading"><h1>Certificates</h1></section>
+{% if certificates.registry_state == 'unreadable' and certificates.registry_observed_at %}
+<p class="preview-notice notice-warning">The certificate registry could not be read. The certificates below are what the clusters serve.</p>
+{% endif %}
+<div class="cluster-list">
+<div data-certificates-region{% if refresh %} data-refresh="true"{% endif %}{% if selectable %} data-delete-form{% endif %}>
+  <div class="certificate-tools">
+    <nav class="certificate-views" aria-label="Certificate views">
+      {% for view, label in [('registry', 'All'), ('clusters', 'On clusters'), ('expiring', 'Expiring')] if view == 'expiring' or (registry and (view == 'registry' or receivers)) or (not registry and view == 'clusters') %}
+      <a class="secondary-button" href="?view={{ view }}"{% if chosen_view == view %} aria-current="true"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    {% if selectable %}
+    <span data-delete-count aria-live="polite">Select certificates to act on several</span>
+    <a href="?view=registry" data-show-picks hidden>Show</a>
+    <button type="button" class="link-button" data-clear-picks hidden>Clear</button>
+    <form id="certificate-selection" method="post" action="/certificates/delete" data-drawer>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">{{ actions() }}
+    </form>
+    {% endif %}
+  </div>
+  <article class="cluster-card">
+    <header class="cluster-header">
+      <div class="cluster-identity"><div><h3>Certificates</h3><p>{{ visible | length }} of {{ panel_rows | length }}{% if registry %} · {% if registry.stale %}Stale data · {% endif %}{{ registry.age_label }}{% endif %}</p></div></div>
+      {% if selectable %}<div class="cluster-state"><a class="secondary-button" href="/certificates/import" data-drawer>Import certificate</a><a class="secondary-button deploy-button" href="/certificates/new" data-drawer>New certificate</a></div>{% endif %}
+    </header>
+    <div class="table-scroll"><table class="node-table certificate-rack">
+      <thead><tr>
+        {% if selectable %}<th class="select-column"><span class="visually-hidden">Select</span></th>{% endif %}
+        <th><a class="sort-link" href="{{ links.certificate.href }}">Certificate {{ links.certificate.arrow }}</a> · <a class="sort-link" href="{{ links.names.href }}">Names {{ links.names.arrow }}</a></th>
+        {{ sort.heading(links.source, 'Source') }}
+        <th><a class="sort-link" href="{{ links.expires.href }}">Validity {{ links.expires.arrow }}</a> · <a class="sort-link" href="{{ links.validfrom.href }}">Valid from {{ links.validfrom.arrow }}</a></th>
+        <th>Renewal</th>
+        <th><a class="sort-link" href="{{ links.usedby.href }}">Published to {{ links.usedby.arrow }}</a> · <a class="sort-link" href="{{ links.state.href }}">State {{ links.state.arrow }}</a></th>
+      </tr></thead>
+      <tbody>
+      {% for certificate in panel_rows | certificate_order(certificate_sort) %}
+        {% set id = certificate.identifier %}
+        {% set automatic = certificate.lifecycle_label in ('Certbot', 'NDES') %}
+        {% set href = '?view=' ~ chosen_view ~ '&open=' ~ id %}
+        <tr class="registry-row" data-href="{{ href }}"{% if id not in visible %} hidden{% endif %}>
+          {% if selectable and (id not in registered or certificate.interface) %}<td></td>{% else %}{{ certificate_pick(certificate, selectable) }}{% endif %}
+          <td><a class="panel-tape" href="{{ href }}" data-drawer title="{{ id }} · {{ certificate.sans | join(', ') or certificate.problem or certificate.common_name }}"><span>{{ id }}</span></a></td>
+          <td><div class="panel-module">{{ 'CSR' if certificate.csr_pending else certificate.lifecycle_label }}</div></td>
+          <td><div class="panel-band" title="Valid from {{ certificate.valid_from }}">
+            {{ certificate.expiry_label or certificate.state_label }}{% if certificate.expires != '—' %} · {{ certificate.expires }}{% endif %}
+            {% if certificate.lifetime_left is not none %}<progress aria-label="Validity" class="remaining-{{ certificate.tone }}" value="{{ certificate.lifetime_left }}" max="1"></progress>{% endif %}
+          </div></td>
+          <td><div class="panel-module{% if not automatic %} is-half{% endif %}">{{ 'Automatic' if automatic else 'By hand' }}</div></td>
+          <td><div class="certificate-targets">
+            {% for target in certificate.targets %}<span class="panel-tape" title="{{ target.kind }}"><span>{{ target.name }}</span></span>{% endfor %}
+            {% if certificate.interface %}<span class="panel-tape">This manager</span>{% elif certificate.bmc %}<span class="panel-tape" title="BMC"><span>{{ certificate.bmc.address }}</span></span>{% elif certificate.exportable %}external{% elif not certificate.targets %}None{% endif %}
+            {% set tone = 'critical' if 'critical' in (certificate.tone, certificate.state_tone) else 'warning' if certificate.tone == 'warning' else certificate.state_tone %}
+            <span class="panel-lamp {{ {'healthy':'is-up', 'critical':'is-down', 'warning':'is-held'}.get(tone, 'is-new') }}" title="{{ certificate.state_label }}"></span>
+            {% if certificate.state_active %}<span class="badge-spinner" aria-hidden="true"></span>{% endif %}
+            {% set words = [] %}
+            {% if certificate.tone in ('critical', 'warning') %}{% set _ = words.append('Expires soon' if certificate.expiry_label.startswith('in ') else certificate.expiry_label) %}{% endif %}
+            {% if (certificate.state_tone != 'healthy' or certificate.state_active) and certificate.state_label != 'No targets' %}{% set _ = words.append(certificate.state_label) %}{% endif %}
+            {{ words | join(' · ') }}
+          </div></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% if chosen_view == 'clusters' %}
+    {% for cluster in certificates.clusters %}
+    <p class="table-note"><a href="/clusters/{{ cluster.cluster }}/facts" data-drawer>{{ cluster.cluster }}</a> · {{ cluster.label }} · {{ cluster.detail }} · {{ cluster.age_label if cluster.observed_at else 'Never observed' }}</p>
+    {% endfor %}
+    {% endif %}
+    {% if not visible %}<p class="table-note">{{ 'No matching certificates' if panel_rows else 'No certificates registered' }}</p>{% endif %}
+  </article>
+</div>
+{% if registry and receivers %}
+<article class="cluster-card">
+  <header class="cluster-header">
+    <div class="cluster-identity"><div><h3><a href="/certificates/receivers">Receivers</a></h3><p>Hosts that fetch their own certificate</p></div></div>
+    {% if can_change %}<div class="cluster-state"><a class="secondary-button" href="/certificates/receivers/new" data-drawer>Register a receiver</a><a class="secondary-button" href="/certificates/receivers/bmc/new" data-drawer>Add a Supermicro BMC</a></div>{% endif %}
+  </header>
+  {% if registry.receiver_rows or registry.bmc_rows %}
+  <div class="table-scroll"><table class="node-table certificate-hosts">
+    <thead><tr><th>Receiver</th><th>Transport</th><th>Account</th><th>Holds</th><th>Last fetched</th><th></th></tr></thead>
+    <tbody>
+    {% for row in registry.receiver_rows %}
+    <tr><td><strong>{{ row.identifier }}</strong></td><td>{{ row.transport_label }}</td><td>{{ row.owner }}</td><td>{{ row.holds | map(attribute='certificate_id') | join(', ') or 'nothing yet' }}</td><td{% if row.fetched_before_publish %} class="warning-text"{% endif %}>{{ row.fetched_label if row.fetches_known else '—' }}</td><td><a class="secondary-button" href="/certificates/receivers?commands={{ row.identifier | urlencode }}" data-drawer>Fetch commands</a></td></tr>
+    {% endfor %}
+    {% for bmc in registry.bmc_rows %}
+    <tr><td>{% if can_change %}<a href="/certificates/receivers/bmc/{{ bmc.identifier }}" data-drawer>{{ bmc.identifier }}</a>{% else %}<strong>{{ bmc.identifier }}</strong>{% endif %}</td><td>BMC</td><td>{{ bmc.username }}</td><td colspan="3">{{ bmc.certificate or 'none' }} · {{ bmc.state[0] }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+</article>
+{% endif %}
+<article class="cluster-card">
+  <header class="cluster-header"><div class="cluster-identity"><div><h3>DNS and NDES profiles</h3></div></div></header>
+  <div class="table-scroll"><table class="node-table"><tbody>
+    {% for label, path, profiles in [('DNS profiles', '/dns-profiles', dns), ('NDES profiles', '/ndes-profiles', ndes)] %}
+    <tr><td><a href="{{ path }}">{{ label }}</a></td><td>{{ profiles | map(attribute='id') | join(', ') or 'No profile yet' }}</td></tr>
+    {% endfor %}
+  </tbody></table></div>
+</article>
+{% if http01 %}<article class="cluster-card"><header class="cluster-header"><div class="cluster-identity"><div><h3>HTTP-01</h3></div></div><a class="secondary-button" href="/http01">Clusters</a></header></article>{% endif %}
+</div>
+{% endif %}

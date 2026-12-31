@@ -26,7 +26,7 @@
 {% endif %}
 
 {% if not existing %}
-<form method="get" action="/dns-profiles/new" class="preview-form dns-profile-form">
+<form method="get" action="/dns-profiles/new"{{ drawer }} class="preview-form dns-profile-form">
   <section class="cluster-card">
     <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Provider</h3><p>Let's Encrypt is the CA; the provider is who hosts the zone.</p></div></div></header>
     <div class="form-grid">

@@ -45,7 +45,7 @@
   </ul>
   {% if certificate_job %}{% call certificate_job_notice(certificate_job) %}Wait for it to finish before renewing.{% endcall %}{% endif %}
   <form method="post" action="/certificates/renew/confirm" class="editor-actions editor-submit">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if first == 'panel' %}<input type="hidden" name="return_to" data-return>{% endif %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
     <input type="hidden" name="certificate" value="{{ renewal.identifier }}">
     <div class="form-buttons"><a class="secondary-button" href="{{ back }}">Cancel</a><button class="secondary-button deploy-button" type="submit"{% if certificate_job %} disabled{% endif %}>Renew now</button></div>
@@ -55,7 +55,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
     <div class="form-grid">
-      <label>Certificate file<input type="file" name="file" accept=".pem,.crt,.cer,.der,.p7b,.p7c,.pfx,.p12" required><small>PEM, DER, PKCS#7 or PKCS#12, at most 32 kB; the chain may be in the same file. {% if renewal.way == 'signed' %}The certificate the CA signed for the downloaded request; a file with a key in it is refused.{% else %}Without a key, the certificate is matched against the key the manager holds. To replace the key as well, use <a href="/certificates/import">Import certificate</a>.{% endif %}</small></label>
+      <label>Certificate file<input type="file" name="file" accept=".pem,.crt,.cer,.der,.p7b,.p7c,.pfx,.p12" required><small>PEM, DER, PKCS#7 or PKCS#12, at most 32 kB; the chain may be in the same file. {% if renewal.way == 'signed' %}The certificate the CA signed for the downloaded request; a file with a key in it is refused.{% else %}Without a key, the certificate is matched against the key the manager holds. To replace the key as well, use <a href="/certificates/import"{{ drawer }}>Import certificate</a>.{% endif %}</small></label>
     </div>
     {% if certificate_job %}{% call certificate_job_notice(certificate_job) %}Wait for it to finish before uploading.{% endcall %}{% endif %}
     <div class="editor-actions editor-submit">

@@ -31,7 +31,8 @@
   document.addEventListener("change", (event) => {
     const field = event.target;
     if (field instanceof HTMLSelectElement && field.hasAttribute("data-submit-on-change") && field.form) {
-      field.form.submit();
+      if (field.form.hasAttribute("data-drawer")) field.form.requestSubmit();
+      else field.form.submit();
     }
   });
 

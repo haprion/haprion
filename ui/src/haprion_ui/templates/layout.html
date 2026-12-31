@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% set first = drawn_view(request) %}
+{% if first == 'panel' and request.url.path.startswith(('/certificates/', '/dns-profiles/', '/ndes-profiles/', '/http01/')) %}{% set section = 'certificates' %}{% endif %}
 {# What is marked with it opens at the bottom of the panel view (drawer.js), and is a plain link in the classic one. #}
 {% set drawer = ' data-drawer' if first == 'panel' else '' %}
 {% set place = settings_place(request) if first == 'panel' else '' %}

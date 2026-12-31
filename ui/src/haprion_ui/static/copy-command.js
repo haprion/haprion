@@ -15,7 +15,7 @@
   // Wired on load and again after live.js has swapped in the page's content,
   // which arrives without the buttons this adds. A box that has one is left.
   //
-  const wire = () => document.querySelectorAll(".receiver-command").forEach((box) => {
+  const wire = ({ target }) => target.querySelectorAll(".receiver-command").forEach((box) => {
     if (box.dataset.copyWired) return;
     box.dataset.copyWired = "1";
     const beside = "copyBeside" in box.dataset;
@@ -48,6 +48,6 @@
       box.appendChild(button);
     }
   });
-  wire();
+  wire({ target: document });
   document.addEventListener("haprion:redrawn", wire);
 })();

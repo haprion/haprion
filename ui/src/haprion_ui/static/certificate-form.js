@@ -97,7 +97,8 @@
           const value = String(filled.get(name) || "").trim();
           if (value) target.searchParams.set(name, value);
         });
-        window.location.assign(target.toString());
+        if (choice.closest("[data-drawer-content]")) window.haproxyUi.openDrawer(target, choice);
+        else window.location.assign(target.toString());
       });
     });
   };
@@ -116,7 +117,8 @@
         const target = new URL(choice.dataset.kindHref, window.location.href);
         const name = String(new FormData(form).get("name") || "").trim();
         if (name) target.searchParams.set("name", name);
-        window.location.assign(target.toString());
+        if (choice.closest("[data-drawer-content]")) window.haproxyUi.openDrawer(target, choice);
+        else window.location.assign(target.toString());
       });
     });
     const sources = Array.from(form.querySelectorAll("input[data-authority-source]"));

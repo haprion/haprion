@@ -42,7 +42,7 @@
   </ul>
   {% if certificate_job %}{% call certificate_job_notice(certificate_job) %}Wait for it to finish before deleting.{% endcall %}{% endif %}
   <form method="post" action="/certificates/delete/confirm" class="editor-actions editor-submit">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if first == 'panel' %}<input type="hidden" name="return_to" data-return>{% endif %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
     {% for identifier in selection.deletable %}<input type="hidden" name="certificate" value="{{ identifier }}">{% endfor %}
     <div class="form-buttons"><a class="secondary-button" href="/certificates?view=registry">Keep them</a><button class="danger-button" type="submit"{% if certificate_job or not selection.deletable %} disabled{% endif %}>Delete {{ selection.deletable | length }} certificate{% if selection.deletable | length != 1 %}s{% endif %}</button></div>

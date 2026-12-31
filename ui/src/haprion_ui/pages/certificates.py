@@ -43,6 +43,7 @@ from haprion_ui import (
     jobs,
     operations,
     refusals,
+    view_choice,
 )
 from haprion_ui.access import (
     admin_write_gate,
@@ -94,6 +95,93 @@ def _names_a_host(value: str) -> bool:
 router = APIRouter()
 
 
+def _interface_row(
+    entry: certificates.RegistryCertificateView, served: certificates.ServedView | None
+) -> certificates.RegistryCertificateView:
+    # The manager has no distribution targets. Its own served copy answers instead.
+    if entry.state_label != "No targets":
+        return entry
+    if not served or not entry.fingerprint:
+        return replace(
+            entry,
+            state_label="Unknown",
+            state_detail="The served certificate could not be read.",
+            state_tone="unknown",
+        )
+    if entry.fingerprint != served.fingerprint:
+        return replace(
+            entry,
+            state_label="Another certificate",
+            state_detail="nginx serves another certificate.",
+            state_tone="warning",
+        )
+    return replace(
+        entry,
+        state_label="Current",
+        state_detail="This manager serves this certificate.",
+        state_tone="healthy",
+    )
+
+
+def _traffic_queries(names: Sequence[str]) -> list[str]:
+    # Traffic logs take 200 characters. Keep each name whole when a list needs more than one link.
+    queries: list[str] = []
+    for name in names:
+        if not name or name == "—":
+            continue
+        term = name.removeprefix("*") if name.startswith("*.") else name
+        if queries and len(queries[-1]) + len(term) + 4 <= 200:
+            queries[-1] += " OR " + term
+        else:
+            queries.append(term)
+    return queries
+
+
+def _panel_list(
+    overview: certificates.CertificateOverview, chosen: str, opened: str
+) -> dict[str, Any]:
+    registry = overview.registry
+    rows: dict[str, certificates.CertificateView | certificates.RegistryCertificateView] = {}
+    if registry:
+        rows.update((row.identifier, row) for row in registry.certificates)
+        for own in (registry.interface, registry.interface_request):
+            if own:
+                rows[own.identifier] = _interface_row(own, registry.served)
+    registered = set(rows)
+    # A cluster may still refer to a file outside the registry.
+    references: dict[str, list[str]] = {}
+    for cluster in overview.clusters:
+        for copy in cluster.certificates:
+            if copy.referenced:
+                references.setdefault(copy.identifier, []).append(cluster.cluster)
+                if copy.identifier not in registered:
+                    previous = rows.get(copy.identifier)
+                    if previous is not None:
+                        copy = replace(copy, targets=previous.targets + copy.targets)
+                    rows[copy.identifier] = copy
+    visible = set(rows)
+    if chosen == "clusters":
+        visible = set(references)
+    elif chosen == "expiring":
+        visible = {
+            key
+            for key, row in rows.items()
+            if row.expires_at and row.tone in ("critical", "warning")
+        }
+    detail = rows.get(opened)
+    nodes = set(references.get(opened, []))
+    if detail:
+        nodes.update(target.name for target in detail.targets if target.kind == "cluster")
+    return {
+        "nodes": sorted(nodes),
+        "traffic_queries": _traffic_queries(detail.sans or [detail.common_name]) if detail else [],
+        "panel_rows": rows.values(),
+        "registered": registered,
+        "visible": visible,
+        "detail": detail,
+    }
+
+
 @router.get("/certificates", response_class=HTMLResponse)
 def certificate_overview(request: Request) -> Response:
     config = config_of(request)
@@ -125,6 +213,17 @@ def certificate_overview(request: Request) -> Response:
         chosen = "clusters"
     sort, asked = certificates.TABLE.chosen(request)
     opened = request.query_params.get("open", "")
+    panel = {}
+    if view_choice.drawn(request) == view_choice.PANEL:
+        if request.query_params.get("view") == "expiring":
+            chosen = "expiring"
+        panel = _panel_list(overview, chosen, opened)
+        if not config.traffic_logs.enabled:
+            panel["traffic_queries"] = []
+        if not panel["detail"]:
+            with request.app.state.pool.connection() as connection:
+                panel["dns"] = db.dns_profiles(connection)
+                panel["ndes"] = db.ndes_profiles(connection)
     response = TEMPLATES.TemplateResponse(
         request,
         "certificates.html",
@@ -132,6 +231,7 @@ def certificate_overview(request: Request) -> Response:
             "username": session.username,
             "role": session.role,
             "csrf_token": auth.csrf_token(token),
+            **panel,
             "certificates": overview,
             "chosen_view": chosen,
             "refresh": refresh,
@@ -159,7 +259,7 @@ def certificate_overview(request: Request) -> Response:
             "certificate_sort": sort,
             "certificate_sorts": {
                 view: certificates.TABLE.links(sort, {"view": view})
-                for view in ("registry", "clusters")
+                for view in ("registry", "clusters", "expiring")
             },
         },
     )
@@ -266,6 +366,7 @@ def new_certificate_submit(
     interface: str = Form(default="", max_length=1),
     exportable: str = Form(default="", max_length=1),
     idempotency_key: str = Form(default="", max_length=64),
+    return_to: str = Form(default=""),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
 ) -> Response:
     """Queue one certificate job - issue, enrollment or signing request - or say why not.
@@ -354,9 +455,8 @@ def new_certificate_submit(
     # the full record, but it is not where a person expects to land.
     # The interface's own certificate goes back to where it was asked for.
     #
-    if form.interface:
-        return RedirectResponse("/settings", status_code=303)
-    return RedirectResponse("/certificates?view=registry", status_code=303)
+    back = "/settings" if form.interface else "/certificates?view=registry"
+    return RedirectResponse(view_choice.way_back(request, return_to) or back, status_code=303)
 
 
 @router.post("/certificates/new/check-http01", response_class=HTMLResponse)
@@ -711,6 +811,7 @@ def import_certificate_submit(
     kind: str = Form(default="certificate", max_length=16),
     source: str = Form(default="upload", max_length=16),
     idempotency_key: str = Form(default="", max_length=64),
+    return_to: str = Form(default=""),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
     file: UploadFile | None = UPLOADED_FILE,
 ) -> Response:
@@ -763,7 +864,12 @@ def import_certificate_submit(
     except certificate_form.FormProblem as problem:
         return _certificate_import_page(request, config, form, problem=str(problem))
     return _queue_import(
-        request, session, key, payload, form=form, after="/settings" if form.interface else ""
+        request,
+        session,
+        key,
+        payload,
+        form=form,
+        after=view_choice.way_back(request, return_to) or ("/settings" if form.interface else ""),
     )
 
 
@@ -1273,6 +1379,7 @@ def certificate_renew_confirm(
     request: Request,
     certificate: Sequence[str] = Form(default=()),
     idempotency_key: str = Form(default="", max_length=64),
+    return_to: str = Form(default=""),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
 ) -> Response:
     """Queue the certbot or NDES renewal the page offered; a file goes to the upload route."""
@@ -1343,9 +1450,8 @@ def certificate_renew_confirm(
     # from the table, and the detail was not asked for (2026-09-21).
     # The interface's own certificate is renewed from, and back to, Settings.
     #
-    if renewal.row.interface:
-        return RedirectResponse("/settings", status_code=303)
-    return RedirectResponse("/certificates?view=registry", status_code=303)
+    back = "/settings" if renewal.row.interface else "/certificates?view=registry"
+    return RedirectResponse(view_choice.way_back(request, return_to) or back, status_code=303)
 
 
 # - Abandon request… (B388) -------------------------------------------
@@ -1553,6 +1659,7 @@ def certificate_retarget_confirm(
     receiver: Sequence[str] = Form(default=()),
     format: Sequence[str] = Form(default=()),
     idempotency_key: str = Form(default="", max_length=64),
+    return_to: str = Form(default=""),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
 ) -> Response:
     """Queue one `cert_target` job for the selection and the ticked targets.
@@ -1638,7 +1745,9 @@ def certificate_retarget_confirm(
     # made from the selection, where no row was open, and the row's state
     # column follows the job (like a deletion or a renewal).
     #
-    return RedirectResponse("/certificates?view=registry", status_code=303)
+    return RedirectResponse(
+        view_choice.way_back(request, return_to) or "/certificates?view=registry", status_code=303
+    )
 
 
 # - Receivers (B142, 2026-09-18) ------------------------------------------
@@ -2076,6 +2185,7 @@ def certificate_delete_confirm(
     request: Request,
     certificate: Sequence[str] = Form(default=()),
     idempotency_key: str = Form(default="", max_length=64),
+    return_to: str = Form(default=""),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
 ) -> Response:
     """Queue one `cert_delete` job for what the confirmation page offered.
@@ -2174,4 +2284,6 @@ def certificate_delete_confirm(
             chosen=tuple(certificate),
             problem=refusal,
         )
-    return RedirectResponse("/certificates?view=registry", status_code=303)
+    return RedirectResponse(
+        view_choice.way_back(request, return_to) or "/certificates?view=registry", status_code=303
+    )

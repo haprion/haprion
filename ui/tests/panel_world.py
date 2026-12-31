@@ -454,6 +454,8 @@ class World:
             "read_backend_totals": lambda *_a, **_k: measurement(),
             "read_backend_aliases": lambda *_a, **_k: {},
             "draft_publishes": lambda _c, **_more: [],
+            "dns_profiles": lambda _c: [],
+            "ndes_profiles": lambda _c: [],
             "recent_jobs": jobs,
         }
         return [

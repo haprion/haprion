@@ -14,7 +14,7 @@
 #}
 <section class="page-heading">
   <div class="heading-title">{{ back_button('/certificates', 'Certificates') }}<h1>NDES profiles</h1><p class="page-lede">Master challenges for Microsoft AD CS enrollment over SCEP, sealed for the enrollment helper.</p></div>
-  <div class="heading-badges">{% if can_change and public_key and servers %}<a class="secondary-button" href="/ndes-profiles/new">New profile</a>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
+  <div class="heading-badges">{% if can_change and public_key and servers %}<a class="secondary-button" href="/ndes-profiles/new"{{ drawer }}>New profile</a>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>
 
 {% if servers_problem or server_problem %}
@@ -48,7 +48,7 @@
     {% endfor %}
     </tbody>
   </table></div>
-  {% if can_change %}<div class="editor-actions editor-submit list-actions"><div class="form-buttons"><a class="secondary-button" href="/ndes-profiles/servers/new">Add NDES server</a>{% if servers %}<button type="submit" class="secondary-button">Remove</button>{% endif %}</div></div>{% endif %}
+  {% if can_change %}<div class="editor-actions editor-submit list-actions"><div class="form-buttons"><a class="secondary-button" href="/ndes-profiles/servers/new"{{ drawer }}>Add NDES server</a>{% if servers %}<button type="submit" class="secondary-button">Remove</button>{% endif %}</div></div>{% endif %}
 </section>
 {% if can_change %}</form>{% endif %}
 
@@ -62,7 +62,7 @@
       <td data-label="Profile"><code>{{ profile.id }}</code></td>
       <td data-label="Endpoint">{% if profile.endpoint %}<span class="certificate-sans" title="{{ profile.endpoint }}">{{ profile.endpoint }}</span>{% else %}<span class="optional">Sealed; shown after the next replace</span>{% endif %}</td>
       <td data-label="Status"><span class="backend-health"><span class="status-dot status-{{ 'unknown' if statuses[profile.id].tone == 'muted' else statuses[profile.id].tone }}"></span>{{ statuses[profile.id].label }}</span> <span class="optional">rev {{ profile.revision }}</span>{% if statuses[profile.id].attention_job %} <a class="warning-text" href="/jobs?job={{ statuses[profile.id].attention_job }}#job-{{ statuses[profile.id].attention_job }}">· {{ statuses[profile.id].attention_label }}</a>{% endif %}</td>
-      {% if can_change %}<td data-label="Actions">{% if public_key %}<a href="/ndes-profiles/{{ profile.id }}/replace">Replace</a> · {% endif %}<a href="/ndes-profiles/{{ profile.id }}/remove">Remove</a></td>{% endif %}
+      {% if can_change %}<td data-label="Actions">{% if public_key %}<a href="/ndes-profiles/{{ profile.id }}/replace"{{ drawer }}>Replace</a> · {% endif %}<a href="/ndes-profiles/{{ profile.id }}/remove"{{ drawer }}>Remove</a></td>{% endif %}
     </tr>
     {% else %}
     <tr><td colspan="{{ 4 if can_change else 3 }}"><span class="optional">No profile yet. A profile is one NDES endpoint's reusable challenge; enrollment uses the one in effect.</span></td></tr>

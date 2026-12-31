@@ -3843,3 +3843,48 @@ a.panel-box:hover { background: var(--tape-hover); }
 }
 .request-steps .slowest { color: var(--go-text); background: var(--go); }
 .request-detail .log-owner { flex-wrap: wrap; }
+
+/* Certificates in the panel view. The whole selection stays above the rack. */
+.certificate-tools, .certificate-tools form, .certificate-tools nav, .certificate-targets {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.certificate-tools { margin-block: 10px; font-size: 13px; }
+.certificate-tools nav { gap: 4px; margin: 0; }
+.certificate-tools nav [aria-current] { background: var(--rack-ink); color: var(--rack-bottom); }
+.certificate-tools #certificate-selection { margin-left: auto; }
+.certificate-tools [hidden] { display: none; }
+.certificate-tools [data-clear-picks] {
+  border: none; padding: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer;
+}
+.certificate-tools .secondary-button, .certificate-tools .danger-button { padding-inline: 12px; }
+[data-place="Certificates"] .cluster-list > *, [data-place="Certificates"] .cluster-card { min-width: 0; }
+[data-place="Certificates"] .node-table td { white-space: normal; overflow-wrap: anywhere; }
+[data-place="Certificates"] .certificate-rack :is(th, td) { padding-inline: 5px; }
+.certificate-rack th.select-column { width: 28px; }
+.certificate-rack .select-box input { accent-color: var(--rack-yellow); }
+.certificate-rack th:nth-last-child(5) { width: 23%; }
+.certificate-rack th:nth-last-child(4) { width: 9%; }
+.certificate-rack th:nth-last-child(3) { width: 17%; }
+.certificate-rack th:nth-last-child(2) { width: 11%; }
+.certificate-rack th:last-child { width: auto; }
+.certificate-rack :is(.panel-module, .panel-tape) { color: var(--tape-ink); text-decoration: none; }
+.certificate-targets .panel-tape { max-width: 100%; }
+.certificate-rack .panel-band { box-shadow: var(--rack-slot-edge); }
+.certificate-rack progress {
+  position: absolute; inset: auto 0 0; width: 100%; height: 4px; appearance: none; border: 0;
+  background: transparent; color: var(--rack-up);
+}
+.certificate-rack .remaining-warning { color: var(--rack-warning); }
+.certificate-rack .remaining-critical { color: var(--rack-critical); }
+.certificate-rack progress::-webkit-progress-bar { background: transparent; }
+.certificate-rack progress::-webkit-progress-value { background: currentColor; }
+.certificate-rack progress::-moz-progress-bar { background: currentColor; }
+.certificate-detail { clear: both; }
+.certificate-detail .registry-detail-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.certificate-detail .registry-detail-targets { grid-column: auto; }
+.certificate-detail .registry-detail-grid strong { font-size: 13px; font-weight: 400; text-transform: none; }
+.certificate-detail .registry-detail-grid span { font-size: 14px; }
+[data-place="Certificates"] .page-heading { flex-wrap: wrap; }
+[data-place="Certificates"] .page-heading h1 { overflow-wrap: anywhere; }
+[data-place="Certificates"] .receiver-table :is(th, td):nth-child(n) { width: auto; }
+[data-place="Certificates"] .certificate-hosts :is(th, td):nth-child(n) { width: auto; }

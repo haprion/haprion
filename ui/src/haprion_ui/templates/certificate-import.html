@@ -38,7 +38,7 @@
 {% endif %}
 
 <form method="post" action="/certificates/import" enctype="multipart/form-data" class="preview-form certificate-form">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if first == 'panel' %}<input type="hidden" name="return_to" data-return>{% endif %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
   {% if form.interface %}<input type="hidden" name="interface" value="1">{% endif %}
   {% if authority %}<input type="hidden" name="kind" value="authority">{% endif %}
@@ -125,7 +125,7 @@
           {% for name in choices.receivers %}
           {{ target_row('receiver', name, checked=name in form.receivers, transport=choices.receiver_transports.get(name, ''), format_value=form.format_of(name), show_format=True, effect='Fetches on its own schedule', attrs='data-receiver-option') }}
           {% else %}
-          {% if feature_on('cert_receivers') %}<span class="optional">No receiver is registered. <a href="/certificates/receivers/new">Register one</a>.</span>{% endif %}
+          {% if feature_on('cert_receivers') %}<span class="optional">No receiver is registered. <a href="/certificates/receivers/new"{{ drawer }}>Register one</a>.</span>{% endif %}
           {% endfor %}
         </div>
         {% if choices.receivers | length > 8 %}<span class="optional receiver-no-results" data-receiver-empty hidden>No receivers match.</span>{% endif %}

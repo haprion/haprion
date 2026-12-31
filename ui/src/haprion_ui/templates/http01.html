@@ -23,7 +23,7 @@
         {% if not row.readable %}<td data-label="Challenges go to"><span class="optional">Not read yet</span></td>
         {% elif row.sent_to.startswith('Not sent') %}<td data-label="Challenges go to"><span class="optional">{{ row.sent_to }}</span>{{ state_badge(row) }}</td>
         {% else %}<td data-label="Challenges go to"><code>{{ row.sent_to }}</code>{{ state_badge(row) }}</td>{% endif %}
-        {% if can_change %}<td data-label="" class="settings-actions">{% if row.readable %}<a class="secondary-button settings-edit" href="{{ row.href }}">Edit</a>{% endif %}</td>{% endif %}
+        {% if can_change %}<td data-label="" class="settings-actions">{% if row.readable %}<a class="secondary-button settings-edit" href="{{ row.href }}"{{ drawer }}>Edit</a>{% endif %}</td>{% endif %}
       </tr>
       {% else %}
       <tr><td colspan="{{ 3 if can_change else 2 }}"><span class="optional">No cluster is listed.</span></td></tr>

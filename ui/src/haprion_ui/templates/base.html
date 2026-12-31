@@ -55,7 +55,7 @@
   #}
   <a class="skip-link" href="#content">Skip to content</a>
   {% block chrome %}{% endblock %}
-  <main id="content" tabindex="-1" class="{% block main_class %}page{% endblock %}">{% if log_nav %}<div data-place="Logs">{% endif %}{% block notice %}{% endblock %}{% block content %}{% endblock %}{% if log_nav %}</div>{% endif %}</main>
+  <main id="content" tabindex="-1" class="{% block main_class %}page{% endblock %}">{% if log_nav %}<div data-place="Logs">{% elif first == "panel" and section == "certificates" %}<div data-place="Certificates">{% endif %}{% block notice %}{% endblock %}{% block content %}{% endblock %}{% if log_nav or (first == "panel" and section == "certificates") %}</div>{% endif %}</main>
 {% if first == 'panel' %}<dialog class="frame-drawer" aria-label="Details">
     <button class="secondary-button" type="button" data-close>Close</button>
     <div data-drawer-content></div>

@@ -51,6 +51,8 @@
     const waiting = Array.from(form.querySelectorAll("[data-pending-submit]"));
     const retries = Array.from(form.querySelectorAll("[data-retry-submit]"));
     const count = form.querySelector("[data-delete-count]");
+    const clear = form.querySelector("[data-clear-picks]");
+    const show = form.querySelector("[data-show-picks]");
     const update = () => {
       const chosen = picks.filter((pick) => pick.checked).length;
       //
@@ -66,7 +68,20 @@
       waiting.forEach((submit) => { submit.disabled = chosen !== 1 || pending !== 1; });
       retries.forEach((submit) => { submit.disabled = chosen !== 1 || failed !== 1; });
       if (count) count.textContent = chosen === 0 ? "Nothing selected" : `${chosen} selected`;
+      if (clear) {
+        const hidden = picks.filter((pick) => pick.checked && pick.closest("tr").hidden).length;
+        if (!chosen) count.textContent = "Select certificates to act on several";
+        if (hidden) count.textContent += `, ${hidden} hidden by the filter`;
+        clear.hidden = !chosen;
+        show.hidden = !hidden;
+        [...waiting, ...retries].forEach((button) => { button.hidden = button.disabled; });
+      }
     };
+    clear?.addEventListener("click", () => {
+      picks.forEach((pick) => { pick.checked = false; });
+      update();
+      form.querySelector("[aria-current]").focus();
+    });
     picks.forEach((pick) => pick.addEventListener("change", update));
     update();
   };
@@ -93,10 +108,10 @@
     // row's detail to read it before deleting took every tick away.
     //
     const ticked = new Set(
-      Array.from(here.querySelectorAll("[data-delete-pick]:checked"), (pick) => pick.value),
+      Array.from(here.querySelectorAll("[data-delete-pick]:checked"), (pick) => pick.name + ":" + pick.value),
     );
     fresh.querySelectorAll("[data-delete-pick]").forEach((pick) => {
-      if (ticked.has(pick.value)) pick.checked = true;
+      if (ticked.has(pick.name + ":" + pick.value)) pick.checked = true;
     });
     const focused = window.haproxyUi.focusOf(here);
     here.replaceWith(fresh);
@@ -123,7 +138,7 @@
   document.addEventListener("click", (event) => {
     if (event.button !== 0 || event.defaultPrevented) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const pick = event.target.closest(".certificate-views a, .registry-table .proxy-link");
+    const pick = event.target.closest(".certificate-views a, .registry-table .proxy-link, .certificate-rack .sort-link, [data-show-picks]");
     if (pick) {
       event.preventDefault();
       follow(pick.getAttribute("href"));
@@ -139,7 +154,9 @@
     if (event.target.closest("a, button, input, select, textarea, summary, label")) return;
     if (String(window.getSelection() || "")) return;
     event.preventDefault();
-    follow(row.dataset.href);
+    const detail = row.querySelector("a[data-drawer]");
+    if (detail) detail.click();
+    else follow(row.dataset.href);
   });
 
   //

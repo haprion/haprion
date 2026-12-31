@@ -230,9 +230,6 @@ ACTIONS = {
     "/history/{cluster}/regenerated": "Versions",
 }
 
-# Add a path to the exclusions when its own panel rendering lands.
-NOT_BUILT = {path for path, place in PLACES.items() if place == "Certificates"}
-
 UNAVAILABLE = {
     "/backups/restore/new": "No backup archive to choose.",
     "/backups/restore/{run}": "No restore run.",
@@ -444,11 +441,10 @@ class ViewCoverage(unittest.TestCase):
                 place, {"Panel", "Versions", "Certificates", "Logs", "Settings", SHARED}, path
             )
         self.assertLessEqual(UNAVAILABLE.keys(), pages)
-        self.assertLessEqual(NOT_BUILT, pages)
         self.assertEqual(pages - UNAVAILABLE.keys(), self.panel.keys() - {"/login"})
         for path in sorted(pages - UNAVAILABLE.keys()):
             with self.subTest(path=path):
-                expected = set() if path in NOT_BUILT else {PLACES[path]}
+                expected = {PLACES[path]}
                 found = self.panel[path].places
                 if found != expected:
                     self.fail(

@@ -361,6 +361,7 @@ class CertificateView:
     # the page's date (the API, where there is no registry to give it).
     #
     expires_at: datetime | None = None
+    lifetime_left: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -512,6 +513,7 @@ class RegistryCertificateView:
     # API); None where the entry is unreadable or the time was not measured.
     #
     expires_at: datetime | None = None
+    lifetime_left: float | None = None
 
     @property
     def csr_pending(self) -> bool:
@@ -681,6 +683,14 @@ def _expiry(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def _lifetime_left(entry: Mapping[str, Any], now: datetime) -> float | None:
+    start = _expiry(entry.get("not_before"))
+    end = _expiry(entry.get("not_after"))
+    if start is None or end is None or end <= start:
+        return None
+    return min(1.0, max(0.0, (end - now) / (end - start)))
+
+
 def _remaining(expires_at: datetime, now: datetime) -> str:
     """How long this certificate has left, in whole days.
 
@@ -816,6 +826,7 @@ def _certificate_view(value: Any, *, now: datetime) -> CertificateView | None:
         valid_from=_date(entry.get("not_before")),
         began_at=_expiry(entry.get("not_before")),
         wildcard=any(name.startswith("*.") for name in _sans(entry.get("sans"))),
+        lifetime_left=_lifetime_left(entry, now),
         expires_at=_expiry(entry.get("not_after")),
     )
 
@@ -1752,6 +1763,7 @@ def _registry_certificate(
         else None,
         chain=chain,
         expires_at=expires_at,
+        lifetime_left=_lifetime_left(entry, now) if readable else None,
     )
 
 

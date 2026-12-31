@@ -69,9 +69,13 @@ def own_page(request: Request, address: str) -> str | None:
         return None
     if not any(route.path_regex.match(path) for route in request.app.state.own_pages):
         return None
-    written = quote(path, safe="/:@")
+    rest = quote(path.removeprefix("/"), safe="/:@")
     if parts.query:
-        written += "?" + quote(parts.query, safe="=&%+/:@,;!$'()*?~-._")
+        rest += "?" + quote(parts.query, safe="=&%+/:@,;!$'()*?~-._")
     if parts.fragment:
-        written += "#" + quote(parts.fragment, safe="%-._~")
-    return written
+        rest += "#" + quote(parts.fragment, safe="%-._~")
+    #
+    # Its first character is written here and not taken from the request, and
+    # what follows is no second slash: a redirect to it stays with this host.
+    #
+    return "/" + rest

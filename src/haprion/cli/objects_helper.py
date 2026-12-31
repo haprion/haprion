@@ -137,8 +137,10 @@ def main(
         errors.write(f"ERROR: {message}\n")
         return write_bad_input(writer, OPERATION, request, message)
     commit = request.parameters.get("commit")
-    if commit is not None and (
-        known is not None or not isinstance(commit, str) or not COMMIT.fullmatch(commit)
+    if "commit" in request.parameters and (
+        "unchanged_since" in request.parameters
+        or not isinstance(commit, str)
+        or not COMMIT.fullmatch(commit)
     ):
         message = "parameters.commit must be a full commit hash, without unchanged_since"
         errors.write(f"ERROR: {message}\n")

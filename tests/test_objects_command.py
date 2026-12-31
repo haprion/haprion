@@ -455,6 +455,9 @@ class AnEarlierVersionTests(unittest.TestCase):
             {"commit": first[:12]},
             {"commit": "main"},
             {"commit": 1},
+            {"commit": None},
+            {"commit": None, "unchanged_since": "a" * 64},
+            {"commit": first, "unchanged_since": None},
             {"commit": first, "unchanged_since": "a" * 64},
         ):
             with self.subTest(parameters=parameters):

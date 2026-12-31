@@ -402,6 +402,23 @@ class PanelInABrowser(PanelBrowserCase):
                 page.close()
                 fresh.close()
 
+    def test_dismissing_news_does_not_restore_now_when_next_is_unread(self) -> None:
+        page = self.open("/panel")
+        self.nodes((5, False), (5, True))
+        self.poll(page)
+        self.assertIn("the VIP moved", self.news(page)["alpha"])
+        self.alpha.objects_error = "the helper timed out"
+        self.lever(page, "Next")()
+        page.wait_for_selector("[data-panel-rack=alpha] .panel-note")
+        rows = page.locator("[data-panel-rack=alpha] [data-panel-row]")
+        self.assertEqual(rows.count(), 0)
+        page.click("[data-panel-show=alpha]")
+        self.assertEqual(self.news(page), {})
+        self.assertEqual(rows.count(), 0)
+        self.alpha.objects_error = ""
+        self.poll(page)
+        self.assertEqual(rows.count(), 40)
+
     def test_next_holds_when_the_newest_version_cannot_be_read(self) -> None:
         page = self.at_work()
         before = self.seen(page)

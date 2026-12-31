@@ -456,7 +456,7 @@
       standing(() => {
         head(here, fresh);
         rows(here, fresh);
-        follow(latest);
+        if (latest) follow(latest);
       });
     }
     keep();
@@ -470,6 +470,7 @@
   const apply = (fresh, chosen) => {
     const open = opened();
     if (!racksIn(fresh).some(unread)) latest = fresh;
+    else if (chosen) latest = null;
     standing(() => {
       ["alarms", "count", "attention", "day", "notes", "tools", "back"].forEach((name) => swap(live(document, name), live(fresh, name)));
       window_(open);
@@ -486,6 +487,7 @@
         const cluster = rack.dataset.panelRack;
         observe(rack);
         if (!unread(rack)) newest.set(cluster, rack);
+        else if (chosen) newest.delete(cluster);
         const here = rackIn(document, cluster);
         if (!here) {
           box.append(rack.cloneNode(true));

@@ -110,6 +110,12 @@ class WhatTheDashboardHas(PanelTestCase):
                 rows = self.rows(client.get("/proxies?cluster=alpha&group=office").text)
                 self.assertEqual(set(rows), {"docs", "fresh"})
                 self.assertIn("group office, published", rows["fresh"])
+        # Nor does a draft that takes away what a saved change gives.
+        self.alpha.save("shop", document("shop", extra=RESTRICTED))
+        self.alpha.save("shop", document("shop"), stage=db.DRAFT)
+        rows = self.rows(client.get("/proxies?cluster=alpha&group=office").text)
+        self.assertEqual(set(rows), {"docs", "fresh", "shop"})
+        self.assertIn("group office, saved", rows["shop"])
         self.assertEqual(set(self.rows(client.get("/panel?q=group:office").text)), {"docs"})
         self.assertEqual(
             set(self.rows(client.get("/panel?q=cluster:alpha vip:main").text)),

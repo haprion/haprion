@@ -426,7 +426,10 @@ def _uses(view: ObjectView) -> dict[str, str]:
 
 
 def _found(
-    words: Sequence[str], view: ObjectView, known: Facts | None, published: ObjectView | None
+    words: Sequence[str],
+    view: ObjectView,
+    known: Facts | None,
+    before: Sequence[tuple[str, ObjectView | None]] = (),
 ) -> str | None:
     """Where the row was found: empty when it shows it itself, None when it is not a match.
 
@@ -445,8 +448,12 @@ def _found(
     # A change that is not published yet may take away what is used until it
     # is, and the network page still counts it.
     #
-    before = _uses(published) if published else {}
-    uses = {name: said + ", published" for name, said in before.items()} | _uses(view)
+    uses = {
+        name: f"{said}, {stage}"
+        for stage, layer in before
+        if layer
+        for name, said in _uses(layer).items()
+    } | _uses(view)
     why = ""
     for word in words:
         said = uses.get(word) or next((say for text, say in terms if word in text.casefold()), None)
@@ -659,8 +666,12 @@ def rack(
     for entry in entries:
         why: str | None = ""
         if words:
-            published = newest.get(entry.view.name) if following else None
-            why = _found(words, entry.view, around.facts(entry.view), published)
+            before = (
+                (("saved", entry.coming), ("published", newest.get(entry.view.name)))
+                if following
+                else ()
+            )
+            why = _found(words, entry.view, around.facts(entry.view), before)
         if not here or why is None or (filters and not chosen(entry)):
             continue
         matching.append(

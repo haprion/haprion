@@ -770,16 +770,19 @@ def backend_edits(around: Surroundings, drawn: Drawn, pool: str) -> str:
     Empty when that cannot be changed here.
     """
 
-    if not drawn.editing or drawn.form is None or drawn.form.get("handwritten_pool"):
+    if not drawn.editing or drawn.form is None:
+        return ""
+    #
+    # The form holds the newest settings: a backend that only what runs has is
+    # not in it, nor the servers of one that is written by hand since.
+    #
+    newest = drawn.versions.edited
+    form = (around.form(newest) if newest is not None and newest.readable else None) or {}
+    if form.get("handwritten_pool"):
         return ""
     name = drawn.versions.shown.name
     if not pool:
         return around.edits(name, open="route:/")
-    #
-    # The form holds the newest settings: a backend that only what runs has is not in it.
-    #
-    newest = drawn.versions.edited
-    form = (around.form(newest) if newest is not None and newest.readable else None) or {}
     key = next((key for key, name in preview.pool_names(form).items() if name == pool), None)
     where = {} if key is None else {"focus": "servers" if key == "0" else f"pool-{key}-servers"}
     return around.edits(name, **where)

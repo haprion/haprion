@@ -811,6 +811,18 @@ class OneProxyOpen(PanelTestCase):
                 self.alpha.versions[6]["shop"] = document_
                 where = {"focus": "servers"} if asked == "focus" else {"open": "route:/"}
                 self.assertEqual(rack(), (editor, where))
+        # Its servers are fields only while the newest settings do not have it written by hand.
+        by_hand = (
+            f"{whole}- {{path: /, backend: shop}}\nbackends:\n  shop: {{servers: []}}\n"
+            "advanced: |\n  server s1 192.0.2.40:80 check\n"
+        )
+        for running, newest, leads_to in (
+            (document("shop"), by_hand, ("/panel/alpha/shop", {})),
+            (by_hand, document("shop"), (editor, {"focus": "servers"})),
+        ):
+            self.alpha.versions[6]["shop"] = running
+            self.alpha.save("shop", newest)
+            self.assertEqual(rack(), leads_to)
         # What runs has a backend that the newest settings have not.
         self.alpha.versions[6]["shop"] = (
             f"{whole}- {{path: /, backend: b}}\nbackends:\n{pool('b', 41)}"

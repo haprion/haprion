@@ -545,7 +545,7 @@ def rack(
         back=partial(asked.leads_back, reading.cluster),
     )
     by_proxy, by_certificate = marks_of(items, reading.cluster)
-    newest = {view.name for view in reading.stored}
+    newest = {view.name: view for view in reading.stored}
     #
     # What each node on another version than the one served has, where that
     # version could be read; the chip says that it differs either way.
@@ -625,7 +625,7 @@ def rack(
                 accepted=acceptance,
                 marks=own,
                 others=apart_from,
-                stored=next((view for view in reading.stored if view.name == name), None),
+                stored=newest.get(name),
                 moved=reading.moved.get(name, "") if following else "",
                 path=asked.path,
                 tools=tools,
@@ -659,7 +659,7 @@ def rack(
     for entry in entries:
         why: str | None = ""
         if words:
-            published = entry.coming if following else None
+            published = newest.get(entry.view.name) if following else None
             why = _found(words, entry.view, around.facts(entry.view), published)
         if not here or why is None or (filters and not chosen(entry)):
             continue

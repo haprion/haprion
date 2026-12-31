@@ -9,8 +9,11 @@ control is pressed on the page as it was.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from unittest import mock
+
+from playwright.sync_api import Error
 
 from haprion_ui import db, view_choice
 from tests import test_view_coverage
@@ -125,15 +128,29 @@ class EveryControlDoesSomething(PanelBrowserCase):
         self.heard.append("question")
         dialog.dismiss()
 
+    def leave(self, page: Any, path: str) -> None:
+        """To `path`, from a page whose last press may still be on its way to another.
+
+        A page whose request is cut short goes to its address by itself, and of
+        two ways out at once the browser drops one. The next try has no rival.
+        """
+
+        for left in (2, 1, 0):
+            try:
+                page.evaluate("window.stop()")
+                page.goto(SITE + path)
+                return
+            except Error as error:
+                if not left or not re.search("ERR_ABORTED|interrupted|context was", str(error)):
+                    raise
+
     def fresh(self, page: Any, path: str) -> list[list[str]]:
-        # The last press may still be on its way to another page.
-        page.evaluate("window.stop()")
         self.pressing = False
         # One of the controls is the way to the classic view, and the server remembers it.
         self.app.cookies.set(
             view_choice.COOKIE, view_choice.PANEL, domain="manager.example.com", path="/"
         )
-        page.goto(SITE + path)
+        self.leave(page, path)
         page.wait_for_selector('html[data-view="panel"] main', state="attached")
         found: list[list[str]] = page.evaluate(CONTROLS)
         page.evaluate(WATCH)

@@ -163,4 +163,12 @@ EXEMPT = {
         "src/haprion/cli/deploy_helper.py",
         r"[\x00-\x08\x0b-\x1f\x7f-\x9f]",
     ): "Escapes characters for display.",
+    (
+        "ui/src/haprion_ui/own_pages.py",
+        "address.isprintable()",
+    ): "Such an address is no page, and nothing is said about it.",
+    (
+        "ui/src/haprion_ui/own_pages.py",
+        "path.isprintable()",
+    ): "Such an address is no page, and nothing is said about it.",
 }

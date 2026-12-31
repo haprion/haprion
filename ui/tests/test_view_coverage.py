@@ -110,6 +110,7 @@ PLACES = {
     "/settings/virtual-patching/rules": "Settings",
     "/settings/virtual-patching/{source}/edit": "Settings",
     "/settings/virtual-patching/{source}/remove": "Settings",
+    "/changes": "Versions",
     "/history": "Versions",
     "/history/{cluster}/handwritten": "Versions",
     "/history/{cluster}/regenerated": "Versions",
@@ -354,6 +355,13 @@ class ViewCoverage(unittest.TestCase):
                 fixture.assertEqual(answer.status_code, 200, f"{view} {path}")
                 pages[path] = Main(url, answer.text)
                 fixture.assertTrue(pages[path].seen, f"{view} {path} has no main")
+                if (view, path) == ("panel", "/settings"):
+                    #
+                    # One place at a time there: what the classic page has is in one of them.
+                    #
+                    for place in view_choice.PLACES:
+                        part = f"{url}?place={place}"
+                        pages[path].controls |= Main(url, client.get(part).text).controls
 
         render("/login", "/login")
         fixture.assertEqual(fixture.sign_in(client).status_code, 303)

@@ -206,6 +206,11 @@ class WhatTheAddressSays(LoginTestCase):
 
 MARK = "ZzMarkQ9Text"
 INPUT_VALUE = re.compile(r'\bvalue="[^"]*ZzMarkQ9Text[^"]*"')
+#
+# The way back to the panel's rack has the person's own filter in its address (B641).
+# That is a link and not a sentence, and it leads to that one page only.
+#
+OWN_FILTER = re.compile(r'\bhref="/panel\?q=ZzMarkQ9Text(?:&amp;[^"]*)?"')
 
 
 def marked(route: Any, which: str) -> str:
@@ -293,7 +298,7 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
             path = concrete(route)
             answer = client.get(f"{path}?{query}", follow_redirects=False)
             tried += 1
-            spoken = INPUT_VALUE.sub("", answer.text)
+            spoken = OWN_FILTER.sub("", INPUT_VALUE.sub("", answer.text))
             if MARK in spoken or MARK in answer.headers.get("location", ""):
                 said[f"GET {route.path}"] = answer.status_code
         self.assertGreater(tried, 40)

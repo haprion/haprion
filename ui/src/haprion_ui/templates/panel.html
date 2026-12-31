@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% set asked = panel.asked %}
 {% block title %}Panel · Haprion{% endblock %}
 {#
   Every cluster as a rack of proxies (B641). `panel.js` keeps it current part by
@@ -7,29 +8,24 @@
   replace while a row stands still is marked `data-panel-live`.
 #}
 {% block head_extra %}<script defer src="{{ url_for('static', path='/panel.js') }}?v={{ asset_token }}"></script>{% endblock %}
-{% macro mark(found) %}{% if found %}<i class="panel-mark is-{{ found.severity }}" aria-hidden="true"></i>{% endif %}{% endmacro %}
-{% macro changed(kind) %}{% if kind %} is-{{ kind }}{% endif %}{% endmacro %}
-{% macro piece(part, href, class, title) %}{% if href %}<a data-panel-part="{{ part }}" class="{{ class }}" href="{{ href }}"{% if title %} title="{{ title }}"{% endif %}>{{ caller() }}</a>{% else %}<span class="{{ class }}"{% if title %} title="{{ title }}"{% endif %}>{{ caller() }}</span>{% endif %}{% endmacro %}
-{% macro cable(row) %}<svg class="panel-cable is-{{ row.reach }}{% if row.dead or row.band == 'gone' %} is-dead{% endif %}" viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden="true"><path class="panel-cable-shade is-level-{{ row.level }}" d="M0,20 C15,28 85,28 100,20"></path><path class="panel-cable-line is-level-{{ row.level }}" d="M0,17 C15,25 85,25 100,17"></path>{% if row.change %}<path class="panel-cable-extra is-{{ row.change }} is-over-{{ row.level }}" d="M0,17 C15,25 85,25 100,17"></path>{% endif %}</svg>{% endmacro %}
-{% macro lamps(row) %}{% for lamp in row.lamps_shown %}<i class="panel-lamp is-{{ lamp.state }}" role="img" aria-label="{{ lamp.title }}" title="{{ lamp.title }}"></i>{% endfor %}{% if row.counted %}<span>{{ row.counted }}</span>{% endif %}{% if row.coming %}<i class="panel-lamp is-new" role="img" aria-label="Not running yet" title="Not running yet"></i><span>{{ row.coming }}</span>{% endif %}{{ mark(row.mark('backend')) }}{% endmacro %}
+{% from "_panel.html" import changed, cable, lamps, mark, piece %}
 {% macro proxy(rack, row) %}
-<div class="panel-row" data-panel-row="{{ row.name }}" data-settings="{{ row.settings }}"{% if row.band == 'gone' %} data-gone{% endif %}{% if row.by %} data-by="{{ row.by }}"{% endif %}>
+<div class="panel-row" data-panel-row="{{ row.name }}" data-settings="{{ row.settings }}"{% if row.band == 'gone' %} data-gone{% endif %}{% if row.by %} data-by="{{ row.by }}"{% endif %}{% if row.mine %} data-mine{% endif %}>
   <div class="panel-left">{% call piece('name', row.href, 'panel-tape' ~ changed(row.name_change), row.name ~ (' · ' ~ row.changed if row.changed else '')) %}<span>{{ row.tape }}</span>{% if row.extra %}<em>{{ row.extra }}</em>{% endif %}{% endcall %}<i class="panel-jack" aria-hidden="true"></i></div>
   <div class="panel-path">{{ cable(row) }}
     {% if row.band %}{% call piece('band', row.band_href, 'panel-band is-' ~ row.band ~ changed(row.band_change), row.band_title) %}{{ row.band_said }}{% endcall %}{% endif %}
     {% for module in row.modules %}{% if module.applies %}{% call piece(module.key, module.href, 'panel-module is-' ~ module.look ~ changed(module.change), module.title ~ ': ' ~ module.said) %}{% if module.look == 'accepted' %}<span aria-hidden="true">✓</span><span class="visually-hidden">{{ module.title }}: {{ module.summary }}</span>{% elif module.near %}<span class="panel-near">{{ module.near }}</span><span class="panel-far">{{ module.far }}</span>{% else %}<span class="visually-hidden">{{ module.title }}: {{ module.summary }}</span>{% endif %}{{ mark(module.mark) }}{% endcall %}{% else %}<span class="panel-blank"></span>{% endif %}{% endfor %}
   </div>
-  <div class="panel-right"><i class="panel-jack" aria-hidden="true"></i>{% call piece('backend', row.backend_href, 'panel-tape' ~ changed(row.backend_change), row.backend) %}<span>{{ row.backend }}</span>{% if row.more %}<em>+{{ row.more }}</em>{% endif %}{% endcall %}<span class="panel-lamps" data-panel-live="lamps">{{ lamps(row) }}</span>{% if row.advanced %}<span class="panel-tag is-advanced" title="{{ row.advanced }}">advanced</span>{% endif %}{% for node in row.differs %}<span class="panel-tag is-differs" title="{{ node }} runs another version of this proxy">{{ node }} differs</span>{% endfor %}{% if row.change == 'draft' %}<span class="panel-tag is-draft" title="Saved by nobody yet, so it does not go out{% if row.by %} · {{ row.by }}{% endif %}">draft</span>{% endif %}{% if row.why %}<span class="panel-why" title="{{ row.why }}">{{ row.why }}</span>{% endif %}</div>
+  <div class="panel-right"><i class="panel-jack" aria-hidden="true"></i>{% call piece('backend', row.backend_href, 'panel-tape' ~ changed(row.backend_change), row.backend) %}<span>{{ row.backend }}</span>{% if row.more %}<em>+{{ row.more }}</em>{% endif %}{% endcall %}<span class="panel-lamps" data-panel-live="lamps" data-servers="{{ row.lights.servers }}">{{ lamps(row.lights, row.mark('backend')) }}</span>{% if row.advanced %}<span class="panel-tag is-advanced" title="{{ row.advanced }}">advanced</span>{% endif %}{% for node in row.differs %}<span class="panel-tag is-differs" title="{{ node }} runs another version of this proxy">{{ node }} differs</span>{% endfor %}{% if row.change == 'draft' %}<span class="panel-tag is-draft" title="Saved by nobody yet, so it does not go out{% if row.by %} · {{ row.by }}{% endif %}">draft</span>{% endif %}{% if row.why %}<span class="panel-why" title="{{ row.why }}">{{ row.why }}</span>{% endif %}</div>
 </div>
 {% endmacro %}
 {% block content %}
-{% set asked = panel.asked %}
-<div class="patch-panel" data-panel="{{ asked.time }}"{% if refresh_seconds %} data-seconds="{{ refresh_seconds }}"{% endif %}>
-  <form id="panel-controls" class="panel-controls" method="get" action="/panel" autocomplete="off" data-panel-controls>
+<div class="patch-panel" data-panel="{{ asked.time }}"{% if asked.proxy %} data-open="{{ asked.proxy | join('/') }}"{% endif %}{% if refresh_seconds %} data-seconds="{{ refresh_seconds }}"{% endif %}>
+  <form id="panel-controls" class="panel-controls" method="get" action="{% block here %}/panel{% endblock %}" autocomplete="off" data-panel-controls>
     {# The first button is the one Enter presses: it asks for what is written, and leaves Now or Next as it is. #}
     <button class="visually-hidden" type="submit" tabindex="-1" aria-hidden="true">Filter</button>
     <input type="hidden" name="time" value="{{ asked.time }}">
-    <section class="page-heading"><h1>Panel</h1>
+    <section class="page-heading">{% block heading %}<h1>Panel</h1>{% endblock %}
       <div class="panel-lever" role="group" aria-label="What the panel shows">
         <button type="submit" name="time" value="now" aria-pressed="{{ 'false' if asked.next else 'true' }}">Now<small>what runs</small></button>
         <button type="submit" name="time" value="next" aria-pressed="{{ 'true' if asked.next else 'false' }}">Next<small>what comes</small></button>
@@ -39,38 +35,39 @@
       <div class="panel-alarms" role="group" aria-label="Needs attention" data-panel-live="alarms">
         {% for alarm in panel.alarms %}<button type="submit" name="alarm" value="{{ '' if asked.alarm == alarm.key else alarm.key }}"{% if alarm.tone %} class="is-{{ alarm.tone }}"{% endif %} aria-expanded="{{ 'true' if asked.alarm == alarm.key else 'false' }}" aria-controls="panel-alarm-list" data-panel-alarm="{{ alarm.key }}">{{ alarm.title }}{% if alarm.items %} {{ alarm.items | length }}{% endif %}</button>{% endfor %}
       </div>
-      <div class="panel-filter">
+      {% block filter %}<div class="panel-filter">
         <input type="search" name="q" value="{{ asked.text }}" maxlength="120" placeholder="Name, address, certificate, group…" aria-label="Filter proxies" autocomplete="off">
         {% for choice in panel.filters %}<label class="panel-choice" title="{{ choice.title }}"><input type="checkbox" name="with" value="{{ choice.key }}"{% if choice.key in asked.chosen %} checked{% endif %}><span>{{ choice.label }}</span></label>{% endfor %}
-        <a class="secondary-button" href="{{ asked.address(clear=true) }}" data-panel-clear{% if not asked.filtered %} hidden{% endif %}>Clear</a>
+        <a class="secondary-button" href="{{ asked.unfiltered }}" data-panel-clear{% if not asked.filtered %} hidden{% endif %}>Clear</a>
         <p role="status" data-panel-live="count">{{ panel.counted }}</p>
-      </div>
+      </div>{% endblock %}
     </div>
   </form>
 
   <div class="panel-racks" data-panel-racks>
     {% for rack in panel.racks %}
-    <section class="panel-rack{% if rack.faded %} is-faded{% endif %}" aria-label="{{ rack.cluster }}" data-panel-rack="{{ rack.cluster }}" data-newest="{{ rack.newest }}" data-newest-said="{{ rack.newest_said }}" data-holder="{{ rack.holder }}" data-holder-runs="{{ rack.holder_runs }}" data-ended="{{ rack.ended }}" data-ended-said="{{ rack.ended_said }}" data-settings="{{ rack.settings }}">
+    <section class="panel-rack{% if rack.faded %} is-faded{% endif %}" aria-label="{{ rack.cluster }}" data-panel-rack="{{ rack.cluster }}" data-newest="{{ rack.newest }}" data-newest-said="{{ rack.newest_said }}"{% if rack.newest_mine %} data-newest-mine{% endif %}{% if rack.opened %} data-stored="{{ rack.opened.stored }}"{% endif %} data-holder="{{ rack.holder }}" data-holder-runs="{{ rack.holder_runs }}" data-ended="{{ rack.ended }}" data-ended-said="{{ rack.ended_said }}" data-settings="{{ rack.settings }}">
       <header class="panel-rack-head" data-panel-live="head">
         <h2><a href="/#cluster-{{ rack.cluster }}">{{ rack.cluster }}</a></h2>
         <span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>
         {% for chip in rack.chips %}<span class="panel-chip is-{{ chip.tone }}"{% if chip.title %} title="{{ chip.title }}"{% endif %}>{{ chip.text }}</span>{% endfor %}
-        <span class="panel-rack-actions">{% if asked.next and editable %}<a class="panel-button" href="/proxies/{{ rack.cluster }}/new">New proxy</a>{% endif %}{% if rack.action %}<a class="panel-button{% if rack.action_due and editable %} is-due{% endif %}" href="{{ rack.action_href }}">{{ rack.action }}</a>{% endif %}</span>
+        <span class="panel-rack-actions">{% if asked.next and editable %}<a class="panel-button" href="/proxies/{{ rack.cluster }}/new?{{ {'back': asked.rack} | urlencode }}">New proxy</a>{% endif %}{% if rack.action %}<a class="panel-button{% if rack.action_due and editable %} is-due{% endif %}" href="{{ rack.action_href }}">{{ rack.action }}</a>{% endif %}</span>
       </header>
-      <div class="panel-row panel-columns">
+      {% block columns scoped %}<div class="panel-row panel-columns">
         <div class="panel-left"></div>
         <div class="panel-path">{% for title in ('TLS and HSTS', 'Access', 'WAF', 'Dynamic blocking', 'Limits') %}<span>{{ title }}</span>{% endfor %}</div>
         <div class="panel-right" data-panel-live="deploy">{% if rack.deploy %}<span title="{{ rack.deploy_title }}">{{ rack.deploy }}</span>{% endif %}</div>
-      </div>
+      </div>{% endblock %}
       <div class="panel-rows" data-panel-rows>
-        {% for row in rack.rows %}{{ proxy(rack, row) }}{% endfor %}
+        {% block rows scoped %}{% for row in rack.rows %}{{ proxy(rack, row) }}{% endfor %}{% endblock %}
         {% if rack.problem %}<p class="panel-note">{{ rack.problem }}</p>{% elif not rack.rows %}<p class="panel-note">{% if not rack.total %}No proxies{% else %}No proxy here matches.{% endif %}</p>{% endif %}
-        {% if rack.pages > 1 %}<p class="panel-pager">{% if rack.page > 1 %}<a class="panel-button" href="{{ asked.address(cluster=rack.cluster, page=rack.page - 1) }}">Previous</a>{% endif %}<span>{{ (rack.page - 1) * proxy_page_size + 1 }}–{{ [rack.page * proxy_page_size, rack.matching] | min }} of {{ rack.matching }}</span>{% if rack.page < rack.pages %}<a class="panel-button" href="{{ asked.address(cluster=rack.cluster, page=rack.page + 1) }}">Next page</a>{% endif %}</p>{% endif %}
+        {% if rack.pages > 1 %}<p class="panel-pager">{% if rack.page > 1 %}<a class="panel-button" href="{{ asked.paged(rack.cluster, rack.page - 1) }}">Previous</a>{% endif %}<span>{{ (rack.page - 1) * proxy_page_size + 1 }}–{{ [rack.page * proxy_page_size, rack.matching] | min }} of {{ rack.matching }}</span>{% if rack.page < rack.pages %}<a class="panel-button" href="{{ asked.paged(rack.cluster, rack.page + 1) }}">Next page</a>{% endif %}</p>{% endif %}
       </div>
     </section>
     {% endfor %}
   </div>
 
+  {% block under %}{% endblock %}
   <div class="panel-legend">
     <span><i class="is-open"></i>open to everyone</span>
     <span><i class="is-some"></i>some networks</span>

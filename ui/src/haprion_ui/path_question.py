@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from haprion.path_test import PathRefused, answer
+from haprion.proxy_model import Route
 
 from haprion_ui.db import ProxyDraft
 
@@ -36,6 +37,9 @@ class PathQuestion:
 
     variant: str = STORED
     """The one tested, and the one the field offers next."""
+
+    route: Route | None = None
+    """The route the path takes, for a page that draws the routes."""
 
 
 def path_question(
@@ -98,4 +102,5 @@ def path_question(
         notes=found.notes,
         variants=variants,
         variant=chosen,
+        route=route,
     )

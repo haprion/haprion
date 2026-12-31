@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
+from haprion.proxy_model import NAME
 
 from haprion_ui import (
     auth,
@@ -25,7 +27,9 @@ from haprion_ui import (
 )
 from haprion_ui.access import config_of, current_session
 from haprion_ui.config import Config
-from haprion_ui.editor_flow import editor_state
+from haprion_ui.editor import moved_sentence
+from haprion_ui.editor_flow import editor_state, object_moved
+from haprion_ui.panel_proxy import Tool
 from haprion_ui.pending import publish_network
 from haprion_ui.reading import (
     HISTORY_SOURCE,
@@ -93,10 +97,13 @@ def _version(
     return tuple(view for view in found if view is not None), ""
 
 
-def _readings(request: Request, config: Config) -> list[panel.Reading]:
-    """Every cluster's reading, from the sources the classic pages read."""
+def _readings(request: Request, config: Config, only: str = "") -> list[panel.Reading]:
+    """Every cluster's reading, or one's, from the sources the classic pages read."""
 
-    clusters, status_rows = read_source(request, config, STATUS_SOURCE)
+    listed, status_rows = read_source(request, config, STATUS_SOURCE)
+    clusters = tuple(cluster for cluster in listed if only in ("", cluster))
+    if not clusters and only:
+        raise HTTPException(status_code=404)
     status = _by_cluster(status_rows)
     _, last_rows = read_source(request, config, NODE_LAST_SOURCE)
     last = list(last_rows)
@@ -184,6 +191,16 @@ def _readings(request: Request, config: Config) -> list[panel.Reading]:
                 groups=_groups(published.get(cluster)) | _groups(coming.get(cluster)),
                 recent=tuple(recent),
                 rates={name: rate for (where, name), rate in rates.items() if where == cluster},
+                moved={
+                    layer.object_id: moved_sentence(
+                        layer.object_id, layer.stage, layer.base_version, editor.base_version
+                    )
+                    #
+                    # The draft's last, as it is the one that is drawn.
+                    #
+                    for layer in sorted(layers, key=lambda layer: layer.stage == db.DRAFT)
+                    if object_moved(editor, layer)
+                },
             )
         )
     return readings
@@ -206,21 +223,103 @@ def _served(
 
 @router.get("/panel", response_class=HTMLResponse)
 def panel_page(request: Request) -> Response:
+    return _page(request)
+
+
+@router.get("/panel/{cluster}/{name}", response_class=HTMLResponse)
+def panel_proxy(request: Request, cluster: str, name: str) -> Response:
+    """One proxy, open: its cable at full length. The panel's filter and place stay in the address."""
+
+    if not NAME.fullmatch(name):
+        raise HTTPException(status_code=404)
+    return _page(request, (cluster, name))
+
+
+def _tools(
+    config: Config, asked: panel.Asked, *, site: bool, editable: bool, stored: bool
+) -> tuple[Tool, ...]:
+    """What there is of the open proxy elsewhere, and what can be done with it besides its settings."""
+
+    if asked.proxy is None:
+        return ()
+    cluster, name = asked.proxy
+    page = f"/proxies/{cluster}/{name}"
+    where = {"cluster": cluster, "object": name}
+    logs = config.traffic_logs.enabled
+    protected = features.is_on(features.WAF_ENGINE) or features.is_on(features.VIRTUAL_PATCHING)
+    changes = asked.next and editable and stored
+    back = urlencode({"back": asked.leads_back(cluster, name)})
+    #
+    # What *Now* and *Next* both have comes first: nothing moves between them.
+    #
+    found = (
+        (True, "Classic view", page),
+        (logs, "Traffic log", f"/logs?{urlencode(where)}"),
+        (
+            logs and site and protected,
+            "WAF logs",
+            f"/waf?{urlencode({'view': 'requests', **where})}",
+        ),
+        (changes, "Duplicate", f"/proxies/{cluster}/new?{urlencode({'from': name})}&{back}"),
+        (changes, "Remove", f"{page}/remove?{back}"),
+    )
+    return tuple(Tool(label, href) for there, label, href in found if there)
+
+
+def _day(request: Request, cluster: str, view: objects.ObjectView | None) -> str:
+    """What went through the proxy in the last day; empty where nothing was read of it."""
+
+    if view is None or not view.runtime_backends:
+        return ""
+    now = datetime.now(UTC)
+    with request.app.state.pool.connection() as connection:
+        rates = db.read_backend_rates(
+            connection,
+            clusters=[cluster],
+            since=now - traffic_summary.DAY,
+            until=now,
+            backends=view.runtime_backends,
+        )
+    if not rates:
+        return ""
+    seconds = traffic_summary.DAY.total_seconds()
+    events = round(sum(rate.events for rate in rates.values()) * seconds)
+    octets = round(sum(rate.octets for rate in rates.values()) * seconds)
+    what = {"dns": "queries", "syslog": "messages"}.get(view.protocol or "", "requests")
+    counted = f"{traffic_summary.count(events)} {what}" if events else traffic_summary.size(octets)
+    return f"{counted}, 24 h"
+
+
+def _page(request: Request, open_: tuple[str, str] | None = None) -> Response:
     config = config_of(request)
     session = current_session(request)
     if session is None:
         return RedirectResponse("/login", status_code=303)
-    asked = panel.asked(request.query_params.multi_items())
+    asked = panel.asked(request.query_params.multi_items(), open_)
     #
     # Reads the feature switches as well, which decide what the rows offer.
     #
     items = attention_items(request, config).items
-    readings = _readings(request, config)
+    readings = _readings(request, config, open_[0] if open_ else "")
     with request.app.state.pool.connection() as connection:
         accepted, _view = db.review_state(connection)
     editable = config.management_writes and session.role == "admin"
     waf_offered = features.is_on(features.WAF_ENGINE)
     patching_offered = features.is_on(features.VIRTUAL_PATCHING)
+    tools: tuple[Tool, ...] = ()
+    day = ""
+    if open_:
+        reading = readings[0]
+        stored = {view.name: view for view in reading.stored}.get(open_[1])
+        shown = {view.name: view for view in reading.running or ()}.get(open_[1]) or stored
+        tools = _tools(
+            config,
+            asked,
+            site=shown is not None and shown.protocol in ("http", "https"),
+            editable=editable,
+            stored=stored is not None,
+        )
+        day = _day(request, open_[0], shown)
     racks = tuple(
         panel.rack(
             reading,
@@ -231,6 +330,8 @@ def panel_page(request: Request) -> Response:
             writes=config.management_writes,
             waf_offered=waf_offered,
             patching_offered=patching_offered,
+            reader=session.username,
+            tools=tools,
         )
         for reading in readings
     )
@@ -240,7 +341,7 @@ def panel_page(request: Request) -> Response:
     token = request.cookies.get(auth.SESSION_COOKIE, "")
     return TEMPLATES.TemplateResponse(
         request,
-        "panel.html",
+        "panel-proxy.html" if open_ else "panel.html",
         {
             "panel": panel.Panel(
                 asked=asked,
@@ -259,6 +360,7 @@ def panel_page(request: Request) -> Response:
             else JOB_SECONDS
             if any(rack.busy for rack in racks)
             else blocked.live_seconds(interval, dashboard.next_reading(status_rows, interval)),
+            "day": day,
             "username": session.username,
             "role": session.role,
             "management_writes": config.management_writes,

@@ -1,0 +1,10 @@
+{#
+  What the rack and an open proxy are drawn with (B641). `piece` is a part of a
+  proxy, a link where it leads somewhere; its name is how the keyboard finds
+  its way back to it after a new reading.
+#}
+{% macro mark(found) %}{% if found %}<i class="panel-mark is-{{ found.severity }}" aria-hidden="true"></i>{% endif %}{% endmacro %}
+{% macro changed(kind) %}{% if kind %} is-{{ kind }}{% endif %}{% endmacro %}
+{% macro piece(part, href, class, title) %}{% if href %}<a data-panel-part="{{ part }}" class="{{ class }}" href="{{ href }}"{% if title %} title="{{ title }}"{% endif %}>{{ caller() }}</a>{% else %}<span class="{{ class }}"{% if title %} title="{{ title }}"{% endif %}>{{ caller() }}</span>{% endif %}{% endmacro %}
+{% macro cable(row) %}<svg class="panel-cable is-{{ row.reach }}{% if row.dead or row.band == 'gone' %} is-dead{% endif %}" viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden="true"><path class="panel-cable-shade is-level-{{ row.level }}" d="M0,20 C15,28 85,28 100,20"></path><path class="panel-cable-line is-level-{{ row.level }}" d="M0,17 C15,25 85,25 100,17"></path>{% if row.change %}<path class="panel-cable-extra is-{{ row.change }} is-over-{{ row.level }}" d="M0,17 C15,25 85,25 100,17"></path>{% endif %}</svg>{% endmacro %}
+{% macro lamps(lights, found=none) %}{% for lamp in lights.shown %}<i class="panel-lamp is-{{ lamp.state }}"{% if not lights.crowded %} data-server="{{ lamp.server }}"{% endif %} role="img" aria-label="{{ lamp.title }}" title="{{ lamp.title }}"></i>{% endfor %}{% if lights.counted %}<span>{{ lights.counted }}</span>{% endif %}{% if lights.coming %}<i class="panel-lamp is-new" role="img" aria-label="Not running yet" title="Not running yet"></i><span>{{ lights.coming }}</span>{% endif %}{{ mark(found) }}{% endmacro %}

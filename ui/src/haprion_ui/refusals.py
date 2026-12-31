@@ -12,7 +12,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import psycopg
 from fastapi import Request, Response
@@ -25,6 +25,7 @@ from haprion_ui import (
     auth,
     db,
     jobs,
+    panel,
 )
 from haprion_ui.access import current_session
 from haprion_ui.config import Config
@@ -202,7 +203,11 @@ def _from_a_browser(request: Request) -> bool:
 
 
 def _page_it_came_from(request: Request) -> str:
-    """The path of the page the request was sent from, when it is one of ours; else `/`."""
+    """The page the request was sent from, when it is one of ours; else `/`.
+
+    Its path, and of its query only the page of the panel it was opened from
+    (`?back=`, B641), which that page needs to lead back there.
+    """
 
     referer = urlsplit(request.headers.get("referer", ""))
     if referer.netloc and referer.netloc != request.url.netloc:
@@ -210,7 +215,8 @@ def _page_it_came_from(request: Request) -> str:
     path = referer.path
     if not path.startswith("/") or path.startswith("//"):
         return "/"
-    return path
+    back = panel.back_to(dict(parse_qsl(referer.query)).get("back", ""))
+    return path if back is None else f"{path}?{urlencode({'back': back.address})}"
 
 
 def conflict_page(request: Request, config: Config, exc: Exception) -> Response:

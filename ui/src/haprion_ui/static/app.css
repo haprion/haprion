@@ -3296,6 +3296,62 @@ a.panel-tape:hover, a.panel-module:hover { background: #ffffff; }
 .panel-note { margin: 0; padding: 8px 0 4px; color: var(--rack-ink); font-size: 14px; }
 .panel-pager { display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 0 2px; font-size: 13px; }
 
+/* One proxy, open: the same rack with one cable at full length. */
+/* Its line is there when it says nothing too: a deploy that is blocked meanwhile moves nothing. */
+.panel-deploy { height: 18px; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 18px; color: var(--rack-ink); font-size: 13px; text-align: right; }
+.panel-open {
+  position: relative; display: grid; grid-template-columns: 142px repeat(2, minmax(0, 1fr)) 94px repeat(3, minmax(0, 1fr)) 34px 350px;
+  align-items: center; gap: 7px; min-height: 180px; padding: 0 0 14px; color: var(--rack-open);
+}
+.panel-open.is-some { color: var(--rack-some); }
+.panel-open.is-dead, .panel-open.is-none { color: #8a9098; }
+.panel-wire {
+  position: absolute; top: calc(50% - 7px); right: 376px; left: 60px; height: 5px; border-radius: 3px; background: currentColor;
+  box-shadow: 0 3px 0 rgb(0 0 0 / 0.4); transform: translateY(-50%);
+}
+.panel-wire.is-level-0 { height: 3px; }
+.panel-wire.is-level-3 { height: 7px; }
+.panel-wire.is-level-4 { height: 10px; }
+.panel-open.is-dead .panel-wire { background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 12px); box-shadow: none; }
+.panel-box {
+  position: relative; display: flex; flex-direction: column; min-width: 0; height: 138px; padding: 9px 5px; overflow: hidden;
+  border-radius: 5px; background: linear-gradient(#e2e5e8, #b4b9bf); font-size: 12.5px; line-height: 1.32;
+  box-shadow: 0 3px 6px rgb(0 0 0 / 0.55), inset 0 1px #ffffff;
+}
+.panel-rack .panel-box { color: var(--tape-ink); }
+.panel-box b { margin-bottom: 4px; font-size: 12px; font-weight: 650; line-height: 1.15; }
+.panel-box span { overflow: hidden; text-overflow: ellipsis; }
+.panel-box.is-tape { background: var(--tape); font-size: 12px; }
+.panel-box.is-tape span { display: -webkit-box; flex: none; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+a.panel-box:hover { background: #ffffff; }
+.panel-box.is-half { background: repeating-linear-gradient(135deg, #dfe2e5 0 8px, #c6cbd0 8px 16px); }
+.panel-box.is-none, a.panel-box.is-none:hover { background: #1f2225; box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.65); }
+.panel-rack .panel-box.is-none { color: var(--rack-muted); }
+.panel-box.is-accepted, a.panel-box.is-accepted:hover { background: #30343a; box-shadow: inset 0 0 0 1px #464b52; }
+.panel-rack .panel-box.is-accepted { color: #c3c8ce; }
+.panel-box.is-closed, a.panel-box.is-closed:hover { border-top: 12px solid var(--rack-yellow); border-image: repeating-linear-gradient(135deg, var(--rack-yellow) 0 9px, #26230f 9px 18px) 12; }
+.panel-box .panel-mark { position: absolute; top: 9px; right: 8px; }
+.panel-open .panel-blank { height: 138px; }
+.panel-fan { width: calc(100% + 18px); margin-left: -7px; overflow: visible; }
+.panel-fan path { fill: none; stroke: currentColor; stroke-width: 4px; vector-effect: non-scaling-stroke; }
+.panel-fan .is-hit { stroke-width: 8px; }
+.panel-fan .is-dim { stroke-width: 2px; opacity: .3; }
+.panel-branch { display: grid; grid-template-columns: 22px 104px 126px minmax(0, 1fr); align-items: center; gap: 7px; height: 36px; }
+.panel-branch.is-dim { opacity: .3; }
+.panel-branch .is-away { grid-column: span 2; }
+.panel-open.is-tall { align-items: start; }
+.panel-open.is-tall .panel-box, .panel-open.is-tall .panel-blank { margin-top: 39px; }
+.panel-open.is-tall .panel-wire { top: 108px; }
+.panel-rack.is-faded .panel-wire, .panel-rack.is-faded .panel-fan, .panel-open.is-left, .panel-open.is-gone { opacity: .55; }
+.panel-try { display: flex; align-items: center; gap: 9px; min-height: 40px; margin-top: 12px; }
+.panel-try label { flex: none; }
+.panel-try input[name="path"] { flex: 0 0 280px; min-width: 0; height: 36px; padding: 5px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: inherit; }
+.panel-try p { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.panel-said p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+.panel-said.is-now p { color: var(--text); }
+.panel-try .status-dot, .panel-said .status-dot { margin: 0 9px 0 3px; vertical-align: 1px; }
+.panel-said + .panel-legend { margin-top: 18px; }
+
 .panel-legend { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; color: var(--muted); font-size: 13px; }
 .panel-legend i:not(.panel-lamp) { display: inline-block; width: 26px; height: 6px; margin-right: 7px; border-radius: 3px; vertical-align: 2px; background: #c9b67f; }
 .panel-legend .is-some:not(.panel-lamp) { background: var(--rack-some); }
@@ -3322,8 +3378,17 @@ a.panel-tape:hover, a.panel-module:hover { background: #ffffff; }
 @media (min-width: 1560px) {
   .panel-far { display: inline; }
   .panel-near { display: none; }
+  .panel-box b { font-size: 13px; }
+  .panel-open { grid-template-columns: 170px repeat(6, minmax(0, 1fr)) 36px 400px; }
+  .panel-wire { right: 428px; }
+  .panel-branch { grid-template-columns: 22px 130px 150px minmax(0, 1fr); }
 }
 /* The classic pages are the ones for a narrow window; here the rack is scrolled, not squeezed. */
+@media (max-width: 1279.98px) {
+  .panel-open { grid-template-columns: 134px repeat(2, minmax(0, 1fr)) 92px repeat(3, minmax(0, 1fr)) 28px 322px; gap: 6px; }
+  .panel-wire { right: 345px; }
+  .panel-branch { grid-template-columns: 22px 92px 112px minmax(0, 1fr); }
+}
 @media (max-width: 1159.98px) {
   .panel-racks { overflow-x: auto; }
   .panel-rack { min-width: 1110px; }

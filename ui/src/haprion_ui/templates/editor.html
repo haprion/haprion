@@ -9,7 +9,7 @@
       is still the object being edited, and the page called it "A new object"
       while it sat on that object's own address.
     #}
-    {{ back_button('/proxies/' ~ cluster ~ '/' ~ name if name else '/proxies', name if name else 'Proxies') }}<h1>{% if name %}Editing {{ name }}{% else %}A new proxy on {{ cluster }}{% endif %}</h1>
+    {% if back %}{{ back_button(back.address, 'Panel') }}{% else %}{{ back_button('/proxies/' ~ cluster ~ '/' ~ name if name else '/proxies', name if name else 'Proxies') }}{% endif %}<h1>{% if name %}Editing {{ name }}{% else %}A new proxy on {{ cluster }}{% endif %}</h1>
   </div>
   <div class="heading-badges"><span class="mode-badge"><span class="status-dot status-info"></span>{{ cluster }}</span></div>
 </section>
@@ -46,7 +46,7 @@
 #}
 {% if moved_under %}
 <section class="preview-notice form-problem moved-under" aria-label="Changed after it was saved">
-  <p><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ name }} was changed by a publish after {% if draft.stage == 'saved' %}these changes were{% else %}this draft was{% endif %} saved{% if draft.base_version and current_version %} (v{{ draft.base_version }} → v{{ current_version }}){% endif %}</strong></p>
+  <p><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ moved_sentence }}</strong></p>
   <dl class="moved-fields">{% for line in moved_under %}<dt>{{ line.label }}</dt><dd>{% if line.before %}<span>{{ line.before }}</span><span class="moved-arrow" aria-label="now">→</span>{% endif %}<span>{{ line.after }}</span></dd>{% endfor %}</dl>
   <div class="form-actions">
     <button type="submit" form="object-form" name="action" value="discard" class="secondary-button">{% if draft.stage == 'saved' %}Discard the changes{% else %}Discard the draft{% endif %}</button>
@@ -82,7 +82,7 @@
   draft beside the first rather than moving it, and a discard asked to throw
   away a draft the route had no way to know about.
 #}
-<form method="post" action="{% if name %}/proxies/{{ cluster }}/{{ name }}/edit{% else %}/proxies/{{ cluster }}/new{% endif %}" class="preview-form" id="object-form"{% if focus_field %} data-focus="{{ focus_field }}"{% elif open_group and not submitted %} data-open="{{ open_group }}"{% endif %}>
+<form method="post" action="{% if name %}/proxies/{{ cluster }}/{{ name }}/edit{% else %}/proxies/{{ cluster }}/new{% endif %}{% if back %}?{{ {'back': back.address} | urlencode }}{% endif %}" class="preview-form" id="object-form"{% if focus_field %} data-focus="{{ focus_field }}"{% elif open_group and not submitted %} data-open="{{ open_group }}"{% endif %}>
   {#
     What Enter does, decided rather than inherited. A browser submits with the
     first submit button in tree order, which was "Test health check" inside the form -
@@ -135,7 +135,7 @@
     was ever stored. The label names where it goes, which is true either way.
   #}
   <div class="form-actions">
-    <a class="secondary-button" href="/proxies">Back to proxies</a>
+    <a class="secondary-button" href="{{ back.address if back else '/proxies' }}">Back to {{ 'the panel' if back else 'proxies' }}</a>
     <button type="submit" name="action" value="check" class="secondary-button">Validate the proxy</button>
     <button type="submit" name="action" value="draft" class="secondary-button">Save as draft</button>
     {% if draft and not moved_under %}<button type="submit" name="action" value="discard" class="secondary-button">{% if draft.stage == 'saved' %}Discard the changes{% else %}Discard the draft{% endif %}</button>{% endif %}

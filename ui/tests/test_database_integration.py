@@ -4933,6 +4933,12 @@ class ARealDatabase(unittest.TestCase):
                 },
             )
             self.assertEqual(
+                db.read_backend_rates(
+                    connection, clusters=["rate-a"], since=start, until=until, backends=["idle"]
+                ),
+                {("rate-a", "idle"): db.BackendRate(0.0, 0.0)},
+            )
+            self.assertEqual(
                 db.read_backend_rates(connection, clusters=[], since=start, until=until), {}
             )
 

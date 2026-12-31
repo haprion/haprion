@@ -14,7 +14,7 @@
   with it, and the nodes keep serving the old release until somebody deploys.
 #}
 <section class="page-heading">
-  <div class="heading-title">{{ back_button('/proxies/' ~ cluster ~ '/' ~ name, name) }}<h1>Remove {{ name }}</h1><p class="page-lede">From {{ cluster }}. Nothing is written until you confirm.</p></div>
+  <div class="heading-title">{% if back %}{{ back_button(back.address, 'Panel') }}{% else %}{{ back_button('/proxies/' ~ cluster ~ '/' ~ name, name) }}{% endif %}<h1>Remove {{ name }}</h1><p class="page-lede">From {{ cluster }}. Nothing is written until you confirm.</p></div>
 </section>
 
 <div class="refusal-card">
@@ -27,11 +27,11 @@
     <li><strong>Deploy is a separate step.</strong> Until it runs, the nodes keep serving the version they have.</li>
     <li>It can be brought back: publish the version before this one again from <a href="/history">Versions</a>.</li>
   </ul>
-  <form method="post" action="/proxies/{{ cluster }}/{{ name }}/remove" class="editor-actions editor-submit">
+  <form method="post" action="/proxies/{{ cluster }}/{{ name }}/remove{% if back %}?{{ {'back': back.address} | urlencode }}{% endif %}" class="editor-actions editor-submit">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% for field, value in basis.items() %}<input type="hidden" name="{{ field }}" value="{{ value }}">
     {% endfor %}
-    <div class="form-buttons"><a class="secondary-button" href="/proxies/{{ cluster }}/{{ name }}">Keep it</a><button type="submit" class="danger-button">Save the removal</button></div>
+    <div class="form-buttons"><a class="secondary-button" href="{{ back.address if back else '/proxies/' ~ cluster ~ '/' ~ name }}">Keep it</a><button type="submit" class="danger-button">Save the removal</button></div>
   </form>
 </div>
 {% endblock %}

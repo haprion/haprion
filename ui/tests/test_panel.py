@@ -17,6 +17,7 @@ from haprion_ui import attention, db, panel, panel_rows, setting_changes
 from haprion_ui.cluster_state import VIP_WORDS
 from haprion_ui.db import BackendRate
 from haprion_ui.form_groups import BLOCKS
+from haprion_ui.path_question import path_question
 from tests.panel_world import RESTRICTED, Cluster, World, document
 from tests.test_cluster_state import SILENT
 from tests.test_login import LoginTestCase, configuration
@@ -411,7 +412,7 @@ class WhoMayDoWhat(PanelTestCase):
         self.assertNotIn("/edit", reader)
         self.assertNotIn("/new", reader)
         self.assertEqual(list(self.rows(reader)), list(self.rows(admin)))
-        self.assertIn('href="/proxies/alpha/shop"', reader)
+        self.assertIn('href="/panel/alpha/shop?time=next"', reader)
         self.assertNotIn("/edit", self.page("?time=next", writes=False))
         #
         # *Now* leads to what runs, not to a form.
@@ -421,3 +422,254 @@ class WhoMayDoWhat(PanelTestCase):
     def test_nobody_reads_it_without_signing_in(self) -> None:
         answer = self.client().get("/panel", follow_redirects=False)
         self.assertEqual((answer.status_code, answer.headers["location"]), (303, "/login"))
+
+
+DOCUMENTS = {
+    "database": (
+        "schema: 1\nname: database\nlisten: {protocol: tcp, port: 5432}\nallow_from: [office]\n"
+        "backend: database\nbackends:\n  database: {balance: leastconn, health: {type: tcp}, "
+        "servers: [{host: 192.0.2.60, port: 5432}]}\n"
+    ),
+    "away": (
+        "schema: 1\nname: away\nhostnames: [away.example.com]\n"
+        "listen: {protocol: https, certificate: wildcard}\n"
+        "routes:\n- {path: /, redirect: {location: 'https://new.example.com/', status: 301}}\n"
+    ),
+}
+
+
+class OneProxyOpen(PanelTestCase):
+    """The same proxy as on the rack, seen close up (pass 53, part 5)."""
+
+    def proxy(self, name: str = "shop", query: str = "", **how: Any) -> str:
+        answer = self.open(**how).get(f"/panel/alpha/{name}{query}")
+        self.assertEqual(answer.status_code, 200)
+        return str(answer.text)
+
+    def boxes(self, html: str) -> dict[str, str]:
+        """What each box says, by its title."""
+
+        found = {}
+        for part in html.partition('class="panel-fan"')[0].split("<b>")[1:]:
+            title, _, said = part.replace("<wbr>", "").partition("</b>")
+            said = said.partition('class="panel-box')[0].rpartition("</")[0]
+            found[words(title)] = words(said)
+        return found
+
+    def branches(self, html: str) -> list[str]:
+        parts = re.split(
+            r'<div class="panel-branch(?: is-dim)?"', html.partition('class="panel-legend"')[0]
+        )[1:]
+        return [words(part.partition("</div>")[0].partition(">")[2]) for part in parts]
+
+    def said(self, html: str) -> str:
+        parts = re.findall(r'data-panel-live="(?:said|notes)"[^>]*>(.*?)</div>', html, re.S)
+        return words(" ".join(parts))
+
+    def test_every_module_says_what_it_does(self) -> None:
+        boxes = self.boxes(self.proxy("docs"))
+        self.assertEqual(
+            list(boxes),
+            [
+                "Frontend",
+                "Access",
+                "WAF",
+                "Maintenance page",
+                "Dynamic blocking",
+                "Limits",
+                "Headers",
+            ],
+        )
+        self.assertIn("docs.example.com TLS 1.2+ VIP main", boxes["Frontend"])
+        self.assertIn("office", boxes["Access"])
+        self.assertIn("blocks", boxes["WAF"])
+        self.assertEqual(boxes["Limits"], "No limits")
+
+    def test_what_is_open_and_what_is_on_the_rack_are_the_same(self) -> None:
+        """One proxy cannot be marked as waiting on one page and not on the other."""
+
+        self.alpha.nodes = {"node-a": (5, True), "node-b": (5, False)}
+        self.alpha.save(
+            "shop", document("shop", servers=2, extra=LIMITED + BLOCKING), stage="draft"
+        )
+        for query in ("", "?time=next"):
+            rack, page = self.rows(self.page(query))["shop"], self.proxy(query=query)
+            with self.subTest(query):
+                for title in ("Access", "WAF", "Limits"):
+                    looks = [
+                        re.findall(
+                            rf'class="panel-{part} (is-[^"]*)"[^>]*title="({title}: [^"]*)', html
+                        )
+                        for part, html in (("module", rack), ("box", page))
+                    ]
+                    self.assertEqual(looks[0], looks[1])
+                    self.assertEqual(len(looks[0]), 1)
+                here = page.partition('class="panel-legend"')[0]
+                self.assertEqual(self.lamps(rack.partition("panel-legend")[0]), self.lamps(here))
+
+    def test_a_tls_version_is_said_of_a_saved_change_and_a_draft_too(self) -> None:
+        self.alpha.save("shop", document("shop", extra=BLOCKING))
+        self.alpha.save("docs", document("docs"), stage=db.DRAFT)
+        for name in ("shop", "docs"):
+            self.assertIn("TLS 1.2+", self.boxes(self.proxy(name, "?time=next"))["Frontend"], name)
+
+    def test_what_a_protocol_does_not_have_is_left_out(self) -> None:
+        self.alpha.versions[6]["database"] = DOCUMENTS["database"]
+        html = self.proxy("database")
+        self.assertEqual(
+            list(self.boxes(html)), ["Frontend", "Access", "Dynamic blocking", "Limits"]
+        )
+        self.assertIn("port 5432 TCP VIP main", self.boxes(html)["Frontend"])
+        self.assertEqual(self.branches(html), ["everything database"])
+        self.assertNotIn("data-panel-try", html)
+
+    def test_a_proxy_that_only_sends_on_has_no_servers(self) -> None:
+        self.alpha.versions[6]["away"] = DOCUMENTS["away"]
+        html = self.proxy("away")
+        self.assertEqual(self.branches(html), ["/ → new.example.com/"])
+        self.assertEqual(self.lamps(html.partition('class="panel-legend"')[0]), [])
+
+    def test_each_route_and_each_backend_is_marked_for_its_own_change(self) -> None:
+        self.alpha.nodes = {"node-a": (5, True), "node-b": (5, False)}
+        text = document("shop", servers=2, extra=LIMITED).replace(
+            "routes:\n", "routes:\n- {path: /new, backend: shop}\n"
+        )
+        self.alpha.save("shop", text, stage=db.DRAFT)
+        html = self.proxy(query="?time=next")
+        looks = re.findall(r'data-panel-part="((?:route|to)-\d)" class="panel-tape([^"]*)"', html)
+        self.assertEqual(
+            looks,
+            [
+                ("route-0", " is-draft"),
+                ("to-0", " is-changed"),
+                ("route-1", ""),
+                ("to-1", " is-changed"),
+            ],
+        )
+        said = self.said(html)
+        self.assertIn("Not running yet:", said)
+        self.assertIn("Draft, does not go out until it is saved:", said)
+        self.assertIn("/new", said)
+        self.assertNotIn("is-changed", self.proxy().partition('class="panel-legend"')[0])
+
+    def test_removed_and_not_there_yet_and_not_there_at_all(self) -> None:
+        self.alpha.save("old", None)
+        self.alpha.save("fresh", document("fresh"))
+        self.assertIn("Removed in Next", self.said(self.proxy("old", "?time=next")))
+        self.assertEqual(self.said(self.proxy("old")), "")
+        self.assertIn("a new proxy", self.said(self.proxy("fresh", "?time=next")))
+        self.assertIn("not", words(self.proxy("fresh")).partition("fresh")[2])
+        self.assertNotIn("panel-box", self.proxy("fresh"))
+        self.assertIn("There is no proxy of this name.", words(self.proxy("nothing")))
+        client = self.open()
+        for path in ("/panel/beta/shop", "/panel/alpha/Not%20A%20Name", "/panel/alpha"):
+            self.assertEqual(client.get(path).status_code, 404, path)
+
+    def test_a_version_that_was_not_read_is_not_replaced_by_another(self) -> None:
+        self.alpha.nodes = {"node-a": (5, True), "node-b": (6, False)}
+        self.alpha.unread[5] = "exit 3"
+        html = self.proxy()
+        self.assertNotIn("panel-box", html)
+        self.assertIn("v5 could not be read: exit 3", words(html))
+
+    def test_a_node_that_runs_another_version_is_told_apart(self) -> None:
+        self.alpha.nodes = {"node-a": (6, True), "node-b": (5, False)}
+        self.assertIn("node-b differs: ", self.said(self.proxy()))
+        self.assertNotIn("differs", self.said(self.proxy("docs")))
+        self.alpha.versions[5].pop("shop")
+        self.assertIn("node-b differs: it does not have this proxy", self.said(self.proxy()))
+
+    def test_a_publish_under_a_draft_is_said_in_the_editor_s_words(self) -> None:
+        self.alpha.save("shop", document("shop", extra=BLOCKING), stage=db.DRAFT)
+        self.alpha.publish("anna", shop=document("shop", extra=RESTRICTED))
+        said = self.said(self.proxy(query="?time=next"))
+        sentence = "shop was changed by a publish after this draft was saved (v6 → v7)"
+        self.assertIn(sentence, said)
+        self.assertIn(sentence, words(self.open().get("/proxies/alpha/shop/edit").text))
+
+    def test_the_path_is_the_engine_s_answer_on_what_is_drawn(self) -> None:
+        self.alpha.save(
+            "shop",
+            document("shop").replace(
+                "routes:\n",
+                "routes:\n- {path: /api, redirect: {location: 'https://api.example.com/', status: 302}}\n",
+            ),
+        )
+        now, coming = self.proxy(query="?path=/api/a"), self.proxy(query="?time=next&path=/api/a")
+        self.assertNotIn("api.example.com", now)
+        self.assertEqual(coming.count("data-hit"), 1)
+        self.assertIn("data-hit", coming.partition("api.example.com")[0].rpartition("<div")[2])
+        for html, text in (
+            (now, self.alpha.versions[6]["shop"]),
+            (coming, self.alpha.layers[0].yaml),
+        ):
+            answer = path_question("shop", text, "/api/a")
+            self.assertIn(answer.answer if answer else "?", words(html))
+        self.assertEqual(now.count("is-dim"), 0)
+
+    def test_what_each_role_is_led_to(self) -> None:
+        def tools(html: str) -> list[str]:
+            row = html.partition('class="panel-filter"')[2].partition("</div>")[0]
+            return re.findall(r'class="secondary-button" href="[^"]*">([^<]+)', row)
+
+        self.assertEqual(
+            tools(self.proxy(query="?time=next"))[-2:],
+            ["Duplicate", "Remove"],
+        )
+        for html in (
+            self.proxy(),
+            self.proxy(query="?time=next", role="reader"),
+            self.proxy(query="?time=next", writes=False),
+        ):
+            self.assertEqual(tools(html)[0], "Classic view")
+            self.assertNotIn("Remove", tools(html))
+            self.assertNotIn("/edit", html)
+            self.assertNotIn("/remove", html)
+
+    def test_the_way_back_has_the_rack_s_filter_and_place(self) -> None:
+        html = self.proxy(query="?time=next&q=sho&with=open&page-alpha=2")
+        link = re.search(r'class="back-button[^"]*" href="([^"]+)"', html)
+        self.assertEqual(
+            unescape(link.group(1)) if link else "",
+            "/panel?time=next&q=sho&with=open&page-alpha=2&at=alpha%2Fshop",
+        )
+
+    def test_a_way_back_leads_nowhere_but_to_the_panel(self) -> None:
+        for address in (
+            "",
+            "https://example.net/panel",
+            "//example.net/panel",
+            "/panelled",
+            "/panel/",
+            "/panel/alpha",
+            "/panel/alpha/shop/more",
+            "/panel/../proxies",
+            "/panel/alpha/..",
+            "/panel/alpha/a b",
+            "/proxies",
+            "javascript:alert(1)",
+            "http://[",
+            "/panel?q=" + "a" * 20_000,
+        ):
+            self.assertIsNone(panel.back_to(address), address)
+        found = panel.back_to("/panel/alpha/shop?time=next&q=a%26b&with=nonsense&other=1")
+        self.assertEqual(found and found.address, "/panel/alpha/shop?time=next&q=a%26b")
+        client = self.open()
+        page = client.get("/proxies/alpha/shop/edit", params={"back": "https://example.net/panel"})
+        self.assertNotIn("example.net/panel", page.text)
+
+    def test_the_editor_s_refusals_lead_back_to_it_and_on_to_the_panel(self) -> None:
+        """A save that lost to somebody else's comes back with the way to the panel still in it."""
+
+        client = self.open()
+        address = "/proxies/alpha/shop/edit?back=%2Fpanel%2Falpha%2Fshop%3Ftime%3Dnext"
+        with mock.patch(
+            "haprion_ui.pages.proxies.editor_submit", side_effect=db.DraftConflict("x")
+        ):
+            answer = client.post(
+                address,
+                data={"action": "save"},
+                headers={"accept": "text/html", "referer": f"https://manager.example.com{address}"},
+            )
+        self.assertEqual(answer.status_code, 409)
+        self.assertIn(f'href="{address}"', unescape(answer.text))

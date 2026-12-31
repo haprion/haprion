@@ -17,6 +17,13 @@
   // racks are swapped around the row the reader has at the top, and the news
   // lies over the page's lower edge.
   //
+  // One proxy, open, is the same page with one rack and one row. What it shows
+  // of the proxy is held as a row is; the text in *Test a path* is the
+  // reader's until they press *Test*, and is in no address before that.
+  //
+  // What *Next* showed is remembered in the tab, so that the way to a proxy, to
+  // the editor and back does not lose what happened meanwhile.
+  //
   const WRITING = 250;
   const LONGEST = 60000;
   const ui = window.haproxyUi;
@@ -30,6 +37,7 @@
   const rackIn = (root, name) => racksIn(root).find((rack) => rack.dataset.panelRack === name);
   const rowsIn = (rack) => Array.from(rack.querySelectorAll("[data-panel-row]"));
   const isNext = () => page().dataset.panel === "next";
+  const tried = () => document.querySelector("[data-panel-try]");
   const named = (names) => (names.length > 4 ? `${names.slice(0, 4).join(", ")} and ${names.length - 4} more` : names.join(", "));
 
   //
@@ -39,10 +47,11 @@
   const seen = new Map();
   const newest = new Map();
   const news = new Map();
+  let latest = null;
 
   const known = (rack) => {
-    const { newest: version, holder, ended, settings } = rack.dataset;
-    return { version, holder, ended, settings };
+    const { newest: version, holder, ended, settings, stored } = rack.dataset;
+    return { version, holder, ended, settings, stored };
   };
 
   const said = (cluster) => {
@@ -64,7 +73,11 @@
     seen.set(cluster, { ...now, holder: now.holder || (before ? before.holder : "") });
     if (!before) return;
     const lines = said(cluster);
-    if (now.version && before.version && now.version !== before.version) lines.set("version", fresh.dataset.newestSaid);
+    if (now.version && before.version && now.version !== before.version && !("newestMine" in fresh.dataset)) {
+      const touches = now.stored !== before.stored ? "changes" : "does not change";
+      const here = now.stored === undefined || before.stored === undefined ? "" : `, which ${touches} this proxy`;
+      lines.set("version", `${fresh.dataset.newestSaid}${here}`);
+    }
     if (now.holder && before.holder && now.holder !== before.holder) {
       lines.set("vip", `the VIP moved from ${before.holder} to ${now.holder}, which runs ${fresh.dataset.holderRuns}`);
     }
@@ -105,6 +118,128 @@
     ].filter(Boolean);
     if (parts.length) lines.set("rows", parts.join(" · "));
     else lines.delete("rows");
+    //
+    // The new rows are the ones it is said of now.
+    //
+    lines.delete("since");
+  };
+
+  // - Between two pages ---------------------------------------------------------
+
+  const MEMORY = "haprion-panel";
+  const PLACE = "haprion-panel-place";
+  const stored = (key) => {
+    try {
+      return JSON.parse(window.sessionStorage.getItem(key)) || {};
+    } catch {
+      return {};
+    }
+  };
+  const store = (key, value) => {
+    try {
+      window.sessionStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Full, or not allowed: the panel works, and has no memory.
+    }
+  };
+
+  //
+  // Which rows a rack lists: two readings of the same ones can be told apart
+  // by who came and who went, and others cannot.
+  //
+  const listing = () => {
+    const here = new URL(window.location.href);
+    ["alarm", "at", "path"].forEach((name) => here.searchParams.delete(name));
+    return here.pathname + here.search;
+  };
+
+  const keep = () => {
+    const memory = stored(MEMORY);
+    racksIn(document).forEach((rack) => {
+      const cluster = rack.dataset.panelRack;
+      const before = memory[cluster] || {};
+      const one = {
+        ...before,
+        open: page().dataset.open,
+        seen: seen.get(cluster),
+        lines: Array.from(news.get(cluster) || []).filter(([kind]) => kind !== "rows"),
+      };
+      if (isNext()) {
+        const rows = Object.fromEntries(rowsIn(rack).map((row) => [row.dataset.panelRow, row.dataset.settings]));
+        one.rows = { ...before.rows, ...rows };
+        if (!page().dataset.open) Object.assign(one, { listing: listing(), names: Object.keys(rows) });
+      }
+      memory[cluster] = one;
+    });
+    store(MEMORY, memory);
+  };
+
+  //
+  // What has happened to a cluster since the reader last saw it: another page
+  // of the panel, or the editor, was in between. The rows are the new ones
+  // already, so it is only said.
+  //
+  const recall = (rack) => {
+    const cluster = rack.dataset.panelRack;
+    const before = stored(MEMORY)[cluster];
+    if (!before || !before.seen) {
+      seen.set(cluster, known(rack));
+      return;
+    }
+    const lines = said(cluster);
+    before.lines.forEach(([kind, words]) => lines.set(kind, words));
+    //
+    // Whether a version touches the proxy is told from the same proxy only.
+    //
+    seen.set(cluster, before.open === page().dataset.open ? before.seen : { ...before.seen, stored: undefined });
+    observe(rack);
+    if (!isNext() || !before.rows) return;
+    const rows = rowsIn(rack);
+    const names = rows.map((row) => row.dataset.panelRow);
+    const same = before.listing === listing();
+    const changed = rows
+      .filter(({ dataset }) => before.rows[dataset.panelRow] && before.rows[dataset.panelRow] !== dataset.settings && !("mine" in dataset))
+      .map(({ dataset }) => (dataset.by ? `${dataset.panelRow} (${dataset.by})` : dataset.panelRow));
+    const gone = same ? before.names.filter((name) => !names.includes(name)) : [];
+    const come = same ? names.filter((name) => !before.names.includes(name)) : [];
+    const filtered = Boolean(document.querySelector("[data-panel-clear]:not([hidden])"));
+    const parts = [
+      changed.length ? `changed: ${named(changed)}` : "",
+      gone.length ? `${filtered ? "no longer matches the filter" : "no longer there"}: ${named(gone)}` : "",
+      come.length ? `${filtered ? "now matches the filter" : "new"}: ${named(come)}` : "",
+    ].filter(Boolean);
+    if (parts.length) lines.set("since", parts.join(" · "));
+  };
+
+  const tops = () =>
+    racksIn(document).flatMap((rack) =>
+      rowsIn(rack).map((row) => [rack.dataset.panelRack, row.dataset.panelRow, row.getBoundingClientRect().top]),
+    );
+
+  //
+  // Back to the rack, at the row the reader left by: it stands where it stood
+  // in the window, and where it no longer is there, one beside it does.
+  //
+  const land = () => {
+    const here = new URL(window.location.href);
+    const at = here.searchParams.get("at");
+    if (!at) return;
+    here.searchParams.delete("at");
+    window.history.replaceState(null, "", here);
+    const [cluster, name] = at.split("/");
+    const place = stored(PLACE);
+    const left = place.listing === listing() ? place.tops : [];
+    const find = (inRack, called) => {
+      const rack = rackIn(document, inRack);
+      return rack && rowsIn(rack).find((row) => row.dataset.panelRow === called);
+    };
+    const row = find(cluster, name);
+    const [first] = left
+      .filter(([inRack, called, top]) => top > 0 && top < window.innerHeight && find(inRack, called))
+      .sort((one, other) => Number(other[0] === cluster && other[1] === name) - Number(one[0] === cluster && one[1] === name));
+    if (first) window.scrollBy(0, find(first[0], first[1]).getBoundingClientRect().top - first[2]);
+    else if (row) row.scrollIntoView({ block: "center" });
+    row?.querySelector('[data-panel-part="name"]')?.focus({ preventScroll: true });
   };
 
   const tell = () => {
@@ -183,10 +318,31 @@
     if (here && fresh && !same(here, fresh)) keeping(here, () => here.replaceChildren(...fresh.cloneNode(true).childNodes));
   };
   const live = (root, name) => root.querySelector(`[data-panel-live="${name}"]`);
+  const withRow = (root) => Array.from(root.querySelectorAll("[data-panel-with-row]"));
+  const follow = (fresh) => withRow(document).forEach((region) => swap(region, live(fresh, region.dataset.panelLive)));
 
   const head = (here, fresh) => {
     ["head", "deploy"].forEach((name) => swap(live(here, name), live(fresh, name)));
     here.classList.toggle("is-faded", fresh.classList.contains("is-faded"));
+  };
+
+  //
+  // The lamps of a row that keeps its settings: the machine's state, and only
+  // of the servers that are drawn. Another one is a setting.
+  //
+  const lamps = (row, other) => {
+    const after = new Map(Array.from(other.querySelectorAll("[data-server]"), (lamp) => [lamp.dataset.server, lamp]));
+    row.querySelectorAll("[data-servers]").forEach((region) => {
+      const twin = live(other, region.dataset.panelLive);
+      if (twin && twin.dataset.servers === region.dataset.servers) {
+        if (!same(region, twin)) region.replaceChildren(...twin.cloneNode(true).childNodes);
+        return;
+      }
+      region.querySelectorAll("[data-server]").forEach((lamp) => {
+        const now = after.get(lamp.dataset.server);
+        if (now && now.outerHTML !== lamp.outerHTML) lamp.replaceWith(now.cloneNode(true));
+      });
+    });
   };
 
   const rows = (here, fresh) => {
@@ -204,10 +360,8 @@
       rowsIn(here).forEach((row) => {
         const other = rowsIn(fresh).find((one) => one.dataset.panelRow === row.dataset.panelRow);
         if (!other) return;
-        if (other.dataset.settings !== row.dataset.settings) {
-          const [now, then] = [live(row, "lamps"), live(other, "lamps")];
-          if (!same(now, then)) now.replaceChildren(...then.cloneNode(true).childNodes);
-        } else if (row.outerHTML !== other.outerHTML) row.replaceWith(other.cloneNode(true));
+        if (other.dataset.settings !== row.dataset.settings) lamps(row, other);
+        else if (row.outerHTML !== other.outerHTML) row.replaceWith(other.cloneNode(true));
       });
     });
   };
@@ -233,11 +387,14 @@
     const here = rackIn(document, cluster);
     news.delete(cluster);
     document.querySelector(`[data-panel-news-of="${CSS.escape(cluster)}"]`)?.remove();
-    if (!fresh || !here) return;
-    standing(() => {
-      head(here, fresh);
-      rows(here, fresh);
-    });
+    if (fresh && here) {
+      standing(() => {
+        head(here, fresh);
+        rows(here, fresh);
+        follow(latest);
+      });
+    }
+    keep();
   };
 
   //
@@ -247,8 +404,9 @@
   //
   const apply = (fresh, chosen) => {
     const open = opened();
+    latest = fresh;
     standing(() => {
-      ["alarms", "count", "attention"].forEach((name) => swap(live(document, name), live(fresh, name)));
+      ["alarms", "count", "attention", "day", "notes"].forEach((name) => swap(live(document, name), live(fresh, name)));
       window_(open);
       const box = document.querySelector("[data-panel-racks]");
       const names = racksIn(fresh).map((rack) => rack.dataset.panelRack);
@@ -267,14 +425,31 @@
         head(here, rack);
         if (chosen || !isNext()) {
           rows(here, rack);
+          follow(fresh);
           said(cluster).delete("rows");
         } else {
           held(here, rack);
           compare(here, rack);
+          if (tried()) answer(here, fresh);
         }
       });
     });
+    asking = false;
     tell();
+    keep();
+  };
+
+  //
+  // The answer of *Test a path* is about the settings that are drawn. Where
+  // they are no longer the ones that would be tested, the one that is there
+  // stands, and a new question is met with why it cannot be answered.
+  //
+  let asking = false;
+  const answer = (here, fresh) => {
+    if (!said(here.dataset.panelRack).has("rows")) follow(fresh);
+    else if (asking) {
+      live(document, "answer").textContent = "The proxy has changed since it was drawn here. Press Show, and test the path on it as it is.";
+    }
   };
 
   //
@@ -349,7 +524,8 @@
     });
     if (opened()) asked.append("alarm", opened());
     const query = asked.toString();
-    return query ? `/panel?${query}` : "/panel";
+    const here = controls().getAttribute("action");
+    return query ? `${here}?${query}` : here;
   };
 
   //
@@ -360,8 +536,8 @@
     window.clearTimeout(writing);
     const time = timeField().value;
     window.history.replaceState(null, "", address());
-    const filtered = controls().elements.q.value.trim() || controls().querySelector("[name=with]:checked");
-    document.querySelector("[data-panel-clear]").hidden = !filtered;
+    const clear = document.querySelector("[data-panel-clear]");
+    if (clear) clear.hidden = !(controls().elements.q.value.trim() || controls().querySelector("[name=with]:checked"));
     document.querySelectorAll(".panel-lever button").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.value === time));
     });
@@ -376,7 +552,23 @@
   document.addEventListener("change", (event) => {
     if (event.target.name === "with" && event.target.closest("[data-panel-controls]")) choose();
   });
+  //
+  // Only now is the path asked, and stands in the address. It is no wish for
+  // other settings, so *Next* holds what it shows of the proxy as it does otherwise.
+  //
+  const test = () => {
+    controls().elements.path.value = tried().elements.path.value.trim();
+    window.history.replaceState(null, "", address());
+    asking = true;
+    ask(window.location.href);
+  };
+
   document.addEventListener("submit", (event) => {
+    if (event.target.matches("[data-panel-try]")) {
+      event.preventDefault();
+      test();
+      return;
+    }
     if (!event.target.matches("[data-panel-controls]")) return;
     event.preventDefault();
     const pressed = event.submitter;
@@ -416,12 +608,22 @@
     if (!document.hidden && interval()) later(0);
   });
 
+  window.addEventListener("pagehide", () => {
+    if (!page()) return;
+    keep();
+    if (!page().dataset.open) store(PLACE, { listing: listing(), tops: tops() });
+  });
+
   const start = () => {
     if (!page()) return;
+    land();
     racksIn(document).forEach((rack) => {
-      seen.set(rack.dataset.panelRack, known(rack));
+      recall(rack);
       newest.set(rack.dataset.panelRack, rack.cloneNode(true));
     });
+    latest = page().cloneNode(true);
+    tell();
+    keep();
     if (interval()) later(interval());
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

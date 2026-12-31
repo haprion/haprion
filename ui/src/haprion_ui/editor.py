@@ -186,7 +186,12 @@ def editor_cluster(
     """Assemble one cluster's real choices out of the cached readings."""
 
     vips = {
-        view.name: Vip(name=view.name, address=view.address, source=view.source)
+        view.name: Vip(
+            name=view.name,
+            address=view.address,
+            source=view.source,
+            tls_policy=view.tls_policy,
+        )
         for view in (network.vips if network else ())
         if view.name
     }
@@ -599,6 +604,14 @@ def _shown(value: object) -> str:
         return ", ".join(part for part in parts if part != "—") or "—"
     text = ", ".join(line.strip() for line in str(value).splitlines() if line.strip())
     return text or "—"
+
+
+def moved_sentence(name: str, stage: str, base: int | None, current: int | None) -> str:
+    """That a publish changed the object under a draft or a saved change, wherever it is said."""
+
+    work = "these changes were" if stage == "saved" else "this draft was"
+    versions = f" (v{base} → v{current})" if base and current else ""
+    return f"{name} was changed by a publish after {work} saved{versions}"
 
 
 def moved(before: str, after: str, *, networks: Collection[str] = ()) -> tuple[Moved, ...]:

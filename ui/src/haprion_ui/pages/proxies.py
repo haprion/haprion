@@ -60,6 +60,7 @@ from haprion_ui.editor_flow import (
     removal_basis,
     removal_submit,
     state_reading,
+    way_back,
 )
 from haprion_ui.object_reading import read_object, served_as_written
 from haprion_ui.path_question import path_question
@@ -979,6 +980,7 @@ def remove_object_form(request: Request, cluster: str, name: str) -> Response:
             "basis": removal_basis(state, work, name),
             "takeovers": takeovers,
             "stopped": [name for name in stored.hostnames if name not in taken],
+            "back": way_back(request),
             "section": "proxies",
             "management_writes": config.management_writes,
             "demo_fixture": config.demo_fixture,

@@ -21,6 +21,7 @@ from haprion.objects import objects_result
 from haprion.proxy_model import load_proxy
 
 from haprion_ui import db
+from tests.test_certificates import certificate, reading
 from tests.test_cluster_state import SILENT, status
 
 OFFICE = "198.51.100.0/24"
@@ -75,6 +76,11 @@ class Cluster:
     down: set[str] = field(default_factory=set)
     unread: dict[int, str] = field(default_factory=dict)
     #
+    # The WAF engine on every node, and in the version: without it the editor
+    # refuses a proxy that starts using it.
+    #
+    waf: dict[str, str] | None = None
+    #
     # The VIP's TLS policy, by version.
     #
     tls: dict[int, str] = field(default_factory=lambda: defaultdict(lambda: "intermediate"))
@@ -113,8 +119,54 @@ class Cluster:
                 deleted=text is None,
                 id=uuid4(),
                 stage=stage,
+                base_document=self.versions[self.newest].get(name),
             )
         )
+
+    def layer(self, name: str, stage: str) -> db.ProxyDraft | None:
+        return next((r for r in self.layers if (r.object_id, r.stage) == (name, stage)), None)
+
+    def _drop(self, name: str, stage: str, revision: int | None) -> db.ProxyDraft | None:
+        """The row at the revision the caller read, taken out; refused as the database refuses it."""
+
+        row = self.layer(name, stage)
+        if (row and row.revision) != revision:
+            raise db.DraftConflict(f"the changes to {name} changed since they were read")
+        self.layers = [one for one in self.layers if one is not row]
+        return row
+
+    def discard(self, name: str, stage: str, revision: int) -> None:
+        self._drop(name, stage, revision)
+
+    def write(
+        self,
+        stage: str,
+        *,
+        object_id: str,
+        revision: int | None,
+        draft_revision: int | None = None,
+        new_object_id: str | None = None,
+        **values: Any,
+    ) -> db.ProxyDraft:
+        kept = list(self.layers)
+        try:
+            if draft_revision is not None:
+                self._drop(object_id, db.DRAFT, draft_revision)
+            before = self._drop(object_id, stage, revision)
+        except db.DraftConflict:
+            self.layers = kept
+            raise
+        row = db.ProxyDraft(
+            cluster=self.name,
+            object_id=new_object_id or object_id,
+            revision=(before.revision if before else 0) + 1,
+            updated_at=datetime.now(UTC),
+            id=before.id if before else uuid4(),
+            stage=stage,
+            **{"deleted": False, **values},
+        )
+        self.layers.append(row)
+        return row
 
     def job(self, state: str, operation: str = "deploy", *, code: str = "") -> None:
         now = datetime.now(UTC)
@@ -161,7 +213,10 @@ class Cluster:
             sources={},
             networks={},
         )
-        return dict(objects_result(files, commit_of(version), network=network))
+        return {
+            **objects_result(files, commit_of(version), network=network),
+            **({"waf": self.waf} if self.waf else {}),
+        }
 
     def objects(self) -> db.ClusterObjects:
         return db.ClusterObjects(
@@ -198,6 +253,13 @@ class Cluster:
             "groups": [{"name": "office", "members": [OFFICE]}],
         }
         return db.ClusterNetwork(self.name, datetime.now(UTC), "done", result, [], None, None)
+
+    def certificates(self) -> db.ClusterCertificates:
+        """The one every document here names, so that the editor finds it to choose."""
+
+        now = datetime.now(UTC)
+        entry = certificate("wildcard") | {"not_after": (now + timedelta(days=60)).isoformat()}
+        return replace(reading(cluster=self.name, certificates=[entry]), observed_at=now)
 
     def settings(self) -> db.ClusterSettingsRow:
         result = {
@@ -239,6 +301,8 @@ class Cluster:
                 continue
             entry["status"] = copy.deepcopy(entry["status"])
             entry["status"]["node"] = entry["name"]
+            if self.waf:
+                entry["status"]["waf_engine"] = {"version": self.waf["engine"]}
             entry["status"]["servers"] = [
                 {
                     "backend": backend,
@@ -325,6 +389,7 @@ class World:
             "cluster_statuses": self._rows("status"),
             "cluster_objects": self._rows("objects"),
             "cluster_networks": self._rows("network"),
+            "cluster_certificates": self._rows("certificates"),
             "cluster_settings": self._rows("settings"),
             "cluster_histories": self._rows("history"),
             "node_last_statuses": lambda _c, *, cluster=None: [
@@ -340,6 +405,19 @@ class World:
             "live_drafts": lambda _c, clusters: [
                 row for name in clusters for row in self.clusters[name].layers
             ],
+            "read_draft": lambda _c, cluster, name, stage=db.DRAFT: self.clusters[cluster].layer(
+                name, stage
+            ),
+            "save_draft": lambda _c, *, cluster, expected_revision, **values: self.clusters[
+                cluster
+            ].write(db.DRAFT, revision=expected_revision, **values),
+            "save_change": lambda _c, *, cluster, saved_revision, **values: self.clusters[
+                cluster
+            ].write(db.SAVED, revision=saved_revision, **values),
+            "discard_draft": lambda _c, *, cluster, object_id, expected_revision, stage=db.DRAFT: (
+                self.clusters[cluster].discard(object_id, stage, expected_revision)
+            ),
+            "lock_cluster_changes": lambda _c, _cluster: None,
             "draft_publishes": lambda _c, **_more: [],
             "recent_jobs": jobs,
         }

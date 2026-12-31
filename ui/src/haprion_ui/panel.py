@@ -17,20 +17,24 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from haprion.config import CLUSTER_ID
 from haprion.deploy_plan import VipState
+from haprion.path_test import LONGEST_TARGET
+from haprion.proxy_model import NAME
 
-from haprion_ui import db, jobs, moments, panel_rows, proxies
+from haprion_ui import db, jobs, moments, panel_proxy, panel_rows, proxies
 from haprion_ui.attention import Item
 from haprion_ui.cluster_state import ClusterState, Served, Source
 from haprion_ui.db import BackendRate, Job, ProxyDraft, ReviewAck
 from haprion_ui.history import VersionView
 from haprion_ui.objects import ObjectView
-from haprion_ui.panel_rows import Facts, Mark, Row, Surroundings, digest
+from haprion_ui.panel_proxy import Opened, Tool
+from haprion_ui.panel_rows import Facts, Mark, Row, Surroundings, Versions, digest
 
 NOW, NEXT = "now", "next"
 
@@ -57,13 +61,22 @@ MOST_ASKED = 120
 
 @dataclass(frozen=True, slots=True)
 class Asked:
-    """*Now* or *Next*, the filter and the pages: all of the panel's state, in its address."""
+    """*Now* or *Next*, the filter, the pages and what is open: all of the panel's state, in its address."""
 
     time: str = NOW
     text: str = ""
     chosen: frozenset[str] = frozenset()
     alarm: str = ""
     pages: Mapping[str, int] | None = None
+    #
+    # The proxy that is open, by cluster and name, and the path tested on it.
+    #
+    proxy: tuple[str, str] | None = None
+    path: str = ""
+    #
+    # The row the reader comes back to, as `cluster/name`.
+    #
+    at: str = ""
 
     @property
     def next(self) -> bool:
@@ -73,38 +86,104 @@ class Asked:
     def filtered(self) -> bool:
         return bool(self.text or self.chosen)
 
-    def address(self, **other: Any) -> str:
-        """This page with something else asked for; `cluster` and `page` for one rack's page."""
+    def query(self) -> list[tuple[str, str]]:
+        """What holds whichever proxy is open: the time, the filter, the pages and the alarm."""
 
-        time = other.get("time", self.time)
-        alarm = other.get("alarm", self.alarm)
-        pages = dict(self.pages or {})
-        if "cluster" in other:
-            pages[other["cluster"]] = other["page"]
-        query: list[tuple[str, str]] = [("time", time)] if time != NOW else []
-        if not other.get("clear"):
-            query += [("q", self.text)] if self.text else []
-            query += [("with", one.key) for one in FILTERS if one.key in self.chosen]
-            query += [
+        return [
+            *([("time", self.time)] if self.time != NOW else []),
+            *([("q", self.text)] if self.text else []),
+            *(("with", one.key) for one in FILTERS if one.key in self.chosen),
+            *(
                 (f"{proxies.PAGE_PREFIX}{name}", str(number))
-                for name, number in sorted(pages.items())
+                for name, number in sorted((self.pages or {}).items())
                 if number > 1
-            ]
-        query += [("alarm", alarm)] if alarm else []
-        return f"/panel?{urlencode(query)}" if query else "/panel"
+            ),
+            *([("alarm", self.alarm)] if self.alarm else []),
+        ]
+
+    @property
+    def address(self) -> str:
+        query = [
+            *self.query(),
+            *([("path", self.path)] if self.path and self.proxy else []),
+            *([("at", self.at)] if self.at and not self.proxy else []),
+        ]
+        page = "/panel/" + "/".join(self.proxy) if self.proxy else "/panel"
+        return page + "?" + urlencode(query) if query else page
+
+    def paged(self, cluster: str, page: int) -> str:
+        return replace(self, pages={**(self.pages or {}), cluster: page}).address
+
+    @property
+    def unfiltered(self) -> str:
+        return replace(self, text="", chosen=frozenset(), pages=None).address
+
+    def opens(self, cluster: str, name: str) -> str:
+        """One proxy, with the way back to where the reader is now."""
+
+        return replace(self, proxy=(cluster, name), path="", at="", alarm="").address
+
+    def leads_back(self, cluster: str, name: str) -> str:
+        """Where the editor, opened from here, leads back to: the open proxy, or its row."""
+
+        if self.proxy:
+            return replace(self, alarm="").address
+        return replace(self, at=f"{cluster}/{name}", alarm="").address
+
+    @property
+    def rack(self) -> str:
+        """The rack an open proxy was opened from, at its row."""
+
+        at = "/".join(self.proxy) if self.proxy else self.at
+        return replace(self, proxy=None, path="", at=at).address
 
 
-def asked(query: Iterable[tuple[str, str]]) -> Asked:
+def asked(query: Iterable[tuple[str, str]], proxy: tuple[str, str] | None = None) -> Asked:
     pairs = list(query)
     said = dict(pairs)
     known = {one.key for one in FILTERS}
+    at = said.get("at", "")
     return Asked(
         time=NEXT if said.get("time") == NEXT else NOW,
         text=" ".join(said.get("q", "")[:MOST_ASKED].split()),
         chosen=frozenset(value for key, value in pairs if key == "with" and value in known),
         alarm=said.get("alarm", "") if said.get("alarm") in WINDOW_OF.values() else "",
         pages=proxies.pages_asked(said),
+        proxy=proxy,
+        path=said.get("path", "")[: LONGEST_TARGET + 1] if proxy else "",
+        at=at if _named(at.split("/")) else "",
     )
+
+
+def _named(parts: Sequence[str]) -> bool:
+    return len(parts) == 2 and bool(CLUSTER_ID.fullmatch(parts[0]) and NAME.fullmatch(parts[1]))
+
+
+LONGEST_BACK = 8192
+
+
+def back_to(address: str) -> Asked | None:
+    """The page of the panel a form was opened from, or None for anything else.
+
+    It comes in the form's address, so it may be anything at all: it is read as
+    the panel reads its own and written anew, and leads nowhere else.
+    """
+
+    if len(address) > LONGEST_BACK:
+        return None
+    try:
+        parts = urlsplit(address)
+        query = parse_qsl(parts.query)
+    except ValueError:
+        return None
+    if parts.scheme or parts.netloc:
+        return None
+    if parts.path == "/panel":
+        return asked(query)
+    where = parts.path.removeprefix("/panel/").split("/")
+    if not parts.path.startswith("/panel/") or not _named(where):
+        return None
+    return asked(query, (where[0], where[1]))
 
 
 # - The alarms ----------------------------------------------------------------
@@ -228,6 +307,10 @@ class Reading:
     groups: frozenset[str] = frozenset()
     recent: tuple[Job, ...] = ()
     rates: Mapping[str, BackendRate] | None = None
+    #
+    # What a publish has changed under somebody's work, by proxy, in words.
+    #
+    moved: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +364,14 @@ class Rack:
     # Whether a job runs here: the page asks oftener then.
     #
     busy: bool = False
+    #
+    # Whether the reader made the newest version themselves.
+    #
+    newest_mine: bool = False
+    #
+    # The one proxy that is open, when one is.
+    #
+    opened: Opened | None = None
 
 
 def version_name(number: int | None) -> str:
@@ -369,8 +460,12 @@ def _waits(entry: _Entry, *, read: bool) -> bool:
     return entry.running.document != entry.coming.document
 
 
-def _same(row: Row) -> Row:
-    return row
+@dataclass(frozen=True, slots=True)
+class Drawing:
+    """A row, and the same proxy at full length for the page that has it open."""
+
+    row: Row
+    opened: Opened | None = None
 
 
 def rack(
@@ -383,6 +478,8 @@ def rack(
     writes: bool = False,
     waf_offered: bool = True,
     patching_offered: bool = True,
+    reader: str = "",
+    tools: Sequence[Tool] = (),
 ) -> Rack:
     state, following = reading.state, asked.next
     served = state.served if state else None
@@ -407,6 +504,8 @@ def rack(
         groups=reading.groups,
         reports=reports,
         levels=_levels(reading),
+        opens=partial(asked.opens, reading.cluster),
+        back=partial(asked.leads_back, reading.cluster),
     )
     by_proxy, by_certificate = marks_of(items, reading.cluster)
     newest = {view.name for view in reading.stored}
@@ -415,75 +514,116 @@ def rack(
     # version could be read; the chip says that it differs either way.
     #
     apart = [
-        (node.name, {view.name: view.document for view in reading.others[node.commit]})
+        (node.name, {view.name: view for view in reading.others[node.commit]})
         for node in (state.differing if state else ())
         if node.answered and node.commit in reading.others
     ]
-    ends = {row.object_id: row for row in reading.layers if row.stage == db.SAVED}
-    by = {
-        row.object_id: f"{row.updated_by} {moments.moment(row.updated_at)}"
-        for row in sorted(reading.layers, key=lambda row: row.stage == db.DRAFT)
+    saved = [row for row in reading.layers if row.stage == db.SAVED]
+    #
+    # Whose work each proxy's top layer is: the draft's, over a saved change.
+    #
+    tops = {
+        row.object_id: row for row in sorted(reading.layers, key=lambda row: row.stage == db.DRAFT)
     }
-    renamed = {row.replaces: name for name, row in ends.items() if row.replaces and not row.deleted}
-    linked = {*newest, *(row.object_id for row in reading.layers)}
-    words = _words_of(asked.text)
+    renamed = {row.replaces: row.object_id for row in saved if row.replaces and not row.deleted}
+    linked = {*newest, *tops}
+    words = _words_of("" if asked.proxy else asked.text)
+    filters = frozenset[str]() if asked.proxy else asked.chosen
 
     def marks(view: ObjectView) -> tuple[Mark, ...]:
         known = around.facts(view)
         own = by_certificate.get(known.certificate, []) if known and known.certificate else []
         return (*by_proxy.get(view.name, ()), *own)
 
-    def differs(view: ObjectView) -> tuple[str, ...]:
-        return tuple(node for node, has in apart if has.get(view.name) != view.document)
+    def others(view: ObjectView) -> list[tuple[str, ObjectView | None]]:
+        found = [(node, has.get(view.name)) for node, has in apart]
+        return [
+            (node, other)
+            for node, other in found
+            if other is None or other.document != view.document
+        ]
 
-    def drawn(entry: _Entry, why: str) -> Row:
+    def drawn(entry: _Entry, why: str, *, open_: bool = False) -> Drawing:
         name = entry.view.name
-        return panel_rows.build(
+        top = tops.get(name) if following else None
+        reads = panel_rows.read(
             around,
-            shown=entry.view,
-            running=entry.running,
-            coming=entry.coming if following else entry.running,
-            draft=entry.draft if following else None,
-            draft_removes=entry.removes and following,
+            Versions(
+                shown=entry.view,
+                running=entry.running,
+                coming=entry.coming if following else entry.running,
+                draft=entry.draft if following else None,
+                draft_removes=entry.removes and following,
+            ),
             linked=name in linked,
+        )
+        acceptance = (accepted or {}).get((reading.cluster, name))
+        own, apart_from = marks(entry.view), [] if following else others(entry.view)
+        row = panel_rows.build(
+            around,
+            reads,
             renamed_to=renamed.get(name, ""),
-            accepted=(accepted or {}).get((reading.cluster, name)),
-            marks=marks(entry.view),
-            differs=() if following else differs(entry.view),
-            by=by.get(name, "") if following else "",
+            accepted=acceptance,
+            marks=own,
+            differs=[node for node, _other in apart_from],
+            by=f"{top.updated_by} {moments.moment(top.updated_at)}" if top else "",
+            mine=top is not None and top.updated_by == reader,
             why=why,
+        )
+        if not open_:
+            return Drawing(row)
+        return Drawing(
+            row,
+            panel_proxy.opened(
+                around,
+                reads,
+                row,
+                accepted=acceptance,
+                marks=own,
+                others=apart_from,
+                stored=next((view for view in reading.stored if view.name == name), None),
+                moved=reading.moved.get(name, "") if following else "",
+                path=asked.path,
+                tools=tools,
+            ),
         )
 
     def troubled(entry: _Entry) -> bool:
         if marks(entry.view):
             return True
-        return any(lamp.state in ("down", "part") for lamp in drawn(entry, "").lamps)
+        return any(lamp.state in ("down", "part") for lamp in drawn(entry, "").row.lamps)
 
     def chosen(entry: _Entry) -> bool:
         known = around.facts(entry.view)
         return all(
             (
-                TROUBLE not in asked.chosen or troubled(entry),
-                WAITING not in asked.chosen or _waits(entry, read=read),
-                EVERYONE not in asked.chosen or bool(known and known.everyone),
-                UNSHIELDED not in asked.chosen or bool(known and known.unshielded),
+                TROUBLE not in filters or troubled(entry),
+                WAITING not in filters or _waits(entry, read=read),
+                EVERYONE not in filters or bool(known and known.everyone),
+                UNSHIELDED not in filters or bool(known and known.unshielded),
             )
         )
 
-    entries = _entries(reading, following=following)
-    matching: list[tuple[str, str, Callable[[], Row]]] = []
+    alone = asked.proxy[1] if asked.proxy else None
+    entries = [
+        entry
+        for entry in _entries(reading, following=following)
+        if alone is None or entry.view.name == alone
+    ]
+    by_hand = [proxy for proxy in reading.by_hand if alone is None or proxy.name == alone]
+    matching: list[tuple[str, str, Callable[[], Drawing]]] = []
     for entry in entries:
         why = _found(words, entry.view, around.facts(entry.view)) if words else ""
-        if why is None or (asked.chosen and not chosen(entry)):
+        if why is None or (filters and not chosen(entry)):
             continue
         matching.append(
             (
                 panel_rows.tape_of(entry.view)[0].casefold(),
                 entry.view.name,
-                partial(drawn, entry, why),
+                partial(drawn, entry, why, open_=alone is not None),
             )
         )
-    for proxy in reading.by_hand:
+    for proxy in by_hand:
         row = panel_rows.by_hand(
             proxy.name,
             hostnames=proxy.hostnames,
@@ -498,13 +638,14 @@ def rack(
         # Nothing here has judged it, so only trouble finds it among the filters.
         #
         if all(word in said for word in words) and (
-            not asked.chosen or (asked.chosen == {TROUBLE} and row.marks)
+            not filters or (filters == {TROUBLE} and row.marks)
         ):
-            matching.append((row.tape.casefold(), row.name, partial(_same, row)))
+            matching.append((row.tape.casefold(), row.name, partial(Drawing, row)))
     matching.sort(key=lambda one: one[:2])
     pages = max(1, -(-len(matching) // proxies.PAGE_SIZE))
     page = min((asked.pages or {}).get(reading.cluster, 1), pages)
     start = (page - 1) * proxies.PAGE_SIZE
+    drawings = [one[2]() for one in matching[start : start + proxies.PAGE_SIZE]]
     latest = next((one for one in reading.versions if one.expected_commit == reading.head), None)
     version, source, source_title = _source(reading, served, latest, following=following)
     ended, ended_said = _ended(reading.recent)
@@ -521,15 +662,17 @@ def rack(
         action=action if following else "",
         action_href=action_href,
         action_due=due,
-        rows=tuple(one[2]() for one in matching[start : start + proxies.PAGE_SIZE]),
+        rows=tuple(one.row for one in drawings),
         matching=len(matching),
-        total=len(entries) + len(reading.by_hand),
+        total=len(entries) + len(by_hand),
         page=page,
         pages=pages,
-        problem="" if following or read else reading.running_problem,
+        problem=_problem(reading, following=following, alone=alone, there=bool(drawings)),
         faded=served is None or not served.current,
         newest=reading.head or "",
         newest_said=_made(latest),
+        newest_mine=latest is not None and latest.requested_by == reader,
+        opened=drawings[0].opened if alone is not None and drawings else None,
         holder=served.node if served and served.current else "",
         holder_runs=version_name(served.version) if served else "",
         ended=ended,
@@ -537,6 +680,20 @@ def rack(
         busy=reading.cluster in jobs.in_flight(reading.recent, writes=writes),
         settings=digest(*sorted(f"{e.view.name}\0{digest(e.view.document)}" for e in entries)),
     )
+
+
+def _problem(reading: Reading, *, following: bool, alone: str | None, there: bool) -> str:
+    """Why there is no proxy to draw, where it is not only that none matches."""
+
+    if not following and reading.running is None:
+        return reading.running_problem
+    if alone is None or there:
+        return ""
+    known = {view.name for view in (*reading.stored, *reading.coming)} | {*(reading.drafts or {})}
+    return "Not running yet. It comes in Next." if alone in known else NO_SUCH
+
+
+NO_SUCH = "There is no proxy of this name."
 
 
 def _made(version: VersionView | None) -> str:

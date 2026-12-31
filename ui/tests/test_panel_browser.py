@@ -7,8 +7,8 @@ page scrolled - and then the clusters change under it: the VIP moves, a node
 goes silent, somebody else publishes, saves or removes, a job ends. After each,
 the work must be as it was, and what happened must be said.
 
-The proxy that is open and *Test a path* join these cases with part 5, and the
-change between the two views with part 6.
+One open proxy and the editor stand through the same in `test_panel_proxy_browser`;
+the change between the two views joins these cases with part 6.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from dataclasses import replace
+from html import escape
 from typing import Any, ClassVar
 
 from haprion_ui.templates import STATIC_DIRECTORY
@@ -63,7 +64,7 @@ SETTINGS = """() => Object.fromEntries([...document.querySelectorAll('[data-pane
 # Where everything stands in the window: the alarms, the filter and every row.
 #
 PLACES = """() => Object.fromEntries([
-  ...[...document.querySelectorAll('.panel-lever button, [data-panel-alarm], .panel-choice, .panel-filter input[type=search]')]
+  ...[...document.querySelectorAll('.panel-lever button, [data-panel-alarm], .panel-choice, .panel-filter input[type=search], .panel-box, .panel-try input[name=path]')]
     .map((one, at) => ['control ' + at, one.getBoundingClientRect()]),
   ...[...document.querySelectorAll('[data-panel-row]')]
     .map((row) => [row.closest('[data-panel-rack]').dataset.panelRack + '/' + row.dataset.panelRow, row.getBoundingClientRect()]),
@@ -114,7 +115,23 @@ class PanelBrowserCase(LoginTestCase):
         if instead is not None:
             route.fulfill(status=instead[0], content_type="text/html", body=instead[1])
             return
-        answer = self.app.get(path, follow_redirects=False)
+        asked = route.request
+        if asked.method == "POST":
+            sent = {k: v for k, v in asked.headers.items() if k in {"content-type", "referer"}}
+            answer = self.app.post(
+                path, content=asked.post_data_buffer, headers=sent, follow_redirects=False
+            )
+            if answer.status_code == 303:
+                #
+                # The browser does not ask the test for where an answer of the
+                # test's own sends it, so it is sent there by a page.
+                #
+                there = escape(answer.headers["location"])
+                onward = f'<meta http-equiv="refresh" content="0;url={there}">'
+                route.fulfill(status=200, content_type="text/html", body=onward)
+                return
+        else:
+            answer = self.app.get(path, follow_redirects=False)
         skipped = {"content-length", "content-encoding", "transfer-encoding"}
         route.fulfill(
             status=answer.status_code,
@@ -125,6 +142,7 @@ class PanelBrowserCase(LoginTestCase):
     def open(self, path: str = "/panel", *, width: int = 1280, height: int = 800) -> Any:
         page = self.browser.new_page(viewport={"width": width, "height": height})
         self.addCleanup(page.close)
+        page.set_default_timeout(10_000)
         broken: list[str] = []
         page.on("pageerror", lambda error: broken.append(str(error)))
         self.addCleanup(lambda: self.assertEqual(broken, [], "the page raised"))
@@ -507,6 +525,26 @@ MISFITS = """() => {
       if (!box(one).width || box(one).right > box(right).right + 1) found.push('outside its row: ' + text(right));
     });
   });
+  document.querySelectorAll('.panel-box').forEach((one) => {
+    if (one.scrollHeight > one.clientHeight + 1) found.push('too much in a box: ' + text(one));
+    one.querySelectorAll('b, span').forEach((line) => {
+      if (box(line).right > box(one).right - 3 || line.scrollWidth > line.clientWidth + 1 || line.scrollHeight > line.clientHeight + 1) found.push('cut in a box: ' + text(line));
+    });
+  });
+  document.querySelectorAll('.panel-branch').forEach((one) => {
+    const parts = [...one.children];
+    parts.forEach((part, at) => {
+      if (part.matches('.panel-tape') && part.scrollWidth > part.clientWidth + 1) found.push('cut: ' + text(part));
+      if (box(part).right > box(one).right + 1) found.push('outside its route: ' + text(one));
+      if (at && box(part).left < box(parts[at - 1]).right - 0.5) found.push('over another: ' + text(one));
+    });
+    [...one.querySelectorAll('.panel-lamp')].forEach((lamp) => {
+      if (box(lamp).right > box(one).right + 1) found.push('a lamp outside its route: ' + text(one));
+    });
+  });
+  document.querySelectorAll('.panel-deploy, .panel-try > *').forEach((one) => {
+    if (one.scrollWidth > one.clientWidth + 1) found.push('cut: ' + text(one));
+  });
   const root = document.documentElement;
   if (root.scrollWidth > root.clientWidth) found.push('the page is wider than its window');
   return [...new Set(found)];
@@ -541,13 +579,34 @@ class NothingMovesOrIsCut(PanelBrowserCase):
         self.beta.nodes = {"node-c": (7, False), "node-d": (7, None)}
         self.beta.job("failed", code="validation_failed")
 
-    def drawn(self, width: int, *states: Callable[[], None]) -> None:
+    def full(self) -> None:
+        """app-10 with something in every box and every kind of route; app-11 with more than there is room for."""
+
+        guarded = (
+            RESTRICTED
+            + LIMITED
+            + "max_request_body: 10m\nwaf: {mode: block, virtual_patching: block, paranoia: 1}\n"
+            "dynamic_block: {max_errors: 50, window: 10s, block_for: 30m}\n"
+            "maintenance: {message: Back at noon, let_through: [office]}\n"
+            "headers: {response: {add: {X-A: '1', X-B: '2'}}}\n"
+        )
+        away = "- path: /shop\n  redirect: {location: 'https://shop.example.com/', status: 301}\n"
+        for name, more in (
+            ("app-10", away),
+            ("app-11", "".join(f"- {{path: /part/{n:02d}, backend: app-11}}\n" for n in range(16))),
+        ):
+            text = document(name, servers=9 if name == "app-10" else 3, extra=guarded)
+            text = text.replace("routes:\n", "routes:\n" + more)
+            names = f"- {name}.example.com\n- shop.{name}.example.com\n"
+            self.alpha.versions[5][name] = text.replace(f"- {name}.example.com\n", names)
+
+    def drawn(self, width: int, *states: Callable[[], None], path: str = "/panel") -> None:
         for state in states:
             state()
         controls = None
         for time in ("", "?time=next"):
             with self.subTest(width=width, time=time):
-                page = self.open(f"/panel{time}", width=width)
+                page = self.open(f"{path}{time}", width=width)
                 self.assertEqual(page.evaluate(MISFITS), [])
                 now = {k: v for k, v in page.evaluate(PLACES).items() if k.startswith("control")}
                 controls = controls or now
@@ -564,3 +623,19 @@ class NothingMovesOrIsCut(PanelBrowserCase):
     def test_in_a_failure(self) -> None:
         for width in (1200, 1280, 1920):
             self.drawn(width, self.ordinary, self.failure)
+
+    def test_one_proxy_open(self) -> None:
+        for width in (1200, 1280, 1920):
+            for name in ("app-10", "app-11"):
+                self.drawn(width, self.ordinary, self.full, path=f"/panel/alpha/{name}")
+
+    def test_one_proxy_open_with_work_under_way(self) -> None:
+        for width in (1200, 1280, 1920):
+            for name in ("app-04", "app-05", "app-06", "app-10"):
+                self.drawn(
+                    width, self.ordinary, self.full, self.under_way, path=f"/panel/alpha/{name}"
+                )
+
+    def test_one_proxy_open_in_a_failure(self) -> None:
+        for width in (1200, 1280, 1920):
+            self.drawn(width, self.ordinary, self.full, self.failure, path="/panel/alpha/app-10")

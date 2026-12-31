@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -611,9 +611,17 @@ class BackendRate:
 
 
 def read_backend_rates(
-    connection: Connection[Any], *, clusters: Sequence[str], since: datetime, until: datetime
+    connection: Connection[Any],
+    *,
+    clusters: Sequence[str],
+    since: datetime,
+    until: datetime,
+    backends: Collection[str] | None = None,
 ) -> dict[tuple[str, str], BackendRate]:
-    """Every backend's traffic at once, by cluster and name; one with no reading is left out."""
+    """Every backend's traffic at once, by cluster and name; one with no reading is left out.
+
+    Of `backends` alone where they are named.
+    """
 
     seconds = (until - since).total_seconds()
     if not clusters or seconds <= 0:
@@ -627,10 +635,16 @@ def read_backend_rates(
             "           + coalesce(delta_syslog_messages, 0)) "
             "  from metric_backend_member "
             " where cluster = any(%(clusters)s) and member = 'BACKEND' "
+            "   and (%(backends)s::text[] is null or backend = any(%(backends)s)) "
             "   and observed_at >= %(since)s and observed_at <= %(until)s "
             "   and previous_at >= %(since)s "
             " group by cluster, backend",
-            {"clusters": list(clusters), "since": since, "until": until},
+            {
+                "clusters": list(clusters),
+                "backends": None if backends is None else list(backends),
+                "since": since,
+                "until": until,
+            },
         )
         return {
             (cluster, backend): BackendRate(float(octets) / seconds, float(events) / seconds)

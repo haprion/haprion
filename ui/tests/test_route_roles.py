@@ -389,6 +389,8 @@ PARITY_PAGES = (
     "/settings/api-tokens",
     "/panel",
     "/panel?time=next",
+    "/panel/edge-demo/public-web",
+    "/panel/edge-demo/public-web?time=next",
 )
 
 

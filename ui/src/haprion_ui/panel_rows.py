@@ -12,11 +12,12 @@ panel showing it.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from hashlib import blake2b
 from typing import Any
+from urllib.parse import urlencode
 
 from haprion.cluster_status import ServerHealth
 from haprion.config import DEFAULT_ABUSE_WINDOW
@@ -55,6 +56,14 @@ PLACES: Mapping[str, str] = {
     "waf_patch_exceptions": "waf",
     "advanced": ADVANCED,
     "handwritten_pool": ADVANCED,
+}
+#
+# The fields of each place. What the form has no field for is the cable's.
+#
+_KEYS: Mapping[str, frozenset[str]] = {
+    place: frozenset(key for key, where in PLACES.items() if where == place)
+    | (frozenset({""}) if place == CABLE else frozenset())
+    for place in dict.fromkeys(PLACES.values())
 }
 #
 # Which accepted weakness of *Protection review* an empty module stands for.
@@ -287,6 +296,7 @@ class Module:
     # somebody accepted in *Protection review*.
     #
     look: str = "none"
+    accepted_at: str = ""
     change: str = ""
     changed: str = ""
     mark: Mark | None = None
@@ -304,6 +314,71 @@ class Lamp:
     #
     state: str
     title: str
+    pool: str = ""
+    address: str = ""
+
+    @property
+    def server(self) -> str:
+        """Whose it is: between two answers, a lamp is only ever the same server's."""
+
+        return f"{self.pool}/{self.address}"
+
+
+WORST_FIRST = ("down", "part", "held", "unknown", "up")
+
+
+@dataclass(frozen=True, slots=True)
+class Lights:
+    """Some servers' lamps: one each while there is room for `most`, and then a number."""
+
+    every: tuple[Lamp, ...]
+    most: int
+
+    @property
+    def crowded(self) -> bool:
+        return len(self.every) > self.most
+
+    @property
+    def servers(self) -> str:
+        return digest(*(lamp.server for lamp in self.every))
+
+    @property
+    def _running(self) -> tuple[Lamp, ...]:
+        return tuple(lamp for lamp in self.every if lamp.state != "new")
+
+    @property
+    def counted(self) -> str:
+        """`6/7` where there are too many servers for a lamp each."""
+
+        running = self._running
+        if not self.crowded or not running:
+            return ""
+        #
+        # None up of those nobody has said anything about would be a claim.
+        #
+        silent = all(lamp.state == "unknown" for lamp in running)
+        up = "?" if silent else sum(lamp.state == "up" for lamp in running)
+        return f"{up}/{len(running)}"
+
+    @property
+    def shown(self) -> tuple[Lamp, ...]:
+        if not self.crowded:
+            return self.every
+        running = self._running
+        if not running:
+            return ()
+        states = {lamp.state for lamp in running}
+        worst = next((state for state in WORST_FIRST if state in states), "up")
+        if worst == "down" and states != {"down"}:
+            worst = "part"
+        words = "\n".join(lamp.title for lamp in running if lamp.state != "up")
+        return (Lamp(worst, words or "Every server is up"),)
+
+    @property
+    def coming(self) -> int:
+        """Servers not running yet, as a number where the lamps are not drawn."""
+
+        return sum(lamp.state == "new" for lamp in self.every) if self.crowded else 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,6 +414,10 @@ class Row:
     change: str = ""
     changed: str = ""
     by: str = ""
+    #
+    # Whether that was the reader: their own change is no news to them.
+    #
+    mine: bool = False
     advanced: str = ""
     differs: tuple[str, ...] = ()
     marks: tuple[Mark, ...] = ()
@@ -360,53 +439,14 @@ class Row:
         return bool(known) and all(lamp.state == "down" for lamp in known)
 
     @property
-    def crowded(self) -> bool:
-        return len(self.lamps) > MOST_LAMPS
-
-    @property
-    def _running(self) -> tuple[Lamp, ...]:
-        return tuple(lamp for lamp in self.lamps if lamp.state != "new")
-
-    @property
-    def counted(self) -> str:
-        """`6/7` where there are too many servers for a lamp each."""
-
-        running = self._running
-        if not self.crowded or not running:
-            return ""
-        #
-        # None up of those nobody has said anything about would be a claim.
-        #
-        silent = all(lamp.state == "unknown" for lamp in running)
-        up = "?" if silent else sum(lamp.state == "up" for lamp in running)
-        return f"{up}/{len(running)}"
-
-    @property
-    def lamps_shown(self) -> tuple[Lamp, ...]:
-        if not self.crowded:
-            return self.lamps
-        running = self._running
-        if not running:
-            return ()
-        states = {lamp.state for lamp in running}
-        worst = next((state for state in WORST_FIRST if state in states), "up")
-        if worst == "down" and states != {"down"}:
-            worst = "part"
-        words = "\n".join(lamp.title for lamp in running if lamp.state != "up")
-        return (Lamp(worst, words or "Every server is up"),)
-
-    @property
-    def coming(self) -> int:
-        """Servers not running yet, as a number where the lamps are not drawn."""
-
-        return sum(lamp.state == "new" for lamp in self.lamps) if self.crowded else 0
+    def lights(self) -> Lights:
+        return Lights(self.lamps, MOST_LAMPS)
 
     def mark(self, place: str) -> Mark | None:
         return next((mark for mark in self.marks if mark.place == place), None)
 
 
 MOST_LAMPS = 6
-WORST_FIRST = ("down", "part", "held", "unknown", "up")
 
 
 # - The lamps -----------------------------------------------------------------
@@ -463,12 +503,14 @@ def _lamp(server: Server, reports: Sequence[NodeReport], *, sourced: bool, silen
         said.append(f"{report.node} {found.label}" + (f" ({found.title})" if found.title else ""))
     title = f"{server.pool}/{server.address}: {', '.join(said) or silent}"
     if not states:
-        return Lamp("unknown", title)
-    if "held" in states:
-        return Lamp("held", title)
-    if "down" in states:
-        return Lamp("down" if "up" not in states else "part", title)
-    return Lamp("up", title)
+        state = "unknown"
+    elif "held" in states:
+        state = "held"
+    elif "down" in states:
+        state = "down" if "up" not in states else "part"
+    else:
+        state = "up"
+    return Lamp(state, title, server.pool, server.address)
 
 
 # - The row -------------------------------------------------------------------
@@ -495,12 +537,28 @@ class Surroundings:
     reports: tuple[NodeReport, ...] = ()
     silent: str = "no node that runs this version has answered"
     levels: Mapping[str, int] = field(default_factory=dict)
+    #
+    # The panel's own page of a proxy, and where the editor leads back to when
+    # it is opened from here: both keep what the reader has asked for.
+    #
+    opens: Callable[[str], str] = str
+    back: Callable[[str], str] = str
 
     def facts(self, view: ObjectView) -> Facts | None:
         return facts(view.name, view.document, self.waf_offered, self.patching_offered)
 
+    def form(self, view: ObjectView) -> Mapping[str, Any] | None:
+        """What the form shows of it."""
+
+        return _form(view.document, self.groups)[0]
+
     def page(self, name: str) -> str:
         return f"/proxies/{self.cluster}/{name}"
+
+    def edits(self, name: str, **where: str) -> str:
+        """The editor, at a group or a field of it, with the way back here."""
+
+        return f"{self.page(name)}/edit?{urlencode({**where, 'back': self.back(name)})}"
 
 
 def digest(*parts: object) -> str:
@@ -517,7 +575,7 @@ def tape_of(view: ObjectView) -> tuple[str, str]:
     return view.name, f"{view.protocol or ''} {port}".strip()
 
 
-def _sentence(rows: Iterable[Setting], intro: str) -> str:
+def sentence(rows: Iterable[Setting], intro: str, most: int = 6) -> str:
     """What differs, in the words of a version's *Changes*."""
 
     said = [
@@ -528,83 +586,149 @@ def _sentence(rows: Iterable[Setting], intro: str) -> str:
     ]
     if not said:
         return ""
-    rest = f"; {len(said) - MOST_CHANGES} more" if len(said) > MOST_CHANGES else ""
-    return f"{intro}: {'; '.join(said[:MOST_CHANGES])}{rest}"
+    rest = f"; {len(said) - most} more" if len(said) > most else ""
+    return f"{intro}: {'; '.join(said[:most])}{rest}"
 
 
-MOST_CHANGES = 6
 SAVED, DRAFT = "Not running yet", "Draft, does not go out until it is saved"
 
 
-def build(
-    around: Surroundings,
-    *,
-    shown: ObjectView,
-    running: ObjectView | None,
-    coming: ObjectView | None,
-    draft: ObjectView | None = None,
-    draft_removes: bool = False,
-    linked: bool = True,
-    renamed_to: str = "",
-    accepted: Any = None,
-    marks: Sequence[Mark] = (),
-    differs: Sequence[str] = (),
-    by: str = "",
-    why: str = "",
-) -> Row:
-    """One proxy's row. `shown` is what is drawn; `running` and `coming` what it is held against.
+@dataclass(frozen=True, slots=True)
+class Versions:
+    """One proxy in the versions a view holds against each other.
 
+    `shown` is what is drawn; `running` and `coming` what it is held against.
     In *Next* a proxy that has a draft is drawn as the draft, marked as one:
     the dashes say that it does not go out.
     """
 
-    view = shown
-    vip_tls = view.addresses.vip_tls if view.addresses else ""
-    known = around.facts(view)
+    shown: ObjectView
+    running: ObjectView | None
+    coming: ObjectView | None
+    draft: ObjectView | None = None
+    draft_removes: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Drawn:
+    """What is read of one proxy before anything is laid out: its row and its own page share it."""
+
+    versions: Versions
+    known: Facts | None
+    form: Mapping[str, Any] | None
+    #
+    # Why the form cannot say everything the document does; empty when it can.
+    #
+    unsaid: str
+    vip_tls: str
+    gone: bool
+    new: bool
+    editing: bool
+    saved: tuple[Setting, ...]
+    drafted: tuple[Setting, ...]
+
+    def change(self, keys: Collection[str]) -> tuple[str, str]:
+        """How these fields differ from what runs - `changed`, `draft` or not at all - and in words."""
+
+        saved = [row for row in self.saved if row.key in keys]
+        drafted = [row for row in self.drafted if row.key in keys]
+        kind = "draft" if drafted else "changed" if saved else ""
+        return kind, _joined(sentence(saved, SAVED), sentence(drafted, DRAFT))
+
+    @property
+    def changed(self) -> str:
+        """Everything that differs, in one line."""
+
+        versions = self.versions
+        return _joined(
+            f"{SAVED}: a new proxy" if self.new and versions.coming is not None else "",
+            f"{DRAFT}: a new proxy" if self.new and versions.coming is None else "",
+            f"{DRAFT}: removal" if versions.draft_removes else "",
+            sentence(self.saved, SAVED),
+            sentence(self.drafted, DRAFT),
+        )
+
+    @property
+    def settings(self) -> str:
+        """Of the settings shown and nothing else: two alike show the same ones."""
+
+        versions = self.versions
+        return digest(
+            versions.shown.document,
+            self.vip_tls,
+            self.gone,
+            versions.draft is not None,
+            versions.draft_removes,
+        )
+
+
+def read(around: Surroundings, versions: Versions, *, linked: bool = True) -> Drawn:
+    view, running, coming, draft = (
+        versions.shown,
+        versions.running,
+        versions.coming,
+        versions.draft,
+    )
     form, unsaid = _form(view.document, around.groups) if view.readable else (None, "")
-    tape, extra = tape_of(view)
     gone = around.next and coming is None and draft is None
     saved: tuple[Setting, ...] = ()
     drafted: tuple[Setting, ...] = ()
-    places: dict[str, str] = {}
     if around.next:
         if running is not None and coming is not None:
             saved = changes(running.document, coming.document)
         base = coming or running
         if draft is not None and base is not None:
             drafted = changes(base.document, draft.document)
-        for rows, change in ((saved, "changed"), (drafted, "draft")):
-            for row in rows:
-                places[PLACES.get(row.key, CABLE)] = change
-        if around.running_read and running is None:
-            places[NAME] = "changed" if coming is not None else "draft"
-        if draft_removes:
-            places[NAME] = "draft"
-    new = around.next and around.running_read and running is None
+    return Drawn(
+        versions=versions,
+        known=around.facts(view),
+        form=form,
+        unsaid=unsaid,
+        vip_tls=view.addresses.vip_tls if view.addresses else "",
+        gone=gone,
+        new=around.next and around.running_read and running is None,
+        editing=around.next and around.editable and linked and not gone,
+        saved=saved,
+        drafted=drafted,
+    )
 
-    def words(place: str) -> str:
-        parts = (
-            _sentence((row for row in saved if PLACES.get(row.key, CABLE) == place), SAVED),
-            _sentence((row for row in drafted if PLACES.get(row.key, CABLE) == place), DRAFT),
-        )
-        return _joined(*parts)
 
-    page = around.page(view.name) if linked else ""
-    editing = around.next and around.editable and linked and not gone
+def build(
+    around: Surroundings,
+    drawn: Drawn,
+    *,
+    renamed_to: str = "",
+    accepted: Any = None,
+    marks: Sequence[Mark] = (),
+    differs: Sequence[str] = (),
+    by: str = "",
+    mine: bool = False,
+    why: str = "",
+) -> Row:
+    """One proxy's row."""
+
+    versions, known, form = drawn.versions, drawn.known, drawn.form
+    view, draft, draft_removes = versions.shown, versions.draft, versions.draft_removes
+    gone = drawn.gone
+    tape, extra = tape_of(view)
+
+    def change(place: str) -> tuple[str, str]:
+        return drawn.change(_KEYS[place])
+
+    name_change = change(NAME)[0]
+    if drawn.new:
+        name_change = "changed" if versions.coming is not None else "draft"
+    if draft_removes:
+        name_change = "draft"
+    page = around.opens(view.name)
     pool = known.pools[0] if known and known.pools else ""
     band = _band(view, form, gone=gone, renamed_to=renamed_to)
-    changed = _joined(
-        f"{SAVED}: a new proxy" if new and coming is not None else "",
-        f"{DRAFT}: a new proxy" if new and coming is None else "",
-        f"{DRAFT}: removal" if draft_removes else "",
-        _sentence(saved, SAVED),
-        _sentence(drafted, DRAFT),
-    )
+    changed = drawn.changed
     return Row(
         name=view.name,
         tape=tape,
         extra=extra,
-        href=f"{page}/edit" if editing else page,
+        href=page,
         backend=pool
         or ("redirect" if known and known.protocol in protection_review.SITES else "—"),
         more=max(len(known.pools) - 1, 0) if known else 0,
@@ -613,44 +737,46 @@ def build(
         modules=()
         if band
         else tuple(
-            _module(
+            module(
+                around,
+                drawn,
                 key,
-                form or {},
-                vip_tls,
-                known,
-                change=places.get(key, ""),
-                changed=words(key),
                 accepted=accepted,
                 mark=next((mark for mark in marks if mark.place == key), None),
-                href=f"{page}/edit?open={key}" if editing else page,
+                otherwise=page,
             )
             for key in MODULES
         ),
-        lamps=() if known is None else _lamps(around, known, view, running),
+        lamps=() if known is None else _lamps(around, known, view, versions.running),
         band=band[0] if band else "",
         band_said=band[1] if band else "",
-        band_title=_joined(band[2], words(SERVICE)) if band else "",
-        band_change=places.get(SERVICE, "") if band and band[0] == "closed" else "",
-        band_href=(f"{page}/edit?open=maintenance" if editing else page) if band else "",
-        name_change=places.get(NAME, ""),
-        backend_change=places.get(BACKEND, ""),
+        band_title=_joined(band[2], change(SERVICE)[1]) if band else "",
+        band_change=change(SERVICE)[0] if band and band[0] == "closed" else "",
+        band_href=""
+        if not band
+        else around.edits(view.name, open="maintenance")
+        if drawn.editing and band[0] == "closed"
+        else page,
+        name_change=name_change,
+        backend_change=change(BACKEND)[0],
         backend_href=page,
         change="draft"
         if around.next and (draft is not None or draft_removes)
         else "changed"
-        if places or gone
+        if drawn.saved or drawn.new or gone
         else "",
         changed=changed,
         by=by,
+        mine=mine,
         advanced=_joined(
             "Advanced config" if known and known.advanced else "",
-            f"The form cannot show all of it: {unsaid}" if unsaid else "",
-            words(ADVANCED),
+            f"The form cannot show all of it: {drawn.unsaid}" if drawn.unsaid else "",
+            change(ADVANCED)[1],
         ),
         differs=tuple(differs),
         marks=tuple(marks),
         why=why,
-        settings=digest(view.document, vip_tls, gone, draft is not None, draft_removes),
+        settings=drawn.settings,
     )
 
 
@@ -676,30 +802,30 @@ def _band(
     return None
 
 
-def _module(
+def module(
+    around: Surroundings,
+    drawn: Drawn,
     key: str,
-    form: Mapping[str, Any],
-    vip_tls: str,
-    known: Facts | None,
     *,
-    change: str,
-    changed: str,
     accepted: Any,
     mark: Mark | None,
-    href: str,
+    otherwise: str = "",
 ) -> Module:
-    group = GROUPS[key]
+    """One part of the protection; `otherwise` is where it leads when it cannot be changed here."""
+
+    form, known, group = drawn.form or {}, drawn.known, GROUPS[key]
     if _text(form, "protocol") not in group.protocols.split():
         return Module(key=key, title=group.title, applies=False)
-    near, far = _tls(form, vip_tls) if key == "tls" else FACES[key](form)
+    near, far = _tls(form, drawn.vip_tls) if key == "tls" else FACES[key](form)
     summary = _joined(group.summary(form), *(badge.text for badge in group.badges(form)))
     look = "half" if near == "WAF log" else "set" if near else "none"
     open_gaps = ACCEPTABLE.get(key, frozenset()) & (known.weaknesses if known else frozenset())
+    accepted_at = ""
     if look == "none" and accepted is not None and open_gaps and open_gaps <= accepted.weaknesses:
         look = "accepted"
-        summary = _joined(
-            summary, f"Accepted by {accepted.accepted_by}, {moments.moment(accepted.accepted_at)}"
-        )
+        accepted_at = moments.moment(accepted.accepted_at)
+        summary = _joined(summary, f"Accepted by {accepted.accepted_by}, {accepted_at}")
+    change, changed = drawn.change(_KEYS[key])
     return Module(
         key=key,
         title=group.title,
@@ -708,10 +834,11 @@ def _module(
         far=far,
         summary=summary,
         look=look,
+        accepted_at=accepted_at,
         change=change,
         changed=changed,
         mark=mark,
-        href=href,
+        href=around.edits(drawn.versions.shown.name, open=key) if drawn.editing else otherwise,
     )
 
 
@@ -734,7 +861,12 @@ def _lamps(
             unknown = not around.running_read
             words = "not known, the version that runs could not be read" if unknown else SAVED
             lamps.append(
-                Lamp("unknown" if unknown else "new", f"{server.pool}/{server.address}: {words}")
+                Lamp(
+                    "unknown" if unknown else "new",
+                    f"{server.pool}/{server.address}: {words}",
+                    server.pool,
+                    server.address,
+                )
             )
             continue
         lamps.append(

@@ -12,6 +12,7 @@ import contextlib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import HTTPException, Request, Response
@@ -67,6 +68,7 @@ from haprion_ui import (
     metrics,
     network,
     objects,
+    panel,
     waf,
 )
 from haprion_ui import editor as editor_module
@@ -948,7 +950,13 @@ def editor_page(
             "unread_exceptions": unread,
             "result": result,
             "draft": draft,
+            "back": way_back(request),
             "moved_under": moved_under,
+            "moved_sentence": editor_module.moved_sentence(
+                name, draft.stage, draft.base_version, state.base_version
+            )
+            if draft is not None and moved_under
+            else "",
             "current_version": state.base_version,
             "work": work,
             "draft_revision": draft_revision,
@@ -1206,6 +1214,30 @@ def proxy_path(cluster: str, *segments: str) -> str:
     return "/proxies/" + "/".join((cluster, *segments))
 
 
+def way_back(request: Request) -> panel.Asked | None:
+    """The page of the panel this one was opened from, where it was (B641).
+
+    Carried in the address, by the form as well, so that every answer on the
+    way has it and nothing of it is part of what is saved.
+    """
+
+    return panel.back_to(request.query_params.get("back", ""))
+
+
+def with_back(address: str, back: panel.Asked | None) -> str:
+    if back is None:
+        return address
+    return address + ("&" if "?" in address else "?") + urlencode({"back": back.address})
+
+
+def back_at(back: panel.Asked, cluster: str, name: str) -> str:
+    """The page the panel was left at, showing `name`: what was new or renamed is found under that."""
+
+    if back.proxy:
+        return replace(back, proxy=(cluster, name)).address
+    return replace(back, at=cluster + "/" + name).address
+
+
 def editor_submit(
     request: Request,
     config: Config,
@@ -1232,6 +1264,12 @@ def editor_submit(
         return forbidden_page(request, config)
     if session.role != "admin":
         return forbidden_page(request, config)
+
+    back = way_back(request)
+    listing = back.address if back else "/proxies"
+
+    def page(*segments: str) -> str:
+        return with_back(proxy_path(cluster, *segments), back)
 
     dropped = form.drop_exception.removeprefix("p")
     if is_digits(dropped):
@@ -1292,7 +1330,7 @@ def editor_submit(
     object_id = name or typed
     if not object_id:
         return refusal_page(
-            request, config, "A proxy needs a name before it can be saved.", back="/proxies"
+            request, config, "A proxy needs a name before it can be saved.", back=listing
         )
     #
     # Checked where the person typed it, and not only where it is used. The rule
@@ -1307,7 +1345,7 @@ def editor_submit(
             config,
             f"{object_id} is not a usable proxy name - {proxy_model.name_refusal(object_id)}; "
             f"use {proxy_model.NAME_RULE}.",
-            back="/proxies",
+            back=listing,
         )
     #
     # Renaming a *published* object really is a new object and a removal. The
@@ -1335,7 +1373,7 @@ def editor_submit(
             config,
             f"{typed} is not a usable proxy name - {proxy_model.name_refusal(typed)}; "
             f"use {proxy_model.NAME_RULE}.",
-            back=proxy_path(cluster, name, "edit"),
+            back=page(name, "edit"),
         )
 
     draft_revision = int(form.expected_revision) if is_digits(form.expected_revision) else None
@@ -1366,7 +1404,7 @@ def editor_submit(
                 request,
                 config,
                 "There is nothing to discard.",
-                back=proxy_path(cluster, name, "edit"),
+                back=page(name, "edit"),
             )
         with request.app.state.pool.connection() as connection:
             db.discard_draft(
@@ -1401,9 +1439,12 @@ def editor_submit(
             stage == db.DRAFT and saved_revision is not None
         ):
             return RedirectResponse(
-                proxy_path(cluster, object_id) + "?discarded=1", status_code=303
+                listing if back else proxy_path(cluster, object_id) + "?discarded=1",
+                status_code=303,
             )
-        return RedirectResponse("/proxies?discarded=" + object_id, status_code=303)
+        return RedirectResponse(
+            back.rack if back else "/proxies?discarded=" + object_id, status_code=303
+        )
 
     #
     # No publish here (B257): saved changes are published together, from
@@ -1418,14 +1459,14 @@ def editor_submit(
             request,
             config,
             "The stored proxies have not been read yet, so there is no base to edit against.",
-            back=proxy_path(cluster, object_id, "edit"),
+            back=page(object_id, "edit"),
         )
     if not name and any(view.name == object_id for view in state.stored):
         return refusal_page(
             request,
             config,
             "A proxy of that name already exists in this cluster.",
-            back=proxy_path(cluster, "new"),
+            back=page("new"),
         )
     #
     # The stored object has to be the one the page showed (CR-01). The draft's
@@ -1447,7 +1488,7 @@ def editor_submit(
                 request,
                 config,
                 f"{object_id} is already taken in this cluster, as a proxy or as a draft.",
-                back=proxy_path(cluster, "new"),
+                back=page("new"),
             )
         work = ObjectWork()
     shown = next((view for view in state.stored if view.name == name), None) if name else None
@@ -1514,7 +1555,7 @@ def editor_submit(
                 request,
                 config,
                 f"{name} has saved changes, so its name can only change with Save.",
-                back=proxy_path(cluster, name, "edit"),
+                back=page(name, "edit"),
             )
         with request.app.state.pool.connection() as connection:
             taken = settled_draft(connection, cluster, typed, state_reading(state))
@@ -1524,7 +1565,7 @@ def editor_submit(
                 request,
                 config,
                 f"{typed} is already taken in this cluster, as a proxy or as a draft.",
-                back=proxy_path(cluster, name, "edit"),
+                back=page(name, "edit"),
             )
         if published and replaces is None:
             replaces = name
@@ -1693,9 +1734,15 @@ def editor_submit(
         )
     ):
         return RedirectResponse(
-            proxy_path(cluster, object_id, "edit") + "?saved=1", status_code=303
+            with_back(
+                proxy_path(cluster, object_id, "edit") + "?saved=1",
+                back and panel.back_to(back_at(back, cluster, object_id)),
+            ),
+            status_code=303,
         )
-    return RedirectResponse("/proxies", status_code=303)
+    return RedirectResponse(
+        back_at(back, cluster, object_id) if back else "/proxies", status_code=303
+    )
 
 
 def save_object_change(
@@ -1913,18 +1960,20 @@ def removal_submit(
             request, config, "That form had expired. Open the page again.", back="/proxies"
         )
 
+    back = way_back(request)
+    listing = back.address if back else "/proxies"
     state = editor_state(request, config, cluster)
     if state.commit is None:
         return refusal_page(
             request,
             config,
             "The stored proxies have not been read yet, so there is no base to remove from.",
-            back="/proxies",
+            back=listing,
         )
     stored = next((view for view in state.stored if view.name == name), None)
     if stored is None:
         return refusal_page(
-            request, config, "This cluster has no proxy of that name to remove.", back="/proxies"
+            request, config, "This cluster has no proxy of that name to remove.", back=listing
         )
 
     with request.app.state.pool.connection() as connection:
@@ -1934,7 +1983,7 @@ def removal_submit(
             request,
             config,
             f"{name} was changed after this page was opened, so its removal was not saved.",
-            back=proxy_path(cluster, name, "remove"),
+            back=with_back(proxy_path(cluster, name, "remove"), back),
             status_code=409,
         )
     with request.app.state.pool.connection() as connection:
@@ -1965,7 +2014,7 @@ def removal_submit(
     # and the listing says so on the object's row until then. Back to the list,
     # as every finished save is.
     #
-    return RedirectResponse("/proxies", status_code=303)
+    return RedirectResponse(listing, status_code=303)
 
 
 def advanced_submit(

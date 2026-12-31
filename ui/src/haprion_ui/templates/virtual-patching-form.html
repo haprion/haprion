@@ -11,7 +11,7 @@
   sources are the ones the engine can read, so only the address is typed.
 #}
 {% set action = '/settings/virtual-patching/' ~ existing.source ~ '/edit' if existing else '/settings/virtual-patching/new' %}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#virtual-patching', 'Settings') }}<h1>{{ heading }}</h1></div>
 </section>
 

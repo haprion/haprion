@@ -6,7 +6,7 @@
 {% from "_back.html" import back_button %}
 {% block title %}Remove path list — Haprion{% endblock %}
 {% block content %}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings/path-lists/' ~ path_list.name ~ '/edit', path_list.name) }}<h1>Remove path list</h1><p class="page-lede">Nothing is removed until you confirm.</p></div>
 </section>
 

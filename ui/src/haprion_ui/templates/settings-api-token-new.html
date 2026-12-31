@@ -4,7 +4,7 @@
 {% block head_extra %}<script defer src="{{ url_for('static', path='/api-token-form.js') }}?v={{ asset_token }}"></script>{% endblock %}
 {% block content %}
 {# A token's name, level, reach and life (B416). The secret is made on save and shown once, on the page that follows. #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings/api-tokens', 'API tokens') }}<h1>Add token</h1></div>
 </section>
 

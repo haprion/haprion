@@ -3,7 +3,7 @@
 {% block title %}{{ feature.title }} — Haprion{% endblock %}
 {% block content %}
 {# The question before a feature is turned off, when off does more than hide it (B193). #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#features', 'Settings') }}<h1>Turn off {{ feature.title | lower }}</h1></div>
 </section>
 

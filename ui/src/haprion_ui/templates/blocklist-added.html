@@ -6,7 +6,7 @@
   What Add to proxies did (B496, 13): the list under Denied in each proxy
   HAProxy serves in the chosen clusters, saved for each one's next publish.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#blocklists', 'Settings') }}<h1>{{ name }} under Denied</h1></div>
 </section>
 

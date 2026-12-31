@@ -29,37 +29,66 @@
       document.head.append(script);
     });
 
+  // Shows the answer, or says that it is a page of its own.
+  const show = async (answer, from) => {
+    const parsed = !answer.redirected && answer.page();
+    const main = parsed && parsed.querySelector("main");
+    if (!main || parsed.documentElement.dataset.asset !== document.documentElement.dataset.asset) return false;
+    await Promise.all(named(parsed).filter((address) => !here.has(address.pathname)).map(load));
+    main.querySelectorAll("script").forEach((script) => script.remove());
+    window.haproxyUi.updateChanges(parsed);
+    if (!content.contains(from)) opener = from;
+    content.replaceChildren(...main.childNodes);
+    if (!drawer.open) drawer.show();
+    drawer.scrollTop = 0;
+    content.dispatchEvent(new CustomEvent(window.haproxyUi.REDRAWN, { bubbles: true }));
+    (content.querySelector("[autofocus]") || close).focus();
+    return true;
+  };
+
   document.addEventListener("click", async (event) => {
     const link = event.target.closest("a[data-drawer]");
     if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     event.preventDefault();
     try {
       const answer = await channel.ask(link.href);
-      const parsed = answer.ok && !answer.redirected && answer.page();
-      const main = parsed && parsed.querySelector("main");
-      if (!main || parsed.documentElement.dataset.asset !== document.documentElement.dataset.asset) {
-        location.assign(link.href);
-        return;
-      }
-      await Promise.all(named(parsed).filter((address) => !here.has(address.pathname)).map(load));
-      main.querySelectorAll("script").forEach((script) => script.remove());
-      window.haproxyUi.updateChanges(parsed);
-      if (!content.contains(link)) opener = link;
-      content.replaceChildren(...main.childNodes);
-      drawer.show();
-      drawer.scrollTop = 0;
-      content.dispatchEvent(new CustomEvent(window.haproxyUi.REDRAWN, { bubbles: true }));
-      (content.querySelector("[autofocus]") || close).focus();
+      if (!answer.ok || !(await show(answer, link))) location.assign(link.href);
     } catch (error) {
       if (!window.haproxyUi.superseded(error)) location.assign(link.href);
+    }
+  });
+
+  //
+  // A button that asks before it does anything posts, and the question is the
+  // answer. Only such a form is marked: the one that does it posts as always.
+  //
+  document.addEventListener("submit", async (event) => {
+    const form = event.target.closest("form[data-drawer]");
+    if (!form || event.defaultPrevented) return;
+    event.preventDefault();
+    const button = event.submitter || form.querySelector("[type=submit]");
+    const again = () => {
+      form.removeAttribute("data-drawer");
+      form.requestSubmit(event.submitter);
+    };
+    try {
+      const answer = await channel.ask(button.getAttribute("formaction") || form.getAttribute("action"), {
+        method: "POST",
+        body: new URLSearchParams(new FormData(form, event.submitter)),
+      });
+      if (answer.redirected) location.assign(answer.url);
+      else if (!(await show(answer, button))) again();
+    } catch (error) {
+      if (!window.haproxyUi.superseded(error)) again();
     }
   });
 
   content.addEventListener("click", (event) => {
     const link = event.target.closest("a[href]:not([data-drawer], [download], [target])");
     if (!link) return;
-    // Cancel and the back link of a page opened from here lead to where the reader already is.
-    if (link.pathname + link.search === location.pathname + location.search) event.preventDefault();
+    // Cancel leaves what was opened here, and the page it was opened from is still there.
+    const stay = link.textContent.trim() === "Cancel" || link.pathname + link.search === location.pathname + location.search;
+    if (stay) event.preventDefault();
     drawer.close();
   });
   close.addEventListener("click", () => drawer.close());

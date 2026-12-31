@@ -6,7 +6,7 @@
   Which clusters get the list under Denied paths (B527), in log only where a
   proxy had none. Nothing is chosen until somebody chooses.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#path-lists', 'Settings') }}<h1>Add {{ name }} to proxies</h1></div>
 </section>
 

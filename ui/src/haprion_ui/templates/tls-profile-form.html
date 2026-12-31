@@ -10,7 +10,7 @@
   place, greyed, and keeps its ticks; so do the curves under Node default.
 #}
 {% set action = '/settings/tls-profiles/' ~ form.cluster ~ '/' ~ existing.name if existing else '/settings/tls-profiles/new' %}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#tls-profiles', 'Settings') }}<h1>{% if existing %}{{ existing.name }}{% else %}New TLS profile{% endif %}</h1></div>
 </section>
 

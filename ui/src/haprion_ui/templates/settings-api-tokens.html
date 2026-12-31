@@ -9,7 +9,7 @@
   page that made it, and never here. A reader reads the list; the controls
   are an admin's, with writes on.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{% if can_change %}{{ back_button('/settings#api-tokens', 'Settings') }}{% else %}{{ back_button('/', 'Dashboard') }}{% endif %}<h1>API tokens</h1></div>
 </section>
 

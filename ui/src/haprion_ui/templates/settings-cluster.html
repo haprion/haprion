@@ -8,7 +8,7 @@
   what reaches the nodes. A receiver is an
   IP address: a name that fails to resolve at a reload would fail the deploy.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#logs-metrics', 'Settings') }}<h1>Cluster {{ cluster }} — Logs &amp; metrics</h1></div>
 </section>
 

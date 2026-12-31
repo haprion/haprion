@@ -7,7 +7,7 @@
   somebody chooses: a list of public addresses is of no use on a cluster whose
   clients are all private.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#blocklists', 'Settings') }}<h1>Add {{ name }} to proxies</h1></div>
 </section>
 

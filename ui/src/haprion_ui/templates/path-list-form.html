@@ -10,7 +10,7 @@
   every publish reads it; each cluster whose objects name it then publishes it.
 #}
 {% set action = '/settings/path-lists/' ~ existing.name ~ '/edit' if existing else '/settings/path-lists/new' %}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#path-lists', 'Settings') }}<h1>{% if existing %}{{ existing.name }}{% else %}New path list{% endif %}</h1></div>
 </section>
 

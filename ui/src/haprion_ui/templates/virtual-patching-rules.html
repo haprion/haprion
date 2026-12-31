@@ -7,7 +7,7 @@
   when this manager got the patch, or got it changed; the first version's have
   no date, and the source gives none.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#virtual-patching', 'Settings') }}<h1>Virtual patches</h1></div>
 </section>
 

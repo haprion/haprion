@@ -1,0 +1,15 @@
+{# One cluster's nodes: on its own page, and on its rack in the panel view. #}
+<div class="table-scroll"><table class="node-table settings-node-table">
+  <thead><tr><th>Node</th><th>Host</th><th>VIP</th>{% if first == 'panel' and versions is defined %}<th>Version</th>{% endif %}<th><span class="visually-hidden">Action</span></th></tr></thead>
+  <tbody>
+    {% for node in nodes %}
+    <tr>
+      <td data-label="Node"><strong>{{ node.name }}</strong></td>
+      <td data-label="Host">{{ node.host }}</td>
+      <td data-label="VIP">{% if first == 'panel' %}<span class="runs-on"><span class="panel-lamp {{ 'is-up' if node.answered else 'is-unknown' }}"></span>{% endif %}{% if node.owner %}Owner{% elif node.answered %}Standby{% elif node.joining %}Joining{% else %}Not reporting{% endif %}{% if first == 'panel' %}</span>{% endif %}</td>
+      {% if first == 'panel' and versions is defined %}<td data-label="Version">{{ versions.get(node.name) or '—' }}</td>{% endif %}
+      <td data-label=""><div class="row-actions">{% if not running %}<form method="post" action="/settings/nodes/{{ cluster }}/host" class="inline-form"{{ drawer }}><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="node" value="{{ node.name }}"><button type="submit" class="secondary-button">Change host</button></form>{% endif %}{% if not running and node.name in removable_nodes %}<form method="post" action="/settings/nodes/{{ cluster }}/remove" class="inline-form"{{ drawer }}><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="node" value="{{ node.name }}"><button type="submit" class="secondary-button">Remove</button></form>{% endif %}</div></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table></div>

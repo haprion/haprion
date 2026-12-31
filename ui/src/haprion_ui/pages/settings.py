@@ -31,6 +31,7 @@ from haprion_ui import (
     cluster_identity,
     cluster_nodes,
     cluster_settings_page,
+    cluster_state,
     dashboard,
     db,
     feature_switch,
@@ -62,6 +63,7 @@ from haprion_ui.accounts import (
     oidc_page,
     start_oidc,
 )
+from haprion_ui.config import Config
 from haprion_ui.db import AuthenticatedSession
 from haprion_ui.reading import (
     NETWORK_SOURCE,
@@ -208,6 +210,45 @@ def settings_page(request: Request) -> Response:
     return _settings_page(request, gate)
 
 
+def _node_racks(
+    request: Request,
+    config: Config,
+    creating: list[cluster_nodes.Creating],
+    recent: list[db.Job],
+) -> list[dict[str, Any]]:
+    """The panel view's rack for each cluster: its nodes, and what may be done to them."""
+
+    clusters, statuses = read_source(request, config, STATUS_SOURCE)
+    by_cluster = {row.cluster: row for row in statuses}
+    running = jobs.in_flight(recent, writes=config.management_writes)
+    racks = []
+    for card in cluster_nodes.card_rows(clusters, by_cluster.values(), creating):
+        status = by_cluster.get(card.cluster)
+        nodes = cluster_nodes.node_rows(status)
+        said = (
+            cluster_state.read(
+                status, now=datetime.now(UTC), stale_after=config.poller.stale_after
+            ).nodes
+            if status is not None
+            else ()
+        )
+        racks.append(
+            {
+                "cluster": card.cluster,
+                "href": card.href,
+                "nodes": nodes,
+                "versions": {node.name: f"v{node.version}" for node in said if node.version},
+                "running": card.creating or running.get(card.cluster),
+                "removable": card.href is not None
+                and cluster_nodes.cluster_removable(clusters, card.cluster) is None,
+                "removable_nodes": {
+                    row.name for row in nodes if cluster_nodes.removable(nodes, row.name) is None
+                },
+            }
+        )
+    return racks
+
+
 def _settings_page(
     request: Request,
     gate: AuthenticatedSession,
@@ -343,6 +384,9 @@ def _settings_page(
             "cluster_nodes": cluster_nodes.card_rows(
                 *read_source(request, config, STATUS_SOURCE), creation_rows
             ),
+            "racks": _node_racks(request, config, creation_rows, recent)
+            if view_choice.drawn(request) == view_choice.PANEL
+            else [],
             "location_data": location_data.card(read_source(request, config, OBJECTS_SOURCE)[1]),
             #
             # Whether a switch is locked is asked of every switch, on or

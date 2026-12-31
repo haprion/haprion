@@ -26,7 +26,21 @@
 <p class="preview-notice form-problem"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ problem }}</strong></p>
 {% endif %}
 
-<div class="cluster-list">
+<div class="cluster-list"{% if first == 'panel' %} data-place="Settings"{% endif %}>
+{% if place == 'nodes' %}
+{% for rack in racks %}
+<section class="cluster-card settings-card"{% if loop.first %} id="nodes"{% endif %}>
+  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>{{ rack.cluster }}</h3></div></div>
+    <div class="cluster-state">{% if rack.running %}{{ busy_badge(rack.running, rack.cluster, "settings-active") }}{% else %}
+      {% if rack.href %}<a class="secondary-button" href="{{ rack.href }}" data-drawer>Add a node</a>{% endif %}
+      {% if rack.removable %}<form method="post" action="/settings/nodes/{{ rack.cluster }}/remove-cluster" class="inline-form" data-drawer><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="secondary-button">Remove cluster</button></form>{% endif %}
+    {% endif %}</div>
+  </header>
+  {% if rack.href %}{% with cluster = rack.cluster, nodes = rack.nodes, running = rack.running, removable_nodes = rack.removable_nodes, versions = rack.versions %}{% include "_node-table.html" %}{% endwith %}{% endif %}
+</section>
+{% endfor %}
+<div><a class="primary-button" href="/settings/new-cluster"{% if not racks %} id="nodes"{% endif %}>Create cluster</a></div>
+{% endif %}
 {% if not place or place == 'nodes' %}<section class="cluster-card settings-card">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Interface certificate</h3><p>{% if manager %}What <code>{{ manager }}</code> is served with.{% else %}What this interface is served with.{% endif %}</p></div></div></header>
   {% if served %}
@@ -75,13 +89,13 @@
 </section>{% endif %}
 
 {% if not place or place == 'access' %}<section class="cluster-card settings-card users-card" id="users">
-  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Users</h3></div></div><div class="cluster-state">{% if sso %}<span class="users-sso"><span class="status-dot status-{{ 'healthy' if sso_on else 'unknown' }}" aria-hidden="true"></span>{{ sso }}</span>{% endif %}<a class="secondary-button" href="/settings/oidc">OIDC configuration</a><a class="secondary-button" href="/settings/new-user">Add user</a></div></header>
+  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Users</h3></div></div><div class="cluster-state">{% if sso %}<span class="users-sso"><span class="status-dot status-{{ 'healthy' if sso_on else 'unknown' }}" aria-hidden="true"></span>{{ sso }}</span>{% endif %}<a class="secondary-button" href="/settings/oidc">OIDC configuration</a><a class="secondary-button" href="/settings/new-user"{{ drawer }}>Add user</a></div></header>
   <div class="table-scroll"><table class="node-table users-table">
     <thead><tr>{{ sort.heading(user_sorts.name, "User") }}{{ sort.heading(user_sorts.role, "Role") }}{{ sort.heading(user_sorts.state, "State") }}{{ sort.heading(user_sorts.sessions, "Sessions") }}{{ sort.heading(user_sorts.signin, "Last sign-in") }}</tr></thead>
     <tbody>
       {% for user in users %}
       <tr data-href="{{ user.href }}">
-        <td data-label="User"><a class="proxy-link" href="{{ user.href }}" title="{{ user.username }}"><strong>{{ user.username }}{% if user.own %}<span class="users-you">you</span>{% endif %}{% if user.provider %}<span class="users-you">SSO</span>{% elif user.break_glass %}<span class="users-you">break-glass</span>{% endif %}</strong></a></td>
+        <td data-label="User"><a class="proxy-link" href="{{ user.href }}"{{ drawer }} title="{{ user.username }}"><strong>{{ user.username }}{% if user.own %}<span class="users-you">you</span>{% endif %}{% if user.provider %}<span class="users-you">SSO</span>{% elif user.break_glass %}<span class="users-you">break-glass</span>{% endif %}</strong></a></td>
         <td data-label="Role">{{ user.role | capitalize }}</td>
         <td data-label="State"><span class="status-badge status-badge-{{ user.tone }}">{{ user.state }}</span></td>
         <td data-label="Sessions">{{ user.sessions }}</td>
@@ -105,20 +119,20 @@
     <tbody>
       {% for row in cluster_settings %}
       <tr{% if row.readable %} data-href="{{ row.href }}"{% endif %}>
-        <td data-label="Cluster">{% if row.readable %}<a class="proxy-link" href="{{ row.href }}"><strong>{{ row.cluster }}</strong></a>{% else %}<strong>{{ row.cluster }}</strong>{% endif %}</td>
+        <td data-label="Cluster">{% if row.readable %}<a class="proxy-link" href="{{ row.href }}"{{ drawer }}><strong>{{ row.cluster }}</strong></a>{% else %}<strong>{{ row.cluster }}</strong>{% endif %}</td>
         {# Active only when what is shown is what the nodes run; a publish owed says so instead, once, for the row, in the proxy listing's words. #}
         {% set live = not row.waiting and not row.running %}
         <td data-label="Traffic log"{% if row.logs_title %} title="{{ row.logs_title }}"{% endif %}{% if not row.logs_set %} class="table-empty"{% endif %}>{% if row.logs_set and live %}{{ check() }}{% endif %}{{ row.logs }}</td>
         <td data-label="Metrics"{% if row.metrics_title %} title="{{ row.metrics_title }}"{% endif %}{% if not row.metrics_set %} class="table-empty"{% endif %}>{% if row.metrics_set and live %}{{ check() }}{% endif %}{{ row.metrics }}</td>
         <td data-label="Counters"{% if not row.counters_set %} class="table-empty"{% endif %}>{% if row.counters_set and live %}{{ check() }}{% endif %}{{ row.counters }}</td>
-        <td data-label="" class="settings-actions">{% if row.running %}{{ busy_badge(row.running, row.cluster, "settings-active") }}{% elif row.waiting %}<span class="status-badge status-badge-warning settings-active">Reconfigured · deploy to activate</span>{% endif %}{% if row.readable %}<a class="secondary-button settings-edit" href="{{ row.href }}">Edit</a>{% endif %}</td>
+        <td data-label="" class="settings-actions">{% if row.running %}{{ busy_badge(row.running, row.cluster, "settings-active") }}{% elif row.waiting %}<span class="status-badge status-badge-warning settings-active">Reconfigured · deploy to activate</span>{% endif %}{% if row.readable %}<a class="secondary-button settings-edit" href="{{ row.href }}"{{ drawer }}>Edit</a>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table></div>
 </section>
 {% endif %}
-{#
+{% if first != 'panel' %}{#
   Shown without a cluster too: Create cluster is how a new installation gets
   its first (26-10-14).
 #}
@@ -137,9 +151,9 @@
       </tr>
       {% else %}
       <tr data-href="{{ row.href }}">
-        <td data-label="Cluster"><a class="proxy-link" href="{{ row.href }}"><strong>{{ row.cluster }}</strong></a></td>
+        <td data-label="Cluster"><a class="proxy-link" href="{{ row.href }}"{{ drawer }}><strong>{{ row.cluster }}</strong></a></td>
         <td data-label="Nodes">{{ row.nodes | join(', ') }}</td>
-        <td data-label=""><a class="secondary-button settings-edit" href="{{ row.href }}">Edit</a></td>
+        <td data-label=""><a class="secondary-button settings-edit" href="{{ row.href }}"{{ drawer }}>Edit</a></td>
       </tr>
       {% endif %}
       {% endfor %}
@@ -147,7 +161,7 @@
   </table></div>
   {% endif %}
 </section>
-{% if location_data %}
+{% endif %}{% if location_data %}
 <section class="cluster-card settings-card" id="location-data">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Location data</h3><p>{% if location_data.database %}IPFire Location {{ location_data.database }}{% else %}The location database could not be read.{% endif %}</p></div></div></header>
   <div class="table-scroll"><table class="node-table settings-cluster-table location-data-table">
@@ -172,7 +186,7 @@
       <tr data-href="/settings/status-access">
         <td data-label="Status"{% if not status_access %} class="table-empty"{% endif %}>{% if status_access %}<span class="status-badge status-badge-healthy">Active</span>{% else %}Off{% endif %}</td>
         <td data-label="Allowed from">{% if status_access %}{% for entry in status_access %}<code>{{ entry.network }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="table-empty">No address may ask</span>{% endif %}</td>
-        <td data-label="" class="settings-actions"><a class="secondary-button settings-edit" href="/settings/status-access">Edit</a></td>
+        <td data-label="" class="settings-actions"><a class="secondary-button settings-edit" href="/settings/status-access"{{ drawer }}>Edit</a></td>
       </tr>
     </tbody>
   </table></div>
@@ -201,7 +215,7 @@
 #}
 {% if not place or place == 'lists' %}<section class="cluster-card settings-card" id="blocklists">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Blocklists</h3></div></div>
-    <div class="cluster-state">{% if blocklists %}<form class="check-address" method="get" action="/settings#blocklists">{% if place %}<input type="hidden" name="place" value="lists">{% endif %}<input name="address" value="{{ asked_address }}" maxlength="45" aria-label="Address to check" placeholder="203.0.113.7" spellcheck="false" required><button class="secondary-button" type="submit">Check address</button></form>{% endif %}<a class="secondary-button" href="/settings/blocklists/new">Add blocklist</a></div>
+    <div class="cluster-state">{% if blocklists %}<form class="check-address" method="get" action="/settings#blocklists">{% if place %}<input type="hidden" name="place" value="lists">{% endif %}<input name="address" value="{{ asked_address }}" maxlength="45" aria-label="Address to check" placeholder="203.0.113.7" spellcheck="false" required><button class="secondary-button" type="submit">Check address</button></form>{% endif %}<a class="secondary-button" href="/settings/blocklists/new"{{ drawer }}>Add blocklist</a></div>
   </header>
   {% if address_answer %}<p class="check-answer"><span class="status-dot status-{{ address_answer[0] }}" aria-hidden="true"></span>{{ address_answer[1] }}</p>{% endif %}
   {% if blocklists %}
@@ -210,12 +224,12 @@
     <tbody>
       {% for row in blocklists %}
       <tr{% if row.href %} data-href="{{ row.href }}"{% endif %}>
-        <td data-label="Name">{% if row.href %}<a class="proxy-link" href="{{ row.href }}"><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}</td>
+        <td data-label="Name">{% if row.href %}<a class="proxy-link" href="{{ row.href }}"{{ drawer }}><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}</td>
         <td data-label="Source">{% if row.source %}<code>{{ row.source }}</code>{% endif %}</td>
         <td data-label="Every">{{ row.every }}</td>
         <td data-label="Addresses"{% if not row.addresses %} class="table-empty"{% endif %}>{{ row.addresses or 'None yet' }}</td>
         <td data-label="Last fetched"{% if row.fetched_title %} title="{{ row.fetched_title }}"{% endif %}>{% if row.status and row.job_href %}<a class="status-badge status-badge-{{ 'critical' if row.status_tone == 'critical' else 'info' }}" href="{{ row.job_href }}">{{ row.status }}</a>{% elif row.status %}<span class="status-badge status-badge-{{ row.status_tone }}">{{ row.status }}</span>{% elif row.fetched_tone == 'warning' %}<span class="warning-text">{{ row.fetched }}</span>{% elif row.fetched_tone == 'muted' %}<span class="table-empty">{{ row.fetched }}</span>{% else %}{{ row.fetched }}{% endif %}</td>
-        <td data-label="" class="settings-actions">{% if row.button == 'apply_again' %}<form class="inline-form" method="post" action="/settings/blocklists/{{ row.name }}/apply-again"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Apply again</button></form> {% elif row.button == 'accept' %}<form class="inline-form" method="post" action="/settings/blocklists/{{ row.name }}/accept"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="held_at" value="{{ row.held_at }}"><button class="secondary-button settings-edit" type="submit">Accept</button></form> {% endif %}{% if row.href %}<a class="secondary-button settings-edit" href="/settings/blocklists/{{ row.name }}/add-to-proxies">Add to proxies…</a> <a class="secondary-button settings-edit" href="{{ row.href }}">Edit</a>{% endif %}</td>
+        <td data-label="" class="settings-actions">{% if row.button == 'apply_again' %}<form class="inline-form" method="post" action="/settings/blocklists/{{ row.name }}/apply-again"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Apply again</button></form> {% elif row.button == 'accept' %}<form class="inline-form" method="post" action="/settings/blocklists/{{ row.name }}/accept"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="held_at" value="{{ row.held_at }}"><button class="secondary-button settings-edit" type="submit">Accept</button></form> {% endif %}{% if row.href %}<a class="secondary-button settings-edit" href="/settings/blocklists/{{ row.name }}/add-to-proxies">Add to proxies…</a> <a class="secondary-button settings-edit" href="{{ row.href }}"{{ drawer }}>Edit</a>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -233,19 +247,19 @@
 {% set vp = virtual_patching %}
 <section class="cluster-card settings-card" id="virtual-patching">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Virtual patching</h3><p>{{ vp.rules }}{% if vp.problem %} · <span class="warning-text" title="{{ vp.problem }}">new rules not taken</span>{% endif %} · used by {{ vp.used_by }}</p></div></div>
-    {% if feature_on('virtual_patching') %}<div class="cluster-state">{% if vp.can_add %}<a class="secondary-button" href="/settings/virtual-patching/new">Add source</a>{% endif %}<a class="secondary-button" href="/settings/virtual-patching/rules">Rules</a><a class="secondary-button" href="/settings/virtual-patching/add-to-proxies">Add to proxies…</a></div>{% endif %}
+    {% if feature_on('virtual_patching') %}<div class="cluster-state">{% if vp.can_add %}<a class="secondary-button" href="/settings/virtual-patching/new"{{ drawer }}>Add source</a>{% endif %}<a class="secondary-button" href="/settings/virtual-patching/rules">Rules</a><a class="secondary-button" href="/settings/virtual-patching/add-to-proxies">Add to proxies…</a></div>{% endif %}
   </header>
   <div class="table-scroll"><table class="node-table settings-cluster-table patching-table">
     <thead><tr><th>Name</th><th>Source</th><th>Every</th><th>Rules</th><th>Last fetched</th><th class="settings-actions"><span class="visually-hidden">Action</span></th></tr></thead>
     <tbody>
       {% for row in vp.rows %}
       <tr{% if row.href %} data-href="{{ row.href }}"{% endif %}>
-        <td data-label="Name">{% if row.href %}<a class="proxy-link" href="{{ row.href }}"><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}</td>
+        <td data-label="Name">{% if row.href %}<a class="proxy-link" href="{{ row.href }}"{{ drawer }}><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}</td>
         <td data-label="Source" title="{{ row.url }}"><code>{{ row.host }}</code></td>
         <td data-label="Every">{{ row.every }}</td>
         <td data-label="Rules"{% if not row.rules %} class="table-empty"{% endif %}>{{ row.rules or 'None yet' }}</td>
         <td data-label="Last fetched"{% if row.fetched_title %} title="{{ row.fetched_title }}"{% endif %}>{% if row.status and row.job_href %}<a class="status-badge status-badge-{{ row.status_tone }}" href="{{ row.job_href }}">{{ row.status }}</a> {% elif row.status %}<span class="status-badge status-badge-{{ row.status_tone }}">{{ row.status }}</span> {% endif %}{% if not row.status or row.button == 'accept' %}{% if row.fetched_tone == 'warning' %}<span class="warning-text">{{ row.fetched }}</span>{% elif row.fetched_tone == 'muted' %}<span class="table-empty">{{ row.fetched }}</span>{% else %}{{ row.fetched }}{% endif %}{% endif %}</td>
-        <td data-label="" class="settings-actions">{% if row.button == 'apply_again' %}<form class="inline-form" method="post" action="/settings/apply-virtual-patching"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Apply again</button></form> {% elif row.button == 'accept' %}<form class="inline-form" method="post" action="/settings/virtual-patching/{{ row.source }}/accept"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="held_at" value="{{ row.held_at }}"><button class="secondary-button settings-edit" type="submit">Accept</button></form> {% endif %}{% if row.href %}<a class="secondary-button settings-edit" href="{{ row.href }}">Edit</a>{% endif %}</td>
+        <td data-label="" class="settings-actions">{% if row.button == 'apply_again' %}<form class="inline-form" method="post" action="/settings/apply-virtual-patching"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Apply again</button></form> {% elif row.button == 'accept' %}<form class="inline-form" method="post" action="/settings/virtual-patching/{{ row.source }}/accept"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="held_at" value="{{ row.held_at }}"><button class="secondary-button settings-edit" type="submit">Accept</button></form> {% endif %}{% if row.href %}<a class="secondary-button settings-edit" href="{{ row.href }}"{{ drawer }}>Edit</a>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -255,7 +269,7 @@
 
 <section class="cluster-card settings-card" id="path-lists">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Path lists — files, folders and URL fragments</h3></div></div>
-    <div class="cluster-state"><a class="secondary-button" href="/settings/path-lists/new">Add path list</a></div>
+    <div class="cluster-state"><a class="secondary-button" href="/settings/path-lists/new"{{ drawer }}>Add path list</a></div>
   </header>
   {% if path_lists %}
   <div class="table-scroll"><table class="node-table settings-cluster-table path-list-table">
@@ -263,11 +277,11 @@
     <tbody>
       {% for row in path_lists %}
       <tr{% if row.href %} data-href="{{ row.href }}"{% endif %}>
-        <td data-label="Name">{% if row.href %}<a class="proxy-link" href="{{ row.href }}"><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}</td>
+        <td data-label="Name">{% if row.href %}<a class="proxy-link" href="{{ row.href }}"{{ drawer }}><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}</td>
         <td data-label="Paths">{{ row.paths }}</td>
         <td data-label="Used by"{% if not row.used_by and not row.status %} class="table-empty"{% endif %}>{% if row.status and row.job_href %}<a class="status-badge status-badge-{{ 'critical' if row.status_tone == 'critical' else 'info' }}" href="{{ row.job_href }}">{{ row.status }}</a>{% elif row.status %}<span class="status-badge status-badge-{{ row.status_tone }}">{{ row.status }}</span>{% else %}{{ row.used_by or 'No proxy' }}{% endif %}</td>
         <td data-label="Match">{{ row.match or '' }}</td>
-        <td data-label="" class="settings-actions">{% if row.button == 'apply_again' %}<form class="inline-form" method="post" action="/settings/path-lists/{{ row.name }}/apply-again"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Apply again</button></form> {% elif row.button == 'take_in' %}<form class="inline-form" method="post" action="/settings/path-lists/{{ row.name }}/take-in"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Take in</button></form>{% endif %}{% if row.href %}<a class="secondary-button settings-edit" href="/settings/path-lists/{{ row.name }}/add-to-proxies">Add to proxies…</a> <a class="secondary-button settings-edit" href="{{ row.href }}">Edit</a>{% endif %}</td>
+        <td data-label="" class="settings-actions">{% if row.button == 'apply_again' %}<form class="inline-form" method="post" action="/settings/path-lists/{{ row.name }}/apply-again"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Apply again</button></form> {% elif row.button == 'take_in' %}<form class="inline-form" method="post" action="/settings/path-lists/{{ row.name }}/take-in"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button settings-edit" type="submit">Take in</button></form>{% endif %}{% if row.href %}<a class="secondary-button settings-edit" href="/settings/path-lists/{{ row.name }}/add-to-proxies">Add to proxies…</a> <a class="secondary-button settings-edit" href="{{ row.href }}"{{ drawer }}>Edit</a>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -277,21 +291,21 @@
 
 <section class="cluster-card settings-card" id="tls-profiles">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>TLS profiles</h3></div></div>
-    <div class="cluster-state"><a class="secondary-button" href="/settings/tls-profiles/new">Add TLS profile</a></div>
+    <div class="cluster-state"><a class="secondary-button" href="/settings/tls-profiles/new"{{ drawer }}>Add TLS profile</a></div>
   </header>
   <div class="table-scroll"><table class="node-table settings-cluster-table tls-profile-table">
     <thead><tr><th>Name</th><th>Cluster</th><th>Versions</th><th>TLS 1.3 suites</th><th>TLS 1.2 ciphers</th><th>Curves</th><th>Used by</th><th class="settings-actions"><span class="visually-hidden">Action</span></th></tr></thead>
     <tbody>
       {% for row in tls_profiles %}
       <tr data-href="{{ row.href }}">
-        <td data-label="Name">{% if row.built_in %}<strong>{{ row.title }}</strong><span class="status-badge status-badge-unknown tls-built-in">Built in</span>{% else %}<a class="proxy-link" href="{{ row.href }}"><strong>{{ row.title }}</strong></a>{% endif %}</td>
+        <td data-label="Name">{% if row.built_in %}<strong>{{ row.title }}</strong><span class="status-badge status-badge-unknown tls-built-in">Built in</span>{% else %}<a class="proxy-link" href="{{ row.href }}"{{ drawer }}><strong>{{ row.title }}</strong></a>{% endif %}</td>
         <td data-label="Cluster"{% if row.built_in %} class="table-empty"{% endif %}>{{ row.cluster or 'every cluster' }}</td>
         <td data-label="Versions">{{ row.versions }}</td>
         <td data-label="TLS 1.3 suites">{{ row.suites }}</td>
         <td data-label="TLS 1.2 ciphers">{{ row.ciphers }}</td>
         <td data-label="Curves" title="{{ row.curves }}">{{ row.curves }}</td>
         <td data-label="Used by"{% if not row.used_by and not row.pending %} class="table-empty"{% endif %}>{% if row.pending %}<span class="status-badge status-badge-warning">Not published</span>{% elif row.used_by %}<a href="/network">{{ row.used_by }}</a>{% else %}not used{% endif %}</td>
-        <td data-label="" class="settings-actions"><a class="secondary-button settings-edit" href="{{ row.href }}">{{ row.action }}</a></td>
+        <td data-label="" class="settings-actions"><a class="secondary-button settings-edit" href="{{ row.href }}"{{ drawer }}>{{ row.action }}</a></td>
       </tr>
       {% endfor %}
     </tbody>

@@ -11,7 +11,7 @@
   repository, the release directory and every file, asks both nodes for their
   status and takes all of it back if either does not answer as itself.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#nodes', 'Settings') }}<h1>Create cluster</h1>{% if not creation and not (creating and creating.running) %}<p class="page-lede">Install the haprion-node package on the new node, run <code>sudo haprion-node-key</code> and paste the block it prints.</p>{% endif %}</div>
 </section>
 

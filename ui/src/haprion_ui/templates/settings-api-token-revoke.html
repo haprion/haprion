@@ -3,7 +3,7 @@
 {% block title %}Revoke {{ name }} — Haprion{% endblock %}
 {% block content %}
 {# The question before a token is ended for good (B416). #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings/api-tokens', 'API tokens') }}<h1>Revoke {{ name }}</h1></div>
 </section>
 

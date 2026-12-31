@@ -5,7 +5,7 @@
 {% from "_back.html" import back_button %}
 {% block title %}Remove source — Haprion{% endblock %}
 {% block content %}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings/virtual-patching/' ~ source.source ~ '/edit', source.kind.name) }}<h1>Remove source</h1><p class="page-lede">Nothing is removed until you confirm.</p></div>
 </section>
 

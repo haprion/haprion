@@ -14,7 +14,7 @@
   node answers. Adding and removing a node are confirmed with the node's name. Removing the whole
   cluster archives it and is confirmed with its ID.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#nodes', 'Settings') }}<h1>Cluster {{ cluster }} — Nodes</h1></div>
 </section>
 
@@ -25,21 +25,9 @@
 {% endif %}
 
 <div class="cluster-list">
-<section class="cluster-card settings-card {{ accent | accent_class }}">
+<section class="cluster-card settings-card node-list-card {{ accent | accent_class }}">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Nodes</h3>{% if undeployed %}<p>Nothing is deployed yet. Deploy the configuration from the <a href="/">Dashboard</a>{% if getting_started_listed %}, where Getting started continues{% endif %}.</p>{% endif %}</div></div>{% if running %}{{ busy_badge(running, cluster) }}{% elif cluster_removable and not cluster_removal %}<div class="cluster-state"><form method="post" action="/settings/nodes/{{ cluster }}/remove-cluster" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="secondary-button">Remove cluster</button></form></div>{% endif %}</header>
-  <div class="table-scroll"><table class="node-table settings-node-table">
-    <thead><tr><th>Node</th><th>Host</th><th>VIP</th><th><span class="visually-hidden">Action</span></th></tr></thead>
-    <tbody>
-      {% for node in nodes %}
-      <tr>
-        <td data-label="Node"><strong>{{ node.name }}</strong></td>
-        <td data-label="Host">{{ node.host }}</td>
-        <td data-label="VIP">{% if node.owner %}Owner{% elif node.answered %}Standby{% elif node.joining %}Joining{% else %}Not reporting{% endif %}</td>
-        <td data-label=""><div class="row-actions">{% if not running %}<form method="post" action="/settings/nodes/{{ cluster }}/host" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="node" value="{{ node.name }}"><button type="submit" class="secondary-button">Change host</button></form>{% endif %}{% if not running and node.name in removable_nodes %}<form method="post" action="/settings/nodes/{{ cluster }}/remove" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="node" value="{{ node.name }}"><button type="submit" class="secondary-button">Remove</button></form>{% endif %}</div></td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table></div>
+  {% include "_node-table.html" %}
 </section>
 
 {% if cluster_removal %}

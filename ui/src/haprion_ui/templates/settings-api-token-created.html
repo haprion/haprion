@@ -7,7 +7,7 @@
   The one place the secret is shown (B416): this response to the form that
   made the token. It is not stored, so a reload of the list cannot show it.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings/api-tokens', 'API tokens') }}<h1>Token {{ name }}</h1></div>
 </section>
 

@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 from haprion_ui import view_choice
-from tests.panel_world import SILENT
+from tests.test_cluster_state import SILENT
 from tests.test_panel import PanelTestCase, words
 
 

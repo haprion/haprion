@@ -7,7 +7,7 @@
   (B274): Uptime Kuma, Prometheus. The list is the switch - empty is off. A
   page of its own, as the other settings rows have (26-10-12).
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#external-monitoring', 'Settings') }}<h1>External monitoring</h1></div>
 </section>
 

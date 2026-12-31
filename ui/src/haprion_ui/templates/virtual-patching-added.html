@@ -3,7 +3,7 @@
 {% block title %}Virtual patching added — Haprion{% endblock %}
 {% block content %}
 {# What Add to proxies did (B628): saved for each proxy's next publish. #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#virtual-patching', 'Settings') }}<h1>Virtual patching on proxies</h1></div>
 </section>
 

@@ -13,7 +13,7 @@
   drawn back: empty keeps the stored one.
 #}
 {% set action = '/settings/blocklists/' ~ existing.name ~ '/edit' if existing else '/settings/blocklists/new' %}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#blocklists', 'Settings') }}<h1>{% if existing %}{{ existing.name }}{% else %}New blocklist{% endif %}</h1></div>
 </section>
 

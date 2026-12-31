@@ -14,7 +14,7 @@
   machine, and whether as the node itself or as a test. One job creates the
   run and its one-time key; the run's own page takes it from there.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/backups', 'Node backups') }}<h1>Restore {{ node }}</h1><p class="page-lede">From the archive taken {{ archive.taken }}. Nothing is written until the target has been previewed and you have confirmed.</p></div>
   <div class="heading-badges">{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>

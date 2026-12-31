@@ -5,7 +5,7 @@
 {% macro schedule_line(schedule) %}<span class="status-dot status-{{ schedule.tone }}" aria-hidden="true"></span><strong>{{ schedule.label }}</strong><span class="schedule-facts"><span title="{{ schedule.calendar }}">{{ schedule.readable }}{% if schedule.reader_time %} {{ clock }} ({{ schedule.reader_time }}){% endif %}</span>{% if schedule.retention %} · keeps {{ schedule.retention }} per node{% endif %} · last backup {{ schedule.last_run }}{% if schedule.outcome != '—' %} ({{ schedule.outcome }}){% endif %} · next {{ schedule.next_run }}</span>{% endmacro %}
 <script defer src="{{ url_for('static', path='/waiting.js') }}?v={{ asset_token }}"></script>
 <script defer src="{{ url_for('static', path='/backups.js') }}?v={{ asset_token }}"></script>
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title"><h1>Node backups</h1><p class="page-lede">State archives taken from each HAProxy node — its configuration, keys and service state.</p></div>
   <div class="heading-badges">{% if not management_writes %}<span class="mode-badge"><span class="status-dot status-healthy"></span>Read-only mode</span>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>

@@ -3702,6 +3702,10 @@ a.panel-box:hover { background: var(--tape-hover); }
 /* One height for the buttons of a rack, as on the panel. */
 :root[data-view="panel"] .page :is(.secondary-button, .danger-button) { min-height: 30px; border-radius: 5px; font-size: 13px; }
 
+/* What a page is there to do is yellow, as on the panel. */
+:root[data-view="panel"] .secondary-button.deploy-button:not(:disabled) { border-color: var(--go); background: var(--go); color: var(--go-text); }
+:root[data-view="panel"] .secondary-button.deploy-button:not(:disabled):hover { border-color: var(--go-hover); background: var(--go-hover); }
+
 /* Versions, in the panel view. */
 :root[data-view="panel"] .version-table :is(th, td):nth-child(1) { width: 90px; }
 :root[data-view="panel"] .version-table :is(th, td):nth-child(2) { width: auto; }
@@ -3713,3 +3717,16 @@ a.panel-box:hover { background: var(--tape-hover); }
 :root[data-view="panel"] .version-actions { justify-content: flex-end; }
 .runs-on { display: inline-flex; align-items: center; gap: 7px; margin-right: 12px; }
 .frame-drawer .back-button { display: none; }
+
+/* Settings, in the panel view. */
+:root[data-view="panel"] .cluster-list > div > a.primary-button { display: inline-flex; align-items: center; width: auto; min-height: 40px; padding: 0 16px; border-radius: 5px; text-decoration: none; }
+
+/* In the drawer a page is its form alone: the rack it came from stands behind it. */
+.frame-drawer [data-close] { position: sticky; z-index: 2; top: 0; }
+.frame-drawer :is(.frame-tabs, .heading-badges, .cluster-card.node-list-card) { display: none; }
+:root[data-view="panel"] .frame-drawer .page-heading { margin-bottom: 0; }
+:root[data-view="panel"] .frame-drawer .page-heading h1 { font-size: 20px; }
+:root[data-view="panel"] .frame-drawer .cluster-card { overflow: visible; padding: 0; background: none; box-shadow: none; }
+:root[data-view="panel"] .frame-drawer .cluster-card::before, :root[data-view="panel"] .frame-drawer .cluster-card::after { display: none; }
+:root[data-view="panel"] .frame-drawer .cluster-card > * { margin-inline: -20px; }
+:root[data-view="panel"] .frame-drawer .cluster-card > .table-scroll { margin-inline: 0; }

@@ -3,7 +3,7 @@
 {% block title %}Extend {{ name }} — Haprion{% endblock %}
 {% block content %}
 {# The length a token is given from today (B416); its secret stays. #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings/api-tokens', 'API tokens') }}<h1>Extend {{ name }}</h1></div>
 </section>
 

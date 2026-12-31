@@ -3,7 +3,7 @@
 {% block title %}Add virtual patching to proxies — Haprion{% endblock %}
 {% block content %}
 {# Which clusters' proxies get virtual patching (B628), as a blocklist's Add to proxies. #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#virtual-patching', 'Settings') }}<h1>Add virtual patching to proxies</h1></div>
 </section>
 

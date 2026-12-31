@@ -24,6 +24,12 @@
       window.open(row.dataset.href, "_blank", "noopener");
       return;
     }
+    // Where the row's own link opens in the panel view's drawer, so does the row.
+    const own = row.querySelector("a[data-drawer]");
+    if (own) {
+      own.click();
+      return;
+    }
     if (row.closest(AUDIT)) {
       const href = row.dataset.href;
       unfold(href, true).catch((error) => {

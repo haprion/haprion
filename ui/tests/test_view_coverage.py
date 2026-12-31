@@ -232,7 +232,8 @@ ACTIONS = {
 NOT_BUILT = {
     path
     for path, place in PLACES.items()
-    if place not in {SHARED, "Versions"} and path not in {"/panel", "/panel/{cluster}/{name}"}
+    if place not in {SHARED, "Settings", "Versions"}
+    and path not in {"/panel", "/panel/{cluster}/{name}"}
 }
 
 UNAVAILABLE = {

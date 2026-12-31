@@ -7,7 +7,7 @@
   a proxy had none, in each http and https proxy of the chosen clusters, saved
   for each one's next publish.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#path-lists', 'Settings') }}<h1>{{ name }} under Denied paths</h1></div>
 </section>
 

@@ -9,7 +9,7 @@
 {% block head_extra %}{% if restore.active %}<meta name="haproxy-live" content="5">{% if request.method == 'GET' %}<noscript><meta http-equiv="refresh" content="5"></noscript>{% endif %}{% endif %}<script defer src="{{ url_for('static', path='/copy-command.js') }}?v={{ asset_token }}"></script>{% endblock %}
 {% block content %}
 {% set plan = restore.plan %}{% set facts = restore.target_facts %}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/backups', 'Node backups') }}<h1>Restore {{ restore.node }}</h1><p class="page-lede">{{ restore.cluster }} · archive <code>{{ restore.archive }}</code> · onto {{ restore.target }} · run <code>{{ restore.run }}</code></p></div>
   <div class="heading-badges"><span class="mode-badge"><span class="status-dot status-{{ {'test': 'info', 'overwrite': 'critical'}.get(restore.mode, 'warning') }}"></span>{{ {'test': 'Test restore', 'overwrite': 'Overwrite the node'}.get(restore.mode, 'Restore as the node') }}</span></div>
 </section>

@@ -8,7 +8,7 @@
   end sessions, unlock, disable or enable - act at once. Password fields are
   always drawn empty.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#users', 'Settings') }}<h1>{{ account.username }}</h1></div>
 </section>
 

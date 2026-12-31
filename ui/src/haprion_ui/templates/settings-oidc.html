@@ -7,7 +7,7 @@
   Settings -> Users -> OIDC configuration (B197-B199). The state and Verify
   first, then the settings. The secret is never drawn: only whether one is set.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#users', 'Settings') }}<h1>OIDC configuration</h1></div>
 </section>
 

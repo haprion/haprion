@@ -3,7 +3,7 @@
 {% block title %}Add user — Haprion{% endblock %}
 {% block content %}
 {# The CLI's `add`. Password fields are always drawn empty. #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings#users', 'Settings') }}<h1>Add user</h1></div>
 </section>
 

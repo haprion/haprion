@@ -6,7 +6,7 @@
   What the provider answered to a Test sign-in (B197): who, which groups, the
   role those give here, and the claims as they came. No session was made.
 #}
-<section class="page-heading">
+<section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
   <div class="heading-title">{{ back_button('/settings/oidc', 'OIDC configuration') }}<h1>Test sign-in</h1></div>
 </section>
 

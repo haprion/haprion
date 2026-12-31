@@ -357,15 +357,25 @@ same configuration.
 
 ### The panel
 
-The panel is a second way of working, beside the dashboard and the pages under it. It shows every cluster on one page,
-as a rack: one row for each proxy, with its name to the left, its protection in the middle and its backend and servers
-to the right. It suits you when you want to see what every proxy does without opening them one by one. Both ways are
-complete, and you can go between them at any time.
+The panel is a second look for the whole interface, beside the classic one. It shows every cluster on one page, as a
+rack: one row for each proxy, with its name to the left, its protection in the middle and its backend and servers to the
+right. It suits you when you want to see what every proxy does without opening them one by one. Both views are complete:
+what you can do in one you can do in the other, with the same result, and you can go between them at any time.
 
 **Choosing it.** *Panel view* at the top right opens the panel, and *Classic view* in the same place leads back. The
-browser remembers what you chose. With the panel chosen, *Panel* is the first entry of the menu in place of
-*Dashboard*, and signing in opens it. The change keeps what you were looking at: the same proxy, filter and draft.
-Unsaved work in a form is asked about first.
+browser remembers what you chose, and signing in opens that view. The change keeps what you were looking at: the same
+page, proxy, filter and draft. Unsaved work in a form is asked about first. A page has the same address in both views, so
+a link you send works for somebody who has the other one.
+
+**Where things are.** The menu has five places:
+
+| Place | What is there |
+|---|---|
+| *Panel* | The racks, *Needs attention*, new proxies and their settings, *Protection review* |
+| *Versions* | Every published version, which nodes run it, *Diff*, and going back to an older one |
+| *Certificates* | The certificates, their profiles and receivers |
+| *Logs* | *Traffic logs*, *WAF logs*, *Metrics* and *Events* |
+| *Settings* | *Network*, *Node backups*, nodes, users, lists and features |
 
 **Now and Next.** The switch at the top right of the page decides what the racks show.
 
@@ -386,18 +396,30 @@ the proxy.
 
 **Finding something.** The nine windows at the top gather the same things as *Needs attention* and light up when there
 is something to do. Below them you can filter by name, address, certificate or group, and by what is in trouble, not
-running yet, open to everyone or without a WAF.
+running yet, open to everyone or without a WAF. `cluster:`, `vip:`, `source:` and `group:` before a name find only
+what uses it, as in `cluster:alpha vip:main`.
 
 **One proxy.** Its name opens it at full length: what it answers to, each protection with its values, every route and
 the servers behind it. *Test a path* says which rule or route a path meets, in the settings that are drawn.
 
-**Changing something.** The panel itself changes nothing. A click on a protection opens the ordinary form at that place,
-from *Now* as from *Next*. The form always holds the newest settings, also when an older version runs. Saving leads to
-*Next*, where the change has its yellow frame; going back without saving leads to where you were. *New proxy* is in each
-rack's heading. *Review* and *Deploy* lead to *Versions* and the dashboard.
+**Changing something.** Click on a protection, the name or a backend, from *Now* or from *Next*. The proxy's settings open
+under its cable, at that place. They are always the newest ones, also when an older version runs. What you have written but
+not saved is marked on the cable, and you can go from part to part before you save. Saving leads to *Next*, where the
+change has its yellow frame; going back without saving leads to where you were. *New proxy* is in each rack's heading.
 
-The panel needs a window at least 1200 pixels wide. In a narrower one the classic view opens instead, with a button that
-shows the panel anyway. A panel that is already open stays open when the window is made narrower.
+**Publishing and deploying.** *Changes* in the header says how much is waiting, on every page. It lists what is saved and
+what is a draft, with the old value and the new. There you publish, deploy, or do both at once with *Publish & deploy*.
+You stay on the page you were on.
+
+**The drawer.** *Changes*, a version's *Diff* and most small forms open in a drawer at the bottom of the window, over the
+page you came from. *Close* or Escape puts it away. Escape does nothing once you have written something in it, so that
+one key cannot lose your work.
+
+**A request as a cable.** Click on a request in *Traffic logs* to see its way from the client to the server, and where the
+time went.
+
+The view needs a window at least 1200 pixels wide. In a narrower one the classic view opens instead, with a button that
+shows the panel anyway. A page that is already open stays as it is when the window is made narrower.
 
 ### Words used here
 
@@ -1401,7 +1423,8 @@ schema, so the tool works when nobody can sign in.
 
 A **reader** reads the clusters and their configuration as an admin does, and changes nothing: no button, no form. A reader's menu has the
 dashboard (or [the panel](#the-panel)), *Proxies*, *Versions*, *Certificates*, *Metrics*, *Traffic logs*, *Network* and *Events*, plus
-*WAF logs* when the WAF engine switch is on and *Node backups* when node backups are on
+*WAF logs* when the WAF engine switch is on and *Node backups* when node backups are on. In the panel view the same pages
+are under its five places
 ([Features and advanced configuration](#features-and-advanced-configuration)). The object pages with
 their drafts and server states, a version's *Diff*, the search with the servers' addresses, the traffic
 log with each request's destination, the jobs with their error sentences and diagnostics, the audit trail,

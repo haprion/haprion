@@ -17,8 +17,8 @@ CSS = (STATIC_DIRECTORY / "app.css").read_text(encoding="utf-8")
 AA = 4.5
 
 
-def _block(selector: str) -> dict[str, str]:
-    start = CSS.index(selector + " {")
+def _block(selector: str, after: str = "") -> dict[str, str]:
+    start = CSS.index(selector + " {", CSS.index(after))
     body = CSS[start : CSS.index("\n}", start)]
     return dict(re.findall(r"(--[a-z-]+):\s*(#[0-9a-fA-F]{6})", body))
 
@@ -89,6 +89,40 @@ class TheFocusRingIsSeen(unittest.TestCase):
             re.findall(r"--focus: ([^;]+);", CSS), ["0 0 0 2px var(--brand-strong)"] * 2
         )
         self.assertNotRegex(CSS, r"focus[^{]*\{[^}]*outline: 2px solid var\(--brand\)")
+
+
+class TheRacksAreReadable(unittest.TestCase):
+    """The panel's racks have a metal of their own in each theme, and colours chosen against it."""
+
+    def test_what_is_written_and_what_is_lit_on_them(self) -> None:
+        metal = ("--rack-top", "--rack-bottom")
+        module = ("--module-top", "--module-bottom", "--module-dim", "--tape", "--tape-hover")
+        for theme, selector in (("light", ":root"), ("dark", ':root[data-theme="dark"]')):
+            colours = _block(selector, "/* The panel (B641)")
+            written = [
+                *((ink, ground) for ink in ("--rack-ink", "--rack-muted") for ground in metal),
+                *((ink, ground) for ink in ("--rack-waits", "--rack-warning") for ground in metal),
+                *(("--tape-ink", ground) for ground in module),
+                ("--tape-muted", "--tape"),
+                ("--rack-strong", "--rack-chip"),
+                ("--rack-ink", "--rack-button-hover"),
+                ("--rack-muted", "--rack-slot"),
+                ("--rack-accepted-ink", "--rack-accepted"),
+                ("--rack-ink", "--rack-hand"),
+                ("--rack-ink", "--rack-hand-dim"),
+                ("--alarm-ink", "--alarm"),
+                ("--lever-ink", "--lever"),
+                ("--lever-on-ink", "--lever-on"),
+            ]
+            lit = [
+                (one, ground)
+                for one in ("--rack-up", "--rack-critical", "--rack-some", "--rack-open")
+                for ground in metal
+            ]
+            for pairs, least in ((written, AA), (lit, 3.0)):
+                for one, ground in pairs:
+                    with self.subTest(theme, on=ground, colour=one):
+                        self.assertGreaterEqual(_ratio(colours[one], colours[ground]), least)
 
 
 class EveryBadgeHasATone(unittest.TestCase):

@@ -764,6 +764,27 @@ def read(around: Surroundings, versions: Versions, *, linked: bool = True) -> Dr
     )
 
 
+def backend_edits(around: Surroundings, drawn: Drawn, pool: str) -> str:
+    """The editor, at the servers of one backend, or at the redirect of a proxy that has none.
+
+    Empty when that cannot be changed here.
+    """
+
+    if not drawn.editing or drawn.form is None or drawn.form.get("handwritten_pool"):
+        return ""
+    name = drawn.versions.shown.name
+    if not pool:
+        return around.edits(name, open="route:/")
+    #
+    # The form holds the newest settings: a backend that only what runs has is not in it.
+    #
+    newest = drawn.versions.edited
+    form = (around.form(newest) if newest is not None and newest.readable else None) or {}
+    key = next((key for key, name in preview.pool_names(form).items() if name == pool), None)
+    where = {} if key is None else {"focus": "servers" if key == "0" else f"pool-{key}-servers"}
+    return around.edits(name, **where)
+
+
 def build(
     around: Surroundings,
     drawn: Drawn,
@@ -830,7 +851,7 @@ def build(
         else page,
         name_change=name_change,
         backend_change=change(BACKEND)[0],
-        backend_href=page,
+        backend_href=backend_edits(around, drawn, pool) or page,
         change="draft"
         if around.next and (draft is not None or draft_removes)
         else "changed"

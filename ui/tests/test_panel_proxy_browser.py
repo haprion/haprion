@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 from haprion_ui import db
 from tests.panel_world import RESTRICTED, Cluster, document
@@ -450,6 +451,15 @@ class ToTheEditorAndBack(ProxyBrowserCase):
         page.fill("[name=servers]", "192.0.2.30:8080")
         press("save", "[data-panel-row=app-copy]")
         self.assertEqual(page.url, there.replace("app-20", "app-copy"))
+
+    def test_a_backend_in_the_rack_opens_at_its_servers(self) -> None:
+        page = self.open("/panel?q=app-20")
+        there = page.url
+        self.followed(page, self.part(page, "backend").click, "#object-form")
+        self.assertEqual(page.evaluate("document.activeElement.name"), "servers")
+        self.assertEqual(page.locator(".panel-open [aria-current]").count(), 1)
+        self.followed(page, lambda: page.locator(".back-button").first.click())
+        self.assertEqual(urlsplit(page.url).path, urlsplit(there).path)
 
     def test_from_now_a_save_leads_to_next_and_going_back_to_now(self) -> None:
         page = self.opened("now")

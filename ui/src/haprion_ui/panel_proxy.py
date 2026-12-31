@@ -32,6 +32,7 @@ from haprion_ui.panel_rows import (
     Module,
     Row,
     Surroundings,
+    backend_edits,
     differences,
     digest,
     module,
@@ -411,9 +412,8 @@ def _branches(
 ) -> tuple[Branch, ...]:
     form, name = drawn.form or {}, row.name
     site = _text(form, "protocol") in SITES
-    written = bool(form.get("handwritten_pool"))
     #
-    # The form holds the newest settings: a route or a backend that only what runs has is not in it.
+    # The form holds the newest settings: a route that only what runs has is not in it.
     #
     newest = drawn.versions.edited
     edited = (around.form(newest) if newest is not None and newest.readable else None) or {}
@@ -427,8 +427,6 @@ def _branches(
     for match, where in order:
         key = (match, where)
         pool, location, summary = routes.own[key]
-        prefix = keys.get(pool)
-        field = "servers" if prefix == "0" else f"pool-{prefix}-servers"
         group = "route:/" if key == DEFAULT else f"route:{match}:{where}"
         said = where if site else "everything"
         if site and key == DEFAULT and len(order) > 1:
@@ -436,7 +434,7 @@ def _branches(
         found.append(
             Branch(
                 group=group if site else "",
-                pool=prefix or "",
+                pool=keys.get(pool, ""),
                 path=said,
                 exact=match == "exact" and ("prefix", where) in routes.own,
                 title=f"{where} · {summary}"
@@ -449,9 +447,7 @@ def _branches(
                 href=around.edits(name, **({"open": group} if key in there else {}))
                 if drawn.editing and site
                 else "",
-                backend_href=around.edits(name, **({"focus": field} if prefix else {}))
-                if drawn.editing and pool and not written
-                else "",
+                backend_href=backend_edits(around, drawn, pool) if pool else "",
                 lights=Lights(tuple(lamp for lamp in row.lamps if lamp.pool == pool), MOST_LAMPS),
                 change=routes.change(key),
                 backend_change=pools.change(pool) if pool else "",

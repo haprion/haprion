@@ -771,6 +771,53 @@ class OneProxyOpen(PanelTestCase):
             },
         )
 
+    def test_a_backend_in_a_row_leads_to_its_servers(self) -> None:
+        """By the rule of the cable, and to the proxy where nothing can be changed."""
+
+        def leads(html: str) -> tuple[str, dict[str, str]]:
+            row = html.partition('data-panel-row="shop"')[2]
+            found = re.search(r'data-panel-part="backend"[^>]* href="([^"]+)"', row)
+            address = urlsplit(unescape(found.group(1) if found else ""))
+            asked = dict(parse_qsl(address.query))
+            return address.path, {key: asked[key] for key in ("focus", "open") if key in asked}
+
+        def rack(**how: Any) -> tuple[str, dict[str, str]]:
+            return leads(str(self.open(**how).get("/panel").text))
+
+        def pool(name: str, last: int) -> str:
+            return (
+                f"  {name}: {{balance: roundrobin, health: {{type: tcp}}, "
+                f"servers: [{{host: 192.0.2.{last}, port: 80}}]}}\n"
+            )
+
+        editor = "/proxies/alpha/shop/edit"
+        whole = (
+            "schema: 1\nname: shop\nhostnames: [shop.example.com]\n"
+            "listen: {protocol: https, certificate: wildcard}\nroutes:\n"
+        )
+        several = f"backends:\n{pool('b', 41)}{pool('shop', 40)}"
+        away = "- {path: /, redirect: {location: 'https://new.example.com/', status: 301}}\n"
+        self.assertEqual(rack(), (editor, {"focus": "servers"}))
+        for how in ({"role": "reader"}, {"writes": False}):
+            self.assertEqual(rack(**how), ("/panel/alpha/shop", {}))
+        for document_, asked in (
+            (
+                f"{whole}- {{path: /b, backend: b}}\n- {{path: /, backend: shop}}\n{several}",
+                "focus",
+            ),
+            (f"{whole}{away}", "open"),
+        ):
+            with self.subTest(asked=asked):
+                self.alpha.versions[6]["shop"] = document_
+                where = {"focus": "servers"} if asked == "focus" else {"open": "route:/"}
+                self.assertEqual(rack(), (editor, where))
+        # What runs has a backend that the newest settings have not.
+        self.alpha.versions[6]["shop"] = (
+            f"{whole}- {{path: /, backend: b}}\nbackends:\n{pool('b', 41)}"
+        )
+        self.alpha.save("shop", document("shop"))
+        self.assertEqual(rack(), (editor, {}))
+
     def test_the_way_back_has_the_rack_s_filter_and_place(self) -> None:
         html = self.proxy(query="?time=next&q=sho&with=open&page-alpha=2")
         link = re.search(r'class="back-button[^"]*" href="([^"]+)"', html)

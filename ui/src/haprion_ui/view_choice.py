@@ -100,12 +100,6 @@ def home(request: Request) -> str:
     return "/panel" if chosen(request) == PANEL else "/"
 
 
-def typed(request: Request) -> bool:
-    """Whether the bare address was typed or is a bookmark: a link in Haprion leads where it says."""
-
-    return not request.query_params and request.headers.get("sec-fetch-site") == "none"
-
-
 def classic_of(asked: panel.Asked) -> str:
     """The classic page of what the panel shows: the open proxy's own, or the dashboard."""
 

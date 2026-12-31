@@ -66,7 +66,10 @@ class FrameBrowser(PanelBrowserCase):
             page.select_option("dialog [data-tls-versions]", "tls12")
             self.assertFalse(suite.is_enabled())
             self.assertEqual(page.evaluate(loaded), 1)
+            # What is written is not lost to a key.
             page.keyboard.press("Escape")
+            self.assertTrue(page.is_visible("dialog[open] [data-tls-versions]"))
+            page.click(".frame-drawer [data-close]")
         page.click("text=settings/new-user")
         page.wait_for_selector("dialog[open] [name=repeat_password]")
         page.fill("dialog [name=new_password]", "one long password")

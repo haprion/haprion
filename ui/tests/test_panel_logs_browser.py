@@ -80,5 +80,5 @@ class PanelLogsBrowser(PanelBrowserCase):
         self.assertIn("shop", page.inner_text("dialog[open]"))
         page.keyboard.press("Escape")
         page.wait_for_selector(".notice-done [data-drawer]:focus")
-        page.click('.notice-done a[href="/panel/alpha/shop"]')
+        page.click('.notice-done a[href="/panel/alpha/shop?time=next"]')
         page.wait_for_selector('[data-panel-row="shop"]')

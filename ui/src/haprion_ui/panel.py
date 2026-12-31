@@ -553,6 +553,12 @@ def rack(
     renamed = {row.replaces: row.object_id for row in saved if row.replaces and not row.deleted}
     linked = {*newest, *tops}
     words = _words_of("" if asked.proxy else asked.text)
+    #
+    # A cluster is named whole (`cluster:alpha`), and the other racks then find nothing.
+    #
+    named = {word for word in words if word.startswith("cluster:")}
+    here = named <= {f"cluster:{reading.cluster.casefold()}"}
+    words = tuple(word for word in words if word not in named)
     filters = frozenset[str]() if asked.proxy else asked.chosen
 
     def marks(view: ObjectView) -> tuple[Mark, ...]:
@@ -640,7 +646,7 @@ def rack(
     matching: list[tuple[str, str, Callable[[], Drawing]]] = []
     for entry in entries:
         why = _found(words, entry.view, around.facts(entry.view)) if words else ""
-        if why is None or (filters and not chosen(entry)):
+        if not here or why is None or (filters and not chosen(entry)):
             continue
         matching.append(
             (
@@ -663,8 +669,10 @@ def rack(
         #
         # Nothing here has judged it, so only trouble finds it among the filters.
         #
-        if all(word in said for word in words) and (
-            not filters or (filters == {TROUBLE} and row.marks)
+        if (
+            here
+            and all(word in said for word in words)
+            and (not filters or (filters == {TROUBLE} and row.marks))
         ):
             matching.append((row.tape.casefold(), row.name, partial(Drawing, row)))
     matching.sort(key=lambda one: one[:2])

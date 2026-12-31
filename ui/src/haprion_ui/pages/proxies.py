@@ -754,10 +754,11 @@ def proxy_overview(request: Request) -> Response:
     if view_choice.drawn(request) == view_choice.PANEL:
         #
         # The list is the panel. What the network page counts is asked for by
-        # name, and is a word the panel's filter knows (`vip:main`).
+        # name in one cluster, in words the panel's filter knows (`vip:main`).
         #
         used = proxies.used_asked(request.query_params, listed_clusters(request, config))
-        there = f"/panel?{urlencode({'q': f'{used.kind}:{used.value}'})}" if used else "/panel"
+        words = f"cluster:{used.cluster} {used.kind}:{used.value}" if used else ""
+        there = f"/panel?{urlencode({'q': words})}" if used else "/panel"
         return RedirectResponse(there, status_code=303)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
     listing = _proxy_listing(request)

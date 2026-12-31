@@ -7,6 +7,7 @@
   const close = drawer.querySelector("[data-close]");
   const channel = window.haproxyUi.channel();
   let opener;
+  let written = false;
 
   //
   // A page's own scripts come with it, once each. Its form is put in after
@@ -32,6 +33,7 @@
   const put = (children, from) => {
     if (!content.contains(from)) opener = from;
     content.replaceChildren(...children);
+    written = false;
     if (!drawer.open) drawer.show();
     drawer.scrollTop = 0;
     content.dispatchEvent(new CustomEvent(window.haproxyUi.REDRAWN, { bubbles: true }));
@@ -105,15 +107,17 @@
 
   content.addEventListener("click", (event) => {
     const link = event.target.closest("a[href]:not([data-drawer], [download], [target])");
-    if (!link) return;
+    if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     // Cancel leaves what was opened here, and the page it was opened from is still there.
     const stay = link.textContent.trim() === "Cancel" || link.pathname + link.search === location.pathname + location.search;
     if (stay) event.preventDefault();
     drawer.close();
   });
   close.addEventListener("click", () => drawer.close());
+  // What is written here is left by Close or Cancel, never by a key that also shuts a list or a question.
+  content.addEventListener("input", () => { written = true; });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && drawer.open) drawer.close();
+    if (event.key === "Escape" && drawer.open && !document.querySelector("dialog:modal") && !written) drawer.close();
   });
   drawer.addEventListener("close", () => {
     channel.cancel();

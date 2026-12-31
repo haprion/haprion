@@ -98,9 +98,11 @@ class WhatTheDashboardHas(PanelTestCase):
         found = client.get("/proxies?cluster=alpha&group=office").text
         self.assertEqual(set(self.rows(found)), {"docs"})
         self.assertEqual(
-            set(self.rows(client.get("/panel?q=vip:main").text)), {"docs", "old", "shop"}
+            set(self.rows(client.get("/panel?q=cluster:alpha vip:main").text)),
+            {"docs", "old", "shop"},
         )
         self.assertEqual(set(self.rows(client.get("/panel?q=vip:mai").text)), set())
+        self.assertEqual(set(self.rows(client.get("/panel?q=cluster:beta vip:main").text)), set())
 
     def test_the_review_is_under_the_racks(self) -> None:
         html = self.main(self.chosen(), "/panel")

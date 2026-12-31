@@ -165,7 +165,7 @@ class PanelLogs(PanelTestCase):
             },
         )
         self.assertIn('href="/changes?cluster=alpha" data-drawer>Review', saved.text)
-        self.assertIn('href="/panel/alpha/shop"', saved.text)
+        self.assertIn('href="/panel/alpha/shop?time=next"', saved.text)
         self.assertIn("shop", client.get("/changes?cluster=alpha").text)
 
     def test_exception_actions(self) -> None:

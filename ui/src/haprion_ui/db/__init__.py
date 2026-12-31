@@ -477,6 +477,7 @@ __all__ = [
     "HOURLY_FROM",
     "JOB_CHANNEL",
     "JOB_EVENTS",
+    "IN_USE",
     "MAX_VERSION",
     "MAX_VERSION_ERROR",
     "NEWEST_LISTING",

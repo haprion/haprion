@@ -411,7 +411,21 @@ def _words_of(text: str) -> tuple[str, ...]:
     return tuple(text.casefold().split())
 
 
-def _found(words: Sequence[str], view: ObjectView, known: Facts | None) -> str | None:
+def _uses(view: ObjectView) -> dict[str, str]:
+    """What it uses, by the whole name: the network page asks so (`vip:main`)."""
+
+    uses = {f"group:{group}": f"group {group}" for group in view.groups or ()}
+    if view.addresses is not None:
+        uses[f"vip:{view.addresses.vip_name}"] = f"VIP {view.addresses.vip_name}"
+        if view.addresses.source is not None:
+            address = view.addresses.source.address
+            uses[f"source:{address}"] = f"source {address}"
+    return {name.casefold(): said for name, said in uses.items()}
+
+
+def _found(
+    words: Sequence[str], view: ObjectView, known: Facts | None, published: ObjectView | None
+) -> str | None:
     """Where the row was found: empty when it shows it itself, None when it is not a match.
 
     Every word must be found somewhere; the first one the row does not show is
@@ -426,15 +440,11 @@ def _found(words: Sequence[str], view: ObjectView, known: Facts | None) -> str |
         *(known.terms if known else ((view.name, view.name),)),
     ]
     #
-    # What it uses, by the whole name: the network page asks so (`vip:main`).
+    # A change that is not published yet may take away what is used until it
+    # is, and the network page still counts it.
     #
-    uses = {f"group:{group}": f"group {group}" for group in view.groups or ()}
-    if view.addresses is not None:
-        uses[f"vip:{view.addresses.vip_name}"] = f"VIP {view.addresses.vip_name}"
-        if view.addresses.source is not None:
-            address = view.addresses.source.address
-            uses[f"source:{address}"] = f"source {address}"
-    uses = {name.casefold(): said for name, said in uses.items()}
+    before = _uses(published) if published else {}
+    uses = {name: said + ", published" for name, said in before.items()} | _uses(view)
     why = ""
     for word in words:
         said = uses.get(word) or next((say for text, say in terms if word in text.casefold()), None)
@@ -645,7 +655,10 @@ def rack(
     by_hand = [proxy for proxy in reading.by_hand if alone is None or proxy.name == alone]
     matching: list[tuple[str, str, Callable[[], Drawing]]] = []
     for entry in entries:
-        why = _found(words, entry.view, around.facts(entry.view)) if words else ""
+        why: str | None = ""
+        if words:
+            published = entry.coming if following else None
+            why = _found(words, entry.view, around.facts(entry.view), published)
         if not here or why is None or (filters and not chosen(entry)):
             continue
         matching.append(

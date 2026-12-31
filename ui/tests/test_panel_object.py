@@ -103,6 +103,12 @@ class WhatTheDashboardHas(PanelTestCase):
         self.alpha.publish("anna", fresh=document("fresh", extra=RESTRICTED))
         found = client.get("/proxies?cluster=alpha&group=office").text
         self.assertEqual(set(self.rows(found)), {"docs", "fresh"})
+        # A change that takes the group away does not until it is published.
+        self.alpha.save("fresh", document("fresh"), stage=db.DRAFT)
+        rows = self.rows(client.get("/proxies?cluster=alpha&group=office").text)
+        self.assertEqual(set(rows), {"docs", "fresh"})
+        self.assertIn("group office, published", rows["fresh"])
+        self.assertEqual(set(self.rows(client.get("/panel?q=group:office").text)), {"docs"})
         self.assertEqual(
             set(self.rows(client.get("/panel?q=cluster:alpha vip:main").text)),
             {"docs", "old", "shop"},

@@ -397,7 +397,7 @@ the proxy.
 **Finding something.** The nine windows at the top gather the same things as *Needs attention* and light up when there
 is something to do. Below them you can filter by name, address, certificate or group, and by what is in trouble, not
 running yet, open to everyone or without a WAF. `cluster:`, `vip:`, `source:` and `group:` before a name find only
-what uses it, as in `cluster:alpha vip:main`.
+what uses it, as in `cluster:alpha vip:main`. In *Next* that includes a proxy whose unpublished change takes it away.
 
 **One proxy.** Its name opens it at full length: what it answers to, each protection with its values, every route and
 the servers behind it. *Test a path* says which rule or route a path meets, in the settings that are drawn.

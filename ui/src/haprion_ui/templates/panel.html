@@ -20,7 +20,7 @@
 </div>
 {% endmacro %}
 {% block content %}
-<div class="patch-panel" data-panel="{{ asked.time }}"{% if asked.proxy %} data-open="{{ asked.proxy | join('/') }}"{% endif %}{% if refresh_seconds %} data-seconds="{{ refresh_seconds }}"{% endif %}>
+<div class="patch-panel" data-place="Panel" data-panel="{{ asked.time }}"{% if asked.proxy %} data-open="{{ asked.proxy | join('/') }}"{% endif %}{% if refresh_seconds %} data-seconds="{{ refresh_seconds }}"{% endif %}>
   <form id="panel-controls" class="panel-controls" method="get" action="{% block here %}/panel{% endblock %}" autocomplete="off" data-panel-controls>
     {# The first button is the one Enter presses: it asks for what is written, and leaves Now or Next as it is. #}
     <button class="visually-hidden" type="submit" tabindex="-1" aria-hidden="true">Filter</button>

@@ -1,5 +1,7 @@
 """The panel frame at the widths it serves."""
 
+from typing import Any
+
 from tests.panel_world import document
 from tests.test_panel_browser import SITE, PanelBrowserCase
 
@@ -78,6 +80,35 @@ class FrameBrowser(PanelBrowserCase):
             page.evaluate("document.querySelector('dialog [name=repeat_password]').validity.valid")
         )
         self.assertEqual(page.url, SITE + "/settings?place=access")
+
+    def late(self, *, closed: bool) -> tuple[list[str], str]:
+        """What the drawer shows when an earlier page's script comes, and what it showed before."""
+
+        page = self.open()
+        held: list[Any] = []
+        page.route("**/static/tls-profile-form*", lambda route: held.append(route))
+        page.evaluate(
+            """const link=document.createElement('a');link.dataset.drawer='';
+            link.href='/settings/tls-profiles/new';link.textContent='late';
+            document.querySelector('main').append(link);"""
+        )
+        with page.expect_request("**/static/tls-profile-form*"):
+            page.click("text=late")
+        page.click(".app-header [data-drawer]")
+        heading = page.locator("dialog[open] h1")
+        said = heading.inner_text()
+        if closed:
+            page.click(".frame-drawer [data-close]")
+        with page.expect_response("**/static/tls-profile-form*"):
+            self._answer(held[0])
+        page.wait_for_timeout(300)
+        return heading.all_inner_texts(), said
+
+    def test_a_page_that_is_late_does_not_come_back(self) -> None:
+        shown, said = self.late(closed=False)
+        self.assertEqual(shown, [said])
+        shown, _ = self.late(closed=True)
+        self.assertEqual(shown, [])
 
     def test_answered_page_is_never_reloaded(self) -> None:
         page = self.window(width=1100)

@@ -644,16 +644,18 @@ class EveryClickableRowIsFollowed(unittest.TestCase):
         pointed = set(re.findall(r"\.([\w-]+) tr\[data-href\]", styles))
         pointed |= set(re.findall(r"\.([\w-]+) \{ cursor: pointer; \}", styles))
         tables = 0
-        for template in sorted(self.TEMPLATES.glob("*.html")):
-            text = template.read_text()
-            if "/certificates.js" in text:
+        texts = {page.name: page.read_text() for page in sorted(self.TEMPLATES.glob("*.html"))}
+        for name, text in texts.items():
+            # A part of a page has the scripts of the page it is in.
+            pages = [page for page in texts.values() if f'include "{name}"' in page]
+            if any("/certificates.js" in page for page in (text, *pages)):
                 continue
             for match in re.finditer(r'<table class="([^"]+)"(.*?)</table>', text, re.S):
                 if "data-href" not in match.group(2):
                     continue
                 tables += 1
                 classes = set(match.group(1).split())
-                with self.subTest(template=template.name, table=match.group(1)):
+                with self.subTest(template=name, table=match.group(1)):
                     self.assertTrue("/proxy-rows.js" in text, "page does not load proxy-rows.js")
                     self.assertTrue(classes & followed, "not in proxy-rows.js")
                     rows = set(re.findall(r'<tr[^>]*? class="([\w-]+)', match.group(2)))

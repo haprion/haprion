@@ -123,7 +123,17 @@
     const link = event.target.closest("a[data-panel-link], a[data-view]");
     if (!link) return;
     if (link.dataset.view) write(SHOWN, link.dataset.view === "panel" ? (narrow ? "anyway" : "yes") : "");
-    if (!link.dataset.panelLink) return;
+    if (!link.dataset.panelLink) {
+      // The same page in the other view: as it is now, with a filter that was set after it was drawn.
+      const there = new URL(link.href);
+      const page = new URL(there.searchParams.get("to") || "/", location.origin);
+      if (answered || page.pathname !== location.pathname) return;
+      page.search = location.search;
+      page.searchParams.delete("narrow");
+      there.searchParams.set("to", page.pathname + page.search);
+      link.href = there;
+      return;
+    }
     const there = resumed(link.dataset.panelLink);
     link.href = link.dataset.view ? `/view/panel?${new URLSearchParams({ to: there })}` : there;
   };

@@ -64,15 +64,19 @@
   const alike = (scope, name, value) =>
     Array.from(scope.querySelectorAll(FIELDS)).filter((other) => other.name === name && chosenBy(other) === value);
 
+  // What is redrawn as one: the page, or the drawer beside it.
+  const REGION = "main, [data-drawer-content]";
+  const page = () => document.querySelector("main");
+
   const place = (field) => {
-    const main = document.querySelector("main");
+    const region = field.closest(REGION);
     const form = field.form || field.closest("form");
-    const scope = form || main;
+    const scope = form || region;
     const value = chosenBy(field);
     const index = scope ? alike(scope, field.name, value).indexOf(field) : -1;
     if (!form) return JSON.stringify([null, 0, field.name, value, index]);
     const id = identity(form);
-    const twins = main ? Array.from(main.querySelectorAll("form")).filter((other) => identity(other) === id) : [];
+    const twins = region ? Array.from(region.querySelectorAll("form")).filter((other) => identity(other) === id) : [];
     return JSON.stringify([id, twins.indexOf(form), field.name, value, index]);
   };
 
@@ -86,15 +90,15 @@
 
   const remember = (event) => {
     const field = event.target;
-    if (!field.matches || !field.matches(FIELDS) || !field.name || !field.closest("main")) return;
+    if (!field.matches || !field.matches(FIELDS) || !field.name || !field.closest(REGION)) return;
     touched.add(place(field));
   };
   document.addEventListener("input", remember);
   document.addEventListener("change", remember);
 
-  const typing = () => {
+  const typing = (here) => {
     const active = document.activeElement;
-    return Boolean(active && active.matches && active.matches(FIELDS) && active.closest("main"));
+    return Boolean(active && active.matches && active.matches(FIELDS) && here && here.contains(active));
   };
 
   //
@@ -191,20 +195,38 @@
   // close it under the reader, so the swap waits for it as it waits for a
   // field.
   //
-  const deciding = () => Boolean(document.querySelector("main dialog[open]"));
+  const deciding = (here) => Boolean(here && here.querySelector("dialog[open]"));
 
   //
   // A request the page's own script has in flight marks its form
   // `aria-busy`: its answer is written into elements this swap would replace
   // (review 26-12-03, N1), so the swap waits for it as for a field.
   //
-  const busy = () => Boolean(document.querySelector('main [aria-busy="true"]'));
+  const busy = (here) => Boolean(here && here.querySelector('[aria-busy="true"]'));
 
-  const settled = () =>
+  const inUse = (here) => typing(here) || deciding(here) || busy(here);
+  const settled = (region) =>
     new Promise((resolve) => {
-      const check = () => (typing() || deciding() || busy() ? window.setTimeout(check, WAIT) : resolve());
+      const check = () => (inUse(region()) ? window.setTimeout(check, WAIT) : resolve());
       check();
     });
+
+  //
+  // `put` swaps the new content in and returns where it then is; what the
+  // reader did in the old goes with it.
+  //
+  const renew = (here, fresh, put) => {
+    fresh.querySelectorAll("script").forEach((script) => script.remove());
+    carry(here, fresh);
+    const files = held(here, fresh);
+    const focused = focusOf(here);
+    const there = put();
+    files.forEach(([field, twin]) => {
+      field.disabled = twin.disabled;
+      twin.replaceWith(field);
+    });
+    focused?.(there)?.focus({ preventScroll: true });
+  };
 
   //
   // A manager out of reach for a moment - the web restarting under an update,
@@ -263,7 +285,7 @@
   // reached it resolves once it can.
   //
   const attempt = () =>
-    settled()
+    settled(page)
       .then(() =>
         //
         // No answer, one that breaks while it is read - the web restarting in
@@ -285,10 +307,10 @@
         // its way. That answer is then older than what they are doing, so it
         // is dropped and the page asked again once they are done.
         //
-        if (typing() || deciding() || busy()) return attempt();
+        if (inUse(page())) return attempt();
         const parsed = response.page();
         const fresh = parsed.querySelector("main");
-        const here = document.querySelector("main");
+        const here = page();
         if (!fresh || !here || parsed.title !== document.title) throw new Error("shape");
         //
         // The answer comes from another release than the page on the screen:
@@ -297,19 +319,13 @@
         // brings both (review 26-12-03, U7).
         //
         if (parsed.documentElement.dataset.asset !== document.documentElement.dataset.asset) throw new Error("release");
-        fresh.querySelectorAll("script").forEach((script) => script.remove());
-        carry(here, fresh);
-        const files = held(here, fresh);
-        const focused = focusOf(here);
         const scrolled = window.scrollY;
-        here.replaceWith(fresh);
-        updateChanges(parsed);
-        files.forEach(([field, twin]) => {
-          field.disabled = twin.disabled;
-          twin.replaceWith(field);
+        renew(here, fresh, () => {
+          here.replaceWith(fresh);
+          return fresh;
         });
+        updateChanges(parsed);
         if (window.scrollY !== scrolled) window.scrollTo(0, scrolled);
-        focused?.(fresh)?.focus({ preventScroll: true });
         //
         // The head is not swapped, but its marker says whether the page is
         // still moving, and it should say what the new content says.
@@ -344,8 +360,6 @@
         });
       });
 
-  window.haproxyUi = Object.assign(window.haproxyUi || {}, { redraw, REDRAWN, focusOf, answered: heard, stale, updateChanges });
-
   //
   // A page that should keep itself current says how often in its head, as
   // `<meta name="haproxy-live" content="seconds">`, and the page that comes
@@ -358,6 +372,21 @@
     const seconds = marker ? Number(marker.content) : 0;
     return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
   };
+
+  window.haproxyUi = Object.assign(window.haproxyUi || {}, {
+    redraw,
+    REDRAWN,
+    focusOf,
+    answered: heard,
+    stale,
+    updateChanges,
+    // For the drawer, which follows its page as this follows the one behind it.
+    every,
+    inUse,
+    settled,
+    renew,
+    UNREACHABLE,
+  });
 
   const follow = (delay) => {
     if (!delay) return;

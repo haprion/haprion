@@ -2,6 +2,7 @@
 
 from unittest import mock
 
+from haprion_ui import jobs
 from tests.test_external_certificates import DEVICE
 from tests.test_panel_browser import SITE, PanelBrowserCase
 from tests.test_panel_certificates import inventory
@@ -101,6 +102,53 @@ class CertificateDrawer(PanelBrowserCase):
         page.wait_for_url("**/certificates/receivers")
         page.click('main a[href*="/receivers/key?"]')
         self.drawer.locator("textarea[name=public_key]").fill("alpha")
+
+    def test_a_form_waits_for_the_job_and_keeps_what_was_written(self) -> None:
+        page = self.page
+        running = mock.patch(
+            "haprion_ui.jobs.certificate_in_flight",
+            return_value=jobs.InFlight("Issuing certificate"),
+        )
+        running.start()
+        self.addCleanup(mock.patch.stopall)
+        self.enterContext(
+            mock.patch(
+                "haprion_ui.pages.certificates.read_dns_public_key",
+                return_value=mock.Mock(key_id="alpha"),
+            )
+        )
+        page.click('main a[href="/certificates/import"]')
+        button = self.drawer.locator("button.deploy-button")
+        button.wait_for()
+        self.assertTrue(button.is_disabled())
+        chosen = self.drawer.locator("input[type=file]:enabled").first
+        chosen.set_input_files({"name": "shop.pfx", "mimeType": "x", "buffer": b"abc"})
+        self.drawer.locator("input[name=name]").fill("shop.example.net")
+        running.stop()
+        page.evaluate("document.activeElement.blur()")
+        page.wait_for_selector(".frame-drawer button.deploy-button:enabled")
+        self.assertEqual(self.drawer.locator("input[name=name]").input_value(), "shop.example.net")
+        self.assertEqual(chosen.evaluate("field => field.files[0].name"), "shop.pfx")
+        self.assertEqual(page.url, SITE + "/certificates")
+
+    def test_a_closed_drawer_is_no_longer_followed(self) -> None:
+        with mock.patch(
+            "haprion_ui.jobs.certificate_in_flight",
+            return_value=jobs.InFlight("Issuing certificate"),
+        ):
+            self.page.click('main a[href="/certificates/new"]')
+            self.drawer.locator("h1").wait_for()
+            self.drawer.locator("[data-close]").click()
+            self.page.wait_for_timeout(3500)
+        self.assertEqual(self.page.locator(".frame-drawer h1").count(), 0)
+
+    def test_the_other_view_has_the_filter_that_was_chosen_here(self) -> None:
+        page = self.page
+        page.click('a[href="?view=clusters"]')
+        page.wait_for_url("**/certificates?view=clusters")
+        page.click(".view-button")
+        page.wait_for_url("**/certificates?view=clusters")
+        page.wait_for_selector("html:not([data-view])")
 
     def test_export(self) -> None:
         self.page.click(f'main a[href$="open={DEVICE}"]')

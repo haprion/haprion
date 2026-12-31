@@ -1,0 +1,5 @@
+{# Who else a saved change reaches, a line each under its row. #}
+{% from "_network-change.html" import network_change %}
+{% from "_name-takeover.html" import name_takeover %}
+{% for takeover in row.takeovers %}<tr class="pending-detail"><td data-label="Change" colspan="4">{{ name_takeover(takeover, package.cluster) }}</td></tr>{% endfor %}
+{% for change in row.details %}<tr class="pending-detail"><td data-label="Change" colspan="4">{{ network_change(change, package.cluster) }}</td></tr>{% endfor %}

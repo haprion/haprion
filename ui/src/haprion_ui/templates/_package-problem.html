@@ -1,0 +1,2 @@
+{# Why a package cannot be published, and the pages where that is put right. #}
+<p class="preview-notice form-problem"><strong>{{ package.problem }}</strong>{% if role == 'admin' %}{% for row in package.rows if row.stale %}<a class="secondary-button" href="{{ row.link }}">Open {{ row.name }}</a>{% endfor %}{% endif %}{% if package.handwritten %}<a class="secondary-button" href="{{ package.handwritten }}">Handwritten changes</a>{% endif %}</p>

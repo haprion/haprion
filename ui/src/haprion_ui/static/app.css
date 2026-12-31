@@ -3689,6 +3689,14 @@ a.panel-box:hover { background: var(--tape-hover); }
 .change-group td a { min-height: 30px; padding: 4px 10px; }
 .change-group .draft-dot { display: inline-block; width: 12px; height: 12px; border: 2px dotted var(--muted); border-radius: 50%; }
 .change-group .status-dot { width: 12px; height: 12px; box-shadow: none; }
+.change-group header form, .change-group header .status-badge { margin-left: auto; }
+.change-group header button { min-width: 112px; min-height: 40px; font-size: 14px; }
+.change-group .node-table .pending-detail td { width: auto; padding-left: 17%; color: var(--muted); font-size: 13px; }
+.change-group details { margin-top: 4px; }
+.change-group details p { margin: 4px 0 0; }
+.form-grid.change-publish { display: flex; align-items: flex-end; gap: 10px; max-width: none; margin-top: 10px; padding: 0; }
+.change-publish label { flex: 1; min-width: 0; }
+.change-publish button { flex: none; width: auto; min-height: 41px; margin: 0; padding-inline: 14px; font-size: 14px; }
 
 /* The panel view's pages: the classic pages' own markup, drawn as racks. */
 :root[data-view="panel"] .page {

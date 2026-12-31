@@ -51,7 +51,7 @@
         <h2><a href="/#cluster-{{ rack.cluster }}">{{ rack.cluster }}</a></h2>
         <span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>
         {% for chip in rack.chips %}<span class="panel-chip is-{{ chip.tone }}"{% if chip.title %} title="{{ chip.title }}"{% endif %}>{{ chip.text }}</span>{% endfor %}
-        <span class="panel-rack-actions">{% if editable %}<a class="panel-button" href="/proxies/{{ rack.cluster }}/new?{{ {'back': asked.rack} | urlencode }}">New proxy</a>{% endif %}{% if rack.action %}<a class="panel-button{% if rack.action_due and editable %} is-due{% endif %}" href="{{ rack.action_href }}">{{ rack.action }}</a>{% endif %}</span>
+        <span class="panel-rack-actions">{% if editable %}<a class="panel-button" href="/proxies/{{ rack.cluster }}/new?{{ {'back': asked.rack} | urlencode }}">New proxy</a>{% endif %}{% if rack.action %}<a class="panel-button{% if rack.action_due and editable %} is-due{% endif %}" href="{{ rack.action_href }}" data-drawer>{{ rack.action }}</a>{% endif %}</span>
       </header>
       {% block columns scoped %}<div class="panel-row panel-columns">
         <div class="panel-left"></div>

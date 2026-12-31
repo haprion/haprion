@@ -59,6 +59,7 @@ from haprion_ui.access import (
 from haprion_ui.accounts import listed_accounts
 from haprion_ui.config import Config, cluster_id_of
 from haprion_ui.db import AuthenticatedSession
+from haprion_ui.own_pages import LONGEST
 from haprion_ui.pending import (
     held_server_counts,
     pending_count,
@@ -766,6 +767,7 @@ def publish_changes(
     expected_head: str = Form(default="", max_length=64),
     shown: str = Form(default="", alias="package", max_length=64),
     then: str = Form(default="", max_length=8),
+    return_to: str = Form(default="", max_length=LONGEST),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
     idempotency_key: str = Form(default="", max_length=64),
 ) -> Response:
@@ -773,7 +775,8 @@ def publish_changes(
 
     `then=deploy` is Publish & deploy, asked from the dashboard's dialog:
     the worker deploys the version it has just recorded, in the same job,
-    and the answer goes back to the dashboard, where the job is shown.
+    and the answer goes back to the dashboard, where the job is shown. The
+    panel view asks from any page and is led back to that one (`return_to`).
 
     The package is built again here rather than carried by the form, and
     the form carries back what it was shown: `expected_head`, the version
@@ -793,7 +796,8 @@ def publish_changes(
     if cluster not in listed_clusters(request, config):
         return PlainTextResponse("Not found", status_code=404)
     deploy = then == "deploy"
-    back = "/" if deploy else "/history"
+    asked_from = view_choice.way_back(request, return_to)
+    back = asked_from or ("/" if deploy else "/history")
     package = pending_package(request, config, cluster)
     if package.problem:
         return refusal_page(request, config, package.problem, back=back)
@@ -866,8 +870,8 @@ def publish_changes(
             },
         )
         connection.commit()
-    if deploy:
-        return RedirectResponse("/", status_code=303)
+    if deploy or asked_from:
+        return RedirectResponse(back, status_code=303)
     return RedirectResponse("/history?published=" + cluster, status_code=303)
 
 
@@ -1304,7 +1308,7 @@ def queue_operation(
     #
     network_action: str = Form(default="save", max_length=8),
     saved_revision: str = Form(default="", max_length=16),
-    return_to: str = Form(default="", max_length=64),
+    return_to: str = Form(default="", max_length=LONGEST),
     return_open: str = Form(default="", max_length=255),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
 ) -> Response:
@@ -1347,6 +1351,7 @@ def queue_operation(
     if owner is not None and not features.is_on(owner):
         return PlainTextResponse("Not found", status_code=404)
 
+    back = view_choice.way_back(request, return_to) or return_path_for(return_to, open=return_open)
     payload: dict[str, Any] = {}
     if operation in {"deploy", "cert_deploy"}:
         payload = job_payloads.deploy(
@@ -1509,7 +1514,7 @@ def queue_operation(
             REFUSED_FORMS.get(
                 operation, "The form was not accepted. Go back and check its fields."
             ),
-            back=return_path_for(return_to, open=return_open),
+            back=back,
         )
 
     with request.app.state.pool.connection() as connection:
@@ -1542,4 +1547,4 @@ def queue_operation(
     # the interface moved them to one that could. The page says it now, so
     # it can keep them.
     #
-    return RedirectResponse(return_path_for(return_to, open=return_open), status_code=303)
+    return RedirectResponse(back, status_code=303)

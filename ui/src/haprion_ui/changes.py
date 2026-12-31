@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import Request
 
-from haprion_ui import cluster_state, db, history, pending
+from haprion_ui import cluster_state, db, history, jobs, objects, pending, setting_changes
 from haprion_ui.config import Config
 from haprion_ui.editor_flow import proxy_path
 from haprion_ui.reading import (
@@ -44,11 +44,12 @@ class Work:
         return [layer for layer in self.layers if layer.stage == db.DRAFT]
 
     @property
-    def deploy(self) -> str:
+    def deploy(self) -> history.VersionView | None:
+        """The published version, while a node runs another."""
+
         published = next((v for v in self.versions if v.published), None)
-        if published and self.state and self.state.behind(published.expected_commit):
-            return published.version
-        return ""
+        behind = published and self.state and self.state.behind(published.expected_commit)
+        return published if behind else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,21 +135,64 @@ def summary(request: Request, readings: Readings | None = None) -> Summary:
         return Summary("not known")
 
 
-def details(request: Request, config: Config, work: Work) -> list[pending.PendingRow]:
-    rows = list(pending.pending_package(request, config, work.cluster).rows) if work.saved else []
-    published = objects_reading_of(work.row).names
+@dataclass(frozen=True, slots=True)
+class Line:
+    """One saved change or draft, and the settings that differ, in the form's words."""
+
+    row: pending.PendingRow
+    settings: tuple[setting_changes.Setting, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Group:
+    """One cluster in *Changes*: what waits, the publish that would carry it, and what runs."""
+
+    work: Work
+    lines: tuple[Line, ...]
+    package: pending.Package | None
+    running: jobs.InFlight | None
+
+
+def group(
+    request: Request, config: Config, work: Work, running: jobs.InFlight | None = None
+) -> Group:
+    package = pending.pending_package(request, config, work.cluster) if work.saved else None
+    published = {view.name: view.document for view in objects.cluster_object_views(work.row)}
+    saved = {layer.object_id: layer for layer in work.layers if layer.stage == db.SAVED}
+
+    def settings(layer: db.ProxyDraft, before: str | None) -> tuple[setting_changes.Setting, ...]:
+        if before is None or layer.deleted or before == layer.yaml:
+            return ()
+        return setting_changes.changed(before, layer.yaml, renamed=bool(layer.replaces))
+
+    def runs(layer: db.ProxyDraft) -> str | None:
+        return published.get(layer.replaces or layer.object_id) or published.get(layer.object_id)
+
+    lines = []
+    for row in package.rows if package else ():
+        layer = saved.get(row.name) if row.kind == "object" else None
+        lines.append(Line(row, settings(layer, runs(layer)) if layer else ()))
     for layer in work.drafts:
         name = layer.object_id
-        rows.append(
-            pending.PendingRow(
-                kind="draft",
-                name=name,
-                what=pending.object_description(layer, published),
-                updated_at=layer.updated_at,
-                updated_by=layer.updated_by,
-                stale=False,
-                link=proxy_path(work.cluster, name, "edit"),
-                read_link=proxy_path(work.cluster, name),
+        #
+        # Beside a saved change a draft is what comes after it.
+        #
+        under = saved.get(name)
+        before = under.yaml if under and not under.deleted else runs(layer)
+        lines.append(
+            Line(
+                pending.PendingRow(
+                    kind="draft",
+                    name=name,
+                    what=pending.object_description(layer, published),
+                    updated_at=layer.updated_at,
+                    updated_by=layer.updated_by,
+                    stale=False,
+                    link=proxy_path(work.cluster, name, "edit"),
+                    read_link=proxy_path(work.cluster, name),
+                ),
+                settings(layer, before),
             )
         )
-    return sorted(rows, key=lambda row: row.name.casefold())
+    lines.sort(key=lambda line: (line.row.name.casefold(), line.row.kind == "draft"))
+    return Group(work, tuple(lines), package, running)

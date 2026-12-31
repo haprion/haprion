@@ -222,12 +222,7 @@
             {% for row in package.rows %}<li><a class="proxy-link" href="{{ row.link }}"><strong>{{ row.name }}</strong></a><span>{{ row.what }}{% if row.newer_draft %} · newer draft not included{% endif %}</span></li>{% for takeover in row.takeovers %}<li class="publish-detail"><span>{{ name_takeover(takeover, cluster.cluster) }}</span></li>{% endfor %}{% for change in row.details %}<li class="publish-detail">{{ network_change(change, cluster.cluster) }}</li>{% endfor %}{% endfor %}
           </ul>
           <form method="post" action="/history/{{ cluster.cluster }}/publish" class="form-grid" data-keep="publish-{{ cluster.cluster }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="expected_head" value="{{ package.head }}">
-            <input type="hidden" name="package" value="{{ package.identity }}">
-            <input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">
-            <input type="hidden" name="then" value="deploy">
-            <label><span class="field-title">Comment</span><input name="comment" maxlength="4096" required value="{{ package.comment }}" placeholder="What these changes are for" data-select-on-focus></label>
+            {% with then = "deploy" %}{% include "_publish-fields.html" %}{% endwith %}
             <div class="form-actions"><button type="button" class="secondary-button" data-close-dialog>Close</button><button type="submit" class="primary-button">Publish &amp; deploy</button></div>
           </form>
         </div>

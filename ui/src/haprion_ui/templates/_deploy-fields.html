@@ -1,0 +1,2 @@
+{# A deploy of one version of one cluster, as every deploy button asks for it. #}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation" value="deploy"><input type="hidden" name="cluster" value="{{ deploy_cluster }}"><input type="hidden" name="expected_version" value="{{ deploy_version }}"><input type="hidden" name="idempotency_key" value="{{ new_request_key() }}">

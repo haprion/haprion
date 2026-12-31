@@ -26,6 +26,7 @@ from haprion_ui import (
     db,
     jobs,
     panel,
+    view_choice,
 )
 from haprion_ui.access import current_session
 from haprion_ui.config import Config
@@ -206,7 +207,8 @@ def _page_it_came_from(request: Request) -> str:
     """The page the request was sent from, when it is one of ours; else `/`.
 
     Its path, and of its query only the page of the panel it was opened from
-    (`?back=`, B641), which that page needs to lead back there.
+    (`?back=`, B641), which that page needs to lead back there. The panel
+    view's own pages keep all of it: the filter is part of the place (B642).
     """
 
     referer = urlsplit(request.headers.get("referer", ""))
@@ -215,6 +217,9 @@ def _page_it_came_from(request: Request) -> str:
     path = referer.path
     if not path.startswith("/") or path.startswith("//"):
         return "/"
+    there = view_choice.way_back(request, referer._replace(scheme="", netloc="").geturl())
+    if there is not None:
+        return there
     back = panel.back_to(dict(parse_qsl(referer.query)).get("back", ""))
     return path if back is None else f"{path}?{urlencode({'back': back.address})}"
 

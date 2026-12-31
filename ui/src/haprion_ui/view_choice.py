@@ -70,6 +70,18 @@ def settings_place(request: Request) -> str:
     return next((place for place, cards in PLACES.items() if part in cards), "nodes")
 
 
+def way_back(request: Request, asked: str) -> str | None:
+    """Where a form of the panel view was sent from, for its answer to lead back to (B642).
+
+    Only a page of this application, written anew from its parts. None in the
+    classic view, whose forms name their page (`views.return_path_for`).
+    """
+
+    if not asked.startswith("/") or drawn(request) != PANEL:
+        return None
+    return own_page(request, asked)
+
+
 def remember(response: Response, view: str, *, secure: bool) -> None:
     """Keep the choice; what is written is one of the two words here, never what the address said."""
 

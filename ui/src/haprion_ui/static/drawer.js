@@ -83,6 +83,13 @@
     }
   });
 
+  // What is asked for here is answered on the page behind, as its address is now.
+  content.addEventListener("submit", ({ target }) => {
+    target.querySelectorAll("input[data-return]").forEach((field) => {
+      field.value = location.pathname + location.search;
+    });
+  });
+
   content.addEventListener("click", (event) => {
     const link = event.target.closest("a[href]:not([data-drawer], [download], [target])");
     if (!link) return;

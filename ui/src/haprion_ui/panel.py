@@ -668,7 +668,7 @@ def rack(
     )
     version, source, source_title = _source(reading, served, latest, following=following)
     ended, ended_said = _ended(reading.recent)
-    deploy, deploy_title = _deploy(state)
+    deploy, deploy_title = deploy_said(state)
     action, action_href, due = _action(reading, latest, editable=editable, writes=writes)
     return Rack(
         cluster=reading.cluster,
@@ -812,7 +812,7 @@ def _chips(
     return tuple(chips)
 
 
-def _deploy(state: ClusterState | None) -> tuple[str, str]:
+def deploy_said(state: ClusterState | None) -> tuple[str, str]:
     """What a deploy would meet now, by its own rule; nothing where it just goes."""
 
     if state is None:
@@ -827,18 +827,22 @@ def _deploy(state: ClusterState | None) -> tuple[str, str]:
     return (outlook.warnings[0] if outlook.warnings else ""), " · ".join(outlook.warnings)
 
 
+def _changes(cluster: str) -> str:
+    return f"/changes?{urlencode({'cluster': cluster})}"
+
+
 def _action(
     reading: Reading, latest: VersionView | None, *, editable: bool, writes: bool
 ) -> tuple[str, str, bool]:
     """The one thing to do next, in the words of what goes out."""
 
     if reading.waiting:
-        return f"Review {reading.waiting}", "/history", True
+        return f"Review {reading.waiting}", _changes(reading.cluster), True
     if reading.cluster in jobs.in_flight(reading.recent, writes=writes):
         return "", "", False
     behind = reading.state is not None and reading.state.behind(reading.head)
     if editable and behind and latest is not None and latest.published:
-        return f"Deploy {latest.version}", f"/#cluster-{reading.cluster}", True
+        return f"Deploy {latest.version}", _changes(reading.cluster), True
     return "", "", False
 
 

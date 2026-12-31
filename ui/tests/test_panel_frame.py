@@ -154,11 +154,11 @@ class Frame(PanelTestCase):
                     "Draft",
                     "Network description",
                     "Logs",
-                    "/history#cluster-alpha",
-                    "Review 3",
+                    "3 saved · 1 draft",
                 ):
                     self.assertIn(part, html)
                 self.assertEqual("/docs/edit" in html, role == "admin")
                 self.assertIn("/proxies/alpha/shop", html)
         self.assertIn('id="cluster-alpha"', client.get("/history").text)
-        self.assertNotIn("data-drawer", self.open().get("/changes").text)
+        classic = self.open().get("/changes", follow_redirects=False)
+        self.assertEqual(classic.headers["location"], "/history")

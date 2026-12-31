@@ -214,17 +214,31 @@ def changes_page(request: Request) -> Response:
     session = current_session(request)
     if session is None:
         return RedirectResponse("/login", status_code=303)
+    if view_choice.drawn(request) != view_choice.PANEL:
+        return RedirectResponse("/history", status_code=303)
     readings = changes.read(request, config)
+    only = request.query_params.get("cluster", "")
+    if only and all(item.cluster != only for item in readings.work):
+        raise HTTPException(status_code=404)
+    with request.app.state.pool.connection() as connection:
+        running = jobs.in_flight(db.recent_jobs(connection), writes=config.management_writes)
     groups = [
-        (item, changes.details(request, config, item))
+        changes.group(request, config, item, running.get(item.cluster))
         for item in sorted(readings.work, key=lambda item: item.cluster.casefold())
-        if item.saved or item.drafts or item.deploy or not item.known
+        if only in ("", item.cluster)
+        and (item.saved or item.drafts or item.deploy or not item.known or item.cluster in running)
     ]
     return TEMPLATES.TemplateResponse(
         request,
         "changes.html",
         {
             "groups": groups,
+            "outlooks": {item.cluster: panel.deploy_said(item.state) for item in readings.work},
+            #
+            # Where a publish or a deploy leads back to. The drawer writes the
+            # page behind it here instead (drawer.js).
+            #
+            "here": own_page(request, f"{request.url.path}?{request.url.query}") or "/changes",
             "change_readings": readings,
             "username": session.username,
             "role": session.role,

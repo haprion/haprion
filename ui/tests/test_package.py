@@ -181,7 +181,10 @@ class VersionsPublishesWhatIsSaved(EditorTestCase):
         )
         for forged in ("%3Cb%3Eforged%3C%2Fb%3E", "nosuch", ""):
             with self.subTest(published=forged):
-                text = str(client.get(f"/history?published={forged}").text)
+                #
+                # The page itself: the button to the other view leads to the same address.
+                #
+                text = str(client.get(f"/history?published={forged}").text).partition("<main")[2]
                 self.assertNotIn("<strong>Publishing", text)
                 self.assertNotIn("forged", text)
 

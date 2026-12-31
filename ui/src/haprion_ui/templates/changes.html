@@ -1,32 +1,54 @@
 {% extends "layout.html" %}
+{# The panel view's own: in the classic one Versions has the same (B642). #}
+{% from "_busy.html" import busy_badge %}
 {% block title %}Changes · Haprion{% endblock %}
+{# On its own the page follows a job by itself; in the drawer the page behind does. #}
+{% block head_extra %}{% if groups | selectattr('running') | list %}<meta name="haproxy-live" content="5">{% endif %}{% endblock %}
+{% macro setting(one) %}{{ one.setting }}: {% if one.before %}{{ one.before }} → {% endif %}{{ one.after }}{% endmacro %}
 {% block content %}
 <section class="page-heading" data-place="Versions"><h1>Changes</h1><span>Everything that is not running yet</span></section>
-{% for work, rows in groups %}
-<section class="change-group">
+{% for group in groups %}
+{% set work, package = group.work, group.package %}
+{% set said, said_title = outlooks[work.cluster] %}
+<section class="change-group" aria-label="Changes on {{ work.cluster }}">
   <header>
     <h2>{{ work.cluster }}</h2>
     {% if not work.known %}<span>Changes not known</span>{% endif %}
-    {% if work.deploy %}<span>{{ work.deploy }} published, not deployed everywhere</span>{% endif %}
-    {% if work.saved or work.deploy %}
-    <a class="secondary-button{% if editable %} deploy-due{% endif %}" href="/history{% if first == 'panel' %}#cluster-{{ work.cluster }}{% endif %}">{% if work.saved %}Review {{ work.saved }}{% elif editable %}Deploy {{ work.deploy }}{% else %}Versions{% endif %}</a>
-    {% endif %}
+    {% if work.saved or work.drafts %}<span>{{ work.saved }} saved · {{ work.drafts | length }} draft</span>{% endif %}
+    {% if work.deploy %}<span>{{ work.deploy.version }} published, not deployed everywhere</span>{% endif %}
+    {% if said and (work.saved or work.deploy) %}<span class="warning-text" title="{{ said_title }}">{{ said }}</span>{% endif %}
+    {% if group.running %}{{ busy_badge(group.running) }}
+    {% elif editable and work.deploy %}<form method="post" action="/operations">{% with deploy_cluster = work.cluster, deploy_version = work.deploy.number %}{% include "_deploy-fields.html" %}{% endwith %}<input type="hidden" name="return_to" value="{{ here }}" data-return><button class="secondary-button{% if not work.saved %} deploy-due{% endif %}" type="submit">Deploy {{ work.deploy.version }}</button></form>{% endif %}
   </header>
-  {% if rows %}
+  {% if group.lines %}
   <table class="node-table">
     <thead><tr><th>Change</th><th>State</th><th>What</th><th><span class="visually-hidden">Open</span></th></tr></thead>
     <tbody>
-      {% for row in rows %}
+      {% for line in group.lines %}
+      {% set row = line.row %}
       {% set to = row.link if editable else row.read_link %}
-      <tr>
-        <td>{{ row.name }}</td>
+      <tr{% if row.stale %} class="pending-stale"{% endif %}>
+        <td title="{{ row.updated_by }} {{ row.updated_at | shown_at }}">{{ row.name }}</td>
         <td>{% if row.kind == 'draft' %}<span class="draft-dot"></span> Draft{% else %}<span class="status-dot status-warning"></span> Saved{% endif %}</td>
-        <td>{{ row.what }}</td>
+        <td>{% if line.settings and not row.stale %}{% if row.what != 'Changed' %}{{ row.what }}; {% endif %}{% for one in line.settings[:3] %}{{ setting(one) }}{% if not loop.last %}; {% endif %}{% endfor %}{% if row.newer_draft %} · newer draft not included{% endif %}{% if line.settings | length > 3 %}<details><summary>{{ line.settings | length - 3 }} more</summary>{% for one in line.settings[3:] %}<p>{{ setting(one) }}</p>{% endfor %}</details>{% endif %}{% else %}{% include "_pending-what.html" %}{% endif %}</td>
         <td>{% if to %}<a class="secondary-button" href="{{ to }}">Open</a>{% endif %}</td>
       </tr>
+      {% include "_pending-details.html" %}
       {% endfor %}
     </tbody>
   </table>
+  {% endif %}
+  {% if package and package.rows and not group.running %}
+  {% if package.problem %}{% include "_package-problem.html" %}
+  {% elif editable %}
+  <form method="post" action="/history/{{ work.cluster }}/publish" class="form-grid change-publish">
+    {% include "_publish-fields.html" %}
+    <input type="hidden" name="return_to" value="{{ here }}" data-return>
+    {% set count = package.rows | length %}
+    <button type="submit" class="secondary-button">Publish {{ count }} change{% if count != 1 %}s{% endif %}</button>
+    <button type="submit" name="then" value="deploy" class="primary-button">Publish &amp; deploy</button>
+  </form>
+  {% endif %}
   {% endif %}
 </section>
 {% else %}

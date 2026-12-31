@@ -1,0 +1,2 @@
+{#- What a saved change does, or that a publish has changed the same thing since. -#}
+{% if row.stale %}<span class="status-badge status-badge-critical">{% if row.moved %}Changed since it was saved{% else %}Saved against an older version{% endif %}</span>{% else %}{{ row.what }}{% endif %}{% if row.newer_draft %} · newer draft not included{% endif %}

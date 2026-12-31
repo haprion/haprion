@@ -359,8 +359,19 @@ class ViewCoverage(unittest.TestCase):
             for view, pages in (("classic", cls.classic), ("panel", cls.panel)):
                 client.cookies.set(view_choice.COOKIE, view, domain="manager.example.com", path="/")
                 answer = client.get(url, follow_redirects=False)
-                fixture.assertEqual(answer.status_code, 200, f"{view} {path}")
-                pages[path] = Main(url, answer.text)
+                if answer.status_code == 303:
+                    #
+                    # A page one view has and the other shows in another place:
+                    # the panel's place is held to all of it, and what is only
+                    # the panel's asks nothing of it.
+                    #
+                    there = client.get(answer.headers["location"], follow_redirects=False)
+                    fixture.assertEqual(there.status_code, 200, f"{view} {path}")
+                    shown = there.text if view == "panel" else "<main></main>"
+                else:
+                    fixture.assertEqual(answer.status_code, 200, f"{view} {path}")
+                    shown = answer.text
+                pages[path] = Main(url, shown)
                 fixture.assertTrue(pages[path].seen, f"{view} {path} has no main")
                 if (view, path) == ("panel", "/settings"):
                     #

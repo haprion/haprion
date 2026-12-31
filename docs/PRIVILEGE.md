@@ -107,7 +107,7 @@ the check and this text disagree, the check is right.
 |---|---|---|
 | web | jobs (inserts only through the queue's allowlist, plus an admin's answer to a held job); audit events (insert only); sessions; accounts (and deleting one); sign-in attempts and unlocks; drafts and cluster changes; DNS and NDES profiles (encrypted only); feature switches; API tokens; the sign-in provider and sign-ins in progress; the status endpoint's address list; acknowledgements on *Needs attention* and on the WAF review; the getting-started list | what it shows: the caches, metrics, traffic logs, WAF counts (not the raw matches), jobs, audit |
 | worker | a claimed job's state, lease and result; audit events; a renamed backend's alias; deleting a removed provider profile, path list or blocklist; holding the jobs queued before a boot (one function) | jobs, the claim pause, the version listing, the provider profiles it applies |
-| poller | the caches it fills from its helpers, the cluster list and its passes, metric samples, the nodes' events and their state, version diffs, the update check, the manager's certificates, the packages waiting in the repository, the search index | what it writes, except the nodes' events, plus the feature switches and the hourly metrics |
+| poller | the caches it fills from its helpers, the cluster list and its passes, metric samples, the nodes' events and their state, what each node last said it runs and those versions' proxies, version diffs, the update check, the manager's certificates, the packages waiting in the repository, the search index | what it writes, except the nodes' events, plus the feature switches and the hourly metrics |
 | collector | traffic-log rows and WAF matches (insert only) | nothing |
 
 Deleting is granted per table, so it is listed here exactly, by the tables' own names. The installation
@@ -118,7 +118,7 @@ to it.
 |---|---|
 | web | `api_token`, `app_user`, `attention_ack`, `cluster_change`, `getting_started`, `protection_review_ack`, `proxy_draft`, `status_access` |
 | worker | `blocklist`, `dns_provider_profile`, `ndes_provider_profile`, `path_list` |
-| poller | `blocklist_state`, `list_file`, `node_event_state`, `package_waiting`, `search_entry`, `vpatch_rule`, `vpatch_source_state` |
+| poller | `blocklist_state`, `list_file`, `node_event_state`, `node_last_status`, `package_waiting`, `search_entry`, `version_objects`, `vpatch_rule`, `vpatch_source_state` |
 | collector | nothing |
 
 No role may delete from the audit trail, the job queue, the sign-in attempts, metrics or traffic: those

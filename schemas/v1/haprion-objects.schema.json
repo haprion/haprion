@@ -148,6 +148,13 @@
                 },
                 "default": {
                   "type": "boolean"
+                },
+                "tls": {
+                  "description": "The VIP's own TLS policy, which counts for an object that names none (B641). Null where the VIP names none either. Absent from an older release.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "additionalProperties": false

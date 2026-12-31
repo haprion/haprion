@@ -14,7 +14,7 @@ from pathlib import Path
 
 from haprion import proxy_model
 
-FORM = Path(__file__).resolve().parents[1] / "ui/src/haprion_ui/templates/_object-form.html"
+FORM = Path(__file__).resolve().parents[1] / "ui/src/haprion_ui/templates/_form-health.html"
 
 
 class WhatACheckSends(unittest.TestCase):

@@ -39,6 +39,10 @@ class ObjectAddresses:
     vip_name: str
     vip_is_default: bool
     source: Address | None
+    #
+    # The VIP's own TLS policy, for an object that names none; empty for none.
+    #
+    vip_tls: str = ""
 
 
 def _text(value: Any) -> str:
@@ -63,6 +67,7 @@ def from_entry(vip: Any, source: Any) -> ObjectAddresses | None:
         vip_name=name,
         vip_is_default=default,
         source=found,
+        vip_tls=_text(vip.get("tls")),
     )
 
 

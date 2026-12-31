@@ -50,6 +50,8 @@ SAYS = {
         "blocklist_state": "caches it fills",
         "list_file": "caches it fills",
         "node_event_state": "the nodes' events",
+        "node_last_status": "what each node last said it runs",
+        "version_objects": "those versions' proxies",
         "package_waiting": "packages waiting",
         "search_entry": "search index",
         "vpatch_rule": "caches it fills",

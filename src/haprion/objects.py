@@ -154,7 +154,12 @@ def _addresses(
     try:
         vip = vip_of(proxy, network.vips, network.default_vip)
     except GeneratorError:
-        return {"name": name, "address": None, "default": default}, None
+        return {"name": name, "address": None, "default": default, "tls": None}, None
+    #
+    # The VIP's own TLS policy (B641), which counts for an object that names
+    # none: a listing of an older version is read without that version's network.
+    #
+    described = {"name": name, "default": default, "tls": vip.tls_policy}
     #
     # A syslog object leaves from no address of the cluster's: IPVS forwards
     # each message with its sender's (B256), which is the point of it. Naming
@@ -162,7 +167,7 @@ def _addresses(
     # verdict to the node carrying that address, while every node checks them.
     #
     if proxy.listen.protocol in SENDERS_ADDRESS:
-        return {"name": name, "address": vip.address, "default": default}, None
+        return {**described, "address": vip.address}, None
     try:
         address = source_of(proxy, vip, network.sources)
     except GeneratorError:
@@ -172,7 +177,7 @@ def _addresses(
         if proxy.listen.source is not None or address is not None
         else None
     )
-    return {"name": name, "address": vip.address, "default": default}, source
+    return {**described, "address": vip.address}, source
 
 
 def _frontends(proxy: Proxy, network: Network | None) -> list[str] | None:

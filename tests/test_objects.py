@@ -234,7 +234,8 @@ class WhereAnEntryIsServedFrom(unittest.TestCase):
         entry = self.entry()
 
         self.assertEqual(
-            entry["vip"], {"name": "internal", "address": "192.0.2.20", "default": True}
+            entry["vip"],
+            {"name": "internal", "address": "192.0.2.20", "default": True, "tls": None},
         )
         self.assertEqual(entry["source"], {"name": None, "address": "192.0.2.25"})
 
@@ -242,7 +243,7 @@ class WhereAnEntryIsServedFrom(unittest.TestCase):
         entry = self.entry("  vip: dmz\n  source: outbound\n")
 
         self.assertEqual(
-            entry["vip"], {"name": "dmz", "address": "198.51.100.20", "default": False}
+            entry["vip"], {"name": "dmz", "address": "198.51.100.20", "default": False, "tls": None}
         )
         self.assertEqual(entry["source"], {"name": "outbound", "address": "192.0.2.35"})
 
@@ -264,13 +265,15 @@ class WhereAnEntryIsServedFrom(unittest.TestCase):
 
         self.assertTrue(entry["readable"], entry["problem"])
         self.assertEqual(
-            entry["vip"], {"name": "internal", "address": "192.0.2.20", "default": True}
+            entry["vip"],
+            {"name": "internal", "address": "192.0.2.20", "default": True, "tls": None},
         )
         self.assertIsNone(entry["source"])
 
     def test_names_the_network_lacks_are_reported_without_an_address(self) -> None:
         self.assertEqual(
-            self.entry("  vip: gone\n")["vip"], {"name": "gone", "address": None, "default": False}
+            self.entry("  vip: gone\n")["vip"],
+            {"name": "gone", "address": None, "default": False, "tls": None},
         )
         self.assertEqual(
             self.entry("  source: gone\n")["source"], {"name": "gone", "address": None}

@@ -283,7 +283,8 @@ class ObjectsHelperTests(unittest.TestCase):
         self.assertEqual(code, 0)
         entry = assert_contract("haprion-objects", out)["result"]["objects"][0]
         self.assertEqual(
-            entry["vip"], {"name": "internal", "address": "192.0.2.20", "default": True}
+            entry["vip"],
+            {"name": "internal", "address": "192.0.2.20", "default": True, "tls": "intermediate"},
         )
         self.assertEqual(entry["servers"], ["192.0.2.10:8080"])
 

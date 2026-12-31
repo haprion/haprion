@@ -11,7 +11,7 @@ without being able to say; `held_vip_at` is when it was last the only node that
 held the VIP, and the newest of a cluster's is its last confirmed owner.
 
 `version_objects` is the proxies of every version a node runs or last ran, as
-`cluster_objects` is the newest version's. A node left behind serves its own
+The objects cache is the newest version's. A node left behind serves its own
 version, and showing the newest in its place would be wrong with no sign of
 it: where a version cannot be read, `error` says why. A listing once read is
 kept when a later reading of it fails, since a version never changes. `basis`

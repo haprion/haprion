@@ -9738,6 +9738,28 @@ class WhatAnExceptionLetThroughIsNoFinding(unittest.TestCase):
         self.assertFalse(whole.truncated)
         self.assertEqual(([row.rule_id for row in cut], cut.truncated), ([942100], True))
 
+    def test_another_proxy_s_findings_cannot_push_out_the_chosen_one_s(self) -> None:
+        with self.connect("HAPRION_UI_TEST_MIGRATION_ROLE") as connection:
+            connection.execute(
+                "insert into waf_match (event_id, cluster, node, occurred_at, request_id, "
+                "object, rule_id, field, matched, path, client) values "
+                "(%s, 'ct-a', 'node-a', %s, %s, 'other', 942100, 'ARGS:q', 'x', '/o', '192.0.2.9')",
+                (os.urandom(32), self.now + timedelta(minutes=1), f"other.{uuid4()}"),
+            )
+            connection.commit()
+        since = self.now - timedelta(days=1)
+        with (
+            self.connect("HAPRION_UI_TEST_WEB_ROLE") as connection,
+            mock.patch("haprion_ui.db.waf.WAF_FINDING_LIMIT", 1),
+        ):
+            for name, kept, more in (
+                ("", "other", True),
+                ("other", "other", False),
+                ("shop", "shop", True),
+            ):
+                cut = db.waf_findings(connection, clusters=["ct-a"], since=since, name=name)
+                self.assertEqual(([row.object for row in cut], cut.truncated), ([kept], more), name)
+
     def test_observed_findings_cannot_push_out_the_blocking_ones(self) -> None:
         # Review 2026-12-06 R02: the cut was over every finding, so an observed
         # level's noise, newer than a blocking finding, took its place.

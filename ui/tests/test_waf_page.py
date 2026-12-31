@@ -717,6 +717,43 @@ class OneProxy(EditorTestCase):
         self.assertIn("<h3>other</h3>", text)
         self.assertNotIn("Only <strong>", text)
 
+    def test_a_cluster_that_is_gone_narrows_nothing(self) -> None:
+        client = self.editor()
+        whole = client.get("/waf?view=requests").text
+        self.assertIn("Findings <b>2</b>", whole)
+        text = client.get("/waf?view=requests&cluster=gone&object=shop").text
+        self.assertIn("Findings <b>2</b>", text)
+        self.assertIsNone(self.count.call_args.kwargs["owned"])
+        self.assertNotIn("object=shop", text)
+        with mock.patch("haprion_ui.pages.traffic.listed_clusters", return_value=[]):
+            self.assertEqual(
+                client.get("/waf?view=requests&cluster=alpha&object=shop").status_code, 200
+            )
+
+    def test_an_exception_that_is_gone_answers_with_the_proxy_s_own_page(self) -> None:
+        client = self.editor()
+        asked = "/waf/exceptions/edit?cluster=alpha&object=shop&rule=920350&path=/a&only=1"
+        self.enterContext(mock.patch("haprion_ui.db.waf_counted_parts", return_value=[]))
+        with mock.patch("haprion_ui.db.cluster_objects") as stored:
+            stored.return_value = objects(
+                LOGGING + "  exceptions:\n  - {rule: 920350, paths: [/a]}\n"
+            )
+            form = client.get(asked).text
+        action = re.search(r'method="post" action="(/waf/[^"]+)"', form)
+        answer = client.post(
+            html.unescape(action[1] if action else ""),
+            data={
+                "csrf_token": self.token(client),
+                "cluster": "alpha",
+                "object": "shop",
+                "rule": "920350",
+                "field": "",
+                "path": "/a",
+            },
+        )
+        self.assertEqual(answer.status_code, 409)
+        self.assertIn("Only <strong>shop</strong>", answer.text)
+
     def test_a_form_leads_back_to_the_proxy_it_was_opened_from(self) -> None:
         client = self.editor()
         whole, one = "/waf?view=%s&cluster=alpha", "/waf?view=%s&cluster=alpha&object=other"

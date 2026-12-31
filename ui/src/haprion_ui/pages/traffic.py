@@ -692,6 +692,9 @@ def _traffic_log_page(request: Request, *, waf_page: bool) -> Response:
         return RedirectResponse("/login", status_code=303)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
     selected_cluster = cluster_id_of(request.query_params.get("cluster", ""))
+    # A cluster that is gone is none chosen, as on the WAF page's other tabs.
+    if waf_page and selected_cluster not in listed_clusters(request, config):
+        selected_cluster = ""
     selected_status = request.query_params.get("status", "")[:3]
     selected_query = request.query_params.get("q", "")[:200]
     selected_from = request.query_params.get("from", "")[:14]

@@ -225,7 +225,7 @@ def waf_overview(
     )
     with request.app.state.pool.connection() as connection:
         stored, drafted = _waf_documents(object_rows, connection, chosen, drafts=True)
-        rows = db.waf_findings(connection, clusters=chosen, since=since)
+        rows = db.waf_findings(connection, clusters=chosen, since=since, name=name)
         patches = (
             {entry.name: entry for entry in db.vpatch_rules(connection)}
             if any(row.patch for row in rows)

@@ -68,13 +68,15 @@ class WafFindings(list[WafFinding]):
 
 
 def waf_findings(
-    connection: Connection[Any], *, clusters: Sequence[str], since: datetime
+    connection: Connection[Any], *, clusters: Sequence[str], since: datetime, name: str = ""
 ) -> WafFindings:
     """What the engine matched since then, per cluster, object, rule and field.
 
     Read from the counts kept as the matches arrive (0054), not from the
     matches themselves: an attack's hundred thousand rows are a few rows here.
     The window starts on the hour `since` falls in, which is how they are kept.
+    `name` narrows them to one object, before the newest are kept: another's
+    many cannot push its own out.
     """
 
     #
@@ -94,6 +96,7 @@ def waf_findings(
             "    from waf_finding_path "
             "   where cluster = any(%(clusters)s) and hour >= date_trunc('hour', %(since)s, 'UTC') "
             "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s or patch <> '') "
+            "     and (%(name)s = '' or object = %(name)s) "
             "   group by cluster, object, rule_id, lower(field), observed, patch"
             "), spelling as ("
             "  select distinct on (cluster, object, rule_id, lower(field), observed, patch) "
@@ -104,6 +107,7 @@ def waf_findings(
             "       where cluster = any(%(clusters)s) "
             "         and hour >= date_trunc('hour', %(since)s, 'UTC') "
             "         and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s or patch <> '') "
+            "     and (%(name)s = '' or object = %(name)s) "
             "       group by cluster, object, rule_id, field, observed, patch"
             "    ) spelt "
             "   order by cluster, object, rule_id, lower(field), observed, patch, requests desc, field"
@@ -113,6 +117,7 @@ def waf_findings(
             "    from waf_finding_client "
             "   where cluster = any(%(clusters)s) and hour >= date_trunc('hour', %(since)s, 'UTC') "
             "     and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s or patch <> '') "
+            "     and (%(name)s = '' or object = %(name)s) "
             "   group by cluster, object, rule_id, lower(field), observed, patch"
             ") "
             "select cluster, object, rule_id, field, requests, clients, last_seen, matched, "
@@ -133,6 +138,7 @@ def waf_findings(
             {
                 "clusters": list(clusters),
                 "since": since,
+                "name": name,
                 "paths": WAF_FINDING_PATHS,
                 # One more than shown in each class, which is how a cut is told from a full list.
                 "limit": WAF_FINDING_LIMIT + 1,

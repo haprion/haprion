@@ -8,8 +8,9 @@
   current one chosen; saved into the object's draft in the exception's place.
 #}
 {% if log_nav %}<section class="page-heading">{% include "_log-heading.html" %}</section>{% else %}<section class="page-heading"><div class="heading-title">{{ back_button('/waf?view=exceptions', 'WAF logs') }}<h1>WAF logs</h1></div></section>{% endif %}
-{% set asked = [log_back, 'only=1' if only else ''] | select | join('&') %}
 {% set home = [log_back, {'cluster': cluster, 'object': name} | urlencode if only else ''] | select | join('&') %}
+{#- The proxy too: an exception that is gone answers with the page itself. -#}
+{% set asked = [home, 'only=1' if only else ''] | select | join('&') %}
 <form class="allow-dialog" method="post" action="/waf/exceptions/edit{% if asked %}?{{ asked }}{% endif %}">
   <h2>Change where this is let through on {{ name }}</h2>
   <span class="finding-what"><span class="status-dot status-{{ 'critical' if severity in ('critical', 'error') else 'warning' if severity else 'unknown' }}"></span><span class="finding-kind"{% if explanation %} title="{{ explanation }}"{% endif %}>{{ kind }}</span><span>{{ message }}</span></span>

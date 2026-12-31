@@ -100,7 +100,6 @@ HOW: dict[tuple[str, str], str] = {
     ("pages/traffic.py", "cluster"): "looked up",
     ("pages/traffic.py", "from"): "filter",
     ("pages/traffic.py", "judged"): "flag",
-    ("pages/traffic.py", "object"): "looked up",
     ("pages/traffic.py", "q"): "filter",
     ("pages/traffic.py", "show"): "choice",
     ("pages/traffic.py", "status"): "filter",
@@ -110,16 +109,18 @@ HOW: dict[tuple[str, str], str] = {
     ("pages/traffic.py", "waf"): "choice",
     ("pages/virtual_patching.py", "find"): "filter",
     ("sorting.py", "sort"): "choice",
+    ("traffic_log_scope.py", "object"): "looked up",
     ("waf_work.py", "cluster"): "looked up",
     ("waf_work.py", "covered_field"): "looked up",
     ("waf_work.py", "covered_path"): "looked up",
     ("waf_work.py", "covered_rule"): "looked up",
     ("waf_work.py", "in"): "looked up",
+    ("waf_work.py", "only"): "flag",
     ("waf_work.py", "saved"): "looked up",
     ("waf_work.py", "show"): "choice",
 }
 # Modules beside `pages/` that read the address on a page's behalf.
-WITH_THE_PAGES = {"object_page.py", "sorting.py", "waf_work.py"}
+WITH_THE_PAGES = {"object_page.py", "sorting.py", "traffic_log_scope.py", "waf_work.py"}
 KINDS = {"looked up", "choice", "number", "flag", "filter", "state"}
 
 READ = re.compile(

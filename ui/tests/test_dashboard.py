@@ -970,10 +970,21 @@ class DashboardShape(unittest.TestCase):
     def test_the_vip_owner_is_a_node_or_words_never_a_status_code(self) -> None:
         """B335: `no_owner` and `split_brain` were shown as they are spelt in the contract."""
 
-        self.assertEqual(dashboard._vip_words("no_owner", 0), "None")
-        self.assertEqual(dashboard._vip_words("split_brain", 2), "Split brain (2 nodes)")
-        self.assertEqual(dashboard._vip_words("incomplete", 1), "Not every node read")
-        self.assertEqual(dashboard._vip_words("something_new", 0), "Unknown")
+        for state, owners, words in (
+            ("no_owner", [], "None"),
+            ("split_brain", ["node-a", "node-b"], "Split brain (2 nodes)"),
+            ("incomplete", ["node-a"], "Not every node read"),
+            ("unknown", [], "Unknown"),
+            ("something_new", [], "Unknown"),
+            ("single_owner", ["node-b"], "node-b"),
+        ):
+            with self.subTest(state=state):
+                read = reading("done-single-owner.json")
+                read.result["summary"].update(vip_state=state, vip_owners=owners)
+                view = build_dashboard(
+                    ("alpha",), (read,), now=NOW, stale_after=timedelta(seconds=120)
+                ).clusters[0]
+                self.assertEqual(view.vip, words)
 
     def test_active_vips_counts_addresses_not_clusters(self) -> None:
         #

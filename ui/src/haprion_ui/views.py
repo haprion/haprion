@@ -38,6 +38,7 @@ from haprion_ui import (
     blocklist_form,
     certificate_activity,
     certificates,
+    cluster_state,
     dashboard,
     db,
     features,
@@ -441,7 +442,7 @@ def first_cluster_view(
         phase=request.query_params.get("first-cluster", ""),
         deployed_recently=first_cluster.deployed_recently(recent, cluster),
         failure=first_cluster.failure(recent, cluster) if cluster else None,
-        holder=dashboard.vip_holder(
+        holder=cluster_state.read(
             reading, now=datetime.now(UTC), stale_after=config.poller.stale_after
         )
         if reading is not None

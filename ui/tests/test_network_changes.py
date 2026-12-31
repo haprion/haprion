@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-from haprion_ui import pending
+from haprion_ui import db, pending
 from haprion_ui.network import NetworkChange, Usage, changes
 from haprion_ui.templates import TEMPLATES
 
@@ -194,6 +194,7 @@ class TheUsersAreThoseThePublishLeaves(unittest.TestCase):
             yaml=OBJECT.format(name="admin", vip="new"),
             deleted=False,
             replaces=None,
+            stage=db.SAVED,
         )
 
         result = self.changes_with([moved])
@@ -203,7 +204,9 @@ class TheUsersAreThoseThePublishLeaves(unittest.TestCase):
         self.assertEqual(result["VIP new"].what, "added")
 
     def test_an_object_removed_in_the_same_publish_clears_it_too(self) -> None:
-        gone = SimpleNamespace(object_id="admin", yaml="", deleted=True, replaces=None)
+        gone = SimpleNamespace(
+            object_id="admin", yaml="", deleted=True, replaces=None, stage=db.SAVED
+        )
 
         self.assertFalse(self.changes_with([gone])["VIP old"].refused)
 

@@ -23,7 +23,7 @@ from unittest import mock
 
 from haprion import node_enrollment
 
-from haprion_ui import dashboard, db, demo, first_cluster
+from haprion_ui import cluster_state, db, demo, first_cluster
 from haprion_ui.cluster_nodes import Creating
 from haprion_ui.jobs import InFlight
 from tests.test_busy_clusters import BadgeReading, held_job, workerless_job
@@ -60,8 +60,8 @@ def reading(
     return replace(row, result=result)
 
 
-def holder(found: Any, *, now: datetime = NOW) -> dashboard.VipHolder:
-    return dashboard.vip_holder(found, now=now, stale_after=timedelta(minutes=5))
+def holder(found: Any, *, now: datetime = NOW) -> cluster_state.ClusterState:
+    return cluster_state.read(found, now=now, stale_after=timedelta(minutes=5))
 
 
 def guide(**facts: Any) -> first_cluster.Guide | None:

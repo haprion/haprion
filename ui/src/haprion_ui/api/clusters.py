@@ -55,7 +55,6 @@ def _attention(item: Item) -> dict[str, Any]:
 
 
 def _cluster(view: dashboard.ClusterView, items: list[Item]) -> dict[str, Any]:
-    holder = view.vip if view.vip in {node.name for node in view.nodes} else None
     return {
         "name": view.cluster,
         "status": {"label": view.label, "tone": view.tone, "detail": view.detail},
@@ -67,7 +66,7 @@ def _cluster(view: dashboard.ClusterView, items: list[Item]) -> dict[str, Any]:
         "published_version": view.target_version,
         # The dashboard's words ("Converged") as codes: "converged", "behind".
         "release_state": view.release_state.lower().replace(" ", "_"),
-        "vip_holder": holder,
+        "vip_holder": view.vip_holder,
         "vip_count": view.vip_count,
         "nodes": [_node(node) for node in view.nodes],
         "attention": [_attention(item) for item in items if item.cluster == view.cluster],

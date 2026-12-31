@@ -63,7 +63,9 @@ class VersionObjects:
     read_at: datetime
 
 
-def _release(status: Mapping[str, Any]) -> tuple[int | None, str | None]:
+def node_release(status: Mapping[str, Any]) -> tuple[int | None, str | None]:
+    """The version a node says it runs and its commit; both None when it runs none."""
+
     release = status.get("release")
     if not isinstance(release, Mapping):
         return None, None
@@ -76,6 +78,16 @@ def _release(status: Mapping[str, Any]) -> tuple[int | None, str | None]:
     ):
         return None, None
     return version, commit
+
+
+def node_answered(entry: Mapping[str, Any]) -> bool:
+    """Whether a node gave a usable status, as the deploy reads it (`cluster_status`)."""
+
+    return (
+        entry.get("status_ok") is True
+        and isinstance(entry.get("status"), Mapping)
+        and bool(entry["status"])
+    )
 
 
 def record_node_last_status(
@@ -95,15 +107,11 @@ def record_node_last_status(
     }
     if not named:
         return
-    said = {
-        name: entry["status"]
-        for name, entry in named.items()
-        if entry.get("status_ok") is True and isinstance(entry.get("status"), Mapping)
-    }
+    said = {name: entry["status"] for name, entry in named.items() if node_answered(entry)}
     holders = [name for name, status in said.items() if health.vip_owner(status) is True]
     with connection.cursor() as cursor:
         for name, status in said.items():
-            version, commit = _release(status)
+            version, commit = node_release(status)
             cursor.execute(
                 "insert into node_last_status as kept "
                 "    (cluster, node, version, commit, holds_vip, answered_at, held_vip_at) "

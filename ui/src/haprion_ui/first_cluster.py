@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from haprion_ui import dashboard, jobs
+from haprion_ui import cluster_state, dashboard, jobs
 from haprion_ui.cluster_nodes import Creating
 from haprion_ui.db import Job
 from haprion_ui.jobs import InFlight
@@ -162,7 +162,7 @@ def guide(
     phase: str,
     deployed_recently: bool,
     failure: str | None = None,
-    holder: dashboard.VipHolder | None = None,
+    holder: cluster_state.ClusterState | None = None,
     read_since_deploy: bool = True,
     version: int | None = None,
 ) -> Guide | None:

@@ -687,6 +687,48 @@ def warnings_for(
     return ()
 
 
+@dataclass(frozen=True, slots=True)
+class Outlook:
+    """What a deploy asked for now would meet, before any node is touched.
+
+    The cluster's own state and nothing else: a certificate a node lacks, or a
+    node package too old for the release, is found by the run's own checks.
+    """
+
+    #
+    # Why the run would stop, in the words it stops with; empty when it would go.
+    #
+    blocked: str = ""
+    #
+    # Whether `--allow-vip-unknown`, which only the command line has, gets past it.
+    #
+    overridable: bool = False
+    #
+    # The nodes a run passes over because they gave no usable status. It ends partial.
+    #
+    skipped: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+def outlook(observation: ClusterObservation) -> Outlook:
+    """The answer `next_step` would give to a run's first question, for a page to show.
+
+    By the same rule, so that a page never says a deploy goes that stops, or
+    the other way round. The run asks again for itself.
+    """
+
+    blocked = _blocking_reason(observation, allow_vip_unknown=False)
+    if blocked is not None:
+        return Outlook(
+            blocked=blocked[0],
+            overridable=_blocking_reason(observation, allow_vip_unknown=True) is None,
+        )
+    return Outlook(
+        skipped=tuple(node.name for node in observation.nodes if not node.status_ok),
+        warnings=warnings_for(observation),
+    )
+
+
 def _candidates(observation: ClusterObservation, progress: Progress) -> tuple[NodeObservation, ...]:
     """Nodes still to consider, in configured order."""
 

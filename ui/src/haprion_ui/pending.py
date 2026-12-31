@@ -25,7 +25,6 @@ from haprion.cluster_settings import load_document as load_settings_document
 from haprion.config import ConfigError, Network
 from haprion.managed_network import load_document as load_network_document
 from haprion.managed_network import location as network_location
-from haprion.objects import objects_result
 from haprion.proxy_model import (
     ModelError,
     load_proxy,
@@ -39,6 +38,7 @@ from haprion_ui import (
     metrics,
     name_takeover,
     network,
+    next_version,
     objects,
     publish_comment,
 )
@@ -669,14 +669,6 @@ def _network_changes(
     saved = network.result_from_document(document, reading.result)
     if saved is None:
         return ()
-    documents = {view.name: view.document for view in state.stored}
-    for row in saved_objects:
-        if row.replaces and row.replaces != row.object_id:
-            documents.pop(row.replaces, None)
-        if row.deleted:
-            documents.pop(row.object_id, None)
-        else:
-            documents[row.object_id] = row.yaml
     ownership = reading.result.get("ownership_vip")
     try:
         parsed = load_network_document(
@@ -686,12 +678,7 @@ def _network_changes(
         )
     except ConfigError:
         return ()
-    listed: Any = objects_result(
-        {f"managed/proxies/{name}.yaml": text.encode("utf-8") for name, text in documents.items()},
-        None if not documents else "0" * 40,
-        network=parsed,
-    )["objects"]
-    after = [view for view in map(objects.object_view, listed) if view is not None]
+    after = next_version.views(state.stored, saved_objects, parsed, network_changed=True)
     return network.changes(reading.result, saved, network.usage(after))
 
 

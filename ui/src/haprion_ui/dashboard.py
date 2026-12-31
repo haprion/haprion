@@ -23,8 +23,9 @@ from haprion.cluster_status import (
     behind_part,
     keepalived_state,
 )
+from haprion.deploy_plan import VipState
 
-from haprion_ui import labels
+from haprion_ui import cluster_state, labels
 from haprion_ui.answers import version_number
 from haprion_ui.cluster_identity import accent_index
 from haprion_ui.db import ClusterStatus
@@ -175,9 +176,14 @@ class ClusterView:
     nodes: tuple[NodeView, ...]
     configured_nodes: int
     reachable_nodes: int
+    #
+    # The holder's name, or the address's state in words (`cluster_state`).
+    #
     vip: str
     version: str
     release_state: str
+    vip_holder: str | None = None
+    split_brain: bool = False
     #
     # How many addresses the cluster's VRRP instance carries. They move as
     # one - the nodes include one generated address list in one instance - so
@@ -770,39 +776,6 @@ def _with_findings(
     )
 
 
-@dataclass(frozen=True, slots=True)
-class VipHolder:
-    """Who carries the cluster's address, as the card says it and the first cluster's guide asks.
-
-    `state` and `owners` are the status helper's (`vip_state`, `vip_owners`);
-    `stale` is a reading older than the poller's own limit. One reading of it,
-    so the guide cannot call a cluster serving that the card calls a fault
-    (review 26-12-01, O1).
-    """
-
-    state: str
-    owners: tuple[str, ...]
-    stale: bool
-
-    @property
-    def held(self) -> str | None:
-        """The one node that carries the address, by a reading still current; None otherwise."""
-
-        if self.state == "single_owner" and len(self.owners) == 1 and not self.stale:
-            return self.owners[0]
-        return None
-
-
-def vip_holder(reading: ClusterStatus, *, now: datetime, stale_after: timedelta) -> VipHolder:
-    summary = _mapping(_mapping(reading.result).get("summary"))
-    owners = summary.get("vip_owners")
-    return VipHolder(
-        state=_text(summary.get("vip_state"), "unknown"),
-        owners=tuple(str(owner) for owner in owners) if isinstance(owners, list) else (),
-        stale=now - reading.observed_at > stale_after,
-    )
-
-
 def _cluster_view(
     reading: ClusterStatus,
     *,
@@ -877,8 +850,8 @@ def _cluster_view(
             for node in nodes
         )
         nodes = _with_findings(nodes, node_values, summary)
-    holder = vip_holder(reading, now=now, stale_after=stale_after)
-    stale = holder.stale
+    state = cluster_state.read(reading, now=now, stale_after=stale_after)
+    stale = state.stale
 
     configured_nodes = summary.get("configured_nodes")
     if not isinstance(configured_nodes, int) or isinstance(configured_nodes, bool):
@@ -886,14 +859,6 @@ def _cluster_view(
     reachable_nodes = summary.get("reachable_nodes")
     if not isinstance(reachable_nodes, int) or isinstance(reachable_nodes, bool):
         reachable_nodes = sum(node.tone != "critical" for node in nodes)
-
-    vip_state = holder.state
-    owner_names = list(holder.owners)
-    vip_label = (
-        owner_names[0]
-        if vip_state == "single_owner" and len(owner_names) == 1
-        else _vip_words(vip_state, len(owner_names))
-    )
 
     target = _mapping(summary.get("target"))
     release_state = _text(summary.get("release_state"), "unknown")
@@ -905,7 +870,7 @@ def _cluster_view(
         and value.get("status_ok") is True
         and isinstance(_mapping(value.get("status")).get("resources"), Mapping)
     ]
-    owner = owner_names[0] if len(owner_names) == 1 else None
+    owner = state.owners[0] if len(state.owners) == 1 else None
     cpu_figure = _resource_figure(
         [
             (
@@ -950,8 +915,12 @@ def _cluster_view(
         label, tone, detail = STATUS_UNAVAILABLE, "critical", "No node returned usable status"
     elif all(node.label == NOT_DEPLOYED for node in nodes):
         label, tone, detail = NOT_DEPLOYED, "unknown", "No version deployed yet"
-    elif vip_state in {"split_brain", "no_owner"}:
-        label, tone, detail = VIP_FAULT, "critical", f"VIP state: {vip_state.replace('_', ' ')}"
+    elif state.vip_state in {VipState.SPLIT_BRAIN, VipState.NO_OWNER}:
+        label, tone, detail = (
+            VIP_FAULT,
+            "critical",
+            f"VIP state: {state.vip_state.replace('_', ' ')}",
+        )
     elif any(node.tone == "critical" for node in nodes):
         affected = sum(node.tone == "critical" for node in nodes)
         label, tone, detail = (
@@ -1032,7 +1001,9 @@ def _cluster_view(
         nodes=nodes,
         configured_nodes=configured_nodes,
         reachable_nodes=reachable_nodes,
-        vip=vip_label,
+        vip=state.vip_words,
+        vip_holder=state.holder,
+        split_brain=state.vip_state is VipState.SPLIT_BRAIN,
         version=_version(target.get("version")),
         release_state=release_state.replace("_", " ").title(),
         target_version=version_number(target.get("version")),
@@ -1040,26 +1011,6 @@ def _cluster_view(
         memory=memory_figure,
         reason=reading.poll_error or None,
     )
-
-
-#
-# The cluster's VIP state in words, where a node name stands when one node
-# holds it; the status code itself (`no_owner`) was shown before (B335).
-#
-VIP_WORDS = {
-    "no_owner": "None",
-    "split_brain": "Split brain",
-    "unknown": "Unknown",
-    "incomplete": "Not every node read",
-}
-VIP_NOT_HELD = frozenset(VIP_WORDS.values())
-
-
-def _vip_words(state: str, owners: int) -> str:
-    words = VIP_WORDS.get(state, "Unknown")
-    if state == "split_brain" and owners > 1:
-        return f"{words} ({owners} nodes)"
-    return words
 
 
 def build_dashboard(
@@ -1112,9 +1063,7 @@ def build_dashboard(
     unread = sum(not cluster.nodes for cluster in configured_views)
     stale_clusters = sum(cluster.stale and bool(cluster.nodes) for cluster in configured_views)
     active_vips = sum(
-        cluster.vip_count
-        for cluster in configured_views
-        if cluster.vip not in VIP_NOT_HELD and not cluster.vip.startswith("Split brain")
+        cluster.vip_count for cluster in configured_views if cluster.vip_holder is not None
     )
     total_vips = sum(cluster.vip_count for cluster in configured_views)
     converged = sum(cluster.release_state == "Converged" for cluster in configured_views)
@@ -1142,7 +1091,7 @@ def build_dashboard(
         "unknown"
         if not total_vips
         else "critical"
-        if any(cluster.vip.startswith("Split brain") for cluster in configured_views)
+        if any(cluster.split_brain for cluster in configured_views)
         else "healthy"
         if active_vips == total_vips
         else "warning"

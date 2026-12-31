@@ -198,6 +198,20 @@ class WhatRunsNow(PanelTestCase):
         self.assertEqual(self.lamps(following), ["up", "new"])
         self.assertIn("Not running yet", following)
 
+    def test_now_prefers_the_kept_network_when_the_newest_one_is_uncertain(self) -> None:
+        self.alpha.tls[6] = "modern"
+        newest = self.alpha.objects()
+        self.alpha.tls[6] = "intermediate"
+        warned = replace(newest, warnings=[{"code": "network_unreadable"}])
+        working = replace(newest, result=newest.result.copy())
+        working.result.pop("basis", None)
+        for listing in (working, warned):
+            with (
+                self.subTest(warnings=listing.warnings),
+                mock.patch.object(self.alpha, "objects", return_value=listing),
+            ):
+                self.assertIn("1.2+", words(self.rows(self.page())["docs"]))
+
     def test_the_tls_versions_are_the_running_version_s_own(self) -> None:
         """The VIP's policy counts for a proxy that names none, as it was in that version."""
 

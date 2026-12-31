@@ -98,9 +98,12 @@ def _version(
 ) -> tuple[tuple[objects.ObjectView, ...] | None, str]:
     """One version's proxies, or None and why they are not known."""
 
-    if objects.was_read(newest) and newest.result.get("commit") == commit:
+    matches = objects.was_read(newest) and newest.result.get("commit") == commit
+    if matches and newest.result.get("basis") and not newest.warnings:
         return objects.cluster_object_views(newest), ""
     kept = read_version_objects(request, config, cluster, commit)
+    if matches and (kept is None or kept.result is None):
+        return objects.cluster_object_views(newest), ""
     if kept is None:
         return None, NOT_YET
     if kept.result is None:

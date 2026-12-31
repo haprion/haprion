@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from haprion_ui import auth, db, traffic_logs, view_choice
 from haprion_ui.config import TrafficLogs
+from haprion_ui.pages import certificates
 from tests import shared_app
 from tests.test_certificate_form import CertificateFormRouteTestCase
 from tests.test_certificate_receivers import record
@@ -164,6 +165,18 @@ class Certificates(LoginTestCase):
                         where = "alpha" if held[0] is bad else "beta"
                         detail = client.get("/certificates?open=example.com").text
                         self.assertIn(where + ": Could not be read", detail)
+
+    def test_a_warning_is_not_hidden_by_a_copy_that_ends_sooner_and_is_well(self) -> None:
+        renewed = reading(certificates=[certificate(days_left=26, lifetime_days=90)])
+        by_hand = reading(
+            cluster="beta", certificates=[certificate(days_left=28, lifecycle="static")]
+        )
+        for held in ((renewed, by_hand), (by_hand, renewed)):
+            both = overview(*held, clusters=("alpha", "beta"))
+            listed = certificates._panel_list(both, "expiring", "example.com")
+            self.assertEqual(listed["visible"], {"example.com"})
+            row = listed["detail"]
+            self.assertEqual((row.tone, row.expiry_label), ("warning", "in 26 days"))
 
     def test_proxy_address(self) -> None:
         html = self.panel(demo=True).get("/certificates?open=demo.example.pem").text

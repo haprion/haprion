@@ -155,6 +155,9 @@ def _worst(
     cluster, state = min(copies, key=lambda held: STATES.index(held[1].state_tone))
     return replace(
         ends,
+        tone=min((copy.tone for _, copy in copies if copy.expires_at), key=STATES.index)
+        if dated
+        else ends.tone,
         targets=tuple(target for _, copy in copies for target in copy.targets),
         problem=state.problem or ends.problem,
         state_label=state.state_label,

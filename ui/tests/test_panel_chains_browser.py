@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 from unittest import mock
 
-from haprion_ui import db, view_choice
+from haprion_ui import db, traffic_logs, view_choice
+from haprion_ui.config import TrafficLogs
+from tests import shared_app
 from tests.panel_world import document
+from tests.test_login import configuration
 from tests.test_panel_browser import SITE, PanelBrowserCase
 from tests.test_panel_logs import logged
+from tests.test_view_coverage import everything
 
 
 class ChainCase(PanelBrowserCase):
@@ -62,6 +67,48 @@ class FromAProxyAndBack(ChainCase):
         page.click('main a[href^="/panel/alpha/shop"]')
         page.wait_for_selector(".panel-open")
         self.assertEqual(page.url, there)
+
+
+class FromACertificateAndBack(PanelBrowserCase):
+    def setUp(self) -> None:
+        super().setUp()
+        fixture, _client = everything(self.addCleanup, self.enterContext)
+        reading = traffic_logs.Reading((), (), 0, False)
+        self.enterContext(mock.patch.object(traffic_logs, "read_database", return_value=reading))
+        self.app = fixture.client(
+            replace(
+                configuration(),
+                demo_fixture=True,
+                management_writes=True,
+                traffic_logs=TrafficLogs(True, shared_app.directory(self), 500),
+            )
+        )
+        fixture.sign_in(self.app)
+        self.app.cookies.set(view_choice.COOKIE, view_choice.PANEL, domain="manager.example.com")
+
+    def test_to_its_proxies_its_nodes_and_its_traffic(self) -> None:
+        page = self.window()
+        row = '.certificate-rack a[href$="open=demo.example.pem"]'
+        page.goto(SITE + "/certificates?view=clusters")
+        page.click(row)
+        page.click('dialog[open] a[href="/panel/edge-demo/public-web"]')
+        page.wait_for_selector(".panel-open")
+        page.go_back()
+        page.wait_for_url("**/certificates?view=clusters")
+
+        page.click(row)
+        page.click('dialog[open] a[href="/clusters/edge-demo/facts"]')
+        page.wait_for_selector("dialog[open] .cluster-facts-page")
+        page.click("dialog [data-close]")
+        page.wait_for_selector(f"{row}:focus")
+
+        page.click(row)
+        page.click('dialog[open] a[href^="/logs?"]')
+        page.wait_for_url("**/logs?*")
+        self.assertIn("demo.example", page.input_value("main [name=q]"))
+        page.click("main .back-button")
+        page.wait_for_url("**/certificates?view=clusters&open=demo.example.pem")
+        self.assertIn("demo.example.pem", page.inner_text("main h1"))
 
 
 class ByTheKeyboard(ChainCase):

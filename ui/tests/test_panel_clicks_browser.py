@@ -126,6 +126,8 @@ class EveryControlDoesSomething(PanelBrowserCase):
         dialog.dismiss()
 
     def fresh(self, page: Any, path: str) -> list[list[str]]:
+        # The last press may still be on its way to another page.
+        page.evaluate("window.stop()")
         self.pressing = False
         # One of the controls is the way to the classic view, and the server remembers it.
         self.app.cookies.set(

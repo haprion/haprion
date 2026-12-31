@@ -14,7 +14,7 @@
 {% macro state(asked) %}{% for key, value in asked.query() if key not in ('time', 'alarm') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endmacro %}
 {% block heading %}<div class="heading-title"><span class="panel-live" data-panel-live="back">{{ back_button(panel.asked.rack, 'Panel') }}</span><h1>{{ name }}</h1><p class="page-lede" data-panel-live="day">{{ day }}</p></div>{% endblock %}
 {% block filter %}<div class="panel-filter">{{ state(panel.asked) }}<input type="hidden" name="path" value="{{ panel.asked.path }}">
-        <span class="panel-live" data-panel-live="tools">{% if opened %}{% for tool in opened.tools %}<a class="secondary-button" href="{{ tool.href }}">{{ tool.label }}</a>{% endfor %}{% endif %}</span>
+        <span class="panel-live" data-panel-live="tools">{% for tool in tools %}<a class="secondary-button" href="{{ tool.href }}"{% if tool.drawer %} data-drawer{% endif %}>{{ tool.label }}</a>{% endfor %}</span>
       </div>{% endblock %}
 {% block columns %}<p class="panel-deploy" data-panel-live="deploy">{% if rack.deploy %}<span title="{{ rack.deploy_title }}">{{ rack.deploy }}</span>{% endif %}</p>{% endblock %}
 {% block rows %}{% include "_panel-cable.html" %}{% endblock %}

@@ -10,7 +10,7 @@
 
 {% include "_proxy-views.html" %}
 
-<div class="cluster-list proxy-cluster-list">
+<div class="cluster-list proxy-cluster-list"{% if first == 'panel' %} data-place="Panel"{% endif %}>
 {% for cluster in clusters %}
   <article class="cluster-card proxy-cluster-card {{ cluster.accent | accent_class }}">
     <header class="cluster-header">

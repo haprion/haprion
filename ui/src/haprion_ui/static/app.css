@@ -3699,6 +3699,14 @@ a.panel-box:hover { background: var(--tape-hover); }
 .change-publish label { flex: 1; min-width: 0; }
 .change-publish button { flex: none; width: auto; min-height: 41px; margin: 0; padding-inline: 14px; font-size: 14px; }
 
+/* The proxy's page under its cable, the links under the racks and the list above them. */
+.patch-panel.panel-object { min-height: 0; padding-bottom: 0; margin-bottom: 12px; }
+:root[data-view="panel"] .page-heading h1 a { color: inherit; text-decoration: none; }
+:root[data-view="panel"] .page-heading h1 a:hover { text-decoration: underline; }
+.cluster-facts-page .cluster-identity h3 { display: none; }
+.cluster-facts-links, .panel-more { display: flex; gap: 8px; margin: 12px 0; }
+.patch-panel .getting-started { margin: 12px 0; }
+
 /* The panel view's pages: the classic pages' own markup, drawn as racks. */
 :root[data-view="panel"] .page {
   --radius: 6px;

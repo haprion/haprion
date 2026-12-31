@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, urlsplit
 from haprion import cluster_status, deploy_plan
 from haprion.deploy_plan import Action, VipState
 
-from haprion_ui import attention, db, panel, panel_rows, setting_changes
+from haprion_ui import attention, db, panel, panel_rows, setting_changes, view_choice
 from haprion_ui.cluster_state import VIP_WORDS
 from haprion_ui.db import BackendRate
 from haprion_ui.form_groups import BLOCKS
@@ -114,6 +114,11 @@ class PanelTestCase(LoginTestCase):
             replace(configuration(), management_writes=writes, clusters=self.world.names)
         )
         self.sign_in(client)
+        return client
+
+    def chosen(self, **how: Any) -> Any:
+        client = self.open(**how)
+        client.cookies.set(view_choice.COOKIE, "panel", domain="manager.example.com")
         return client
 
     def page(self, query: str = "", **how: Any) -> str:
@@ -708,7 +713,7 @@ class OneProxyOpen(PanelTestCase):
     def test_what_each_role_is_led_to(self) -> None:
         def tools(html: str) -> list[str]:
             row = html.partition('class="panel-filter"')[2].partition("</div>")[0]
-            return re.findall(r'class="secondary-button" href="[^"]*">([^<]+)', row)
+            return re.findall(r'class="secondary-button" href="[^"]*"[^>]*>([^<]+)', row)
 
         for query in ("", "?time=next"):
             html = self.proxy(query=query)

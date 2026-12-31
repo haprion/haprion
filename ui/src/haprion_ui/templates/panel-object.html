@@ -1,0 +1,21 @@
+{% extends "object.html" %}
+{% from "_panel.html" import changed, lamps, mark, piece %}
+{# The proxy's page under its cable: the classic page's own sections, reached from the panel (B642). #}
+{% set cluster, name = object.cluster, object.name %}
+{% set rack = panel.racks[0] %}
+{% set opened = rack.opened %}
+{% block object_heading %}
+<section class="page-heading" data-place="Panel">
+  <div class="heading-title">{{ back_button(back_address, 'Panel') }}<h1><a href="/panel/{{ cluster }}/{{ name }}">{{ name }}</a></h1><p class="page-lede">{{ day or object.detail }}</p></div>
+</section>
+<div class="patch-panel panel-object"><div class="panel-racks">
+  <section class="panel-rack{% if rack.faded %} is-faded{% endif %}" aria-label="{{ cluster }}">
+    <header class="panel-rack-head">
+      <h2><a href="/clusters/{{ cluster }}/facts" data-drawer>{{ cluster }}</a></h2>
+      <span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>
+      {% for chip in rack.chips %}<span class="panel-chip is-{{ chip.tone }}"{% if chip.title %} title="{{ chip.title }}"{% endif %}>{{ chip.text }}</span>{% endfor %}
+    </header>
+    <div class="panel-rows">{% include "_panel-cable.html" %}{% if rack.problem %}<p class="panel-note">{{ rack.problem }}</p>{% endif %}</div>
+  </section>
+</div></div>
+{% endblock %}

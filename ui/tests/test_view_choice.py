@@ -17,7 +17,7 @@ from tests.test_panel import PanelTestCase, words
 
 
 class TheChoice(PanelTestCase):
-    def chosen(self, view: str, **how: Any) -> Any:
+    def chose(self, view: str, **how: Any) -> Any:
         client = self.open(**how)
         client.cookies.set(view_choice.COOKIE, view, domain="manager.example.com", path="/")
         return client
@@ -88,7 +88,7 @@ class TheChoice(PanelTestCase):
         classic = self.open().get("/").text
         self.assertEqual(self.menu(classic)[0], ("/", "Dashboard"))
         self.assertIn('class="brand" href="/"', classic)
-        chosen = self.chosen("panel").get("/history").text
+        chosen = self.chose("panel").get("/history").text
         self.assertEqual(self.menu(chosen)[0], ("/panel", "Panel"))
         self.assertIn('class="brand" href="/panel"', chosen)
         self.assertEqual(
@@ -109,14 +109,12 @@ class TheChoice(PanelTestCase):
 
     def test_a_value_that_is_no_view_is_the_classic_one(self) -> None:
         for value in ("PANEL", "other", "panel2", "%22%3E%3Cb%3E"):
-            html = self.chosen(value).get("/").text
+            html = self.chose(value).get("/").text
             self.assertEqual(self.menu(html)[0], ("/", "Dashboard"), value)
 
     def test_the_button_leads_to_the_same_page_in_the_other_view(self) -> None:
         editor = "/proxies/alpha/shop/edit?back=%2Fpanel%2Falpha%2Fshop%3Ftime%3Dnext"
         for path, to in (
-            ("/", "/panel"),
-            ("/proxies", "/panel"),
             ("/proxies/alpha/shop", "/panel/alpha/shop"),
             ("/history", "/history"),
             ("/history?narrow=1", "/history"),
@@ -126,7 +124,7 @@ class TheChoice(PanelTestCase):
             (editor, editor),
         ):
             for chosen, label in (("classic", "Panel view"), ("panel", "Classic view")):
-                client = self.chosen(chosen)
+                client = self.chose(chosen)
                 href, said = self.button(client.get(path).text)
                 self.assertEqual(said, label, path)
                 there = client.get(href, follow_redirects=False).headers["location"]
@@ -134,6 +132,11 @@ class TheChoice(PanelTestCase):
                     self.assertEqual(there, to, path)
                 else:
                     self.assertEqual(there, path.removesuffix("?narrow=1"))
+        for path in ("/", "/proxies"):
+            client = self.open()
+            href, _said = self.button(client.get(path).text)
+            answer = client.get(href, follow_redirects=False)
+            self.assertEqual(answer.headers["location"], "/panel", path)
         client = self.open()
         for path, to in (
             ("/panel?time=next&q=a", "/"),
@@ -150,13 +153,18 @@ class TheChoice(PanelTestCase):
             answer = client.get(path, headers=headers, follow_redirects=False)
             return str(answer.headers.get("location", answer.status_code))
 
-        client = self.chosen("panel")
+        client = self.chose("panel")
         self.assertEqual(location(client, "/", "none"), "/panel")
         #
-        # A link in Haprion to the dashboard leads there.
+        # And so does a link: the panel is what the dashboard and the list are (B642).
         #
-        self.assertEqual(location(client, "/", "same-origin"), "200")
-        self.assertEqual(location(client, "/", None), "200")
+        self.assertEqual(location(client, "/", "same-origin"), "/panel")
+        self.assertEqual(location(client, "/", None), "/panel")
+        self.assertEqual(location(client, "/proxies", None), "/panel")
+        self.assertEqual(
+            location(client, "/proxies?cluster=alpha&vip=main", None), "/panel?q=vip%3Amain"
+        )
+        self.assertEqual(location(client, "/proxies?cluster=beta&vip=main", None), "/panel")
         self.assertEqual(location(client, "/?narrow=1", "none"), "200")
         self.assertEqual(location(self.open(), "/", "none"), "200")
 
@@ -170,7 +178,7 @@ class TheChoice(PanelTestCase):
 
     def test_a_panel_without_clusters_leads_to_the_first_one(self) -> None:
         self.world.clusters.clear()
-        html = self.chosen("panel").get("/panel").text
+        html = self.chose("panel").get("/panel").text
         self.assertIn("No clusters configured", html)
         self.assertIn('href="/first-cluster"', html)
         self.assertNotIn('href="/first-cluster"', self.page(role="reader"))

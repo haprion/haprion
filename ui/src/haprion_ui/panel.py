@@ -425,9 +425,19 @@ def _found(words: Sequence[str], view: ObjectView, known: Facts | None) -> str |
         *((group, f"group {group}") for group in view.groups or ()),
         *(known.terms if known else ((view.name, view.name),)),
     ]
+    #
+    # What it uses, by the whole name: the network page asks so (`vip:main`).
+    #
+    uses = {f"group:{group}": f"group {group}" for group in view.groups or ()}
+    if view.addresses is not None:
+        uses[f"vip:{view.addresses.vip_name}"] = f"VIP {view.addresses.vip_name}"
+        if view.addresses.source is not None:
+            address = view.addresses.source.address
+            uses[f"source:{address}"] = f"source {address}"
+    uses = {name.casefold(): said for name, said in uses.items()}
     why = ""
     for word in words:
-        said = next((say for text, say in terms if word in text.casefold()), None)
+        said = uses.get(word) or next((say for text, say in terms if word in text.casefold()), None)
         if said is None:
             return None
         why = why or said

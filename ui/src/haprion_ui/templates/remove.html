@@ -17,7 +17,7 @@
   <div class="heading-title">{% if back %}{{ back_button(back.address, 'Panel') }}{% else %}{{ back_button('/proxies/' ~ cluster ~ '/' ~ name, name) }}{% endif %}<h1>Remove {{ name }}</h1><p class="page-lede">From {{ cluster }}. Nothing is written until you confirm.</p></div>
 </section>
 
-<div class="refusal-card">
+<div class="refusal-card"{% if first == 'panel' %} data-place="Panel"{% endif %}>
   <p class="refusal-message"><span class="status-orb status-critical" aria-hidden="true"></span>This saves a removal. It goes out with the next publish from Versions: the proxy and the configuration generated from it leave the cluster's configuration in that version.</p>
   <ul class="removal-consequences">
     {% for takeover in takeovers %}<li>{{ name_takeover(takeover, cluster) }}.</li>

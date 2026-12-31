@@ -37,12 +37,12 @@
 {% block editor_heading %}
 <section class="page-heading">
   <div class="heading-title">{{ back_button(back.address if back else panel_address, 'Panel') }}<h1>{% if name %}<a href="/proxies/{{ cluster }}/{{ name }}">{{ name }}</a>{% else %}New proxy{% endif %}</h1>{% if day %}<p class="page-lede">{{ day }}</p>{% endif %}</div>
-  {% if opened %}<div class="panel-filter">{% for tool in opened.tools %}<a class="secondary-button" href="{{ tool.href }}">{{ tool.label }}</a>{% endfor %}</div>{% endif %}
+  {% if tools %}<div class="panel-filter">{% for tool in tools %}<a class="secondary-button" href="{{ tool.href }}"{% if tool.drawer %} data-drawer{% endif %}>{{ tool.label }}</a>{% endfor %}</div>{% endif %}
 </section>
 <div class="panel-racks">
   <section class="panel-rack" aria-label="{{ cluster }}">
     <header class="panel-rack-head">
-      <h2><a href="/proxies">{{ cluster }}</a></h2>
+      <h2><a href="/clusters/{{ cluster }}/facts" data-drawer>{{ cluster }}</a></h2>
       {% if rack %}<span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>
       {% for chip in rack.chips %}<span class="panel-chip is-{{ chip.tone }}">{{ chip.text }}</span>{% endfor %}{% endif %}
     </header>

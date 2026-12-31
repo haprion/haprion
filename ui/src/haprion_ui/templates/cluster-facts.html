@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{# The panel view's own, opened by the rack's name: in the classic one the dashboard has the same card (B642). #}
+{% block title %}{{ cluster.cluster }} · Haprion{% endblock %}
+{% block head_extra %}{% if live_seconds %}<meta name="haproxy-live" content="{{ live_seconds }}">{% endif %}{% endblock %}
+{% block content %}
+<section class="page-heading" data-place="Panel"><div class="heading-title"><h1>{{ cluster.cluster }}</h1></div></section>
+<div class="cluster-list cluster-facts-page">{% include "_cluster-card.html" %}</div>
+<div class="cluster-facts-links"><a class="secondary-button" href="/clusters/{{ cluster.cluster }}/metrics">Metrics</a><a class="secondary-button" href="/network">Network</a></div>
+{% endblock %}

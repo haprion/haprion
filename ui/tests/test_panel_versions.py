@@ -1,9 +1,7 @@
 """*Versions* in the panel view: which node runs which version."""
 
 import re
-from typing import Any
 
-from haprion_ui import view_choice
 from tests.test_cluster_state import SILENT
 from tests.test_panel import PanelTestCase, words
 
@@ -14,11 +12,6 @@ def rows(html: str) -> dict[str, str]:
 
 
 class Versions(PanelTestCase):
-    def chosen(self) -> Any:
-        client = self.open()
-        client.cookies.set(view_choice.COOKIE, "panel", domain="manager.example.com")
-        return client
-
     def test_the_nodes_stand_on_the_version_they_run(self) -> None:
         self.alpha.nodes["node-a"] = (5, True)
         shown = rows(self.chosen().get("/history").text)

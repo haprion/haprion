@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Form, Request, Response
+from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import (
     HTMLResponse,
     PlainTextResponse,
@@ -119,8 +119,80 @@ def index(request: Request) -> Response:
     session = current_session(request)
     if session is None:
         return RedirectResponse("/login", status_code=303)
-    if view_choice.typed(request) and view_choice.chosen(request) == view_choice.PANEL:
+    #
+    # A window too narrow for the panel is sent here by the panel itself.
+    #
+    asked_narrow = request.query_params.get("narrow") == "1"
+    if view_choice.drawn(request) == view_choice.PANEL and not asked_narrow:
         return RedirectResponse("/panel", status_code=303)
+    return TEMPLATES.TemplateResponse(
+        request, "index.html", _dashboard_context(request, config, session)
+    )
+
+
+@router.get("/clusters/{cluster}/facts", response_class=HTMLResponse)
+def cluster_facts(request: Request, cluster: str) -> Response:
+    """One cluster's card, opened by its name in the panel view; the dashboard has it in the classic (B642)."""
+
+    config = config_of(request)
+    session = current_session(request)
+    if session is None:
+        return RedirectResponse("/login", status_code=303)
+    if cluster not in listed_clusters(request, config):
+        raise HTTPException(status_code=404)
+    if view_choice.drawn(request) != view_choice.PANEL:
+        return RedirectResponse(f"/#cluster-{cluster}", status_code=303)
+    context = _dashboard_context(request, config, session)
+    shown = next(view for view in context["dashboard"].clusters if view.cluster == cluster)
+    return TEMPLATES.TemplateResponse(
+        request,
+        "cluster-facts.html",
+        {
+            **context,
+            "cluster": shown,
+            "section": "panel",
+            "return_to": f"/clusters/{cluster}/facts",
+        },
+    )
+
+
+def checklist_shown(
+    request: Request, config: Config, session: AuthenticatedSession
+) -> tuple[getting_started.Checklist | None, bool]:
+    """The getting started list for the panel, and whether a hidden one is still offered back."""
+
+    if session.role != "admin" or not config.management_writes:
+        return None, False
+    with request.app.state.pool.connection() as connection:
+        hidden = db.getting_started_hidden_at(connection) is not None
+        recent = [] if hidden else db.recent_jobs(connection)
+    if hidden:
+        return None, _getting_started_offered_again(request)
+    clusters, status_rows = read_source(request, config, STATUS_SOURCE)
+    _, network_rows = read_source(request, config, NETWORK_SOURCE)
+    view = dashboard.build_dashboard(
+        clusters,
+        status_rows,
+        stale_after=config.poller.stale_after,
+        network_readings=network_rows,
+    )
+    guide = first_cluster_view(
+        config,
+        request,
+        session,
+        recent=recent,
+        busy=jobs.in_flight(recent, writes=True),
+        status_rows=status_rows,
+        network_readings=network_rows,
+    )
+    return _getting_started(request, view, network_rows, guide), False
+
+
+def _dashboard_context(
+    request: Request, config: Config, session: AuthenticatedSession
+) -> dict[str, Any]:
+    """What the dashboard shows: every cluster's card, and what stands above them."""
+
     token = request.cookies.get(auth.SESSION_COOKIE, "")
     clusters, status_rows = read_source(request, config, STATUS_SOURCE)
     _, network_rows = read_source(request, config, NETWORK_SOURCE)
@@ -223,91 +295,87 @@ def index(request: Request) -> Response:
         if session.role == "admin" and config.management_writes
         else None
     )
-    return TEMPLATES.TemplateResponse(
-        request,
-        "index.html",
-        {
-            #
-            # What needs doing, under the four cards (B274).
-            #
-            "attention": attention_items(request, config),
-            "being_put_right": attention.being_put_right(
-                recent, catching_up=catching_up, writes=config.management_writes
-            ),
-            "getting_started": checklist,
-            "show_getting_started": checklist is None
-            and session.role == "admin"
-            and config.management_writes
-            and _getting_started_offered_again(request),
-            "pending": pending,
-            "regenerated": regenerated,
-            "traffic": traffic,
-            "username": session.username,
-            "role": session.role,
-            "management_writes": config.management_writes,
-            "csrf_token": auth.csrf_token(token),
-            "dashboard": dashboard_view,
-            #
-            # What each cluster is busy with. The buttons below it are
-            # replaced by this while a job runs, rather than left drawn to
-            # offer an action the queue would refuse with a 409.
-            #
-            "in_flight": running,
-            #
-            # Clusters whose last deploy was refused for a certificate a
-            # node lacks. The card then offers the certificate deploy the
-            # engine asked for, beside the deploy button.
-            #
-            "certificate_blocks": jobs.certificate_blocks(recent),
-            #
-            # Addresses dynamic blocking holds, per cluster and object
-            # (B271): said on every card, the objects linked for an admin.
-            #
-            "blocked_counts": {
-                cluster: counted
-                for cluster in clusters
-                if (counted := blocked.cluster_counts(status_rows, cluster=cluster))
-            },
-            #
-            # Servers somebody took out of service, per cluster and object
-            # (26-10-10): said beside the blocks, linked for an admin.
-            #
-            "held_servers": held_server_counts(request, config, clusters, status_rows),
-            "closed_sites": {
-                cluster: health.out_of_service(status_rows, cluster=cluster) for cluster in clusters
-            },
-            "section": "dashboard",
-            "demo_fixture": config.demo_fixture,
-            #
-            # The page redraws itself once per poll (live.js), so the CPU,
-            # memory and freshness on it move without a reload. Not for
-            # the demo data: nothing behind it changes.
-            #
-            #
-            # Sooner when a block runs out before the next poll (B271), so
-            # the card's warning goes when the block does; and timed from
-            # the newest reading, so the next one is shown when it lands.
-            #
-            "live_seconds": (
-                None
-                if config.demo_fixture
-                else blocked.live_seconds(
-                    config.poller.interval_seconds,
-                    min(
-                        (
-                            change
-                            for change in (
-                                blocked.next_change(status_rows, clusters),
-                                dashboard.next_reading(status_rows, config.poller.interval_seconds),
-                            )
-                            if change is not None
-                        ),
-                        default=None,
-                    ),
-                )
-            ),
+    return {
+        #
+        # What needs doing, under the four cards (B274).
+        #
+        "attention": attention_items(request, config),
+        "being_put_right": attention.being_put_right(
+            recent, catching_up=catching_up, writes=config.management_writes
+        ),
+        "getting_started": checklist,
+        "show_getting_started": checklist is None
+        and session.role == "admin"
+        and config.management_writes
+        and _getting_started_offered_again(request),
+        "pending": pending,
+        "regenerated": regenerated,
+        "traffic": traffic,
+        "username": session.username,
+        "role": session.role,
+        "management_writes": config.management_writes,
+        "csrf_token": auth.csrf_token(token),
+        "dashboard": dashboard_view,
+        #
+        # What each cluster is busy with. The buttons below it are
+        # replaced by this while a job runs, rather than left drawn to
+        # offer an action the queue would refuse with a 409.
+        #
+        "in_flight": running,
+        #
+        # Clusters whose last deploy was refused for a certificate a
+        # node lacks. The card then offers the certificate deploy the
+        # engine asked for, beside the deploy button.
+        #
+        "certificate_blocks": jobs.certificate_blocks(recent),
+        #
+        # Addresses dynamic blocking holds, per cluster and object
+        # (B271): said on every card, the objects linked for an admin.
+        #
+        "blocked_counts": {
+            cluster: counted
+            for cluster in clusters
+            if (counted := blocked.cluster_counts(status_rows, cluster=cluster))
         },
-    )
+        #
+        # Servers somebody took out of service, per cluster and object
+        # (26-10-10): said beside the blocks, linked for an admin.
+        #
+        "held_servers": held_server_counts(request, config, clusters, status_rows),
+        "closed_sites": {
+            cluster: health.out_of_service(status_rows, cluster=cluster) for cluster in clusters
+        },
+        "section": "dashboard",
+        "demo_fixture": config.demo_fixture,
+        #
+        # The page redraws itself once per poll (live.js), so the CPU,
+        # memory and freshness on it move without a reload. Not for
+        # the demo data: nothing behind it changes.
+        #
+        #
+        # Sooner when a block runs out before the next poll (B271), so
+        # the card's warning goes when the block does; and timed from
+        # the newest reading, so the next one is shown when it lands.
+        #
+        "live_seconds": (
+            None
+            if config.demo_fixture
+            else blocked.live_seconds(
+                config.poller.interval_seconds,
+                min(
+                    (
+                        change
+                        for change in (
+                            blocked.next_change(status_rows, clusters),
+                            dashboard.next_reading(status_rows, config.poller.interval_seconds),
+                        )
+                        if change is not None
+                    ),
+                    default=None,
+                ),
+            )
+        ),
+    }
 
 
 #
@@ -378,7 +446,9 @@ def network_overview(request: Request) -> Response:
 
 @router.post("/getting-started/hide")
 def hide_getting_started(
-    request: Request, csrf_token: Annotated[str, Form(max_length=128)]
+    request: Request,
+    csrf_token: Annotated[str, Form(max_length=128)],
+    return_to: Annotated[str, Form(max_length=LONGEST)] = "",
 ) -> Response:
     """Hide the getting started list for the whole installation (B316)."""
 
@@ -396,12 +466,14 @@ def hide_getting_started(
                 connection, actor=gate.username, action="getting_started_hidden", detail={}
             )
         connection.commit()
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse(view_choice.way_back(request, return_to) or "/", status_code=303)
 
 
 @router.post("/getting-started/show")
 def show_getting_started(
-    request: Request, csrf_token: Annotated[str, Form(max_length=128)]
+    request: Request,
+    csrf_token: Annotated[str, Form(max_length=128)],
+    return_to: Annotated[str, Form(max_length=LONGEST)] = "",
 ) -> Response:
     """Show a hidden getting started list again (0076)."""
 
@@ -419,7 +491,7 @@ def show_getting_started(
                 connection, actor=gate.username, action="getting_started_shown", detail={}
             )
         connection.commit()
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse(view_choice.way_back(request, return_to) or "/", status_code=303)
 
 
 def _getting_started_offered_again(request: Request) -> bool:
@@ -515,6 +587,7 @@ def acknowledge_attention(
     cluster: Annotated[str, Form(max_length=64)] = "",
     severity: Annotated[str, Form(max_length=16)] = "",
     variant: Annotated[str, Form(max_length=128)] = "",
+    return_to: Annotated[str, Form(max_length=LONGEST)] = "",
 ) -> Response:
     """Leave one row of *Needs attention* out until it has gone (B299)."""
 
@@ -554,7 +627,7 @@ def acknowledge_attention(
                     },
                 )
             connection.commit()
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse(view_choice.way_back(request, return_to) or "/", status_code=303)
 
 
 @router.get("/history/{cluster}/versions/{commit}", response_class=HTMLResponse)

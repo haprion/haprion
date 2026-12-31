@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from haprion.proxy_model import NAME
 
 from haprion_ui import (
+    attention,
     auth,
     blocked,
     changes,
@@ -32,6 +33,8 @@ from haprion_ui.config import Config
 from haprion_ui.editor import moved_sentence
 from haprion_ui.editor_flow import editor_state, object_moved
 from haprion_ui.own_pages import own_page
+from haprion_ui.pages.dashboard import checklist_shown
+from haprion_ui.pages.proxies import review_count
 from haprion_ui.panel_proxy import Tool
 from haprion_ui.pending import publish_network
 from haprion_ui.reading import INVENTORY_SOURCE, read_source, read_version_objects
@@ -284,7 +287,13 @@ def panel_proxy(request: Request, cluster: str, name: str) -> Response:
 
 
 def _tools(
-    config: Config, asked: panel.Asked, *, site: bool, editable: bool, stored: bool
+    config: Config,
+    asked: panel.Asked,
+    *,
+    site: bool,
+    editable: bool,
+    stored: bool,
+    known: bool,
 ) -> tuple[Tool, ...]:
     """What there is of the open proxy elsewhere, and what can be done with it besides its settings."""
 
@@ -297,6 +306,7 @@ def _tools(
     protected = features.is_on(features.WAF_ENGINE) or features.is_on(features.VIRTUAL_PATCHING)
     changes = editable and stored
     back = urlencode({"back": asked.leads_back(cluster, name)})
+    advanced = changes and features.is_on(features.ADVANCED_CONFIG)
     #
     # The same in *Now* and *Next*: nothing moves between them. The classic view is the header's button.
     #
@@ -307,10 +317,14 @@ def _tools(
             "WAF logs",
             f"/waf?{urlencode({'view': 'requests', **where})}",
         ),
+        (stored, "Servers", f"{page}?{back}#servers"),
+        (known, "Metrics", f"{page}?{back}#metrics"),
+        (stored, "YAML", f"{page}?{back}#yaml"),
+        (advanced, "Advanced config", f"{page}?open=advanced&{back}"),
         (changes, "Duplicate", f"/proxies/{cluster}/new?{urlencode({'from': name})}&{back}"),
         (changes, "Remove", f"{page}/remove?{back}"),
     )
-    return tuple(Tool(label, href) for there, label, href in found if there)
+    return tuple(Tool(label, href, label == "Remove") for there, label, href in found if there)
 
 
 def _day(request: Request, cluster: str, view: objects.ObjectView | None) -> str:
@@ -374,6 +388,12 @@ def panel_context(
     readings = _readings(request, config, shared, open_[0] if open_ else "")
     with request.app.state.pool.connection() as connection:
         accepted, _view = db.review_state(connection)
+        under_way = db.recent_jobs(connection)
+        catching_up = db.clusters_catching_up(
+            connection,
+            [item.cluster for item in shared.work],
+            within=timedelta(seconds=config.poller.interval_seconds * 2),
+        )
     editable = config.management_writes and session.role == "admin"
     waf_offered = features.is_on(features.WAF_ENGINE)
     patching_offered = features.is_on(features.VIRTUAL_PATCHING)
@@ -389,6 +409,7 @@ def panel_context(
             site=shown is not None and shown.protocol in ("http", "https"),
             editable=editable,
             stored=stored is not None,
+            known=shown is not None or any(one.name == open_[1] for one in reading.by_hand),
         )
         day = _day(request, open_[0], shown)
     racks = tuple(
@@ -407,6 +428,7 @@ def panel_context(
         for reading in readings
     )
     offered = waf_offered or patching_offered
+    checklist, offered_again = (None, False) if open_ else checklist_shown(request, config, session)
     interval = config.poller.interval_seconds
     token = request.cookies.get(auth.SESSION_COOKIE, "")
     return {
@@ -426,6 +448,16 @@ def panel_context(
         else JOB_SECONDS
         if any(rack.busy for rack in racks)
         else blocked.live_seconds(interval, dashboard.next_reading(shared.status, interval)),
+        "being_put_right": attention.being_put_right(
+            under_way, catching_up=catching_up, writes=config.management_writes
+        ),
+        "getting_started": checklist,
+        "show_getting_started": offered_again,
+        "tools": tools,
+        #
+        # What still weakens a proxy, as the review counts it.
+        #
+        "review_count": 0 if open_ else review_count(request, config, session),
         "day": day,
         "username": session.username,
         "role": session.role,

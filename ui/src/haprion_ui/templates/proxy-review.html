@@ -32,7 +32,7 @@
 </div>
 
 {% set check %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8.5 3 3 7-7"></path></svg>{% endset %}
-<div class="cluster-list proxy-cluster-list">
+<div class="cluster-list proxy-cluster-list"{% if first == 'panel' %} data-place="Panel"{% endif %}>
 {% for cluster in review.clusters if cluster.shown %}
   {% set rows = cluster.rows if review.view.show_clean else cluster.rows | selectattr('state', 'equalto', 'open') | list %}
   <article class="cluster-card proxy-cluster-card {{ cluster.accent | accent_class }}" id="review-{{ cluster.cluster }}">

@@ -86,6 +86,10 @@ class Branch:
 class Tool:
     label: str
     href: str
+    #
+    # A question about what is on the page, asked in the drawer.
+    #
+    drawer: bool = False
 
 
 @dataclass(frozen=True, slots=True)

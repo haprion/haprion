@@ -19,11 +19,6 @@ def nav(html: str, name: str = "primary-nav") -> str:
 
 
 class Frame(PanelTestCase):
-    def chosen(self, **how: Any) -> Any:
-        client = self.open(**how)
-        client.cookies.set(view_choice.COOKIE, "panel", domain="manager.example.com")
-        return client
-
     def test_sections(self) -> None:
         client = self.chosen()
         for name, result in {

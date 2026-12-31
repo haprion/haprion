@@ -9,6 +9,7 @@
 #}
 {% block head_extra %}<script defer src="{{ url_for('static', path='/panel.js') }}?v={{ asset_token }}"></script>{% endblock %}
 {% from "_panel.html" import changed, cable, lamps, mark, piece %}
+{% from "_busy.html" import busy_badge %}
 {% macro proxy(rack, row) %}
 <div class="panel-row" data-panel-row="{{ row.name }}" data-settings="{{ row.settings }}"{% if row.band == 'gone' %} data-gone{% endif %}{% if row.by %} data-by="{{ row.by }}"{% endif %}{% if row.mine %} data-mine{% endif %}>
   <div class="panel-left">{% call piece('name', row.href, 'panel-tape' ~ changed(row.name_change), row.name ~ (' · ' ~ row.changed if row.changed else '')) %}<span>{{ row.tape }}</span>{% if row.extra %}<em>{{ row.extra }}</em>{% endif %}{% endcall %}<i class="panel-jack" aria-hidden="true"></i></div>
@@ -46,9 +47,9 @@
 
   <div class="panel-racks" data-panel-racks>
     {% for rack in panel.racks %}
-    <section class="panel-rack{% if rack.faded %} is-faded{% endif %}" aria-label="{{ rack.cluster }}" data-panel-rack="{{ rack.cluster }}" data-newest="{{ rack.newest }}" data-newest-said="{{ rack.newest_said }}"{% if rack.newest_mine %} data-newest-mine{% endif %}{% if rack.opened %} data-stored="{{ rack.opened.stored }}"{% endif %} data-holder="{{ rack.holder }}" data-holder-runs="{{ rack.holder_runs }}" data-ended="{{ rack.ended }}" data-ended-said="{{ rack.ended_said }}" data-settings="{{ rack.settings }}" data-pages="{{ rack.pages }}"{% if rack.unread %} data-unread{% endif %}>
+    <section id="cluster-{{ rack.cluster }}" class="panel-rack{% if rack.faded %} is-faded{% endif %}" aria-label="{{ rack.cluster }}" data-panel-rack="{{ rack.cluster }}" data-newest="{{ rack.newest }}" data-newest-said="{{ rack.newest_said }}"{% if rack.newest_mine %} data-newest-mine{% endif %}{% if rack.opened %} data-stored="{{ rack.opened.stored }}"{% endif %} data-holder="{{ rack.holder }}" data-holder-runs="{{ rack.holder_runs }}" data-ended="{{ rack.ended }}" data-ended-said="{{ rack.ended_said }}" data-settings="{{ rack.settings }}" data-pages="{{ rack.pages }}"{% if rack.unread %} data-unread{% endif %}>
       <header class="panel-rack-head" data-panel-live="head">
-        <h2><a href="/#cluster-{{ rack.cluster }}">{{ rack.cluster }}</a></h2>
+        <h2><a href="/clusters/{{ rack.cluster }}/facts" data-drawer>{{ rack.cluster }}</a></h2>
         <span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>
         {% for chip in rack.chips %}<span class="panel-chip is-{{ chip.tone }}"{% if chip.title %} title="{{ chip.title }}"{% endif %}>{{ chip.text }}</span>{% endfor %}
         <span class="panel-rack-actions">{% if editable %}<a class="panel-button" href="/proxies/{{ rack.cluster }}/new?{{ {'back': asked.rack} | urlencode }}">New proxy</a>{% endif %}{% if rack.action %}<a class="panel-button{% if rack.action_due and editable %} is-due{% endif %}" href="{{ rack.action_href }}" data-drawer>{{ rack.action }}</a>{% endif %}</span>
@@ -69,7 +70,15 @@
     {% endfor %}
   </div>
 
-  {% block under %}{% endblock %}
+  {% block under %}
+  {# Under the racks, which nothing may move. #}
+  {% if getting_started %}{% with return_to = asked.address %}{% include "_getting-started.html" %}{% endwith %}{% endif %}
+  <div class="panel-more">
+    <a class="secondary-button" href="/proxies/review">Protection review{% if review_count %} <b class="status-badge status-badge-warning">{{ review_count }}</b>{% endif %}</a>
+    <a class="secondary-button" href="/proxies/last-request">Last request</a>
+    {% if show_getting_started %}<form method="post" action="/getting-started/show"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button" type="submit">Show getting started</button></form>{% endif %}
+  </div>
+  {% endblock %}
   <div class="panel-legend">
     <span><i class="is-open"></i>open to everyone</span>
     <span><i class="is-some"></i>some networks</span>
@@ -87,7 +96,7 @@
       {% for alarm in panel.alarms %}
       <div data-panel-window="{{ alarm.key }}"{% if asked.alarm != alarm.key %} hidden{% endif %}>
         <header><h2>{{ alarm.title }}</h2><button class="secondary-button" type="submit" form="panel-controls" name="alarm" value="" data-panel-close>Close</button></header>
-        {% if alarm.items %}<ul>{% for item in alarm.items %}<li><span class="status-dot status-{{ item.severity }}" aria-hidden="true"></span><span class="attention-text">{% if item.cluster %}<strong>{{ item.cluster }}</strong>: {% endif %}{% if item.subject and item.subject != item.cluster %}{{ item.subject }} · {% endif %}{{ item.message }}{% if item.since %} <time datetime="{{ item.since.isoformat() }}">{{ item.since | shown_at }}</time>{% endif %}</span>{% if item.opens_for(role, management_writes) %}<a class="secondary-button" href="{{ item.link }}">{{ item.page }}</a>{% endif %}</li>{% endfor %}</ul>{% else %}<p>Nothing needs doing here.</p>{% endif %}
+        {% if alarm.items %}<ul>{% for item in alarm.items %}<li><span class="status-dot status-{{ item.severity }}" aria-hidden="true"></span><span class="attention-text">{% if item.cluster %}<strong>{{ item.cluster }}</strong>: {% endif %}{% if item.subject and item.subject != item.cluster %}{{ item.subject }} · {% endif %}{{ item.message }}{% if item.since %} <time datetime="{{ item.since.isoformat() }}">{{ item.since | shown_at }}</time>{% endif %}</span>{% with return_to = asked.address %}{% include "_attention-actions.html" %}{% endwith %}</li>{% endfor %}</ul>{% else %}<p>Nothing needs doing here.</p>{% endif %}
       </div>
       {% endfor %}
     </section>

@@ -9,7 +9,6 @@ from unittest import mock
 from haprion_ui import auth, db, view_choice
 from tests.panel_world import commit_of, document
 from tests.test_panel import LIMITED, PanelTestCase, words
-from tests.test_panel_frame import Frame
 
 
 def field(html: str, name: str) -> str:
@@ -18,8 +17,6 @@ def field(html: str, name: str) -> str:
 
 
 class ChangesCase(PanelTestCase):
-    chosen = Frame.chosen
-
     def setUp(self) -> None:
         super().setUp()
         self.queued: list[dict[str, Any]] = []

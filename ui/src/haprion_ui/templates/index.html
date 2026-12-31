@@ -3,10 +3,6 @@
 {% block title %}Dashboard — Haprion{% endblock %}
 {% block head_extra %}{% if live_seconds %}<meta name="haproxy-live" content="{{ live_seconds }}">{% endif %}{% endblock %}
 {% block content %}
-{#- The warnings on a cluster's Operations line, with links to the objects: the same for every role. -#}
-{% macro operations_warnings(cluster, held, out, closed) %}{% if held %}<span class="warning-text"><span class="status-dot status-warning" aria-hidden="true"></span>{% set total = held.values() | sum %}{% set names = held | list %}{{ total }} {{ 'address' if total == 1 else 'addresses' }} blocked dynamically: {% for name in names[:3] %}<a href="/proxies/{{ cluster.cluster }}/{{ name }}#blocked" title="{{ held[name] }} blocked">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if names | length > 3 %} <span title="{{ names[3:] | join(', ') }}">+{{ names | length - 3 }} more</span>{% endif %}</span>{% endif %}{% if out %}<span class="warning-text"><span class="status-dot status-warning" aria-hidden="true"></span>{{ out.total }} {{ 'server' if out.total == 1 else 'servers' }} in drain/maintenance: {% for item in out.shown %}{% if item.owned %}<a href="/proxies/{{ cluster.cluster }}/{{ item.name }}#servers" title="{{ item.servers }} {{ 'server' if item.servers == 1 else 'servers' }}">{{ item.name }}</a>{% else %}<span title="A backend no object claims">{{ item.name }}</span>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% if out.rest %} <span title="{{ out.rest | map(attribute='name') | join(', ') }}">+{{ out.rest | length }} more</span>{% endif %}</span>{% endif %}{% if closed %}<span class="warning-text"><span class="status-dot status-warning" aria-hidden="true"></span>{{ closed | length }} {{ 'site' if closed | length == 1 else 'sites' }} out of service: {% for name in closed[:3] %}<a href="/proxies/{{ cluster.cluster }}/{{ name }}" title="Visitors get the maintenance page">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if closed | length > 3 %} <span title="{{ closed[3:] | join(', ') }}">+{{ closed | length - 3 }} more</span>{% endif %}</span>{% endif %}{% endmacro %}
-{% from "_network-change.html" import network_change %}
-{% from "_name-takeover.html" import name_takeover %}
 <script defer src="{{ url_for('static', path='/waiting.js') }}?v={{ asset_token }}"></script>
 <script defer src="{{ url_for('static', path='/dialogs.js') }}?v={{ asset_token }}"></script>
 <section class="page-heading">
@@ -59,7 +55,7 @@
   <ul class="attention-list">
     {% for item in attention.items %}
     {% set text %}<span class="status-dot status-{{ item.severity }}" aria-hidden="true"></span><span class="attention-text">{% if item.cluster %}<strong>{{ item.cluster }}</strong>: {% endif %}{% if item.subject and item.subject != item.cluster %}{{ item.subject }} · {% endif %}{{ item.message }}{% if item.since %} <time datetime="{{ item.since.isoformat() }}">{{ item.since | shown_at }}</time>{% endif %}</span>{% endset %}
-    <li><div class="attention-row">{{ text }}</div>{% set go = item.opens_for(role, management_writes) %}{% set ack = management_writes and role == 'admin' %}{% set under_way = being_put_right.get((item.kind, item.cluster)) %}{% if under_way %}<div class="attention-actions">{{ busy_badge(under_way, item.cluster) }}</div>{% elif go or (ack and item.acknowledgeable) %}<div class="attention-actions">{% if go %}<a class="secondary-button" href="{{ item.link }}">{{ item.page }}</a>{% endif %}{% if item.install and ack %}<form method="post" action="{{ item.install }}" class="attention-ack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="idempotency_key" value="{{ new_request_key() }}"><button class="secondary-button" type="submit">Install now</button></form>{% endif %}{% if ack and item.acknowledgeable %}<form method="post" action="/attention/acknowledge" class="attention-ack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="{{ item.kind }}"><input type="hidden" name="cluster" value="{{ item.cluster or '' }}"><input type="hidden" name="subject" value="{{ item.subject }}"><input type="hidden" name="severity" value="{{ item.severity }}"><input type="hidden" name="variant" value="{{ item.variant }}"><button class="secondary-button" type="submit">Acknowledge</button></form>{% endif %}</div>{% endif %}</li>
+    <li><div class="attention-row">{{ text }}</div>{% include "_attention-actions.html" %}</li>
     {% endfor %}
   </ul>
 </section>
@@ -70,16 +66,7 @@
   admin, until it is hidden for the whole installation. Every tick is read from
   what the installation is, never from the list having been pressed.
 #}
-{% if getting_started %}
-<section class="cluster-card getting-started" aria-label="Getting started">
-  <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Getting started</h3><p>{{ getting_started.done }} of {{ getting_started.items | length }} done</p></div></div>{% if management_writes %}<form method="post" action="/getting-started/hide" class="cluster-state"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button" type="submit">Hide getting started</button></form>{% endif %}</header>
-  <ul class="checklist">
-    {% for item in getting_started.items %}
-    <li{% if item.done %} class="is-finished"{% endif %}>{% if item.done %}<span class="check is-done" aria-label="Done"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 6.2 2.3 2.3 4.7-5"/></svg></span>{% else %}<span class="check" aria-label="Not done"></span>{% endif %}<span class="item-title">{{ item.title }}{% if item.optional %} <span class="optional">(optional)</span>{% endif %}</span><span class="item-state">{{ item.state }}</span>{% if not item.done and item.deploy and management_writes %}<form method="post" action="/operations"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation" value="deploy"><input type="hidden" name="cluster" value="{{ item.deploy }}"><input type="hidden" name="expected_version" value="{{ item.deploy_version }}"><input type="hidden" name="idempotency_key" value="{{ new_request_key() }}"><input type="hidden" name="return_to" value="dashboard"><button class="secondary-button" type="submit">{{ item.action }}</button></form>{% elif not item.done and item.action and not item.deploy %}<a class="secondary-button" href="{{ item.href }}">{{ item.action }}</a>{% else %}<span></span>{% endif %}</li>
-    {% endfor %}
-  </ul>
-</section>
-{% endif %}
+{% include "_getting-started.html" %}
 {# Without a cluster the list's first row is the way to make one; the empty card below would only repeat it. #}
 {% if dashboard.clusters or not getting_started %}
 <section class="section-heading">
@@ -89,153 +76,7 @@
 
 <div class="cluster-list">
   {% for cluster in dashboard.clusters %}
-  <article class="cluster-card {{ cluster.accent | accent_class }}" id="cluster-{{ cluster.cluster }}">
-    <header class="cluster-header">
-      <div class="cluster-identity">
-        <span class="status-orb status-{{ cluster.tone }}" aria-hidden="true"></span>
-        <div>
-          <h3>{{ cluster.cluster }}</h3>
-          <p>{{ cluster.detail }}</p>
-          {% if cluster.reason %}<p><small>{{ cluster.reason }}</small></p>{% endif %}
-        </div>
-      </div>
-      {% set flow = traffic.get(cluster.cluster) %}{% if flow %}
-      <dl class="cluster-traffic" aria-label="Traffic through {{ cluster.cluster }}">
-        <div title="Requests in the last 24 hours{% if flow.request_rate %}; {{ flow.request_rate }} over the last minutes{% endif %}"><dt>Requests 24 h</dt><dd>{{ flow.requests }}</dd></div>
-        <div title="Into the VIPs over the last minutes{% if flow.inbound_day %}; {{ flow.inbound_day }} in the last 24 hours{% endif %}"><dt>In</dt><dd>{{ flow.inbound }}</dd></div>
-        <div title="Out of the VIPs over the last minutes{% if flow.outbound_day %}; {{ flow.outbound_day }} in the last 24 hours{% endif %}"><dt>Out</dt><dd>{{ flow.outbound }}</dd></div>
-        <div title="Server response time from the traffic log, last hour: median{% if flow.response_p95 %}; 95th percentile {{ flow.response_p95 }}{% endif %}"><dt>Response 1 h</dt><dd>{{ flow.response_median }}</dd></div>
-      </dl>
-      {% endif %}
-      <div class="cluster-state">
-        {#- Dynamic blocking and held servers (B271) are on the Operations line below, for everyone. -#}
-        {% set held_here = blocked_counts.get(cluster.cluster) if blocked_counts else none %}
-        {% set out_here = held_servers.get(cluster.cluster) if held_servers else none %}
-        {% set closed_here = closed_sites.get(cluster.cluster) if closed_sites else none %}
-        {% set stopped_here = certificate_blocks.get(cluster.cluster) if certificate_blocks else none %}
-        <span class="status-badge status-badge-{{ cluster.tone }}">{{ cluster.label }}</span>
-        {% if cluster.observed_at %}
-        <time datetime="{{ cluster.observed_iso }}" title="{{ cluster.observed_at | shown_at }}">{{ cluster.age_label }}</time>
-        {% else %}
-        <span class="observation-age">Never observed</span>
-        {% endif %}
-      </div>
-    </header>
-
-    <dl class="cluster-facts{% if cluster.cpu or cluster.memory %} cluster-facts-resources{% endif %}">
-      <div><dt>Nodes</dt><dd>{{ cluster.reachable_nodes }} / {{ cluster.configured_nodes }}</dd></div>
-      <div><dt>VIP owner</dt><dd>{{ cluster.vip }}</dd></div>
-      {% if cluster.cpu or cluster.memory %}
-      {% for heading, figure in (('CPU', cluster.cpu), ('Memory', cluster.memory)) %}
-      <div{% if figure %} title="{{ figure.title }}"{% endif %}><dt>{{ heading }}</dt><dd>{% if figure and figure.high %}<span class="status-dot status-warning"></span>{% endif %}{{ figure.shown if figure else '–' }}</dd></div>
-      {% endfor %}
-      {% endif %}
-      <div><dt>Published version</dt><dd>{{ cluster.version }}</dd></div>
-      <div><dt>Version state</dt><dd>{{ cluster.release_state }}</dd></div>
-    </dl>
-
-    {% if cluster.nodes %}
-    <div class="table-scroll">
-      <table class="node-table">
-        <thead><tr><th>Node</th><th>Service</th><th>Failover</th><th>VIP</th><th>Version</th><th>Runtime</th></tr></thead>
-        <tbody>
-          {% for node in cluster.nodes %}
-          <tr>
-            <td data-label="Node"><strong title="{{ node.name }}">{{ node.name }}</strong><small title="{{ node.management_host }}">{{ node.management_host }}</small></td>
-            <td data-label="Service"><span class="inline-status"><span class="status-dot status-{{ node.tone }}"></span>{{ node.label }}</span>{% if node.detail %}<small title="{{ node.reason or node.detail }}">{{ node.detail }}</small>{% endif %}</td>
-            <td data-label="Failover">{{ node.keepalived }}</td>
-            <td data-label="VIP">{{ node.vip }}</td>
-            <td data-label="Version"><span class="release-value">{{ node.version }}</span>{% if node.release_behind %}<small class="warning-text">Behind</small>{% endif %}</td>
-            <td data-label="Runtime">{{ node.runtime }}{% if node.runtime_note %}<small class="warning-text"{% if node.runtime_title %} title="{{ node.runtime_title }}"{% endif %}>{{ node.runtime_note }}</small>{% endif %}{% if node.package_note %}<small class="warning-text" title="{{ node.package_message }}">{{ node.package_note }}</small>{% endif %}{% for engine in node.engines if engine.note %}<small class="warning-text" title="{{ engine.message }}">{{ engine.note }}</small>{% endfor %}{% if node.stats %}<small>Stats {{ node.stats | lower }}</small>{% endif %}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <div class="empty-state">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9h8M8 13h5"></path></svg>
-      <div><strong>No node status yet</strong><span>The dashboard will update after the poller records its first result.</span></div>
-    </div>
-    {% endif %}
-
-    {% if management_writes and role == 'admin' and cluster.configured %}
-    <footer class="cluster-actions" aria-label="{{ cluster.cluster }} operations">
-      {% set block = certificate_blocks.get(cluster.cluster) if certificate_blocks else none %}
-      {% set held = blocked_counts.get(cluster.cluster) if blocked_counts else none %}
-      <div><div class="operations-line"><strong>Operations</strong>{% set out = held_servers.get(cluster.cluster) if held_servers else none %}{{ operations_warnings(cluster, held, out, closed_here) }}</div>{% if block %}<span class="warning-text" title="{{ block.sentence }}"><span class="status-dot status-warning" aria-hidden="true"></span>{{ block.headline }}</span>{% endif %}</div>
-      {#
-        One job per cluster at a time, so this is one state and not two: while
-        something is running here, both buttons are gone and the operation that
-        is running says so. Leaving them drawn would offer an action the queue
-        refuses, and the refusal would arrive as a 409 somebody has to read.
-
-        The spinner is the same one the listing uses, and deliberately so: "a
-        job for this cluster is in flight" is one fact, and it should not look
-        different depending on which page found it.
-      #}
-      {% set running = in_flight.get(cluster.cluster) if in_flight else none %}
-      {% if running %}
-      <div class="action-buttons" data-busy="{{ cluster.cluster }}">
-        {{ busy_badge(running) }}
-      </div>
-      {% else %}
-      {#
-        Certificates are deployed from here only when the engine has said they
-        have to be. The last deploy's preflight found a node without a
-        certificate the release references, so the offer is the fix for that
-        and nothing else: it goes away with the next finished job for the
-        cluster, whichever way that ends. A standing button for it used to sit
-        beside the deploy button and was removed with the certificates page's
-        copy - a certificate rollout nobody needs is key material moved for
-        no reason.
-      #}
-      <div class="action-buttons">
-        {% if block %}<form method="post" action="/operations"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation" value="cert_deploy"><input type="hidden" name="cluster" value="{{ cluster.cluster }}"><input type="hidden" name="idempotency_key" value="{{ new_request_key() }}"><input type="hidden" name="return_to" value="dashboard"><button class="secondary-button" type="submit">Deploy certificates</button></form>{% endif %}
-        {#
-          One button, saying what is due (B257, 2026-10-08). Saved
-          changes that can go out: Publish & deploy them - deploying alone
-          would roll out the published version without them - in a dialog
-          that lists them and takes the version's comment, watched here.
-          Saved changes that cannot go out yet - a row saved against an older
-          version, a reading still catching up: they are reviewed on Versions,
-          which says why at the row and deploys the published version too.
-          Nothing saved: Deploy configuration - when a release is published;
-          without one a deploy has nothing to roll out (Fas 18, finding 60).
-        #}
-        {% set package = pending.get(cluster.cluster) if pending else none %}
-        {% set count = package.rows | length if package else 0 %}
-        {% if count and not package.problem %}<button type="button" class="secondary-button" data-open-dialog="publish-{{ cluster.cluster }}">Publish &amp; deploy {{ count }} change{% if count != 1 %}s{% endif %}</button>{% elif count %}<a class="secondary-button" href="/history">Review {{ count }} saved change{% if count != 1 %}s{% endif %}</a>{% elif cluster.target_version %}<form method="post" action="/operations"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation" value="deploy"><input type="hidden" name="cluster" value="{{ cluster.cluster }}"><input type="hidden" name="expected_version" value="{{ cluster.target_version }}"><input type="hidden" name="idempotency_key" value="{{ new_request_key() }}"><input type="hidden" name="return_to" value="dashboard"><button class="secondary-button{% if cluster.release_state == 'Behind' %} deploy-due{% endif %}" type="submit">Deploy configuration</button></form>{% endif %}
-        {% if not count and cluster.target_version and cluster.cluster in regenerated %}<a class="secondary-button" href="/history/{{ cluster.cluster }}/regenerated">Review generated changes</a>{% endif %}
-      </div>
-      {% if count and not package.problem %}
-      <dialog class="publish-dialog" id="publish-{{ cluster.cluster }}" aria-label="Publish and deploy {{ cluster.cluster }}">
-        <div class="publish-dialog-body">
-          <h3>Publish &amp; deploy {{ cluster.cluster }}</h3>
-          <ul class="publish-list">
-            {#
-              A deploy rolls out the cluster's newest published version, so a
-              version published and not yet deployed goes out with these
-              changes; the list says so (review 26-10-24, 12-06).
-            #}
-            {% if cluster.release_state == 'Behind' and cluster.target_version %}<li><strong>{{ cluster.version }}</strong><span>Published, not deployed yet</span></li>{% endif %}
-            {% for row in package.rows %}<li><a class="proxy-link" href="{{ row.link }}"><strong>{{ row.name }}</strong></a><span>{{ row.what }}{% if row.newer_draft %} · newer draft not included{% endif %}</span></li>{% for takeover in row.takeovers %}<li class="publish-detail"><span>{{ name_takeover(takeover, cluster.cluster) }}</span></li>{% endfor %}{% for change in row.details %}<li class="publish-detail">{{ network_change(change, cluster.cluster) }}</li>{% endfor %}{% endfor %}
-          </ul>
-          <form method="post" action="/history/{{ cluster.cluster }}/publish" class="form-grid" data-keep="publish-{{ cluster.cluster }}">
-            {% with then = "deploy" %}{% include "_publish-fields.html" %}{% endwith %}
-            <div class="form-actions"><button type="button" class="secondary-button" data-close-dialog>Close</button><button type="submit" class="primary-button">Publish &amp; deploy</button></div>
-          </form>
-        </div>
-      </dialog>
-      {% endif %}
-      {% endif %}
-    </footer>
-    {% elif held_here or out_here or closed_here or stopped_here %}
-    <footer class="cluster-actions" aria-label="{{ cluster.cluster }} operations">
-      <div><div class="operations-line"><strong>Operations</strong>{{ operations_warnings(cluster, held_here, out_here, closed_here) }}</div>{% if stopped_here %}<span class="warning-text" title="{{ stopped_here.sentence }}"><span class="status-dot status-warning" aria-hidden="true"></span>{{ stopped_here.headline }}</span>{% endif %}</div>
-    </footer>
-    {% endif %}
-  </article>
+  {% include "_cluster-card.html" %}
   {% else %}
   {% include "_no-clusters.html" %}
   {% endfor %}

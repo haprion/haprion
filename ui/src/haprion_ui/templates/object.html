@@ -9,6 +9,7 @@
 <script defer src="{{ url_for('static', path='/traffic.js') }}?v={{ asset_token }}"></script>
 {% if advanced_offered %}<script defer src="{{ url_for('static', path='/advanced.js') }}?v={{ asset_token }}"></script>{% endif %}
 {% if servers or blocked %}<script defer src="{{ url_for('static', path='/servers.js') }}?v={{ asset_token }}"></script><script defer src="{{ url_for('static', path='/waiting.js') }}?v={{ asset_token }}"></script>{% endif %}
+{% block object_heading %}
 <section class="page-heading">
   <div class="heading-title">
     {{ back_button('/proxies', 'Proxies') }}<h1>{{ object.name }}</h1>
@@ -16,6 +17,7 @@
   </div>
   <div class="heading-badges">{% if not management_writes %}<span class="mode-badge"><span class="status-dot status-healthy"></span>Read-only mode</span>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>
+{% endblock %}
 
 {#
   What just happened, said once. A 303 leaves nothing behind, so a save that
@@ -107,7 +109,7 @@
     The same disclosure the backups page uses, so a fold behaves the same way
     wherever the interface has one.
   #}
-  <details class="archive-details config-details">
+  <details{% if first == 'panel' %} id="yaml"{% endif %} class="archive-details config-details">
     <summary><span class="disclosure-toggle" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"></path></svg></span>{{ object.stored.line_count }} lines of YAML · the source, not the generated configuration</summary>
     <pre class="config-block"><code>{{ object.stored.document }}</code></pre>
   </details>
@@ -188,7 +190,7 @@
   Named as a region so a click on the chart can replace it with the server's
   own answer instead of reloading the page around it. See `traffic.js`.
 #}
-<article class="cluster-card {{ object.accent | accent_class }}" data-traffic-region="traffic">
+<article{% if first == 'panel' %} id="metrics"{% endif %} class="cluster-card {{ object.accent | accent_class }}" data-traffic-region="traffic">
   <header class="cluster-header">
     {#
       The link out is what makes this card honest about its own limits. It can

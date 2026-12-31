@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from collections import defaultdict
 from dataclasses import replace
@@ -43,6 +44,7 @@ PLACES = {
     "/ndes-profiles/servers/new": "Certificates",
     "/ndes-profiles/{profile_id}/remove": "Certificates",
     "/ndes-profiles/{profile_id}/replace": "Certificates",
+    "/clusters/{cluster}/facts": "Panel",
     "/clusters/{cluster}/metrics": "Logs",
     "/jobs": "Logs",
     "/logs": "Logs",
@@ -229,18 +231,7 @@ ACTIONS = {
 }
 
 # Add a path to the exclusions when its own panel rendering lands.
-NOT_BUILT = {
-    path
-    for path, place in PLACES.items()
-    if place not in {SHARED, "Settings", "Versions"}
-    and path
-    not in {
-        "/panel",
-        "/panel/{cluster}/{name}",
-        "/proxies/{cluster}/new",
-        "/proxies/{cluster}/{name}/edit",
-    }
-}
+NOT_BUILT = {path for path, place in PLACES.items() if place in {"Certificates", "Logs"}}
 
 UNAVAILABLE = {
     "/backups/restore/new": "No backup archive to choose.",
@@ -260,8 +251,21 @@ ELSEWHERE: dict[tuple[str, str], str] = {
     ("/history", "link /proxies/edge-demo/brand-new/edit"): "/changes",
     ("/history", "link /proxies/edge-demo/public-web/edit"): "/changes",
     ("/history", "link /settings/clusters/edge-demo"): "/changes",
+    #
+    # A deploy is on Versions and in Changes, and is not repeated on the racks.
+    #
+    ("/", "POST /operations (cluster, expected_version, operation)"): "/history",
+    #
+    # Back leads to the proxy's cable, and from there to the panel.
+    #
+    ("/proxies/{cluster}/{name}", "link /proxies"): "/panel/{cluster}/{name}",
+    ("/proxies/{cluster}/{name}/edit", "link /proxies"): "/panel/{cluster}/{name}",
 }
 
+#
+# Not what a form asks, but how it is sent and where its answer leads.
+#
+SENT_ALONG = {auth.CSRF_FIELD, "idempotency_key", "return_to"}
 CONTROLS = {"button", "input", "select", "textarea"}
 
 
@@ -298,7 +302,7 @@ class Main(HTMLParser):
             method = values.get("method", "get").upper()
             self.forms.append((self.form, method, values.get("action") or self.url))
         if tag in CONTROLS and (name := values.get("name")):
-            if values.get("type") == "hidden" and name in {auth.CSRF_FIELD, "idempotency_key"}:
+            if values.get("type") == "hidden" and name in SENT_ALONG:
                 return
             self.fields[values.get("form", self.form)].add(name)
 
@@ -327,6 +331,16 @@ def address(route: Any) -> str:
     if path == "/waf/allow":
         return url + "?cluster=edge-demo&object=public-web&rule=123456"
     return url
+
+
+def in_the_panel(control: str) -> str:
+    """The panel is the dashboard and the list, and has a page of its own for a proxy."""
+
+    if control in ("link /", "link /proxies"):
+        return "link /panel"
+    if control == "link /history":
+        return "link /changes"
+    return re.sub(r"^link /proxies/([^/]+)/([^/]+)$", r"link /panel/\1/\2", control)
 
 
 class ViewCoverage(unittest.TestCase):
@@ -388,6 +402,12 @@ class ViewCoverage(unittest.TestCase):
                     for place in view_choice.PLACES:
                         part = f"{url}?place={place}"
                         pages[path].controls |= Main(url, client.get(part).text).controls
+                if view == "panel" and path in ("/", "/panel", "/proxies"):
+                    #
+                    # What is saved or a draft is on the panel in *Next*.
+                    #
+                    coming = client.get("/panel?time=next").text
+                    pages[path].controls |= Main(url, coming).controls
 
         render("/login", "/login")
         fixture.assertEqual(fixture.sign_in(client).status_code, 303)
@@ -437,6 +457,7 @@ class ViewCoverage(unittest.TestCase):
             (path, control)
             for path, page in self.classic.items()
             for control in page.controls - self.panel[path].controls
+            if in_the_panel(control) not in self.panel[path].controls
         }
         for path, control in sorted(missing | ELSEWHERE.keys()):
             with self.subTest(path=path, control=control):
@@ -445,5 +466,8 @@ class ViewCoverage(unittest.TestCase):
                     self.fail(f"stale ELSEWHERE entry for {path}: {control}")
                 if target is None:
                     self.fail(f"panel {path} lacks {control}")
-                if target not in self.panel or control not in self.panel[target].controls:
+                if target not in self.panel or not self.panel[target].controls & {
+                    control,
+                    in_the_panel(control),
+                }:
                     self.fail(f"panel {target} lacks {control} moved from {path}")

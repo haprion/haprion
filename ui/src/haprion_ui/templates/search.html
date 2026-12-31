@@ -16,7 +16,7 @@
   </form>
   {% endif %}</section>
 
-<div class="cluster-list">
+<div class="cluster-list"{% if first == 'panel' %} data-place="Panel"{% endif %}>
 {% for group in results.groups %}
 <section class="cluster-card search-card">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>{{ group.label }}</h3></div></div></header>

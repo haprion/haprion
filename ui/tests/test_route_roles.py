@@ -522,6 +522,11 @@ class AReaderIsGivenWhatAnAdminIsGivenToRead(ReadingACluster):
             for link in sorted(wanted - shown):
                 if link.startswith("/static"):
                     continue
+                #
+                # The page is the reader's too; what the link opens on it is a form.
+                #
+                if "open=advanced" in link:
+                    continue
                 if client.get(link.split("#")[0], follow_redirects=False).status_code == 200:
                     lacking.append(link)
             if lacking:

@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Form, HTTPException, Request, Response
@@ -39,11 +40,13 @@ from haprion_ui import (
     object_page,
     objects,
     operations,
+    panel,
     protection_review,
     proxies,
     proxy_settings,
     refusals,
     server_card,
+    view_choice,
 )
 from haprion_ui import editor as editor_module
 from haprion_ui.access import admin_write_gate, config_of, current_session, forbidden_page
@@ -487,6 +490,15 @@ def _review(
     )
 
 
+def review_count(request: Request, config: Config, session: AuthenticatedSession) -> int:
+    """How many rows wait on *Protection review*, for the link to it."""
+
+    clusters, stored, unmanaged, _ = _review_page_inputs(request)
+    return _review(
+        request, config, session, clusters=clusters, stored=stored, unmanaged=unmanaged
+    ).count
+
+
 router = APIRouter()
 
 
@@ -739,6 +751,14 @@ def proxy_overview(request: Request) -> Response:
     session = current_session(request)
     if session is None:
         return RedirectResponse("/login", status_code=303)
+    if view_choice.drawn(request) == view_choice.PANEL:
+        #
+        # The list is the panel. What the network page counts is asked for by
+        # name, and is a word the panel's filter knows (`vip:main`).
+        #
+        used = proxies.used_asked(request.query_params, listed_clusters(request, config))
+        there = f"/panel?{urlencode({'q': f'{used.kind}:{used.value}'})}" if used else "/panel"
+        return RedirectResponse(there, status_code=303)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
     listing = _proxy_listing(request)
     sort, asked = proxies.TABLE.chosen(request)
@@ -1222,6 +1242,20 @@ def proxy_unblock(
     return RedirectResponse(back, status_code=303)
 
 
+def _under_its_cable(
+    request: Request, config: Config, session: AuthenticatedSession, cluster: str, name: str
+) -> dict[str, Any]:
+    # The panel counts the review's rows, which are read here.
+    from haprion_ui.pages.panel import panel_context
+
+    back = way_back(request)
+    asked = panel.Asked(time=back.time if back else panel.NOW, proxy=(cluster, name))
+    return {
+        **panel_context(request, config, session, asked),
+        "back_address": back.address if back else asked.address,
+    }
+
+
 @router.get("/proxies/{cluster}/{name}", response_class=HTMLResponse)
 def proxy_object(request: Request, cluster: str, name: str) -> Response:
     """One proxy as it is written, beside the row the nodes are serving.
@@ -1334,10 +1368,16 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
         if servers.card is not None or blocking
         else object_page.Work()
     )
+    in_panel = view_choice.drawn(request) == view_choice.PANEL
+    #
+    # The proxy's own cable above it, from the reading that draws the panel.
+    #
+    drawing = _under_its_cable(request, config, session, cluster, name) if in_panel else {}
     return TEMPLATES.TemplateResponse(
         request,
-        "object.html",
+        "panel-object.html" if in_panel else "object.html",
         {
+            **drawing,
             "dns_moved": moved_dns_servers(status_rows, cluster=cluster, pools=traffic.served),
             "in_maintenance": name in health.out_of_service(status_rows, cluster=cluster),
             "maintenance_label": health.MAINTENANCE_LABEL,
@@ -1373,7 +1413,7 @@ def proxy_object(request: Request, cluster: str, name: str) -> Response:
             "role": session.role,
             "editable": config.management_writes and session.role == "admin",
             "csrf_token": auth.csrf_token(token),
-            "section": "proxies",
+            "section": "panel" if in_panel else "proxies",
             "object": detail,
             #
             # HTTP/3 is the VIP's (B280); an https object served on one that

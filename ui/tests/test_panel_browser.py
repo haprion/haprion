@@ -122,6 +122,13 @@ class PanelBrowserCase(LoginTestCase):
             route.fulfill(status=instead[0], content_type="text/html", body=instead[1])
             return
         asked = route.request
+        #
+        # The test's client holds the cookies; how wide the window is, only the browser knows.
+        #
+        narrow = "haprion_ui_narrow=1" in asked.all_headers().get("cookie", "")
+        self.app.cookies.set(
+            "haprion_ui_narrow", "1" if narrow else "0", domain="manager.example.com"
+        )
         if asked.method == "POST":
             sent = {k: v for k, v in asked.headers.items() if k in {"content-type", "referer"}}
             answer = self.app.post(

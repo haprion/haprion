@@ -1,4 +1,4 @@
-{% extends "layout.html" %}
+{% extends "layout.html" %}{% set tabs_in_heading = true %}
 {% import "_sort.html" as sort %}
 {% from "_date-picker.html" import date_time_picker %}
 {% block title %}{{ "WAF logs" if waf_page else "Traffic logs" }} — Haprion{% endblock %}
@@ -8,7 +8,7 @@
 <div data-log-region data-log-kind="{{ 'waf' if waf_page else 'errors' if errors_view else 'traffic' }}">
 <section class="page-heading{% if waf_page %} waf-heading{% endif %}">
   <div class="heading-title">{% if waf_page %}<h1>WAF logs</h1><p class="page-lede">Requests an access rule or the WAF engine met or refused.</p>{% else %}<h1>Traffic logs</h1><p class="page-lede">{% if errors_view %}Connections refused before a request, mirrored from each node.{% else %}Recent HTTP requests, mirrored from each node.{% endif %}</p>{% endif %}</div>
-  <div class="heading-badges">
+  {% if first == 'panel' %}{% include "_panel_tabs.html" %}{% endif %}<div class="heading-badges">
     {% if enabled and rows %}<div class="log-export"><button class="secondary-button" type="button" data-log-export disabled>Export selected (.csv)</button><span data-log-selected-count>No rows selected</span></div>{% endif %}
     {% include "_log-warning.html" %}
   </div>

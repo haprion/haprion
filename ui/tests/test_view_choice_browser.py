@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from haprion_ui import db
+from haprion_ui import db, view_choice
 from tests.panel_world import document
 from tests.test_panel_browser import LIMITED, PLACES
 from tests.test_panel_proxy_browser import EVENTS, OPEN, ProxyBrowserCase, nodes
@@ -137,8 +137,9 @@ class AcrossTheChange(ViewBrowserCase):
 
     def test_unsaved_work_in_the_editor_is_asked_about_before_the_change(self) -> None:
         page = self.open("/panel/alpha/app-20?time=next&q=app", height=700)
-        there = page.url
+        rack = page.url
         self.followed(page, self.part(page, "waf").click, "#object-form")
+        there = page.url
         page.locator("[name=description]").press_sequentially("half a wo")
         asked: list[str] = []
 
@@ -153,8 +154,10 @@ class AcrossTheChange(ViewBrowserCase):
         self.assertEqual(page.input_value("[name=description]"), "half a wo")
         self.assertEqual([one for one in self.gone if one.startswith("/view/")], [])
         page.once("dialog", lambda dialog: dialog.accept())
-        self.panel(page, ".panel-open")
+        self.panel(page, "#object-form")
         self.assertEqual(page.url, there)
+        self.followed(page, lambda: page.locator(".back-button").first.click(), ".panel-open")
+        self.assertEqual(page.url, rack)
 
     def test_a_proxy_chosen_in_the_classic_view_is_the_one_the_panel_opens(self) -> None:
         self.nodes((4, True), (4, False))
@@ -210,21 +213,22 @@ class HowWideTheWindowIs(ViewBrowserCase):
         self.followed(page, lambda: page.locator(".back-button").first.click(), ".panel-open")
         self.assertEqual(page.url, before)
 
-    def test_the_button_fits_the_header_and_moves_nothing(self) -> None:
-        """The two buttons stand in the same place, and the menu is no longer than it was."""
+    def test_the_button_fits_each_header(self) -> None:
+        """The classic header wraps at 1200. The panel header stays on one row."""
 
         places = """() => [...document.querySelectorAll('.app-header .view-button, .theme-toggle, .account-menu, .header-search')]
           .map((one) => { const at = one.getBoundingClientRect(); return [Math.round(at.x), Math.round(at.y), Math.round(at.width)]; })"""
         rows = "() => new Set([...document.querySelectorAll('.primary-nav a')].map((one) => one.offsetTop)).size"
         for width in (1200, 1280, 1920):
             with self.subTest(width=width):
+                self.app.cookies.set(view_choice.COOKIE, "classic", domain="manager.example.com")
                 page = self.visit("/history", width)
                 classic, lines = page.evaluate(places), page.evaluate(rows)
                 self.assertEqual((len(classic), lines), (4, 2 if width == 1200 else 1))
                 page.goto("https://manager.example.com/panel")
                 page.wait_for_selector("[data-panel-row]")
-                self.assertEqual(page.evaluate(places), classic)
-                self.assertLessEqual(page.evaluate(rows), lines)
+                self.assertEqual(page.locator(".view-button").bounding_box()["width"], 40)
+                self.assertEqual(page.evaluate(rows), 1)
                 page.close()
 
     def test_a_small_screen_is_not_offered_the_panel(self) -> None:

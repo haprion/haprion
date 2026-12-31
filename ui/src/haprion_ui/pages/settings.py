@@ -47,6 +47,7 @@ from haprion_ui import (
     tls_profiles,
     update_check,
     users,
+    view_choice,
     vpatch_form,
     waf,
 )
@@ -318,7 +319,10 @@ def _settings_page(
             "users": users.user_views(
                 listed_accounts(config, request), signed_in_as=gate.username, sort=sort
             ),
-            "user_sorts": users.TABLE.links(sort),
+            "user_sorts": users.TABLE.links(
+                sort,
+                {"place": "access"} if view_choice.drawn(request) == view_choice.PANEL else None,
+            ),
             # Which provider sign-in goes through, said where accounts are
             # (B197): a change to it is a change to who can be admin.
             "sso": oidc_web.summary(provider),

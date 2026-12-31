@@ -419,11 +419,20 @@ def reading_heads(request: Request, config: Config, cluster: str) -> dict[str, s
 
     _, network_rows = read_source(request, config, NETWORK_SOURCE, cluster=cluster)
     _, settings_rows = read_source(request, config, SETTINGS_SOURCE)
+    return heads_of(
+        next((r for r in network_rows if r.cluster == cluster), None),
+        next((r for r in settings_rows if r.cluster == cluster), None),
+    )
+
+
+def heads_of(
+    network_row: db.ClusterNetwork | None, settings_row: db.ClusterSettingsRow | None
+) -> dict[str, str | None]:
     return {
-        "network": reading_head(next((r for r in network_rows if r.cluster == cluster), None)),
-        "settings": reading_head(
-            next((r for r in settings_rows if r.cluster == cluster and r.outcome == "done"), None)
-        ),
+        "network": reading_head(network_row),
+        "settings": reading_head(settings_row)
+        if settings_row and settings_row.outcome == "done"
+        else None,
     }
 
 

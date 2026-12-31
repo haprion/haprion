@@ -119,6 +119,11 @@ class ClusterState:
     #
     result: Mapping[str, Any]
 
+    def behind(self, commit: str | None) -> bool:
+        """A node last answered with another version."""
+
+        return any(node.said_at is not None and node.commit != commit for node in self.nodes)
+
     @property
     def holder(self) -> str | None:
         """The one node every answer agrees carries the address, however old the reading."""

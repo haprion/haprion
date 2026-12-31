@@ -1,0 +1,75 @@
+"""The panel frame at the widths it serves."""
+
+from tests.panel_world import document
+from tests.test_panel_browser import SITE, PanelBrowserCase
+
+
+class FrameBrowser(PanelBrowserCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.app.cookies.set("haprion_ui_view", "panel", domain="manager.example.com")
+
+    def test_one_row(self) -> None:
+        for width in (1200, 1280, 1920):
+            page = self.window(width=width)
+            for path in ("/panel", "/history", "/certificates", "/logs", "/settings"):
+                page.goto(SITE + path)
+                for theme in ("light", "dark"):
+                    with self.subTest(width=width, path=path, theme=theme):
+                        self.assertEqual(page.get_attribute("html", "data-theme"), theme)
+                        self.assertEqual(page.locator(".app-header").bounding_box()["height"], 63)
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"), width
+                        )
+                        self.assertTrue(
+                            page.evaluate(
+                                """[...document.querySelectorAll('.app-header a, .app-header summary, .app-header button')].every(e=>!e.checkVisibility({contentVisibilityAuto:true})||e.closest('.account-popover')||e.getBoundingClientRect().bottom<=63)"""
+                            )
+                        )
+                        page.click("[data-theme-toggle]")
+            page.close()
+
+    def test_drawer_and_search(self) -> None:
+        page = self.open()
+        page.click("[data-drawer]")
+        page.wait_for_selector("dialog[open] h1")
+        self.alpha.save("app-01", document("app-01"))
+        self.poll(page)
+        self.assertTrue(page.is_visible("dialog[open] h1"))
+        self.assertIn("1 saved", page.inner_text("[data-drawer]"))
+        page.keyboard.press("Escape")
+        page.wait_for_selector("[data-drawer]:focus")
+        page.click("[data-drawer]")
+        page.click(".frame-drawer [data-close]")
+        page.wait_for_selector("[data-drawer]:focus")
+        page.click('.app-header a[href="/search"]')
+        self.assertTrue(page.locator(".app-header input:focus").count())
+        page.keyboard.press("Escape")
+        self.assertFalse(page.locator(".frame-search input").is_visible())
+        page.goto(SITE + "/settings#users", wait_until="commit")
+        page.wait_for_selector("#users")
+
+    def test_answered_page_is_never_reloaded(self) -> None:
+        page = self.window(width=1100)
+        html = self.app.get("/panel").text.replace("<html ", "<html data-answered ", 1)
+        self.answering = lambda path: (200, html) if path == "/panel" else None
+        page.goto(SITE + "/panel")
+        page.wait_for_selector("[data-panel]")
+        self.assertEqual(self.gone, ["/panel"])
+
+    def test_width_at_navigation(self) -> None:
+        page = self.window(width=1100)
+        page.goto(SITE + "/history", wait_until="commit")
+        page.wait_for_selector("html:not([data-view]) .primary-nav")
+        page.set_viewport_size({"width": 1280, "height": 800})
+        self.assertIsNone(page.get_attribute("html", "data-view"))
+        page.reload(wait_until="commit")
+        page.wait_for_selector('html[data-view="panel"] .primary-nav')
+        self.assertEqual(self.gone, ["/history"] * 4)
+
+    def test_refused_cookie(self) -> None:
+        page = self.window(width=1100)
+        page.add_init_script("Object.defineProperty(document,'cookie',{get:()=>'',set:()=>{}})")
+        page.goto(SITE + "/history")
+        page.wait_for_timeout(300)
+        self.assertEqual(self.gone, ["/history"])

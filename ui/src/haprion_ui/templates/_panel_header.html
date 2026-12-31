@@ -1,0 +1,36 @@
+{% set current = 'Versions' if section == 'history' else 'Certificates' if section == 'certificates' else 'Logs' if section in ('logs', 'waf', 'metrics', 'jobs') else 'Settings' if section in ('network', 'backups', 'settings') else 'Panel' %}
+<header class="app-header frame-header">
+  <div class="frame-row">
+    <a class="brand" href="/panel" title="Release {{ release_id }}" aria-label="Haprion panel"{% if section != 'panel' %} data-panel-link="/panel"{% endif %}>
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path class="brand-mark-west" d="M11.25 0.5C10.4 6 6.8 10 0.5 12C6.8 14 10.4 18 11.25 23.5Z"></path><path class="brand-mark-east" d="M12.75 0.5C13.6 6 17.2 10 23.5 12C17.2 14 13.6 18 12.75 23.5Z"></path></svg>
+      <strong>Haprion</strong>
+    </a>
+    {% set newer = update_available() %}{% if newer %}<a class="update-available" href="{{ newer.url }}" title="{{ newer.tag }} available" target="_blank" rel="noopener noreferrer"><small>Update</small></a>{% endif %}
+    <nav class="primary-nav" aria-label="Primary navigation">
+      {% for label, href in [('Panel','/panel'), ('Versions','/history'), ('Certificates','/certificates'), ('Logs','/logs'), ('Settings','/network')] %}
+      <a class="{{ 'active' if label == current else '' }}" href="{{ href }}"{% if label == current %} aria-current="page"{% endif %}{% if label == 'Panel' and section != 'panel' %} data-panel-link="/panel"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <div class="header-actions">
+      <a class="icon-button" href="/search" aria-label="Search" title="Search" data-search><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"></circle><path d="m20 20-4.5-4.5"></path></svg></a>
+      <form class="frame-search" method="get" action="/search" role="search" hidden>
+        <input type="search" name="q" value="{{ search_query | default('') }}" maxlength="120" placeholder="Search names and addresses" aria-label="Search proxies, addresses, certificates and nodes">
+      </form>
+      <details class="account-menu">
+        <summary><strong>{{ username }}</strong></summary>
+        <div class="account-popover">
+          <div class="account-popover-title"><strong>{{ username }}</strong><span>{{ role }} · {{ release_version }}</span></div>
+          {% if not through_provider() %}<a class="menu-link" href="/account/password">Change password</a>{% endif %}
+          {% if not (role == 'admin' and management_writes) %}<a class="menu-link" href="/settings/api-tokens">API tokens</a>{% endif %}
+          <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="menu-button" type="submit">Sign out</button></form>
+        </div>
+      </details>
+      <button class="icon-button theme-toggle" type="button" data-theme-toggle aria-label="Change color theme" title="Change color theme">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"></path><circle cx="12" cy="12" r="4"></circle></svg>
+      </button>
+      <a class="icon-button view-button" href="{{ other.href }}" data-view="{{ other.view }}" aria-label="{{ other.label }}" title="{{ other.label }}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M3 9h18M9 9v11"></path></svg><span class="visually-hidden">{{ other.label }}</span></a>
+      {% set summary = changes_summary(request, change_readings | default(none)) %}
+      <a class="frame-changes{% if summary.waiting %} is-due{% endif %}" href="/changes" data-drawer>Changes<small>{{ summary.label }}</small></a>
+    </div>
+  </div>
+</header>

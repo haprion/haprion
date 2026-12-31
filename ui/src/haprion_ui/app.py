@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from haprion_ui import api, compatibility, db, page_headers, pages, refusals, timing
+from haprion_ui import api, compatibility, db, own_pages, page_headers, pages, refusals, timing
 from haprion_ui.config import DEFAULT_CONFIG_PATH, Config
 from haprion_ui.config import load as load_config
 from haprion_ui.plain_cookies import PlainCookieNames
@@ -141,6 +141,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     #
     app.mount(api.PREFIX, api_app)
     app.include_router(pages.build_router())
+    app.state.own_pages = own_pages.pages(app.router.routes)
 
     #
     # A form the framework refuses is answered as a page (CR-06); anything

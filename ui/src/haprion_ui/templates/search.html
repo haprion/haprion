@@ -9,7 +9,12 @@
 #}
 <section class="page-heading">
   <div class="heading-title"><h1>Search</h1>{% if results.query %}<p class="page-lede">{{ results.total }} {{ 'match' if results.total == 1 else 'matches' }} for <code>{{ results.query }}</code>{% if results.pages > 1 %} · showing {{ results.first }}–{{ results.last }}{% endif %}</p>{% endif %}</div>
-</section>
+{% if first == 'panel' %}
+  <form class="header-search" method="get" action="/search" role="search">
+    <input type="search" name="q" value="{{ results.query }}" maxlength="120" placeholder="Search names and addresses" aria-label="Search">
+    <button class="secondary-button" type="submit">Search</button>
+  </form>
+  {% endif %}</section>
 
 <div class="cluster-list">
 {% for group in results.groups %}

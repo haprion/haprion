@@ -108,5 +108,35 @@ class EveryBadgeHasATone(unittest.TestCase):
         self.assertEqual(untoned, [])
 
 
+class PanelColours(unittest.TestCase):
+    def test_panel_text_buttons_and_focus(self) -> None:
+        for theme in ("light", "dark"):
+            colours = _block(":root")
+            if theme == "dark":
+                colours.update(_block(':root[data-theme="dark"]'))
+            colours.update(_block(f':root[data-view="panel"][data-theme="{theme}"]'))
+            for ground in ("--panel", "--bg", "--header", "--panel-soft", "--panel-raised"):
+                for ink in (
+                    "--text",
+                    "--muted",
+                    "--muted-strong",
+                    "--text-strong",
+                    "--brand-strong",
+                ):
+                    with self.subTest(theme, ground=ground, ink=ink):
+                        self.assertGreaterEqual(
+                            _ratio(colours[ground], colours[ink]),
+                            3 if ink == "--brand-strong" else AA,
+                        )
+            for button in ("--go", "--go-hover", "--stop"):
+                self.assertGreaterEqual(
+                    _ratio(
+                        colours[button],
+                        colours["--stop-text" if button == "--stop" else "--go-text"],
+                    ),
+                    AA,
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

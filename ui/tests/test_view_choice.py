@@ -50,12 +50,34 @@ class TheChoice(PanelTestCase):
             client.get("/view/classic?to=/panel", follow_redirects=False).headers["location"], "/"
         )
 
-    def test_a_change_leads_nowhere_but_to_the_two_views(self) -> None:
+    def test_a_change_leads_nowhere_but_to_a_page_there_is(self) -> None:
         client = self.open()
-        for to in ("", "https://example.net/", "//example.net", "/settings", "/panel/a/b/c"):
+        for to in (
+            "",
+            "https://example.net/",
+            "//example.net",
+            "/\\example.net",
+            "/%5cexample.net",
+            "/history%0d%0aSet-Cookie:%20a=b",
+            "/history\r\nSet-Cookie: a=b",
+            "/history//example.net",
+            "/view/panel?to=/history",
+            "/logout",
+            "/login",
+            "/clusters/busy",
+            "/logs/warning",
+            "/static/app.css",
+            "/nothing",
+            "/panel/a/b/c",
+            "/history?" + "a" * 9000,
+        ):
             for view, home in (("panel", "/panel"), ("classic", "/")):
                 answer = client.get(f"/view/{view}", params={"to": to}, follow_redirects=False)
                 self.assertEqual((answer.status_code, answer.headers["location"]), (303, home), to)
+        for to in ("/settings", "/history/alpha/versions/abc?x=%2F%2Fexample.net&y=a+b#top"):
+            for view in ("panel", "classic"):
+                answer = client.get(f"/view/{view}", params={"to": to}, follow_redirects=False)
+                self.assertEqual(answer.headers["location"], to)
         self.assertEqual(client.get("/view/other").status_code, 404)
         for view in ("panel", "other"):
             answer = self.client().get(f"/view/{view}", follow_redirects=False)
@@ -69,7 +91,15 @@ class TheChoice(PanelTestCase):
         chosen = self.chosen("panel").get("/history").text
         self.assertEqual(self.menu(chosen)[0], ("/panel", "Panel"))
         self.assertIn('class="brand" href="/panel"', chosen)
-        self.assertEqual(self.menu(chosen)[1:], self.menu(classic)[1:])
+        self.assertEqual(
+            self.menu(chosen)[1:],
+            [
+                ("/history", "Versions"),
+                ("/certificates", "Certificates"),
+                ("/logs", "Logs"),
+                ("/network", "Settings"),
+            ],
+        )
         #
         # The panel opened by its address, by somebody who has not chosen it.
         #
@@ -82,24 +112,29 @@ class TheChoice(PanelTestCase):
             html = self.chosen(value).get("/").text
             self.assertEqual(self.menu(html)[0], ("/", "Dashboard"), value)
 
-    def test_the_button_leads_to_the_same_proxy_in_the_other_view(self) -> None:
-        client = self.open()
+    def test_the_button_leads_to_the_same_page_in_the_other_view(self) -> None:
+        editor = "/proxies/alpha/shop/edit?back=%2Fpanel%2Falpha%2Fshop%3Ftime%3Dnext"
         for path, to in (
             ("/", "/panel"),
-            ("/history", "/panel"),
             ("/proxies", "/panel"),
-            ("/proxies/review", "/panel"),
-            ("/proxies/alpha/new", "/panel"),
-            ("/proxies/alpha/shop/edit", "/panel/alpha/shop"),
-            ("/proxies/alpha/shop/remove", "/panel/alpha/shop"),
-            (
-                "/proxies/alpha/shop/edit?back=/panel/alpha/shop%3Ftime%3Dnext",
-                "/panel/alpha/shop?time=next",
-            ),
+            ("/proxies/alpha/shop", "/panel/alpha/shop"),
+            ("/history", "/history"),
+            ("/history?narrow=1", "/history"),
+            ("/proxies/review", "/proxies/review"),
+            ("/proxies/alpha/new", "/proxies/alpha/new"),
+            ("/proxies/alpha/shop/remove", "/proxies/alpha/shop/remove"),
+            (editor, editor),
         ):
-            href, label = self.button(client.get(path).text)
-            self.assertEqual(label, "Panel view", path)
-            self.assertEqual(client.get(href, follow_redirects=False).headers["location"], to, path)
+            for chosen, label in (("classic", "Panel view"), ("panel", "Classic view")):
+                client = self.chosen(chosen)
+                href, said = self.button(client.get(path).text)
+                self.assertEqual(said, label, path)
+                there = client.get(href, follow_redirects=False).headers["location"]
+                if chosen == "classic":
+                    self.assertEqual(there, to, path)
+                else:
+                    self.assertEqual(there, path.removesuffix("?narrow=1"))
+        client = self.open()
         for path, to in (
             ("/panel?time=next&q=a", "/"),
             ("/panel/alpha/shop", "/proxies/alpha/shop"),

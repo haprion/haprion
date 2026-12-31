@@ -1,4 +1,4 @@
-{% extends "layout.html" %}
+{% extends "layout.html" %}{% set tabs_in_heading = true %}
 {# The page follows a certificate job while one runs; base.html draws the marker for it. #}
 {% set follows_certificate_job = true %}
 {% from "_busy.html" import busy_badge %}
@@ -16,7 +16,7 @@
 #}
 <section class="page-heading">
   <div class="heading-title"><h1>Settings</h1></div>
-  <div class="heading-badges">{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
+  {% if first == 'panel' %}{% include "_panel_tabs.html" %}{% endif %}<div class="heading-badges">{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>
 
 {% if certificate_job %}
@@ -27,7 +27,7 @@
 {% endif %}
 
 <div class="cluster-list">
-<section class="cluster-card settings-card">
+{% if not place or place == 'nodes' %}<section class="cluster-card settings-card">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Interface certificate</h3><p>{% if manager %}What <code>{{ manager }}</code> is served with.{% else %}What this interface is served with.{% endif %}</p></div></div></header>
   {% if served %}
   <dl class="cluster-facts">
@@ -72,9 +72,9 @@
       <a class="secondary-button" href="/certificates/import?for=interface">Import</a>
     </div>
   </div>
-</section>
+</section>{% endif %}
 
-<section class="cluster-card settings-card users-card" id="users">
+{% if not place or place == 'access' %}<section class="cluster-card settings-card users-card" id="users">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Users</h3></div></div><div class="cluster-state">{% if sso %}<span class="users-sso"><span class="status-dot status-{{ 'healthy' if sso_on else 'unknown' }}" aria-hidden="true"></span>{{ sso }}</span>{% endif %}<a class="secondary-button" href="/settings/oidc">OIDC configuration</a><a class="secondary-button" href="/settings/new-user">Add user</a></div></header>
   <div class="table-scroll"><table class="node-table users-table">
     <thead><tr>{{ sort.heading(user_sorts.name, "User") }}{{ sort.heading(user_sorts.role, "Role") }}{{ sort.heading(user_sorts.state, "State") }}{{ sort.heading(user_sorts.sessions, "Sessions") }}{{ sort.heading(user_sorts.signin, "Last sign-in") }}</tr></thead>
@@ -90,14 +90,14 @@
       {% endfor %}
     </tbody>
   </table></div>
-</section>
+</section>{% endif %}
 {#
   Where each cluster's traffic log goes and whether its metrics exporter
   listens (Fas 15, B209). A change is a version; deploying takes it to the nodes.
 #}
 {# The same badge as an active account on Users: something is set here. #}
 {% macro check() %}<span class="status-badge status-badge-healthy settings-active">Active</span>{% endmacro %}
-{% if cluster_settings %}
+{% if not place or place == 'nodes' %}{% if cluster_settings %}
 <section class="cluster-card settings-card" id="logs-metrics">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Logs &amp; metrics</h3></div></div></header>
   <div class="table-scroll"><table class="node-table settings-cluster-table">
@@ -176,8 +176,8 @@
       </tr>
     </tbody>
   </table></div>
-</section>
-<section class="cluster-card settings-card" id="api-tokens">
+</section>{% endif %}
+{% if not place or place == 'access' %}<section class="cluster-card settings-card" id="api-tokens">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>API tokens</h3></div></div></header>
   <div class="table-scroll"><table class="node-table settings-cluster-table">
     <thead><tr><th>Active</th><th>Ending</th><th class="settings-actions"><span class="visually-hidden">Action</span></th></tr></thead>
@@ -189,7 +189,7 @@
       </tr>
     </tbody>
   </table></div>
-</section>
+</section>{% endif %}
 {#
   What this installation offers (B193). Off hides a feature; node backups off
   also stops the clusters' timers, so that one asks first on its own page.
@@ -199,9 +199,9 @@
   cluster, each a group a proxy may name under Denied. Check address asks
   the lists kept now, without fetching.
 #}
-<section class="cluster-card settings-card" id="blocklists">
+{% if not place or place == 'lists' %}<section class="cluster-card settings-card" id="blocklists">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Blocklists</h3></div></div>
-    <div class="cluster-state">{% if blocklists %}<form class="check-address" method="get" action="/settings#blocklists"><input name="address" value="{{ asked_address }}" maxlength="45" aria-label="Address to check" placeholder="203.0.113.7" spellcheck="false" required><button class="secondary-button" type="submit">Check address</button></form>{% endif %}<a class="secondary-button" href="/settings/blocklists/new">Add blocklist</a></div>
+    <div class="cluster-state">{% if blocklists %}<form class="check-address" method="get" action="/settings#blocklists">{% if place %}<input type="hidden" name="place" value="lists">{% endif %}<input name="address" value="{{ asked_address }}" maxlength="45" aria-label="Address to check" placeholder="203.0.113.7" spellcheck="false" required><button class="secondary-button" type="submit">Check address</button></form>{% endif %}<a class="secondary-button" href="/settings/blocklists/new">Add blocklist</a></div>
   </header>
   {% if address_answer %}<p class="check-answer"><span class="status-dot status-{{ address_answer[0] }}" aria-hidden="true"></span>{{ address_answer[1] }}</p>{% endif %}
   {% if blocklists %}
@@ -296,9 +296,9 @@
       {% endfor %}
     </tbody>
   </table></div>
-</section>
+</section>{% endif %}
 
-{% if features %}
+{% if not place or place == 'features' %}{% if features %}
 <section class="cluster-card settings-card" id="features">
   <header class="cluster-header"><div class="cluster-identity"><div class="section-title"><h3>Features</h3></div></div></header>
   {% for feature, on in features %}
@@ -322,7 +322,7 @@
   </div>
   {% endfor %}
 </section>
-{% endif %}
+{% endif %}{% endif %}
 </div>
 <script defer src="{{ url_for('static', path='/proxy-rows.js') }}?v={{ asset_token }}"></script>
 {% endblock %}

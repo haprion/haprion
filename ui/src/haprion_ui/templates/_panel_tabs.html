@@ -1,0 +1,21 @@
+{% macro tab(key, label, href, active) %}
+<a href="{{ href }}"{% if key == active %} aria-current="page"{% endif %}{% if key in settings_cards %} data-cards="{{ settings_cards[key] | join(' ') }}"{% endif %}>{{ label }}</a>
+{% endmacro %}
+{% if section in ('logs', 'waf', 'metrics', 'jobs') %}
+<nav class="frame-tabs" aria-label="Logs">
+  {{ tab('logs', 'Traffic logs', '/logs', section) }}
+  {% if feature_on('waf_engine') or feature_on('virtual_patching') %}{{ tab('waf', 'WAF logs', '/waf', section) }}{% endif %}
+  {{ tab('metrics', 'Metrics', '/metrics', section) }}
+  {{ tab('jobs', 'Events', '/jobs', section) }}
+</nav>
+{% elif section in ('network', 'backups', 'settings') %}
+<nav class="frame-tabs" aria-label="Settings">
+  {{ tab('network', 'Network', '/network', section) }}
+  {% if feature_on('node_backups') %}{{ tab('backups', 'Node backups', '/backups', section) }}{% endif %}
+  {% if role == 'admin' and management_writes %}
+    {% for key, label in [('nodes', 'Nodes & clusters'), ('access', 'Users & access'), ('lists', 'Lists & profiles'), ('features', 'Features')] %}
+      {{ tab(key, label, '/settings?place=' ~ key, place if section == 'settings' else '') }}
+    {% endfor %}
+  {% endif %}
+</nav>
+{% endif %}

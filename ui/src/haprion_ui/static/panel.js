@@ -572,6 +572,7 @@
           tell();
           return;
         }
+        ui.updateChanges(parsed);
         page().dataset.panel = fresh.dataset.panel;
         if (fresh.dataset.seconds) page().dataset.seconds = fresh.dataset.seconds;
         const chosen = wished;

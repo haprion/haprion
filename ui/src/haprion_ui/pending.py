@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -371,6 +371,14 @@ def removal_takeovers(
     )
 
 
+def object_description(row: db.ProxyDraft, published: Collection[str]) -> str:
+    if row.deleted:
+        return "Removal"
+    if row.replaces and row.replaces in published:
+        return f"Renamed from {row.replaces}"
+    return "Changed" if row.object_id in published else "New"
+
+
 def pending_package(request: Request, config: Config, cluster: str) -> Package:
     """Everything saved for one cluster, as rows and as one `changes_publish` payload.
 
@@ -408,15 +416,7 @@ def pending_package(request: Request, config: Config, cluster: str) -> Package:
             PendingRow(
                 kind="object",
                 name=row.object_id,
-                what=(
-                    "Removal"
-                    if row.deleted
-                    else f"Renamed from {replaces}"
-                    if replaces
-                    else "Changed"
-                    if row.object_id in published
-                    else "New"
-                ),
+                what=object_description(row, published),
                 updated_by=row.updated_by,
                 updated_at=row.updated_at,
                 link=proxy_path(cluster, row.object_id, "edit"),

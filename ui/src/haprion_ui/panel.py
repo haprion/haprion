@@ -836,9 +836,7 @@ def _action(
         return f"Review {reading.waiting}", "/history", True
     if reading.cluster in jobs.in_flight(reading.recent, writes=writes):
         return "", "", False
-    behind = reading.state is not None and any(
-        node.said_at is not None and node.commit != reading.head for node in reading.state.nodes
-    )
+    behind = reading.state is not None and reading.state.behind(reading.head)
     if editable and behind and latest is not None and latest.published:
         return f"Deploy {latest.version}", f"/#cluster-{reading.cluster}", True
     return "", "", False

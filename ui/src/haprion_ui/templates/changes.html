@@ -1,0 +1,35 @@
+{% extends "layout.html" %}
+{% block title %}Changes · Haprion{% endblock %}
+{% block content %}
+<section class="page-heading"><h1>Changes</h1><span>Everything that is not running yet</span></section>
+{% for work, rows in groups %}
+<section class="change-group">
+  <header>
+    <h2>{{ work.cluster }}</h2>
+    {% if not work.known %}<span>Changes not known</span>{% endif %}
+    {% if work.deploy %}<span>{{ work.deploy }} published, not deployed everywhere</span>{% endif %}
+    {% if work.saved or work.deploy %}
+    <a class="secondary-button{% if editable %} deploy-due{% endif %}" href="/history{% if first == 'panel' %}#cluster-{{ work.cluster }}{% endif %}">{% if work.saved %}Review {{ work.saved }}{% elif editable %}Deploy {{ work.deploy }}{% else %}Versions{% endif %}</a>
+    {% endif %}
+  </header>
+  {% if rows %}
+  <table class="node-table">
+    <thead><tr><th>Change</th><th>State</th><th>What</th><th><span class="visually-hidden">Open</span></th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      {% set to = row.link if editable else row.read_link %}
+      <tr>
+        <td>{{ row.name }}</td>
+        <td>{% if row.kind == 'draft' %}<span class="draft-dot"></span> Draft{% else %}<span class="status-dot status-warning"></span> Saved{% endif %}</td>
+        <td>{{ row.what }}</td>
+        <td>{% if to %}<a class="secondary-button" href="{{ to }}">Open</a>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% else %}
+<p>Nothing waits.</p>
+{% endfor %}
+{% endblock %}

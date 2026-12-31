@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 from fastapi import Request, Response
 
 from haprion_ui import panel
+from haprion_ui.own_pages import own_page
 from haprion_ui.templates import TEMPLATES
 
 COOKIE = "haprion_ui_view"
@@ -36,6 +37,37 @@ def chosen(request: Request) -> str:
 
     view = request.cookies.get(COOKIE, "")
     return view if view in VIEWS else CLASSIC
+
+
+def drawn(request: Request) -> str:
+    """A panel address always has its own frame. The browser handles its narrow redirect."""
+
+    path = request.url.path
+    if path == "/panel" or path.startswith("/panel/"):
+        return PANEL
+    if path == "/login" or request.cookies.get("haprion_ui_narrow") == "1":
+        return CLASSIC
+    return chosen(request)
+
+
+PLACES = {
+    "nodes": ("logs-metrics", "nodes", "location-data", "external-monitoring"),
+    "access": ("users", "api-tokens"),
+    "lists": ("blocklists", "virtual-patching", "path-lists", "tls-profiles"),
+    "features": ("features",),
+}
+
+
+def settings_place(request: Request) -> str:
+    if request.url.path == "/settings":
+        asked = request.query_params.get("place", "")
+        return asked if asked in PLACES else "nodes"
+    part = request.url.path.removeprefix("/settings/").split("/")[0]
+    if part in ("oidc", "new-user"):
+        return "access"
+    if part == "apply-virtual-patching":
+        return "lists"
+    return next((place for place, cards in PLACES.items() if part in cards), "nodes")
 
 
 def remember(response: Response, view: str, *, secure: bool) -> None:
@@ -93,22 +125,50 @@ class Change:
     label: str
     href: str
     #
-    # The panel's own address, which the browser adds its last filter to (view.js).
+    # Where that is the panel itself, which the browser adds its last filter to (view.js).
     #
     panel: str
 
 
 def change(request: Request) -> Change:
+    """To the same page in the other view; the dashboard and the list are the panel, and it is them."""
+
     path = request.url.path
-    if path == "/panel" or path.startswith("/panel/"):
+    of_the_panel = path == "/panel" or path.startswith("/panel/")
+    view, label = (CLASSIC, "Classic view") if drawn(request) == PANEL else (PANEL, "Panel view")
+    if of_the_panel:
         there = panel.back_to(path) or panel.Asked()
-        view, label = CLASSIC, "Classic view"
+        to = there.address if view == PANEL else classic_of(there)
+    elif view == PANEL and (
+        path in ("/", "/proxies") or panel_of(request).proxy and is_a_proxy(path)
+    ):
+        to = panel_of(request).address
     else:
-        there, view, label = panel_of(request), PANEL, "Panel view"
+        to = here(request)
     return Change(
-        view, label, "/view/" + view + "?" + urlencode({"to": there.address}), there.address
+        view,
+        label,
+        "/view/" + view + "?" + urlencode({"to": to}),
+        to if to.startswith("/panel") else "",
     )
 
 
-TEMPLATES.env.filters["chosen_view"] = chosen
+def is_a_proxy(path: str) -> bool:
+    """Whether a page shows one proxy, as the panel does, and is no form for it."""
+
+    parts = path.removeprefix("/proxies/").split("/")
+    return path.startswith("/proxies/") and len(parts) == 2 and parts[1] != NO_PROXY
+
+
+def here(request: Request) -> str:
+    """The page the button is on, or the panel where what is shown answers a form and has no address."""
+
+    query = [(key, value) for key, value in request.query_params.multi_items() if key != "narrow"]
+    address = request.url.path + ("?" + urlencode(query) if query else "")
+    return own_page(request, address) or "/panel"
+
+
+TEMPLATES.env.globals["drawn_view"] = drawn
+TEMPLATES.env.globals["settings_place"] = settings_place
+TEMPLATES.env.globals["settings_cards"] = PLACES
 TEMPLATES.env.globals["view_change"] = change

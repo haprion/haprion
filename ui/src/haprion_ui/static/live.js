@@ -245,6 +245,16 @@
     note.firstChild.textContent = `Not updated since ${drawnAt.toLocaleTimeString("en-GB", { hour12: false })}`;
   };
 
+  // Keep the link itself. It may have focus, or be where a drawer returns it.
+  const updateChanges = (parsed) => {
+    const link = document.querySelector(".frame-changes");
+    const fresh = parsed.querySelector(".frame-changes");
+    if (link && fresh) {
+      link.className = fresh.className;
+      link.querySelector("small").textContent = fresh.querySelector("small").textContent;
+    }
+  };
+
   //
   // Resolves with the page that came back, once it is on the screen. Never
   // resolves when it had to reload instead; while the manager cannot be
@@ -291,6 +301,7 @@
         const focused = focusOf(here);
         const scrolled = window.scrollY;
         here.replaceWith(fresh);
+        updateChanges(parsed);
         files.forEach(([field, twin]) => {
           field.disabled = twin.disabled;
           twin.replaceWith(field);
@@ -331,7 +342,7 @@
         });
       });
 
-  window.haproxyUi = Object.assign(window.haproxyUi || {}, { redraw, REDRAWN, focusOf, answered: heard, stale });
+  window.haproxyUi = Object.assign(window.haproxyUi || {}, { redraw, REDRAWN, focusOf, answered: heard, stale, updateChanges });
 
   //
   // A page that should keep itself current says how often in its head, as

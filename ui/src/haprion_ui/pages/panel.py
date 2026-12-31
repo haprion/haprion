@@ -14,11 +14,11 @@ from haprion.proxy_model import NAME
 from haprion_ui import (
     auth,
     blocked,
+    changes,
     cluster_state,
     dashboard,
     db,
     features,
-    history,
     jobs,
     next_version,
     objects,
@@ -31,29 +31,16 @@ from haprion_ui.access import config_of, current_session
 from haprion_ui.config import Config
 from haprion_ui.editor import moved_sentence
 from haprion_ui.editor_flow import editor_state, object_moved
+from haprion_ui.own_pages import own_page
 from haprion_ui.panel_proxy import Tool
 from haprion_ui.pending import publish_network
-from haprion_ui.reading import (
-    HISTORY_SOURCE,
-    INVENTORY_SOURCE,
-    NETWORK_SOURCE,
-    NODE_LAST_SOURCE,
-    OBJECTS_SOURCE,
-    STATUS_SOURCE,
-    read_source,
-    read_version_objects,
-)
-from haprion_ui.saved_work import (
-    objects_reading_of,
-    reading_heads,
-    saved_network_rows,
-    settled_changes,
-    settled_drafts,
-)
+from haprion_ui.reading import INVENTORY_SOURCE, read_source, read_version_objects
+from haprion_ui.saved_work import objects_reading_of, saved_network_rows
 from haprion_ui.templates import TEMPLATES
 from haprion_ui.views import attention_items, attention_jobs
 
 router = APIRouter()
+TEMPLATES.env.globals["changes_summary"] = changes.summary
 
 #
 # While a job runs somewhere: how it ends is what the page is watched for.
@@ -113,28 +100,17 @@ def _version(
     return tuple(view for view in found if view is not None), ""
 
 
-def _readings(request: Request, config: Config, only: str = "") -> list[panel.Reading]:
+def _readings(
+    request: Request, config: Config, shared: changes.Readings, only: str = ""
+) -> list[panel.Reading]:
     """Every cluster's reading, or one's, from the sources the classic pages read."""
 
-    listed, status_rows = read_source(request, config, STATUS_SOURCE)
-    clusters = tuple(cluster for cluster in listed if only in ("", cluster))
+    work = [item for item in shared.work if only in ("", item.cluster)]
+    clusters = tuple(item.cluster for item in work)
     if not clusters and only:
         raise HTTPException(status_code=404)
-    status = _by_cluster(status_rows)
-    _, last_rows = read_source(request, config, NODE_LAST_SOURCE)
-    last = list(last_rows)
-    _, object_rows = read_source(request, config, OBJECTS_SOURCE)
-    stored = _by_cluster(object_rows)
-    _, network_rows = read_source(request, config, NETWORK_SOURCE)
-    networks = list(network_rows)
-    _, history_rows = read_source(request, config, HISTORY_SOURCE)
+    networks = shared.networks
     stale_after = config.poller.stale_after
-    versions = {
-        view.cluster: view.versions
-        for view in history.build_history_overview(
-            clusters, history_rows, stale_after=stale_after
-        ).clusters
-    }
     _, inventory_rows = read_source(request, config, INVENTORY_SOURCE)
     by_hand = {
         view.cluster: objects.unmanaged_only(view.proxies)
@@ -152,23 +128,16 @@ def _readings(request: Request, config: Config, only: str = "") -> list[panel.Re
         failures = jobs.last_failure(attention_jobs(connection, clusters)[1])
     published, coming = _by_cluster(networks), _by_cluster(coming_networks)
     readings = []
-    for cluster in clusters:
-        row = stored.get(cluster)
-        state = (
-            cluster_state.read(status[cluster], now=now, stale_after=stale_after, last=last)
-            if cluster in status
-            else None
-        )
+    for item in work:
+        cluster, row, state = item.cluster, item.row, item.state
+        layers, cluster_changes = item.layers, item.changes
         views = objects.cluster_object_views(row)
         reading = objects_reading_of(row)
-        heads = reading_heads(request, config, cluster)
         #
         # The network the next publish goes out with, as the publish has it.
         #
         editor = editor_state(request, config, cluster)
         with request.app.state.pool.connection() as connection:
-            layers = settled_drafts(connection, cluster, reading)
-            cluster_changes = settled_changes(connection, cluster, heads)
             recent = db.recent_jobs(connection, cluster=cluster)
         described = publish_network(editor)
         served = state.served if state else None
@@ -180,7 +149,6 @@ def _readings(request: Request, config: Config, only: str = "") -> list[panel.Re
             and node.commit is not None
             and (found := _version(request, config, cluster, node.commit, row)[0]) is not None
         }
-        saved = [layer for layer in layers if layer.stage == db.SAVED]
         readings.append(
             panel.Reading(
                 cluster=cluster,
@@ -203,8 +171,8 @@ def _readings(request: Request, config: Config, only: str = "") -> list[panel.Re
                     },
                     described,
                 ),
-                waiting=len(saved) + len(cluster_changes),
-                versions=versions.get(cluster, ()),
+                waiting=item.saved,
+                versions=item.versions,
                 by_hand=by_hand.get(cluster, ()),
                 groups=_groups(published.get(cluster)) | _groups(coming.get(cluster)),
                 recent=tuple(recent),
@@ -240,6 +208,33 @@ def _served(
     return found, f"{panel.version_name(served.version)} {problem}." if problem else ""
 
 
+@router.get("/changes", response_class=HTMLResponse)
+def changes_page(request: Request) -> Response:
+    config = config_of(request)
+    session = current_session(request)
+    if session is None:
+        return RedirectResponse("/login", status_code=303)
+    readings = changes.read(request, config)
+    groups = [
+        (item, changes.details(request, config, item))
+        for item in sorted(readings.work, key=lambda item: item.cluster.casefold())
+        if item.saved or item.drafts or item.deploy or not item.known
+    ]
+    return TEMPLATES.TemplateResponse(
+        request,
+        "changes.html",
+        {
+            "groups": groups,
+            "change_readings": readings,
+            "username": session.username,
+            "role": session.role,
+            "editable": config.management_writes and session.role == "admin",
+            "csrf_token": auth.csrf_token(request.cookies.get(auth.SESSION_COOKIE, "")),
+            "section": "history",
+        },
+    )
+
+
 @router.get("/panel", response_class=HTMLResponse)
 def panel_page(request: Request) -> Response:
     return _page(request)
@@ -254,11 +249,13 @@ def change_view(request: Request, view: str) -> Response:
         return RedirectResponse("/login", status_code=303)
     if view not in view_choice.VIEWS:
         raise HTTPException(status_code=404)
-    there = panel.back_to(request.query_params.get("to", "")) or panel.Asked()
-    response = RedirectResponse(
-        there.address if view == view_choice.PANEL else view_choice.classic_of(there),
-        status_code=303,
-    )
+    asked = request.query_params.get("to", "")
+    there = panel.back_to(asked)
+    if there is not None:
+        to = there.address if view == view_choice.PANEL else view_choice.classic_of(there)
+    else:
+        to = own_page(request, asked) or ("/panel" if view == view_choice.PANEL else "/")
+    response = RedirectResponse(to, status_code=303)
     view_choice.remember(response, view, secure=config.session.cookie_secure)
     return response
 
@@ -336,7 +333,8 @@ def _page(request: Request, open_: tuple[str, str] | None = None) -> Response:
     # Reads the feature switches as well, which decide what the rows offer.
     #
     items = attention_items(request, config).items
-    readings = _readings(request, config, open_[0] if open_ else "")
+    shared = changes.read(request, config)
+    readings = _readings(request, config, shared, open_[0] if open_ else "")
     with request.app.state.pool.connection() as connection:
         accepted, _view = db.review_state(connection)
     editable = config.management_writes and session.role == "admin"
@@ -372,13 +370,13 @@ def _page(request: Request, open_: tuple[str, str] | None = None) -> Response:
         for reading in readings
     )
     offered = waf_offered or patching_offered
-    status_rows = list(read_source(request, config, STATUS_SOURCE)[1])
     interval = config.poller.interval_seconds
     token = request.cookies.get(auth.SESSION_COOKIE, "")
-    return TEMPLATES.TemplateResponse(
+    response = TEMPLATES.TemplateResponse(
         request,
         "panel-proxy.html" if open_ else "panel.html",
         {
+            "change_readings": shared,
             "panel": panel.Panel(
                 asked=asked,
                 alarms=panel.alarms(items),
@@ -395,7 +393,7 @@ def _page(request: Request, open_: tuple[str, str] | None = None) -> Response:
             if config.demo_fixture
             else JOB_SECONDS
             if any(rack.busy for rack in racks)
-            else blocked.live_seconds(interval, dashboard.next_reading(status_rows, interval)),
+            else blocked.live_seconds(interval, dashboard.next_reading(shared.status, interval)),
             "day": day,
             "username": session.username,
             "role": session.role,
@@ -407,3 +405,10 @@ def _page(request: Request, open_: tuple[str, str] | None = None) -> Response:
             "demo_fixture": config.demo_fixture,
         },
     )
+    #
+    # Opened by its address: that chooses it, or its own menu would lead
+    # straight out of it again.
+    #
+    if view_choice.chosen(request) != view_choice.PANEL:
+        view_choice.remember(response, view_choice.PANEL, secure=config.session.cookie_secure)
+    return response

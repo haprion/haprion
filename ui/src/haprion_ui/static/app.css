@@ -3719,6 +3719,9 @@ a.panel-box:hover { background: var(--tape-hover); }
 .frame-drawer .back-button { display: none; }
 
 /* Settings, in the panel view. */
+:root[data-view="panel"] .network-table-vips :is(th, td):is(:nth-child(1), :nth-child(2)) { width: 170px; }
+:root[data-view="panel"] .network-table-vips :is(th, td):nth-child(4) { width: 170px; }
+:root[data-view="panel"] .network-table-vips :is(th, td):is(:nth-child(5), :nth-child(6), :nth-child(7)) { width: 95px; }
 :root[data-view="panel"] .cluster-list > div > a.primary-button { display: inline-flex; align-items: center; width: auto; min-height: 40px; padding: 0 16px; border-radius: 5px; text-decoration: none; }
 
 /* In the drawer a page is its form alone: the rack it came from stands behind it. */

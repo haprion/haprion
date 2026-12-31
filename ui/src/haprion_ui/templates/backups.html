@@ -1,4 +1,4 @@
-{% extends "layout.html" %}
+{% extends "layout.html" %}{% set tabs_in_heading = true %}
 {% from "_busy.html" import busy_badge %}
 {% block title %}Node backups — Haprion{% endblock %}
 {% block content %}
@@ -6,7 +6,7 @@
 <script defer src="{{ url_for('static', path='/waiting.js') }}?v={{ asset_token }}"></script>
 <script defer src="{{ url_for('static', path='/backups.js') }}?v={{ asset_token }}"></script>
 <section class="page-heading"{% if first == 'panel' %} data-place="Settings"{% endif %}>
-  <div class="heading-title"><h1>Node backups</h1><p class="page-lede">State archives taken from each HAProxy node — its configuration, keys and service state.</p></div>
+  {% if first == 'panel' %}<h1>Settings</h1>{% include "_panel_tabs.html" %}{% else %}<div class="heading-title"><h1>Node backups</h1><p class="page-lede">State archives taken from each HAProxy node — its configuration, keys and service state.</p></div>{% endif %}
   <div class="heading-badges">{% if not management_writes %}<span class="mode-badge"><span class="status-dot status-healthy"></span>Read-only mode</span>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}</div>
 </section>
 

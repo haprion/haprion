@@ -537,6 +537,24 @@ class PanelInABrowser(PanelBrowserCase):
         self.assertEqual(len(page.evaluate(SETTINGS)), 42)
         self.assertTrue(page.url.endswith("/panel?time=next"))
 
+    def test_a_filter_put_on_and_taken_off_leaves_the_page_where_it_is(self) -> None:
+        last = "app-38"
+        self.alpha.save(last, document(last, extra=RESTRICTED))
+        page = self.open("/panel?time=next")
+        waiting = page.get_by_label("Not running yet")
+        search = page.locator(".panel-filter [name=q]")
+        for on, off in (
+            (waiting.check, waiting.uncheck),
+            (waiting.check, lambda: page.click("[data-panel-clear]")),
+            (lambda: search.fill(last), lambda: search.fill("")),
+        ):
+            self.chosen(page, on)
+            self.assertEqual(list(page.evaluate(SETTINGS)), [f"alpha/{last}"])
+            self.assertEqual(page.evaluate("window.scrollY"), 0)
+            self.chosen(page, off)
+            self.assertGreater(len(page.evaluate(SETTINGS)), 40)
+            self.assertEqual(page.evaluate("window.scrollY"), 0)
+
     def test_what_happened_is_said_also_when_the_reader_asked_for_other_rows(self) -> None:
         page = self.open("/panel?time=next")
         self.alpha.publish("anna", app_03=document("app-03", extra=RESTRICTED))

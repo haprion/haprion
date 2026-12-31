@@ -54,6 +54,8 @@
   // failed, so that the next answer is still the one they asked for.
   //
   let wished = false;
+  // And whether that was another filter.
+  let sifted = false;
 
   //
   // *Next*, and the newest version could not be read: the answer says nothing
@@ -466,12 +468,15 @@
   // An answer put on the page. `chosen` is one the reader asked for, by
   // writing in the filter or by changing between *Now* and *Next*: its rows are
   // shown as they are. What has happened since is said all the same.
+  // Another filter is another list: the page stays where it is, and follows no
+  // row to where that is among all that came back.
   //
-  const apply = (fresh, chosen) => {
+  const apply = (fresh, chosen, filtered) => {
     const open = opened();
     if (!racksIn(fresh).some(unread)) latest = fresh;
     else if (chosen) latest = null;
-    standing(() => {
+    const placed = filtered ? (change) => change() : standing;
+    placed(() => {
       ["alarms", "count", "attention", "day", "notes", "tools", "back"].forEach((name) => swap(live(document, name), live(fresh, name)));
       window_(open);
       const box = document.querySelector("[data-panel-racks]");
@@ -575,9 +580,9 @@
         ui.updateChanges(parsed);
         page().dataset.panel = fresh.dataset.panel;
         if (fresh.dataset.seconds) page().dataset.seconds = fresh.dataset.seconds;
-        const chosen = wished;
-        wished = false;
-        apply(fresh, chosen);
+        const [chosen, filtered] = [wished, sifted];
+        wished = sifted = false;
+        apply(fresh, chosen, filtered);
       })
       .catch((error) => {
         superseded = ui.superseded(error);
@@ -614,7 +619,8 @@
   // The address is the panel's memory: the way back from a proxy's page, and a
   // reload, come to the same filter and the same of *Now* and *Next*.
   //
-  const choose = () => {
+  const choose = (sifts = true) => {
+    sifted ||= sifts || writing !== null;
     window.clearTimeout(writing);
     writing = null;
     wished = true;
@@ -631,7 +637,7 @@
   document.addEventListener("input", (event) => {
     if (event.target.name !== "q" || !event.target.closest("[data-panel-controls]")) return;
     window.clearTimeout(writing);
-    writing = window.setTimeout(choose, WRITING);
+    writing = window.setTimeout(() => choose(), WRITING);
   });
   document.addEventListener("change", (event) => {
     if (event.target.name === "with" && event.target.closest("[data-panel-controls]")) choose();
@@ -661,8 +667,9 @@
       remember();
       return;
     }
-    if (pressed && pressed.name === "time") timeField().value = pressed.value;
-    choose();
+    const time = pressed && pressed.name === "time";
+    if (time) timeField().value = pressed.value;
+    choose(!time);
   });
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || event.ctrlKey || event.metaKey || event.shiftKey) return;

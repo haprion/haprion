@@ -747,24 +747,29 @@ def waf_request_count(
     clusters: Sequence[str],
     since: datetime,
     waf: str = "hits",
+    owned: Sequence[traffic_logs.Claim] | None = None,
 ) -> int:
     """Requests a rule met (an access rule or the engine), the WAF page's Requests tab.
 
     The same rows the tab lists for its *Show* (`waf`: `hits`, `crs`,
     `patches` or `observed`, by `traffic_logs.waf_condition`, review 2026-12-06 R04),
     counted over the page's days; each partition's partial index on
-    `occurred_at` (0050) answers it.
+    `occurred_at` (0050) answers it. `owned` narrows to one object, as it does
+    the list.
     """
 
     narrowed = traffic_logs.waf_condition(waf)
     condition, parameters = narrowed if narrowed is not None else ("true", ())
+    theirs, values = (
+        traffic_logs.owned_condition(owned) if owned is not None else (sql.SQL("true"), [])
+    )
     with connection.cursor() as cursor:
         cursor.execute(
             sql.SQL(
                 "select count(*)::int from traffic_log_read "
-                "where cluster = any(%s) and occurred_at >= %s and {}"
-            ).format(sql.SQL(condition)),
-            [list(clusters), since, *parameters],
+                "where cluster = any(%s) and occurred_at >= %s and {} and {}"
+            ).format(sql.SQL(condition), theirs),
+            [list(clusters), since, *parameters, *values],
         )
         row = cursor.fetchone()
         return int(row[0]) if row is not None else 0

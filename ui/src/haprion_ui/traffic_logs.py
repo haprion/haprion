@@ -1050,6 +1050,13 @@ def _owner_sql(claimed: Sequence[Claim], parameters: list[Any]) -> sql.Composabl
     return sql.SQL("({})").format(sql.SQL(" or ").join(pieces))
 
 
+def owned_condition(owned: Sequence[Claim]) -> tuple[sql.Composable, list[Any]]:
+    """What narrows the log to the objects' own requests; to none where nothing is theirs."""
+
+    parameters: list[Any] = []
+    return (_owner_sql(owned, parameters) if owned else sql.SQL("false")), parameters
+
+
 def configured_server_addresses(
     cluster: str, proxies: Iterable[Proxy]
 ) -> dict[tuple[str, str, str], str]:
@@ -1483,7 +1490,9 @@ def read_database(
         except SearchSyntaxError as exc:
             return Reading((), (), 0, False, str(exc))
     if owned is not None:
-        conditions.append(_owner_sql(owned, parameters) if owned else sql.SQL("false"))
+        theirs, values = owned_condition(owned)
+        conditions.append(theirs)
+        parameters.extend(values)
     #
     # A request the client cancelled while the WAF was checking it carries a
     # rule name, since a rule closes it, but no rule decided anything: it is not

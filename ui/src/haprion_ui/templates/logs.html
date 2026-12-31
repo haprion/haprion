@@ -19,19 +19,19 @@
 {% if enabled %}
 <form class="log-filters{% if not waf_page %} log-filters-waf log-filters-show{% else %} waf-request-filters{% endif %}" method="get" action="{{ '/waf' if waf_page else '/logs' }}" data-log-filters{% if waf_page %} id="waf-request-filters"{% endif %}>
   {% include "_log-back.html" %}{% if waf_page %}<input type="hidden" name="view" value="requests">{% if show | default('all') != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}{% endif %}
-  {% if log_nav and waf_page and selected_cluster and clusters | length == 1 %}<input type="hidden" name="cluster" value="{{ selected_cluster }}">{% endif %}
+  {% if selected_cluster and (selected_object or (log_nav and waf_page and clusters | length == 1)) %}<input type="hidden" name="cluster" value="{{ selected_cluster }}">{% endif %}
   {% if selected_object %}<input type="hidden" name="object" value="{{ selected_object }}">{% if judged_only %}<input type="hidden" name="judged" value="1">{% endif %}{% endif %}
   {#- The WAF page's Cluster is in the row above, with the views (`_waf-views.html`). -#}
   {#- What the log shows (B570): chosen, it applies at once, as the WAF page's views do. -#}
   {% if not waf_page %}<label>Show<select name="show" data-log-submit-on-change><option value="">Requests</option><option value="errors"{% if errors_view %} selected{% endif %}>Connection errors</option></select></label>{% endif %}
-  {% if not waf_page %}<label>Cluster<select name="cluster"><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>{% endif %}
+  {% if not waf_page %}<label>Cluster<select name="cluster"{% if selected_object %} class="field-idle" disabled{% endif %}><option value="">All clusters</option>{% for cluster in clusters %}<option value="{{ cluster }}"{% if cluster == selected_cluster %} selected{% endif %}>{{ cluster }}</option>{% endfor %}</select></label>{% endif %}
   <label>Status<select name="status"{% if errors_view %} class="field-idle" disabled{% endif %}><option value="">All</option>{% for code in ['2xx', '3xx', '4xx', '5xx'] %}<option value="{{ code }}"{% if code == selected_status %} selected{% endif %}>{{ code }}</option>{% endfor %}</select></label>
   {% if not waf_page %}<label>WAF<select name="waf"{% if errors_view %} class="field-idle" disabled{% endif %}>{% for value, label in [('', 'All'), ('hits', 'Rule hits'), ('none', 'No rule hits')] %}<option value="{{ value }}"{% if value == selected_waf %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
   {% if errors_view %}<label>Search<input name="q" value="{{ selected_query }}" maxlength="200" placeholder="203.0.113.0/24 OR no shared cipher" title="Finds the name asked for, what happened, a client address or network (192.0.2.0/24), a status (400), or a proxy. Use AND, OR, NOT, parentheses and quoted phrases. Operators are case-insensitive."></label>
   {% else %}<label>Search<input name="q" value="{{ selected_query }}" maxlength="200" placeholder="host AND NOT /health" title="Finds text in the host, the path and the backend, a client address or network (192.0.2.0/24), a destination, a request ID, a protocol (HTTP/2, TLS 1.3), a rule, or a proxy. Use AND, OR, NOT, parentheses and quoted phrases. Operators are case-insensitive."></label>{% endif %}
   {{ date_time_picker('from', 'From', selected_from, time_min, time_min, time_max) }}
   {{ date_time_picker('to', 'To', selected_to, time_max, time_min, time_max) }}
-  <button class="secondary-button" type="submit">Filter</button><a class="text-link" href="{{ '/waf?view=requests' if waf_page else '/logs?show=errors' if errors_view else '/logs' }}{% if log_back %}{{ '&' if waf_page or errors_view else '?' }}{{ log_back }}{% endif %}" data-log-clear-filters>Clear</a>
+  <button class="secondary-button" type="submit">Filter</button><a class="text-link" href="{{ '/waf?view=requests' if waf_page else '/logs?show=errors' if errors_view else '/logs' }}{% set kept = [log_back, {'cluster': selected_cluster, 'object': selected_object} | urlencode if selected_object else ''] | select | join('&') %}{% if kept %}{{ '&' if waf_page or errors_view else '?' }}{{ kept }}{% endif %}" data-log-clear-filters>Clear</a>
 </form>
 
 {#- One object, from its own page (26-10-10): said, with the way back to all of them. -#}

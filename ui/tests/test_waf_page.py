@@ -660,6 +660,99 @@ class WhatAnObservedLevelFound(EditorTestCase):
                     self.assertEqual(current, choice == show, choice)
 
 
+class OneProxy(EditorTestCase):
+    """26-12-31: from a proxy's page the tabs counted the cluster, and a click on one left the proxy."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        excepted = LOGGING + "  exceptions:\n  - {rule: 920350, paths: [/a]}\n"
+        two = [
+            dict(OBJECTS.result["objects"][0], name=name, document=text)
+            for name, text in (
+                ("other", excepted.replace("name: shop", "name: other")),
+                ("shop", LOGGING),
+            )
+        ]
+        self.count = mock.Mock(return_value=3)
+        for target, value in (
+            ("waf_findings", [finding(object="other"), finding(object="other", field="ARGS:x")]),
+            ("waf_verdicts", {("alpha", "other"): (14, 3)}),
+            ("waf_observed", {}),
+            ("waf_counted", {}),
+            ("waf_finding_matched", "x"),
+            ("cluster_objects", [replace(OBJECTS, result=dict(OBJECTS.result, objects=two))]),
+        ):
+            self.enterContext(mock.patch(f"haprion_ui.db.{target}", return_value=value))
+        self.enterContext(mock.patch("haprion_ui.db.waf_request_count", self.count))
+        self.enterContext(mock.patch("haprion.crs.installed_catalog", return_value=CATALOG))
+
+    def test_every_tab_lists_and_counts_the_proxy_s_own_and_keeps_it(self) -> None:
+        client = self.editor()
+        for view in ("findings", "exceptions", "requests"):
+            for name, found, excepted in (("shop", 0, 0), ("other", 2, 1), ("", 2, 1)):
+                with self.subTest(view=view, name=name):
+                    asked = {"view": view, "cluster": "alpha", "object": name}
+                    text = client.get("/waf", params=asked).text
+                    self.assertIn(f"Findings <b>{found}</b>", text)
+                    self.assertIn(f"Exceptions <b>{excepted}</b>", text)
+                    owned = self.count.call_args.kwargs["owned"]
+                    self.assertEqual(owned is None, not name)
+                    tabs = text.partition('aria-label="WAF views"')[2].partition("</nav>")[0]
+                    shows = text.partition('aria-label="Show"')[2].partition("</nav>")[0]
+                    links = [
+                        html.unescape(link) for link in re.findall('href="([^"]+)"', tabs + shows)
+                    ]
+                    self.assertGreaterEqual(len(links), 3)
+                    for link in links:
+                        self.assertEqual(
+                            parse_qs(urlsplit(link).query).get("object", [""]), [name], link
+                        )
+                    if view != "requests":  # the log is off here: `test_panel_logs` reads that page
+                        self.assertEqual(f"Only <strong>{name}</strong>" in text, bool(name))
+                        self.assertEqual("<h3>other</h3>" in text, name != "shop")
+        #
+        # A name is a proxy only in its cluster: without one it narrows nothing.
+        #
+        text = client.get("/waf?object=shop").text
+        self.assertIn("<h3>other</h3>", text)
+        self.assertNotIn("Only <strong>", text)
+
+    def test_a_form_leads_back_to_the_proxy_it_was_opened_from(self) -> None:
+        client = self.editor()
+        whole, one = "/waf?view=%s&cluster=alpha", "/waf?view=%s&cluster=alpha&object=other"
+        for page, kept in ((whole, []), (one, ["other"])):
+            for view, form in (
+                ("findings", "/waf/allow?"),
+                ("exceptions", "/waf/exceptions/remove?"),
+            ):
+                with self.subTest(kept=kept, view=view):
+                    text = client.get(page % view).text
+                    if view == "findings":
+                        opened = html.unescape(text.split(f'href="{form}', 1)[1].split('"', 1)[0])
+                        text = client.get(form + opened).text
+                        cancel = html.unescape(
+                            text.split("data-allow-cancel")[0].rpartition('href="')[2]
+                        ).split('"')[0]
+                        self.assertEqual(parse_qs(urlsplit(cancel).query).get("object", []), kept)
+                    action = re.search(r'method="post" action="(/waf/[^"]+)"', text)
+                    answer = client.post(
+                        html.unescape(action[1] if action else ""),
+                        data={
+                            "csrf_token": self.token(client),
+                            "cluster": "alpha",
+                            "object": "other",
+                            "rule": "942100" if view == "findings" else "920350",
+                            "field": "ARGS:q" if view == "findings" else "",
+                            "path": "/search" if view == "findings" else "/a",
+                            "scope": "field",
+                        },
+                        follow_redirects=False,
+                    )
+                    self.assertEqual(answer.status_code, 303, answer.text[-600:])
+                    back = parse_qs(urlsplit(answer.headers["location"]).query)
+                    self.assertEqual(back.get("object", []), kept)
+
+
 class ThePage(EditorTestCase):
     def setUp(self) -> None:
         super().setUp()

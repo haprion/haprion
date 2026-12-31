@@ -16,7 +16,6 @@ from fastapi.responses import (
 )
 from haprion import (
     labels,
-    proxy_model,
 )
 from haprion.proxy_model import (
     ModelError,
@@ -51,7 +50,7 @@ from haprion_ui.reading import (
     read_source,
 )
 from haprion_ui.templates import TEMPLATES
-from haprion_ui.traffic_log_scope import log_scope
+from haprion_ui.traffic_log_scope import log_scope, one_object
 from haprion_ui.views import log_freshness_warnings, log_time_filter, posted_form, traffic_marks
 from haprion_ui.waf_work import (
     allow_waf_exception,
@@ -714,12 +713,7 @@ def _traffic_log_page(request: Request, *, waf_page: bool) -> Response:
         selected_status = ""
         selected_waf = ""
     #
-    # One object (26-10-10), from its own page: only with its cluster, as a
-    # name is an object only within one.
-    #
-    selected_object = request.query_params.get("object", "")[:40]
-    if not selected_cluster or not proxy_model.NAME.fullmatch(selected_object):
-        selected_object = ""
+    selected_object = one_object(request, selected_cluster)
     #
     # From a card's *Blocked N requests* (26-12-22): the requests that
     # figure counts: both protections', and not an access rule's.
@@ -865,7 +859,9 @@ def _traffic_log_page(request: Request, *, waf_page: bool) -> Response:
         listed = listed_clusters(request, config)
         chosen = (selected_cluster,) if selected_cluster in listed else tuple(listed)
         waf_tabs = {
-            "tab_counts": waf_overview(request, config, chosen, show=show).tab_counts(show),
+            "tab_counts": waf_overview(
+                request, config, chosen, show=show, name=selected_object
+            ).tab_counts(show),
             "show": show,
         }
     response = TEMPLATES.TemplateResponse(
@@ -894,7 +890,12 @@ def _traffic_log_page(request: Request, *, waf_page: bool) -> Response:
             "judged_only": judged_only,
             "all_objects": ("/waf?" if waf_page else "/logs?")
             + urlencode(
-                {key: value for key, value in filters.items() if key not in ("object", "judged")}
+                {
+                    key: value
+                    for key, value in filters.items()
+                    if key not in ("object", "judged", "back")
+                }
+                | panel_logs.way_from(request, selected_cluster, selected_object)
             ),
             "management_writes": config.management_writes,
             # The row's Edit link (B550): whoever may change an object, as Proxies says.

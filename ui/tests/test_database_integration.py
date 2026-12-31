@@ -9562,6 +9562,21 @@ class AnObservedMatchIsKeptApart(unittest.TestCase):
                 waf: db.waf_request_count(connection, clusters=["ob-a"], since=since, waf=waf)
                 for waf in ("hits", "blocking", "observed")
             }
+            #
+            # One proxy's (26-12-31): the rows its list has, and none for a proxy that owns nothing.
+            #
+            own = [traffic_logs.Claim("ob-a", ("b",), ("b",), ())]
+            other = [traffic_logs.Claim("ob-a", ("c",), ("b", "c"), ())]
+            named = [traffic_logs.Claim("ob-a", ("c",), ("c",), (("f", ("shop.example.com",)),))]
+            for owned, expected in ((own, 3), (other, 0), (named, 3), ([], 0)):
+                with self.subTest(owned=owned), tempfile.TemporaryDirectory() as temporary:
+                    count = db.waf_request_count(
+                        connection, clusters=["ob-a"], since=since, owned=owned
+                    )
+                    listed = traffic_logs.read_database(
+                        connection, Path(temporary), ("ob-a",), waf="hits", owned=owned
+                    ).entries
+                    self.assertEqual((count, len(listed)), (expected, expected))
         self.assertEqual(counted, {"hits": 3, "blocking": 1, "observed": 2})
 
     def test_the_requests_a_patch_named_are_listed_and_counted_alone(self) -> None:

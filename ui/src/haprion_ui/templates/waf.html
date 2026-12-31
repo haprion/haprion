@@ -11,6 +11,8 @@
   <div class="heading-title"><h1>WAF logs</h1><p class="page-lede">{% if view == 'exceptions' %}What each exception has let through since it was made.{% else %}What the WAF engine found, last {{ days }} days.{% endif %}</p></div>
 </section>{% endif %}
 {% include "_waf-views.html" %}
+{% if selected_object %}<p class="log-object-filter">Only <strong>{{ selected_object }}</strong> · <a href="{{ all_objects }}">All proxies</a></p>{% endif %}
+{% set only = 'only=1' if selected_object else '' %}
 {% if problem %}<p class="preview-notice form-problem" role="alert"><span class="status-orb status-critical" aria-hidden="true"></span><strong>{{ problem }}</strong></p>{% endif %}
 {% if saved and saved_in %}<p class="preview-notice notice-done"><span class="status-orb status-healthy" aria-hidden="true"></span>{% if log_nav %}WAF exception saved for <a href="/panel/{{ saved_in | urlencode }}/{{ saved | urlencode }}?time=next">{{ saved }}</a>. <a class="secondary-button" href="/changes?cluster={{ saved_in | urlencode }}" data-drawer>Review</a>{% else %}Saved for <a href="/proxies/{{ saved_in | urlencode }}/{{ saved | urlencode }}/edit?open=waf">{{ saved }}</a>, not published yet. Publish it on <a href="/history">Versions</a>, or with Publish &amp; deploy on the dashboard.{% endif %}{% if covered %} The exception was removed instead: the one on {{ covered }} already lets the same through.{% endif %}</p>{% endif %}
 
@@ -49,7 +51,7 @@
         <td><span class="finding-count">{{ finding.requests }}</span></td>
         <td><span class="finding-count">{{ finding.clients }}</span></td>
         <td><span class="users-date">{{ finding.last_seen | shown_at }}</span></td>
-        <td>{% if finding.ineffective %}<span class="status-badge status-badge-warning">Not working</span>{% elif finding.in_draft %}<span class="finding-draft">Not published</span>{% elif can_write and finding.allow_href %}<a class="secondary-button" href="{{ finding.allow_href }}{% if log_back %}&amp;{{ log_back }}{% endif %}" {% if log_nav %}data-drawer{% else %}data-waf-allow{% endif %}>Allow…</a>{% endif %}</td>
+        <td>{% if finding.ineffective %}<span class="status-badge status-badge-warning">Not working</span>{% elif finding.in_draft %}<span class="finding-draft">Not published</span>{% elif can_write and finding.allow_href %}<a class="secondary-button" href="{{ [finding.allow_href, log_back, only] | select | join('&') }}" {% if log_nav %}data-drawer{% else %}data-waf-allow{% endif %}>Allow…</a>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -66,6 +68,7 @@
   exceptions were global. The rows arrive sorted by cluster and object, and
   within each object by the chosen column: one choice for every card.
 #}
+{% set here = [log_back, {'cluster': selected_cluster} | urlencode if selected_cluster else '', {'object': selected_object} | urlencode if selected_object else ''] | select | join('&') %}
 {% for (cluster, name), rows in exceptions | groupby_object %}
 <section class="cluster-card finding-card {{ cluster | cluster_accent }}">
   <header class="cluster-header">
@@ -89,8 +92,8 @@
         <td>{% if can_write or row.removed %}<div class="exception-actions">
           {% if row.removed %}<span class="finding-draft">Removed</span>{% endif %}
           {% if can_write %}
-          {% if not row.removed %}{% if row.editable %}<a class="secondary-button" {% if log_nav %}data-drawer{% else %}data-waf-allow{% endif %} href="{{ row.edit_href }}{% if log_back %}&amp;{{ log_back }}{% endif %}">Edit</a>{% else %}<button type="button" class="secondary-button" disabled title="{{ row.unread if row.unread else 'Nothing let through in the last %d days to narrow it to' % days if row.counted else 'Nothing is counted for this exception, so there is nothing to narrow it to' }}">Edit</button>{% endif %}{% endif %}
-          <form method="post" action="/waf/exceptions/{{ 'undo' if row.removed else 'remove' }}{% if log_back %}?{{ log_back }}{% if selected_cluster %}&amp;cluster={{ selected_cluster | urlencode }}{% endif %}{% elif selected_cluster %}?cluster={{ selected_cluster | urlencode }}{% endif %}" class="inline-form">
+          {% if not row.removed %}{% if row.editable %}<a class="secondary-button" {% if log_nav %}data-drawer{% else %}data-waf-allow{% endif %} href="{{ [row.edit_href, log_back, only] | select | join('&') }}">Edit</a>{% else %}<button type="button" class="secondary-button" disabled title="{{ row.unread if row.unread else 'Nothing let through in the last %d days to narrow it to' % days if row.counted else 'Nothing is counted for this exception, so there is nothing to narrow it to' }}">Edit</button>{% endif %}{% endif %}
+          <form method="post" action="/waf/exceptions/{{ 'undo' if row.removed else 'remove' }}{% if here %}?{{ here }}{% endif %}" class="inline-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="cluster" value="{{ row.cluster }}"><input type="hidden" name="object" value="{{ row.name }}">
             {% if row.exception.patch %}<input type="hidden" name="patch" value="{{ row.exception.patch }}">{% else %}<input type="hidden" name="rule" value="{{ row.exception.rule }}"><input type="hidden" name="field" value="{{ row.exception.field }}">{% endif %}
@@ -105,7 +108,7 @@
   </table></div>
 </section>
 {% else %}
-<section class="cluster-card"><p class="empty-state">No proxy has an exception.</p></section>
+<section class="cluster-card"><p class="empty-state">{{ selected_object ~ ' has no exception.' if selected_object else 'No proxy has an exception.' }}</p></section>
 {% endfor %}
 {% if rows_truncated and exceptions %}<p class="preview-notice"><span class="status-orb status-warning" aria-hidden="true"></span>Not working is read from the newest findings only.</p>{% endif %}
 {% endif %}

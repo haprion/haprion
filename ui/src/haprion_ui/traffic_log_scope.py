@@ -12,9 +12,17 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from haprion.proxy_model import ModelError, load_proxy
+from fastapi import Request
+from haprion.proxy_model import NAME, ModelError, load_proxy
 
 from haprion_ui import objects, traffic_logs
+
+
+def one_object(request: Request, cluster: str) -> str:
+    """The object a log page is narrowed to (26-10-10): only with its cluster, as a name is one's only there."""
+
+    name = request.query_params.get("object", "")[:40]
+    return name if cluster and NAME.fullmatch(name) else ""
 
 
 def log_scope(

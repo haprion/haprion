@@ -5689,8 +5689,10 @@ change what the log shows or what a search finds.
 
 **One object's requests.** An object's page links to its own requests: *Traffic log* and *WAF logs* on
 its *Metrics* card, and a link beside each backend on the cluster's *Metrics* page. They open the page
-narrowed to that object. A line above the table says so and links back to all of them. An object's
-requests are:
+narrowed to that object. A line above the table says so, and its *All proxies* links back to all of them.
+On *WAF logs* that goes for *Findings*, *Exceptions* and *Requests* alike, and the figure on each counts only
+that object's. *Clear* empties the filter and keeps the object. *Cluster* is grey meanwhile, as an object is
+in one cluster. An object's requests are:
 
 - the requests sent to its backends, and
 - the requests for its hostnames that never reached a backend - because an access rule, dynamic blocking

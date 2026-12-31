@@ -55,6 +55,7 @@ from haprion_ui.saved_work import (
     top_layers,
 )
 from haprion_ui.templates import TEMPLATES
+from haprion_ui.traffic_log_scope import log_scope, one_object
 
 # - WAF page (Fas 21 del B, B234) ------------------------------------------
 #
@@ -206,13 +207,22 @@ def waf_overview(
     count_requests: bool = True,
     show: str = "all",
     include_removed: bool = True,
+    name: str = "",
 ) -> WafOverview:
-    """What the WAF page shows: the published exceptions and the saved drafts, to every role."""
+    """What the WAF page shows: the published exceptions and the saved drafts, to every role.
+
+    `name` narrows it to one object, in the one cluster that is then chosen.
+    """
 
     days = min(WAF_DAYS, config.traffic_logs.retention_days)
     since = (datetime.now(UTC) - timedelta(days=days)).replace(second=0, microsecond=0)
     rules = crs.installed_catalog()
     object_rows = waf_objects(request, config)
+    owned = (
+        log_scope(object_rows, cluster=chosen[0], selected_object=name)[1]
+        if name and count_requests
+        else None
+    )
     with request.app.state.pool.connection() as connection:
         stored, drafted = _waf_documents(object_rows, connection, chosen, drafts=True)
         rows = db.waf_findings(connection, clusters=chosen, since=since)
@@ -227,7 +237,11 @@ def waf_overview(
         # Only the page's third tab shows it; a script that asks for findings does not pay for the count.
         request_count = (
             db.waf_request_count(
-                connection, clusters=chosen, since=since, waf=waf.SHOW_REQUESTS.get(show, "hits")
+                connection,
+                clusters=chosen,
+                since=since,
+                waf=waf.SHOW_REQUESTS.get(show, "hits"),
+                owned=owned,
             )
             if count_requests
             else 0
@@ -249,22 +263,24 @@ def waf_overview(
                 connection, cluster=cluster, moments=sorted(moments)
             ).items()
         }
+    findings = waf.build_findings(
+        rows, verdicts, stored, drafted, rules, reached, observed, patches
+    )
+    exceptions = waf.build_exceptions(
+        stored,
+        drafted,
+        rules,
+        waf.ineffective_exceptions(rows, stored, reached),
+        counted,
+        crs.installed_reads(),
+        include_removed=include_removed,
+        patches=patches,
+    )
     return WafOverview(
         days=days,
         since=since,
-        findings=waf.build_findings(
-            rows, verdicts, stored, drafted, rules, reached, observed, patches
-        ),
-        exceptions=waf.build_exceptions(
-            stored,
-            drafted,
-            rules,
-            waf.ineffective_exceptions(rows, stored, reached),
-            counted,
-            crs.installed_reads(),
-            include_removed=include_removed,
-            patches=patches,
-        ),
+        findings=[card for card in findings if name in ("", card.name)],
+        exceptions=[row for row in exceptions if name in ("", row.name)],
         request_count=request_count,
         truncated_blocking=getattr(rows, "truncated_blocking", False),
         truncated_observed=getattr(rows, "truncated_observed", False),
@@ -295,7 +311,9 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
     selected = cluster_id_of(request.query_params.get("cluster", ""))
     chosen = (selected,) if selected in clusters else tuple(clusters)
     show = shown_choice(request)
-    overview = waf_overview(request, config, chosen, show=show)
+    shown_cluster = selected if selected in clusters else ""
+    only = one_object(request, shown_cluster)
+    overview = waf_overview(request, config, chosen, show=show, name=only)
     sort, asked = waf.EXCEPTION_TABLE.chosen(request)
     days, exceptions = overview.days, waf.sorted_exceptions(overview.exceptions, sort)
     findings = waf.shown_findings(overview.findings, show)
@@ -312,7 +330,12 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
         if config.traffic_logs.enabled
         else []
     )
-    shown_cluster = selected if selected in clusters else ""
+    place = {
+        **panel_logs.way_back(request),
+        "view": view,
+        **({"show": show} if show != "all" else {}),
+        **({"cluster": shown_cluster} if shown_cluster else {}),
+    }
     response = TEMPLATES.TemplateResponse(
         request,
         "waf.html",
@@ -326,6 +349,14 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "days": days,
             "clusters": clusters,
             "selected_cluster": shown_cluster,
+            "selected_object": only,
+            "all_objects": "/waf?"
+            + urlencode(
+                {key: value for key, value in place.items() if key != "back"}
+                | panel_logs.way_from(request, shown_cluster, only)
+            ),
+            # What Show keeps.
+            "waf_filters": {"object": only} if only else {},
             "findings": findings,
             "tab_counts": overview.tab_counts(show),
             "show": show,
@@ -344,12 +375,7 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
             "exceptions": exceptions,
             "sorts": waf.EXCEPTION_TABLE.links(
                 sort,
-                {
-                    **panel_logs.way_back(request),
-                    "view": "exceptions",
-                    **({"show": show} if show != "all" else {}),
-                    **({"cluster": shown_cluster} if shown_cluster else {}),
-                },
+                {**place, "view": "exceptions", **({"object": only} if only else {})},
             ),
             "where": waf.where,
             **_saved_notice(request, config),
@@ -361,6 +387,12 @@ def waf_work_page(request: Request, config: Config, view: str, problem: str = ""
     if asked and view == "exceptions":
         waf.EXCEPTION_TABLE.remember(response, sort, secure=config.session.cookie_secure)
     return response
+
+
+def _kept(request: Request, cluster: str, name: str) -> dict[str, str]:
+    """The object the page was narrowed to when a form was opened from it, for the way back."""
+
+    return {"cluster": cluster, "object": name} if request.query_params.get("only") == "1" else {}
 
 
 def _saved_notice(request: Request, config: Config) -> dict[str, str]:
@@ -599,7 +631,15 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             problem = waf.plan_note(plans[-1])
         if not problem:
             return RedirectResponse(
-                "/waf?" + urlencode({"saved": name, "in": cluster, **panel_logs.way_back(request)}),
+                "/waf?"
+                + urlencode(
+                    {
+                        "saved": name,
+                        "in": cluster,
+                        **panel_logs.way_back(request),
+                        **_kept(request, cluster, name),
+                    }
+                ),
                 status_code=303,
             )
     #
@@ -654,6 +694,7 @@ def allow_waf_exception(request: Request, config: Config, form: Any) -> Response
             "management_writes": config.management_writes,
             "cluster": cluster,
             "name": name,
+            "only": bool(_kept(request, cluster, name)),
             "rule": rule,
             "patch": patch,
             "field": field,
@@ -769,7 +810,11 @@ def edit_waf_exception(request: Request, config: Config, form: Any) -> Response:
         if problem == GONE:
             return waf_work_page(request, config, "exceptions", problem=problem)
         if not problem:
-            query = [("view", "exceptions"), *panel_logs.way_back(request).items()]
+            query = [
+                ("view", "exceptions"),
+                *panel_logs.way_back(request).items(),
+                *_kept(request, cluster, name).items(),
+            ]
             if plans and plans[-1].kind != "unchanged":
                 query += [("saved", name), ("in", cluster)]
             if plans and plans[-1].kind == "covered":
@@ -819,6 +864,7 @@ def edit_waf_exception(request: Request, config: Config, form: Any) -> Response:
             "management_writes": config.management_writes,
             "cluster": cluster,
             "name": name,
+            "only": bool(_kept(request, cluster, name)),
             "rule": rule,
             "field": field,
             "paths": paths,
@@ -891,4 +937,6 @@ def remove_waf_exception(
     query = {"view": "exceptions", **panel_logs.way_back(request)}
     if request.query_params.get("cluster") == cluster:
         query["cluster"] = cluster
+        if one_object(request, cluster) == name:
+            query["object"] = name
     return RedirectResponse("/waf?" + urlencode(query), status_code=303)

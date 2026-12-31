@@ -139,7 +139,55 @@ class PanelLogs(PanelTestCase):
         self.assertTrue(parse_qs(urlsplit(chart).query)["from"][0].isdigit())
         chart_tabs = nav(client.get(chart).text, "frame-tabs")
         returned = parse_qs(urlsplit(link(chart_tabs, "/logs")).query)
-        self.assertEqual(returned, {k: [v] for k, v in fields.items() if k != "object"})
+        self.assertEqual(returned, {k: [v] for k, v in fields.items()})
+
+    def test_the_proxy_s_button_stands_exactly_while_only_its_logs_are_shown(self) -> None:
+        """26-12-31: the button named one proxy over another's requests."""
+
+        client = logged(self)
+        button = 'class="back-button" href="/panel/alpha/shop"'
+        start = link(client.get("/panel/alpha/shop").text, "/waf?")
+
+        def narrowed(html: str) -> bool:
+            only = 'log-object-filter">Only <strong>shop</strong>' in html
+            self.assertEqual(only, button in html)
+            return only
+
+        def leads(html: str, prefix: str, place: str) -> str:
+            return link(html.partition(place)[2], prefix)
+
+        tabs, views, shows = "frame-tabs", 'aria-label="WAF views"', 'aria-label="Show"'
+        first = client.get(start).text
+        self.assertTrue(narrowed(first))
+        for place, prefix in (
+            (views, "/waf?view=findings"),
+            (views, "/waf?view=exceptions"),
+            (views, "/waf?view=requests"),
+            (shows, "/waf?view=requests"),
+            (tabs, "/logs?"),
+            (tabs, "/waf?"),
+        ):
+            with self.subTest(prefix=prefix):
+                page = client.get(leads(first, prefix, place)).text
+                self.assertTrue(narrowed(page))
+                if "data-log-clear-filters" in page:
+                    clear = page.split("data-log-clear-filters")[0].rpartition('href="')[2]
+                    self.assertTrue(narrowed(client.get(unescape(clear.split('"')[0])).text))
+                    self.assertRegex(page, r'<select name="cluster"[^>]* disabled')
+                    self.assertIn('type="hidden" name="cluster" value="alpha"', page)
+                everything = page.partition("log-object-filter")[2]
+                away = client.get(
+                    link(everything, "/logs?" if prefix == "/logs?" else "/waf?")
+                ).text
+                self.assertFalse(narrowed(away))
+                if prefix == "/logs?":  # the WAF page's is also off where there is one cluster
+                    self.assertNotRegex(away, r'<select name="cluster"[^>]* disabled')
+        # Metrics and Events are of the cluster; the logs are the proxy's again after them.
+        for prefix in ("/clusters/alpha/metrics?", "/jobs?"):
+            page = client.get(leads(first, prefix, tabs)).text
+            self.assertIn(button, page)
+            for logs in ("/logs?", "/waf?"):
+                self.assertTrue(narrowed(client.get(leads(page, logs, tabs)).text))
 
     def test_back(self) -> None:
         client = logged(self)

@@ -1106,8 +1106,9 @@ class TheTrafficLogPage(LoginTestCase):
         self.assertIn(f'href="/waf?view=requests&amp;show=blocking{carried}"', page)
         self.assertIn('href="/waf?view=requests&amp;cluster=alpha&amp;status=2xx', page)
         self.assertIn(f'href="/waf?view=requests&amp;show=observed{carried}"', page)
-        # The tabs keep Show, so the figure on a tab leads to the page it counted.
-        self.assertIn('href="/waf?view=findings&amp;show=observed&amp;cluster=alpha"', page)
+        # The tabs keep Show and the proxy, so the figure on a tab leads to the page it counted.
+        tab = "/waf?view=findings&amp;show=observed&amp;cluster=alpha&amp;object=shop"
+        self.assertIn(f'href="{tab}"', page)
 
     def test_a_card_s_blocked_figure_lists_the_engine_s_requests_on_the_object(self) -> None:
         """26-12-22: not an access rule's, and by the object the engine named."""

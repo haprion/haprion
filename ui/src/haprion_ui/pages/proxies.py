@@ -757,9 +757,10 @@ def proxy_overview(request: Request) -> Response:
         # name in one cluster, in words the panel's filter knows (`vip:main`).
         #
         used = proxies.used_asked(request.query_params, listed_clusters(request, config))
-        words = f"cluster:{used.cluster} {used.kind}:{used.value}" if used else ""
-        there = f"/panel?{urlencode({'q': words})}" if used else "/panel"
-        return RedirectResponse(there, status_code=303)
+        if used is None:
+            return RedirectResponse("/panel", status_code=303)
+        words = "cluster:" + used.cluster + " " + used.kind + ":" + used.value
+        return RedirectResponse("/panel?" + urlencode({"q": words}), status_code=303)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
     listing = _proxy_listing(request)
     sort, asked = proxies.TABLE.chosen(request)

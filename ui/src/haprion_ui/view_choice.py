@@ -136,8 +136,12 @@ class Change:
     panel: str
 
 
-def change(request: Request) -> Change:
-    """To the same page in the other view; the dashboard and the list are the panel, and it is them."""
+def change(request: Request, refused: bool = False) -> Change:
+    """To the same page in the other view; the dashboard and the list are the panel, and it is them.
+
+    What was refused or is not there has no page in the other view either, and
+    its address is somebody's text: the button leads to the panel from it.
+    """
 
     path = request.url.path
     of_the_panel = path == "/panel" or path.startswith("/panel/")
@@ -150,7 +154,7 @@ def change(request: Request) -> Change:
     ):
         to = panel_of(request).address
     else:
-        to = here(request)
+        to = "/panel" if refused else here(request)
     return Change(
         view,
         label,

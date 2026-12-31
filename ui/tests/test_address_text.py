@@ -63,6 +63,7 @@ HOW: dict[tuple[str, str], str] = {
     ("pages/dashboard.py", "diagnostics"): "flag",
     ("pages/dashboard.py", "from"): "filter",
     ("pages/dashboard.py", "job"): "number",
+    ("pages/dashboard.py", "narrow"): "flag",
     ("pages/dashboard.py", "not_held"): "number",
     ("pages/dashboard.py", "open"): "number",
     ("pages/dashboard.py", "page"): "number",
@@ -72,6 +73,7 @@ HOW: dict[tuple[str, str], str] = {
     ("pages/dashboard.py", "to"): "filter",
     ("pages/dashboard.py", "view"): "choice",
     ("pages/dashboard.py", "who"): "filter",
+    ("pages/panel.py", "cluster"): "looked up",
     ("pages/panel.py", "to"): "looked up",
     ("pages/profiles.py", "removed"): "looked up",
     ("pages/proxies.py", "blocked"): "looked up",
@@ -212,6 +214,13 @@ INPUT_VALUE = re.compile(r'\bvalue="[^"]*ZzMarkQ9Text[^"]*"')
 # That is a link and not a sentence, and it leads to that one page only.
 #
 OWN_FILTER = re.compile(r'\bhref="/panel\?q=ZzMarkQ9Text(?:&amp;[^"]*)?"')
+#
+# So have the header's button to the same page in the other view, and the links
+# from the panel that lead back to it (B642).
+#
+SAME_PAGE = re.compile(
+    r'\bhref="(?:/view/(?:panel|classic)\?to=%2F|/proxies/[a-z]+/new\?back=%2Fpanel%3F)[^"]*"'
+)
 
 
 def marked(route: Any, which: str) -> str:
@@ -299,7 +308,7 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
             path = concrete(route)
             answer = client.get(f"{path}?{query}", follow_redirects=False)
             tried += 1
-            spoken = OWN_FILTER.sub("", INPUT_VALUE.sub("", answer.text))
+            spoken = SAME_PAGE.sub("", OWN_FILTER.sub("", INPUT_VALUE.sub("", answer.text)))
             if MARK in spoken or MARK in answer.headers.get("location", ""):
                 said[f"GET {route.path}"] = answer.status_code
         self.assertGreater(tried, 40)
@@ -327,7 +336,7 @@ class NoRoutePutsTextOutOfTheAddressInTheSystemsMouth(BmcPageTestCase, EditorTes
                     failed[f"{method} {route.path} {which}"] = answer.status_code
                     # The form drawn again for a name that is gone keeps it as the value of its own
                     # field; the page does not say it.
-                    spoken = INPUT_VALUE.sub("", answer.text)
+                    spoken = SAME_PAGE.sub("", INPUT_VALUE.sub("", answer.text))
                     if MARK in spoken or MARK in answer.headers.get("location", ""):
                         said[f"{method} {route.path} {which}"] = str(answer.status_code)
         self.assertGreater(len(tried), 40)

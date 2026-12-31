@@ -142,7 +142,7 @@ def cluster_facts(request: Request, cluster: str) -> Response:
     if cluster not in listed_clusters(request, config):
         raise HTTPException(status_code=404)
     if view_choice.drawn(request) != view_choice.PANEL:
-        return RedirectResponse(f"/#cluster-{cluster}", status_code=303)
+        return RedirectResponse("/#cluster-" + cluster, status_code=303)
     context = _dashboard_context(request, config, session)
     shown = next(view for view in context["dashboard"].clusters if view.cluster == cluster)
     return TEMPLATES.TemplateResponse(

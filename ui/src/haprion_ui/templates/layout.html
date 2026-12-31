@@ -7,7 +7,7 @@
 {% set log_back = {'back': log_nav.back} | urlencode if log_nav and log_nav.back else '' %}
 {% block chrome %}
 
-{% set other = view_change(request) %}
+{% set other = view_change(request, refused | default(false)) %}
 {% if first == 'panel' %}{% include "_panel_header.html" %}{% else %}<header class="app-header">
   <div class="app-topbar">
     <div class="chrome-inner">
@@ -44,4 +44,4 @@
   </div></nav>
 </header>{% endif %}
 {% endblock %}
-{% block notice %}{% if first == 'panel' and not tabs_in_heading and not log_nav %}{% include "_panel_tabs.html" %}{% endif %}{% if request.query_params.get('narrow') == '1' and first != 'panel' %}{% set there = view_change(request) %}<p class="preview-notice notice-with-action"><span>The panel needs a window at least 1200 pixels wide, so this is the classic view.</span><a class="secondary-button" href="{{ there.href }}" data-view="panel"{% if there.panel %} data-panel-link="{{ there.panel }}"{% endif %}>Show the panel anyway</a></p>{% endif %}{% endblock %}
+{% block notice %}{% if first == 'panel' and not tabs_in_heading and not log_nav %}{% include "_panel_tabs.html" %}{% endif %}{% if request.query_params.get('narrow') == '1' and first != 'panel' %}{% set there = view_change(request, refused | default(false)) %}<p class="preview-notice notice-with-action"><span>The panel needs a window at least 1200 pixels wide, so this is the classic view.</span><a class="secondary-button" href="{{ there.href }}" data-view="panel"{% if there.panel %} data-panel-link="{{ there.panel }}"{% endif %}>Show the panel anyway</a></p>{% endif %}{% endblock %}

@@ -1673,6 +1673,8 @@ def _receivers_page(
             "ghosts": ghosts,
             "bmc_rows": registry.bmc_rows if registry else (),
             "problem": problem,
+            # The address asked for something that is not here: no page to show in the other view.
+            "refused": bool(problem),
         },
     )
 

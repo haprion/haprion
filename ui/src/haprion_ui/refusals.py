@@ -43,6 +43,7 @@ logger = logging.getLogger("haprion_ui")
 BACK_PLACES = {
     "": ("dashboard", "the dashboard"),
     "history": ("history", "Versions"),
+    "changes": ("history", "Changes"),
     "proxies": ("proxies", "Proxies"),
     "certificates": ("certificates", "Certificates"),
     "metrics": ("metrics", "Metrics"),

@@ -12,6 +12,7 @@ names used below, that is a bug in the software, not in this guide.
 ## Contents
 
 - [Configuration and deployment](#configuration-and-deployment)
+  - [The panel](#the-panel)
   - [Words used here](#words-used-here)
   - [An http or https object, field by field](#an-http-or-https-object-field-by-field)
   - [Coming from Nginx Proxy Manager](#coming-from-nginx-proxy-manager)
@@ -353,6 +354,48 @@ characters: what the service is and who to ask about it. The object's page shows
 card as *Description:*, and the search finds it. In YAML it is `description:`, beside `name:`. Nothing in
 the generated HAProxy configuration reads it, so a publish that changes only the description deploys the
 same configuration.
+
+### The panel
+
+The panel is a second way of working, beside the dashboard and the pages under it. It shows every cluster on one page,
+as a rack: one row for each proxy, with its name to the left, its protection in the middle and its backend and servers
+to the right. It suits you when you want to see what every proxy does without opening them one by one. Both ways are
+complete, and you can go between them at any time.
+
+**Choosing it.** *Panel view* at the top right opens the panel, and *Classic view* in the same place leads back. The
+browser remembers what you chose. With the panel chosen, *Panel* is the first entry of the menu in place of
+*Dashboard*, and signing in opens it. The change keeps what you were looking at: the same proxy, filter and draft.
+Unsaved work in a form is asked about first.
+
+**Now and Next.** The switch at the top right of the page decides what the racks show.
+
+- *Now* is what visitors are served: the version on the node that has the VIP. The rack's heading names the version and
+  the node. When no node is known to have the VIP, it shows what the last one to have it ran, faded and with the time.
+- *Next* is what the next publish leaves: the newest version with the saved changes over it. A yellow frame is a
+  setting that does not run yet. A dashed frame is a draft, which does not go out until it is saved.
+
+*Now* follows the machines by itself. *Next* does not change under you. If somebody else publishes or saves while you
+have it open, the rows stay as they are and a line at the bottom says what happened. *Show* brings the new settings in.
+
+**Reading a row.** A blue cable is a proxy that only some networks reach, and a sand-coloured one is open to everyone.
+A thicker cable carries more traffic. An empty slot is protection that is not used, and a ✓ in it means that somebody
+has accepted the gap in [Protection review](#protection-review). Each lamp is a server: green is up, a red ring is
+down, half red is down on one node only, half yellow is drained or in maintenance, and grey is not known. Where there
+is no room for a lamp each, they are counted, as in *6/7*. *differs* means that another node runs other settings for
+the proxy.
+
+**Finding something.** The nine windows at the top gather the same things as *Needs attention* and light up when there
+is something to do. Below them you can filter by name, address, certificate or group, and by what is in trouble, not
+running yet, open to everyone or without a WAF.
+
+**One proxy.** Its name opens it at full length: what it answers to, each protection with its values, every route and
+the servers behind it. *Test a path* says which rule or route a path meets, in the settings that are drawn.
+
+**Changing something.** The panel itself changes nothing. In *Next*, a click on a protection opens the ordinary form at
+that place, and saving there leads back to the panel. *Review* and *Deploy* lead to *Versions* and the dashboard.
+
+The panel needs a window at least 1200 pixels wide. In a narrower one the classic view opens instead, with a button that
+shows the panel anyway. A panel that is already open stays open when the window is made narrower.
 
 ### Words used here
 
@@ -1355,7 +1398,7 @@ schema, so the tool works when nobody can sign in.
 ### What the two roles see
 
 A **reader** reads the clusters and their configuration as an admin does, and changes nothing: no button, no form. A reader's menu has the
-dashboard, *Proxies*, *Versions*, *Certificates*, *Metrics*, *Traffic logs*, *Network* and *Events*, plus
+dashboard (or [the panel](#the-panel)), *Proxies*, *Versions*, *Certificates*, *Metrics*, *Traffic logs*, *Network* and *Events*, plus
 *WAF logs* when the WAF engine switch is on and *Node backups* when node backups are on
 ([Features and advanced configuration](#features-and-advanced-configuration)). The object pages with
 their drafts and server states, a version's *Diff*, the search with the servers' addresses, the traffic

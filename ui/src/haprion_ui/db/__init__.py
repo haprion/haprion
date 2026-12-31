@@ -272,6 +272,8 @@ from haprion_ui.db.list_files import (
 )
 from haprion_ui.db.node_states import (
     COMMIT_SHAPE,
+    IN_USE,
+    MAX_VERSION,
     MAX_VERSION_ERROR,
     NEWEST_LISTING,
     VERSION_RETRY_SECONDS,
@@ -475,6 +477,7 @@ __all__ = [
     "HOURLY_FROM",
     "JOB_CHANNEL",
     "JOB_EVENTS",
+    "MAX_VERSION",
     "MAX_VERSION_ERROR",
     "NEWEST_LISTING",
     "NODE_EVENT_ORDER_COLUMNS",

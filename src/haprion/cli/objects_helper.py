@@ -136,15 +136,18 @@ def main(
         message = "parameters.unchanged_since must be a listing fingerprint"
         errors.write(f"ERROR: {message}\n")
         return write_bad_input(writer, OPERATION, request, message)
-    commit = request.parameters.get("commit")
-    if "commit" in request.parameters and (
-        "unchanged_since" in request.parameters
-        or not isinstance(commit, str)
-        or not COMMIT.fullmatch(commit)
-    ):
-        message = "parameters.commit must be a full commit hash, without unchanged_since"
-        errors.write(f"ERROR: {message}\n")
-        return write_bad_input(writer, OPERATION, request, message)
+    commit: str | None = None
+    if "commit" in request.parameters:
+        asked = request.parameters["commit"]
+        if (
+            "unchanged_since" in request.parameters
+            or not isinstance(asked, str)
+            or not COMMIT.fullmatch(asked)
+        ):
+            message = "parameters.commit must be a full commit hash, without unchanged_since"
+            errors.write(f"ERROR: {message}\n")
+            return write_bad_input(writer, OPERATION, request, message)
+        commit = asked
 
     try:
         policy = load_policy(policy_path, require_secure=require_secure)

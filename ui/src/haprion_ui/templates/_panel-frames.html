@@ -1,0 +1,2 @@
+{# What the frames that are drawn mean, and no others. #}
+{% if marked %}<div class="panel-legend">{% for kind, said in (('since', 'differs from Now'), ('changed', 'not running yet'), ('draft', 'draft')) if kind in marked %}<span><i class="is-{{ kind }}"></i>{{ said }}</span>{% endfor %}</div>{% endif %}

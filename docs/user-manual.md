@@ -423,19 +423,24 @@ description and the address its servers are asked from. *Test a path* says which
 settings that are drawn.
 
 **Changing something.** Click on a protection, the name or a backend, from *Now* or from *Next*. The proxy's settings open
-under its cable, at that place. They are always the newest ones, also when an older version runs. What you have written but
+under its cable, at that place. They are always the newest ones, also when an older version runs, so the cable over them says *Next* and frames
+what does not run yet. What you have written but
 not saved is marked on the cable, and you can go from part to part before you save. *Validate the proxy* checks it and
 saves nothing, so it is still marked as unsaved afterwards. Saving leads to *Next*, where the
 change has its yellow frame; going back without saving leads to where you were. *New proxy* is in each rack's heading.
 
 **Only reading.** Where a setting cannot be changed - in an earlier version, or when your role is *reader* - the same
 click shows it in a drawer, over the racks or the open proxy, with the form's names: every address, rule, path limit and exception,
-which the cable only has room to count. A setting that differs has the colour of its frame there too, with both values,
+which the cable only has room to count. The drawer's heading says *Now*, *Next* or which version it is. A setting that differs has the colour of its frame there too, with both values,
 the older one first.
 
 **Publishing and deploying.** *Changes* in the header says how much is waiting, on every page. It lists what is saved and
 what is a draft, with the old value and the new. There you publish, deploy, or do both at once with *Publish & deploy*.
 You stay on the page you were on.
+
+Most settings wait for a publish: a proxy, the network, a cluster's settings, a TLS profile, a path list and a WAF
+exception. A button that waits for none says so, as *Save and apply* does on a blocklist. Draining a server and unblocking
+an address are done on the nodes directly too.
 
 **The drawer.** *Changes*, a version's *Diff* and most small forms open in a drawer at the bottom of the window, over the
 page you came from. *Close* or Escape puts it away. Escape does nothing once you have written something in it, so that
@@ -2353,8 +2358,8 @@ changes without a publish or a deploy: the nodes swap it in place.
 *Except* holds at most 256 entries.
 
 *Test* fetches the list as the form holds it and says how many addresses it holds, how many lines it
-skipped or cut back and how many *Except* takes out. Nothing is kept. *Save* stores the list and applies it, and the first
-fetch follows right away. So does a save that changes the URL, the authorization, the username or the
+skipped or cut back and how many *Except* takes out. Nothing is kept. *Save and apply* stores the list
+and applies it without a publish, and the first fetch follows right away. So does a save that changes the URL, the authorization, the username or the
 password or token; a changed *Except*, interval or description does not fetch.
 
 **Private and very broad entries.** A list never refuses the networks a company runs on. Private

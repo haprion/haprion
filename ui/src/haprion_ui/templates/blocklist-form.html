@@ -42,7 +42,7 @@
     </div>
     <p class="test-answer" data-test-answer{% if not tested %} hidden{% endif %}>{% if tested %}<span class="status-dot status-{{ tested[0] }}" aria-hidden="true"></span>{{ tested[1] }}{% endif %}</p>
     <div class="editor-actions editor-submit">
-      <div class="form-buttons">{% if existing %}<a class="danger-button" href="/settings/blocklists/{{ existing.name }}/remove">Remove…</a>{% endif %}<button type="submit" class="secondary-button" name="action" value="test" formnovalidate data-blocklist-test>Test</button><a class="secondary-button" href="/settings#blocklists">Cancel</a><button type="submit" class="secondary-button deploy-button" name="action" value="save"{% if not public_key or certificate_job %} disabled{% endif %}>Save</button></div>
+      <div class="form-buttons">{% if existing %}<a class="danger-button" href="/settings/blocklists/{{ existing.name }}/remove">Remove…</a>{% endif %}<button type="submit" class="secondary-button" name="action" value="test" formnovalidate data-blocklist-test>Test</button><a class="secondary-button" href="/settings#blocklists">Cancel</a><button type="submit" class="secondary-button deploy-button" name="action" value="save"{% if not public_key or certificate_job %} disabled{% endif %}>Save and apply</button></div>
     </div>
   </section>
 </form>

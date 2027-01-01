@@ -32,7 +32,7 @@
       <label><span class="field-title">Fetch every</span><select name="every_hours">{% for hour in hours %}<option value="{{ hour }}"{% if form.every_hours == hour|string %} selected{% endif %}>{{ hour }} h</option>{% endfor %}</select></label>
     </div>
     <div class="editor-actions editor-submit">
-      <div class="form-buttons">{% if existing and only_one %}<button type="button" class="danger-button" disabled title="{{ only_one }}">Remove…</button>{% elif existing %}<a class="danger-button" href="/settings/virtual-patching/{{ existing.source }}/remove">Remove…</a>{% endif %}<a class="secondary-button" href="/settings#virtual-patching">Cancel</a><button type="submit" class="secondary-button deploy-button"{% if certificate_job %} disabled{% endif %}>Save</button></div>
+      <div class="form-buttons">{% if existing and only_one %}<button type="button" class="danger-button" disabled title="{{ only_one }}">Remove…</button>{% elif existing %}<a class="danger-button" href="/settings/virtual-patching/{{ existing.source }}/remove">Remove…</a>{% endif %}<a class="secondary-button" href="/settings#virtual-patching">Cancel</a><button type="submit" class="secondary-button deploy-button"{% if certificate_job %} disabled{% endif %}>Save and apply</button></div>
     </div>
   </section>
 </form>

@@ -3322,6 +3322,7 @@ main:focus { outline: none; }
 .panel-rack-head h2 { margin: 0; color: var(--rack-strong); font-size: 17px; font-weight: 650; }
 .panel-rack-head h2 a:hover { text-decoration: underline; }
 .panel-source { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--rack-muted); font-size: 14px; text-overflow: ellipsis; }
+.panel-source b { color: var(--rack-strong); font-weight: 650; }
 .panel-source strong { color: var(--rack-ink); font-weight: 650; }
 .panel-chip {
   flex: 0 1 auto; min-width: 0; padding: 2px 9px; overflow: hidden; border-radius: 4px; background: var(--rack-chip);
@@ -3753,7 +3754,7 @@ a.panel-box:hover { background: var(--tape-hover); }
 .change-group .status-dot { width: 12px; height: 12px; box-shadow: none; }
 .change-group header form, .change-group header .status-badge { margin-left: auto; }
 .change-group header button { min-width: 112px; min-height: 40px; font-size: 14px; }
-.change-group .node-table .pending-detail td { width: auto; padding-left: 17%; color: var(--muted); font-size: 13px; }
+.change-group .node-table .pending-detail td { width: auto; text-align: left; padding-left: 17%; color: var(--muted); font-size: 13px; }
 .change-group details { margin-top: 4px; }
 .change-group details p { margin: 4px 0 0; }
 .pending-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 8px 0; }

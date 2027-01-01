@@ -47,7 +47,7 @@
   <section class="panel-rack" aria-label="{{ cluster }}">
     <header class="panel-rack-head">
       <h2><a href="/clusters/{{ cluster }}/facts" data-drawer>{{ cluster }}</a></h2>
-      {% if rack %}<span class="panel-source" title="{{ rack.source_title }}"><strong>{{ rack.version }}</strong> {{ rack.source }}</span>
+      {% if rack %}{% include "_panel-source.html" %}
       {% include "_panel-chips.html" %}{% endif %}
     </header>
     {% if opened and opened.boxes %}
@@ -70,6 +70,7 @@
     </div>
   </section>
 </div>
+{% if opened %}{% with marked = opened.frames %}{% include "_panel-frames.html" %}{% endwith %}{% endif %}
 {% include "_editor-result.html" %}
 {% endblock %}
 {% block editor_fields %}

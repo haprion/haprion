@@ -141,6 +141,17 @@ class Opened:
     of: str = ""
 
     @property
+    def frames(self) -> frozenset[str]:
+        """The kinds of frame its cable has: `changed`, `draft` or `since`."""
+
+        drawn = (
+            self.row.band_change,
+            *(box.module.change for box in self.boxes if box.module.applies),
+            *(one for branch in self.branches for one in (branch.change, branch.backend_change)),
+        )
+        return frozenset(drawn) - {""}
+
+    @property
     def height(self) -> int:
         return PITCH * len(self.branches)
 

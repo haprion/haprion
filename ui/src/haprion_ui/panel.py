@@ -160,6 +160,10 @@ class Asked:
     sort: str = ""
 
     @property
+    def called(self) -> str:
+        return "Next" if self.next else "" if self.back else "Now"
+
+    @property
     def next(self) -> bool:
         return self.time == NEXT
 

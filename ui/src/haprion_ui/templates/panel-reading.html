@@ -5,11 +5,10 @@
 {% block title %}{{ name }}{% if cards %} · {{ cards[0].title }}{% endif %} · Haprion{% endblock %}
 {# One part of an open proxy, to be read: opened in the drawer, and a page of its own without script. #}
 {% block content %}
-<section class="page-heading" data-place="Panel"><div class="heading-title">{{ back_button(asked.address, name) }}<h1>{{ name }}{% if then %} · {{ then.version }}{% endif %}</h1><span>{{ cluster }}</span></div></section>
+<section class="page-heading" data-place="Panel"><div class="heading-title">{{ back_button(asked.address, name) }}<h1>{{ name }} · {{ then.version if then else asked.called }}</h1><span>{{ cluster }}</span></div></section>
 <div class="panel-reading">
 {% for note in notes %}<p>{{ note }}</p>{% endfor %}
-{% if marked %}<div class="panel-legend">{% for kind, said in (('since', 'differs from Now'), ('changed', 'not running yet'), ('draft', 'draft')) if kind in marked %}<span><i class="is-{{ kind }}"></i>{{ said }}</span>{% endfor %}</div>{% endif %}
-{% for card in cards %}<section><h2>{{ card.title }}</h2>
+{% include "_panel-frames.html" %}{% for card in cards %}<section><h2>{{ card.title }}</h2>
 {% if card.kind %}<p class="panel-reading-mark is-{{ card.kind }}"><strong>{{ card.said }}</strong></p>{% endif %}
 {% if card.otherwise and not card.lines | selectattr('entries') | list %}<p>{{ card.otherwise }}</p>{% elif not card.lines and not card.kind %}<p>Nothing is set.</p>{% endif %}
 {% if card.lines %}<dl>{% for line in card.lines %}<div{% if line.kind %} class="is-{{ line.kind }}"{% endif %}><dt>{{ line.label }}</dt><dd>{% if line.before %}<span><span class="was">{{ line.before }}</span> <span class="arrow">→</span> <strong>{{ line.after }}</strong></span>{% else %}{% for entry in line.entries %}<span>{{ entry }}</span>{% endfor %}{% if line.kind %}<span><strong>{{ line.after }}</strong></span>{% endif %}{% endif %}</dd></div>{% endfor %}</dl>{% endif %}</section>

@@ -124,6 +124,16 @@ class EveryControlDoesSomething(PanelBrowserCase):
                     self.fresh(page, path)
         self.assertFalse(dead, "\n" + "\n".join(dead))
 
+    def test_what_a_change_reaches_stands_under_it(self) -> None:
+        page = self.window()
+        self.fresh(page, "/changes")
+        rows = page.locator(".pending-detail td")
+        self.assertGreater(rows.count(), 0)
+        self.assertEqual(
+            set(rows.evaluate_all("(all) => all.map((one) => getComputedStyle(one).textAlign)")),
+            {"left"},
+        )
+
     def _asked(self, dialog: Any) -> None:
         self.heard.append("question")
         dialog.dismiss()

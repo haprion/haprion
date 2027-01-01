@@ -369,8 +369,13 @@ def panel_settings(request: Request, cluster: str, name: str) -> Response:
     changed = next((box.module.changed for box in boxes if box.module.key == part), "")
     notes = (
         MOVED if moved else "",
-        "" if opened else rack.problem,
-        "" if cards or not opened else "This part is not there any more.",
+        rack.problem
+        if opened is None
+        else f"{opened.row.band_said}: {opened.row.band_title}"
+        if opened.form is None
+        else ""
+        if cards
+        else "This part is not there any more.",
         changed,
         *beyond,
     )

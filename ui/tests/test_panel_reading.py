@@ -190,6 +190,10 @@ class SettingsToBeRead(PanelTestCase):
         )
         said = self.read(client, backend)
         self.assertIn(f"{MOVED} This part is not there any more.", said)
+        self.alpha.save("shop", "schema: 99\nname: shop\n", stage=db.DRAFT)
+        said = self.read(client, backend)
+        self.assertIn(f"{MOVED} Cannot be read: shop.schema", said)
+        self.assertNotIn("not there any more", said)
         self.alpha.layers = []
         self.alpha.publish("operator", shop=None)
         self.alpha.nodes = {"node-a": (7, True), "node-b": (7, False)}

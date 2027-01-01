@@ -722,6 +722,10 @@ class Drawn:
     #
     earlier: bool = False
     fate: str = ""
+    #
+    # Of what can be read of it, and not of how far it has come.
+    #
+    said: str = ""
 
     def change(self, keys: Collection[str]) -> tuple[str, str]:
         """How these fields differ from what runs - `changed`, `draft` or not at all - and in words."""
@@ -747,12 +751,6 @@ class Drawn:
             sentence(self.saved, SAVED),
             sentence(self.drafted, DRAFT),
         )
-
-    @property
-    def said(self) -> str:
-        """Of what can be read of it, and not of how far it has come."""
-
-        return digest(self.versions.shown.document, self.vip_tls, *self.reached)
 
     @property
     def settings(self) -> str:
@@ -799,12 +797,13 @@ def read(around: Surroundings, versions: Versions, *, linked: bool = True) -> Dr
     fate = ""
     if around.then and around.running_read:
         fate = "added" if versions.absent else "removed" if running is None else ""
+    vip_tls = view.addresses.vip_tls if view.addresses else ""
     return Drawn(
         versions=versions,
         known=around.facts(view),
         form=form,
         unsaid=unsaid,
-        vip_tls=view.addresses.vip_tls if view.addresses else "",
+        vip_tls=vip_tls,
         reached=reached(view),
         gone=gone,
         new=around.next and around.running_read and running is None,
@@ -813,6 +812,7 @@ def read(around: Surroundings, versions: Versions, *, linked: bool = True) -> Dr
         drafted=drafted,
         earlier=bool(around.then),
         fate=fate,
+        said=digest(view.document, vip_tls, *reached(view)),
     )
 
 

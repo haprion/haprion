@@ -249,7 +249,7 @@
 #}
 {% if advanced_offered %}
 <dialog class="advanced-dialog" data-advanced-dialog aria-label="Advanced config">
-  <form method="post" action="/proxies/{{ object.cluster }}/{{ object.name }}/advanced" data-advanced-form>
+  <form method="post" action="/proxies/{{ object.cluster }}/{{ object.name }}/advanced" data-advanced-form data-ask-first>
     <div class="advanced-dialog-header"><h3>Advanced config</h3></div>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="expected_revision" value="{{ draft.revision if draft else '' }}">
@@ -261,6 +261,7 @@
       <button type="button" class="secondary-button" data-advanced-close>Close</button>
       <button type="submit" name="action" value="check" class="secondary-button">Validate the proxy</button>
       <button type="submit" name="action" value="save" class="primary-button">Save</button>
+      {% include "_unsent.html" %}
     </div>
     <div data-advanced-answer></div>
   </form>

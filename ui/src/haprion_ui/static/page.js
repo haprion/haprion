@@ -93,6 +93,63 @@
   };
 
   //
+  // data-ask-first: a form somebody may have written in for long. Sent after
+  // the session had ended it was answered with the sign-in page, and what was
+  // written was gone. So whether they still are signed in is asked first, and
+  // while they are not, nothing is sent and the form says so. The key it is
+  // sent with belongs to the session, so after signing in again, in another
+  // tab, the new one is put in its place.
+  //
+  // Taken before anybody else hears of the submit: what the page does with one
+  // it does with the one that is sent.
+  //
+  let answered = null;
+  let asking = false;
+
+  const unsent = (form, button, why) => {
+    const holder = (button?.closest("form") || form).querySelector("[data-unsent]");
+    holder?.querySelectorAll("[data-unsent-why]").forEach((line) => {
+      line.hidden = line.dataset.unsentWhy !== why;
+    });
+    if (why) holder?.scrollIntoView({ block: "nearest" });
+  };
+
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    const ask = window.haproxyUi?.ask;
+    if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-ask-first") || !ask || answered === form) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (asking) return;
+    asking = true;
+    const button = event.submitter;
+    let why = "";
+    try {
+      const answer = await ask("/session", { headers: { Accept: "application/json" }, limit: window.haproxyUi.BACKGROUND });
+      if (answer.status === 401) why = "signed-out";
+      else if (answer.status >= 500) why = "no-answer";
+      else if (answer.ok) {
+        const key = answer.json().csrf_token;
+        document.querySelectorAll("input[type=hidden][name=csrf_token]").forEach((field) => {
+          field.value = key;
+        });
+      }
+    } catch (error) {
+      why = "no-answer";
+    } finally {
+      asking = false;
+    }
+    unsent(form, button, why);
+    if (why || !form.isConnected) return;
+    answered = form;
+    try {
+      form.requestSubmit(button?.isConnected ? button : undefined);
+    } finally {
+      answered = null;
+    }
+  }, true);
+
+  //
   // data-submit-when-changed: a form whose submit button stays greyed while
   // every field holds what the page drew, or a required one is empty - saving
   // it would change nothing (26-11-29, *Save certificate* on a BMC). The

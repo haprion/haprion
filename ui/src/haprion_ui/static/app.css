@@ -1865,6 +1865,10 @@ summary:hover .disclosure-toggle { border-color: var(--muted); background: var(-
  * take the whole row and squeeze the button next to it into two lines.
  */
 .form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.form-actions:has([data-unsent-why]:not([hidden])) { flex-wrap: wrap; }
+.form-unsent { flex-basis: 100%; }
+.form-unsent:not(:has(> :not([hidden]))) { display: none; }
+.form-unsent p { margin: 0; color: var(--warning-text); font-weight: 600; text-align: right; }
 .form-actions .primary-button, .form-actions .secondary-button {
   width: auto; min-width: 160px; height: 40px; margin-top: 0;
   padding: 0 22px; font-size: var(--font-size-ui); white-space: nowrap;

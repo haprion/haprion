@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 from unittest import mock
 
+from haprion_ui import auth
 from haprion_ui.db import ReviewAck, ReviewView
 from tests.panel_world import World
 from tests.test_panel_back import earlier
@@ -129,6 +130,21 @@ class StraightToThePart(PanelBrowserCase):
         line.get_by_role("button", name="Accept").wait_for()
         self.assertNotIn("is-accepted", box.get_attribute("class"))
         self.assertEqual(self.reviewed, {})
+        self.assertEqual(len(self.gone), 1, "the form was never left")
+
+    def test_accept_after_the_session_ended_accepts_nothing(self) -> None:
+        page = self.editing("limits")
+        page.fill("[name=rate_limit]", "250")
+        self.app.cookies.delete(auth.SESSION_COOKIE)
+        line = page.locator('[data-review="limits"]')
+        line.get_by_role("button", name="Accept").click()
+        page.get_by_text("You have been signed out").wait_for()
+        self.assertEqual(self.reviewed, {})
+        self.sign_in(self.app)
+        line.get_by_role("button", name="Accept").click()
+        line.get_by_role("button", name="Undo").wait_for()
+        self.assertFalse(page.get_by_text("You have been signed out").is_visible())
+        self.assertEqual(page.input_value("[name=rate_limit]"), "250")
         self.assertEqual(len(self.gone), 1, "the form was never left")
 
     def test_accept_that_cannot_be_answered_here_is_sent_as_a_page(self) -> None:

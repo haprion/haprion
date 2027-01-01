@@ -170,6 +170,29 @@ class TheDialogInABrowser(DraftReading):
         self.assertIn("Saved, not published", page.inner_text("main"))
         self.assertNotIn("Saved.", page.inner_text("main"))
 
+    def test_what_was_written_outlives_the_session(self) -> None:
+        """Nothing is sent once it has ended; signed in again in another tab, it is."""
+
+        page = self.open_page()
+        page.uncheck("input[name=handwritten_pool]")
+        page.context.clear_cookies()
+
+        page.click("[data-advanced-form] button[value=save]")
+        page.get_by_text("You have been signed out").wait_for()
+        self.assertEqual(self.saved, [])
+
+        with page.context.expect_page() as opened:
+            page.click("[data-advanced-form] [data-unsent] a")
+        tab = opened.value
+        tab.fill("input[name=username]", "operator")
+        tab.fill("input[name=password]", PASSWORD)
+        tab.click("button[type=submit]")
+        tab.wait_for_url(f"http://127.0.0.1:{self.port}/")
+        page.click("[data-advanced-form] button[value=save]")
+        page.wait_for_url("**/proxies/edge-demo/public-web?saved=1")
+
+        self.assertEqual(len(self.saved), 1)
+
     def test_the_buttons_are_the_editors(self) -> None:
         page = self.open_page()
 

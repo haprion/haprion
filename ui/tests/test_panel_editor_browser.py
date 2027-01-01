@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from unittest import mock
 
-from haprion_ui import probe
+from haprion_ui import auth, probe
 from tests.panel_world import document
 from tests.test_panel_browser import SITE
 from tests.test_panel_editor import TCP
@@ -162,6 +162,39 @@ class PanelEditorBrowser(ProxyBrowserCase):
                 if view == "panel":
                     self.assertEqual(page.inner_text("span[data-unsaved]"), "1 unsaved change")
                 self.assertTrue(self.leaving_asks(page))
+
+    def test_a_session_that_ended_takes_nothing_with_it(self) -> None:
+        for view in ("panel", "classic"):
+            with self.subTest(view):
+                self.app.cookies.set("haprion_ui_view", view, domain="manager.example.com")
+                page = self.window()
+                page.goto(f"{SITE}/proxies/alpha/app-20/edit?open=frontend")
+                page.fill("[name=description]", f"Long work, {view}")
+                before = (list(self.gone), len(self.alpha.layers))
+                self.app.cookies.delete(auth.SESSION_COOKIE)
+                save = page.locator("button[value=save]:visible")
+                save.click()
+                page.get_by_text("You have been signed out").wait_for()
+                self.assertEqual((self.gone, len(self.alpha.layers)), before, "nothing was sent")
+                self.assertEqual(page.input_value("[name=description]"), f"Long work, {view}")
+                self.assertTrue(self.leaving_asks(page))
+                link = page.locator("[data-unsent] a")
+                self.assertEqual(link.get_attribute("target"), "_blank")
+                # Signed in again in the other tab, it is the same button once more.
+                self.sign_in(self.app)
+                self.followed(page, save.click, "body")
+                self.assertIn(f"Long work, {view}", self.alpha.layers[-1].yaml)
+
+    def test_a_manager_that_does_not_answer_is_said_and_tried_again(self) -> None:
+        page = self.editor()
+        page.fill("[name=description]", "Long work")
+        self.answering = lambda path: (502, "no") if path == "/session" else None
+        page.click("button[value=save]")
+        page.get_by_text("Haprion did not answer").wait_for()
+        self.assertEqual(self.alpha.layers, [])
+        self.answering = lambda _path: None
+        self.followed(page, lambda: page.click("button[value=save]"), ".panel-open")
+        self.assertIn("Long work", self.alpha.layers[0].yaml)
 
     def test_one_change_is_one_whatever_the_proxy_is(self) -> None:
         """Told from the form as it is stored, so the two have to say the same of all the rest."""

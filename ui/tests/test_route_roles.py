@@ -42,6 +42,7 @@ PUBLIC = {
     "/proxies/rows": 401,
     "/proxies/{cluster}/{name}/servers/left": 401,
     "/clusters/busy": 401,
+    "/session": 401,
     "/status/attention.json": 404,
     "/status/metrics": 404,
     "/healthz": 503,

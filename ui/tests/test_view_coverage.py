@@ -77,6 +77,7 @@ PLACES = {
     "/logs/warning": SHARED,  # Log warning fragment.
     "/proxies/rows": SHARED,  # Proxy list fragment.
     "/proxies/{cluster}/{name}/servers/left": SHARED,  # Server availability fragment.
+    "/session": SHARED,  # Whether the browser is signed in.
     "/status/attention.json": SHARED,  # Monitoring feed.
     "/status/metrics": SHARED,  # Monitoring feed.
     "/view/{view}": SHARED,  # Switch views and redirect.

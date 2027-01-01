@@ -3472,6 +3472,13 @@ a.panel-box:hover { background: var(--tape-hover); }
 .panel-said.is-now p { color: var(--text); }
 .panel-try .status-dot, .panel-said .status-dot { margin: 0 9px 0 3px; vertical-align: 1px; }
 .panel-said + .panel-legend { margin-top: 18px; }
+.panel-reading > p { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+.panel-reading h2 { margin: 20px 0 8px; font-size: 15px; }
+.panel-reading section > p { margin: 0; color: var(--muted); font-size: 14px; }
+.panel-reading dl { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 7px 20px; margin: 0; font-size: 14px; }
+.panel-reading dt { color: var(--muted); }
+.panel-reading dd { margin: 0; color: var(--text-strong); }
+.panel-reading dd span { display: block; overflow-wrap: anywhere; white-space: pre-line; }
 
 .panel-legend { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; color: var(--muted); font-size: 13px; }
 .panel-legend i:not(.panel-lamp) { display: inline-block; width: 26px; height: 6px; margin-right: 7px; border-radius: 3px; vertical-align: 2px; background: var(--legend-open); }

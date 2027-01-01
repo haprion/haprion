@@ -611,6 +611,7 @@ class Surroundings:
     #
     opens: Callable[[str], str] = str
     back: Callable[[str], str] = str
+    time: str = ""
 
     def facts(self, view: ObjectView) -> Facts | None:
         return facts(view.name, view.document, self.waf_offered, self.patching_offered)
@@ -627,6 +628,12 @@ class Surroundings:
         """The editor, at a group or a field of it, with the way back here."""
 
         return f"{self.page(name)}/edit?{urlencode({**where, 'back': self.back(name)})}"
+
+    def reads(self, name: str, part: str) -> str:
+        """The settings of one part, to be read: where there is no editor to lead to."""
+
+        asked = {**({"time": self.time} if self.time else {}), "part": part}
+        return f"/panel/{self.cluster}/{name}/settings?{urlencode(asked)}"
 
 
 def digest(*parts: object) -> str:

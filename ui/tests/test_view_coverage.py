@@ -56,6 +56,7 @@ PLACES = {
     "/account/password": "Panel",
     "/panel": "Panel",
     "/panel/{cluster}/{name}": "Panel",
+    "/panel/{cluster}/{name}/settings": "Panel",
     "/panel/{cluster}/{name}/yaml": "Panel",
     "/proxies": "Panel",
     "/proxies/last-request": "Panel",
@@ -318,6 +319,8 @@ def address(route: Any) -> str:
         url = url.replace("/alpha", "/edge-demo", 1)
     if path == "/panel/{cluster}/{name}/yaml":
         return url.replace("/alpha", "/public-web") + "?time=-1"
+    if path == "/panel/{cluster}/{name}/settings":
+        return url.replace("/alpha", "/public-web") + "?part=limits"
     if path.startswith(("/proxies/", "/panel/")):
         return url.replace("/alpha", "/public-web")
     if "{commit}" in path:

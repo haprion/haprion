@@ -15,12 +15,15 @@ import ipaddress
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any
 
 from haprion import version_compare
 from haprion.proxy_model import WAF_APPLICATIONS, ModelError, duration_ms, read_document
 
+from haprion_ui import moments
 from haprion_ui.editor import FIELD_LABELS, LIMITS, POOLS, ROUTES, RULES, PoolFields
+from haprion_ui.form_groups import BLOCKS, GROUPS, POOL_GROUPS
 from haprion_ui.preview import (
     CHECK_TYPES,
     HEALTH_METHOD_CHOICES,
@@ -434,11 +437,11 @@ def _pair(form: Form, first: str) -> list[str]:
     return _entries(form[first]) + _entries(form[PAIRS[first][0]])
 
 
-def _exceptions(form: Form, field: str) -> dict[str, str]:
+def _exceptions(form: Form, field: str) -> dict[str, tuple[str, ...]]:
     """Each exception as a person reads it, with who made it, when and why."""
 
     listed = json.loads(form[field]) if form[field] else []
-    found: dict[str, str] = {}
+    found: dict[str, tuple[str, ...]] = {}
     for entry in listed if isinstance(listed, list) else []:
         if isinstance(entry, Mapping):
             paths = [str(path) for path in entry.get("paths") or ()]
@@ -451,7 +454,7 @@ def _exceptions(form: Form, field: str) -> dict[str, str]:
             #
             if entry.get("counter") not in (None, 1):
                 notes.append(f"counter {entry['counter']}")
-            found[f"{name} ({place})" if place else name] = ", ".join(notes)
+            found[f"{name} ({place})" if place else name] = tuple(notes)
     return found
 
 
@@ -641,16 +644,17 @@ def _limits(form: Form) -> dict[str, tuple[str, str]]:
     }
 
 
+def _count(count: str, window: str) -> str:
+    return f"{count} requests in {window}" if window else f"{count} requests" if count else ""
+
+
 def _changed_limits(old: Form, new: Form) -> list[Setting]:
     before, after = _limits(old), _limits(new)
     rows = []
     for path in dict.fromkeys((*before, *after)):
         was, now = before.get(path, ("", "")), after.get(path, ("", ""))
         if was != now:
-            said = [
-                f"{count} requests in {window}" if window else f"{count} requests" if count else ""
-                for count, window in (was, now)
-            ]
+            said = [_count(*limit) for limit in (was, now)]
             rows.append(
                 Setting(
                     "",
@@ -757,6 +761,175 @@ def _changed_pools(old: Form, new: Form, *, all_read: bool) -> tuple[list[Settin
             if name not in before and name not in renamed.values()
         ]
     return rows, renamed
+
+
+# - As it stands -------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Card:
+    """Some of a proxy's settings, to be read: each by the form's name for it, with its entries."""
+
+    title: str
+    rows: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    #
+    # What holds while nothing of it is set.
+    #
+    otherwise: str = ""
+
+
+#
+# A box that is there whatever it holds, by the protocols the form has it for.
+# Every other one says by its value that it does not belong.
+#
+SPOKEN_BY = {
+    "proxy_protocol": "tcp",
+    "backend_http_version": "http https",
+    "backend_tls": "http https tcp",
+}
+WRITTEN_BY_HAND = "Written in the advanced config"
+
+
+def _moment(at: str) -> str:
+    """When, as every page says it; a time this release cannot read stays as it is written."""
+
+    try:
+        return moments.moment(datetime.fromisoformat(at))
+    except ValueError:
+        return at
+
+
+def _entries_of(form: Form, key: str) -> list[str]:
+    """What a field holds, an entry each; none where it is not set and has no word for that."""
+
+    if key in PAIRS:
+        return _pair(form, key) or (["Everywhere"] if key == "allow_from" else [])
+    if key in LINES:
+        return _entries(form[key], LINES[key])
+    if key in EXCEPTIONS:
+        return [
+            " · ".join(filter(None, (name, by, _moment(at), *notes)))
+            for name, (by, at, *notes) in _exceptions(form, key).items()
+        ]
+    said = _said(key, form[key])
+    if said == NOT_SET:
+        return []
+    return [f"{said} seconds" if key == "hsts_max_age" else said]
+
+
+def _listed(
+    form: Form, keys: Iterable[str], also: Mapping[str, str]
+) -> list[tuple[str, tuple[str, ...]]]:
+    rows: list[tuple[str, tuple[str, ...]]] = []
+    for key in keys:
+        if (
+            FIELD_LABELS[key] in CARDS
+            or key in SECOND_OF_A_PAIR
+            or form["protocol"] not in SPOKEN_BY.get(key, str(form["protocol"])).split()
+            or not WHILE.get(key, _always)(form)
+        ):
+            continue
+        said = _entries_of(form, key)
+        if said:
+            label = PAIRS[key][1] if key in PAIRS else FIELD_LABELS[key]
+            last = " — ".join(filter(None, (said.pop(), also.get(key))))
+            rows.append((label, (*said, last)))
+    return rows
+
+
+def _card_rows(
+    card: Form,
+    labels: Mapping[str, str],
+    on: Mapping[str, Callable[[Form], bool]],
+    words: str,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The fields of one rule or route; an unticked box goes unsaid, as an empty one does."""
+
+    return tuple(
+        (label, (_said(f"{words}_{key}", card[key]),))
+        for key, label in labels.items()
+        if card[key] and on.get(key, _always)(card)
+    )
+
+
+def _pool_cards(form: Form, name: str, also: Mapping[str, str]) -> tuple[Card, ...]:
+    pool = _pools(form).get(name)
+    if pool is None:
+        return ()
+    first = name == pool_names(form)["0"]
+    if first and form["handwritten_pool"]:
+        return (Card(name, otherwise=WRITTEN_BY_HAND),)
+    #
+    # The address they are asked from is the proxy's own, and stands with its first pool.
+    #
+    both = {**form, **pool, "backend": name}
+    checks = str(pool["health_type"])
+    cards = [
+        Card(name, tuple(_listed(both, [key for key in BLOCKS["backend"] if key != "backend"], {})))
+    ]
+    for block in ("connections", "health", "check", "timing"):
+        group = GROUPS.get(block)
+        if group and (
+            form["protocol"] not in group.protocols.split()
+            or (group.checks and checks not in group.checks.split())
+        ):
+            continue
+        keys = [key for key in BLOCKS[block] if first or block != "connections" or key != "source"]
+        rows = _listed(both, keys, also)
+        title = group.title if group else FIELD_LABELS["health_type"]
+        cards.append(Card(title, tuple(rows), group.summary(both) if group else ""))
+    return tuple(cards)
+
+
+def cards(form: Form, part: str, also: Mapping[str, str] | None = None) -> tuple[Card, ...]:
+    """One part of a proxy as the form has it: a group's name, `frontend`, a route or a backend.
+
+    `also` is what the cluster makes of a field, said after it. None at all is a
+    part that is not there.
+    """
+
+    also, protocol = also or {}, form["protocol"]
+    kind, _, which = part.partition(":")
+    if kind == "backend":
+        return _pool_cards(form, which, also)
+    if kind == "route":
+        match, _, path = which.partition(":")
+        name = which if which == "/" else f"{path} (exact)" if match == "exact" else path
+        route = _routes(form).get(name)
+        if route is None:
+            return ()
+        title = "Everything else" if name == "/" else name
+        return (Card(title, _card_rows(route, ROUTE_LABELS, ROUTE_WHILE, "route")),)
+    if kind == "frontend":
+        keys = [key for key in BLOCKS[kind] if key not in NAMED_BY_THE_ROW]
+        first = Card("Frontend", tuple(_listed(form, keys, also)))
+        return (first, *cards(form, "tls", also))
+    if part not in GROUPS or part in POOL_GROUPS or protocol not in GROUPS[part].protocols.split():
+        return ()
+    group = GROUPS[part]
+    found = _listed(form, group.fields, also)
+    if part == "waf":
+        if not _engines(form):
+            found = []
+        found += _listed(form, EXCEPTIONS, also)
+    if part == "limits":
+        found += [
+            (f"Path limit {path}", (_count(*limit),)) for path, limit in _limits(form).items()
+        ]
+    more: list[Card] = []
+    if part == "access":
+        more = [
+            Card(f"Rule {name}", _card_rows(rule, RULE_LABELS, RULE_WHILE, "rule"))
+            for name, rule in _rules(form).items()
+        ]
+    if part == "headers":
+        more = [
+            Card(f"{group.title} · {name}", tuple(rows))
+            for name, pool in list(_pools(form).items())[1:]
+            if (rows := _listed({**form, **pool}, group.fields, also))
+        ]
+    nothing = group.summary(form)
+    return (Card(group.title, tuple(found), nothing[:1].upper() + nothing[1:]), *more)
 
 
 # - One proxy, and a version ---------------------------------------------------

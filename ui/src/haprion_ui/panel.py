@@ -673,6 +673,7 @@ def rack(
         levels=_levels(reading),
         opens=partial(asked.opens, reading.cluster),
         back=partial(asked.leads_back, reading.cluster),
+        time="" if asked.time == NOW else asked.time,
     )
     by_proxy, by_certificate = marks_of(items, reading.cluster)
     newest = {view.name: view for view in reading.stored}

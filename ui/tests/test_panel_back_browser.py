@@ -138,3 +138,17 @@ class StepsBack(PanelBrowserCase):
                     page = self.open(path, width=width)
                     self.assertEqual(page.evaluate(ACROSS), 0)
                     self.assertEqual(page.evaluate(CLIPPED), [])
+
+    def test_a_setting_is_read_beside_the_proxy(self) -> None:
+        page = self.open("/panel/alpha/shop?time=-1")
+        before = page.url
+        for part in ("limits", "to-0"):
+            page.click(f"[data-panel-part={part}]")
+            page.wait_for_selector(".frame-drawer .panel-reading")
+            self.assertEqual(page.url, before)
+            self.assertEqual(
+                page.locator(".frame-drawer .panel-reading :is(input, button)").count(), 0
+            )
+            self.assertLessEqual(page.evaluate(ACROSS), 0)
+            page.keyboard.press("Escape")
+            self.assertEqual(page.evaluate("document.activeElement.dataset.panelPart"), part)

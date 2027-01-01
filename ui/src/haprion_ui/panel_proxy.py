@@ -13,7 +13,7 @@ that is drawn. Which branch lights up is that answer's route, not a rule here.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from haprion.config import DEFAULT_ABUSE_WINDOW
@@ -21,7 +21,7 @@ from haprion.own_listener import HTTP_PORTS
 
 from haprion_ui import preview
 from haprion_ui.editor import PoolFields
-from haprion_ui.form_groups import BLOCKS, GROUPS, waf_exception_count
+from haprion_ui.form_groups import BLOCKS, GROUPS, LISTEN_POLICIES, waf_exception_count
 from haprion_ui.objects import ObjectView
 from haprion_ui.panel_rows import (
     MODULES,
@@ -120,6 +120,16 @@ class Opened:
     # under the work: as of now, whatever is drawn.
     #
     notes: tuple[str, ...] = ()
+    #
+    # What is drawn, as the form has it, for the settings to be read from, and
+    # what the cluster makes of the fields that are left to it.
+    #
+    form: Mapping[str, Any] | None = None
+    also: Mapping[str, str] = field(default_factory=dict)
+    #
+    # That there is more to it than the form has, which is among `said` too.
+    #
+    beyond: tuple[str, ...] = ()
 
     @property
     def height(self) -> int:
@@ -271,7 +281,7 @@ def _frontend(
             change=change or kind,
             changed=words,
             mark=tls.mark,
-            href=around.edits(view.name) if drawn.editing else "",
+            href=around.edits(view.name) if drawn.editing else around.reads(view.name, "frontend"),
         ),
         (*names, spoken, f"VIP {vip}" if vip else ""),
     )
@@ -285,7 +295,14 @@ def _boxes(
     def of(key: str) -> Module:
         mark = next((mark for mark in marks if mark.place == key), None)
         if key in MODULES:
-            return module(around, drawn, key, accepted=accepted, mark=mark)
+            return module(
+                around,
+                drawn,
+                key,
+                accepted=accepted,
+                mark=mark,
+                otherwise=around.reads(row.name, key),
+            )
         group = GROUPS[key]
         applies = _text(form, "protocol") in group.protocols.split()
         change, changed = drawn.change(frozenset(BLOCKS[key]))
@@ -298,7 +315,7 @@ def _boxes(
             look="closed" if said and key == "maintenance" else "set" if said else "none",
             change=change,
             changed=changed,
-            href=around.edits(row.name, open=key) if drawn.editing else "",
+            href=around.edits(row.name, open=key) if drawn.editing else around.reads(row.name, key),
         )
 
     found = [_frontend(around, drawn, of("tls"), form, row.name_change)]
@@ -449,8 +466,13 @@ def _branches(
                 redirect=location.partition("://")[2] or location,
                 href=around.edits(name, **({"open": group} if key in there else {}))
                 if drawn.editing and site
+                else around.reads(name, group)
+                if site
                 else "",
-                backend_href=backend_edits(around, drawn, pool) if pool else "",
+                backend_href=backend_edits(around, drawn, pool)
+                or around.reads(name, f"backend:{pool}")
+                if pool
+                else "",
                 lights=Lights(tuple(lamp for lamp in row.lamps if lamp.pool == pool), MOST_LAMPS),
                 change=routes.change(key),
                 backend_change=pools.change(pool) if pool else "",
@@ -471,6 +493,21 @@ def _about(view: ObjectView) -> tuple[str, str]:
         f"Description: {view.description}" if view.description else "",
         f"{source.label}: {source.address}" if source and source.address else "",
     )
+
+
+def _also(drawn: Drawn) -> dict[str, str]:
+    """The addresses behind the names, and the TLS a proxy that says nothing takes from its VIP."""
+
+    view, form = drawn.versions.shown, drawn.form or {}
+    found = {}
+    if view.addresses:
+        vip, source = view.addresses.vip, view.addresses.source
+        named = "" if _text(form, "vip") else view.addresses.vip_name
+        found["vip"] = ", ".join(filter(None, (named, vip.address)))
+        found["source"] = source.address if source else ""
+    if not _text(form, "listen_tls_policy"):
+        found["listen_tls_policy"] = LISTEN_POLICIES.get(drawn.vip_tls, "")
+    return {key: said for key, said in found.items() if said}
 
 
 def opened(
@@ -499,6 +536,16 @@ def opened(
     ]
     advanced = drawn.known is not None and drawn.known.advanced
     form = drawn.form is not None
+    beyond = tuple(
+        said
+        for said in (
+            f"The form cannot show all of it: {drawn.unsaid}" if drawn.unsaid else "",
+            "Advanced config also applies here. The cable does not show what it does."
+            if advanced
+            else "",
+        )
+        if said
+    )
     return Opened(
         row=row,
         boxes=_boxes(around, drawn, row, accepted, marks) if form else (),
@@ -514,14 +561,14 @@ def opened(
                 "The same as in Now."
                 if around.then and around.running_read and not row.changed
                 else "",
-                f"The form cannot show all of it: {drawn.unsaid}" if drawn.unsaid else "",
-                "Advanced config also applies here. The cable does not show what it does."
-                if advanced
-                else "",
+                *beyond,
             )
             if said
         ),
         stored=digest(stored.document) if stored is not None else "",
         tools=tuple(tools),
         notes=tuple(note for note in (moved, *apart, *(mark.text for mark in marks)) if note),
+        form=drawn.form,
+        also=_also(drawn),
+        beyond=beyond,
     )

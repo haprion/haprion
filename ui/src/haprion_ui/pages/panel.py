@@ -25,6 +25,7 @@ from haprion_ui import (
     objects,
     panel,
     proxies,
+    setting_changes,
     traffic_summary,
     view_choice,
 )
@@ -334,6 +335,36 @@ def panel_yaml(request: Request, cluster: str, name: str) -> Response:
             "csrf_token": auth.csrf_token(request.cookies.get(auth.SESSION_COOKIE, "")),
             "section": "panel",
         },
+    )
+
+
+@router.get("/panel/{cluster}/{name}/settings", response_class=HTMLResponse)
+def panel_settings(request: Request, cluster: str, name: str) -> Response:
+    """One part of the proxy that is drawn, in the form's words: for who cannot change it, or not there."""
+
+    if not NAME.fullmatch(name):
+        raise HTTPException(status_code=404)
+    config = config_of(request)
+    session = current_session(request)
+    if session is None:
+        return RedirectResponse("/login", status_code=303)
+    asked = panel.asked(request.query_params.multi_items(), (cluster, name))
+    context = panel_context(request, config, session, asked)
+    #
+    # Of the cable itself, so that the two never speak of different versions.
+    #
+    rack = context["panel"].racks[0]
+    opened = rack.opened
+    part = request.query_params.get("part", "")
+    cards = setting_changes.cards(opened.form, part, opened.also) if opened and opened.form else ()
+    if not cards:
+        raise HTTPException(status_code=404)
+    changed = next((box.module.changed for box in opened.boxes if box.module.key == part), "")
+    notes = tuple(note for note in (changed, *opened.beyond) if note)
+    return TEMPLATES.TemplateResponse(
+        request,
+        "panel-reading.html",
+        {**context, "cluster": cluster, "name": name, "cards": cards, "notes": notes},
     )
 
 

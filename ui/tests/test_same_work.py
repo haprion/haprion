@@ -4,11 +4,12 @@ One test body walks the pages twice, as somebody with the classic view and as
 somebody with the panel. It follows the links and sends the forms the pages
 themselves draw, with nothing in a post that is not on the page. What then
 reached the database and the queue must be equal, but for keys that are drawn
-at random and the page the answer leads back to.
+at random, the second an exception was made and the page the answer leads back to.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -24,6 +25,10 @@ from tests.test_panel_logs import logged
 from tests.test_panel_proxy_browser import ENGINE
 
 VIEWS = (view_choice.CLASSIC, view_choice.PANEL)
+#
+# When a WAF exception was made: the two views are walked one after the other.
+#
+MADE = re.compile(r"(?m)^( +at: )'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ'$")
 START = {view_choice.CLASSIC: "/proxies", view_choice.PANEL: "/panel?time=next"}
 
 
@@ -211,7 +216,14 @@ class SameWork(PanelTestCase):
                 del saved["id"]
         return {
             "kept": [
-                (row.object_id, row.stage, row.yaml, row.deleted, row.base_version, row.updated_by)
+                (
+                    row.object_id,
+                    row.stage,
+                    MADE.sub(r"\1then", row.yaml),
+                    row.deleted,
+                    row.base_version,
+                    row.updated_by,
+                )
                 for row in self.alpha.layers
             ],
             "queued": [
@@ -289,6 +301,7 @@ class SameWork(PanelTestCase):
         kept = self.in_both(work, before=in_the_log, client=client)["kept"]
         self.assertEqual([(name, stage) for name, stage, *_ in kept], [("shop", db.SAVED)])
         self.assertIn("reason: Search", kept[0][2])
+        self.assertIn("at: then", kept[0][2])
 
     def test_back_to_an_older_version(self) -> None:
         def work(who: Somebody) -> None:

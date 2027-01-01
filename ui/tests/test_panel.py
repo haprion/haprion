@@ -655,11 +655,24 @@ class OneProxyOpen(PanelTestCase):
         self.assertIn("/new", said)
         self.assertNotIn("is-changed", self.proxy().partition('class="panel-legend"')[0])
 
+    def test_what_it_is_for_and_where_it_asks_its_servers_from(self) -> None:
+        """Of the version that is drawn, as the classic page has it."""
+
+        described = document("shop").replace(
+            "name: shop\n", "name: shop\ndescription: Ask the web team\n"
+        )
+        self.alpha.save("shop", described)
+        now, coming = self.said(self.proxy()), self.said(self.proxy(query="?time=next"))
+        for said in (now, coming):
+            self.assertIn("Source of VIP main: 192.0.2.25", said)
+        self.assertNotIn("Ask the web team", now)
+        self.assertTrue(coming.startswith("Description: Ask the web team Source of VIP main"))
+
     def test_removed_and_not_there_yet_and_not_there_at_all(self) -> None:
         self.alpha.save("old", None)
         self.alpha.save("fresh", document("fresh"))
         self.assertIn("Removed in Next", self.said(self.proxy("old", "?time=next")))
-        self.assertEqual(self.said(self.proxy("old")), "")
+        self.assertEqual(self.said(self.proxy("old")), "Source of VIP main: 192.0.2.25")
         self.assertIn("a new proxy", self.said(self.proxy("fresh", "?time=next")))
         self.assertIn("not", words(self.proxy("fresh")).partition("fresh")[2])
         self.assertNotIn("panel-box", self.proxy("fresh"))

@@ -463,6 +463,16 @@ def _branches(
 # - The page ------------------------------------------------------------------
 
 
+def _about(view: ObjectView) -> tuple[str, str]:
+    """What it is for, and the address its servers are asked from, in the classic page's words."""
+
+    source = view.addresses.source if view.addresses else None
+    return (
+        f"Description: {view.description}" if view.description else "",
+        f"{source.label}: {source.address}" if source and source.address else "",
+    )
+
+
 def opened(
     around: Surroundings,
     drawn: Drawn,
@@ -497,6 +507,7 @@ def opened(
         said=tuple(
             said
             for said in (
+                *_about(view),
                 f"{row.band_said}. Runs until the next deploy." if row.band == "gone" else "",
                 f"{row.band_said}: {row.band_title}" if row.band == "unread" else "",
                 "" if row.band == "gone" else row.changed,

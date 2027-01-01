@@ -316,6 +316,8 @@ def address(route: Any) -> str:
     url = roles.concrete(route)
     if "{cluster}" in path:
         url = url.replace("/alpha", "/edge-demo", 1)
+    if path == "/panel/{cluster}/{name}/yaml":
+        return url.replace("/alpha", "/public-web") + "?time=-1"
     if path.startswith(("/proxies/", "/panel/")):
         return url.replace("/alpha", "/public-web")
     if "{commit}" in path:

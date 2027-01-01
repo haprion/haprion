@@ -317,11 +317,9 @@ def panel_yaml(request: Request, cluster: str, name: str) -> Response:
         (one for one in changes.read(request, config).work if one.cluster == cluster),
         None,
     )
-    if item is None:
-        raise HTTPException(status_code=404)
-    then = _then(request, config, item, asked.back)
+    then = _then(request, config, item, asked.back) if item else None
     if then is None:
-        return RedirectResponse(f"/proxies/{cluster}/{name}#yaml", status_code=303)
+        raise HTTPException(status_code=404)
     return TEMPLATES.TemplateResponse(
         request,
         "panel-yaml.html",

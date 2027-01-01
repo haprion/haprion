@@ -265,11 +265,16 @@ class WhatCanBeDone(EarlierCase):
             client.get("/panel/alpha/shop/yaml?time=-1").text,
         )
 
-    def test_the_yaml_of_now_is_the_proxy_s_own_page(self) -> None:
+    def test_there_is_no_yaml_page_but_of_an_earlier_version(self) -> None:
+        """Of what is stored the proxy's own page has it."""
+
         client = self.open()
-        answer = client.get("/panel/alpha/shop/yaml", follow_redirects=False)
-        self.assertEqual(answer.headers["location"], "/proxies/alpha/shop#yaml")
-        for path in ("/panel/gamma/shop/yaml?time=-1", "/panel/alpha/.shop/yaml?time=-1"):
+        for path in (
+            "/panel/alpha/shop/yaml",
+            "/panel/alpha/shop/yaml?time=next",
+            "/panel/gamma/shop/yaml?time=-1",
+            "/panel/alpha/.shop/yaml?time=-1",
+        ):
             self.assertEqual(client.get(path, follow_redirects=False).status_code, 404)
         self.client().cookies.clear()
         stranger = self.client(replace(configuration(), clusters=self.world.names))

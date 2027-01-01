@@ -118,8 +118,10 @@ def _merged(first: Sequence[str], second: Sequence[str]) -> list[str]:
     return order
 
 
-def _by_title(cards: Sequence[Card]) -> dict[str, Card]:
-    return {card.title: card for card in cards}
+def _by_title(cards: Sequence[Card], only: str) -> dict[str, Card]:
+    """`only` is the title a route is drawn under; on the other side its path may end with a slash."""
+
+    return {only or card.title: card for card in cards}
 
 
 def build(
@@ -133,13 +135,14 @@ def build(
     }
     if not found:
         return ()
+    only = next(iter(found)) if part.startswith("route:") else ""
     order, ordered = "", ""
     for step in steps:
         before, after = step.before, step.after
         if _named(part):
             before, after = (setting_changes.named_as(side, form) for side in (before, after))
-        was = _by_title(setting_changes.cards(before, part, step.before_also))
-        now = _by_title(setting_changes.cards(after, part, step.after_also))
+        was = _by_title(setting_changes.cards(before, part, step.before_also), only)
+        now = _by_title(setting_changes.cards(after, part, step.after_also), only)
         titles = list(dict.fromkeys((*was, *now)))
         if part.startswith("backend:") and not (len(was) > 1 and len(now) > 1):
             #

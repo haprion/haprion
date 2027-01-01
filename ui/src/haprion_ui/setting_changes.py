@@ -965,9 +965,12 @@ def between(label: str, before: Sequence[str], after: Sequence[str]) -> tuple[st
 
     none = UNLISTED.get(label, NOT_SET)
     was, now = ([entry for entry in entries if entry != none] for entries in (before, after))
-    if max(len(was), len(now)) > 1:
+    if was and now and max(len(was), len(now)) > 1:
         return _lists(was, now, none) or (none, none)
-    return (*was, none)[0], (*now, none)[0]
+    #
+    # Every entry, however many: this is where they are read.
+    #
+    return ", ".join(was) or none, ", ".join(now) or none
 
 
 def backends(form: Form) -> tuple[str, ...]:

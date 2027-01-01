@@ -365,6 +365,29 @@ class WhatDiffers(unittest.TestCase):
                 {"shop": ("since", "", f"Since then: {said}")},
             )
 
+    def test_a_route_is_the_same_one_with_a_slash_after_it(self) -> None:
+        slashed = FULL.replace("path: /old,", "path: /old/,")
+        self.assertNotEqual(slashed, FULL)
+        part = "route:prefix:/old"
+        self.assertEqual(marks(part, step("since", slashed, FULL)), {})
+        elsewhere = FULL.replace("https://example.net/new", "https://example.net/newer")
+        self.assertEqual(
+            marks(part, step("since", slashed, elsewhere)),
+            {
+                "/old/: Redirect to": (
+                    "since",
+                    "https://example.net/new",
+                    "https://example.net/newer",
+                )
+            },
+        )
+
+    def test_a_long_list_is_all_there_beside_what_became_of_it(self) -> None:
+        listed = [f"192.0.2.{number}" for number in range(1, 31)]
+        before = document("shop", extra="allow_from:\n" + "".join(f"- {one}\n" for one in listed))
+        [found] = marks("access", step("since", before, document("shop"))).values()
+        self.assertEqual(found, ("since", ", ".join(listed), "Everywhere"))
+
     def test_a_list_says_what_came_and_what_went(self) -> None:
         before = document("shop", extra="allow_from:\n- office\n- 192.0.2.0/24\n")
         after = document("shop", extra="allow_from:\n- office\n- 198.51.100.0/24\n")

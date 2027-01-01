@@ -1,4 +1,4 @@
-"""The panel: every cluster as a rack of proxies, *Now* or *Next* (B641).
+"""The panel: every cluster as a rack of proxies, *Now*, *Next* or up to three versions back (B641, B643).
 
 One of two permanent ways of working beside the classic pages, and it reads
 only. **It decides nothing itself.** Who holds the address, what visitors are
@@ -11,6 +11,11 @@ read is never replaced by another one.
 *Now* follows the readings by itself. *Next* is somebody's work: the page
 (`panel.js`) keeps the rows it shows until the reader asks for the new ones, by
 `Row.settings` and `Rack.settings`, and says what has happened meanwhile.
+
+The steps back are counted in each cluster, from the version that runs there,
+and are only read: the proxies as that version has them, marked where *Now*
+has them otherwise. What is of the moment - lamps, traffic, alarms on a row -
+is not drawn there, as it is not of that version.
 """
 
 from __future__ import annotations
@@ -31,12 +36,16 @@ from haprion_ui import db, jobs, moments, panel_proxy, panel_rows, proxies
 from haprion_ui.attention import Item
 from haprion_ui.cluster_state import ClusterState, Served, Source
 from haprion_ui.db import BackendRate, Job, ProxyDraft, ReviewAck
-from haprion_ui.history import VersionView
+from haprion_ui.history import HistoryClusterView, VersionView
 from haprion_ui.objects import ObjectView
 from haprion_ui.panel_proxy import Opened, Tool
 from haprion_ui.panel_rows import Facts, Mark, Row, Surroundings, Versions, digest
 
 NOW, NEXT = "now", "next"
+#
+# What the lever says for the versions before the one that runs, farthest first.
+#
+BACK = tuple(f"-{steps}" for steps in range(db.VERSIONS_BACK, 0, -1))
 
 
 # - What the address asks for -------------------------------------------------
@@ -47,12 +56,30 @@ class Filter:
     key: str
     label: str
     title: str
+    #
+    # What it is called where an earlier version is shown, and whether it
+    # finds anything there at all.
+    #
+    then: str = ""
+    then_title: str = ""
+    of_now: bool = False
 
 
 TROUBLE, WAITING, EVERYONE, UNSHIELDED = "trouble", "waiting", "open", "nowaf"
 FILTERS = (
-    Filter(TROUBLE, "With trouble", "A server that does not answer, or a row in Needs attention"),
-    Filter(WAITING, "Not running yet", "Published and not deployed, saved, or a draft"),
+    Filter(
+        TROUBLE,
+        "With trouble",
+        "A server that does not answer, or a row in Needs attention",
+        of_now=True,
+    ),
+    Filter(
+        WAITING,
+        "Not running yet",
+        "Published and not deployed, saved, or a draft",
+        then="Differs from Now",
+        then_title="What runs has it otherwise, or does not have it, or has it since",
+    ),
     Filter(EVERYONE, "Open to everyone", "No addresses are written under Reachable from"),
     Filter(UNSHIELDED, "Without WAF", "Neither the rule set nor virtual patching blocks"),
 )
@@ -61,7 +88,7 @@ MOST_ASKED = 120
 
 @dataclass(frozen=True, slots=True)
 class Asked:
-    """*Now* or *Next*, the filter, the pages and what is open: all of the panel's state, in its address."""
+    """The time, the filter, the pages and what is open: all of the panel's state, in its address."""
 
     time: str = NOW
     text: str = ""
@@ -81,6 +108,12 @@ class Asked:
     @property
     def next(self) -> bool:
         return self.time == NEXT
+
+    @property
+    def back(self) -> int:
+        """How many versions before the one that runs; 0 for *Now* and *Next*."""
+
+        return -int(self.time) if self.time in BACK else 0
 
     @property
     def filtered(self) -> bool:
@@ -143,8 +176,11 @@ def asked(query: Iterable[tuple[str, str]], proxy: tuple[str, str] | None = None
     said = dict(pairs)
     known = {one.key for one in FILTERS}
     at = said.get("at", "")
+    time = next((one for one in (NEXT, *BACK) if one == said.get("time")), NOW)
+    if time in BACK:
+        known -= {one.key for one in FILTERS if one.of_now}
     return Asked(
-        time=NEXT if said.get("time") == NEXT else NOW,
+        time=time,
         text=" ".join(said.get("q", "")[:MOST_ASKED].split()),
         chosen=frozenset(value for key, value in pairs if key == "with" and value in known),
         alarm=said.get("alarm", "") if said.get("alarm") in WINDOW_OF.values() else "",
@@ -273,6 +309,40 @@ def marks_of(
 
 
 @dataclass(frozen=True, slots=True)
+class Then:
+    """An earlier version of a cluster, and its proxies, or why there are none to draw."""
+
+    version: VersionView | None = None
+    proxies: tuple[ObjectView, ...] | None = None
+    problem: str = ""
+
+
+def version_before(versions: Sequence[VersionView], state: ClusterState | None, steps: int) -> Then:
+    """The version so many steps before the one visitors are served, by its place in the history.
+
+    Not by its number: a history that was started over counts from one again.
+    """
+
+    served = state.served if state else None
+    if served is None:
+        return Then(problem=NOBODY_SAID)
+    if served.commit is None:
+        return Then(problem=f"{served.node} runs no version yet.")
+    if not versions:
+        return Then(problem="The version history has not been read yet.")
+    commits = [version.expected_commit for version in versions]
+    if served.commit not in commits:
+        name = version_name(served.version)
+        return Then(problem=f"{name}, which runs, is not in the version history.")
+    place = commits.index(served.commit) + steps
+    return Then(versions[place]) if place < len(versions) else Then(problem=NO_EARLIER)
+
+
+NOBODY_SAID = "No node has said which version it runs while it held the VIP."
+NO_EARLIER = "No earlier version"
+
+
+@dataclass(frozen=True, slots=True)
 class Reading:
     """Everything the panel draws one cluster from, gathered by its page."""
 
@@ -308,6 +378,11 @@ class Reading:
     #
     waiting: int = 0
     versions: tuple[VersionView, ...] = ()
+    #
+    # The same as the Versions page has it, and the version stepped back to.
+    #
+    history: HistoryClusterView | None = None
+    then: Then | None = None
     by_hand: tuple[Any, ...] = ()
     groups: frozenset[str] = frozenset()
     recent: tuple[Job, ...] = ()
@@ -387,6 +462,17 @@ class Rack:
     # The one proxy that is open, when one is.
     #
     opened: Opened | None = None
+    #
+    # The earlier version that is drawn, for the Versions page's own buttons,
+    # and the job that keeps them from being pressed.
+    #
+    then: VersionView | None = None
+    history: HistoryClusterView | None = None
+    job: jobs.InFlight | None = None
+    #
+    # Where a publish from here leads: to what it leaves, in *Next*.
+    #
+    publishes_to: str = ""
 
 
 def version_name(number: int | None) -> str:
@@ -472,6 +558,29 @@ class _Entry:
     coming: ObjectView | None
     draft: ObjectView | None
     removes: bool
+    #
+    # Whether the earlier version that is shown does not have it.
+    #
+    absent: bool = False
+
+
+def _entries_then(reading: Reading, then: Then, alone: str | None) -> list[_Entry]:
+    """What an earlier version has, and what only the running one does, said not to be there."""
+
+    if then.proxies is None:
+        return []
+    had = {view.name: view for view in then.proxies}
+    running = {view.name: view for view in reading.running or ()}
+    return [
+        _Entry(
+            had.get(name) or running[name], running.get(name), None, None, False, name not in had
+        )
+        for name in {**had, **running}
+        #
+        # Open on its own there is nothing of it to draw, and the page says so.
+        #
+        if alone is None or name in had
+    ]
 
 
 def _entries(reading: Reading, *, following: bool) -> list[_Entry]:
@@ -492,6 +601,16 @@ def _entries(reading: Reading, *, following: bool) -> list[_Entry]:
         if view is not None:
             found.append(_Entry(view, running.get(name), coming.get(name), draft, name in removes))
     return found
+
+
+def _differs(entry: _Entry, *, read: bool, groups: frozenset[str]) -> bool:
+    """Whether what runs is not what the earlier version had."""
+
+    if not read:
+        return False
+    if entry.absent or entry.running is None:
+        return True
+    return not panel_rows.alike(entry.view, entry.running, groups)
 
 
 def _waits(entry: _Entry, *, read: bool, groups: frozenset[str]) -> bool:
@@ -526,6 +645,9 @@ def rack(
     tools: Sequence[Tool] = (),
 ) -> Rack:
     state, following = reading.state, asked.next
+    then = (reading.then or Then(problem=NOT_ASKED)) if asked.back else None
+    if then is not None:
+        items, accepted, editable = (), None, False
     served = state.served if state else None
     read = reading.running is not None
     entries_by_node = {
@@ -541,6 +663,7 @@ def rack(
     around = Surroundings(
         cluster=reading.cluster,
         next=following,
+        then=(then.version.version if then.version else "—") if then else "",
         editable=editable,
         waf_offered=waf_offered,
         patching_offered=patching_offered,
@@ -559,7 +682,7 @@ def rack(
     #
     apart = [
         (node.name, {view.name: view for view in reading.others[node.commit]})
-        for node in (state.differing if state else ())
+        for node in (state.differing if state and then is None else ())
         if node.answered and node.commit in reading.others
     ]
     saved = [row for row in reading.layers if row.stage == db.SAVED]
@@ -604,7 +727,8 @@ def rack(
                 coming=entry.coming if following else entry.running,
                 draft=entry.draft if following else None,
                 draft_removes=entry.removes and following,
-                edited=entry.draft or entry.coming,
+                edited=None if then else entry.draft or entry.coming,
+                absent=entry.absent,
             ),
             linked=name in linked,
         )
@@ -649,7 +773,8 @@ def rack(
         return all(
             (
                 TROUBLE not in filters or troubled(entry),
-                WAITING not in filters or _waits(entry, read=read, groups=reading.groups),
+                WAITING not in filters
+                or (_differs if then else _waits)(entry, read=read, groups=reading.groups),
                 EVERYONE not in filters or bool(known and known.everyone),
                 UNSHIELDED not in filters or bool(known and known.unshielded),
             )
@@ -658,10 +783,14 @@ def rack(
     alone = asked.proxy[1] if asked.proxy else None
     entries = [
         entry
-        for entry in _entries(reading, following=following)
+        for entry in (
+            _entries_then(reading, then, alone) if then else _entries(reading, following=following)
+        )
         if alone is None or entry.view.name == alone
     ]
-    by_hand = [proxy for proxy in reading.by_hand if alone is None or proxy.name == alone]
+    by_hand = [
+        proxy for proxy in (() if then else reading.by_hand) if alone is None or proxy.name == alone
+    ]
     matching: list[tuple[str, str, Callable[[], Drawing]]] = []
     for entry in entries:
         why: str | None = ""
@@ -710,16 +839,22 @@ def rack(
         (one for one in reading.versions if reading.head and one.expected_commit == reading.head),
         None,
     )
-    version, source, source_title = _source(reading, served, latest, following=following)
+    version, source, source_title = (
+        _source_then(then, served, asked.back)
+        if then
+        else _source(reading, served, latest, following=following)
+    )
     ended, ended_said = _ended(reading.recent)
-    deploy, deploy_title = deploy_said(state)
+    deploy, deploy_title = ("", "") if then else deploy_said(state)
     action, action_href, due = _action(reading, latest, editable=editable, writes=writes)
     return Rack(
         cluster=reading.cluster,
         version=version,
         source=source,
         source_title=source_title,
-        chips=_chips(reading, served, following=following, writes=writes),
+        chips=_chips_then(reading, then)
+        if then
+        else _chips(reading, served, following=following, writes=writes),
         deploy=deploy,
         deploy_title=deploy_title,
         action=action if following else "",
@@ -730,8 +865,10 @@ def rack(
         total=len(entries) + len(by_hand),
         page=page,
         pages=pages,
-        problem=_problem(reading, following=following, alone=alone, there=bool(drawings)),
-        faded=served is None or not served.current,
+        problem=_problem_then(reading, then, alone=alone, there=bool(drawings))
+        if then
+        else _problem(reading, following=following, alone=alone, there=bool(drawings)),
+        faded=then is None and (served is None or not served.current),
         newest=reading.head or "",
         newest_said=_made(latest),
         newest_mine=latest is not None and latest.requested_by == reader,
@@ -748,6 +885,10 @@ def rack(
                 for e in entries
             )
         ),
+        then=then.version if then else None,
+        history=reading.history,
+        job=jobs.in_flight(reading.recent, writes=writes).get(reading.cluster),
+        publishes_to=replace(asked, time=NEXT, path="", alarm="").address,
     )
 
 
@@ -764,6 +905,16 @@ def _problem(reading: Reading, *, following: bool, alone: str | None, there: boo
     return "Not running yet. It comes in Next." if alone in known else NO_SUCH
 
 
+def _problem_then(reading: Reading, then: Then, *, alone: str | None, there: bool) -> str:
+    if then.proxies is None or then.version is None:
+        return then.problem
+    if alone is None or there:
+        return ""
+    later = any(view.name == alone for view in reading.running or ())
+    return f"Not in {then.version.version}." + (" It was added later." if later else "")
+
+
+NOT_ASKED = "The earlier version was not read."
 UNREAD = "The newest version could not be read"
 NO_SUCH = "There is no proxy of this name."
 
@@ -804,6 +955,38 @@ def _source(
         f"· {served.node} · {said}",
         f"{served.node} said so {at}".strip(),
     )
+
+
+def _source_then(then: Then, served: Served | None, steps: int) -> tuple[str, str, str]:
+    version = then.version
+    if version is None or served is None:
+        return "" if then.problem == NO_EARLIER else "Not known", "", ""
+    said = (version.date, version.requested_by, version.written_comment)
+    away = f"{steps} version{'s' if steps != 1 else ''} before {version_name(served.version)}"
+    return (
+        version.version,
+        "".join(f" · {one}" for one in said if one and one != "—").strip(),
+        f"{away}, which {served.node} runs",
+    )
+
+
+def _chips_then(reading: Reading, then: Then) -> tuple[Chip, ...]:
+    """What the rack cannot show of an earlier version."""
+
+    if then.proxies is None:
+        return ()
+    chips = []
+    if reading.running is None:
+        chips.append(Chip("What differs is not known", "warning", reading.running_problem))
+    if count := len(reading.by_hand):
+        chips.append(
+            Chip(
+                f"{count} written by hand not shown",
+                "neutral",
+                "What is written by hand is only read of the newest version",
+            )
+        )
+    return tuple(chips)
 
 
 def _chips(

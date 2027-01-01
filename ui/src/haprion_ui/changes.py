@@ -12,6 +12,7 @@ from fastapi import Request
 from haprion_ui import cluster_state, db, history, jobs, objects, pending, setting_changes
 from haprion_ui.config import Config
 from haprion_ui.editor_flow import proxy_path
+from haprion_ui.history import HistoryClusterView, VersionView
 from haprion_ui.reading import (
     HISTORY_SOURCE,
     NETWORK_SOURCE,
@@ -30,10 +31,14 @@ class Work:
     cluster: str
     row: db.ClusterObjects | None
     state: cluster_state.ClusterState | None
-    versions: tuple[history.VersionView, ...]
+    history: HistoryClusterView | None
     layers: list[db.ProxyDraft]
     changes: dict[str, db.ClusterChange]
     known: bool
+
+    @property
+    def versions(self) -> tuple[VersionView, ...]:
+        return self.history.versions if self.history else ()
 
     @property
     def saved(self) -> int:
@@ -44,7 +49,7 @@ class Work:
         return [layer for layer in self.layers if layer.stage == db.DRAFT]
 
     @property
-    def deploy(self) -> history.VersionView | None:
+    def deploy(self) -> VersionView | None:
         """The published version, while a node runs another."""
 
         published = next((v for v in self.versions if v.published), None)
@@ -76,8 +81,8 @@ def read(request: Request, config: Config) -> Readings:
     settings = rows(SETTINGS_SOURCE)
     histories = rows(HISTORY_SOURCE)
     stale_after = config.poller.stale_after
-    versions = {
-        view.cluster: view.versions
+    listed = {
+        view.cluster: view
         for view in history.build_history_overview(
             clusters, histories.values(), stale_after=stale_after
         ).clusters
@@ -106,7 +111,7 @@ def read(request: Request, config: Config) -> Readings:
                 setting,
             )
         )
-        work.append(Work(cluster, row, state, versions.get(cluster, ()), layers, changes, known))
+        work.append(Work(cluster, row, state, listed.get(cluster), layers, changes, known))
     return Readings(work, list(networks.values()), list(status.values()))
 
 

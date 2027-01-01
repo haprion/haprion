@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{% from "_back.html" import back_button %}
+{% block title %}{{ name }}{% if then.version %} {{ then.version.version }}{% endif %} · Haprion{% endblock %}
+{# One proxy as an earlier version has it written (B643): opened in the drawer, and a page of its own without script. #}
+{% block content %}
+<section class="page-heading" data-place="Panel"><div class="heading-title">{{ back_button(back, name) }}<h1>{{ name }}{% if then.version %} · {{ then.version.version }}{% endif %}</h1><span>{{ cluster }}</span></div></section>
+{% if proxy %}<pre class="config-block"><code>{{ proxy.document }}</code></pre>
+{% else %}<p>{% if then.proxies is none %}{{ then.problem }}{% else %}Not in {{ then.version.version }}.{% endif %}</p>{% endif %}
+{% endblock %}

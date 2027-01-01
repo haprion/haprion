@@ -187,10 +187,14 @@ NEWEST_LISTING = (
     "                             and warnings = '[]'::jsonb"
 )
 #
-# The versions there is a use for: what each node runs, and what the last one
-# to hold the VIP ran then. By when their node held it.
+# How many versions before the one that runs the panel steps back to (B643).
 #
-IN_USE = (
+VERSIONS_BACK = 3
+#
+# What each node runs, and what the last one to hold the VIP ran then. By when
+# their node held it.
+#
+RUNNING = (
     "select commit, max(held_vip_at) as held_vip_at from ("
     "    select commit, held_vip_at from node_last_status where cluster = %(cluster)s "
     "    union all "
@@ -199,6 +203,30 @@ IN_USE = (
     "      order by held_vip_at desc limit 1)) every "
     " where commit is not null group by commit"
 )
+#
+# The versions there is a use for: those, and the ones just before each of
+# them in the history as it was last read. `back` is 0 for what runs, which is
+# asked for first.
+#
+IN_USE = (
+    f"with running as ({RUNNING}), "  # noqa: S608 - constants of this module
+    "listed as (select one ->> 'hash' as commit, "
+    "                  row_number() over (order by place) as place "
+    "             from cluster_history history, "
+    "                  jsonb_array_elements(case "
+    "                      when jsonb_typeof(history.result -> 'versions') = 'array' "
+    "                      then history.result -> 'versions' else '[]'::jsonb end) "
+    "                  with ordinality every (one, place) "
+    "            where history.cluster = %(cluster)s) "
+    "select commit, max(held_vip_at) as held_vip_at, min(back) as back from ("
+    "    select commit, held_vip_at, 0 as back from running "
+    "    union all "
+    "    select before.commit, null, before.place - runs.place "
+    "      from running join listed runs using (commit) "
+    f"      join listed before on before.place between runs.place + 1 and runs.place + {VERSIONS_BACK}"
+    ") every "
+    f" where commit ~ '{COMMIT_SHAPE.pattern}' group by commit"
+)
 
 
 def keep_newest_for_nodes(connection: Connection[Any], *, cluster: str) -> None:
@@ -206,7 +234,8 @@ def keep_newest_for_nodes(connection: Connection[Any], *, cluster: str) -> None:
 
     Nearly every version a node runs was the newest when it was deployed, so
     its proxies are kept here before the next publish replaces them, and the
-    helper is asked only for one that was missed.
+    helper is asked only for one that was missed. While the history cannot be
+    read nobody knows what came before what runs, and nothing is dropped.
     """
 
     with connection.cursor() as cursor:
@@ -214,7 +243,11 @@ def keep_newest_for_nodes(connection: Connection[Any], *, cluster: str) -> None:
             f"with used as ({IN_USE}) "  # noqa: S608 - a constant of this module
             "delete from version_objects kept "
             " where cluster = %(cluster)s "
-            "   and not exists (select 1 from used where used.commit = kept.commit)",
+            "   and not exists (select 1 from used where used.commit = kept.commit) "
+            "   and not exists (select 1 from cluster_history history "
+            "                    where history.cluster = %(cluster)s "
+            "                      and jsonb_typeof(history.result -> 'versions') "
+            "                          is distinct from 'array')",
             {"cluster": cluster},
         )
         cursor.execute(
@@ -239,7 +272,8 @@ def keep_newest_for_nodes(connection: Connection[Any], *, cluster: str) -> None:
 def versions_to_read(connection: Connection[Any], *, cluster: str, limit: int) -> tuple[str, ...]:
     """The versions in use whose proxies are not kept, or were read by another engine.
 
-    The VIP holder's first: it is what visitors are served. One tried within
+    The VIP holder's first: it is what visitors are served. What runs comes
+    before the versions the panel steps back to. One tried within
     `VERSION_RETRY_SECONDS` waits.
     """
 
@@ -254,7 +288,7 @@ def versions_to_read(connection: Connection[Any], *, cluster: str, limit: int) -
             "        and (kept.result is null "
             "             or kept.basis = '' "
             "             or kept.basis <> (select basis from newest where basis <> ''))) "
-            " order by used.held_vip_at desc nulls last, used.commit "
+            " order by used.back, used.held_vip_at desc nulls last, used.commit "
             " limit %(limit)s",
             {"cluster": cluster, "retry": VERSION_RETRY_SECONDS, "limit": limit},
         )

@@ -1254,7 +1254,12 @@ def _under_its_cable(
     from haprion_ui.pages.panel import panel_context
 
     back = way_back(request)
-    asked = panel.Asked(time=back.time if back else panel.NOW, proxy=(cluster, name))
+    #
+    # The form holds the newest settings, and an earlier version is not where they are.
+    #
+    asked = panel.Asked(
+        time=back.time if back and not back.back else panel.NOW, proxy=(cluster, name)
+    )
     return {
         **panel_context(request, config, session, asked),
         "back_address": back.address if back else asked.address,

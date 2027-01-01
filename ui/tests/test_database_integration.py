@@ -12962,6 +12962,54 @@ class WhatEachNodeLastSaid(unittest.TestCase):
         self.assertEqual(self.kept(self.TWO), ("shop-2", None))
         self.assertIsNone(self.kept(self.ONE))
 
+    def history(self, *versions: int) -> None:
+        """The history as it was last read, newest first; none of them: it could not be read."""
+
+        with self.connect("HAPRION_UI_TEST_POLLER_ROLE") as connection:
+            db.record_cluster_history(
+                connection,
+                cluster=self.cluster,
+                outcome="done" if versions else "unavailable",
+                result={"versions": [{"version": one, "hash": str(one) * 40} for one in versions]}
+                if versions
+                else {},
+                poll_error=None if versions else "no answer",
+            )
+            connection.commit()
+
+    def test_the_three_before_what_runs_are_read_after_it_and_go_with_it(self) -> None:
+        """B643: what the panel steps back to."""
+
+        self.newest(6)
+        self.history(6, 5, 4, 3, 2, 1)
+        self.status(self.node("node-a", 5, owner=True), self.node("node-b", 5, owner=False))
+        self.assertEqual(self.keep()[0], "5" * 40)
+        for number in (5, 4, 3, 2):
+            self.store(str(number) * 40, self.listing(number))
+        self.assertEqual(self.keep(), ())
+        #
+        # Deployed: the one farthest back is beyond the steps, and the newest is already here.
+        #
+        self.status(self.node("node-a", 6, owner=True), self.node("node-b", 6, owner=False))
+        self.assertEqual(self.keep(), ())
+        self.assertIsNone(self.kept(self.TWO))
+        self.assertEqual(self.kept(self.THREE), ("shop-3", None))
+        self.assertEqual(self.kept("6" * 40), ("shop-6", None))
+
+    def test_a_history_that_cannot_be_read_drops_nothing(self) -> None:
+        self.newest(3)
+        self.history(3, 2, 1)
+        self.status(self.node("node-a", 3, owner=True))
+        self.assertEqual(set(self.keep()), {self.ONE, self.TWO})
+        for number in (1, 2):
+            self.store(str(number) * 40, self.listing(number))
+        self.history()
+        self.assertEqual(self.keep(), ())
+        self.assertEqual(self.kept(self.ONE), ("shop-1", None))
+        self.history(3, 2, 1)
+        self.assertEqual(self.keep(), ())
+        self.assertEqual(self.kept(self.TWO), ("shop-2", None))
+
     def test_a_silent_node_s_version_is_kept(self) -> None:
         self.newest(1)
         self.status(self.node("node-a", 1, owner=True), self.node("node-b", 1, owner=False))

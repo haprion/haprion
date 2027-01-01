@@ -1,4 +1,4 @@
-"""The panel: every cluster on one page, as it runs now or as the next publish leaves it (B641)."""
+"""The panel: every cluster on one page, now, as the next publish leaves it or as it was (B641, B643)."""
 
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ from haprion_ui.views import attention_items, attention_jobs
 
 router = APIRouter()
 TEMPLATES.env.globals["changes_summary"] = changes.summary
+TEMPLATES.env.globals["steps_back"] = panel.BACK
 
 #
 # While a job runs somewhere: how it ends is what the page is watched for.
@@ -103,8 +104,21 @@ def _version(
     return tuple(view for view in found if view is not None), ""
 
 
+def _then(request: Request, config: Config, item: changes.Work, steps: int) -> panel.Then | None:
+    """The version so many steps back from what runs, with its proxies; None where none is asked for."""
+
+    if not steps:
+        return None
+    then = panel.version_before(item.versions, item.state, steps)
+    if then.version is None:
+        return then
+    found, problem = _version(request, config, item.cluster, then.version.expected_commit, item.row)
+    said = f"{then.version.version} {problem}." if problem else ""
+    return panel.Then(then.version, found, said)
+
+
 def _readings(
-    request: Request, config: Config, shared: changes.Readings, only: str = ""
+    request: Request, config: Config, shared: changes.Readings, only: str = "", steps: int = 0
 ) -> list[panel.Reading]:
     """Every cluster's reading, or one's, from the sources the classic pages read."""
 
@@ -176,6 +190,8 @@ def _readings(
                 ),
                 waiting=item.saved,
                 versions=item.versions,
+                history=item.history,
+                then=_then(request, config, item, steps),
                 by_hand=by_hand.get(cluster, ()),
                 groups=_groups(published.get(cluster)) | _groups(coming.get(cluster)),
                 recent=tuple(recent),
@@ -204,7 +220,7 @@ def _served(
     newest: Any,
 ) -> tuple[tuple[objects.ObjectView, ...] | None, str]:
     if served is None:
-        return None, "No node has said which version it runs while it held the VIP."
+        return None, panel.NOBODY_SAID
     if served.commit is None:
         return (), f"{served.node} runs no version yet."
     found, problem = _version(request, config, cluster, served.commit, newest)
@@ -286,6 +302,43 @@ def panel_proxy(request: Request, cluster: str, name: str) -> Response:
     return _page(request, (cluster, name))
 
 
+@router.get("/panel/{cluster}/{name}/yaml", response_class=HTMLResponse)
+def panel_yaml(request: Request, cluster: str, name: str) -> Response:
+    """One proxy as an earlier version has it written. Of what is stored the proxy's own page says it."""
+
+    if not NAME.fullmatch(name):
+        raise HTTPException(status_code=404)
+    config = config_of(request)
+    session = current_session(request)
+    if session is None:
+        return RedirectResponse("/login", status_code=303)
+    asked = panel.asked(request.query_params.multi_items(), (cluster, name))
+    item = next(
+        (one for one in changes.read(request, config).work if one.cluster == cluster),
+        None,
+    )
+    if item is None:
+        raise HTTPException(status_code=404)
+    then = _then(request, config, item, asked.back)
+    if then is None:
+        return RedirectResponse(f"/proxies/{cluster}/{name}#yaml", status_code=303)
+    return TEMPLATES.TemplateResponse(
+        request,
+        "panel-yaml.html",
+        {
+            "cluster": cluster,
+            "name": name,
+            "then": then,
+            "proxy": next((one for one in then.proxies or () if one.name == name), None),
+            "back": asked.address,
+            "username": session.username,
+            "role": session.role,
+            "csrf_token": auth.csrf_token(request.cookies.get(auth.SESSION_COOKIE, "")),
+            "section": "panel",
+        },
+    )
+
+
 def _tools(
     config: Config,
     asked: panel.Asked,
@@ -300,6 +353,12 @@ def _tools(
     if asked.proxy is None:
         return ()
     cluster, name = asked.proxy
+    if asked.back:
+        #
+        # The rest is of what runs, or of what comes.
+        #
+        written = f"/panel/{cluster}/{name}/yaml?{urlencode({'time': asked.time})}"
+        return (Tool("YAML", written, drawer=True),) if known else ()
     page = f"/proxies/{cluster}/{name}"
     where = {"cluster": cluster, "object": name}
     logs = config.traffic_logs.enabled
@@ -385,7 +444,7 @@ def panel_context(
     #
     items = attention_items(request, config).items
     shared = changes.read(request, config)
-    readings = _readings(request, config, shared, open_[0] if open_ else "")
+    readings = _readings(request, config, shared, open_[0] if open_ else "", asked.back)
     with request.app.state.pool.connection() as connection:
         accepted, _view = db.review_state(connection)
         under_way = db.recent_jobs(connection)
@@ -403,15 +462,19 @@ def panel_context(
         reading = readings[0]
         stored = {view.name: view for view in reading.stored}.get(open_[1])
         shown = {view.name: view for view in reading.running or ()}.get(open_[1]) or stored
+        if asked.back:
+            had = reading.then.proxies if reading.then else None
+            stored, shown = None, next((one for one in had or () if one.name == open_[1]), None)
         tools = _tools(
             config,
             asked,
             site=shown is not None and shown.protocol in ("http", "https"),
             editable=editable,
             stored=stored is not None,
-            known=shown is not None or any(one.name == open_[1] for one in reading.by_hand),
+            known=shown is not None
+            or (not asked.back and any(one.name == open_[1] for one in reading.by_hand)),
         )
-        day = _day(request, open_[0], shown)
+        day = "" if asked.back else _day(request, open_[0], shown)
     racks = tuple(
         panel.rack(
             reading,

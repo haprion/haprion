@@ -377,12 +377,16 @@ a link you send works for somebody who has the other one.
 | *Logs* | *Traffic logs*, *WAF logs*, *Metrics* and *Events* |
 | *Settings* | *Network*, *Node backups*, nodes, users, lists and features |
 
-**Now and Next.** The switch at the top right of the page decides what the racks show.
+**Now, Next and back.** The switch at the top right of the page decides what the racks show.
 
 - *Now* is what visitors are served: the version on the node that has the VIP. The rack's heading names the version and
   the node. When no node is known to have the VIP, it shows what the last one to have it ran, faded and with the time.
 - *Next* is what the next publish leaves: the newest version with the saved changes over it. A yellow frame is a
   setting that does not run yet. A dashed frame is a draft, which does not go out until it is saved.
+- *−1*, *−2* and *−3* are the versions before the one that runs, counted in each cluster. A purple frame is a setting
+  that *Now* has otherwise; point at it to see what has changed since. *Diff* shows what that version changed, and
+  *Publish this version* goes back to it, in the same way as on *Versions*. You cannot change a setting there, and
+  there are no lamps or traffic, which belong to what runs. Proxies that are written by hand are not shown.
 
 *Now* follows the machines by itself. *Next* does not change under you. If somebody else publishes or saves while you
 have it open, the rows stay as they are and a line at the bottom says what happened. *Show* brings the new settings in.
@@ -396,8 +400,9 @@ the proxy.
 
 **Finding something.** The nine windows at the top gather the same things as *Needs attention* and light up when there
 is something to do. Below them you can filter by name, address, certificate or group, and by what is in trouble, not
-running yet, open to everyone or without a WAF. `cluster:`, `vip:`, `source:` and `group:` before a name find only
-what uses it, as in `cluster:alpha vip:main`. In *Next* that includes a proxy whose unpublished change takes it away.
+running yet (in an earlier version: what differs from *Now*), open to everyone or without a WAF. `cluster:`, `vip:`,
+`source:` and `group:` before a name find only what uses it, as in `cluster:alpha vip:main`. In *Next* that includes a
+proxy whose unpublished change takes it away.
 
 **One proxy.** Its name opens it at full length: what it answers to, each protection with its values, every route and
 the servers behind it. The route that takes what no other does is called *everything else*. *Test a path* says which

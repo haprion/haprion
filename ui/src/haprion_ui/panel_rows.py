@@ -460,7 +460,7 @@ class Row:
     backend_change: str = ""
     backend_href: str = ""
     #
-    # `changed`, `draft` or empty for the row as a whole, and what in words.
+    # `changed`, `draft`, `since` or empty for the row as a whole, and what in words.
     #
     change: str = ""
     changed: str = ""
@@ -471,6 +471,7 @@ class Row:
     mine: bool = False
     advanced: str = ""
     differs: tuple[str, ...] = ()
+    removed_since: bool = False
     marks: tuple[Mark, ...] = ()
     #
     # Where the filter found it, when the row does not show it.
@@ -488,6 +489,12 @@ class Row:
 
         known = [lamp for lamp in self.lamps if lamp.state not in ("new", "unknown")]
         return bool(known) and all(lamp.state == "down" for lamp in known)
+
+    @property
+    def unplugged(self) -> bool:
+        """Whether its cable leads nowhere: no server, or no such proxy in what is shown."""
+
+        return self.dead or self.band in ("gone", "absent")
 
     @property
     def lights(self) -> Lights:
@@ -581,6 +588,11 @@ class Surroundings:
     # Whether the panel shows *Next*; only there does a row say what changes.
     #
     next: bool
+    #
+    # The earlier version that is drawn (`v21`), or empty: its rows say what
+    # *Now* has otherwise, and nothing of the moment.
+    #
+    then: str
     editable: bool
     waf_offered: bool
     patching_offered: bool
@@ -647,6 +659,7 @@ def sentence(rows: Iterable[Setting], intro: str, most: int = 6) -> str:
 
 
 SAVED, DRAFT = "Not running yet", "Draft, does not go out until it is saved"
+SINCE = "Since then"
 
 
 @dataclass(frozen=True, slots=True)
@@ -665,6 +678,10 @@ class Versions:
     draft: ObjectView | None = None
     draft_removes: bool = False
     edited: ObjectView | None = None
+    #
+    # Only what runs has it, and the earlier version that is shown does not.
+    #
+    absent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -688,12 +705,20 @@ class Drawn:
     editing: bool
     saved: tuple[Setting, ...]
     drafted: tuple[Setting, ...]
+    #
+    # In an earlier version: that what runs is held against it, and what has
+    # become of the proxy itself since, `added` or `removed`.
+    #
+    earlier: bool = False
+    fate: str = ""
 
     def change(self, keys: Collection[str]) -> tuple[str, str]:
         """How these fields differ from what runs - `changed`, `draft` or not at all - and in words."""
 
         saved = [row for row in self.saved if row.key in keys]
         drafted = [row for row in self.drafted if row.key in keys]
+        if self.earlier:
+            return "since" if saved else "", sentence(saved, SINCE)
         kind = "draft" if drafted else "changed" if saved else ""
         return kind, _joined(sentence(saved, SAVED), sentence(drafted, DRAFT))
 
@@ -702,6 +727,8 @@ class Drawn:
         """Everything that differs, in one line."""
 
         versions = self.versions
+        if self.earlier:
+            return f"{SINCE}: {self.fate}" if self.fate else sentence(self.saved, SINCE)
         return _joined(
             f"{SAVED}: a new proxy" if self.new and versions.coming is not None else "",
             f"{DRAFT}: a new proxy" if self.new and versions.coming is None else "",
@@ -720,6 +747,7 @@ class Drawn:
             self.vip_tls,
             *self.reached,
             self.gone,
+            versions.absent,
             versions.draft is not None,
             versions.draft_removes,
         )
@@ -749,6 +777,11 @@ def read(around: Surroundings, versions: Versions, *, linked: bool = True) -> Dr
         base = coming or running
         if draft is not None and base is not None:
             drafted = changes(base.document, draft.document)
+    elif around.then and running is not None:
+        saved = differences(view, running, around.groups)
+    fate = ""
+    if around.then and around.running_read:
+        fate = "added" if versions.absent else "removed" if running is None else ""
     return Drawn(
         versions=versions,
         known=around.facts(view),
@@ -761,6 +794,8 @@ def read(around: Surroundings, versions: Versions, *, linked: bool = True) -> Dr
         editing=around.editable and linked and versions.edited is not None,
         saved=saved,
         drafted=drafted,
+        earlier=bool(around.then),
+        fate=fate,
     )
 
 
@@ -815,9 +850,15 @@ def build(
         name_change = "changed" if versions.coming is not None else "draft"
     if draft_removes:
         name_change = "draft"
+    if drawn.fate:
+        name_change = "since"
     page = around.opens(view.name)
     pool = known.pools[0] if known and known.pools else ""
-    band = _band(view, form, gone=gone, renamed_to=renamed_to)
+    band = (
+        ("absent", f"Not in {around.then}, added later", "")
+        if versions.absent
+        else _band(view, form, gone=gone, renamed_to=renamed_to)
+    )
     changed = drawn.changed
     return Row(
         name=view.name,
@@ -827,8 +868,17 @@ def build(
         backend=pool
         or ("redirect" if known and known.protocol in protection_review.SITES else "—"),
         more=max(len(known.pools) - 1, 0) if known else 0,
-        reach="none" if gone or known is None else "open" if known.everyone else "some",
-        level=max((around.levels.get(name, 0) for name in view.runtime_backends or ()), default=0),
+        reach="none"
+        if gone or versions.absent or known is None
+        else "open"
+        if known.everyone
+        else "some",
+        #
+        # Traffic is of the moment: an earlier version's cables are all alike.
+        #
+        level=1
+        if around.then
+        else max((around.levels.get(name, 0) for name in view.runtime_backends or ()), default=0),
         modules=()
         if band
         else tuple(
@@ -842,7 +892,7 @@ def build(
             )
             for key in MODULES
         ),
-        lamps=() if known is None else _lamps(around, known, view, versions.running),
+        lamps=() if known is None or around.then else _lamps(around, known, view, versions.running),
         band=band[0] if band else "",
         band_said=band[1] if band else "",
         band_title=_joined(band[2], change(SERVICE)[1]) if band else "",
@@ -855,7 +905,9 @@ def build(
         name_change=name_change,
         backend_change=change(BACKEND)[0],
         backend_href=backend_edits(around, drawn, pool) or page,
-        change="draft"
+        change="since"
+        if drawn.earlier and (drawn.saved or drawn.fate)
+        else "draft"
         if around.next and (draft is not None or draft_removes)
         else "changed"
         if drawn.saved or drawn.new or gone
@@ -869,6 +921,7 @@ def build(
             change(ADVANCED)[1],
         ),
         differs=tuple(differs),
+        removed_since=drawn.fate == "removed",
         marks=tuple(marks),
         why=why,
         settings=drawn.settings,

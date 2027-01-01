@@ -2,6 +2,7 @@
   //
   // The panel kept current without being redrawn (B641).
   //
+  // The versions before it are the machine's too, and are followed in the same way.
   // *Now* is the machine's: what runs, by the newest reading, and it follows
   // the readings by itself. *Next* is the reader's work: what it shows is what
   // somebody is deciding from, and it never changes under them without a word.
@@ -371,7 +372,9 @@
     }
   };
 
-  const same = (here, fresh) => here.innerHTML === fresh.innerHTML;
+  // The key a form is sent with is another one in every answer, and nothing that is shown.
+  const plain = (region) => region.innerHTML.replace(/name="idempotency_key" value="[^"]*"/g, "");
+  const same = (here, fresh) => plain(here) === plain(fresh);
   const swap = (here, fresh) => {
     if (here && fresh && !same(here, fresh)) keeping(here, () => here.replaceChildren(...fresh.cloneNode(true).childNodes));
   };
@@ -577,6 +580,7 @@
           tell();
           return;
         }
+        if (questioned()) return;
         ui.updateChanges(parsed);
         page().dataset.panel = fresh.dataset.panel;
         if (fresh.dataset.seconds) page().dataset.seconds = fresh.dataset.seconds;
@@ -597,9 +601,18 @@
       });
   };
 
+  //
+  // While a version is asked about, what stands behind the question stays: the
+  // form it sends is in a rack. What has come meanwhile is read as it closes.
+  //
+  const questioned = () => Boolean(document.querySelector("#version-confirm[open]"));
+  document.addEventListener("close", (event) => {
+    if (event.target.id === "version-confirm") later(0);
+  }, true);
+
   const refresh = () => {
     // A hidden tab is nobody watching; it asks when it is looked at again.
-    if (document.hidden) return;
+    if (document.hidden || questioned()) return;
     ask(window.location.href);
   };
 
@@ -625,9 +638,17 @@
     writing = null;
     wished = true;
     const time = timeField().value;
+    const earlier = time.startsWith("-");
+    controls().querySelectorAll("[data-now-only]").forEach((box) => {
+      box.disabled = earlier;
+    });
+    controls().querySelectorAll("[data-then]").forEach((label) => {
+      label.textContent = earlier ? label.dataset.then : label.dataset.now;
+      label.parentElement.title = earlier ? label.dataset.thenTitle : label.dataset.nowTitle;
+    });
     window.history.replaceState(null, "", address());
     const clear = document.querySelector("[data-panel-clear]");
-    if (clear) clear.hidden = !(controls().elements.q.value.trim() || controls().querySelector("[name=with]:checked"));
+    if (clear) clear.hidden = !(controls().elements.q.value.trim() || controls().querySelector("[name=with]:checked:enabled"));
     document.querySelectorAll(".panel-lever button").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.value === time));
     });

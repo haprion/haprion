@@ -1,0 +1,11 @@
+{# What publishing an earlier version asks first (versions.js). #}
+<dialog class="publish-dialog version-confirm" id="version-confirm" aria-label="Publish an earlier version">
+  <div class="publish-dialog-body">
+    <h3 data-confirm-title></h3>
+    <p data-confirm-text></p>
+    <div class="version-confirm-changes" data-confirm-changes aria-live="polite" hidden></div>
+    <p>Creates a new version. The current nodes are kept. Nothing reaches them until you deploy.</p>
+    {% if first == 'panel' %}<p>Saved changes and drafts are kept. One this version changes is marked, and is saved again or discarded before it can be published.</p>{% endif %}
+    <div class="form-actions"><button type="button" class="secondary-button" data-confirm-cancel>Cancel</button><button type="button" class="primary-button" data-confirm-go></button></div>
+  </div>
+</dialog>

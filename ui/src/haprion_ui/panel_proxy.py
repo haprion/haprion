@@ -379,7 +379,7 @@ class Steps:
     steps: tuple[tuple[str, Said, Said], ...]
 
     def change(self, key: Any) -> str:
-        """`changed` where it does not run yet, `draft` where it is not saved; the draft's word last."""
+        """`changed` where it does not run yet, `draft` where it is not saved, which comes last; `since`."""
 
         found = [name for name, before, after in self.steps if before.get(key) != after.get(key)]
         return found[-1] if found else ""
@@ -391,6 +391,9 @@ def _steps(around: Surroundings, drawn: Drawn, read: Callable[[Mapping[str, Any]
         return None if form is None else read(form)
 
     versions, own = drawn.versions, read(drawn.form or {})
+    if around.then:
+        now = of(versions.running)
+        return Steps(own, () if now is None else (("since", own, now),))
     if not around.next:
         return Steps(own, ())
     running, coming = of(versions.running), of(versions.coming)
@@ -497,6 +500,9 @@ def opened(
                 f"{row.band_said}. Runs until the next deploy." if row.band == "gone" else "",
                 f"{row.band_said}: {row.band_title}" if row.band == "unread" else "",
                 "" if row.band == "gone" else row.changed,
+                "The same as in Now."
+                if around.then and around.running_read and not row.changed
+                else "",
                 f"The form cannot show all of it: {drawn.unsaid}" if drawn.unsaid else "",
                 "Advanced config also applies here. The cable does not show what it does."
                 if advanced

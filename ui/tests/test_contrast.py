@@ -101,10 +101,15 @@ class TheRacksAreReadable(unittest.TestCase):
             colours = _block(selector, "/* The panel (B641)")
             written = [
                 *((ink, ground) for ink in ("--rack-ink", "--rack-muted") for ground in metal),
-                *((ink, ground) for ink in ("--rack-waits", "--rack-warning") for ground in metal),
+                *(
+                    (ink, ground)
+                    for ink in ("--rack-waits", "--rack-since", "--rack-warning")
+                    for ground in metal
+                ),
                 *(("--tape-ink", ground) for ground in module),
                 ("--tape-muted", "--tape"),
                 ("--rack-strong", "--rack-chip"),
+                ("--rack-since-ink", "--rack-since"),
                 ("--rack-ink", "--rack-button-hover"),
                 ("--rack-muted", "--rack-slot"),
                 ("--rack-accepted-ink", "--rack-accepted"),

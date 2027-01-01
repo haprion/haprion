@@ -21,7 +21,7 @@
 {% block under %}
 {# All of it is there when there is nothing to show too: the proxy may be in the other of *Now* and *Next*. #}
 {% set path = opened.path if opened else none %}
-<form class="panel-try" method="get" action="/panel/{{ cluster }}/{{ name }}" autocomplete="off" data-panel-try{% if not path %} hidden{% endif %}>{% if panel.asked.next %}<input type="hidden" name="time" value="next">{% endif %}{{ state(panel.asked) }}
+<form class="panel-try" method="get" action="/panel/{{ cluster }}/{{ name }}" autocomplete="off" data-panel-try{% if not path %} hidden{% endif %}>{% if panel.asked.time != 'now' %}<input type="hidden" name="time" value="{{ panel.asked.time }}">{% endif %}{{ state(panel.asked) }}
   <label for="panel-path">Test a path</label><input id="panel-path" name="path" value="{{ panel.asked.path }}" placeholder="/api/users?limit=10" maxlength="2048" spellcheck="false" autocomplete="off"><button type="submit" class="secondary-button">Test</button>
   <p role="status" data-panel-live="answer" data-panel-with-row>{% if path and path.answer %}<span class="status-dot status-{{ path.tone }}" aria-hidden="true"></span>{{ path.answer }}{% for note in path.notes %} · {{ note }}{% endfor %}{% endif %}</p>
 </form>

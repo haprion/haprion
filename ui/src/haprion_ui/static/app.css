@@ -3138,6 +3138,8 @@ main:focus { outline: none; }
   --rack-ring: #16181b;
   --rack-yellow: #ffd23f;
   --rack-waits: #8f5a00;
+  --rack-since: #6f35c9;
+  --rack-since-ink: #ffffff;
   --rack-up: #1c9a4b;
   --rack-warning: #995700;
   --rack-critical: #d3261a;
@@ -3193,6 +3195,8 @@ main:focus { outline: none; }
   --rack-ring: #ffffff;
   --rack-yellow: #ffd23f;
   --rack-waits: #ffd23f;
+  --rack-since: #c9a6ff;
+  --rack-since-ink: #1d0b38;
   --rack-up: #5fe08a;
   --rack-warning: #ffb545;
   --rack-critical: #ff8a7d;
@@ -3250,6 +3254,7 @@ main:focus { outline: none; }
 .panel-lever [aria-pressed="true"] { background: var(--lever-on); color: var(--lever-on-ink); font-weight: 650; }
 .panel-lever [aria-pressed="true"] small { font-weight: 400; }
 .panel-lever [value="next"][aria-pressed="true"] { background: #ffd23f; color: #221a00; }
+.panel-lever [value^="-"][aria-pressed="true"] { background: var(--rack-since); color: var(--rack-since-ink); }
 
 .panel-fixed { position: sticky; z-index: 10; top: 97px; padding: 6px 0 10px; background: var(--bg); }
 .panel-alarms {
@@ -3279,6 +3284,8 @@ main:focus { outline: none; }
 }
 .panel-choice:hover span { background: var(--hover-surface); }
 .panel-choice input:checked + span { border-color: var(--text-strong); background: var(--text-strong); color: var(--panel); }
+.panel-choice:has(:disabled) { opacity: .45; }
+.panel-choice :disabled { cursor: default; }
 .panel-choice input:focus-visible + span { outline: 2px solid var(--brand-strong); outline-offset: 2px; }
 .panel-filter p { margin: 0 0 0 auto; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
@@ -3347,6 +3354,7 @@ a.panel-tape:hover, a.panel-module:hover { background: var(--tape-hover); }
 .panel-cable.is-dead .panel-cable-line { stroke-dasharray: 3 9; }
 .panel-cable .panel-cable-extra { stroke: var(--rack-waits); stroke-width: 1.5px; }
 .panel-cable .panel-cable-extra.is-draft { stroke-dasharray: 5 5; }
+.panel-cable .panel-cable-extra.is-since { stroke: var(--rack-since); }
 .panel-cable .is-over-0 { transform: translateY(-3px); }
 .panel-cable .is-over-1 { transform: translateY(-4px); }
 .panel-cable .is-over-2 { transform: translateY(-4.5px); }
@@ -3371,6 +3379,7 @@ a.panel-module.is-none:hover, a.panel-module.is-accepted:hover, a.panel-box.is-n
 }
 .panel-band.is-hand { background: repeating-linear-gradient(135deg, var(--rack-hand) 0 9px, var(--rack-hand-dim) 9px 18px); }
 .panel-band.is-unread { box-shadow: inset 0 0 0 2px var(--rack-critical); }
+.panel-band.is-absent { background: repeating-linear-gradient(135deg, var(--rack-hand) 0 9px, var(--rack-hand-dim) 9px 18px); }
 .panel-band.is-gone { box-shadow: inset 0 0 0 2px var(--rack-waits); }
 .panel-band.is-closed {
   background: repeating-linear-gradient(135deg, var(--rack-yellow) 0 9px, #26230f 9px 18px); color: #ffffff;
@@ -3378,6 +3387,7 @@ a.panel-module.is-none:hover, a.panel-module.is-accepted:hover, a.panel-box.is-n
 }
 .panel-rack .is-changed:not(path) { outline: 3px solid var(--rack-waits); outline-offset: 0; }
 .panel-rack .is-draft:not(path):not(.panel-tag) { outline: 3px dashed var(--rack-waits); outline-offset: 0; }
+.panel-rack .is-since:not(path):not(.panel-tag) { outline: 3px solid var(--rack-since); outline-offset: 0; }
 .panel-mark { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 2px; background: #d97800; box-shadow: 0 0 0 2px rgb(0 0 0 / 0.3); transform: rotate(45deg); }
 .panel-mark.is-critical { background: #d3261a; }
 .panel-module .panel-mark { position: absolute; top: 8px; right: 8px; }
@@ -3393,6 +3403,7 @@ a.panel-module.is-none:hover, a.panel-module.is-accepted:hover, a.panel-box.is-n
 /* The one that says how a proxy is written gives way to what is happening to it. */
 .panel-tag.is-advanced { flex: 0 1 auto; min-width: 0; }
 .panel-tag.is-draft { border: 2px dashed var(--rack-waits); color: var(--rack-waits); }
+.panel-tag.is-since { border-color: var(--rack-since); color: var(--rack-since); }
 .panel-tag.is-differs { border-color: var(--rack-warning); color: var(--rack-warning); }
 .panel-why { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--rack-muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 /* What the nodes said earlier, or a row that the newest answer no longer has. */
@@ -3467,6 +3478,8 @@ a.panel-box:hover { background: var(--tape-hover); }
 .panel-legend .is-some:not(.panel-lamp) { background: var(--rack-some); }
 .panel-legend .is-changed:not(.panel-lamp) { height: 12px; border: 3px solid var(--legend-waits); background: none; vertical-align: -1px; }
 .panel-legend .is-draft:not(.panel-lamp) { height: 12px; border: 2px dashed var(--legend-waits); background: none; vertical-align: -1px; }
+.panel-legend .is-since:not(.panel-lamp) { height: 12px; border: 3px solid var(--rack-since); background: none; vertical-align: -1px; }
+.patch-panel[data-panel^="-"] .is-today, .patch-panel:not([data-panel^="-"]) .is-then { display: none; }
 .panel-legend .panel-lamp { margin-right: 7px; vertical-align: -2px; border-color: var(--muted); }
 
 .panel-dock { position: fixed; z-index: 15; right: 0; bottom: 0; left: 0; }

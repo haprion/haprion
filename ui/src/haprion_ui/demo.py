@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any
 
+import yaml
 from haprion.config import Network, Vip
 from haprion.objects import objects_result
 from haprion.proxy_model import server_name
@@ -1343,22 +1344,44 @@ API_BEFORE = API.removesuffix(
 
 
 def version_objects(cluster: str, commit: str) -> VersionObjects | None:
-    """The proxies of a version a demo node runs that is not the newest one."""
+    """The proxies of an earlier version: what a demo node runs, and what the panel steps back to."""
 
-    if cluster != "service-demo" or commit not in {f"{version:040d}" for version in (23, 24)}:
-        return None
-    entry = {
-        "name": "api",
-        "document": API_BEFORE,
-        "readable": True,
-        "problem": None,
-        "protocol": "https",
-        "hostnames": ["api.demo.example"],
+    smaller = PUBLIC_WEB.replace("      - host: 192.0.2.12\n        port: 8080\n", "")
+    earlier = {
+        ("edge-demo", 23): (smaller, SHOP),
+        ("edge-demo", 22): (smaller,),
+        ("edge-demo", 21): (smaller, SHOP.replace("shop", "campaign")),
+        ("service-demo", 24): (API_BEFORE,),
+        ("service-demo", 23): (API_BEFORE,),
+        ("service-demo", 22): (API_BEFORE.replace("leastconn", "roundrobin"),),
     }
+    written = next(
+        (
+            found
+            for (name, number), found in earlier.items()
+            if (name, f"{number:040d}") == (cluster, commit)
+        ),
+        None,
+    )
+    if written is None:
+        return None
+    entries = []
+    for document in written:
+        fields = yaml.safe_load(document)
+        entries.append(
+            {
+                "name": fields["name"],
+                "document": document,
+                "readable": True,
+                "problem": None,
+                "protocol": fields["listen"]["protocol"],
+                "hostnames": fields["hostnames"],
+            }
+        )
     return VersionObjects(
         cluster=cluster,
         commit=commit,
-        result={"commit": commit, "objects": _engine_fields(cluster, [entry])},
+        result={"commit": commit, "objects": _engine_fields(cluster, entries)},
         error=None,
         read_at=datetime.now(UTC),
     )

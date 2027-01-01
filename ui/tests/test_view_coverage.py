@@ -56,6 +56,7 @@ PLACES = {
     "/account/password": "Panel",
     "/panel": "Panel",
     "/panel/{cluster}/{name}": "Panel",
+    "/panel/{cluster}/{name}/yaml": "Panel",
     "/proxies": "Panel",
     "/proxies/last-request": "Panel",
     "/proxies/review": "Panel",

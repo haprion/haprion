@@ -176,11 +176,17 @@
 
   //
   // Which rows a rack lists: two readings of the same ones can be told apart
-  // by who came and who went, and others cannot.
+  // by who came and who went, and others cannot. The order may be one that was
+  // remembered, and then the address does not have it.
   //
   const listing = () => {
     const here = new URL(window.location.href);
     ["alarm", "at", "path"].forEach((name) => here.searchParams.delete(name));
+    const order = controls().elements.sort;
+    if (order) {
+      here.searchParams.delete("sort");
+      if (order.value !== order.dataset.default) here.searchParams.append("sort", order.value);
+    }
     return here.pathname + here.search;
   };
 
@@ -341,6 +347,14 @@
   //
   const keyboardIn = (rows) => {
     const active = document.activeElement;
+    //
+    // A heading that was pressed is the same one the other way round.
+    //
+    const column = (link) => link.dataset.panelSort.replace("-", "");
+    if (active?.matches("[data-panel-sort]")) {
+      const was = column(active);
+      return (root) => Array.from(root.querySelectorAll("[data-panel-sort]")).find((link) => column(link) === was);
+    }
     const row = active && rows.contains(active) ? active.closest("[data-panel-row]") : null;
     const part = active && active.dataset ? active.dataset.panelPart : "";
     if (!row || !part) return ui.focusOf(rows);
@@ -391,7 +405,7 @@
   };
 
   const head = (here, fresh) => {
-    ["head", "deploy"].forEach((name) => swap(live(here, name), live(fresh, name)));
+    ["head", "deploy", "columns"].forEach((name) => swap(live(here, name), live(fresh, name)));
     here.classList.toggle("is-faded", fresh.classList.contains("is-faded"));
   };
 
@@ -515,6 +529,11 @@
         } else {
           held(here, rack);
           compare(here, rack);
+          //
+          // The rows say what they did, and may still stand in another order:
+          // by *Health* they are ordered by what their servers answer.
+          //
+          if (!said(cluster).has("rows")) rows(here, rack);
           if (tried()) answer(here, fresh);
         }
       });
@@ -560,11 +579,22 @@
   };
   const interval = () => Number(page().dataset.seconds || 0) * 1000;
 
+  //
+  // Asked with the order the rows have here: another tab may have chosen
+  // another since, and that is what is remembered. Only a click on a heading
+  // is a choice, and the rest says that it is not.
+  //
+  let sorted = false;
   const ask = (address) => {
     window.clearTimeout(timer);
     let superseded = false;
+    const to = new URL(address, window.location.href);
+    const order = controls().elements.sort;
+    if (order) to.searchParams.set("sort", order.value);
+    const headers = { Accept: "text/html" };
+    if (!sorted) headers["X-Haprion-Refresh"] = "1";
     return channel
-      .ask(address, { headers: { Accept: "text/html" }, limit: ui.BACKGROUND })
+      .ask(to.href, { headers, limit: ui.BACKGROUND })
       .then((response) => {
         if (response.redirected && !new URL(response.url).pathname.startsWith("/panel")) {
           // Signed out: that page is the answer.
@@ -576,6 +606,7 @@
         if (!fresh) throw new Error(String(response.status));
         ui.answered();
         failed = 0;
+        sorted = false;
         if (parsed.documentElement.dataset.asset !== document.documentElement.dataset.asset) {
           //
           // Another release answers: its rows would lie under this one's styles.
@@ -694,7 +725,8 @@
     const asked = new URLSearchParams();
     new FormData(controls()).forEach((value, key) => {
       const text = String(value).trim();
-      if (text && !(key === "time" && text === "now")) asked.append(key, text);
+      const usual = (key === "time" && text === "now") || (key === "sort" && text === controls().elements.sort.dataset.default);
+      if (text && !usual) asked.append(key, text);
     });
     if (opened()) asked.append("alarm", opened());
     const query = asked.toString();
@@ -772,6 +804,7 @@
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const clear = event.target.closest("[data-panel-clear]");
+    const heading = event.target.closest("[data-panel-sort]");
     const close = event.target.closest("[data-panel-close]");
     const button = event.target.closest("[data-panel-show]");
     if (clear) {
@@ -781,6 +814,11 @@
         box.checked = false;
       });
       controls().elements.q.focus({ preventScroll: true });
+      choose();
+    } else if (heading) {
+      event.preventDefault();
+      controls().elements.sort.value = heading.dataset.panelSort;
+      sorted = true;
       choose();
     } else if (close) {
       event.preventDefault();

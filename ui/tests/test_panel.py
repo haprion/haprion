@@ -138,7 +138,7 @@ class PanelTestCase(LoginTestCase):
         """The words of one part of the first rack: its head, or what a deploy would meet."""
 
         found = html.partition(f'data-panel-live="{name}"')[2].partition(">")[2]
-        return words(found.partition("</header>" if name == "head" else "</div>")[0])
+        return words(found.partition("</header>" if name == "head" else "</p>")[0])
 
     def lamps(self, row: str) -> list[str]:
         return re.findall(r'class="panel-lamp is-(\w+)"', row)

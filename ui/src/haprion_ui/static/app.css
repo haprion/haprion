@@ -3086,6 +3086,8 @@ a.status-badge:hover { outline: 1px solid var(--line-strong); }
 /* Last request (proposal 43): the review's table with columns of its own. */
 .review-table.last-request-table col.col-proxy { width: 22%; }
 .last-request-table col.col-last { width: 140px; }
+/* Its last column is an address, and not the button the review has there. */
+.review-table.last-request-table :is(th, td):last-child { text-align: left; }
 .last-request-table col.col-time { width: 170px; }
 .last-request-table col.col-from { width: 290px; }
 .last-request-hosts { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3254,10 +3256,9 @@ main:focus { outline: none; }
 }
 .panel-controls { display: contents; }
 .patch-panel .page-heading { margin-bottom: 6px; }
-/* As wide on both sides of the lever, which so stays where it is when the count beside it is another. */
-.page-heading:has(> .panel-beside) > :is(h1, .panel-beside) { flex: 1 1 0; }
-.panel-beside { display: flex; justify-content: flex-end; gap: 8px; white-space: nowrap; }
-.panel-beside a { gap: 7px; }
+/* The heading and the tabs stand in one place over the racks and over the lists beside them. */
+:root[data-view="panel"] .page-heading:has(> .panel-tabs) { min-height: 46px; align-items: center; }
+.panel-tabs { margin: 0 auto 0 22px; white-space: nowrap; }
 .panel-lever { display: flex; gap: 3px; padding: 3px; border-radius: 7px; background: var(--lever); }
 .panel-lever button {
   min-width: 108px; padding: 4px 14px; border: 0; border-radius: 5px; background: none;
@@ -3333,12 +3334,17 @@ main:focus { outline: none; }
 .panel-button:hover { background: var(--rack-button-hover); }
 .panel-rack .panel-button.is-due { border-color: var(--rack-yellow); background: var(--rack-yellow); color: #221a00; }
 
-.panel-row { display: grid; grid-template-columns: 225px minmax(0, 1fr) 300px; align-items: center; height: 35px; border-top: 1px solid var(--rack-line); }
+.panel-row { display: grid; grid-template-columns: 334px minmax(0, 1fr) 300px; align-items: center; height: 35px; border-top: 1px solid var(--rack-line); }
 .panel-row:not(.panel-columns):hover { background: var(--rack-hover); }
 .panel-columns { height: 22px; border-top: 0; color: var(--rack-muted); font-size: 12px; white-space: nowrap; }
 .panel-columns .panel-path { text-align: center; }
-.panel-columns .panel-right { justify-content: flex-end; color: var(--rack-ink); }
-.panel-columns .panel-right span { overflow: hidden; text-overflow: ellipsis; }
+.panel-columns .panel-left { display: grid; grid-template-columns: minmax(0, 1fr) 137px; gap: 9px; padding-left: 3px; }
+.panel-columns .panel-right { padding-left: 158px; }
+/* Beside the heading, which stays where it is whether it is the chosen one or not. */
+.panel-columns .sort-link { position: relative; justify-self: start; }
+.panel-columns .sort-link:hover { color: var(--rack-strong); text-decoration: underline; }
+.panel-columns .sort-link:has([aria-hidden]) { color: var(--rack-strong); font-weight: 650; }
+.panel-columns .sort-link [aria-hidden] { position: absolute; left: calc(100% + 3px); }
 .panel-left, .panel-right { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .panel-tape {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; height: 28px;
@@ -3350,10 +3356,11 @@ main:focus { outline: none; }
 a.panel-tape:hover, a.panel-module:hover { background: var(--tape-hover); }
 .panel-left .panel-tape { flex: 1; }
 .panel-right .panel-tape { flex: none; width: 112px; }
+.panel-vip { flex: none; width: 106px; overflow: hidden; font-size: 12.5px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .panel-jack { flex: none; width: 22px; height: 22px; border-radius: 4px; background: var(--rack-jack); box-shadow: inset 0 2px 4px #000000, 0 0 0 2px var(--rack-jack-rim); }
 .panel-path {
-  position: relative; display: grid; grid-template-columns: .95fr 1.3fr .85fr 1.05fr 1fr .15fr; align-items: center;
-  align-self: stretch; gap: 8px; min-width: 0; padding: 0 14px;
+  position: relative; display: grid; grid-template-columns: 1.25fr 1.1fr .92fr 1.1fr 1.13fr .1fr; align-items: center;
+  align-self: stretch; gap: 5px; min-width: 0; padding: 0 10px;
 }
 .panel-cable { position: absolute; top: 0; left: -11px; width: calc(100% + 22px); height: 100%; overflow: visible; pointer-events: none; color: var(--rack-dead); }
 .panel-cable.is-open { color: var(--rack-open); }
@@ -3428,6 +3435,8 @@ a.panel-module.is-none:hover, a.panel-module.is-accepted:hover, a.panel-box.is-n
 
 /* One proxy, open: the same rack with one cable at full length. */
 /* Its line is there when it says nothing too: a deploy that is blocked meanwhile moves nothing. */
+/* Its line is there when it says nothing too: a warning that comes moves no row. */
+.panel-rack-head + .panel-deploy { margin-top: -5px; }
 .panel-deploy { height: 18px; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 18px; color: var(--rack-ink); font-size: 13px; text-align: right; }
 .panel-open {
   position: relative; display: grid; grid-template-columns: 142px repeat(2, minmax(0, 1fr)) 94px repeat(3, minmax(0, 1fr)) 34px 350px;
@@ -3528,6 +3537,7 @@ a.panel-box:hover { background: var(--tape-hover); }
 .panel-alarm-list .attention-text { flex: 1; min-width: 0; }
 .panel-alarm-list li a { flex: none; }
 @media (min-width: 1560px) {
+  .panel-path { grid-template-columns: .95fr 1.1fr 1.25fr 1fr 1fr .1fr; }
   .panel-far { display: inline; }
   .panel-near { display: none; }
   .panel-box b { font-size: 13px; }
@@ -3537,6 +3547,7 @@ a.panel-box:hover { background: var(--tape-hover); }
 }
 /* The classic pages are the ones for a narrow window; here the rack is scrolled, not squeezed. */
 @media (max-width: 1279.98px) {
+  .panel-module { padding: 0 4px; }
   .panel-open { grid-template-columns: 134px repeat(2, minmax(0, 1fr)) 92px repeat(3, minmax(0, 1fr)) 28px 334px; gap: 6px; }
   .panel-wire { right: 357px; }
   .panel-branch { grid-template-columns: 22px 116px 100px minmax(0, 1fr); }

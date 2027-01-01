@@ -90,6 +90,10 @@ class Cluster:
     #
     vip: dict[int, str] = field(default_factory=lambda: defaultdict(lambda: "192.0.2.20"))
     #
+    # Other VIPs than `main`, by name.
+    #
+    vips: dict[str, str] = field(default_factory=dict)
+    #
     # Why the newest version could not be read, while it cannot.
     #
     objects_error: str = ""
@@ -220,7 +224,11 @@ class Cluster:
                     address=self.vip[version],
                     source="192.0.2.25",
                     tls_policy=self.tls[version],
-                )
+                ),
+                **{
+                    name: Vip(name=name, address=address, source="192.0.2.25", tls_policy="modern")
+                    for name, address in self.vips.items()
+                },
             },
             default_vip="main",
             sources={},

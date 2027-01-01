@@ -362,8 +362,8 @@ same configuration.
 ### The panel
 
 The panel is a second look for the whole interface, beside the classic one. It shows every cluster on one page, as a
-rack: one row for each proxy, with its name to the left, its protection in the middle and its backend and servers to the
-right. It suits you when you want to see what every proxy does without opening them one by one. Both views are complete:
+rack: one row for each proxy, with its name and VIP to the left, its protection in the middle and its backend and servers
+to the right. It suits you when you want to see what every proxy does without opening them one by one. Both views are complete:
 what you can do in one you can do in the other, with the same result, and you can go between them at any time.
 
 **Choosing it.** *Panel view* at the top right opens the panel, and *Classic view* in the same place leads back. The
@@ -375,7 +375,7 @@ a link you send works for somebody who has the other one.
 
 | Place | What is there |
 |---|---|
-| *Panel* | The racks, *Needs attention*, new proxies and their settings, *Protection review* |
+| *Panel* | The racks, *Needs attention*, new proxies and their settings, *Protection review*, *Last request* |
 | *Versions* | Every published version, which nodes run it, *Diff*, and going back to an older one |
 | *Certificates* | The certificates, their profiles and receivers |
 | *Logs* | *Traffic logs*, *WAF logs*, *Metrics* and *Events* |
@@ -410,6 +410,12 @@ is something to do. Below them you can filter by name, address, certificate or g
 running yet (in an earlier version: what differs from *Now*), open to everyone or without a WAF. `cluster:`, `vip:`,
 `source:` and `group:` before a name find only what uses it, as in `cluster:alpha vip:main`. In *Next* that includes a
 proxy whose unpublished change takes it away.
+
+**Sorting.** Click a heading over the rows to sort by it, and again to turn the order round. It applies to every rack,
+and the browser remembers it. *Health* starts with the proxies that have no server up. A protection starts with the
+proxies that do not use it, and then keeps those with the same value together. A proxy with nothing to show under the
+heading comes last either way: one that is out of service has no protection to sort by, and one that is written by hand
+only its address.
 
 **One proxy.** Its name opens it at full length: what it answers to, each protection with its values, every route and
 the servers behind it. The route that takes what no other does is called *everything else*. Under the cable are its
@@ -2725,8 +2731,8 @@ decisions are about the visitor and not the node.
 
 ### Protection review
 
-*Protection review* lists every proxy with the settings that protect it less. The button is beside the switch at the
-top of *Panel*; in the classic view it is a tab on *Proxies*. Each setting is one
+*Protection review* lists every proxy with the settings that protect it less. It is a tab at the top of
+*Panel*, and of *Proxies* in the classic view. Each setting is one
 somebody chose, and may be right: an internal admin page without a WAF can be. It is a list to read, not an
 alarm, and it is not part of *Needs attention*.
 
@@ -2757,7 +2763,7 @@ The choice is the same for everybody who opens it, and only an admin changes it.
 
 ### When a proxy was last used
 
-*Proxies → Last request* lists every proxy with the time of its last request, the one longest without a request
+*Last request*, the tab beside *Protection review*, lists every proxy with the time of its last request, the one longest without a request
 first. It is a place to look when you wonder what is still in use. It is not a warning, and it proposes nothing. Click
 a heading to sort by that column, and again to turn the order round.
 

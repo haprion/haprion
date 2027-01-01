@@ -32,10 +32,12 @@ from haprion.deploy_plan import VipState
 from haprion.path_test import LONGEST_TARGET
 from haprion.proxy_model import NAME
 
-from haprion_ui import db, jobs, moments, panel_proxy, panel_rows, proxies
+from haprion_ui import db, jobs, moments, panel_proxy, panel_rows, proxies, sorting
+from haprion_ui.addresses import order_key
 from haprion_ui.attention import Item
 from haprion_ui.cluster_state import ClusterState, Served, Source
 from haprion_ui.db import BackendRate, Job, ProxyDraft, ReviewAck
+from haprion_ui.form_groups import GROUPS
 from haprion_ui.history import HistoryClusterView, VersionView
 from haprion_ui.objects import ObjectView
 from haprion_ui.panel_proxy import Opened, Tool
@@ -87,6 +89,53 @@ MOST_ASKED = 120
 
 
 @dataclass(frozen=True, slots=True)
+class _Found:
+    """A row the filter shows, before it is drawn."""
+
+    tape: str
+    name: str
+    #
+    # What the chosen heading orders it by; None has nothing there and comes last.
+    #
+    by: Any
+    draw: Callable[[], Drawing]
+
+
+#
+# The headings of a rack, each with what it is called over the rows. *Address*
+# is what stands on the tape, and the order the rows have otherwise.
+#
+HEADINGS = {
+    "address": "Address",
+    "vip": "VIP",
+    **{key: GROUPS[key].title for key in panel_rows.MODULES},
+    "health": "Health",
+}
+SORTS = sorting.Table(
+    columns=(
+        sorting.Column("address", lambda found, _: (found.tape.casefold(), found.name)),
+        *(
+            sorting.Column(name, lambda found, _: found.by)
+            for name in HEADINGS
+            if name != "address"
+        ),
+    ),
+    cookie="haprion_ui_panel_sort",
+    path="/panel",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Heading:
+    name: str
+    title: str
+    href: str
+    sort: str
+    arrow: str
+    aria: str
+
+
+@dataclass(frozen=True, slots=True)
 class Asked:
     """The time, the filter, the pages and what is open: all of the panel's state, in its address."""
 
@@ -104,6 +153,11 @@ class Asked:
     # The row the reader comes back to, as `cluster/name`.
     #
     at: str = ""
+    #
+    # The heading the rows are ordered by, `-` before it for the other way
+    # round; empty where none is chosen.
+    #
+    sort: str = ""
 
     @property
     def next(self) -> bool:
@@ -131,6 +185,7 @@ class Asked:
                 for name, number in sorted((self.pages or {}).items())
                 if number > 1
             ),
+            *([("sort", self.sort)] if self.sort else []),
             *([("alarm", self.alarm)] if self.alarm else []),
         ]
 
@@ -150,6 +205,26 @@ class Asked:
     @property
     def unfiltered(self) -> str:
         return replace(self, text="", chosen=frozenset(), pages=None).address
+
+    @property
+    def ordered(self) -> str:
+        return self.sort or SORTS.default
+
+    @property
+    def headings(self) -> dict[str, Heading]:
+        """Each with the order a click on it gives, from the first page."""
+
+        return {
+            name: Heading(
+                name,
+                HEADINGS[name],
+                replace(self, sort=link.sort, pages=None, at="").address,
+                link.sort,
+                link.arrow,
+                link.aria,
+            )
+            for name, link in SORTS.links(self.ordered).items()
+        }
 
     def opens(self, cluster: str, name: str) -> str:
         """One proxy, with the way back to where the reader is now."""
@@ -188,6 +263,7 @@ def asked(query: Iterable[tuple[str, str]], proxy: tuple[str, str] | None = None
         proxy=proxy,
         path=said.get("path", "")[: LONGEST_TARGET + 1] if proxy else "",
         at=at if _named(at.split("/")) else "",
+        sort=said.get("sort", "") if said.get("sort") in SORTS.sorts else "",
     )
 
 
@@ -796,7 +872,22 @@ def rack(
     by_hand = [
         proxy for proxy in (() if then else reading.by_hand) if alone is None or proxy.name == alone
     ]
-    matching: list[tuple[str, str, Callable[[], Drawing]]] = []
+    column = asked.ordered.lstrip("-")
+
+    def ordering(entry: _Entry) -> Any:
+        """By what the row shows under the chosen heading."""
+
+        view = entry.view
+        if alone is not None or column == SORTS.default:
+            return None
+        if column == "vip":
+            return order_key(view.addresses.vip.shown) if view.addresses else None
+        if column == "health":
+            return panel_rows.servers_stand(around, view, entry.running)
+        leaves = following and entry.coming is None and entry.draft is None
+        return None if entry.absent or leaves else panel_rows.part_stands(around, view, column)
+
+    matching: list[_Found] = []
     for entry in entries:
         why: str | None = ""
         if words:
@@ -809,9 +900,10 @@ def rack(
         if not here or why is None or (filters and not chosen(entry)):
             continue
         matching.append(
-            (
-                panel_rows.tape_of(entry.view)[0].casefold(),
+            _Found(
+                panel_rows.tape_of(entry.view)[0],
                 entry.view.name,
+                ordering(entry),
                 partial(drawn, entry, why, open_=alone is not None),
             )
         )
@@ -834,12 +926,12 @@ def rack(
             and all(word in said for word in words)
             and (not filters or (filters == {TROUBLE} and row.marks))
         ):
-            matching.append((row.tape.casefold(), row.name, partial(Drawing, row)))
-    matching.sort(key=lambda one: one[:2])
+            matching.append(_Found(row.tape, row.name, None, partial(Drawing, row)))
+    matching = SORTS.ordered(matching, asked.ordered)
     pages = max(1, -(-len(matching) // proxies.PAGE_SIZE))
     page = min((asked.pages or {}).get(reading.cluster, 1), pages)
     start = (page - 1) * proxies.PAGE_SIZE
-    drawings = [one[2]() for one in matching[start : start + proxies.PAGE_SIZE]]
+    drawings = [one.draw() for one in matching[start : start + proxies.PAGE_SIZE]]
     latest = next(
         (one for one in reading.versions if reading.head and one.expected_commit == reading.head),
         None,

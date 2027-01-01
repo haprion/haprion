@@ -15,7 +15,7 @@ from unittest import mock
 
 from playwright.sync_api import Error
 
-from haprion_ui import db, view_choice
+from haprion_ui import db, panel, view_choice
 from tests import test_view_coverage
 from tests.test_panel_browser import SITE, PanelBrowserCase
 from tests.test_waf_page import finding
@@ -149,6 +149,10 @@ class EveryControlDoesSomething(PanelBrowserCase):
         # One of the controls is the way to the classic view, and the server remembers it.
         self.app.cookies.set(
             view_choice.COOKIE, view_choice.PANEL, domain="manager.example.com", path="/"
+        )
+        # And the headings of a rack are, whose rows would then stand in another order.
+        self.app.cookies.set(
+            panel.SORTS.cookie, panel.SORTS.default, domain="manager.example.com", path="/panel"
         )
         self.leave(page, path)
         page.wait_for_selector('html[data-view="panel"] main', state="attached")

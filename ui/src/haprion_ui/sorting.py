@@ -50,6 +50,10 @@ class SortLink:
     href: str
     arrow: str
     aria: str
+    #
+    # The order it gives, for a page that writes its own address.
+    #
+    sort: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +125,7 @@ class Table:
                 target, arrow, aria = column.name, "", ""
             parameters = urlencode({**(query or {}), "sort": target})
             anchor = f"#{self.anchor}" if self.anchor else ""
-            links[column.name] = SortLink(f"{self.path}?{parameters}{anchor}", arrow, aria)
+            links[column.name] = SortLink(f"{self.path}?{parameters}{anchor}", arrow, aria, target)
         return links
 
 

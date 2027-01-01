@@ -135,7 +135,8 @@ class PanelBrowserCase(LoginTestCase):
                 path, content=asked.post_data_buffer, headers=sent, follow_redirects=False
             )
         else:
-            answer = self.app.get(path, follow_redirects=False)
+            kept = {k: v for k, v in asked.headers.items() if k == "x-haprion-refresh"}
+            answer = self.app.get(path, headers=kept, follow_redirects=False)
         if answer.status_code == 303 and asked.is_navigation_request():
             #
             # The browser does not ask the test for where an answer of the
@@ -680,11 +681,18 @@ class NothingMovesOrIsCut(PanelBrowserCase):
     def ordinary(self) -> None:
         guarded = RESTRICTED + "waf:\n  mode: block\n" + LIMITED
         closed = "maintenance:\n  message: Back at noon\n  let_through:\n  - office\n"
+        # As much as the boxes are to have room for at the narrowest.
+        said = document(
+            "app-04",
+            extra="waf: {mode: log}\nrate_limit: {max_requests: 1000, window: 10s}\n"
+            "dynamic_block: {max_errors: 100, window: 10s, block_for: 30m}\n",
+        ).replace("  protocol: https\n", "  protocol: https\n  hsts: {max_age: 31536000}\n")
         for name, text in (
             ("app-00", document("app-00", servers=9, extra=guarded)),
             ("app-01", document("app-01", servers=6, extra=guarded)),
             ("app-02", document("app-02", extra=closed)),
             ("app-03", document("app-03", extra="waf:\n  mode: log\n")),
+            ("app-04", said),
         ):
             self.alpha.versions[5][name] = text
 

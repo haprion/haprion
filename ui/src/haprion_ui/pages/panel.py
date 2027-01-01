@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
@@ -477,6 +478,9 @@ def _page(request: Request, open_: tuple[str, str] | None = None) -> Response:
     if session is None:
         return RedirectResponse("/login", status_code=303)
     asked = panel.asked(request.query_params.multi_items(), open_)
+    sort, chosen = panel.SORTS.chosen(request)
+    if sort != panel.SORTS.default:
+        asked = replace(asked, sort=sort)
     response = TEMPLATES.TemplateResponse(
         request,
         "panel-proxy.html" if open_ else "panel.html",
@@ -491,6 +495,11 @@ def _page(request: Request, open_: tuple[str, str] | None = None) -> Response:
     #
     if view_choice.chosen(request) != view_choice.PANEL:
         view_choice.remember(response, view_choice.PANEL, secure=config.session.cookie_secure)
+    #
+    # A page that keeps itself current asks with the order it has, which is no choice.
+    #
+    if chosen and "x-haprion-refresh" not in request.headers:
+        panel.SORTS.remember(response, sort, secure=config.session.cookie_secure)
     return response
 
 

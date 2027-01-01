@@ -126,5 +126,5 @@ class WhatTheDashboardHas(PanelTestCase):
 
     def test_the_review_is_beside_the_lever(self) -> None:
         html = self.main(self.chosen(), "/panel")
-        self.assertRegex(html, r'href="/proxies/review">Protection review <b [^>]*>\d+</b>')
+        self.assertRegex(html, r'href="/proxies/review"><span>Protection review <b [^>]*>\d+</b>')
         self.assertIn('href="/proxies/last-request"', html)

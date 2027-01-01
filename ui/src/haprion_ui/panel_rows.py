@@ -12,6 +12,7 @@ panel showing it.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -412,16 +413,22 @@ class Lights:
         return f"{up}/{len(running)}"
 
     @property
+    def worst(self) -> str:
+        """What the servers that run come to; `down` is all of them. Empty where none runs."""
+
+        states = {lamp.state for lamp in self._running}
+        if not states:
+            return ""
+        worst = next((state for state in WORST_FIRST if state in states), "up")
+        return "part" if worst == "down" and states != {"down"} else worst
+
+    @property
     def shown(self) -> tuple[Lamp, ...]:
         if not self.crowded:
             return self.every
-        running = self._running
+        running, worst = self._running, self.worst
         if not running:
             return ()
-        states = {lamp.state for lamp in running}
-        worst = next((state for state in WORST_FIRST if state in states), "up")
-        if worst == "down" and states != {"down"}:
-            worst = "part"
         words = "\n".join(lamp.title for lamp in running if lamp.state != "up")
         return (Lamp(worst, words or "Every server is up"),)
 
@@ -482,6 +489,12 @@ class Row:
     # settings, whatever has happened to the nodes meanwhile.
     #
     settings: str = ""
+    #
+    # The address it is reached at, and the name that has; empty for a proxy
+    # written by hand, whose address nothing here reads.
+    #
+    vip: str = ""
+    vip_title: str = ""
 
     @property
     def dead(self) -> bool:
@@ -952,6 +965,8 @@ def build(
         marks=tuple(marks),
         why=why,
         settings=drawn.settings,
+        vip=view.addresses.vip.shown if view.addresses else "",
+        vip_title=view.addresses.vip.label if view.addresses else "",
     )
 
 
@@ -977,6 +992,13 @@ def _band(
     return None
 
 
+def _face(form: Mapping[str, Any], key: str, vip_tls: str) -> tuple[str, str, str]:
+    """What one part of the protection says, short and in full, and its look."""
+
+    near, far = _tls(form, vip_tls) if key == "tls" else FACES[key](form)
+    return near, far, "half" if near == "WAF log" else "set" if near else "none"
+
+
 def module(
     around: Surroundings,
     drawn: Drawn,
@@ -991,9 +1013,8 @@ def module(
     form, known, group = drawn.form or {}, drawn.known, GROUPS[key]
     if _text(form, "protocol") not in group.protocols.split():
         return Module(key=key, title=group.title, applies=False)
-    near, far = _tls(form, drawn.vip_tls) if key == "tls" else FACES[key](form)
+    near, far, look = _face(form, key, drawn.vip_tls)
     summary = _joined(group.summary(form), *(badge.text for badge in group.badges(form)))
-    look = "half" if near == "WAF log" else "set" if near else "none"
     open_gaps = ACCEPTABLE.get(key, frozenset()) & (known.weaknesses if known else frozenset())
     accepted_at = ""
     if look == "none" and accepted is not None and open_gaps and open_gaps <= accepted.weaknesses:
@@ -1015,6 +1036,43 @@ def module(
         mark=mark,
         href=around.edits(drawn.versions.shown.name, open=key) if drawn.editing else otherwise,
     )
+
+
+#
+# What a heading orders the rows by. Read without drawing them: a rack draws one
+# page of its rows, and orders all of them. None, which comes last, is a row that
+# shows nothing in that place.
+#
+LOOKS = ("none", "half", "set")
+
+
+def part_stands(around: Surroundings, view: ObjectView, key: str) -> tuple[Any, ...] | None:
+    """One part of the protection, unset first, and those that say the same together."""
+
+    form = around.form(view) if view.readable else None
+    if form is None or form.get("maintenance"):
+        return None
+    if _text(form, "protocol") not in GROUPS[key].protocols.split():
+        return None
+    near, _far, look = _face(form, key, view.addresses.vip_tls if view.addresses else "")
+    #
+    # Numbers as numbers, so 20 comes before 100.
+    #
+    words = tuple(
+        int(part) if index % 2 else part.casefold()
+        for index, part in enumerate(re.split(r"([0-9]+)", near))
+    )
+    return LOOKS.index(look), words
+
+
+def servers_stand(around: Surroundings, view: ObjectView, running: ObjectView | None) -> int | None:
+    """How its servers stand, by the lamps the row has, trouble first."""
+
+    known = around.facts(view)
+    if known is None or around.then:
+        return None
+    worst = Lights(_lamps(around, known, view, running), 0).worst
+    return WORST_FIRST.index(worst) if worst else None
 
 
 def _lamps(

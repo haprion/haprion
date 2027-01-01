@@ -13,7 +13,6 @@
 {% block here %}/panel/{{ cluster }}/{{ name }}{% endblock %}
 {% macro state(asked) %}{% for key, value in asked.query() if key not in ('time', 'alarm') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endmacro %}
 {% block heading %}<div class="heading-title"><span class="panel-live" data-panel-live="back">{{ back_button(panel.asked.rack, 'Panel') }}</span><h1>{{ name }}</h1><p class="page-lede" data-panel-live="day">{{ day }}</p></div>{% endblock %}
-{% block beside %}{% endblock %}
 {% block filter %}<div class="panel-filter">{{ state(panel.asked) }}<input type="hidden" name="path" value="{{ panel.asked.path }}">
         <span class="panel-live" data-panel-live="tools">{% for tool in tools %}<a class="secondary-button" href="{{ tool.href }}"{% if tool.drawer %} data-drawer{% endif %}>{{ tool.label }}</a>{% endfor %}</span>
       </div>{% endblock %}

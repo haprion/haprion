@@ -1,13 +1,16 @@
 {#
-  The Proxies page's views (B517, 12): every proxy, the states that protect
-  them less, and when each was last asked for something. The number is
-  the rows still to review in the clusters the review shows, in the warning
-  colour; with none left there is no number. *Last request* never has one.
+  What the pages beside *All proxies* begin with. In the panel the heading and
+  the tabs stand where they do over the racks, so that only what is under them
+  is another.
 #}
-<div class="page-ranges-sticky waf-strip"><nav class="traffic-ranges page-ranges waf-views" aria-label="Proxy views">
-  {% for value, label, href in (('all', 'All proxies', '/panel' if first == 'panel' else '/proxies'), ('review', 'Protection review', '/proxies/review'), ('last-request', 'Last request', '/proxies/last-request')) %}
-  {% set current = proxy_view == value %}
-  {% set count = review_count if value == 'review' and review_count else none %}
-  <a href="{{ href }}"{% if current %} class="is-current" aria-current="true"{% endif %}><span>{{ label }}{% if count is not none %} <b class="status-badge status-badge-warning">{{ count }}</b>{% endif %}</span><span class="segment-reserve" aria-hidden="true">{{ label }}{% if count is not none %} <b class="status-badge status-badge-warning">{{ count }}</b>{% endif %}</span></a>
-  {% endfor %}
-</nav></div>
+{% set badges %}{% if not management_writes %}<span class="mode-badge"><span class="status-dot status-healthy"></span>Read-only mode</span>{% endif %}{% if demo_fixture %}<span class="mode-badge demo-badge"><span class="status-dot status-info"></span>Synthetic dev data</span>{% endif %}{% endset %}
+{% if first == 'panel' %}
+<div class="patch-panel panel-fixed is-tabs"><section class="page-heading"><h1>Panel</h1><div class="panel-tabs">{% include "_proxy-tabs.html" %}</div><div class="heading-badges">{{ badges }}</div></section></div>
+{% else %}
+<section class="page-heading">
+  <div><h1>Proxies</h1></div>
+  <div class="heading-badges">{{ badges }}</div>
+</section>
+
+<div class="page-ranges-sticky waf-strip">{% include "_proxy-tabs.html" %}</div>
+{% endif %}

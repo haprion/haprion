@@ -194,7 +194,7 @@ VERSIONS_BACK = 3
 # What each node runs, and what the last one to hold the VIP ran then. By when
 # their node held it.
 #
-RUNNING = (
+RUNNING_VERSIONS = (
     "select commit, max(held_vip_at) as held_vip_at from ("
     "    select commit, held_vip_at from node_last_status where cluster = %(cluster)s "
     "    union all "
@@ -209,7 +209,7 @@ RUNNING = (
 # asked for first.
 #
 IN_USE = (
-    f"with running as ({RUNNING}), "  # noqa: S608 - constants of this module
+    f"with running as ({RUNNING_VERSIONS}), "  # noqa: S608 - constants of this module
     "listed as (select one ->> 'hash' as commit, "
     "                  row_number() over (order by place) as place "
     "             from cluster_history history, "

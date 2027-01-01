@@ -13,10 +13,9 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any
 
-import yaml
 from haprion.config import Network, Vip
 from haprion.objects import objects_result
-from haprion.proxy_model import server_name
+from haprion.proxy_model import load_proxy, server_name
 
 from haprion_ui.certificate_receivers import ReceiverFetches
 from haprion_ui.db import (
@@ -1347,13 +1346,17 @@ def version_objects(cluster: str, commit: str) -> VersionObjects | None:
     """The proxies of an earlier version: what a demo node runs, and what the panel steps back to."""
 
     smaller = PUBLIC_WEB.replace("      - host: 192.0.2.12\n        port: 8080\n", "")
-    earlier = {
-        ("edge-demo", 23): (smaller, SHOP),
-        ("edge-demo", 22): (smaller,),
-        ("edge-demo", 21): (smaller, SHOP.replace("shop", "campaign")),
-        ("service-demo", 24): (API_BEFORE,),
-        ("service-demo", 23): (API_BEFORE,),
-        ("service-demo", 22): (API_BEFORE.replace("leastconn", "roundrobin"),),
+    slower = API_BEFORE.replace("leastconn", "roundrobin")
+    earlier: dict[tuple[str, int], dict[str, str]] = {
+        ("edge-demo", 23): {"public-web": smaller, "shop": SHOP},
+        ("edge-demo", 22): {"public-web": smaller},
+        ("edge-demo", 21): {
+            "public-web": smaller,
+            "campaign": SHOP.replace("shop", "campaign"),
+        },
+        ("service-demo", 24): {"api": API_BEFORE},
+        ("service-demo", 23): {"api": API_BEFORE},
+        ("service-demo", 22): {"api": slower},
     }
     written = next(
         (
@@ -1366,16 +1369,16 @@ def version_objects(cluster: str, commit: str) -> VersionObjects | None:
     if written is None:
         return None
     entries = []
-    for document in written:
-        fields = yaml.safe_load(document)
+    for name, document in written.items():
+        proxy = load_proxy(name, document.encode())
         entries.append(
             {
-                "name": fields["name"],
+                "name": name,
                 "document": document,
                 "readable": True,
                 "problem": None,
-                "protocol": fields["listen"]["protocol"],
-                "hostnames": fields["hostnames"],
+                "protocol": proxy.listen.protocol,
+                "hostnames": list(proxy.hostnames),
             }
         )
     return VersionObjects(

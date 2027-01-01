@@ -56,6 +56,7 @@ from haprion_ui.certificate_reading import certificate_choices, registry_views
 from haprion_ui.certificates import REGISTRY_UNREADABLE, registry_unreadable
 from haprion_ui.config import Config
 from haprion_ui.db import AuthenticatedSession
+from haprion_ui.own_pages import LONGEST
 from haprion_ui.reading import (
     CERTIFICATE_SOURCE,
     OBJECTS_SOURCE,
@@ -394,7 +395,7 @@ def new_certificate_submit(
     interface: str = Form(default="", max_length=1),
     exportable: str = Form(default="", max_length=1),
     idempotency_key: str = Form(default="", max_length=64),
-    return_to: str = Form(default=""),
+    return_to: str = Form(default="", max_length=LONGEST),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
 ) -> Response:
     """Queue one certificate job - issue, enrollment or signing request - or say why not.
@@ -839,7 +840,7 @@ def import_certificate_submit(
     kind: str = Form(default="certificate", max_length=16),
     source: str = Form(default="upload", max_length=16),
     idempotency_key: str = Form(default="", max_length=64),
-    return_to: str = Form(default=""),
+    return_to: str = Form(default="", max_length=LONGEST),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
     file: UploadFile | None = UPLOADED_FILE,
 ) -> Response:
@@ -1407,7 +1408,7 @@ def certificate_renew_confirm(
     request: Request,
     certificate: Sequence[str] = Form(default=()),
     idempotency_key: str = Form(default="", max_length=64),
-    return_to: str = Form(default=""),
+    return_to: str = Form(default="", max_length=LONGEST),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
 ) -> Response:
     """Queue the certbot or NDES renewal the page offered; a file goes to the upload route."""
@@ -1687,7 +1688,7 @@ def certificate_retarget_confirm(
     receiver: Sequence[str] = Form(default=()),
     format: Sequence[str] = Form(default=()),
     idempotency_key: str = Form(default="", max_length=64),
-    return_to: str = Form(default=""),
+    return_to: str = Form(default="", max_length=LONGEST),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
 ) -> Response:
     """Queue one `cert_target` job for the selection and the ticked targets.
@@ -2213,7 +2214,7 @@ def certificate_delete_confirm(
     request: Request,
     certificate: Sequence[str] = Form(default=()),
     idempotency_key: str = Form(default="", max_length=64),
-    return_to: str = Form(default=""),
+    return_to: str = Form(default="", max_length=LONGEST),
     csrf_token: str = Form(default="", alias=auth.CSRF_FIELD),
 ) -> Response:
     """Queue one `cert_delete` job for what the confirmation page offered.

@@ -1231,6 +1231,7 @@ def object_rows(now: datetime | None = None) -> tuple[ClusterObjects, ...]:
                 # object that has actually reached the nodes.
                 #
                 "commit": f"{24:040d}",
+                "basis": "d" * 64,
                 "generated_at": observed.isoformat().replace("+00:00", "Z"),
                 "objects": _engine_fields(
                     "edge-demo",
@@ -1281,6 +1282,7 @@ def object_rows(now: datetime | None = None) -> tuple[ClusterObjects, ...]:
                 # edit that is saved and versioned but not published yet.
                 #
                 "commit": f"{26:040d}",
+                "basis": "d" * 64,
                 "generated_at": (observed - timedelta(seconds=6))
                 .isoformat()
                 .replace("+00:00", "Z"),

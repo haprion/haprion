@@ -103,16 +103,17 @@ def login_form(request: Request) -> Response:
 
 @router.get("/session")
 def session_now(request: Request) -> Response:
-    """Whether the browser is signed in, and the key its forms are sent with.
+    """Who the browser is signed in as, and the key its forms are sent with.
 
     What a page asks before it sends what somebody has written (`page.js`).
     The key says nothing that every page of the session does not carry.
     """
 
-    if current_session(request) is None:
+    session = current_session(request)
+    if session is None:
         return JSONResponse({"detail": "not signed in"}, status_code=401)
     token = request.cookies.get(auth.SESSION_COOKIE, "")
-    return JSONResponse({"csrf_token": auth.csrf_token(token)})
+    return JSONResponse({"username": session.username, "csrf_token": auth.csrf_token(token)})
 
 
 @router.post("/login", response_class=HTMLResponse)

@@ -126,7 +126,7 @@ on top of a saved change; the saved change stays in.
 
 If you are signed out while you write, pressing a button sends nothing. The form says so and keeps what you
 wrote: sign in again in a new tab, then press the button once more. The same goes for the advanced config
-dialog. If the manager does not answer, the form says that instead.
+dialog. If another account is signed in by then, or the manager does not answer, the form says that instead.
 
 The advanced config dialog and WAF exception actions save directly, without a draft. They are refused
 while the object has a draft. *Remove* leaves the published exception struck through until publication.

@@ -217,6 +217,15 @@ class WhatRunsNow(PanelTestCase):
                 mock.patch.object(self.alpha, "objects", return_value=listing),
             ):
                 self.assertIn("1.2+", words(self.rows(self.page())["docs"]))
+                # Kept nowhere yet, or never read: what is published nowhere is not shown as live.
+                with mock.patch.object(self.alpha, "version_objects", return_value=None):
+                    html = self.page()
+                self.assertEqual(self.rows(html), {})
+                self.assertIn("v6 has not been read yet", words(html))
+                with mock.patch.object(self.alpha, "unread", {6: "no such commit"}):
+                    html = self.page()
+                self.assertEqual(self.rows(html), {})
+                self.assertIn("v6 could not be read: no such commit", words(html))
 
     def test_the_tls_versions_are_the_running_version_s_own(self) -> None:
         """The VIP's policy counts for a proxy that names none, as it was in that version."""

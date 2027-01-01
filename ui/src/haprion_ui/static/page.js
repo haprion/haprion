@@ -126,10 +126,12 @@
     let why = "";
     try {
       const answer = await ask("/session", { headers: { Accept: "application/json" }, limit: window.haproxyUi.BACKGROUND });
+      const { username, csrf_token: key } = answer.ok ? answer.json() : {};
       if (answer.status === 401) why = "signed-out";
-      else if (answer.status >= 500) why = "no-answer";
-      else if (answer.ok) {
-        const key = answer.json().csrf_token;
+      else if (!username || !key) why = "no-answer";
+      // What one person wrote is not saved as another's, who signed in in another tab.
+      else if (username !== document.documentElement.dataset.account) why = "another";
+      else {
         document.querySelectorAll("input[type=hidden][name=csrf_token]").forEach((field) => {
           field.value = key;
         });

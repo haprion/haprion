@@ -185,6 +185,38 @@ class PanelEditorBrowser(ProxyBrowserCase):
                 self.followed(page, save.click, "body")
                 self.assertIn(f"Long work, {view}", self.alpha.layers[-1].yaml)
 
+    def test_what_one_person_wrote_is_not_saved_as_another_s(self) -> None:
+        for view in ("panel", "classic"):
+            with self.subTest(view):
+                self.app.cookies.set("haprion_ui_view", view, domain="manager.example.com")
+                page = self.window()
+                page.goto(f"{SITE}/proxies/alpha/app-20/edit?open=frontend")
+                page.fill("[name=description]", f"Long work, {view}")
+                before = (list(self.gone), len(self.alpha.layers))
+                self.answering = lambda path: (
+                    (200, '{"username": "somebody", "csrf_token": "theirs"}')
+                    if path == "/session"
+                    else None
+                )
+                save = page.locator("button[value=save]:visible")
+                save.click()
+                page.get_by_text("Another account is signed in now").wait_for()
+                self.assertEqual((self.gone, len(self.alpha.layers)), before, "nothing was sent")
+                self.answering = lambda _path: None
+                self.followed(page, save.click, "body")
+                self.assertIn(f"Long work, {view}", self.alpha.layers[-1].yaml)
+
+    def test_an_answer_that_does_not_say_who_is_signed_in_sends_nothing(self) -> None:
+        for status, body in ((429, "slow down"), (200, "{}")):
+            with self.subTest(status):
+                page = self.editor()
+                page.fill("[name=description]", "Long work")
+                answer = (status, body)
+                self.answering = {"/session": answer}.get
+                page.click("button[value=save]")
+                page.get_by_text("Haprion did not answer").wait_for()
+                self.assertEqual(self.alpha.layers, [])
+
     def test_a_manager_that_does_not_answer_is_said_and_tried_again(self) -> None:
         page = self.editor()
         page.fill("[name=description]", "Long work")

@@ -107,7 +107,7 @@ def waf_findings(
             "       where cluster = any(%(clusters)s) "
             "         and hour >= date_trunc('hour', %(since)s, 'UTC') "
             "         and (rule_id >= %(first)s or rule_id / 1000 = %(engine)s or patch <> '') "
-            "     and (%(name)s = '' or object = %(name)s) "
+            "         and (%(name)s = '' or object = %(name)s) "
             "       group by cluster, object, rule_id, field, observed, patch"
             "    ) spelt "
             "   order by cluster, object, rule_id, lower(field), observed, patch, requests desc, field"

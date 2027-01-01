@@ -499,7 +499,7 @@ class Rack:
     deploy: str
     deploy_title: str
     #
-    # Where the changes are read and published: the classic pages', this pass.
+    # Where the changes are read and published.
     #
     action: str
     action_href: str

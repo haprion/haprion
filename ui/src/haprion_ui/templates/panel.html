@@ -79,7 +79,7 @@
   {% block under %}
   {# Under the racks, which nothing may move. #}
   {% if getting_started %}{% with return_to = asked.address %}{% include "_getting-started.html" %}{% endwith %}{% endif %}
-  {% if show_getting_started %}<div class="panel-more"><form method="post" action="/getting-started/show"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button" type="submit">Show getting started</button></form></div>{% endif %}
+  {% if show_getting_started %}<div class="panel-more"><form method="post" action="/getting-started/show"><input type="hidden" name="return_to" value="{{ asked.address }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary-button" type="submit">Show getting started</button></form></div>{% endif %}
   {% endblock %}
   <div class="panel-legend">
     <span><i class="is-open"></i>open to everyone</span>
